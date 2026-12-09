@@ -68,7 +68,9 @@ try {
       assert.equal(box.width, phone ? 390 : 1280);
       assert.equal(box.height, phone ? 844 : 950);
       const back = garden.getByRole('button', { name: 'Back, keeping your writing' });
-      assert.ok((await back.boundingBox()).height >= 44);
+      const backBox = await back.boundingBox();
+      const titleBox = await garden.locator('.notebook-sheet-title').boundingBox();
+      assert.ok(backBox.height >= 44 && backBox.x < titleBox.x);
       await garden.locator(firstCard).first().tap();
       await garden.locator('textarea.deck-editor').waitFor();
       await back.click();
@@ -90,6 +92,7 @@ try {
       const field = garden.locator('textarea.deck-editor');
       await field.waitFor();
       assert.equal(await field.evaluate(el => el.selectionStart), 'Watering\n'.length + 3);
+      await page.screenshot({ path: out + '/' + layout + '-editing.png', caret: 'initial' });
       await page.keyboard.insertText('!');
       await page.keyboard.press('Escape');
       await field.waitFor({ state: 'hidden' });
@@ -103,6 +106,7 @@ try {
       const frame = await band.boundingBox();
       await page.mouse.click(frame.x + frame.width - 125, frame.y + 20);
       assert.equal(await garden.getAttribute('data-folded'), 'true');
+      await page.screenshot({ path: out + '/' + layout + '-folded.png' });
       await garden.locator('.floating-window-title').click();
       assert.equal(await garden.getAttribute('data-folded'), 'false');
       await garden.locator(firstCard).first().waitFor();
@@ -179,11 +183,19 @@ try {
     await draft.waitFor({ state: 'hidden' });
     await newPage();
     await first.fill('Keep these words');
-    await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
+    await page.screenshot({ path: out + '/' + layout + '-draft.png', caret: 'initial' });
+    const draftBack = draft.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' });
+    if (touch) {
+      const backBox = await draftBack.boundingBox();
+      const titleBox = await draft.getByRole('textbox', { name: 'Page title' }).boundingBox();
+      assert.ok(backBox.height >= 44 && backBox.x < titleBox.x);
+    }
+    await draftBack.click();
     await draft.getByText('Discard this page?').waitFor();
+    await page.screenshot({ path: out + '/' + layout + '-discard.png' });
     await draft.getByRole('button', { name: 'Keep editing' }).click();
     assert.equal(await first.inputValue(), 'Keep these words');
-    await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
+    await draftBack.click();
     await draft.getByRole('button', { name: 'Discard', exact: true }).click();
     await draft.waitFor({ state: 'hidden' });
     await newPage();

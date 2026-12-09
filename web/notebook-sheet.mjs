@@ -28,7 +28,7 @@ import { panes } from './panes.mjs';
 import { departing, railRowFor, land, rowRect, openFrom } from './paper-flight.mjs';
 import { notebookSheetSwipe } from './notebook-sheet-swipe.mjs';
 
-export async function readNotebookChanges(page, source, since, readSource, live, node, say) {
+export async function readNotebookChanges(doc, source, since, readSource, live, node, say) {
   let earlier;
   try { earlier = await readSource({ ...source.source_ref, revision: since }); }
   catch (error) { say(`What changed since revision ${since} could not be read. ${error.message}`); return; }
@@ -36,7 +36,7 @@ export async function readNotebookChanges(page, source, since, readSource, live,
   const changes = node('details', 'source-changes'); changes.open = false;
   const shown = node('div', 'notebook-sheet-changes-body');
   changes.append(node('summary', '', `What changed since you read revision ${since}`), shown);
-  paintChanges(shown, earlier.body ?? '', source.body ?? '', page.host.ownerDocument);
+  paintChanges(shown, earlier.body ?? '', source.body ?? '', doc);
   return changes;
 }
 
@@ -283,7 +283,9 @@ export class NotebookSheet {
     if (this.current && this.current !== page) this.letGo(this.current);
     if (!page.host.isConnected) this.body.append(page.host);
     this.fullScreen = fullScreen;
+    this.actions.append(this.closer);
     this.show(page);
+    if (fullScreen) this.head.prepend(this.closer);
     this.dialog.classList.toggle('notebook-full-screen', fullScreen);
     this.closer.textContent = fullScreen ? '‹ Back' : '✕';
     this.closer.setAttribute('aria-label', fullScreen ? 'Back, keeping your writing' : 'Close, keeping your writing');
@@ -398,11 +400,11 @@ export class NotebookSheet {
   paintHeader(page) {
     if (this.current !== page) return;
     const w = page.writing, available = Boolean(w?.pageState) && !w.closed && !w.deleted;
-    this.renameButton.hidden = !available || page.readOnly;
+    this.renameButton.hidden = this.fullScreen || !available || page.readOnly;
     this.newButton.hidden = !available || page.mode !== 'cards' || page.readOnly;
     this.newButton.disabled = Boolean(w?.actionRunning || w?.actionPending);
     this.renameButton.disabled = this.newButton.disabled;
-    this.starButton.hidden = !available;
+    this.starButton.hidden = this.fullScreen || !available;
     this.starButton.disabled = this.newButton.disabled;
     const starred = Boolean(w?.pageState?.starred), name = starred ? 'Unstar' : 'Star';
     this.starButton.title = name; this.starButton.setAttribute('aria-label', name);
@@ -491,7 +493,7 @@ export class NotebookSheet {
     let since;
     try { since = await reads.opened(source); } catch (error) { say(error.message); return; }
     if (!opening || since === null || !live()) return;
-    const changes = await readNotebookChanges(page, source, since, this.source, live, this.node, say);
+    const changes = await readNotebookChanges(this.doc, source, since, this.source, live, this.node, say);
     if (!changes || !live()) return;
     page.changes.replaceChildren(changes); page.changes.hidden = false;
   }

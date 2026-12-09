@@ -1981,7 +1981,7 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
   width:100%!important;height:100%!important;transform:none!important;border:0;border-radius:0;box-shadow:none
 }
 .notebook-window-mobile .floating-window-header{cursor:auto;touch-action:auto}
-.notebook-window-mobile .floating-window-grip,.notebook-full-screen .notebook-sheet-heading>.sheet-glyph:first-of-type{display:none}
+.notebook-window-mobile .floating-window-grip{display:none}
 .notebook-window-mobile .floating-window-footer{min-height:44px;padding-block:.3rem;flex-wrap:wrap}
 :is(.notebook-full-screen,.notebook-window-mobile) :is(button,[role=button],input,textarea,select,a[href],summary){
   min-width:44px;min-height:44px

@@ -21,8 +21,19 @@ function node(doc, tag, className, words = '') {
   return element;
 }
 
+export function notebookDraftKey(event, create, title = false) {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return false;
+  const finish = title ? event.key === 'Enter'
+    : event.key === 'Escape' || event.key === 'Enter' && (event.metaKey || event.ctrlKey);
+  if (!finish) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) void create(title);
+  return true;
+}
+
 function closeKey(event, doc) {
-  return event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 &&
+  return event.key === 'Escape' && !event.repeat && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229 &&
     !doc.querySelector('.message-menu-list');
 }
 
@@ -65,6 +76,8 @@ class NotebookWindow {
       this.dialog.setAttribute('aria-label', 'New page');
       this.dialog.append(frame.panel);
       frame.closeButton.textContent = '‹ Back';
+      frame.closeButton.setAttribute('aria-label', 'Back, keeping your writing');
+      frame.header.prepend(frame.closeButton);
       this.dialog.addEventListener('cancel', event => { event.preventDefault(); });
       doc.body.append(this.dialog);
       this.dialog.showModal();
@@ -195,15 +208,11 @@ class NotebookWindow {
     const editing = () => { this.discardPrompt(false); remember(); };
     this.titleInput.addEventListener('input', editing);
     this.cardInput.addEventListener('input', editing);
-    this.titleInput.addEventListener('keydown', event => {
-      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
-      event.preventDefault(); event.stopPropagation(); void this.createPage(true);
-    });
+    const create = focusCard => this.createPage(focusCard);
+    this.titleInput.addEventListener('keydown', event => notebookDraftKey(event, create, true));
     this.cardInput.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape' || event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault(); event.stopPropagation(); void this.createPage(false);
-      } else if (!input.writingKey(event)) input.indentKey(event);
+      if (!notebookDraftKey(event, create) && !input.writingKey(event)) input.indentKey(event);
     });
     if (this.touch) {
       const done = node(doc, 'button', 'notebook-draft-done', 'Done');
@@ -436,7 +445,7 @@ export class NotebookWindows {
     try { since = await this.readPage(source); }
     catch (error) { say(error.message); return; }
     if (!opening || since == null || !live()) return;
-    const changes = await readNotebookChanges(entry.page, source, since, this.readSource, live,
+    const changes = await readNotebookChanges(this.doc, source, since, this.readSource, live,
       (tag, name, words) => node(this.doc, tag, name, words), say);
     if (!changes || !live()) return;
     entry.page.changes.replaceChildren(changes);

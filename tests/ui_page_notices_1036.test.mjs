@@ -92,10 +92,10 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  const {doc,host}=fixture(),get=id=>doc.byId(id);for(const id of ['updates-status','updates-message','updates-retry'])get(id);
  const notice=get('updates-status');notice.className='notice';host.append(notice);notice.append(get('updates-message'),get('updates-retry'));
  const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8'),body=source.match(/^function updateStatus\(state\) \{[\s\S]*?^\}/m)?.[0];assert.ok(body);
- let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0;
+ let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0;
  const update=vm.runInNewContext(body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
-  closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++}});
+  closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},notebookWindows:{clear:()=>clearedNotebookWindows++}});
  update({kind:'retry',code:'SERVER_BUSY',message:''});assert.equal(notice.hidden,true);
  update({kind:'retry'});assert.equal(notice.hidden,false);assert.equal(get('updates-retry').textContent,'Retry updates');assert.equal(get('updates-retry').hidden,false);
  const close=notice.querySelector('button.page-notice-close');assert.ok(close);close.onclick();
@@ -104,6 +104,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  assert.equal(clearedDossiers,1,'authority loss clears the roster even if the update notice was closed');
  assert.equal(closedAgentCard,1,'the authority fence closes open agent details');
  assert.equal(clearedImageWindows,1,'the authority fence clears open images');
+ assert.equal(clearedNotebookWindows,1,'the authority fence clears open Notebook pages');
 });
 
 test('1036 actual WakeLights paint keeps a dismissed wake warning hidden across fresh wake facts',()=>{
