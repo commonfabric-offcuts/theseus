@@ -718,10 +718,17 @@ export class MessageWindows {
       }
       index.thread = thread.sort((a, b) => a.seq - b.seq);
     }
+    let rememberedUnread = false;
     for (const index of coverWindows) {
       index.coverReplies = this.coverReplies(index.id, messages.values());
-      index.thread = index.coverReplies.filter(item => item.seq > index.openedThrough ||
-        index.priorUnread.has(item.id) || this.unread(item));
+      index.thread = index.coverReplies.filter(item => {
+        if (item.seq > index.openedThrough || index.priorUnread.has(item.id)) return true;
+        if (!this.unread(item)) return false;
+        // An earlier page can supply unread replies after the cover opens.
+        index.priorUnread.add(item.id);
+        rememberedUnread = true;
+        return true;
+      });
       for (const item of index.thread) if (!wanted.has(item.id)) wanted.set(item.id, index);
     }
     for (const [id, record] of this.moved) {
@@ -746,6 +753,7 @@ export class MessageWindows {
       this.paint(index);
     }
     for (const index of coverWindows) this.paintCoverThread(index, wanted);
+    if (rememberedUnread) this.save();
   }
 
   paintCoverThread(index, wanted) {
