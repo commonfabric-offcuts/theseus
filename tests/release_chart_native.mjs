@@ -8,7 +8,7 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises', 'lead-split'].includes(chartMode));
 const terminal = chartMode === 'forecast-terminal' || process.env.AIM_RELEASE_CHART_TYPE === 'terminal';
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
@@ -97,9 +97,13 @@ try {
   for (const [width, colorScheme, forcedColors] of variants) {
     const phone = width === 390;
     const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme, forcedColors,
-      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, locale: 'en-US', timezoneId: 'UTC' });
+      reducedMotion: 'reduce', isMobile: phone, hasTouch: phone, locale: 'en-US',
+      timezoneId: chartMode === 'lead-split' ? 'America/Los_Angeles' : 'UTC' });
     try {
       const page = await context.newPage(), requests = [], pageErrors = [];
+      if (chartMode === 'lead-split' && colorScheme === 'light') {
+        await page.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
+      }
       page.setDefaultTimeout(10000);
       page.on('pageerror', error => pageErrors.push(error.message));
       page.on('request', request => {
@@ -136,6 +140,41 @@ try {
         await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();
         if (phone) await page.locator('#rail-backdrop').tap({ position: { x: width - 10, y: 490 } });
         assert.equal(await page.locator('html').getAttribute('data-type'), 'terminal');
+      }
+      if (chartMode === 'lead-split') {
+        const plot = lead.locator('.release-lead-plot');
+        assert.equal(await page.locator('html').getAttribute('data-look'), colorScheme === 'light' ? 'paper' : null);
+        await plot.waitFor();
+        assert.equal(await plot.locator('[data-release]').count(), 12);
+        assert.equal(await gap.locator('.release-lead-bar').count(), 0);
+        assert.deepEqual(await lead.locator('.release-lead-legend > span').allTextContents(),
+          ['Building (to freeze)', 'Waiting to land (review, checks, gate)', 'Split unknown']);
+        const outlier = plot.locator('[data-release="578"]');
+        assert.equal(await outlier.locator('.release-lead-break').textContent(), '⫽');
+        assert.equal(await outlier.locator('.chart-value').textContent(), '14 h 21');
+        assert.equal(await outlier.locator('.release-chart-round-count').textContent(), '2');
+        assert.equal(await plot.locator('.release-lead-break').count(), 1);
+        assert.equal(await plot.locator('[data-release="585"] .release-lead-unknown').textContent(), '?');
+        const widths = await lead.locator('.release-chart-scroll').evaluate(scroller =>
+          ({ viewport: scroller.clientWidth, plot: scroller.querySelector('svg').getBoundingClientRect().width }));
+        assert.ok(widths.plot >= widths.viewport - 1);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        if (phone) await outlier.tap();
+        else await outlier.click();
+        const label = await lead.locator('.chart-readout').textContent();
+        assert.match(label, /Building 1 h 25 · Waiting 12 h 56.*Audit: 2 rounds$/);
+        await lead.screenshot({ path: join(output, `${width}-${colorScheme}-578.png`) });
+        const first = plot.locator('[data-release="575"]');
+        if (phone) await first.tap();
+        else await first.click();
+        assert.match(await lead.locator('.chart-readout').textContent(),
+          /Lead time 4 h 39.*Filed 3 h 44 before Build.*#686 Check the recovery · Building 20 min · Waiting 1 h 10/);
+        assert.equal(await lead.locator('.release-chart-quote').getAttribute('hidden'), null);
+        assert.equal(await lead.locator('.release-chart-quote').isVisible(), phone);
+        await lead.screenshot({ path: join(output, `${width}-${colorScheme}-575.png`) });
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, widths, label });
+        continue;
       }
       if (chartMode === 'day-promises') {
         const day = cover.locator('.release-day-card');

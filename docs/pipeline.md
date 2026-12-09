@@ -779,7 +779,11 @@ Views:
   their Ask in `waiting_asks`.
 - `pipeline_item {workspace_id, number}`: one item with every source, piece and
   event. Each release piece includes `source_piece_ids` from its own combine
-  fact.
+  fact. Each completed Build entry on a source piece includes
+  `build_freeze_ms`, the earliest recorded freeze strictly inside the round.
+  A freeze at a stage boundary does not establish which stage it belongs to.
+  Other stages and the compact
+  pipeline listing do not carry this field.
 - `pipeline_row {workspace_id}`: the rail's row (title, how many asks wait on
   the reader, the newest work seen in a Now piece's topic), `you_own`, and
   `you_steer` (the owner or the coordinator, who may turn it on). The

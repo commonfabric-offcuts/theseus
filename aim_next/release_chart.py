@@ -37,6 +37,7 @@ LANGUAGE = 'theseus-chart'
 RELEASE_STATUS = 'Release status: '
 HEALTH_WARNING = 'Health warning: '
 PASSAGES = '\nRelease passages\n'
+LEAD_PASSAGES = '\nLead time passages\n'
 PROJECTED_PASSAGES = '\nProjected passages\n'
 DAY_FORECAST_PASSAGES = '\nDay forecast passages\n'
 WAIT_WORDS = {
@@ -142,13 +143,32 @@ def _schema_step(record):
     return step
 
 
-def _first_build(item):
-    pieces = [piece for piece in item['pieces'] if piece['kind'] == 'piece']
+def _build_entries(item):
+    pieces = [piece for piece in item['pieces'] if piece['kind'] == 'piece' and piece['started']]
     if not pieces:
-        return None
+        return []
     last = max(pieces, key=lambda piece: piece['started']['ms'])
-    builds = [entry['entered_ms'] for entry in last['stages_so_far'] if entry['stage_id'] == 'build']
-    return min(builds, default=None)
+    return [entry for entry in last['stages_so_far'] if entry['stage_id'] == 'build']
+
+
+def _building_ms(entries, deployed):
+    total, froze = 0, False
+    previous_end = 0
+    for entry in entries:
+        start, left = entry['entered_ms'], entry.get('left_ms')
+        if not _timestamp(left) or not previous_end <= start <= left:
+            return None
+        freeze = entry.get('build_freeze_ms')
+        if freeze is not None:
+            if not _timestamp(freeze) or not start <= freeze <= left:
+                return None
+            froze = True
+        end = left if freeze is None else freeze
+        if end > deployed:
+            return None
+        total += end - start
+        previous_end = left
+    return total if froze else None
 
 
 def _review_rounds(item):
@@ -259,6 +279,14 @@ def _minutes(value):
     return 'unavailable' if value is None else f'{value:.2f}'.rstrip('0').rstrip('.') + ' min'
 
 
+def _audit_words(items):
+    rounds = [item.get('review_rounds') for item in items]
+    if not rounds or None in rounds:
+        return 'Audit: history unavailable'
+    count = max(rounds)
+    return 'Audit: passed first time' if count == 1 else f'Audit: {count} rounds'
+
+
 def _release_passage(row, predicted):
     fields = [f"Release {row['release']}"]
     if predicted is not None:
@@ -272,19 +300,40 @@ def _release_passage(row, predicted):
             fields.append(f"#{item['number']} promise: {grade}")
     fields.extend((f"Since previous release {_minutes(row.get('gap_minutes'))}",
                    f"Lead time {_minutes(row.get('lead_minutes'))}"))
-    rounds = [item.get('review_rounds') for item in row['items']]
-    if not rounds or None in rounds:
-        fields.append('Audit: history unavailable')
-    elif max(rounds) == 1:
-        fields.append('Audit: passed first time')
-    else:
-        fields.append(f'Audit: {max(rounds)} rounds')
+    fields.append(_audit_words(row['items']))
     items = ' · '.join(f"#{item['number']} {item.get('title', '')}".strip() for item in row['items'])
     items = ' '.join(items.split())
     fields.append((items[:149].rstrip() + '…' if len(items) > 150 else items) or 'No pipeline items')
     if 'schema_step' in row:
         fields.append('Schema step' if row['schema_step'] else 'No schema step')
     words = ' · '.join(fields)
+    return words if len(words) <= 400 else words[:399].rstrip() + '…'
+
+
+def _whole_time(elapsed_ms):
+    minutes = (elapsed_ms + MINUTE_MS // 2) // MINUTE_MS
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours} h {minutes:02d}' if hours else f'{minutes} min'
+
+
+def _lead_passage(row):
+    fields = [f"Release {row['release']}"]
+    if row['lead_minutes'] is not None:
+        fields.append(f"Lead time {_whole_time(round(row['lead_minutes'] * MINUTE_MS))}")
+    for item in row['items']:
+        building = item['building_ms']
+        start = item['first_build_ms']
+        split = 'Split unknown' if building is None else (
+            f'Building {_whole_time(building)} · Waiting {_whole_time(row["deployed_ms"] - start - building)}')
+        filed = item['filed_to_build_ms']
+        detail = f"#{item['number']} {item['title']} · {split}"
+        if filed is not None:
+            detail += f' · Filed {_whole_time(filed)} before Build'
+        fields.append(detail)
+    if not row['items']:
+        fields.append('No pipeline items')
+    fields.append(_audit_words(row['items']))
+    words = ' · '.join(' '.join(field.split()) for field in fields)
     return words if len(words) <= 400 else words[:399].rstrip() + '…'
 
 
@@ -313,6 +362,8 @@ def _chart_fence(data):
     if data['version'] in (4, 5, 6) and data['releases']:
         predictions = data.get('release_predictions', {})
         words += PASSAGES + '\n'.join(_release_passage(row, predictions.get(str(row['release']))) for row in data['releases'])
+        if data.get('lead_split') is True:
+            words += LEAD_PASSAGES + '\n'.join(map(_lead_passage, data['releases']))
     if day_visible:
         words += DAY_FORECAST_PASSAGES + '\n'.join(_day_forecast_passages(day))
     if data['version'] == 5 and data['projected']:
@@ -446,20 +497,27 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
                 item_args = {'workspace_id': workspace, 'number': number}
                 result = historical_item(item_args) if historical_item else view('pipeline_item', item_args)
                 if (window is not None or historical_item) and (result.get('error') or {}).get('code') == 'NOT_FOUND':
-                    items[number] = ('Title unavailable', None, None, None, (), None)
+                    items[number] = ('Title unavailable', [], None, None, (), None, None)
                 else:
                     item = result['item']
-                    items[number] = (item['title'], _first_build(item), _review_rounds(item), item.get('size'),
-                                     item['pieces'] if version == 5 else (), item.get('prediction_miss'))
-            title, build, rounds, size, history, grade = items[number]
+                    filed = min((event['ms'] for event in item.get('events', ()) if event['kind'] == 'added'),
+                                default=None)
+                    items[number] = (item['title'], _build_entries(item), _review_rounds(item), item.get('size'),
+                                     item['pieces'] if version == 5 else (), item.get('prediction_miss'), filed)
+            title, builds, rounds, size, history, grade, filed = items[number]
+            build = min((entry['entered_ms'] for entry in builds), default=None)
+            if build is not None and build > deployed:
+                build = None
             sizes.append(size)
             if version == 5:
                 reviews.append(_approved_review(history, deployed))
-            shipped.append({'number': number, 'title': title,
-                            'review_rounds': rounds,
-                            'first_build_ms': build if build is not None and build <= deployed else None})
-            if version == 6 and grade is not None:
-                shipped[-1]['prediction_miss'] = grade
+            shipped_item = {'number': number, 'title': title, 'review_rounds': rounds, 'first_build_ms': build}
+            if version == 6:
+                shipped_item['building_ms'] = _building_ms(builds, deployed)
+                shipped_item['filed_to_build_ms'] = build - filed if build is not None and filed is not None and filed <= build else None
+                if grade is not None:
+                    shipped_item['prediction_miss'] = grade
+            shipped.append(shipped_item)
         known_leads = [(deployed - item['first_build_ms']) / MINUTE_MS for item in shipped
                        if item['first_build_ms'] is not None]
         recent_gaps = [gap for gap in gaps[max(0, index + 1 - MEDIAN_WINDOW):index + 1] if gap is not None]
@@ -568,7 +626,7 @@ def _day_snapshot(view, workspace, now, releases, recent, pending, shipped, wind
     shipped_count = len({number for _, _, numbers in recent for number in numbers})
     sample = _pace_window(now, window)
     return {'version': 6, 'kind': 'dev_releases', 'gap_cap_minutes': GAP_CAP_MINUTES,
-            'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases, 'build_allowance': True,
+            'lead_cap_minutes': LEAD_CAP_MINUTES, 'releases': releases, 'build_allowance': True, 'lead_split': True,
             **({'chart_asks': asks} if asks else {}),
             'recorded_shipments': sorted(shipped),
             'prediction_workspace': workspace, 'prediction_versions': page.get('relevant_versions'),

@@ -1056,6 +1056,29 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .release-chart-scroll{overflow-x:auto;min-width:0;direction:rtl}
 .release-chart-track{display:flex;width:max-content;align-items:start;direction:ltr}
 .release-chart-track>.chart{display:block;flex:none;width:auto;max-width:none}
+.release-chart-frame.release-lead-frame{width:100%}
+.release-lead-frame .release-chart-track{width:100%;min-width:calc(var(--lead-columns) * 38px)}
+@media (max-width:760px),(pointer:coarse){
+  .release-lead-frame .release-chart-track{min-width:calc(var(--lead-columns) * 53px)}
+}
+.release-lead-frame .release-chart-track>.chart{width:100%}
+.release-lead-bar{transform-box:fill-box;translate:-50% 0;pointer-events:none}
+.release-lead-building{fill:var(--chart-2)}
+.release-lead-waiting{fill:var(--chart-held-fill)}
+.release-lead-audit-unknown{fill:none;stroke:var(--chart-ink);stroke-dasharray:2 2}
+.release-lead-break,.release-lead-unknown{fill:var(--chart-ink);font-size:12px;font-weight:700;pointer-events:none}
+.release-lead-break{paint-order:stroke;stroke:var(--panel);stroke-width:2}
+.release-lead-legend .building::before{background:var(--chart-2);border-color:var(--chart-2)}
+.release-lead-legend .waiting::before{background:var(--chart-held-fill);border-color:var(--chart-held-fill)}
+.release-lead-legend .split-unknown::before{content:'?';background:none;border-color:transparent;text-align:center;line-height:1}
+@media (forced-colors:active){
+  .release-lead-building,.release-lead-waiting{forced-color-adjust:none}
+  .release-lead-building{fill:CanvasText}
+  .release-lead-waiting{fill:Canvas;stroke:CanvasText}
+  .release-lead-legend .building::before,.release-lead-legend .waiting::before{forced-color-adjust:none;border-color:CanvasText}
+  .release-lead-legend .building::before{background:CanvasText}
+  .release-lead-legend .waiting::before{background:Canvas}
+}
 .release-chart-stop{cursor:pointer;outline:none;-webkit-tap-highlight-color:transparent}
 .release-chart-hit{fill:transparent;stroke:none}
 .release-chart-stop:focus .release-chart-hit{stroke:var(--focus);stroke-width:2;clip-path:inset(0)}

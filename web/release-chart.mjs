@@ -9,6 +9,7 @@ const MAX_PROJECTED = 10;
 const UP_NEXT_COUNT = 4;
 const MAX_SOURCE = 32000;
 const PASSAGES = /\r?\nRelease passages\r?\n/;
+const LEAD_PASSAGES = /\r?\nLead time passages\r?\n/;
 const PROJECTED_PASSAGES = /\r?\nProjected passages\r?\n/;
 const waitWords = new Map([
   [null, 'ready to land'],
@@ -28,7 +29,7 @@ export const chartQuoteMark = '.release-chart-stop,[data-day-forecast-quote]';
 export const releaseChartQuoteSpan = target =>
   quoteSpans.get(target?.closest?.(chartQuoteMark + ',.chart-readout,.release-chart-quote'));
 const HEIGHT = 166, TOP = 18, BOTTOM = 130, SLOT = 44, SCALE_WIDTH = 28;
-const BAR_WIDTH = 22, PREDICTION_WIDTH = BAR_WIDTH + 8;
+const BAR_WIDTH = 22, LEAD_SCALE_WIDTH = 39, PREDICTION_WIDTH = BAR_WIDTH + 8;
 let hatchNumber = 0;
 const minutes = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -167,6 +168,14 @@ function validDay(day) {
         (row.first_ms !== null || row.late_minutes === null))));
 }
 
+function validLeadItem(item, deployed) {
+  const start = item.first_build_ms;
+  return (item.building_ms === null || start !== null &&
+    timestamp(item.building_ms) && item.building_ms <= deployed - start) &&
+    (item.filed_to_build_ms === null || start !== null &&
+      timestamp(item.filed_to_build_ms) && item.filed_to_build_ms <= start);
+}
+
 export function parseReleaseChart(source) {
   if (source.length > MAX_SOURCE && [...source].length > MAX_SOURCE) return null;
   let data;
@@ -190,6 +199,8 @@ export function parseReleaseChart(source) {
     }
   }
   if (data?.version === 6 && data.build_allowance === true) fields.push('build_allowance');
+  const splitLead = data?.version === 6 && data.lead_split === true;
+  if (splitLead) fields.push('lead_split');
   const scoped = data?.version === 6 && Object.hasOwn(data, 'range');
   if (scoped) {
     if (!validRange(data.range)) return null;
@@ -207,6 +218,7 @@ export function parseReleaseChart(source) {
   const releases = new Set();
   const itemFields = ['number', 'title', 'first_build_ms'];
   if (data.version >= 2) itemFields.push('review_rounds');
+  if (splitLead) itemFields.push('building_ms', 'filed_to_build_ms');
   const releaseFields = ['release', 'deployed_ms', 'gap_minutes', 'median_10_minutes', 'lead_minutes', 'items'];
   let lastTime = 0;
   for (const row of data.releases) {
@@ -224,6 +236,7 @@ export function parseReleaseChart(source) {
             Number.isSafeInteger(item.prediction_miss.miss_minutes)) && id(item.number) &&
           titleText(item.title) &&
           (item.first_build_ms === null || timestamp(item.first_build_ms) && item.first_build_ms <= row.deployed_ms) &&
+          (!splitLead || validLeadItem(item, row.deployed_ms)) &&
           (data.version === 1 || item.review_rounds === null || id(item.review_rounds)))) return null;
     releases.add(row.release);
     lastTime = row.deployed_ms;
@@ -264,6 +277,12 @@ function releaseRounds(row) {
   return Math.max(...row.items.map(item => item.review_rounds));
 }
 
+function auditWords(rounds) {
+  if (rounds === null) return 'Audit: history unavailable';
+  if (rounds === 1) return 'Audit: passed first time';
+  return `Audit: ${rounds} rounds`;
+}
+
 function releaseLabel(row, rounds) {
   const items = row.items.map(item => `#${item.number} ${item.title}`).join(' · ');
   const grades = row.items.filter(item => item.prediction_miss).map(item => {
@@ -278,12 +297,69 @@ function releaseLabel(row, rounds) {
       `${inMinutes(Math.abs(difference))} ${difference > 0 ? 'late' : 'early'}`;
     prediction = ` · Predicted ~${clock.format(row.prediction_ms)} · ${result}`;
   }
-  let audit = '';
-  if (rounds === null) audit = ' · Audit: history unavailable';
-  else if (rounds === 1) audit = ' · Audit: passed first time';
-  else if (rounds !== undefined) audit = ` · Audit: ${rounds} rounds`;
+  const audit = rounds === undefined ? '' : ` · ${auditWords(rounds)}`;
   const schema = row.schema_step === undefined ? '' : row.schema_step ? ' · Schema step' : ' · No schema step';
   return `Release ${row.release} · Live ${liveTime.format(row.deployed_ms)}${prediction}${grades} · Since previous release ${inMinutes(row.gap_minutes)} · Lead time ${inMinutes(row.lead_minutes)}${audit} · ${items || 'No pipeline items'}${schema}`;
+}
+
+function wholeTime(value) {
+  const minutes = Math.round(value);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours} h ${String(minutes % 60).padStart(2, '0')}` : `${minutes} min`;
+}
+
+function leadLabel(row) {
+  const fields = [`Release ${row.release}`];
+  if (row.lead_minutes !== null) fields.push(`Lead time ${wholeTime(row.lead_minutes)}`);
+  for (const item of row.items) {
+    const split = item.building_ms === null ? 'Split unknown' :
+      `Building ${wholeTime(item.building_ms / 60000)} · Waiting ${wholeTime((row.deployed_ms - item.first_build_ms - item.building_ms) / 60000)}`;
+    const filed = item.filed_to_build_ms === null ? '' :
+      ` · Filed ${wholeTime(item.filed_to_build_ms / 60000)} before Build`;
+    fields.push(`#${item.number} ${item.title} · ${split}${filed}`);
+  }
+  if (!row.items.length) fields.push('No pipeline items');
+  fields.push(auditWords(releaseRounds(row)));
+  return fields.join(' · ').replace(/\s+/gu, ' ').trim();
+}
+
+function leadPlot(rows) {
+  const values = rows.filter(row => row.lead_minutes !== null)
+    .sort((left, right) => right.lead_minutes - left.lead_minutes);
+  const [tallest, next] = values;
+  const outlier = next && tallest.lead_minutes > 2 * next.lead_minutes ? tallest.release : null;
+  const max = (outlier === null ? tallest : next)?.lead_minutes ?? 0;
+  return { cap: (Math.floor(max / 60) + 1) * 60, outlier, columns: rows.length };
+}
+
+function longestItem(row) {
+  let longest = null;
+  for (const item of row.items) {
+    if (item.first_build_ms !== null && (!longest || item.first_build_ms < longest.first_build_ms)) longest = item;
+  }
+  return longest;
+}
+
+function paintLeadBar(doc, point, row, x, cap, outlier, hatch, rounds) {
+  const value = row.lead_minutes;
+  const top = outlier ? TOP : Math.min(BOTTOM - 1, minuteY(value, cap));
+  const height = BOTTOM - top;
+  const item = longestItem(row);
+  const split = item?.building_ms ?? null;
+  const built = split === null || !value ? 0 : height * split / (value * 60000);
+  const bar = { x, y: top, width: BAR_WIDTH, height };
+  point.append(svg(doc, 'rect', { ...bar, class: 'release-lead-bar release-lead-waiting', 'data-value': value }));
+  if (built) point.append(svg(doc, 'rect', { ...bar, y: BOTTOM - built, height: built,
+    class: 'release-lead-bar release-lead-building' }));
+  if (hatch) point.append(svg(doc, 'rect', { ...bar, class: 'release-lead-bar release-chart-hatching',
+    fill: hatch, 'aria-hidden': 'true' }));
+  if (rounds === null) point.append(svg(doc, 'rect', { ...bar, class: 'release-lead-bar release-lead-audit-unknown',
+    'aria-hidden': 'true' }));
+  if (outlier) point.append(svg(doc, 'text', { class: 'release-lead-break', x, y: TOP + 13, 'text-anchor': 'middle',
+    'aria-hidden': 'true' }, '⫽'));
+  if (split === null) point.append(svg(doc, 'text', { class: 'release-lead-unknown', x, y: BOTTOM - 4,
+    'text-anchor': 'middle', 'aria-hidden': 'true' }, '?'));
+  point.append(svg(doc, 'text', { class: 'chart-value', x, y: top - 4, 'text-anchor': 'middle' }, wholeTime(value)));
 }
 
 function projectedLabel(row, time) {
@@ -345,7 +421,7 @@ function paintSavedPassage(doc, readout, span, expected) {
     ` · about ${clock.format(expected)}`, literalTextAt(doc, span.text.slice(at), span.start + at));
 }
 
-function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, time, forecast }) {
+function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, time, forecast, lead }) {
   const mark = node => node?.closest?.('[data-release], [data-projected]');
   let hovered = null, focused = null, chosen = null, shown = null;
   for (const point of chart.querySelectorAll('[data-release], [data-projected]')) {
@@ -372,6 +448,17 @@ function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, t
     if (saved) {
       quoteSpans.set(readout, saved);
       quoteSpans.set(button, saved);
+      const label = active.getAttribute('aria-label');
+      if (lead && label !== saved.span.text) {
+        // The saved quote stays bounded, while the readout can show every item.
+        const prefix = saved.span.text.endsWith('…') ? saved.span.text.slice(0, -1) : '';
+        if (prefix && label.startsWith(prefix)) {
+          readout.replaceChildren(literalTextAt(doc, prefix, saved.span.start), label.slice(prefix.length));
+        } else {
+          readout.textContent = label;
+        }
+        return;
+      }
       const projected = active.getAttribute('data-projected');
       const expected = projected !== null && !forecast?.rows[projected]?.waiting_for ? forecast?.times[projected] : undefined;
       paintSavedPassage(doc, readout, saved.span, expected);
@@ -403,13 +490,14 @@ function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, t
   });
 }
 
-function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, forecast) {
+function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, forecast, lead) {
   const boundary = rows.length * SLOT;
   const right = boundary + (forecast?.rows.length ?? 0) * SLOT;
   const height = auditRounds ? HEIGHT + 12 : HEIGHT;
   const y = value => minuteY(value, cap);
-  const chart = svg(doc, 'svg', { class: 'chart', width: right, height, viewBox: `0 0 ${right} ${height}`,
-    role: 'group', 'aria-label': title });
+  const chart = svg(doc, 'svg', { class: 'chart', height, role: 'group', 'aria-label': title,
+    ...(lead ? { width: '100%' } : { width: right, viewBox: `0 0 ${right} ${height}` }) });
+  if (lead) chart.classList.add('release-lead-plot');
   const hatch = auditRounds?.some(rounds => rounds > 1) ? barHatch(doc, chart) : null;
   const schemaBars = rolling && rows.some(row => row.schema_step !== undefined);
   const schemaHatch = schemaBars && rows.some(row => row.schema_step) ? barHatch(doc, chart, schemaStripes) : null;
@@ -417,17 +505,22 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
     width: right - boundary, height, 'aria-hidden': 'true' }));
   for (const tick of minuteTicks(cap)) {
     const level = y(tick);
-    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: 0, x2: right, y1: level, y2: level }));
+    chart.append(svg(doc, 'line', { class: tick ? 'chart-grid' : 'chart-axis', x1: 0,
+      x2: lead ? '100%' : right, y1: level, y2: level }));
   }
-  const cx = index => (index + 0.5) * SLOT;
+  const percent = part => `${100 * part / rows.length}%`;
+  const cx = index => lead ? percent(index + 0.5) : (index + 0.5) * SLOT;
   rows.forEach((row, index) => {
     const x = cx(index), value = row[field];
     const rounds = auditRounds?.[index], held = rounds > 1;
     const point = svg(doc, 'g', { class: 'release-chart-stop', 'data-release': row.release,
       role: 'button', tabindex: 0, 'aria-label': labels[index] });
-    point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: x - SLOT / 2, y: TOP, width: SLOT, height: height - TOP }));
+    point.append(svg(doc, 'rect', { class: 'release-chart-hit', x: lead ? percent(index) : x - SLOT / 2,
+      y: lead ? 0 : TOP, width: lead ? percent(1) : SLOT, height: lead ? height : height - TOP }));
     if (value === null) {
       point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM - 5, 'text-anchor': 'middle' }, '—'));
+    } else if (lead) {
+      paintLeadBar(doc, point, row, x, cap, row.release === lead.outlier, held ? hatch : null, rounds);
     } else {
       const bar = { x: x - BAR_WIDTH / 2, y: Math.min(BOTTOM - 1, y(value)), width: BAR_WIDTH,
         height: Math.max(1, BOTTOM - y(value)) };
@@ -507,29 +600,32 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
   return chart;
 }
 
-function minuteScale(doc, cap, height, right) {
-  const ticks = minuteTicks(cap), labels = ticks.map(tick => minutes.format(tick));
+function minuteScale(doc, cap, height, right, lead) {
+  const ticks = minuteTicks(cap), labels = ticks.map(tick => lead ? wholeTime(tick) : minutes.format(tick));
   const name = right ? { 'aria-hidden': 'true' } : { role: 'img', 'aria-label': `Minute scale, ${labels.join(', ')}` };
-  const axis = svg(doc, 'svg', { class: 'release-chart-scale', width: SCALE_WIDTH, height,
-    viewBox: `0 0 ${SCALE_WIDTH} ${height}`, ...name });
+  const width = lead ? LEAD_SCALE_WIDTH : SCALE_WIDTH;
+  const axis = svg(doc, 'svg', { class: 'release-chart-scale', width, height,
+    viewBox: `0 0 ${width} ${height}`, ...name });
   for (const [index, tick] of ticks.entries()) {
-    axis.append(svg(doc, 'text', { class: 'chart-tick', x: right ? 4 : SCALE_WIDTH - 4, y: minuteY(tick, cap) + 3,
+    axis.append(svg(doc, 'text', { class: 'chart-tick', x: right ? 4 : width - 4, y: minuteY(tick, cap) + 3,
       'text-anchor': right ? 'start' : 'end', 'aria-hidden': 'true' }, labels[index]));
   }
   return axis;
 }
 
-function plotFrame(doc, chart, cap) {
+function plotFrame(doc, chart, cap, lead) {
   const frame = doc.createElement('div');
   frame.className = 'release-chart-frame';
+  if (lead) frame.classList.add('release-lead-frame');
   const scroller = doc.createElement('div');
   scroller.className = 'release-chart-scroll';
   const track = doc.createElement('div');
   track.className = 'release-chart-track';
+  if (lead) track.setAttribute('style', `--lead-columns:${lead.columns}`);
   track.append(chart);
   scroller.append(track);
   const height = chart.getAttribute('height');
-  frame.append(minuteScale(doc, cap, height, false), scroller, minuteScale(doc, cap, height, true));
+  frame.append(minuteScale(doc, cap, height, false, lead), scroller, minuteScale(doc, cap, height, true, lead));
   return { frame, scroller, track };
 }
 
@@ -581,6 +677,25 @@ function auditLegend(doc, hasUnknownBars) {
   const keys = [['s2 held', 'Held at audit; the ring counts its rounds'], ['s2', 'Solid: passed first time']];
   if (hasUnknownBars) keys.push(['hollow', 'Outline: audit history unavailable']);
   for (const [kind, words] of keys) {
+    const key = doc.createElement('span');
+    key.className = `chart-key ${kind}`;
+    key.textContent = words;
+    legend.append(key);
+  }
+  return legend;
+}
+
+function leadLegend(doc, rows) {
+  const legend = doc.createElement('div');
+  legend.className = 'chart-legend release-lead-legend';
+  const labels = [
+    ['building', 'Building (to freeze)'],
+    ['waiting', 'Waiting to land (review, checks, gate)'],
+  ];
+  if (rows.some(row => row.lead_minutes !== null && longestItem(row)?.building_ms == null)) {
+    labels.push(['split-unknown', 'Split unknown']);
+  }
+  for (const [kind, words] of labels) {
     const key = doc.createElement('span');
     key.className = `chart-key ${kind}`;
     key.textContent = words;
@@ -959,8 +1074,12 @@ export function releaseChart(source, doc, offset = null, askRefs = []) {
   const rows = data.releases.map(row => ({ ...row, prediction_ms: data.release_predictions?.[row.release] }));
   const rounds = data.version >= 2 ? rows.map(releaseRounds) : null;
   const projectionMarker = data.version === 5 ? PROJECTED_PASSAGES.exec(source) : null;
-  const passages = savedPassages(source, offset, PASSAGES.exec(source), rows.map(row => String(row.release)),
-    key => `Release ${key} · `, (projectionMarker ?? dayMarker)?.index ?? source.length);
+  const leadMarker = data.lead_split ? LEAD_PASSAGES.exec(source) : null;
+  const releaseKeys = rows.map(row => String(row.release));
+  const releasePrefix = key => `Release ${key} · `;
+  const passages = savedPassages(source, offset, PASSAGES.exec(source), releaseKeys,
+    releasePrefix, (projectionMarker ?? leadMarker ?? dayMarker)?.index ?? source.length);
+  const leadPassages = savedPassages(source, offset, leadMarker, releaseKeys, releasePrefix, dayMarker?.index);
   if (projectionMarker) {
     const keys = data.projected.map((_, index) => `projected:${index}`);
     for (const [key, span] of savedPassages(source, offset, projectionMarker, keys, () => 'Projected · ')) {
@@ -993,28 +1112,33 @@ export function releaseChart(source, doc, offset = null, askRefs = []) {
     wrapper.append(summary);
   }
   const frames = [];
-  for (const [title, field, cap, rolling] of [
+  for (const [title, field, defaultCap, rolling] of [
     ['Minutes between releases', 'gap_minutes', data.gap_cap_minutes, true],
-    ['Lead time per release (minutes)', 'lead_minutes', data.lead_cap_minutes, false],
+    [data.lead_split ? 'Lead time per release' : 'Lead time per release (minutes)',
+      'lead_minutes', data.lead_cap_minutes, false],
   ]) {
+    const lead = !rolling && data.lead_split ? leadPlot(rows) : null;
+    const cap = lead?.cap ?? defaultCap;
+    const plotPassages = lead ? leadPassages : passages;
+    const plotLabels = lead ? rows.map(leadLabel) : labels;
     const card = doc.createElement('figure');
     card.className = 'chart-card';
     const heading = doc.createElement('figcaption');
     heading.textContent = title;
     const audit = rolling ? null : rounds;
     if (audit) heading.append(auditCaption(doc, audit, range));
-    const chart = plot(doc, rows, labels, title, field, cap, rolling, audit, forecast);
-    const plotBox = plotFrame(doc, chart, cap);
+    const chart = plot(doc, rows, plotLabels, title, field, cap, rolling, audit, forecast, lead);
+    const plotBox = plotFrame(doc, chart, cap, lead);
     frames.push(plotBox);
     const readoutArea = doc.createElement('div');
     readoutArea.className = 'release-chart-readout';
-    const quotable = offset !== null && passages.size > 0;
+    const quotable = offset !== null && plotPassages.size > 0;
     if (!quotable) readoutArea.setAttribute('aria-hidden', 'true');
     const labelSpace = doc.createElement('div');
     labelSpace.className = 'release-chart-label-space';
-    for (const [index, label] of [...labels, ...(forecast?.labels ?? [])].entries()) {
+    for (const [index, label] of [...plotLabels, ...(forecast?.labels ?? [])].entries()) {
       const line = doc.createElement('span');
-      paintLabel(doc, line, label, index >= labels.length);
+      paintLabel(doc, line, label, index >= plotLabels.length);
       labelSpace.append(line);
     }
     const readout = doc.createElement('p');
@@ -1033,19 +1157,23 @@ export function releaseChart(source, doc, offset = null, askRefs = []) {
       button.hidden = true;
       readoutArea.append(button);
     }
-    trackMark(doc, chart, readout, { passages, button, times, quoteTimes, time, forecast });
+    trackMark(doc, chart, readout, { passages: plotPassages, button, times, quoteTimes, time, forecast, lead });
     card.append(heading, plotBox.frame);
     if (rolling) card.append(gapLegend(doc, forecast, rows.some(row => row.prediction_ms !== undefined)));
     if (rolling && rows.some(row => row.schema_step !== undefined)) card.append(schemaLegend(doc));
-    if (audit) card.append(auditLegend(doc, data.releases.some((row, index) => row.lead_minutes !== null && audit[index] === null)));
+    if (lead) card.append(leadLegend(doc, rows));
+    if (audit) card.append(auditLegend(doc, rows.some((row, index) =>
+      row.lead_minutes !== null && audit[index] === null)));
     card.append(readoutArea);
     wrapper.append(card);
   }
-  const [gap, lead] = frames.map(({ scroller }) => scroller);
-  for (const [source, destination] of [[gap, lead], [lead, gap]]) {
-    source.addEventListener('scroll', () => {
-      if (destination.scrollLeft !== source.scrollLeft) destination.scrollLeft = source.scrollLeft;
-    });
+  if (!data.lead_split) {
+    const [gap, lead] = frames.map(({ scroller }) => scroller);
+    for (const [source, destination] of [[gap, lead], [lead, gap]]) {
+      source.addEventListener('scroll', () => {
+        if (destination.scrollLeft !== source.scrollLeft) destination.scrollLeft = source.scrollLeft;
+      });
+    }
   }
   if (forecast) openAtForecast(doc, frames, data.releases.length * SLOT, forecast.rows.length * SLOT);
   return wrapper;
