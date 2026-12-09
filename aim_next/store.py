@@ -900,6 +900,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
+    def _workspace_wait_counts(self, db, actor, workspace_id):
+        by_topic = self._reader_wait_counts(db, actor, workspace_id=workspace_id)
+        return {kind: sum(counts[kind] for counts in by_topic.values()) for kind in ("questions", "to_accept")}
+
     def _view_workspaces(self, db, actor, args):
         limit = _page_size(args)
         reached, ended = args.get("reached", False), args.get("ended", False)
@@ -947,6 +951,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
+                    "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -982,6 +987,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             items.append({"id": row["id"], "unread": unread, "addressed": addressed,
                           "build": self._build_counts(counts, self._open_build_topics(db, row["id"])),
                           "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
+                          "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
                           "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])})
         answer = {"instance_id": self.instance_id, "items": items}
@@ -1242,7 +1248,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         counts = self._unread(db, actor, topics=[item["id"] for item in items])
         waits = self._waits_by_topic(db, [item["id"] for item in items], reader=actor)
         work = work_by_topic(db, waits, actor)
-        cover_waits = self._cover_wait_counts(db, actor, topics=[item["id"] for item in items])
+        topic_ids = [item["id"] for item in items]
+        cover_waits = self._cover_wait_counts(db, actor, topics=topic_ids)
+        reader_waits = self._reader_wait_counts(db, actor, topics=topic_ids)
         for item in items:
             item["latest_message"] = latest.get(item["id"])
             item["unread"], item["addressed"] = counts.get(item["id"], (0, 0, None))[:2]
@@ -1250,5 +1258,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             item["waiting_on"], item["asks"] = waits[item["id"]]
             item["work"] = work[item["id"]]
             item["cover_waiting"] = cover_waits.get(item["id"], 0)
+            item["wait_counts"] = reader_waits.get(item["id"], {"questions": 0, "to_accept": 0})
             item["build"] = item["id"] in builds
         return [derived_conversation(item, item["asks"]) for item in items]

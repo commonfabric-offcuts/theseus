@@ -279,7 +279,8 @@ class ShippedPreviewCase(Fixture):
         self.assertEqual(cover["payload"]["done"], {"how": "release", "release": 1, "item": item, "workspace_id": "w1"})
         self.assertEqual([wait["message_id"] for wait in cover["waiting"]], [other])
         self.assertEqual(cover["quote_wait_indices"], [1])
-        self.assertEqual(self.waiting(), (1, 1, 1))
+        self.assertEqual(self.waiting(), (2, 2, 1),
+                         "the question and the pending answer payload each keep one dossier waiting")
         self.assertEqual(acceptance["how"], "thumb")
         self.assertEqual(self.shown(prior)["cover"]["payload"]["done"], acceptance)
         self.assertIsNone(self.shown(answer)["cover"]["payload"]["done"])

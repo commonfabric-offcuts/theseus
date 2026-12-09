@@ -1061,7 +1061,7 @@ class Conversation:
             roots, counts, _ = page_roots(db, actor, topic, limit, before,
                                          include_kept=True, context=context, tag=tag, binding=self.binding)
         stars = topic_stars(db, actor, topic["id"], context) if tag is None and roots and topic["kind"] == "topic" else None
-        items = open_list_items(db, actor, topic, roots[:limit], self._ask_waits, stars=stars)
+        items = open_list_items(db, actor, topic, roots[:limit], self._dossier_wait_kinds(db, actor, topic["id"]) if roots else {}, stars=stars)
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "counts": counts,
                 "commit_seq": int(commit), "next_cursor": list(key(roots[limit - 1])) if len(roots) > limit else None}

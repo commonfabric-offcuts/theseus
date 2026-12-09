@@ -1,3 +1,4 @@
+import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
 import { dossierArchiveLabel } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
@@ -2158,13 +2159,10 @@ function paintStack(section, stack, byId, context) {
   const shown = paintHead(separate ? p.header : cardIn(head), stack, { open: (arrival ? whole : open) && !separate, state, unread, nameOf, doc, separate,
     discloseNew, moreReplies: Boolean(earlierReplies), hasRecord });
   const recordToggle = record !== null ? line(section, 'record', () => {
-    const button = element(doc, 'button', 'stack-earlier stack-record-toggle');
-    button.type = 'button';
-    button.setAttribute('aria-label', 'Record');
-    const label = element(doc, 'span', 'stack-record-label', 'Record');
+    const button = createRecordToggle(doc);
     const preview = element(doc, 'span', 'stack-record-preview');
     preview.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'));
-    button.append(label, preview);
+    button.append(preview);
     return button;
   }) : null;
   if (recordToggle) {

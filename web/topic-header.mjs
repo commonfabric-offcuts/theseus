@@ -1,12 +1,14 @@
+import { waitTotal } from './dossier-waits.mjs';
 // The top of a topic: the outcome's name, the title
 // with a gear that opens Topic settings, and under the title only the topic's
 // note, as a subtitle. Where the topic stands in full, and the form that
 // changes it, are in Topic settings (topic-settings.mjs); the topic's people
 // are its Team, on the title row's right, under the title (item 465).
+import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { STATES, stateLabel, stateTitle, waitingQuestion, waitsOn, managesTopic } from './topic-state.mjs';
 
 // Active, and waiting on nobody: the state that needs no word of its own.
-export const plainActive = topic => (STATES.includes(topic?.state) ? topic.state : 'active') === 'active' && !waitsOn(topic).length;
+export const plainActive = topic => (STATES.includes(topic?.state) ? topic.state : 'active') === 'active' && !waitsOn(topic).length && !waitTotal(topic?.wait_counts);
 
 const ONGOING = /^Ongoing:\s*/;
 
@@ -25,10 +27,11 @@ function stateMark(topic, reader, doc, openQuestion, nameOf) {
   const question = topic.kind === 'conversation' ? waitingQuestion(topic, reader) : null;
   const mark = doc.createElement(question ? 'a' : 'strong');
   mark.className = 'topic-state';
-  mark.dataset.state = waitsOn(topic).length ? 'waiting' : STATES.includes(topic.state) ? topic.state : 'active';
-  if (waitsOn(topic).includes(reader)) mark.classList.add('mine');
+  const mine = waitTotal(topic.wait_counts) > 0;
+  mark.dataset.state = mine || waitsOn(topic).length ? 'waiting' : STATES.includes(topic.state) ? topic.state : 'active';
+  if (mine || waitsOn(topic).includes(reader)) mark.classList.add('mine');
   mark.textContent = stateLabel(topic, reader, nameOf);
-  mark.title = waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
+  mark.title = mine || waitsOn(topic).length || topic.state === 'waiting' ? stateTitle(topic, reader, nameOf) : mark.textContent;
   if (question) {
     mark.href = '?' + new URLSearchParams({ topic: topic.id, message: question });
     if (openQuestion) mark.onclick = event => {
@@ -85,11 +88,18 @@ export function paintSubtitle(subtitle, topic, reader, doc = document, done = nu
 // The title, the subtitle and whether the gear shows. settings is false where
 // no Topic settings apply (a conversation refuses every change they make).
 // done marks the topic Done from ✅ Done (paintSubtitle).
-export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf } = {}) {
+export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf, revisionOfAsk, dossierForAsk } = {}) {
   title.textContent = topic.title;
   const renamable = settings && managesTopic(topic, reader);
   title.classList.toggle('renamable', renamable); title.tabIndex = renamable ? 0 : -1;
-  paintSubtitle(subtitle, topic, reader, doc, settings ? done : null, question, nameOf);
+  let shown;
+  watchAnswerFeedback(subtitle, () => {
+    const projected = topicWaitFeedback(doc, topic, reader, revisionOfAsk, dossierForAsk);
+    const asks = projected.asks ?? [];
+    if (shown && shown.length === asks.length && shown.every((ask, index) => ask === asks[index])) return;
+    shown = asks;
+    paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
+  });
   gear.hidden = !settings;
   if (pencil) pencil.hidden = !renamable || title.hidden;
 }
