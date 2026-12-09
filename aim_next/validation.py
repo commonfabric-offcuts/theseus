@@ -469,8 +469,7 @@ def _view_arguments(name, args):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_agent_dossiers":
             if (not isinstance(cursor, list) or len(cursor) != 2
-                    or any(type(part) is not int for part in cursor)
-                    or cursor[0] not in ((-1, 0, 1) if "focus_wait" in args else (0, 1))
+                    or any(type(part) is not int for part in cursor) or cursor[0] not in (0, 1)
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")
         elif name == "workspace_team_card_topics":

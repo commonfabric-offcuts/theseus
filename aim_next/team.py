@@ -494,9 +494,9 @@ class Team(TeamOutputs):
         here = self._topic(db, actor, args.get("topic_id"))
         if here["workspace_id"] != workspace:
             raise Refusal("FORBIDDEN", "Open the agent view from a topic on its Team")
+        focus = _identifier(args["focus_wait"], "focus_wait") if "focus_wait" in args else None
         self._team_card_members(db, actor, workspace, [member])
         section, cursor = args.get("section"), args.get("cursor")
-        focus = _identifier(args["focus_wait"], "focus_wait") if "focus_wait" in args else None
         if section not in (None, "waiting", "working") or (cursor is not None and section is None):
             raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected agent view section")
         if cursor is not None:
@@ -524,8 +524,9 @@ class Team(TeamOutputs):
                 topic = self._topic(db, actor, topic_id)
                 titles[topic_id] = _prefix(topic["title"].encode("utf-8")[:1025])[0]
             covered_topics.add(topic_id)
+            position = (0, -row["seq"]) if row["message_id"] == focus else (int(topic_id != here["id"]), row["seq"])
             waiting.append(dict(root_id=row["message_id"], topic_id=topic_id, reply_to=reply_to,
-                                position=(-1 if row["message_id"] == focus else int(topic_id != here["id"]), row["seq"])))
+                                position=position))
 
         waiting.sort(key=lambda row: row["position"])
         waiting_roots = {row["root_id"] for row in waiting}
