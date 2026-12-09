@@ -7,7 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output, chosen = '.'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--other-person']);
 const { control, errors, exit } = fixtureControl(fixture);
 const commit = async args => {
   const receipt = await control(args);
@@ -18,10 +18,12 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const [theme, motion, wheel] of [
-    ['light', 'no-preference'], ['dark', 'no-preference'], ['dark', 'reduce'], ['dark', 'no-preference', true],
+  for (const [theme, motion, gesture] of [
+    ['light', 'no-preference'], ['dark', 'no-preference'], ['dark', 'reduce'],
+    ['dark', 'no-preference', 'wheel'], ['dark', 'reduce', 'draft'],
   ]) {
-    const label = theme + '-' + motion + (wheel ? '-wheel' : '');
+    const label = theme + '-' + motion + (gesture ? '-' + gesture : '');
+    const wheel = gesture === 'wheel', openDraft = gesture === 'draft';
     if (!new RegExp(chosen).test(label)) continue;
     const topic = 'window-record-' + label;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop windows' }] });
@@ -81,7 +83,8 @@ try {
       let parent = root;
       for (let i = 0; i < 12; i++) {
         const id = await post(detail(`Workshop detail ${i + 1}.`), {
-          parent, ...(i === 0 && { exchange: 'Room plan' }), ...(i === 6 && { exchange: 'Signs' }), sender: i === 11 ? 'fixture-outside-agent' : agent,
+          parent, ...(!openDraft && i === 0 && { exchange: 'Room plan' }), ...(!openDraft && i === 6 && { exchange: 'Signs' }),
+          sender: openDraft && (i === 0 || i === 9) ? 'fixture-other-person' : i === 11 ? 'fixture-outside-agent' : agent,
         });
         await row(id).waitFor();
         reads.push(id);
@@ -106,6 +109,61 @@ try {
         assert.equal((await (await receipts[i]).json()).status, 'committed');
       }
       await panel.getByText('New since you looked · 2', { exact: true }).waitFor();
+
+      if (openDraft) {
+        await row(reads.at(-1)).evaluate(node => {
+          const body = node.closest('.message-window-body');
+          body.scrollTop += node.getBoundingClientRect().top - body.getBoundingClientRect().bottom + 45;
+        });
+        const first = await post(detail('A new room is available.'), { parent: root });
+        await row(first, stream).waitFor();
+        await panel.getByRole('button', { name: 'Record · 9', exact: true }).press('Enter');
+        const older = row(reads[0], record);
+        await older.getByRole('button', { name: 'Reply', exact: true }).click();
+        const draft = older.locator(`#reply-${reads[0]}-writing-body`);
+        await draft.fill('I can bring the printed room plans.');
+        await draft.evaluate(node => {
+          node.setSelectionRange(2, 5);
+          window.recordDraft = node;
+          window.recordDraftEntry = node.closest('[data-floating-entry]');
+          window.recordDraftParent = window.recordDraftEntry.parentElement;
+        });
+        const named = await post(detail('The room plan is ready.'), { parent: reads[0], exchange: 'Room plan' });
+        await row(named, stream).waitFor();
+        const active = await draft.evaluate(node => ({
+          focus: document.activeElement === node, same: node === window.recordDraft,
+          parent: node.closest('[data-floating-entry]').parentElement === window.recordDraftParent,
+          selection: [node.selectionStart, node.selectionEnd],
+        }));
+        await writeFile(join(output, label + '-draft.json'), JSON.stringify(active));
+        assert.deepEqual(active, { focus: true, same: true, parent: true, selection: [2, 5] });
+        await page.keyboard.type('will');
+        assert.equal(await draft.inputValue(), 'I will bring the printed room plans.');
+        const nextPaint = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const focusToggle = () => panel.locator('.cover-window-record-toggle').evaluate(button => button.focus({ preventScroll: true }));
+        await focusToggle();
+        await nextPaint();
+        assert.ok(await older.evaluate(node => node.parentElement === window.recordDraftParent), 'blur keeps the open draft in place');
+        await older.getByRole('button', { name: 'Close reply, keeping the writing' }).click();
+        await draft.waitFor({ state: 'hidden' });
+        await older.evaluate(node => {
+          node.closest('.message-window-body').querySelector('.cover-window-record-toggle').focus({ preventScroll: true });
+          const selection = document.getSelection(), range = document.createRange();
+          range.selectNodeContents(node.querySelector('.message-preview .md-block'));
+          selection.removeAllRanges();
+          selection.addRange(range);
+        });
+        await nextPaint();
+        assert.ok(await older.evaluate(node => node.parentElement === window.recordDraftParent &&
+          document.getSelection().toString().length > 0), 'a text selection keeps the card in place after the draft closes');
+        await page.evaluate(() => document.getSelection().removeAllRanges());
+        await record.locator('.cover-window-record-exchange').getByRole('heading', { level: 4, name: 'Room plan' }).waitFor();
+        await row(reads[0], record.locator('.cover-window-record-exchange')).waitFor({ state: 'attached' });
+        assert.ok(await older.evaluate(node => node === window.recordDraftEntry), 'the canonical card moves after writing ends');
+        assert.deepEqual(failures, []);
+        console.log(label, 'passed (first exchange leaves the focused draft in place until writing ends)');
+        continue;
+      }
 
       const draftId = reads[1], survivor = reads.at(-1);
       await row(draftId).getByRole('button', { name: 'Reply', exact: true }).click();

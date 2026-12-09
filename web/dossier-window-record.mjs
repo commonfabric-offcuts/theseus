@@ -2,11 +2,12 @@ import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 import { animateRecordFolds, captureRecordFolds, recordFoldAnchor, recordToggle } from './fold-motion.mjs';
 import { foldReadOnArrival } from './stack-order.mjs';
 
-function placeRows(host, rows) {
-  const staying = new Set(rows);
+function placeRows(host, rows, fixed) {
+  const movable = fixed ? rows.filter(row => !fixed.has(row)) : rows;
+  const staying = new Set(movable);
   let next = host.firstElementChild;
-  for (const row of rows) {
-    // Rows moving to the other list should not displace a focused survivor.
+  for (const row of movable) {
+    // Rows staying in place or moving away should not displace a focused survivor.
     while (next && !staying.has(next)) next = next.nextElementSibling;
     if (row !== next) host.insertBefore(row, next);
     next = row.nextElementSibling;
@@ -62,9 +63,21 @@ export class DossierWindowRecord {
       this.finish?.();
     };
     for (const kind of ['pointerdown', 'wheel', 'touchstart']) body.addEventListener(kind, interrupt, { passive: true });
+    body.addEventListener('focusout', () => this.settleGrouping());
     body.addEventListener('keydown', event => {
       if (!event.target.closest?.('input, textarea, select, [contenteditable]') &&
           ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) interrupt();
+    });
+  }
+
+  settleGrouping() {
+    if (!this.groupingPending || this.groupingQueued || this.record.hidden) return;
+    this.groupingQueued = true;
+    this.doc.defaultView.requestAnimationFrame(() => {
+      this.groupingQueued = false;
+      if (!this.groupingPending || this.record.hidden || !this.current()) return;
+      this.paint(this.rows);
+      this.reading();
     });
   }
 
@@ -101,11 +114,12 @@ export class DossierWindowRecord {
     const selection = this.doc.getSelection?.();
     const ranges = selection && !selection.isCollapsed
       ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
-    const held = item => {
+    const inUse = item => {
       const entry = entries.get(item.id);
-      return this.writing(item.id) || item.yours?.note === true || item.acts?.starred === true ||
-        entry.contains(this.doc.activeElement) || ranges.some(range => range.intersectsNode(entry));
+      return this.writing(item.id) || entry.contains(this.doc.activeElement) ||
+        ranges.some(range => range.intersectsNode(entry));
     };
+    const held = item => item.yours?.note === true || item.acts?.starred === true || inUse(item);
     const prior = this.ids;
     const items = cards.map(({ item }) => item);
     const [head, ...replies] = items;
@@ -119,9 +133,10 @@ export class DossierWindowRecord {
     const folding = new Set([...this.ids].filter(id => !prior.has(id)));
     if (folding.size) this.finish?.();
     const open = !this.record.hidden;
-    const before = folding.size ? this.snapshot(cards.map(({ entry }) => entry), open) : null;
+    const before = folding.size || (open && (next || this.groupingPending))
+      ? this.snapshot(cards.map(({ entry }) => entry), open) : null;
     placeRows(this.stream, rows.filter(({ item }) => !this.ids.has(item.id)).map(({ entry }) => entry));
-    this.paintRecord(this.ids.size ? windowExchangeItems(items, this.ids) : [], entries);
+    this.paintRecord(this.ids.size ? windowExchangeItems(items, this.ids) : [], entries, inUse);
     if (!before) return;
     if (open) {
       const anchor = recordFoldAnchor(before);
@@ -136,13 +151,34 @@ export class DossierWindowRecord {
       });
   }
 
-  paintRecord(items, entries) {
+  paintRecord(items, entries, inUse) {
     const grouped = dossierExchangeRows(items, this.exchangeView, 1);
     this.exchangeView = grouped?.view;
+    // Keep an active card and its section in the DOM where the reader used
+    // them. Moving either into the intended order can blur a live editor.
+    const fixed = new Set();
+    for (const item of items) {
+      const entry = entries.get(item.id);
+      if (this.record.hidden || !this.record.contains(entry) || !inUse(item)) continue;
+      fixed.add(entry);
+      if (entry.parentElement !== this.record) fixed.add(entry.parentElement);
+    }
+    this.groupingPending = false;
+    const belongs = (entry, host) => {
+      if (!fixed.has(entry) || entry.parentElement === host) return true;
+      this.groupingPending = true;
+      return false;
+    };
     const groups = new Map(), rows = [];
     for (const row of grouped?.rows ?? items.map(item => ({ item }))) {
-      if (row.item) { rows.push(entries.get(row.item.id)); continue; }
+      if (row.item) {
+        const entry = entries.get(row.item.id);
+        if (belongs(entry, this.record)) rows.push(entry);
+        continue;
+      }
       let group = this.groups.get(row.id);
+      const members = row.items.map(item => entries.get(item.id)).filter(entry => belongs(entry, group));
+      if (!members.length) continue;
       if (!group) {
         group = this.doc.createElement('section');
         group.className = 'cover-window-record-exchange';
@@ -150,12 +186,16 @@ export class DossierWindowRecord {
       }
       const title = group.firstElementChild;
       if (title.textContent !== row.summary.label) title.textContent = row.summary.label;
-      placeRows(group, [title, ...row.items.map(item => entries.get(item.id))]);
+      placeRows(group, [title, ...members], fixed);
       groups.set(row.id, group);
       rows.push(group);
     }
-    placeRows(this.record, rows);
-    for (const [id, group] of this.groups) if (!groups.has(id)) group.remove();
+    placeRows(this.record, rows, fixed);
+    for (const [id, group] of this.groups) {
+      if (groups.has(id)) continue;
+      if (fixed.has(group)) groups.set(id, group);
+      else group.remove();
+    }
     this.groups = groups;
     const count = items.length, words = `Record · ${count}`;
     this.toggle.hidden = !count;

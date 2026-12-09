@@ -59,6 +59,9 @@ export class MessageWindows {
       this.syncScrollLine(body);
       this.scheduleReading();
     }, { ...options, capture: true, passive: true });
+    this.doc.addEventListener('selectionchange', () => {
+      for (const { record } of this.windows.values()) record?.settleGrouping();
+    }, options);
     this.layer.addEventListener('focusin', event => {
       const index = this.moved.get(event.target.closest('[data-floating-entry]')?.dataset.id)?.window
         ?? this.windows.get(event.target.closest('.message-window')?.dataset.windowKey);
@@ -221,6 +224,7 @@ export class MessageWindows {
       if (this.current() && !this.gesture?.active) this.read();
     });
   }
+  writingChanged(id) { this.moved.get(id)?.window.record?.settleGrouping(); }
   isMoved(id) { return this.moved.has(id); }
   placeholder(id) { return this.moved.get(id)?.line; }
   replyHost(id) { return this.moved.get(id)?.footer ?? this.windows.get(id)?.footer; }
