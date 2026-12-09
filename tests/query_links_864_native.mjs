@@ -7,11 +7,12 @@ import { fixtureControl } from './fixture_control.mjs';
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const evidence = process.argv[2]; await mkdir(evidence, { recursive: true });
 const baselineOnly = process.argv.includes('--baseline');
+const slash = process.argv.includes('--slash');
 const child = spawn('/usr/bin/python3', ['tests/fixtures/ui_http.py', '--freshness'], { cwd: process.env.AIM_864_FIXTURE_ROOT ?? process.cwd() });
 const { control, exit } = fixtureControl(child);
 const records = [], failures = [], errors = [], marker = `theseus-864-${process.pid}`;
 let facts, browser, page, profile;
-const target = '?topic=Landing&page=n-864-target', markdown = `[The smoke checks](${target})`;
+const target = (slash ? '/' : '') + '?topic=Landing&page=n-864-target', markdown = `[The smoke checks](${target})`;
 const check = (name, act) => { try { act(); records.push({ name, pass: true }); } catch (error) { failures.push({ name, error: error.stack }); } };
 const ready = () => page.waitForFunction(() => document.body.dataset.ready === 'true');
 try {
@@ -24,6 +25,15 @@ try {
   const root = (await control({ method: 'agent_message', operation_id: '864-message', topic_id: 't-864-source', sender: 'person', whole_topic: true, body: markdown })).result.message_id;
   await control({ method: 'agent_message', operation_id: '864-reply', topic_id: 't-864-source', sender: 'person', body: 'A second message keeps the dossier cover visible.', post_args: { reply_to: root } });
   const choices = (await control({ method: 'agent_message', operation_id: '864-choice-links', topic_id: 't-864-source', sender: 'person', whole_topic: true, body: '[Missing topic](?topic=NoSuch864) [Ambiguous topic](?topic=Ambiguous864) [Named topic](?topic=landing) [Id topic](?topic=t1)' })).result.message_id;
+  let sourceMessage, notice;
+  if (slash) {
+    sourceMessage = (await control({ method: 'agent_message', operation_id: '657-source-message', topic_id: 't1',
+      sender: 'person', whole_topic: true, body: 'The Health notice source.' })).result.message_id;
+    notice = (await control({ method: 'agent_message', operation_id: '657-health-notice', topic_id: 't-864-source',
+      sender: 'person', whole_topic: true,
+      body: `[Open the Health notice source](/?topic=t1&message=${sourceMessage}) [Ordinary path](/foo) [Local path](/etc/passwd)`
+    })).result.message_id;
+  }
   await control({ method: 'stack_act', kind: 'stack.cover', operation_id: '864-cover', sender: facts.actor, message_id: root, args: { nature: 'Tracking', stands: markdown } });
   await control({ method: 'stack_act', kind: 'stack.name', operation_id: '864-stack-name', sender: facts.actor, message_id: root, args: { name: 'Written query links' } });
   await control({ method: 'pipeline', kind: 'pipeline.configure', operation_id: '864-pipeline', target: { workspace_id: 'w1' }, args: { enabled: true } });
@@ -32,7 +42,7 @@ try {
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME, headless: true, args: ['--enable-automation', `--${marker}`] });
   const cdp = await browser.newBrowserCDPSession(); profile = (await cdp.send('Browser.getBrowserCommandLine')).arguments.find(x => x.startsWith('--user-data-dir='))?.slice(16); assert.ok(profile); await cdp.detach();
   for (const width of (baselineOnly ? [1280] : [1280, 390])) {
-    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390 });
+    const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: width === 390, reducedMotion: 'reduce' });
     page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push(error.message));
     const sources = [
       { name: 'message', url: '/?topic=t-864-source', selector: `#messages [data-id="${root}"] .message-preview` },
@@ -57,7 +67,22 @@ try {
       assert.match(await sheet.innerText(), /Actual864 destination/);
       assert.equal(await page.locator('#topic-title').textContent(), 'Landing', 'page opens in its recorded topic');
       records.push({ name: key + ' native press opens actual owner page', pass: true, url: page.url() });
-      await page.screenshot({ path: `${evidence}/${key}.png`, fullPage: true });
+      await sheet.screenshot({ path: `${evidence}/${key}.png`, animations: 'disabled' });
+    }
+    if (slash && !baselineOnly) {
+      await page.goto(facts.origin + '/?topic=t-864-source'); await ready();
+      const host = page.locator(`#messages [data-id="${notice}"] .message-preview`);
+      const anchor = host.getByRole('link', { name: 'Open the Health notice source' });
+      await anchor.waitFor();
+      assert.equal(await host.locator('a').count(), 1, 'other slash paths remain text');
+      assert.equal(new URL(await anchor.getAttribute('href'), facts.origin).searchParams.get('message'), sourceMessage);
+      if (width === 390) await anchor.tap(); else await anchor.click();
+      await page.locator('#reader[open] #source-body').getByText('The Health notice source.').waitFor();
+      assert.equal(context.pages().length, 1, 'the source opens in the existing tab');
+      records.push({ name: `${width}-slash form opens the exact Health notice source`, pass: true });
+      await page.locator('#reader[open]').screenshot({
+        path: `${evidence}/${width}-message-destination.png`, animations: 'disabled'
+      });
     }
     if (!baselineOnly) {
       for (const [label, message] of [['Missing topic', 'No topic is named NoSuch864'], ['Ambiguous topic', 'Two or more topics are named Ambiguous864']]) {

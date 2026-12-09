@@ -9,10 +9,12 @@ const { control, exit, errors } = fixtureControl(fixture);
 let browser;
 try {
   const { origin, agent, actor } = await control({ method: 'ready' });
+  const noticeTopic = 't-67500000000000000000000000000000';
   await control({ method: 'actor_name', actor_id: agent, name: 'kalyan' });
   await control({ method: 'navigation_topics', topics: [
     { id: 'health-post', title: 'Release handoff', participants: [agent] },
     { id: 'health-answer', title: 'Release receipts' },
+    { id: noticeTopic, title: 'Unanswered release post', participants: [agent] },
   ] });
   const post = await control({
     method: 'agent_message', operation_id: 'health-link-post', sender: 'person',
@@ -92,6 +94,24 @@ try {
   await card.getByText('Answered in another dossier', { exact: true }).waitFor();
   assert.equal(await card.locator('.message-answered-in a').count(), 0);
   process.stdout.write('The link showed author, dossier and time, ellipsized at 300 characters, opened the answer, and hid details when inaccessible.\n');
+
+  const originalWords = 'Please check the deployment notes.';
+  const notice = await control({ method: 'health_post_notice', topic_id: noticeTopic, body: originalWords });
+  await page.goto(`${origin}/?topic=${noticeTopic}`);
+  const noticeCard = page.locator(`.message-card[data-id="${notice.notice_id}"]`);
+  const openPost = noticeCard.getByRole('link', { name: 'Open the post', exact: true });
+  await openPost.waitFor();
+  const destination = new URL(await openPost.getAttribute('href'), origin);
+  assert.equal(destination.searchParams.get('topic'), noticeTopic);
+  assert.equal(destination.searchParams.get('message'), notice.post_id);
+  const reader = page.locator('#reader[open]');
+  for (let opening = 0; opening < 2; opening++) {
+    await openPost.click();
+    await reader.locator('#source-body').getByText(originalWords, { exact: true }).waitFor();
+    await reader.getByRole('button', { name: 'Close reader' }).click();
+    await reader.waitFor({ state: 'hidden' });
+  }
+  process.stdout.write('The Health notice opened the original post in the Reader.\n');
 } finally {
   await browser?.close();
   fixture.stdin.end();

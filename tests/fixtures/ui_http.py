@@ -1129,6 +1129,23 @@ def main():
                         answer = command("message.answered_in", request["operation_id"],
                                          {"answer_id": request["answer_id"]}, {"message_id": request["post_id"]},
                                          sender="fixture-notebook-agent")
+                    elif freshness and request["method"] == "health_post_notice":
+                        from unittest.mock import patch
+
+                        topic_id = request["topic_id"]
+                        command("pipeline.configure", "health-notice-pipeline", {"enabled": True, "ships_in_releases": True},
+                                {"workspace_id": "w1"}, {"pipeline_revision": 0})
+                        now = int(time.time() * 1000)
+                        with patch("aim_next.conversation._now_ms", return_value=now - 15 * 60_000):
+                            post = command("message.post", "health-notice-post", {
+                                "body": request["body"], "addressees": ["fixture-notebook-agent"], "intent": "tell",
+                            }, {"topic_id": topic_id})
+                        store().settle_health_due(now)
+                        with sqlite3.connect(str(path)) as db:
+                            notice_id, = db.execute(
+                                "SELECT id FROM messages WHERE author_id='theseus' AND topic_id=? "
+                                "AND body LIKE 'Health: % answered this post after %'", (topic_id,)).fetchone()
+                        answer = {"notice_id": notice_id, "post_id": post["result"]["message_id"]}
                     elif freshness and request["method"] == "attachment_removal_preview":
                         from aim_next import media_removal
                         sender = "fixture-notebook-agent"

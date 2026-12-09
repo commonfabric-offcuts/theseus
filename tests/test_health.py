@@ -1484,16 +1484,41 @@ class ReleaseGapCase(PipelineCase):
             self.assertNotIn(agent_post, [row['message_id'] for row in posts])
             self.assertNotIn('owner_posts', self.store.view('outsider', 'health', {}))
             self.assertIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
-            self.store.settle_health_due(recent + 301_000)
-            notices = self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' AND body LIKE 'Health: agent-a has not answered%'")
-            self.assertEqual(len(notices), 1)
-            self.assertIn('&message=' + owner_post, notices[0][1])
             for author in ('agent-b', 'agent-a'):
                 self.post('I checked it.', actor=author, reply_to=owner_post, reply_without_quote='The complete update.')
                 if author == 'agent-b':
                     self.assertIn('owner_posts', self.store.view('agent-a', 'health', {}))
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health', {}))
             self.assertNotIn('owner_posts', self.store.view('agent-a', 'health_light', {})['red'])
+
+    def test_owner_post_notice_waits_fifteen_minutes_and_links_to_the_source(self):
+        self.committed(self.on(ships_in_releases=True))
+        waiting = self.post('Please check this drop.', actor='owner',
+                            addressees=['agent-a'], intent='tell')
+        answered = self.post('Please check the receipts.', actor='owner',
+                             addressees=['agent-a'], intent='tell')
+        sent_at, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (waiting,))[0]
+
+        def post_notices():
+            return self.sql("SELECT topic_id,body FROM messages WHERE author_id='theseus' "
+                            "AND body LIKE 'Health: % answered this post after %'")
+
+        for elapsed_ms in (360_000, 600_000, 899_999, 900_000):
+            instant = sent_at + elapsed_ms
+            with mock.patch('aim_next.delivery._now_ms', return_value=instant):
+                self.store.settle_health_due(instant)
+                if elapsed_ms < 900_000:
+                    self.assertEqual(post_notices(), [])
+                if elapsed_ms == 600_000:
+                    self.post('The receipts match.', actor='agent-a', reply_to=answered,
+                              reply_without_quote='The complete update.')
+
+        self.assertEqual(post_notices(), [
+            ('t1', f'Health: agent-a has not answered this post after fifteen minutes. '
+                   f'[Open the post](?topic=t1&message={waiting}).'),
+        ])
+        self.store.settle_health_due(sent_at + 16 * 60_000)
+        self.assertEqual(len(post_notices()), 1)
 
     def test_health_answer_link_clears_only_one_watch_and_reopens_on_retraction(self):
         self.committed(self.on(ships_in_releases=True))
@@ -1608,7 +1633,8 @@ class ReleaseGapCase(PipelineCase):
         self.participation('agent-b', True)
         post = self.post('Please both check the queue.', actor='owner',
                          addressees=['agent-a', 'agent-b'], intent='tell')
-        deadline, = self.sql("SELECT DISTINCT deadline_ms FROM health_watches WHERE source_id=?", (post,))[0]
+        sent_at, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (post,))[0]
+        deadline = sent_at + 900_000
         with mock.patch('aim_next.delivery._now_ms', return_value=deadline):
             self.assertEqual(self.store.settle_health_due(deadline)['status'], 'settled')
             self.store.settle_health_due(deadline)
