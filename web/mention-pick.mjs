@@ -79,7 +79,7 @@ export class MentionPick {
       row.id = `${this.list.id}-${index}`; row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(index === this.active));
       row.dataset.token = token;
-      const detail = opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
+      const detail = person.choiceLabel || opaquePersonId(person.id) ? '' : token === person.id ? person.name : person.id;
       const label = person.choiceLabel?.() ?? token;
       row.dataset.label = label;
       paintActorChoice(row, person.id, `@${label}${detail && detail !== token ? ' · ' + detail : ''}`);

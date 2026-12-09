@@ -1,3 +1,4 @@
+import { ComposeBar } from '../web/compose-bar.mjs';
 import { actorChoice } from '../web/actor-names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,12 +81,12 @@ test('a team is read whole, page after page, for its outcome', async () => {
   assert.deepEqual(api.calls.map(([, args]) => [args.workspace_id, args.cursor ?? null]), [['w1', null], ['w1', 'a0099']]);
 });
 
-test('names become options valued by id, labelled by name and kind, each id once', t => {
+test('suggestions show registered names and kind while keeping each id once', t => {
   dom(t);
   const list = new Element('datalist');
   list.append(new Element('option'));
   fillNames(list, [{ id: 'fable', name: 'Fable', kind: 'agent' }, { id: 'tony', name: 'tony', kind: 'human' }, { id: 'fable', name: 'Again', kind: 'agent' }, { id: 'bare' }]);
-  assert.deepEqual(list.children.map(option => [option.value, option.label ?? null]), [['fable', 'Fable · agent'], ['tony', 'human'], ['bare', null]]);
+  assert.deepEqual(list.children.map(option => [option.value, option.label ?? null]), [['Fable', 'agent'], ['tony', 'human'], ['bare', null]]);
   fillNames(list, []);
   assert.deepEqual(list.children, []);
 });
@@ -105,6 +106,82 @@ test('person suggestions carry public choices and keep equal names from naming e
   assert.equal(nameEntered(field, 'Cynthia'), null);
   assert.equal(nameEntered(field, names[0]), other.id);
   assert.equal(nameEntered(field, names[1]), cynthia.id);
+});
+
+test('agent suggestions disambiguate case-insensitive matches and keep the exact selection', t => {
+  dom(t);
+  const first = { id: 'coder-2', name: 'Coder 2', kind: 'agent' };
+  const second = { id: 'coder-2-2', name: 'coder 2', kind: 'agent' };
+  const third = { id: 'coder-2-9', name: 'coder 2', kind: 'agent' };
+  const list = new Element('datalist');
+  let input;
+  const field = { list: { get options() { return list.children; } },
+    addEventListener(_event, listener) { input = listener; } };
+  bindNameField(field);
+  fillNames(list, [second, first, third]);
+  assert.deepEqual(list.children.map(option => option.value), ['coder 2 · olive 2', 'Coder 2 · olive 1', 'coder 2 · olive 3']);
+  assert.equal(nameEntered(field, 'Coder 2'), null);
+  assert.equal(nameEntered(field, 'coder-2-2'), second.id, 'an explicitly typed handle still works');
+  const bar = Object.assign(Object.create(ComposeBar.prototype), { naming: { field }, typed: new Map(), settle() {} });
+  bar.writes('first reply');
+  field.value = 'coder 2 · olive 2'; input();
+  assert.equal(nameEntered(field, field.value), second.id);
+  bar.writes('second reply');
+  field.value = 'coder 2 · olive 3'; input();
+  fillNames(list, [second, third]);
+  bar.writes('first reply');
+  assert.equal(field.value, 'coder 2 · olive 2');
+  assert.equal(nameEntered(field, field.value), null, 'a changed roster may not retarget a restored choice');
+  input();
+  assert.equal(nameEntered(field, field.value), third.id);
+});
+
+test('a registered name matching another actor’s handle stays separately selectable', t => {
+  dom(t);
+  const handle = { id: 'coder-2', name: 'First agent', kind: 'agent' };
+  const named = { id: 'second-agent', name: 'coder-2', kind: 'agent' };
+  const list = new Element('datalist');
+  fillNames(list, [handle, named]);
+  const field = { list: { options: list.children } };
+  assert.equal(nameEntered(field, 'coder-2'), handle.id);
+  assert.equal(nameEntered(field, list.children[1].value), named.id);
+  assert.notEqual(list.children[1].value, handle.id);
+});
+
+test('generated choices leave registered labels available and resolve to their original actors', t => {
+  dom(t);
+  const roster = [
+    { id: 'agent-a', name: 'Reviewer', kind: 'agent' },
+    { id: 'agent-b', name: 'reviewer', kind: 'agent' },
+    { id: 'agent-c', name: 'REVIEWER · olive 1', kind: 'agent' },
+    { id: 'agent-d', name: 'Reviewer · olive 1 (2)', kind: 'agent' },
+  ];
+  const list = new Element('datalist');
+  const field = { list: { get options() { return list.children; } } };
+  const labels = () => Object.fromEntries(list.children.map(option => [option.dataset.actorId, option.value]));
+  fillNames(list, roster);
+  const expected = labels();
+  assert.deepEqual(expected, {
+    'agent-a': 'Reviewer · olive 1 (3)', 'agent-b': 'reviewer · olive 2',
+    'agent-c': 'REVIEWER · olive 1', 'agent-d': 'Reviewer · olive 1 (2)',
+  });
+  fillNames(list, [...roster].reverse());
+  assert.deepEqual(labels(), expected);
+  for (const [id, value] of Object.entries(expected)) {
+    assert.equal(nameEntered(field, value), id);
+  }
+});
+
+test('an agent and a person can both choose the same name and colour label', t => {
+  dom(t);
+  const agent = { id: 'fable', name: 'Morgan', kind: 'agent' };
+  const person = { id: 'p-' + '3'.repeat(32), name: 'morgan', kind: 'human' };
+  const list = new Element('datalist');
+  fillNames(list, [person, agent]);
+  const field = { list: { options: list.children } };
+  assert.deepEqual(list.children.map(option => option.value), ['morgan · green (2)', 'Morgan · green']);
+  assert.equal(nameEntered(field, 'Morgan · green'), agent.id);
+  assert.equal(nameEntered(field, 'morgan · green (2)'), person.id);
 });
 
 test('topic suggestions use the directory colors and a pending choice cannot change people', t => {
@@ -222,7 +299,7 @@ test('duplicate display names are distinguished, Return refuses ambiguity, and a
     { id: 'one', name: 'Codex' }, { id: 'two', name: 'codex' }],
     add: async id => { sent.push(id); return { status: 'committed' }; } });
   panel.paint([], true); panel.toggle(true);
-  assert.deepEqual(offered(host), ['Codex (one)', 'codex (two)']);
+  assert.deepEqual(offered(host), ['Codex · olive 1', 'codex · olive 2']);
   field(host).value = 'codex'; enter(host); await new Promise(setImmediate);
   assert.deepEqual(sent, []);
   assert.match(notice(host), /More than one/);

@@ -234,6 +234,11 @@ test('a reply card names the author of the message it answers and how it begins'
   assert.equal(replyLine({ reply_to: 'm-1', reply_to_author: 'fable', reply_to_excerpt: '' }), 'Replying to fable');
 });
 
+test('a reply line uses the registered name of a renamed agent', () => {
+  const item = { reply_to: 'm-1', reply_to_author: 'coder-2-2' };
+  assert.equal(replyLine(item, { nameOf: id => id === 'coder-2-2' ? 'coder 2' : undefined }), 'Replying to coder 2');
+});
+
 test('a reply begun with a quote still goes to the author it was offered', t => {
   const previous = globalThis.window;
   globalThis.window = { getSelection: () => null };
