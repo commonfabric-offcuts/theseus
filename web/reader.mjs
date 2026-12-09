@@ -22,6 +22,7 @@ import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs'
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { drawPassages, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
 import { paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
 import { addressedTo } from './at-names.mjs';
@@ -646,7 +647,9 @@ export class Reader {
   // words its agent author changed after this person read them show struck through where they stood (item 614).
   drawSource(body) {
     const source = this.source, page = source?.source_ref?.kind === 'memory' && this.callbacks.pageImage;
-    drawPassages(this.sourceBody, body, document, { replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
+    const editablePlain = Boolean(this.callbacks.editableSource?.(source));
+    this.sourceBody.classList.toggle('edit-own-source', editablePlain);
+    drawPassages(this.sourceBody, body, document, { editablePlain, replyBasis: source?.source_ref?.kind === 'message' ? source.reply_basis : undefined, agentReply: source?.author_kind === 'agent' && Boolean(source?.reply_to), copyFences: true, struck: source?.source_ref?.kind === 'message' ? source.struck : null,
       showChanges: source?.source_ref?.kind !== 'message' || (this.callbacks.messageChanges?.()?.shown(source.source_ref.id, revisionOf(source)) ?? true),
       notebook: source?.source_ref?.kind === 'memory',
       displayRules: source?.source_ref?.kind === 'message' ? this.callbacks.displayRules?.() ?? [] : [],
@@ -1450,14 +1453,16 @@ export class Reader {
   startEdit(editing) {
     this.editing = editing;
     this.disarm();
+    const scrollTop = this.sourceBody.scrollTop;
     this.sourceBody.hidden = true;
     this.endLine?.remove();
-    this.$('message-edit').hidden = false;
+    const host = this.$('message-edit');
+    host.hidden = false;
     this.dialog.dataset.editing = 'true';
     this.stepsBefore = ['previous-message', 'next-message'].map(id => this.$(id).disabled);
     for (const id of ['previous-message', 'next-message']) this.$(id).disabled = true;
-    editing.field.focus();
-    editing.field.setSelectionRange(editing.field.value.length, editing.field.value.length);
+    focusMessageEdit(editing.field, editing.point);
+    host.scrollTop = scrollTop;
   }
   stopEdit() {
     if (!this.editing) return;

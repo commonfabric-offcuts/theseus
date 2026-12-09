@@ -99,17 +99,26 @@ try {
     await nextBody.waitFor({state:'visible'});await press(nextBody);await nextReply.waitFor({state:'visible'});
     await ownReply.waitFor({state:'hidden'});assert.equal(await reply.isVisible(),true,'saved writing stays visible');
     await press(ownBody);await ownReply.waitFor({state:'visible'});await nextReply.waitFor({state:'hidden'});
-    await press(ownBody); await page.waitForSelector('#message-edit textarea');
-    assert.equal(await page.locator('#message-edit textarea').inputValue(), `Own message ${width}`);
-    await page.keyboard.press('Escape'); await page.locator('#reader-close').click();
-    // A native mouse double click on another author's message opens Reader.
-    if (width > 760) {
-      const otherReply = page.locator(`[id="reply-${ids[2]}-writing-body"]`);
-      await otherReply.focus(); await page.keyboard.press('Escape');
-      await page.locator(`[data-id="${ids[2]}"] > .message-preview`).dblclick();
-      await page.waitForSelector('#reader[open]');
-      assert.equal(await page.locator('#reader').getAttribute('data-editing'), null);
+    if (width < 760) {
+      await press(ownBody); await page.waitForSelector('#reader[open]');
+      assert.equal(await page.locator('#reader').getAttribute('data-editing'), null, 'touch opens the Reader without editing');
       await page.locator('#reader-close').click();
+    } else {
+      const hit = await ownBody.evaluate(node => {
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+        let text;
+        while ((text = walker.nextNode()) && !text.data.includes('Own message')) {}
+        const range = document.createRange();
+        range.setStart(text, 4); range.setEnd(text, 5);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + 1, y: rect.top + rect.height / 2 };
+      });
+      await page.mouse.dblclick(hit.x, hit.y);
+      const edit = page.locator(`[data-id="${ownId}"] .message-edit-in-card textarea`);
+      await edit.waitFor();
+      assert.equal(await edit.inputValue(), `Own message ${width}`);
+      await edit.press('Escape');
+      assert.equal(await page.locator('#reader').evaluate(el => el.open), false);
     }
     results.push({width,round2:{oneEmptyField:true,savedWritingRetained:true,heightResets:true}});
     await context.close();

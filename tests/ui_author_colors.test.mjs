@@ -305,7 +305,12 @@ test('nothing on the page wears a colored left edge or bar', () => {
     assert.match(shadow, /^inset /);
     assert.equal(x, 0, 'paper inset never adds a left-edge offset: ' + shadow);
   }
-  const insets = [...css.matchAll(/box-shadow\s*:\s*([^;}]+)/g)].flatMap(m => m[1].split(/,(?![^(]*\))/)).map(shadow => shadow.trim()).filter(shadow => shadow !== 'var(--stack-cover-inset)' && /\binset\b/.test(shadow));
+  // The approved edit underline is a 1 px bottom edge on the field alone.
+  const editField = /^\.message-edit-field\s*\{[^}]+\}/m;
+  const underline = /box-shadow:\s*inset 0 -1px var\(--accent\);/;
+  assert.match(css.match(editField)?.[0] ?? '', underline);
+  const checked = css.replace(editField, rule => rule.replace(underline, ''));
+  const insets = [...checked.matchAll(/box-shadow\s*:\s*([^;}]+)/g)].flatMap(m => m[1].split(/,(?![^(]*\))/)).map(shadow => shadow.trim()).filter(shadow => shadow !== 'var(--stack-cover-inset)' && /\binset\b/.test(shadow));
   for (const shadow of insets) {
     const [x, y] = shadow.split(/\s+/).filter(word => /^-?[\d.]+[a-z%]*$/.test(word)).map(parseFloat);
     assert.ok(x === 0 && y === 0, `no inset shadow draws a bar: ${shadow}`);

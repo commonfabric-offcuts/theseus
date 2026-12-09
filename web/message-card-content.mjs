@@ -54,9 +54,11 @@ export function paintCardWords(card, item, options = {}) {
   let words = card.querySelector(':scope > .message-preview');
   if (!words) { words = doc.createElement('span'); words.className = 'message-preview'; card.append(words); }
   const { revision, ...visualOptions } = options;
-  const key = JSON.stringify([item.body, visualOptions]);
+  const editablePlain = card.classList.contains('own-message');
+  const key = JSON.stringify([item.body, visualOptions, editablePlain]);
   if (painted.get(words) !== key) {
-    formatWords(words, item.body, options); painted.set(words, key);
+    formatWords(words, item.body, { ...options, editablePlain });
+    painted.set(words, key);
   } else adoptWordsRevision(words, revision);
   let cue = card.querySelector(':scope > .message-preview-cue');
   if (item.preview === true && !cue) {

@@ -6331,7 +6331,7 @@ async function editClick890(options = {}) {
   if (!options.realEdit) f.runObservation('editMessage = async (id, opener) => edits890.push([id, opener]);');
   edits = f.runObservation('edits890');
   const emit = (type, target = words, props = {}) => {
-    const event = { type, target, button: 0, pointerType: 'mouse', pointerId: 1, detail: 1, clientX: 20, clientY: 30, timeStamp: 1000,
+    const event = { type, target, button: 0, pointerType: 'touch', pointerId: 1, detail: 1, clientX: 20, clientY: 30, timeStamp: 1000,
       preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, stopImmediatePropagation() { this.stopped = this.immediate = true; }, ...props };
     for (const [kind, name, fn, options] of f.events) if (kind === 'document-handler' && name === type && (options === true || options?.capture)) { fn(event); if (event.immediate) break; }
     if (!event.stopped && type === 'click' && target !== card && target !== overlay) target.onclick?.(event);
@@ -6349,19 +6349,18 @@ test('907 R2 a failed card source read falls back to the Reader without starting
   x.f.runObservation('cardReplies').open=async()=>{throw Error('This message is not available to you.');};
   x.click();await settle();assert.equal(x.opened(),1);assert.equal(x.overlay.open,true);assert.equal(x.edits.length,0);
 });
-test('907 first body click opens only its reply; the second opens Reader and shared Edit once', async () => {
+test('654 first touch opens its reply and a second opens Reader without Edit', async () => {
   const x = await editClick890(); x.click();
   assert.equal(x.inlineOpens(), 1); assert.equal(x.opened(), 0); await settle();
   const second = x.click(x.words, { timeStamp: 1400, clientX: 26 }); await settle();
   assert.equal(second.defaultPrevented, true); assert.equal(x.opened(), 1);
-  assert.equal(x.edits.length, 1); assert.equal(x.edits[0][0], 'm890');
-  assert.equal(x.edits[0][1], x.f.get('reader-menu'));
+  assert.equal(x.edits.length, 0);
 });
 test('907 double click while the reply read waits opens Reader only after that reply arrives', async () => {
   const x = await editClick890(), held = x.hold(); x.click();
   const second = x.click(x.words, { timeStamp: 1100, detail: 2 });
   assert.equal(second.defaultPrevented, true); assert.equal(x.opened(), 0);
-  held.resolve(); await settle(); assert.equal(x.opened(), 1); assert.equal(x.edits.length, 1);
+  held.resolve(); await settle(); assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
 });
 test('907 double-click timing and travel boundaries apply while the first reply read waits', async () => {
   for (const [props, accepted] of [[{ timeStamp: 1400, clientX: 26 }, true], [{ timeStamp: 1401 }, false],
@@ -6376,7 +6375,7 @@ test('907 another author opens Reader without Edit; touch uses the same click mo
     const x = await editClick890(own ? {} : { author: 'another-person' });
     x.click(x.words, { pointerType: 'touch' }); await settle();
     x.click(x.words, { pointerType: 'touch', timeStamp: 1100 }); await settle();
-    assert.equal(x.opened(), 1); assert.equal(x.edits.length, own ? 1 : 0);
+    assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
   }
 });
 test('907 controls retain their actions and a drag never becomes a body click', async () => {
@@ -6422,16 +6421,14 @@ async function editFinish890() {
   };
   return { ...x, commands, conflict() { conflict = true; } };
 }
-for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2 ' + ending + ' after second-click Edit keeps Reader focus exactly as its More Edit does', async () => {
-  for (const entry of ['Reader More', 'second click']) {
+for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('890 Build2 ' + ending + ' after Reader More Edit restores focus', async () => {
+  {
+    const entry = 'Reader More';
     const x = await editFinish890(), { f } = x;
     try {
-      if (entry === 'second click') { x.click(); await settle(); x.click(x.words, { timeStamp: 1100 }); }
-      else {
-        await f.owners().marks.open(f.registry, { kind: 'message', id: 'm890' }, { opener: x.card });
-        f.runObservation('globalThis.choices890 = null; openMessageMenu = options => { choices890 = options.items; }; openReaderMenu();');
-        await f.runObservation("choices890.find(item => item.label === 'Edit').act()");
-      }
+      await f.owners().marks.open(f.registry, { kind: 'message', id: 'm890' }, { opener: x.card });
+      f.runObservation('globalThis.choices890 = null; openMessageMenu = options => { choices890 = options.items; }; openReaderMenu();');
+      await f.runObservation("choices890.find(item => item.label === 'Edit').act()");
       await settle();
       const session = f.runObservation('messageEdit'); assert.ok(session, entry + ' starts a real edit');
       const host = f.get('message-edit'), field = host.children[0];
@@ -8496,14 +8493,17 @@ for (const conversation of [false, true]) test(`923 actual app read trace reache
   assert.equal(trace.filter(call => call.name === 'conversation').length, 1);
 });
 
-// Real app listeners on the Reader source body; the fixture only supplies DOM
-// propagation. Shared descriptors and (above) all four real Edit endings run.
+// The actual document listeners and editor run here. The fixture supplies
+// mouse capabilities and a known hit. Native caret placement is covered separately.
 function readerText909(x) {
   const body = x.f.get('source-body'); x.overlay.append(body);
+  x.f.reader.sourceBody = body;
   const words = x.control('span', body); words.textContent = x.item.body;
+  x.f.runObservation("window.matchMedia = () => ({ matches: true }); window.setTimeout = fn => fn();");
+  x.f.runObservation('hit => { messageEditPoint = node => node === hit.parentElement ? { text: hit.textContent, offset: 2 } : null; }')(words);
   return { body, words, emit(type, target = words, props = {}) {
-    const event = { target, button: 0, detail: 2, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...props };
-    body.handlers[type]?.(event); return event;
+    x.emit('pointerdown', target, { pointerType: 'mouse' });
+    return x.emit(type, target, { pointerType: 'mouse', detail: 2, ...props });
   } };
 }
 test('909 Reader own-text double click uses More Edit and replaces word selection without reopening', async () => {
@@ -8614,7 +8614,7 @@ test('929 Space uses the card action once; repeat, modifiers and nested fields k
   x.card.handlers.keydown({ target: x.card, key: ' ', preventDefault() {} }); await settle();
   assert.equal(x.inlineOpens(), 1); assert.equal(x.opened(), 0);
   x.card.handlers.keydown({ target: x.card, key: ' ', preventDefault() {} }); await settle();
-  assert.equal(x.opened(), 1); assert.equal(x.edits.length, 1);
+  assert.equal(x.opened(), 1); assert.equal(x.edits.length, 0);
 });
 
 // 933: actual app/OutlineRail/OutcomeChanges. Read-port answers only; no
