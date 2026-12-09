@@ -42,8 +42,8 @@ const pressTab = (menu, shiftKey = false) => {
   const e = { key: 'Tab', shiftKey, preventDefault() { this.prevented = true; } }; menu.tab(e); return e;
 };
 
-test('890 own editable bar starts with the shared pencil before Reply and More', () => {
-  const f = fixture(); assert.deepEqual(visible(f.menu), ['edit', 'reply', 'more']);
+test('663 own editable bar starts with the shared pencil and offers More', () => {
+  const f = fixture(); assert.deepEqual(visible(f.menu), ['edit', 'more']);
   const pencil = f.menu.buttons.edit;
   assert.equal(pencil.title, 'Edit'); assert.equal(pencil.getAttribute('aria-label'), 'Edit');
   assert.equal(pencil.children[0].getAttribute('data-glyph'), 'pencil');
@@ -54,13 +54,14 @@ test('890 Edit precedes every other offered bar control in DOM and keyboard orde
   const f = fixture(); f.doc.activeElement = f.card;
   assert.equal(pressTab(f.menu).prevented, true);
   assert.equal(f.doc.activeElement.dataset.act, 'edit');
-  pressTab(f.menu); assert.equal(f.doc.activeElement.dataset.act, 'reply');
+  pressTab(f.menu); assert.equal(f.doc.activeElement.dataset.act, 'more');
   pressTab(f.menu, true); assert.equal(f.doc.activeElement.dataset.act, 'edit');
   pressTab(f.menu, true); assert.equal(f.doc.activeElement === f.card, true);
 });
 for (const [label, options] of [['other author', { author: 'other890' }], ['agent reader', { kind: 'agent' }], ['unavailable', { unavailable: true }], ['reached', { reached: true }]]) {
   test('890 Edit is absent for ' + label, () => {
     const f = fixture(options); assert.equal(visible(f.menu).includes('edit'), false); f.menu.act('edit');
+    assert.equal(visible(f.menu).includes('reply'), true);
     assert.deepEqual(f.calls.filter(([name]) => name === 'edit'), []);
   });
 }

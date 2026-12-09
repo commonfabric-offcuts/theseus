@@ -257,6 +257,8 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 .color-picker .swatch-name{display:block;font-size:.72rem;line-height:1.2;color:var(--ink);text-align:center}
 /* A tap on a phone leaves no wash over the picker, the card whose name opened it, or a person's pill; focus rings stay. */
 .color-picker button,.message-card.agent-card,.message-card.person-card,.person-pill .pill-name{-webkit-tap-highlight-color:transparent}
+/* A tap that opens Edit keeps the own card's background and the field's soft tint. */
+.message-card.own-message{-webkit-tap-highlight-color:transparent}
 /* Nor over the Team panel's invite (agent-invite.mjs): its chips and glyphs show their own pressed state. */
 .team-invite button{-webkit-tap-highlight-color:transparent}
 .color-picker .swatch-default{width:auto;border:1px solid var(--line);font-size:.85rem}
@@ -1998,6 +2000,10 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .message-retracted { font-weight: 500; }
 
 /* Reply completion follows the writing in every composer. */
+.mention-issue{margin:.25rem .4rem 0;color:color-mix(in srgb,var(--warn) 45%,var(--ink));font-size:.8rem;overflow-wrap:anywhere}
+.mention-issue button{padding:.12rem .25rem;color:var(--accent);font:inherit;text-decoration:underline;text-underline-offset:.16em;border-radius:.25rem}
+.mention-issue button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+@media(pointer:coarse){.mention-issue button{min-width:44px;min-height:44px}}
 .mention-pick{display:flex;flex-direction:column;gap:.15rem;max-width:100%;max-height:13rem;overflow:auto;flex-shrink:0;padding:.3rem;border:1px solid var(--line);border-radius:.6rem;background:var(--panel);box-shadow:0 .4rem 1.2rem rgba(0,0,0,.12)}
 .mention-pick[hidden]{display:none}.mention-pick>button{white-space:normal;min-width:0;max-width:100%;min-height:2.5rem;padding:.4rem .6rem;border:0;border-radius:.4rem;text-align:left;overflow-wrap:anywhere;background:transparent;color:var(--ink);cursor:pointer}
 .mention-pick>button[aria-selected=true],.mention-pick>button:hover{background:var(--soft)}.mention-pick>p{margin:.3rem .4rem;font-size:.8rem;color:var(--muted)}
