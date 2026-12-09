@@ -28,6 +28,7 @@ import { railDrawer } from './rail-drawer.mjs';
 import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
+import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
@@ -583,13 +584,21 @@ export class Shell {
     const controller = this.confirming = confirm ? new AbortController() : null;
     const page = this.page;
     let build, allowed, failure, sourceReads, sourceReadTimer;
+    let waitingForBuild = true;
     const releaseSource = () => {
       clearTimeout(sourceReadTimer);
       if (this.peopleFenced || epoch !== this.peopleMoveEpoch) sourceReads?.cancel();
       else sourceReads?.release();
       sourceReads = null;
     };
-    controller?.signal.addEventListener('abort', releaseSource, { once: true });
+    let cancelMove;
+    const cancelled = controller && new Promise(resolve => {
+      cancelMove = () => {
+        releaseSource();
+        resolve({ cancelled: true });
+      };
+      controller.signal.addEventListener('abort', cancelMove, { once: true });
+    });
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
@@ -598,15 +607,34 @@ export class Shell {
         if (sourceReads) sourceReadTimer = setTimeout(releaseSource, 5000);
         const snapshot = this.prepareOpening(way);
         const opening = this.opening;
-        build = await this.waitForBuild(() => {
-          this.dropOpening();
+        let retried = false;
+        const buildCheck = this.waitForBuild(() => {
+          retried = true;
+          if (!confirm) this.dropOpening();
           releaseSource();
           this.reconnectingTo(this.owed ?? way);
-        }, way.timing);
-        if (confirm && current()) {
+        }, way.timing, () => waitingForBuild);
+        // An access refusal can settle a click without a build. Keep the read
+        // alive through retries, but require the usual fences for success.
+        const refusal = confirm && snapshot && new Promise(resolve => {
+          snapshot.catch(error => {
+            if (unavailableTopicLink(error) && error.details?.instance_id === opening.binding.instance_id) {
+              resolve({ error });
+            }
+          });
+        });
+        const result = cancelled ? await Promise.race([
+          buildCheck.then(build => ({ build })), cancelled, ...(refusal ? [refusal] : []),
+        ]) : { build: await buildCheck };
+        waitingForBuild = false;
+        build = result.build;
+        if (result.error || result.cancelled) this.reconnecting(false);
+        if (retried) this.dropOpening();
+        if (confirm && !result.cancelled && current()) {
           const prepared = snapshot && opening === this.opening;
           let confirmed = false;
-          const checked = prepared ? async () => {
+          const checked = result.error || prepared ? async () => {
+            if (result.error) throw result.error;
             const answer = await snapshot;
             if (!answer) return null;
             const fresh = await opening.bootstrap;
@@ -624,8 +652,9 @@ export class Shell {
     } catch (error) {
       failure = error;
     } finally {
+      waitingForBuild = false;
       clearTimeout(sourceReadTimer);
-      controller?.signal.removeEventListener('abort', releaseSource);
+      controller?.signal.removeEventListener('abort', cancelMove);
       this.confirming = null;
       this.checkingBuild = false;
     }
@@ -704,9 +733,9 @@ export class Shell {
     }
     status.hidden = !waiting;
   }
-  async waitForBuild(interrupted = () => this.reconnecting(true), timing) {
+  async waitForBuild(interrupted = () => this.reconnecting(true), timing, wanted = () => true) {
     const epoch = this.peopleMoveEpoch;
-    const current = () => !this.peopleFenced && epoch === this.peopleMoveEpoch;
+    const current = () => wanted() && !this.peopleFenced && epoch === this.peopleMoveEpoch;
     let build = null;
     for (let delay = 250; current(); delay = Math.min(delay * 2, 4000)) {
       const ended = timing?.read('build');
@@ -716,7 +745,7 @@ export class Shell {
       interrupted();
       await this.pause(delay);
     }
-    this.reconnecting(false);
+    if (wanted()) this.reconnecting(false);
     return build;
   }
   // The previous module or its bootstrap could not finish. Confirm contact

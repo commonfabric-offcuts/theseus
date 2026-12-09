@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Element, matches } from './fixtures/mini_dom.mjs';
-import { Shell, Places, movesInPlace, hasRails } from '../web/in-place-navigation.mjs';
+import { Shell, Places, movesInPlace, hasRails, servedBuild } from '../web/in-place-navigation.mjs';
 import { TopicNavigation, routeHref } from '../web/topic-navigation.mjs';
+import { resolveTopicLink } from '../web/topic-link-route.mjs';
 
 const turn = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 const held = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -213,4 +214,94 @@ test('449 source reads resume when an authored opening has to wait for the build
   await turn();
   assert.deepEqual(holds, ['held', 'released']);
   assert.deepEqual(f.win.history.entries, []);
+});
+
+
+test('449 a definitive opening refusal restores the source while the build is unavailable', async t => {
+  for (const { label, code, supersede, firstBuildPending } of [
+    { label: 'forbidden', code: 'FORBIDDEN' },
+    { label: 'missing', code: 'NOT_FOUND' },
+    { label: 'first build response pending', code: 'FORBIDDEN', firstBuildPending: true },
+    { label: 'the latest click', code: 'FORBIDDEN', supersede: true },
+  ]) {
+    await t.test(label, async t => {
+      const opening = held(), replaced = held(), retry = held(), retrying = held();
+      const buildStarted = held(), buildAnswer = held();
+      const calls = [], notices = [], reads = [];
+      const token = 'session', bootstrap = {
+        build: 'A', instance_id: 'instance', actor: 'reader',
+        authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+        transport: { read_admission: {
+          version: 1, header: 'X-AIM-Read-Class',
+          foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+          background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+        } },
+      };
+      t.mock.method(globalThis, 'fetch', async (url, options) => {
+        if (url === '/api/build') {
+          calls.push('build');
+          buildStarted.resolve();
+          if (firstBuildPending) await buildAnswer.promise;
+          return new Response(null, { status: 503 });
+        }
+        if (url === '/api/bootstrap') return Response.json(bootstrap);
+        const { name, args } = JSON.parse(options.body);
+        calls.push(name);
+        assert.equal(name, 'topic_opening');
+        await (supersede && args.topic_id.endsWith('a') ? replaced : opening).promise;
+        return Response.json({ instance_id: bootstrap.instance_id, error: { code } });
+      });
+
+      const f = fixture({ served: () => servedBuild() });
+      f.doc.body.dataset.ready = 'yes';
+      Object.assign(f.shell.handles, { api: { token }, bootstrap });
+      f.shell.pause = () => { retrying.resolve(); return retry.promise; };
+      const target = digit => ({ kind: 'topic', id: 't-' + digit.repeat(32) });
+      const noteFor = route => ({
+        holdSourceReads: () => {
+          reads.push('hold');
+          return { release: () => reads.push('release'), cancel: () => reads.push('cancel') };
+        },
+        confirm: async (confirmOpening, current) => {
+          try {
+            return await resolveTopicLink(route, {
+              instanceId: bootstrap.instance_id, current, confirm: true, confirmOpening,
+              read: async name => { calls.push(name); throw Error('Unexpected access read'); },
+            });
+          } catch (error) {
+            notices.push(error.code);
+            return null;
+          }
+        },
+      });
+      const first = target('a'), second = target('b');
+      assert.equal(f.shell.go(first, () => true, 'First destination', 0, noteFor(first)), true);
+      try {
+        await (firstBuildPending ? buildStarted : retrying).promise;
+        if (supersede) assert.equal(f.shell.go(second, () => true, 'Second destination', 0, noteFor(second)), true);
+        opening.resolve();
+        await new Promise(setImmediate);
+        assert.deepEqual(notices, ['LINK_DESTINATION_UNAVAILABLE']);
+        assert.equal(f.doc.body.dataset.ready, 'yes');
+        assert.equal(f.shell.moving, false);
+        assert.equal(f.shell.route().id, 't1');
+        assert.deepEqual(f.win.history.entries, []);
+        assert.deepEqual(reads, supersede ? ['hold', 'release', 'hold', 'release'] : ['hold', 'release']);
+        buildAnswer.resolve();
+        retry.resolve();
+        replaced.resolve();
+        await new Promise(setImmediate);
+        assert.deepEqual(notices, ['LINK_DESTINATION_UNAVAILABLE']);
+        assert.deepEqual([...calls].sort(), supersede
+          ? ['build', 'build', 'topic_opening', 'topic_opening'] : ['build', 'topic_opening']);
+      } finally {
+        f.shell.pausePeopleMoves();
+        buildAnswer.resolve();
+        opening.resolve();
+        replaced.resolve();
+        retry.resolve();
+        await turn();
+      }
+    });
+  }
 });
