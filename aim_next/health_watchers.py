@@ -7,6 +7,7 @@ import json
 from .contract import READABLE
 
 POST_DELAY_MS = 5 * 60_000
+POST_NOTICE_GRACE_MS = 10 * 60_000
 REFRESH_DELAY_MS = 10 * 60_000
 NOTICE_BATCH = 8
 POST_KIND = "owner_post"
@@ -163,25 +164,33 @@ def red_groups(db, kind_owners, now):
     return red
 
 
-def next_due(db, kind_owners):
+def next_due(db, kind_owners, now):
     moments = []
     for kind, owner in kind_owners:
         row = db.execute("SELECT deadline_ms FROM health_watches INDEXED BY health_watch_due WHERE closed=0 AND noticed=0 "
                          "AND kind=? AND owner_id IS ? ORDER BY deadline_ms LIMIT 1", (kind, owner)).fetchone()
         if row:
-            moments.append(row[0])
+            deadline = row[0]
+            if kind == POST_KIND:
+                # The indexed deadline still ages the Health light at five
+                # minutes. Give the in-topic notice another ten minutes.
+                if deadline > now:
+                    moments.append(deadline)
+                deadline += POST_NOTICE_GRACE_MS
+            moments.append(deadline)
     return min(moments) if moments else None
 
 
 def due(db, kind_owners, now):
     rows = []
     for kind, owner in kind_owners:
+        grace = POST_NOTICE_GRACE_MS if kind == POST_KIND else 0
         rows.extend(db.execute(
-            "SELECT h.source_id,h.message_id,h.kind,h.deadline_ms,m.topic_id "
+            "SELECT h.source_id,h.message_id,h.kind,h.deadline_ms+? AS deadline_ms,m.topic_id "
             "FROM health_watches h INDEXED BY health_watch_due "
             "JOIN messages m ON m.id=h.message_id "
             "WHERE h.closed=0 AND h.noticed=0 AND h.kind=? AND h.owner_id IS ? AND h.deadline_ms<=? "
             "ORDER BY h.deadline_ms,h.source_id,h.agent_id LIMIT ?",
-            (kind, owner, now, NOTICE_BATCH)))
+            (grace, kind, owner, now - grace, NOTICE_BATCH)))
     sources = {row["source_id"]: row for row in rows}
     return sorted(sources.values(), key=lambda row: (row["deadline_ms"], row["source_id"]))[:NOTICE_BATCH]

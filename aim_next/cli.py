@@ -24,6 +24,7 @@ from .contract import LIMITS, Refusal, StoreError
 from .effects_watch import NativeWatch, WatchError, WatchStopped
 from .topic_state import STATES
 from .profile import ProfileError, load_profile
+from .query_links import query_link
 from .store import StoreOpenError
 from .health import report_lines
 from . import topic_open_timing
@@ -1827,7 +1828,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         params = [("topic" if scope["kind"] == "topic" else "workspace", scope["id"]), ("page", source["source_ref"]["id"])]
         if options.revision is not None:
             params.append(("revision", str(source["source_ref"]["revision"])))
-        link = (origin + "/" if origin else "") + "?" + urllib.parse.urlencode(params, quote_via=urllib.parse.quote)
+        link = (origin + "/" if origin else "") + query_link(params)
         self.out.raw({"link": link})
         self.out.plain(link)
 

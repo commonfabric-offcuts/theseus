@@ -495,6 +495,27 @@ test('864 authored query link renders and uses the existing opener while invalid
   assert.equal(opened[0][3], true, 'only the authored query asks the app to resolve a label');
   const [ordinary] = inlineNodes('[Next](https://theseus.example:5211/?topic=Landing)', { doc });
   click(ordinary); assert.equal(opened.at(-1)[3], false, 'full addresses retain the existing navigation path');
-  for (const bad of ['?bogus=yes', '?topic=Landing&topic=Other', '?topic=Landing&page=n&message=m', '/?topic=Landing', '//elsewhere.invalid/?topic=Landing', 'javascript:alert(1)', 'data:text/html,test', '#topic=Landing']) assert.equal(writtenLink(bad), null, bad);
+  for (const bad of ['?bogus=yes', '?topic=Landing&topic=Other', '?topic=Landing&page=n&message=m',
+    '/?bogus=yes', '/?topic=Landing&topic=Other', '/?topic=Landing&page=n&message=m',
+    '/foo/?topic=Landing', '/etc/passwd', '/foo', '//elsewhere.invalid/?topic=Landing',
+    'javascript:alert(1)', 'data:text/html,test', '#topic=Landing']) assert.equal(writtenLink(bad), null, bad);
   assert.equal(pageLink({ kind: 'topic', id: 't-864' }, 'n-864'), 'https://theseus.example:5211/?topic=t-864&page=n-864', 'copied links stay full and id-based');
+});
+
+test('657 slash-form written links open the same Notebook and message destinations in place', t => {
+  here(t);
+  const opened = [];
+  openLinksWith((...args) => opened.push(args));
+  for (const target of ['?topic=Landing&page=n-864', '?topic=Landing&message=m-657']) {
+    const plain = writtenLink(target);
+    const [queryAnchor] = inlineNodes(`[Open the source](${target})`, { doc });
+    for (const destination of ['/' + target, '</' + target + '>']) {
+      const [anchor] = inlineNodes(`[Open the source](${destination})`, { doc });
+      assert.equal(anchor.tagName, 'A', destination);
+      assert.equal(anchor.href, queryAnchor.href);
+      assert.equal(click(anchor).prevented, true);
+      assert.deepEqual(opened.at(-1)[0], plain.route);
+      assert.equal(opened.at(-1)[3], true, 'slash links ask the same opener to resolve the destination');
+    }
+  }
 });
