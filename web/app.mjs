@@ -2192,6 +2192,7 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
     }
     // The arrival can first be a short preview and expand after it is read.
     if (now - (landed ?? now) < 180 && now - began < 1000) requestAnimationFrame(follow);
+    else if (landed === undefined) offerBelow();
   };
   requestAnimationFrame(follow);
 }

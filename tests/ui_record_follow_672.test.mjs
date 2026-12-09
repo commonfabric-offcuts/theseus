@@ -13,11 +13,11 @@ function nearBottom() {
   const item = { author_id: 'agent', stack_position: { root_id: 'dossier' } };
   const frames = [], scrolls = [];
   const window = { scrollY: 1022, scrollTo: request => scrolls.push(request) };
-  let cardBottom = 2250;
+  let cardBottom = 2250, cardHeight = 180;
   const card = {
     dataset: { id, seq: '2' }, isConnected: true,
-    getBoundingClientRect: () => ({ left: 20, right: 620, height: 180,
-      top: cardBottom - window.scrollY - 180, bottom: cardBottom - window.scrollY }),
+    getBoundingClientRect: () => ({ left: 20, right: 620, height: cardHeight,
+      top: cardBottom - window.scrollY - cardHeight, bottom: cardBottom - window.scrollY }),
   };
   const list = {
     isConnected: true, hidden: false, contains: entry => entry === card,
@@ -52,10 +52,11 @@ function nearBottom() {
   context.afterRecordArrival(saved);
   assert.equal(frames.length, 1, 'the arrival schedules its first follow frame');
   return {
-    context, scrolls, frame: () => frames.shift()(16),
+    context, scrolls, frame: (time = 16) => frames.shift()(time),
     pill: () => vm.runInContext('newBelowButton?.textContent', context),
     scrollAway() { context.readingGesture++; window.scrollY -= 160; },
     exposeCard() { cardBottom = window.scrollY + 550; },
+    growCard(height) { cardBottom += height; cardHeight += height; document.scrollingElement.scrollHeight += height; },
   };
 }
 
@@ -87,3 +88,12 @@ for (const retire of ['new data source', 'retired page']) {
     assert.equal(page.pill(), undefined);
   });
 }
+
+test('672 a glide that times out while its arrival grows leaves a catch-up count', () => {
+  const page = nearBottom();
+  page.frame(0);
+  assert.equal(page.scrolls.length, 1, 'glide started toward the arriving card');
+  page.growCard(200);
+  page.frame(1000);
+  assert.equal(page.pill(), '↓ 1 new');
+});
