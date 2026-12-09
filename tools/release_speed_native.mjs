@@ -53,8 +53,8 @@ try {
     ({ messages, dossiers, topics, notebooks, stars, notebook_stars, large_messages, medium_messages, agent_activity });
   report.fixture = shape(servers.base);
   assert.deepEqual(shape(servers.candidate), report.fixture);
-  const archives = ({ archived_dossiers, archive_sources, archive_topic }) =>
-    ({ archived_dossiers, archive_sources, archive_topic });
+  const archives = ({ archived_dossiers, archive_sources, archive_topic_sources, archive_topic }) =>
+    ({ archived_dossiers, archive_sources, archive_topic_sources, archive_topic });
   report.archive = archives(servers.baseArchive);
   assert.deepEqual(archives(servers.candidateArchive), report.archive);
   browser = await chromium.launch({ executablePath: chrome });

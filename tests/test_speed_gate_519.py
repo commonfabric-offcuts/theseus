@@ -125,10 +125,15 @@ class SpeedGateCase(unittest.TestCase):
                                          "fixture": {field: {}}})
 
     def test_archive_write_probe_needs_all_four_holds_and_counts(self):
-        sample = {"writes": {name: {"hold_ms": ms, "return_scans": scans} for name, ms, scans in
-                            (("post", 43, 0), ("thumb", 34, 0), ("archive", 51, 0), ("edit", 66, 1))},
+        sample = {"writes": {name: {"hold_ms": ms, "return_scans": scans, "source_reads": reads} for name, ms, scans, reads in
+                            (("post", 43, 0, 0), ("thumb", 34, 0, 0), ("archive", 51, 0, 0),
+                             ("rearchive", 52, 0, 1), ("edit", 66, 1, 2))},
                   "opened": dict(burst_ms=80, first_card_ms=130.2, ready_ms=143.1)}
         self.assertEqual(release_speed.archive_values(sample), (66, 51, 13, 1))
+        baseline = deepcopy(sample)
+        baseline["writes"]["rearchive"]["source_reads"] = 0
+        baseline["writes"]["edit"]["source_reads"] = 1
+        self.assertEqual(release_speed.archive_values(sample, baseline), (66, 51, 13, 2))
         for invalid in (None, False, -1):
             with self.subTest(hold=invalid):
                 modified = deepcopy(sample)

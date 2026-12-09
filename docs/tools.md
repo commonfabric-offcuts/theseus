@@ -733,16 +733,21 @@ messages. The fixture adds 890 dossier stars and 2,752 Notebook stars through
 Core.
 
 The release gate also runs a separate archive topic on both trees. A reader
-archives 443 dossiers, and a second topic holds 700 unrelated pipeline item
-sources. Each of three rounds measures the SQLite hold for a post, a thumb,
+archives 443 quiet dossiers plus three with items that ship. The fixture
+has 240 pipeline item sources in the archive topic and 700 in a separate
+topic. Each of three rounds measures the SQLite hold for a post, a thumb,
 an archive, and an agent's edit of an acknowledged reply in an archived
-dossier. Hold time starts after SQLite grants the write lock and ends when
-Core releases it. The receipt keeps the four times and archive-return scan
-counts per round. A fresh Chrome context opens the same large archive topic.
+dossier. It also re-archives one of the shipped dossiers at its original
+archive boundary. Hold time starts after SQLite grants the write lock and ends when
+Core releases it. The receipt keeps the holds, archive-return scans and
+primitive item-source reads per action. A fresh Chrome context opens the
+same large archive topic.
 
 The archive measures show the worst sample. With the standing definitions
 active, every write must hold the lock for less than 100 ms and there must be
-zero archive-return scans under the lock. Chrome must show the first card
+zero archive-return scans under the lock. The candidate may do no more
+item-source reads per action than Live did in the same round. Chrome must
+show the first card
 within 300 ms of the reads and make writing ready within 1,000 ms of that
 card. Missing rounds fail these checks. Their limits apply on matching trees
 and do not use the relative timing floor or owner allowances.
@@ -770,7 +775,7 @@ In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
-Each measure has three samples per tree. Measurements shows the median and
+The original browsing measures have three samples per tree. Measurements shows the median and
 keeps the first and replay samples from both sides. When the application,
 web and tools Git trees and their archived contents match Live, the deploy
 records that match and lets the speed check pass. For changed trees, a

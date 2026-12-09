@@ -29,7 +29,7 @@ ARCHIVE_METRICS = (
     ("archive-write-hold", "Longest write lock hold in the large archive topic", "ms", 99),
     ("archive-open-card", "Large archive open to first card after reads", "ms", 300),
     ("archive-open-ready", "Large archive first card to writing ready", "ms", 1000),
-    ("archive-return-scans", "Archive return scans under the write lock", "scans", 0),
+    ("archive-return-scans", "Archive return scans or extra source reads under the write lock", "scans", 0),
 )
 TOPIC_SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS)
 HARD_LIMITS = {PREFIX + name: limit for name, _, _, limit in ARCHIVE_METRICS}

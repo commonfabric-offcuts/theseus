@@ -107,12 +107,13 @@ def agent_activity(path, plan):
 ARCHIVE_TOPIC = "t-00000000000000000000000000000734"
 ARCHIVED_DOSSIERS = 443
 ARCHIVE_SOURCES = 700
+ARCHIVE_TOPIC_SOURCES = 240
 ARCHIVE_REPEATS = 3
 
 
 def archive_fixture(root):
     """Seed real archive acts and exercise the same writes as the rollback."""
-    from aim_next import reply_passages
+    from aim_next import reply_passages, source_item_covers
     from aim_next.database_contention import WriteHold
     from fixtures.scale_1250 import Seed
 
@@ -130,27 +131,47 @@ def archive_fixture(root):
             self.command("participation.set", {"actor_id": "worker", "present": True}, target,
                          {"topic_revision": self.view("topic", target)["topic"]["version"]})
             self.archives = [self.post(ARCHIVE_TOPIC, f"Archived dossier {index}") for index in range(ARCHIVED_DOSSIERS)]
+            self.returns = [self.post(ARCHIVE_TOPIC, f"Shipped dossier {index}") for index in range(ARCHIVE_REPEATS)]
             self.edits = [self.post(ARCHIVE_TOPIC, "Words to correct", dossier, ["reader"],
                                    actor="worker", reply_without_quote=reason)
                           for dossier in self.archives[:ARCHIVE_REPEATS]]
             self.open = [self.post(ARCHIVE_TOPIC, f"Open dossier {index}") for index in range(ARCHIVE_REPEATS)]
+            related = [self.post(ARCHIVE_TOPIC, f"Item source {index}", root)
+                       for index, root in enumerate(self.archives[:ARCHIVE_TOPIC_SOURCES - ARCHIVE_REPEATS])]
+            self.shipped = [self.source(self.post(ARCHIVE_TOPIC, "Shipped item source", root)) for root in self.returns]
+            for member in related:
+                self.source(member)
             self.through = self.ledger[-1]["seq"]
             self.command("topic.read_through", {"seq": self.through}, target, actor="reader")
-            for dossier in self.archives:
+            for dossier in self.archives + self.returns:
                 self.archive(dossier)
             for index in range(ARCHIVE_SOURCES):
-                source = self.post("archive-source-history", f"Unrelated item source {index}")
-                self.command("pipeline.item_add",
-                             {"title": "Synthetic source", "section": "now", "size": "small",
-                              "sources": [{"message_id": source}]}, workspace)
+                self.source(self.post("archive-source-history", f"Unrelated item source {index}"))
 
-        def archive(self, message):
-            return self.command("stack.aside", {"through": self.through, "clear_new": True},
-                                {"message_id": message}, {"aside_revision": 0}, actor="reader")
+        def source(self, message):
+            return self.command("pipeline.item_add",
+                                {"title": "Synthetic source", "section": "now", "size": "small",
+                                 "sources": [{"message_id": message}]}, {"workspace_id": "w"})["number"]
+
+        def archive(self, message, revision=0, *, returned=False):
+            fields = {"through": self.through, "clear_new": True}
+            if returned and hasattr(self.store, "start_archive_returns"):
+                fields["rearchive"] = True
+            return self.command("stack.aside", fields, {"message_id": message},
+                                {"aside_revision": revision}, actor="reader")
 
     seed = Archives(root, count=ARCHIVED_DOSSIERS)
+    # The three shipped roots are separate from the 443 quiet archives.
+    # Set the release strictly after their archive boundary.
+    if hasattr(seed.store, "start_archive_returns"):
+        seed.store.start_archive_returns()
+    time.sleep(0.01)
+    release = {"release": 1, "items": seed.shipped, "commit": "1" * 40, "source": "deploy",
+               "deployed_at": datetime.now(timezone.utc).isoformat()}
+    if not seed.store.record_release(release)["recorded"]:
+        raise ValueError("The archive write fixture did not record its verified release")
     active = None
-    holds, scans = [], []
+    holds, scans, sources = [], [], []
     begin, publish = WriteHold.begin, WriteHold.publish
 
     def begin_hold(hold, db):
@@ -166,24 +187,37 @@ def archive_fixture(root):
     def measure(action, call):
         holds.clear()
         scans.clear()
+        sources.clear()
         result = call()
         if len(holds) != 1 or holds[0] is None:
             raise ValueError(f"{action} did not record one completed command hold")
-        return {"hold_ms": holds[0], "return_scans": len(scans)}, result
+        return {"hold_ms": holds[0], "return_scans": len(scans), "source_reads": len(sources)}, result
+
+    read_sources = source_item_covers._source_rows
+
+    def count_sources(*args, **kwargs):
+        if active is not None and active.hold_ms is None:
+            sources.append(1)
+        return read_sources(*args, **kwargs)
 
     with ExitStack() as patches:
         patches.enter_context(patch.object(WriteHold, "begin", begin_hold))
         patches.enter_context(patch.object(WriteHold, "publish", publish_hold))
+        patches.enter_context(patch.object(source_item_covers, "_source_rows", count_sources))
         # The rollback code has no archive-return projection. On a checkout
         # with one, count actual calls while its measured writer is holding SQLite.
         if find_spec("aim_next.dossier_archive") is not None:
-            from aim_next import dossier_archive
+            from aim_next import archive_projection, dossier_archive, dossier_feed
             original = dossier_archive.archive_signals
+
             def archive_signals(*args, **kwargs):
                 if active is not None and active.hold_ms is None:
                     scans.append(1)
                 return original(*args, **kwargs)
-            patches.enter_context(patch.object(dossier_archive, "archive_signals", archive_signals))
+
+            for module in (dossier_archive, archive_projection, dossier_feed):
+                if getattr(module, "archive_signals", None) is original:
+                    patches.enter_context(patch.object(module, "archive_signals", archive_signals))
 
         readings = []
         for index in range(ARCHIVE_REPEATS):
@@ -195,14 +229,21 @@ def archive_fixture(root):
                 "message.thumb", {"thumbed": True}, {"message_id": seed.archives[20 + index]},
                 {"thumb_revision": 0}, actor="reader"))
             aside, archived = measure("archive", lambda: seed.archive(seed.open[index]))
+            shipped = seed.returns[index]
+            position = seed.view("stack_positions", {**target, "message_ids": [shipped]})["items"][0]["stack_position"]
+            returned = not position["below"]
+            rearchive, renewed = measure("re-archive", lambda: seed.archive(shipped, 1, returned=returned))
+            if renewed["changed"] != returned:
+                raise ValueError("The re-archive did not agree with the shipped dossier’s position")
             edit, edited = measure("edit", lambda: seed.command(
                 "message.edit", {"body": reply_passages.prefix({"reason": reason, "reason_format": 2}) + "Corrected words"},
                 {"message_id": seed.edits[index]}, {"message_revision": 1}, actor="worker"))
             if not thumbed.get("changed") or not archived.get("changed") or not edited.get("unread_again"):
                 raise ValueError("A measured thumb, archive or acknowledged reply edit did not exercise the intended effect")
-            readings.append(dict(post=post, thumb=thumb, archive=aside, edit=edit))
+            readings.append(dict(post=post, thumb=thumb, archive=aside, rearchive=rearchive, edit=edit))
     return seed.store, seed.instance, seed.binding, {"archive_topic": ARCHIVE_TOPIC,
-            "archived_dossiers": ARCHIVED_DOSSIERS, "archive_sources": ARCHIVE_SOURCES, "writes": readings}
+            "archived_dossiers": ARCHIVED_DOSSIERS, "archive_sources": ARCHIVE_SOURCES,
+            "archive_topic_sources": ARCHIVE_TOPIC_SOURCES, "writes": readings}
 
 
 def main():
