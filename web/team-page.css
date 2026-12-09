@@ -928,7 +928,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 .topic-roster-label > strong { color: var(--ink); }
 .topic-roster-choices { display: contents; }
-.topic-roster-choice, .topic-roster-other, .topic-roster-create {
+.topic-agents-page .topic-roster-add button {
   min-block-size: 30px;
   max-inline-size: 100%;
   overflow-wrap: anywhere;
@@ -956,6 +956,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 .topic-roster-other { color: var(--muted); }
 .topic-roster-other:hover, .topic-roster-create:hover, .topic-only-wait:hover { text-decoration: underline; }
+.topic-only-agent { align-self: start; }
 .topic-only-membership, .topic-only-wait { font-size: .78rem; overflow-wrap: anywhere; }
 .topic-only-membership { color: var(--muted); }
 .topic-only-wait { justify-self: start; text-align: start; }
@@ -964,7 +965,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   .pill-arrive { animation-timing-function: step-end; }
 }
 @media (max-width: 520px) {
-  .topic-agents-page :is(.topic-roster-choice, .topic-roster-other, .topic-roster-create, .topic-only-wait) {
+  .topic-agents-page .topic-roster-add button, .topic-agents-page .topic-only-wait {
     min-block-size: 44px;
     min-inline-size: 44px;
   }
