@@ -905,6 +905,7 @@ VIEW_PATHS = {
     "topic_pages_by_tag": "the person's own tags on reachable topic Notebook pages",
     "topic_links_by_tag": "topic and outcome reach precede the person's tag on saved Links",
     "topic_images": "VISIBLE in its window over each topic's newest messages",
+    "topic_links": "_topic checks reach. Both link copies and the paged read use VISIBLE before selecting link sources or titles.",
     "source": "_message_access applies visible(); quotes are redacted",
     "media": "goes through _source",
     "editor_state": "the reader's own drafts; a whisper source goes through _message_access",
@@ -1050,6 +1051,8 @@ MESSAGE_READS = {
                            "so it never folds a whisper the reader is outside; the reader's own starred messages of a topic, under "
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate", 38),
+    "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "
+                                    "both admit only VISIBLE messages within the readable topic.", 4),
     "aim_next/reply_passages.py": ("immutable reply-basis receipt lookup by message author/operation; source and topic reads "
                                  "have already checked the message's visibility, and for_reader additionally checks "
                                  "the parent through _message_access and withholds its basis during an edit hold; "
@@ -1061,7 +1064,7 @@ MESSAGE_READS = {
                            "cover's root, read under VISIBLE as the owner reads it before the owner's 👍 settles Done (item 624)", 3),
     "aim_next/cover_values.py": ("the owner's own reply to a payload's message, by its author: one the owner wrote, which they always "
                                  "read, its writer's reach checked by covers.py; its id is shown only to a reader the next read finds it "
-                                 "VISIBLE to (item 624)", 2),
+                                 "VISIBLE to (item 624). The payload image lookup uses READABLE and VISIBLE for each source.", 3),
     "aim_next/work.py": ("summaries on the record, and turn_handed on the record only", 6),
     "aim_next/pipeline_events.py": ("outcome-scoped message metadata under VISIBLE before the page limit; the first dossier reply "
                                     "uses StackRoots and MEMBERS with public visibility in the same topic", 2),

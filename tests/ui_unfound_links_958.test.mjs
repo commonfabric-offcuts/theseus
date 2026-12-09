@@ -8,19 +8,25 @@ import { resolveTopicLink, topicLinkNeedsLookup } from '../web/topic-link-route.
 import { parseRoute, routeHref } from '../web/topic-navigation.mjs';
 import { TopicOpeningTiming } from '../web/action-timing.mjs';
 import { bindingOf } from '../web/freshness.mjs';
+import { movesInPlace } from '../web/in-place-navigation.mjs';
+import { openingTopic } from '../web/topic-opening.mjs';
 const source=readFileSync(new URL('../web/app.mjs',import.meta.url),'utf8');
 const start=source.indexOf('async function openDestination('), end=source.indexOf('// Why the page stayed,',start);
 assert.ok(start>=0&&end>start);
 const canonical='t-'+ 'a'.repeat(32), pageId='n-'+ 'b'.repeat(32);
 const query=text=>parseRoute(new URL(text,'https://fixture/'));
 const refusal=code=>Object.assign(Error('Read refused'),{details:{error:{code}}});
-function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');}}={}) {
+function fixture({surface='message',read=async()=>{throw refusal('FORBIDDEN');},opening=null}={}) {
   const calls=[], notices=[], writing={body:'Exact unsaved writing',selection:[3,8]}, opener={isConnected:true};
-  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,TopicOpeningTiming,bindingOf,
-    landingSerial:0,retired:false,topic:{id:'t-current',workspace_id:'w1'},views:{},
+  const context=vm.createContext({resolveTopicLink,topicLinkNeedsLookup,routeHref,TopicOpeningTiming,bindingOf,movesInPlace,openingTopic,
+    landingSerial:0,retired:false,reader:null,topic:{id:'t-current',workspace_id:'w1'},views:{},
     bootstrap:{instance_id:'i'},linkOwnerScope:null,pageHereOutcome:null,
     api:{view:async(name,args,options)=>{calls.push(['read',name,args,options]);return read(name,args);}},
-    topicNavigation:{serial:0,cancelPending(){this.serial++;},async openTarget(route){calls.push(['navigate',route]);return true;}},
+    topicNavigation:{serial:0,current:opening?{kind:'topic',id:'t-current'}:null,cancelPending(){this.serial++;},
+      async openTarget(route,_title,prefetch){
+        if(prefetch?.confirm&&!await prefetch.confirm(opening))return false;
+        calls.push(['navigate',route]);return true;
+      }},
     notebookSheet:surface==='sheet'?{showing:true,current:{say:words=>notices.push(['sheet',words])}}:null,
     linkNotice:surface==='cards'?words=>notices.push(['cards',words]):null,
     stayedWhy:error=>notices.push([surface,error.message]),
@@ -97,4 +103,19 @@ test('958 an interrupted lookup is not misreported as a missing destination',asy
   const f=fixture({read:async()=>{throw Object.assign(Error('Connection interrupted'),{code:'REQUEST_UNCONFIRMED'});}});
   await f.open(query('?topic=Name&page='+pageId));
   assert.equal(f.notices.some(([,words])=>/could not be found|not available/i.test(words)),false);
+});
+
+test('449 canonical in-place links commit only after the opening confirms them', async () => {
+  const waiting = Promise.withResolvers();
+  const f = fixture({ opening: () => waiting.promise });
+  const open = f.open(query('?topic=' + canonical));
+  assert.deepEqual(f.calls, []);
+  waiting.resolve({ header: {} });
+  assert.equal(await open, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.calls)), [['navigate', { kind: 'topic', id: canonical }]]);
+
+  const denied = fixture({ opening: async () => { throw refusal('FORBIDDEN'); } });
+  assert.equal(await denied.open(query('?topic=' + canonical)), false);
+  assert.deepEqual(denied.calls, []);
+  assert.match(denied.notices[0]?.[1], /could not be found|not available/i);
 });

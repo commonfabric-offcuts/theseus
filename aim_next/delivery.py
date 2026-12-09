@@ -493,6 +493,15 @@ class Delivery:
         item = {key: row[key] for key in ("seq", "id", "message_id", "recipient_id", "state")}
         if row["revision"] != 1:
             item["correction"] = {"revision": row["revision"]}
+            edit = db.execute(
+                "SELECT o.outcome FROM message_revisions r JOIN operations o ON o.actor_id=r.author_id "
+                "AND o.id=r.operation_id WHERE r.message_id=? AND r.revision=?",
+                (row["message_id"], row["revision"]),
+            ).fetchone()
+            if edit is not None and not message.get("removal"):
+                names = (json.loads(edit["outcome"]).get("result") or {}).get("added_images")
+                if names:
+                    item["correction"]["added_images"] = names
         if row["state"] == "pending" and not active:
             # A pending row of a cancelled subscription can never be settled.
             item["state"] = "cancelled"

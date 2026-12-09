@@ -22,7 +22,7 @@ from contextlib import closing
 
 from .contract import READABLE, Refusal, _identifier
 from .health import HEALTH_ACTOR
-from .message_edit import revision
+from .message_edit import revision, withheld
 from .whispers import VISIBLE
 
 # What an empty cover stands at: the act's value before anyone wrote one, and after every field is cleared.
@@ -373,3 +373,32 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     if quote_wait_indices:
         cover["quote_wait_indices"] = quote_wait_indices
     return cover
+
+def payload_images(db, actor, covers):
+    """Project verified feed descriptors for the distinct payload sources on this page."""
+    from .file_tags import FILE_AVAILABLE
+    from .media import INLINE_TYPES
+    from .removal import ACTIVE
+
+    payloads = [cover["payload"] for cover in covers if cover and cover.get("payload")]
+    ids = sorted({payload["message_id"] for payload in payloads
+                  if payload.get("message_id") and not withheld(payload["message_id"])})
+    if not ids:
+        return
+    images = {}
+    for row in db.execute(
+        "SELECT m.id,a.value FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "CROSS JOIN json_each(m.attachments) a JOIN media_intents i ON i.id=json_extract(a.value,'$.id') "
+        "WHERE i.inline=1 AND i.content_type IN (SELECT value FROM json_each(:types)) AND "
+        + READABLE + " AND " + VISIBLE + " AND " + ACTIVE + " AND " + FILE_AVAILABLE +
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id) "
+        "ORDER BY m.id,a.key",
+        dict(ids=json.dumps(ids), actor=actor, types=json.dumps(sorted(INLINE_TYPES))),
+    ):
+        if row["id"] not in images:
+            images[row["id"]] = json.loads(row["value"])
+    for payload in payloads:
+        image = images.get(payload.get("message_id"))
+        if image is not None:
+            payload["image"] = image
