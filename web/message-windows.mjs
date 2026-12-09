@@ -518,7 +518,7 @@ export class MessageWindows {
     }
     index.since.textContent = count ? `New since you looked · ${count}` : 'Since you looked';
     index.since.hidden = !index.thread?.length;
-    index.fresh.textContent = count && index.folded ? `↩ ${count} new` : '';
+    index.fresh.textContent = count && index.folded ? `↩ ${count}` : '';
   }
 
   paintReading() {
@@ -585,6 +585,9 @@ export class MessageWindows {
     const record = { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision };
     if (index.cover) {
       entry.dataset.coverWindowEntry = '';
+      record.feedParentVisible = card.hasAttribute('data-reply-parent-visible');
+      record.feedReplyEcho = card.hasAttribute('data-reply-echo');
+      delete card.dataset.replyEcho;
       const footer = element(doc, 'div', 'cover-window-message-footer');
       const { footerActions, thumbs } = this.replyActions(item.id);
       const newLabel = element(doc, 'span', 'cover-window-new-label', 'new');
@@ -611,6 +614,9 @@ export class MessageWindows {
     if (moved.root) this.clearHeader(moved.window);
     this.readSizes?.unobserve(moved.entry);
     if (moved.footer) {
+      const card = cardIn(moved.entry);
+      card.toggleAttribute('data-reply-parent-visible', moved.feedParentVisible);
+      card.toggleAttribute('data-reply-echo', moved.feedReplyEcho);
       this.placeReply(id);
       moved.footer.remove();
       moved.newLabel.remove();
@@ -764,6 +770,7 @@ export class MessageWindows {
         }
         const record = this.moved.get(item.id);
         if (!record) continue;
+        cardIn(record.entry).toggleAttribute('data-reply-parent-visible', item.reply_to === index.id);
         record.jump.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · In cover window`;
         record.jump.title = 'Show message in its cover window';
         this.paintThumb(record.thumbs, item);

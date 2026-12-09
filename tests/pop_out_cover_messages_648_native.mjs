@@ -82,7 +82,7 @@ try {
       await fold.press('Enter');
       const first = await post('-first', 'Bring the printed agenda.', root);
       const second = await post('-second', 'The projector is ready.', root);
-      await popup.getByText('↩ 2 new', { exact: true }).waitFor();
+      await popup.getByText('↩ 2', { exact: true }).waitFor();
       assert.equal(await stream.locator('[data-floating-entry]').count(), 2);
       assert.equal(await stream.isVisible(), false, 'cards inside a folded cover stay off screen');
       await page.screenshot({ path: join(output, variant + '-folded.png') });
@@ -90,6 +90,9 @@ try {
       const firstId = first.message_id, secondId = second.message_id;
       const row = id => stream.locator(`[data-floating-entry][data-id="${id}"]`);
       await row(secondId).waitFor();
+      assert.equal(await row(firstId).locator('.message-reply-to').isVisible(), false);
+      assert.equal(await row(firstId).locator('.reply-basis-mark').isVisible(), false);
+      assert.equal(await row(firstId).getByText('Add to the workshop record.', { exact: true }).isVisible(), true);
       assert.deepEqual(await stream.locator(':scope > [data-floating-entry]').evaluateAll(rows =>
         rows.map(node => node.dataset.id)), [firstId, secondId]);
       assert.equal(await page.locator(`#messages [data-window-reference][data-id="${firstId}"]`).count(), 1);
@@ -105,6 +108,7 @@ try {
       assert.equal(sent.status, 'committed', JSON.stringify(sent));
       const sentId = sent.result.message_id;
       await row(sentId).getByText(replyWords, { exact: true }).waitFor();
+      assert.equal(await row(sentId).locator('.message-reply-to').isVisible(), true);
       assert.deepEqual(await stream.locator(':scope > [data-floating-entry]').evaluateAll(rows =>
         rows.map(node => node.dataset.id)), [firstId, sentId, secondId]);
       await page.mouse.move(8, 8);

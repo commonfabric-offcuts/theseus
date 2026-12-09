@@ -1704,6 +1704,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .cover-window-messages>[data-floating-entry]{min-inline-size:0;margin:0}
 .cover-window-messages>.message-card[data-floating-entry]{inline-size:auto}
 .cover-window-messages>[data-cover-window-reply]{margin-inline-start:.65rem}
+.cover-window-messages .message-card[data-reply-parent-visible]>.message-reply-to{display:none}
 .cover-window-messages :is(.message-card[data-cover-window-new],[data-cover-window-new]>.message-card){
   outline:1px solid var(--alert);outline-offset:-1px
 }
