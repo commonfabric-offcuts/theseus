@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TopicSharedLinks, sharedLinkTarget } from '../web/topic-shared-links.mjs';
+import { TopicSharedLinks, sharedLinkKey, sharedLinkTarget } from '../web/topic-shared-links.mjs';
 
 const row = (seq, root, url = 'https://claude.ai/artifact/sketch' + seq) => ({
   message_id: 'm' + seq, root_id: root, seq, author_id: 'fixture-author', sent_ms: 1000,
@@ -65,4 +65,14 @@ test('656 only a Core-confirmed PAGE route replaces the raw address and preserve
   const target = sharedLinkTarget({ kind: 'PAGE', url: '?topic=t1&page=p1&revision=4', page_target: '?topic=t1&page=p1&revision=4' });
   assert.equal(target.route.page, 'p1');
   assert.equal(String(target.route.revision), '4');
+});
+
+test('656 a payload PAGE and an equivalent share have one key, with its revision kept', () => {
+  globalThis.location = new URL('https://theseus.test/');
+  const payload = { url: '?topic=t1&page=p1&revision=2' };
+  const shared = { url: 'https://theseus.test/?page=p1&revision=2&topic=t1',
+    page_target: '?topic=t1&page=p1&revision=2' };
+  assert.equal(sharedLinkKey(payload), sharedLinkKey(shared));
+  assert.notEqual(sharedLinkKey(payload), sharedLinkKey({ url: '?page=p1&topic=t1&revision=1' }));
+  assert.notEqual(sharedLinkKey(payload), sharedLinkKey({ url: 'https://outside.test/?page=p1&revision=2&topic=t1' }));
 });

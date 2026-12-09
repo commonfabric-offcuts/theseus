@@ -26,7 +26,7 @@ import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
 import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 import { coverCredit, drawCoverLinks } from './cover-links.mjs';
-import { sharedLinkAnchor } from './topic-shared-links.mjs';
+import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
 
 const element = (doc, tag, className, text) => {
@@ -1180,8 +1180,15 @@ export function coverPills(doc, cover, context) {
 
 function sharedLinks(cover, context) {
   const rows = coverActions?.sharedLinks?.(context.rootId ?? cover.root_id, context.topicId) ?? [];
+  if (!rows.length) return rows;
   const payloadUrl = cover.payload?.shared_link_url ?? cover.payload?.link;
-  return payloadUrl ? rows.filter(row => row.url !== payloadUrl) : rows;
+  const seen = new Set(payloadUrl ? [sharedLinkKey({ url: payloadUrl })] : []);
+  return rows.filter(row => {
+    const key = sharedLinkKey(row);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 // A key for what a cover shows a reader, so a sheet is drawn again only when it changes.

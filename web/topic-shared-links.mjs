@@ -1,4 +1,5 @@
 import { linkNode, writtenLink } from './links.mjs';
+import { routeHref } from './topic-navigation.mjs';
 import { readFailure } from './freshness.mjs';
 
 // One ordered, reader-scoped snapshot supplies the rail and every mounted
@@ -114,6 +115,11 @@ export class TopicSharedLinks {
 
 export function sharedLinkTarget(row) {
   return writtenLink(row.page_target ?? row.url);
+}
+
+export function sharedLinkKey(row) {
+  const route = sharedLinkTarget(row)?.route;
+  return route?.page ? routeHref(route) : row.url;
 }
 
 export function sharedLinkAnchor(doc, row, words = null) {
