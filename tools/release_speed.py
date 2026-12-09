@@ -113,11 +113,23 @@ def window_speed_values(sample):
     control, opened = window["noWindows"], window["withWindows"]
     if type(opened.get("commit")) is not int or opened["commit"] < 2 or not isinstance(opened.get("views"), list):
         raise ValueError("The window speed run did not observe a live commit")
-    if any(not math.isfinite(control["opening"][name]) or control["opening"][name] < 0 for name in ("firstCard", "ready")):
+    control_times = [control["opening"][name] for name in ("firstCard", "ready")]
+    if any(not math.isfinite(value) or value < 0 for value in control_times):
         raise ValueError("The window speed run did not measure the zero-window control")
+    opening = opened["opening"]
+    endpoints = [opening["firstCard"], opening["ready"]]
+    read_ends = [read["finished"] for read in opening["windowReads"] if read["finished"] is not None]
+    if any(not math.isfinite(value) or value < 0 for value in [*endpoints, opening["burst"], *read_ends]):
+        raise ValueError("The window speed run did not complete its opening trace")
+
+    # Use the page work after the opening reads, as the cold-card check does.
+    # Reads that finish after an endpoint cannot contribute to it.
+    page_work = []
+    for endpoint in endpoints:
+        window_end = max((end for end in read_ends if end <= endpoint), default=0)
+        page_work.append(max(0, endpoint - max(opening["burst"], window_end)))
     values = (
-        opened["opening"]["firstCard"],
-        opened["opening"]["ready"],
+        *page_work,
         window["outcome"]["firstCard"],
         len(opened["views"]),
     )

@@ -282,11 +282,13 @@ class SpeedGateCase(unittest.TestCase):
         self.assertEqual(measure.call_count, 2)
         self.assertEqual(result["steps"][0]["replay"][source], [24, 24, 24])
 
-    def test_window_readings_allow_zero_views_after_a_confirmed_commit(self):
+    def test_window_readings_measure_page_work_and_allow_zero_views_after_a_commit(self):
         measured = dict(noWindows={"opening": {"firstCard": 20, "ready": 30}},
-                        withWindows={"opening": {"firstCard": 21, "ready": 40}, "commit": 2, "views": []},
+                        withWindows={"opening": {"firstCard": 21, "ready": 40, "burst": 10,
+                                                 "windowReads": [{"finished": 15}, {"finished": 22}, {"finished": None}]},
+                                     "commit": 2, "views": []},
                         outcome={"firstCard": 58})
-        self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (21, 40, 58, 0))
+        self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (6, 18, 58, 0))
         del measured["withWindows"]["commit"]
         with self.assertRaisesRegex(ValueError, "did not observe a live commit"):
             release_speed.window_speed_values({"windowSpeed": measured})

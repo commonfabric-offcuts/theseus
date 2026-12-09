@@ -28,8 +28,8 @@ METRICS = (
 # Release 573, 86559b08, production-scale baseline: three Chrome samples.
 # Keep the relative checks above in their existing order.
 HARD_METRICS = (
-    ("window-card", "First card with three restored pop-out windows", "ms", 581),
-    ("window-ready", "Writing ready with three restored pop-out windows", "ms", 581),
+    ("window-card", "First card after reads with three restored pop-out windows", "ms", 133),
+    ("window-ready", "Writing ready after reads with three restored pop-out windows", "ms", 133),
     ("outcome-card", "Cold outcome open to first card", "ms", 194),
     ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5),
 )

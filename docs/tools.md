@@ -766,8 +766,12 @@ floor and owner acceptance are described in [What got worse](targets.md#what-got
 The window and outcome checks added by item 678 use fixed limits. The
 fixture opens the same topic cold with zero and three saved windows. It
 records the first restored card and the point at which all three windows
-and the topic's writing controls are ready, both timed from navigation
-start. It also records a cold outcome's first visible topic card. The
+and the topic's writing controls are ready. Each window timing measures the
+page work after the latest opening or window read that finished by that
+endpoint. The Release 573 fixture restores two resident roots and one older
+root that requires a history read. The trace retains both endpoints from
+navigation start and the window reads. It also records a cold outcome's first
+visible topic card from navigation start. The
 timing limits use the medians from the Release 573 baseline plus the
 greater of 15% or 5 ms. The fixture follows one committed edit until the
 new words appear inside a window and counts the resulting views. Each
