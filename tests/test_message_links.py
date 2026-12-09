@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import io
-import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -11,6 +8,8 @@ from aim_next import store as store_module
 from aim_next.message_links import message_links
 from aim_next.migrations import migrate
 from reader_fixture import ReaderCase
+import test_topic_images
+from tools.ci_known_reds import read_json
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -20,7 +19,7 @@ PREVIEW = "https://fixture.test/preview/one"
 
 class ParserCase(unittest.TestCase):
     def test_core_matches_browser_fixture(self):
-        for case in json.loads((FIXTURES / "shared_message_links.json").read_text()):
+        for case in read_json(FIXTURES / "shared_message_links.json"):
             with self.subTest(name=case["name"]):
                 found = [dict(url=url, title=title, kind=kind, position=index)
                          for url, title, kind, index in message_links(case["body"])]
@@ -28,6 +27,8 @@ class ParserCase(unittest.TestCase):
 
 
 class MessageLinkCase(ReaderCase):
+    ready = test_topic_images.TopicImagesCase.ready
+
     def post(self, body, actor="owner", topic="t1", **args):
         return self.committed(self.command("message.post", dict(args, body=body),
                               target={"topic_id": topic}, actor=actor))["message_id"]
@@ -122,25 +123,15 @@ class MessageLinkCase(ReaderCase):
         self.assertEqual(self.links()["items"], [])
         self.assertEqual({r["message_id"] for r in self.links(topic="other-topic")["items"]}, {source, joined})
 
-    def media(self, media_id, data, content_type):
-        operation = "publish-" + media_id
-        self.committed(self.command("media.begin", {
-            "name": media_id, "content_type": content_type, "size_bytes": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(), "publish_operation_id": operation,
-        }, target={"media_id": media_id}, expected={"media_revision": 0}))
-        self.committed(self.store.publish_media("owner", self.envelope("media.publish", {"media_id": media_id}, {},
-                                                                      {"media_revision": 1}, op=operation),
-                                                io.BytesIO(data)))
-        return {"id": media_id}
-
     def put_cover(self, root, payload):
         self.committed(self.command("stack.cover", {"nature": "Build", "payload": {
             "text": "The result", "kind": "answer", "message_id": payload,
         }}, target={"message_id": root}, expected={"cover_revision": 0}, actor="agent-a"))
 
     def test_payload_images_are_batched_and_respect_source_and_attachment_visibility(self):
-        image = self.media("fixture.png", (FIXTURES / "media" / "one.png").read_bytes(), "image/png")
-        note = self.media("note.txt", b"plain file", "text/plain")
+        image, note = {"id": "fixture.png"}, {"id": "note.txt"}
+        self.ready(image["id"], "one.png")
+        self.ready(note["id"], "note.txt", content_type="text/plain", data=b"plain file")
         root = self.post("Picture dossier")
         answer = self.post("A picture", reply_to=root, attachments=[note])
         self.edit(answer, f"A picture and {PREVIEW}", attachments=[note, image])
