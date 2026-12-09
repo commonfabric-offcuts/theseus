@@ -425,6 +425,20 @@ dialog.agent-calendar-dialog {
   line-height: 1.25;
 }
 .agent-output-grid .file-date { color: var(--muted); font: .64rem ui-monospace, monospace; }
+.agent-output-grid .agent-output-photo { overflow: hidden; }
+.agent-output-photo:has(> .agent-output-image[src]) { grid-template-rows: minmax(0, 1fr) auto; gap: .18rem; }
+.agent-output-photo > .agent-output-image { display: none; }
+.agent-output-photo > .agent-output-image[src] {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  object-fit: cover;
+  border-radius: .22rem;
+}
+.agent-output-photo:has(> .agent-output-image[src]) :is(.file-kind, .file-date) { display: none; }
+.agent-output-photo:has(> .agent-output-image[src]) .file-name { -webkit-line-clamp: 1; }
 .agent-output-empty { position: absolute; inset: .5rem 0 auto; }
 .agent-output-release-slot { min-height: 1.55rem; }
 .agent-output-releases { font-size: .75rem; }
@@ -547,17 +561,6 @@ dialog.agent-calendar-dialog {
 [data-card-look="agent"] .agent-output-body { min-block-size: 0; }
 [data-card-look="agent"] .agent-output-body:has(.agent-output-empty:not([hidden])) .agent-output-grid { display: none; }
 [data-card-look="agent"] .agent-output-empty { position: static; margin: 0; }
-[data-card-look="agent"] .agent-output-photo:has(img[src]) { grid-template-rows: minmax(0, 1fr) auto; gap: .18rem; }
-[data-card-look="agent"] .agent-output-image { display: none; }
-[data-card-look="agent"] .agent-output-image[src] {
-  display: block;
-  inline-size: 100%;
-  block-size: 100%;
-  object-fit: cover;
-  border-radius: .22rem;
-}
-[data-card-look="agent"] .agent-output-photo:has(img[src]) :is(.file-kind, .file-date) { display: none; }
-[data-card-look="agent"] .agent-output-photo:has(img[src]) .file-name { -webkit-line-clamp: 1; }
 [data-card-look="agent"] .agent-output-opening {
   display: block;
   margin-block-start: .15rem;

@@ -17,6 +17,7 @@ function page({ width = 1440, height = 900 } = {}) {
   doc.fire = (type, event) => { for (const { fn } of listeners.filter(l => l.type === type)) fn(event); };
   doc.listening = () => listeners.length;
   doc.body = doc.byId('body');
+  doc.querySelectorAll = selector => selector === 'dialog:modal' ? [] : doc.body.querySelectorAll(selector);
   const make = doc.createElement;
   doc.createElement = tag => Object.assign(make(tag), { style: {}, offsetWidth: 140, offsetHeight: 90 });
   Element.prototype.contains ??= function contains(node) { for (let at = node; at; at = at.parent) if (at === this) return true; return false; };
@@ -32,6 +33,12 @@ const key = (root, name) => {
 };
 const tap = button => button.onclick({ stopPropagation() {} });
 const labels = menu => menu.root.children.map(button => button.textContent);
+const pointer = (type, target, extra = {}) => ({
+  type, target, button: 0, pointerId: 5, detail: 1, ...extra,
+  preventDefault() { this.defaultPrevented = true; },
+  stopImmediatePropagation() { this.stopped = true; },
+});
+
 
 test('a dossier address focuses its requested menu item without running it, on desktop and phone', () => {
   for (const phone of [false, true]) {
@@ -69,7 +76,11 @@ test('Up and Down step through a menu and wrap, Home and End go to its ends, and
     for (const name of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'End', 'Home', 'ArrowUp']) { assert.equal(key(menu.root, name).prevented, true, name); steps.push(at()); }
     assert.deepEqual(steps, [1, 2, 0, 2, 2, 0, 2]);
     assert.equal(key(menu.root, 'x').prevented, false, 'any other key is the page\'s');
-    assert.equal(key(menu.root, closing).prevented, true);
+    const escape = pointer('keydown', anchor, { key: 'Escape' });
+    if (closing === 'Escape') {
+      doc.fire('keydown', escape);
+      assert.equal(escape.defaultPrevented, true);
+    } else assert.equal(key(menu.root, closing).prevented, true);
     assert.deepEqual([menu.root.parent, doc.activeElement], [null, anchor], closing + ' closes it and gives the focus back');
   }
 });
@@ -81,8 +92,17 @@ test('a press outside closes a menu and leaves the focus where it lands; the sam
   doc.fire('pointerdown', { target: menu.root.children[0] });
   doc.fire('pointerdown', { target: anchor });
   assert.equal(menu.root.parent, doc.body, 'a press on the menu, or on the ⋯ that opened it, is not outside');
-  doc.fire('pointerdown', { target: outside });
+  const press = pointer('pointerdown', outside);
+  doc.fire('pointerdown', press);
+  assert.equal(press.defaultPrevented, true, 'the dismissal owns the press');
+  assert.equal(press.stopped, true);
   assert.equal(menu.root.parent, null);
+  doc.fire('blur', { target: menu.root.children[0] });
+  const dismissal = pointer('click', outside);
+  doc.fire('click', dismissal);
+  assert.equal(dismissal.defaultPrevented, true, 'the matching click cannot reach the page');
+  doc.fire('click', pointer('click', outside));
+  assert.equal(doc.listening(), 0);
   assert.notEqual(doc.activeElement, anchor, 'the focus is not pulled back from where the press went');
   menu = openMessageMenu({ anchor, items, doc, win });
   assert.equal(openMessageMenu({ anchor, items, doc, win }), null, 'the ⋯ again closes it');
@@ -97,6 +117,46 @@ test('a press outside closes a menu and leaves the focus where it lands; the sam
   assert.deepEqual([second.root.parent, third.root.style.left, third.root.style.top], [null, '520px', '360px']);
   assert.equal(openMessageMenu({ anchor, items: [], doc, win }), null, 'nothing to offer opens nothing');
   assert.equal(third.root.parent, null);
+});
+
+test('a canceled dismissing press and a keyboard click do not swallow the next activation', () => {
+  const { doc, win, anchor } = page(), outside = doc.createElement('button');
+  doc.body.append(outside);
+  const items = [{ label: 'Copy Link', glyph: 'link', act() {} }];
+  openMessageMenu({ anchor, items, doc, win });
+  doc.fire('pointerdown', pointer('pointerdown', outside));
+  const keyboard = pointer('click', outside, { detail: 0, pointerId: -1 });
+  doc.fire('click', keyboard);
+  assert.equal(keyboard.defaultPrevented, undefined);
+  doc.fire('pointercancel', pointer('pointercancel', outside));
+  const afterCancel = pointer('click', outside);
+  doc.fire('click', afterCancel);
+  assert.equal(afterCancel.defaultPrevented, undefined);
+  assert.equal(doc.listening(), 0);
+
+  openMessageMenu({ anchor, items, doc, win });
+  doc.fire('pointerdown', pointer('pointerdown', outside));
+  doc.fire('pointerdown', pointer('pointerdown', outside, { pointerId: 9 }));
+  const nextClick = pointer('click', outside, { pointerId: 9 });
+  doc.fire('click', nextClick);
+  assert.equal(nextClick.defaultPrevented, undefined);
+});
+
+test('a secondary dismissal owns WebKit’s trailing primary click', () => {
+  const { doc, win, anchor } = page(), outside = doc.createElement('a');
+  doc.body.append(outside);
+  openMessageMenu({ anchor, items: [{ label: 'Copy Link', glyph: 'link', act() {} }], doc, win });
+  const secondary = { button: 2 };
+  doc.fire('pointerdown', pointer('pointerdown', outside, secondary));
+  const context = pointer('contextmenu', outside, secondary);
+  doc.fire('contextmenu', context);
+  assert.equal(context.defaultPrevented, true);
+  doc.fire('auxclick', pointer('auxclick', outside, secondary));
+  const trailing = pointer('click', outside);
+  doc.fire('click', trailing);
+  assert.equal(trailing.defaultPrevented, true);
+  doc.fire('click', pointer('click', outside));
+  assert.equal(doc.listening(), 0);
 });
 
 test('a menu sits under its ⋯ with their right edges lined up, above it when there is no room below, at the pointer for a right-click, and always inside the window', () => {

@@ -115,6 +115,13 @@ try {
       await page.keyboard.press('Escape');
 
       const personSource = page.locator(`.message-card[data-id="${personId}"]`);
+      await pill.click();
+      await card.waitFor();
+      await personSource.locator('.message-preview').click();
+      await card.waitFor({ state: 'detached' });
+      assert.equal(await personSource.locator('.card-reply-composer').count(), 0, 'dismissing the agent card leaves the message idle');
+      assert.equal(await page.locator('#reader').evaluate(node => node.open), false);
+      await page.screenshot({ path: join(output, theme + '-agent-card-dismissed.png') });
       const personWindow = await pop(personSource);
       await personSource.locator('.author-name').click();
       assert.equal(await card.count(), 0);

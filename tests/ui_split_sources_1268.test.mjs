@@ -121,6 +121,7 @@ test('1268 More is explicit, empty continuation is retained, and a source is nev
 
 function actualMenus(phone = false) {
   const doc = miniDocument(), listeners = new Map(); doc.body = doc.byId('body');
+  doc.querySelectorAll = selector => selector === 'dialog:modal' ? [] : doc.body.querySelectorAll(selector);
   doc.addEventListener = (type, fn) => listeners.set(type, fn);
   doc.removeEventListener = (type, fn) => { if (listeners.get(type) === fn) listeners.delete(type); };
   const make = doc.createElement;
@@ -150,9 +151,11 @@ for (const phone of [false, true]) test(`1268 real menu replacement, arrow focus
 for (const dismissal of ['Escape', 'Tab', 'outside pointer', 'scroll']) test('1268 real menu ' + dismissal + ' invalidates pending source read', async () => {
   const f = actualMenus(), wait = deferred(); const pending = openSplitSources({ instanceId: 'instance', topicId: 'topic', rootId: 'destination',
     read: () => wait.promise, current: () => true, show: f.show, split() { assert.fail('dismissed menu must not split'); }, say() {} });
-  if (dismissal === 'outside pointer') f.listeners.get('pointerdown')({ target: f.doc.body });
+  const event = { key: dismissal, target: f.doc.activeElement, preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} };
+  if (dismissal === 'Escape') f.listeners.get('keydown')(event);
+  else if (dismissal === 'outside pointer') f.listeners.get('pointerdown')({ ...event, target: f.doc.body });
   else if (dismissal === 'scroll') { f.anchor.box = { top: 100, bottom: 130, left: 40, right: 70 }; f.listeners.get('scroll')({ target: f.doc.body }); }
-  else f.shown[0].root.listeners.keydown({ key: dismissal, preventDefault() {}, stopPropagation() {} });
+  else f.shown[0].root.listeners.keydown(event);
   wait.resolve(acts()); await pending; assert.equal(f.shown.length, 1); assert.equal(f.shown[0].root.isConnected, false);
 });
 

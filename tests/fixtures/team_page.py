@@ -55,6 +55,9 @@ class TeamPreview(TeamCase):
     def prepare_team(self):
         now = int(time.time() * 1000)
         self.create_topic()
+        if "--long-receipt-topic" in sys.argv:
+            self.sql("UPDATE topics SET title=? WHERE id='t1'",
+                     ("A long coordination topic for the build team with the browser evidence and remaining review notes",))
         self.sql("UPDATE actors SET name='Tony' WHERE id='owner'")
         self.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
         if "--long-agent" in sys.argv:

@@ -9157,6 +9157,15 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       const focus = fromList.isConnected ? fromList : page.back;
       focus.focus({ preventScroll: true });
     };
+    const openDayDossier = (targetTopic, root, anchor) => run(() => {
+      if (targetTopic !== topic.id) {
+        if (!mayLeave()) return;
+        page.management?.pinUndoBefore(list);
+        return openDestination({ ...topicTarget(targetTopic, root), land: 'dossier' }, anchor.textContent, anchor);
+      }
+      if (!closeTopicAgents(false)) return;
+      return landOnMessage(root, { dossier: true, highlight: true });
+    });
     const day = showing.day = new TeamAgentDay({
       host, actor: id, current: still, nameOf: displayActor, colorOf: colorShown,
       back: goBack, backLabel: fromList ? '‹ Agents' : returnToTeam ? '‹ Team' : '‹ Feed',
@@ -9173,18 +9182,11 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           throw Error('The agent’s dossiers could not be confirmed.');
         return answer;
       },
-      navigate: (targetTopic, root, anchor) => run(() => {
-        if (targetTopic !== topic.id) {
-          if (!mayLeave()) return;
-          page.management?.pinUndoBefore(list);
-          return openDestination({ ...topicTarget(targetTopic, root), land: 'dossier' }, anchor.textContent, anchor);
-        }
-        if (!closeTopicAgents(false)) return;
-        return landOnMessage(root, { dossier: true, highlight: true });
-      }),
+      navigate: openDayDossier,
       composer: {
         mount: (slot, name) => inline.showAgentDay(slot, {
           id, name, current: () => still() && Boolean(day.row?.enabled), leave: () => closeTopicAgents(false),
+          openSent: openDayDossier,
         }),
         unmount: slot => inline.hideAgentDay(slot),
         open: () => { if (still() && closeTopicAgents(false)) inline.pop(); },
