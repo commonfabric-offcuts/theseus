@@ -78,6 +78,7 @@ try {
             width: el.getBoundingClientRect().width, color: getComputedStyle(el).backgroundColor }));
           assert.ok(pillStyle.height >= (phone ? 44 : 30) && (phone || pillStyle.height <= 32));
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+          await roster.evaluate(el => el.scrollIntoView({ block: 'start' }));
           await page.screenshot({ path: join(output, name + '-topic.png') });
 
           await press(add);
@@ -106,7 +107,7 @@ try {
           const added = card('z-extra');
           await added.waitFor();
           assert.match(await added.textContent(), /In this topic only/);
-          assert.equal(await commands.filter(command => command.kind === 'workspace.member_set').length, 0);
+          assert.equal(commands.filter(command => command.kind === 'workspace.member_set').length, 0);
           await press(feed);
           const titleAdd = titlePeople.getByRole('button', { name: '+ Add', exact: true });
           await press(titleAdd);
@@ -119,6 +120,11 @@ try {
           await remove.waitFor({ state: 'hidden' });
 
           await press(toggle);
+          const oldest = card('visitor').getByRole('button', { name: /^\d+ waiting on you here/ });
+          await press(oldest);
+          await roster.waitFor({ state: 'hidden' });
+          await page.locator('#messages .waiting-landing').waitFor();
+          await press(toggle);
           const creation = roster.getByRole('button', { name: 'New agent…', exact: true });
           await press(creation);
           const draft = page.locator('[data-agent-draft]');
@@ -129,12 +135,18 @@ try {
           await press(draft.getByRole('button', { name: 'Cancel new agent' }));
           await draft.waitFor({ state: 'hidden' });
 
-          await page.goto(origin + '/?team=w1');
-          const scope = page.getByRole('radiogroup', { name: 'Agents shown' });
+          const outcome = await context.newPage();
+          outcome.setDefaultTimeout(9000);
+          outcome.on('pageerror', error => errors.push(error.message));
+          await outcome.goto(origin + '/?team=w1');
+          const scope = outcome.getByRole('radiogroup', { name: 'Agents shown' });
           await scope.waitFor();
           await scope.getByRole('radio', { name: /^This team · / }).waitFor();
           await press(scope.getByRole('radio', { name: /^All agents · / }));
-          await page.locator('.team-outside-card[data-outside-actor=z-extra]').waitFor();
+          await outcome.locator('.team-outside-card[data-outside-actor=z-extra]').waitFor();
+          assert.deepEqual(commands.map(command => [command.args.actor_id, command.args.present]),
+            [['relay', true], ['relay', false], ['z-extra', true], ['z-extra', false], ['z-extra', true], ['z-extra', false]]);
+          assert.ok(commands.every(command => command.kind === 'participation.set' && command.target.topic_id === 't1'));
           assert.deepEqual(restrictedReads, []);
           assert.deepEqual(errors, []);
           report.count = count;
