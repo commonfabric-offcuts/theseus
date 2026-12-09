@@ -52,6 +52,14 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         ]);
         const pill = page.locator('[data-topic-team="agent-a"][data-agent-waiting]');
         assert.equal(await pill.getAttribute('data-agent-waiting'), '3');
+        const reviewerPill = page.locator('#participants [data-topic-team="agent-b"][data-agent-waiting="1"]');
+        await reviewerPill.waitFor();
+        const people = page.locator('#participants .chips');
+        assert.deepEqual(await people.locator('[data-agent-waiting]').evaluateAll(nodes =>
+          nodes.map(node => [node.dataset.topicTeam, node.dataset.agentWaiting])),
+        [['agent-a', '3'], ['agent-b', '1']], 'the header pills name the same agents and counts as the grid');
+        assert.ok(await reviewerPill.evaluate(node => node.closest('.person-pill').nextElementSibling?.classList.contains('add-chip')),
+          'the waiting visitor appears after participants and before Add');
         const choice = block.getByRole('button', { name: /Tonight.*default/ });
         assert.equal(await block.getByRole('button', { name: 'Other…', exact: true }).count(), 1);
         const layout = await choice.evaluate(node => ({
@@ -93,6 +101,10 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         await reply.waitFor();
         assert.equal(await pill.getAttribute('data-agent-waiting'), '2');
         await block.getByText('The summary is ready for your reply.', { exact: false }).waitFor();
+        const snippet = block.locator('button.agent-card-wait-message > span.agent-card-wait-source');
+        assert.ok(await snippet.evaluate(node => getComputedStyle(node).webkitLineClamp === '2' &&
+          node.scrollHeight > node.clientHeight && document.documentElement.scrollWidth <= innerWidth + 1),
+        'the long written snippet clamps inside the button without widening the page');
         await block.screenshot({ path: join(output, `${id}-written.png`) });
         await press(reply);
         const composer = block.locator('.agent-card-wait-reply .card-reply-composer');
@@ -124,6 +136,13 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         await page.mouse.move(1, 1);
         await page.locator('.topic-agents-list .team-back').focus();
         await page.waitForFunction(() => document.querySelector('.topic-agents-list .team-grid > [data-team-actor]')?.dataset.teamActor === 'agent-b');
+        const visitorSaved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+          response.request().postDataJSON()?.kind === 'message.choose' &&
+          response.request().postDataJSON()?.target?.message_id === sources.other);
+        visitorSaved.catch(() => {});
+        await press(grid.locator('[data-team-actor="agent-b"]').getByRole('button', { name: /First.*default/ }));
+        assert.equal((await (await visitorSaved).json()).status, 'committed', id);
+        await reviewerPill.waitFor({ state: 'detached' });
         assert.deepEqual(errors, [], id);
         report.push({ id, chipHeight: layout.chipHeight, passed: true });
         console.log(`PASS ${id}`);

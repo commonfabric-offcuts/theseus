@@ -674,12 +674,14 @@ export class TeamCardViews {
       };
     };
     const written = first.kind === 'message' || (first.kind === 'ask' && !first.options?.length);
-    const path = written ? element(doc, 'button', 'agent-card-wait-link agent-card-wait-source')
+    const path = written ? element(doc, 'button', 'agent-card-wait-link agent-card-wait-message')
       : element(doc, 'p', 'agent-card-wait-source');
     if (written) {
       path.type = 'button';
       path.onclick = () => openWaiting(source);
-      path.append(nameOf(first.author_id), ' · ', timeNode(first.sent_ms, doc), ' · ', first.text);
+      const words = element(doc, 'span', 'agent-card-wait-source');
+      words.append(nameOf(first.author_id), ' · ', timeNode(first.sent_ms, doc), ' · ', first.text);
+      path.append(words);
     } else path.append(...inlineNodes(first.text, { doc }));
     path.title = path.textContent;
     panel.append(path);

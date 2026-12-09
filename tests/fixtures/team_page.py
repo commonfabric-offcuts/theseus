@@ -258,7 +258,11 @@ def main():
                 elif request["method"] == "agent-card-written-waits":
                     now = int(time.time() * 1000)
                     written = []
-                    for index, text in enumerate(("The summary is ready for your reply.", "The notes are ready for your review.")):
+                    for index, text in enumerate((
+                            "The summary is ready for your reply. The comparison includes the release evidence, "
+                            "the browser observations and the remaining review questions. Each section points "
+                            "to the relevant change and shows what happened in both themes.",
+                            "The notes are ready for your review.")):
                         message = case.post(text, ms=now + index, actor="agent-a", intent="tell",
                                             addressees=["owner"], divergence_reason="A separate written follow-up.")
                         cover = case.store.view("agent-a", "dossier_cover", {"message_id": message})

@@ -218,6 +218,7 @@ dialog.agent-calendar-dialog {
   color: var(--ink);
 }
 .agent-card-wait-receipt { margin: 0; }
+.agent-card-wait-message { inline-size: 100%; min-inline-size: 0; }
 .agent-card-wait-source {
   margin: 0;
   display: -webkit-box;
@@ -225,6 +226,7 @@ dialog.agent-calendar-dialog {
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+  white-space: normal;
   max-inline-size: 100%;
 }
 .agent-card-wait-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
