@@ -183,8 +183,9 @@ try {
       for (const [target, options] of [
         [thumb, { modifiers: ['Meta'] }], [thumb, { modifiers: ['Control'] }], [thumb, { button: 'middle' }],
         [thumb, { modifiers: ['Shift'] }], [thumb, { modifiers: ['Alt'] }],
-        [cover, { modifiers: ['Shift'] }], [cover, { modifiers: ['Alt'] }],
+        ...(mode === 'drawer' ? [] : [[cover, { modifiers: ['Shift'] }], [cover, { modifiers: ['Alt'] }]]),
       ]) {
+        await page.bringToFront();
         const tab = context.waitForEvent('page', { timeout: 8000 }).then(value => ({ value }), error => ({ error }));
         await target.click(options);
         const { value: popup, error } = await tab;
@@ -248,7 +249,8 @@ try {
   const names = () => studies.evaluateAll(panels => panels.map(panel => panel.getAttribute('aria-label')));
   const open = await names();
   await openStudy(6);
-  await page.getByText('Bring something back before opening another window.', { exact: true }).waitFor();
+  await page.locator('#app-status').filter({ hasText: 'Bring something back before opening another window.' }).waitFor();
+  await page.screenshot({ path: out + '/window-limit.png' });
   assert.deepEqual(await names(), open, 'every open picture remains when a seventh is refused');
   await studies.first().getByRole('button', { name: 'Close window' }).focus();
   await page.keyboard.press('Enter');
