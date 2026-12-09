@@ -1613,11 +1613,11 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   .message-bar>.message-pop-out,.stack-tools>.message-pop-out{display:none}
 }
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
-/* The window's real scrollers keep the remainder of a wheel gesture. The
-   wheel listener owns headers, short content and other non-scrollers. */
-:is(#message-windows,#reader) :where(*),
-:is(.message-menu-list[data-window-controls],.window-agent-card),
-:is(.message-menu-list[data-window-controls],.window-agent-card) :where(*){overscroll-behavior:contain}
+/* Contain at the surface edge. Clipped text inside a window must pass the
+   wheel up to its scrollable body. The inline Reader belongs to the feed. */
+#message-windows > *,#reader:not([data-card-reply]),
+#reader:not([data-card-reply]) :is(#source-body,#reader-ask-choices,.writing-pane),
+.message-menu-list[data-window-controls],.window-agent-card{overscroll-behavior:contain}
 .message-bar[data-window-controls],html body>.message-menu-list[data-window-controls]{z-index:61}
 .message-window{
   position:absolute;inset:0 auto auto 0;display:grid;

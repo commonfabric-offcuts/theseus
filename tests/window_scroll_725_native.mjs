@@ -109,14 +109,23 @@ try {
     await reading.evaluate(el => { el.scrollTop = 0; });
     await wheel(reading, 0, 170, 'Reader text scrolls locally');
     assert.ok(await reading.evaluate(el => el.scrollTop > 0));
-    await wheel(reading, -170, 0, 'Reader sideways swipe folds nothing');
+    await wheel(reading, 170, 0, 'Reader left swipe leaves the feed still');
     await reader.waitFor();
     await reading.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await wheel(reading, 80, 250, 'Reader at the bottom contains a diagonal');
     await reading.evaluate(el => { el.scrollTop = 0; });
     await wheel(reading, 0, -250, 'Reader at the top contains a wheel');
     await wheel(reader.locator('.reader-header'), 0, 220, 'Reader header contains a wheel');
-    await reader.getByRole('button', { name: 'Close reader' }).click();
+    const readerFold = page.waitForResponse(response => {
+      if (!response.url().endsWith('/api/command')) return false;
+      const request = response.request().postDataJSON();
+      return request.kind === 'message.fold' && request.target.message_id === imageMessage;
+    });
+    await point(reading);
+    await page.mouse.wheel(-650, 0);
+    assert.equal((await (await readerFold).json()).status, 'committed');
+    await reader.waitFor({ state: 'hidden' });
+    reports.push({ look, name: 'Reader right swipe folds its own message', id: imageMessage });
     await image.getByRole('button', { name: 'Close window' }).click();
 
     const card = page.locator(`#messages .message-card[data-id="${short}"]`);
@@ -148,15 +157,22 @@ try {
     const coverWindow = page.locator(`[data-window-cover="${root}"]`);
     const coverBody = coverWindow.locator('.message-window-body');
     await coverBody.waitFor();
+    const fence = '```text\n' + 'long code line '.repeat(180) + '\n```';
     for (let n = 0; n < 4; n++) {
       const { message_id: id } = await post(`long-${look}-${n}`, { reply_to: root,
-        reply_without_quote: 'Workshop record.', body: `Incoming workshop detail ${n + 1}.\n\n` + lines.slice(0, 300) });
+        reply_without_quote: 'Workshop record.', body: `Incoming workshop detail ${n + 1}.\n\n` + lines.slice(0, 300) + (n === 1 ? '\n\n' + fence : '') });
       await coverBody.locator(`[data-floating-entry][data-id="${id}"]`).waitFor();
     }
     assert.ok(await coverBody.evaluate(el => el.scrollHeight - el.clientHeight > 200));
     await coverBody.evaluate(el => { el.scrollTop = 0; });
     await wheel(coverBody, 0, 200, 'cover scrolls locally', .65, .7);
     assert.ok(await coverBody.evaluate(el => el.scrollTop > 0));
+    const code = coverBody.locator('.md-pre').first();
+    await code.scrollIntoViewIfNeeded();
+    assert.ok(await code.evaluate(el => el.scrollWidth - el.clientWidth > 500));
+    const codeTop = await coverBody.evaluate(el => el.scrollTop);
+    await wheel(code, 0, 100, 'vertical wheel over wide code scrolls the cover');
+    assert.ok(await coverBody.evaluate((el, before) => el.scrollTop > before, codeTop));
     await coverBody.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await wheel(coverBody, 0, 220, 'cover at the bottom contains a wheel', .65, .7);
     await wheel(coverWindow.locator('.message-window-header:visible').first(), 0, -160, 'cover header contains a wheel');
@@ -176,11 +192,32 @@ try {
       const window = page.locator(`[data-notebook-page="${notebook}"]`);
       const deck = window.locator('.notebook-window-page');
       await deck.getByText('Note 1', { exact: true }).waitFor();
-      await wheel(deck, 0, 210, 'Notebook deck scrolls locally', .6, .65);
+      const clippedWords = deck.locator('.deck-words').first();
+      await wheel(clippedWords, 0, 210, 'Notebook deck scrolls over clipped card text');
       assert.ok(await deck.evaluate(el => el.scrollTop > 0));
       await deck.evaluate(el => { el.scrollTop = el.scrollHeight; });
       await wheel(deck, -160, 230, 'Notebook deck contains a diagonal at its bottom', .6, .65);
       await window.getByRole('button', { name: 'Close, keeping your writing' }).click();
+
+      await section.getByRole('button', { name: '+ New page' }).click();
+      const draft = page.locator('.notebook-window').filter({ has: page.getByRole('textbox', { name: 'Page title' }) });
+      const title = draft.getByRole('textbox', { name: 'Page title' });
+      await title.fill('Shelf '.repeat(120));
+      const start = await title.evaluate(el => {
+        el.scrollLeft = 0;
+        window.titleWheel = null;
+        window.addEventListener('wheel', event => {
+          if (event.target === el) window.titleWheel = { prevented: event.defaultPrevented, trusted: event.isTrusted };
+        }, { once: true, passive: true });
+        return { left: el.scrollLeft, room: el.scrollWidth - el.clientWidth, overflow: getComputedStyle(el).overflowX };
+      });
+      assert.ok(start.room > 100, 'the Notebook title has text beyond its visible width');
+      await wheel(title, 170, 0, 'Notebook title receives a sideways wheel');
+      const titleWheel = await title.evaluate(el => ({ ...window.titleWheel, left: el.scrollLeft }));
+      reports.push({ look, name: 'Notebook title native wheel result', start, after: titleWheel });
+      assert.equal(titleWheel.trusted, true);
+      assert.equal(titleWheel.prevented, false);
+      await draft.getByRole('button', { name: 'Close, keeping your writing' }).click();
     }
 
     // Use a shorter desktop to exercise the pencil's real scrollable rail.

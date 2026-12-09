@@ -20,7 +20,7 @@ function canScroll(target, boundary, x, y) {
     const width = horizontal ? box.scrollWidth - box.clientWidth : 0;
     const height = vertical ? box.scrollHeight - box.clientHeight : 0;
     const style = width > 1 || height > 1 ? win.getComputedStyle(box) : null;
-    if (width > 1 && scrollable.test(style.overflowX)) {
+    if (width > 1 && (box.localName === 'input' || scrollable.test(style.overflowX))) {
       // ScrollLeft starts at zero and becomes negative in a right-to-left box.
       const left = style.direction === 'rtl' ? width + box.scrollLeft : box.scrollLeft;
       if (x < 0 ? left > 0 : left < width - 1) return true;
@@ -45,17 +45,24 @@ function keepWithin(event, target, boundary) {
   if ((x || y) && !canScroll(target, boundary, x, y)) event.preventDefault();
 }
 
-// Some window controls are positioned beside their window in the page layer.
-export function keepWindowOverlayScroll(overlay, active = () => true) {
-  overlay.addEventListener('wheel', event => {
-    if (active()) keepWithin(event, wheelTarget(event), overlay);
-  }, { passive: false });
+function keepOverlay(event) {
+  keepWithin(event, wheelTarget(event), event.currentTarget);
+}
+
+function keepWindowControl(event) {
+  if (event.currentTarget.hasAttribute('data-window-controls')) keepOverlay(event);
+}
+
+// These controls are positioned beside their window in the page layer.
+// A stable handler also lets their position be updated without rebinding it.
+export function keepWindowOverlayScroll(overlay, followsAnchor = false) {
+  overlay.addEventListener('wheel', followsAnchor ? keepWindowControl : keepOverlay, { passive: false });
 }
 
 export function keepWindowScroll(layer, reader) {
   const keep = event => {
     const target = wheelTarget(event);
-    if (!target) return;
+    if (!target || (event.currentTarget === reader && reader.hasAttribute('data-card-reply'))) return;
     const surface = event.currentTarget === layer ? target.closest('#message-windows > *') : reader;
     if (!surface || !event.currentTarget.contains(surface)) return;
     if (target === reader) {

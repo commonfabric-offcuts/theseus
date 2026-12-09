@@ -1,4 +1,4 @@
-// A right finger swipe over the Reader's message is its existing Fold message act.
+// A right swipe over the Reader's message is its existing Fold message act.
 // The dossier's thresholds and natural trackpad direction (stack-feed.mjs).
 import { listen } from './in-place-navigation.mjs';
 
@@ -197,4 +197,5 @@ export function messageFoldSwipe(surface, prepare) {
   const start = target => target?.closest?.(CONTROL) || sideways(target, surface) ||
     surface.ownerDocument.getSelection()?.isCollapsed === false ? null : prepare();
   touchSwipe(surface, start, across => across > 0);
+  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start, across => across < 0), { passive: false });
 }
