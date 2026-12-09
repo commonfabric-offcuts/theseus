@@ -34,6 +34,8 @@ const element = (doc, tag, className, text) => {
 };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
+const liveWords = done => `Live in Release ${done.release}`;
+const phaseWords = (cover, phase) => cover.payload?.done?.how === 'release' ? 'Live' : PHASES[phase];
 const DECISION_RECENCY_MS = 10 * 60 * 1000;
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
@@ -134,7 +136,7 @@ function presentation(cover, sections, doc) {
 
 export function coverStatus(doc, cover) {
   const { label, next, phase } = presentation(cover, writtenSections(cover), doc);
-  return { label, status: next ?? PHASES[phase] };
+  return { label, status: next ?? phaseWords(cover, phase) };
 }
 
 function coverHeader(doc, cover, view, context) {
@@ -149,7 +151,7 @@ function coverHeader(doc, cover, view, context) {
       bar.dataset.step = index < view.phase ? 'past' : index === view.phase ? 'current' : 'future';
       bars.append(bar);
     }
-    status.append(bars, element(doc, 'span', 'cover-phase', PHASES[view.phase]));
+    status.append(bars, element(doc, 'span', 'cover-phase', phaseWords(cover, view.phase)));
     header.append(status);
   }
   if (view.next) header.append(element(doc, 'span', 'cover-next', view.next));
@@ -170,6 +172,7 @@ const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
 // "done · Ana's word at 9:29 PM"; or "payload proposed" until the owner gives it.
 export function doneWords(done, context) {
   if (!done) return 'payload proposed';
+  if (done.how === 'release') return liveWords(done);
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
@@ -181,6 +184,10 @@ export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
   const pill = element(doc, 'span', 'row-pill pill-payload');
   pill.dataset.state = done ? 'done' : 'proposed';
+  if (done?.how === 'release') {
+    pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', liveWords(done)));
+    return pill;
+  }
   if (context.ownerName) {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
@@ -211,7 +218,7 @@ export function coverPreview(doc, cover, context) {
     snippet.title = lead;
     preview.append(snippet);
   }
-  if (cover.payload && !cover.payload.done && cover.owner_name) {
+  if (cover.payload?.done?.how === 'release' || (cover.payload && !cover.payload.done && cover.owner_name)) {
     preview.append(payloadPill(doc, cover.payload, { ...context, ownerName: cover.owner_name }));
   } else if (next || phase !== null) {
     preview.append(element(doc, 'span', 'stack-cover-status', next ?? PHASES[phase]));
@@ -827,7 +834,14 @@ export function coverSheet(doc, cover, context, previous = null) {
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
     acceptance.dataset.state = done ? 'done' : 'proposed';
-    if (done) {
+    if (done?.how === 'release') {
+      const route = done.message_id ? { kind: 'topic', id: done.topic_id, message: done.message_id }
+        : { kind: 'item', id: done.workspace_id, item: String(done.item) };
+      const live = linkNode(doc, '', { route, written: true });
+      live.classList.add('cover-payload-accepted');
+      live.append(glyph('kept', doc, 15), ' ', liveWords(done));
+      acceptance.append(live);
+    } else if (done) {
       const accepted = done.message_id ? linkNode(doc, '', {
         route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
       }) : element(doc, 'span');

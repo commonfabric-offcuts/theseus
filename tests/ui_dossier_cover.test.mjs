@@ -198,6 +198,37 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(coverPills(doc, { ...COVER, payload: null, waiting: [] }, context()), null, 'stands alone gives no pill');
 });
 
+test('a shipped preview replaces Accept with its release link and keeps the preview link', () => {
+  const doc = miniDocument();
+  const preview = { ...COVER, owner_name: 'Ana', waiting: [], payload: {
+    ...COVER.payload, kind: 'preview', link: 'https://example.test/preview',
+  } };
+  configureCoverActions({ accept: () => {} });
+  try {
+    const pending = coverSheet(doc, preview, context());
+    assert.equal(of(pending, 'cover-accept')[0].text, 'Accept');
+    const shipment = { how: 'release', release: 9, workspace_id: 'w1', item: 41 };
+    for (const [done, href] of [
+      [shipment, '?pipeline=w1&item=41'],
+      [{ ...shipment, topic_id: 't-release', message_id: 'm-release' }, '?topic=t-release&message=m-release'],
+    ]) {
+      const cover = { ...preview, payload: { ...preview.payload, done } };
+      const sheet = coverSheet(doc, cover, context(), pending);
+      const live = of(sheet, 'cover-payload-accepted')[0];
+      assert.equal(live.tag, 'a');
+      assert.equal(live.href, href);
+      assert.equal(live.text.trim(), 'Live in Release 9');
+      assert.deepEqual(glyphs(live), ['kept']);
+      assert.equal(of(sheet, 'cover-accept').length, 0);
+      assert.equal(of(sheet, 'cover-delivery-link')[0].href, 'https://example.test/preview');
+      assert.match(payloadPill(doc, cover.payload, { ...context(), ownerName: 'Ana' }).text, /Live in Release 9/);
+      assert.notEqual(coverKey(cover, context()), coverKey(preview, context()));
+    }
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('only a dossier\'s first message carries a cover, and its key changes with what it says and to whom', () => {
   assert.equal(coverOf({ acts: { cover: COVER } }), COVER);
   assert.equal(coverOf({ acts: { cover: null } }), null);

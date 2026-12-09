@@ -57,6 +57,112 @@ class Fixture(PipelineCase):
                               {"workspace_id": "w1"}))["piece_id"]
 
 
+class ShippedPreviewCase(Fixture):
+    def deliver(self, root, preview, kind="preview", waiting=()):
+        self.cover(root, payload={"text": "Open the original preview", "kind": kind,
+                                 "message_id": preview, "link": "https://example.test/preview"},
+                   waiting=list(waiting))
+
+    def ship(self, release, *items):
+        record = {"release": release, "commit": "%040x" % release, "items": list(items),
+                  "deployed_at": "2026-11-26T16:00:00-08:00", "source": "deploy"}
+        self.assertTrue(self.store.record_release(record)["recorded"])
+
+    def waiting(self):
+        topic = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
+        team = self.store.view("owner", "workspace_team", {"workspace_id": "w1", "workspace_waits": True})
+        outline = self.store.view("owner", "workspace_counts", {"workspace_ids": ["w1"]})
+        return (topic["counts"]["waiting_by_author"].get("agent-a", {}).get("count", 0),
+                team["waiting_on_you"].get("agent-a", {}).get("count", 0),
+                outline["items"][0]["cover_waiting"])
+
+    def test_verified_release_settles_the_visible_dossier_for_its_owner_without_an_act(self):
+        from aim_next.cli_covers import cover_lines
+        from test_release_cards_1288 import payload
+
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Proposal for a reading fix")
+        preview = self.post("Here is the preview", actor="agent-a", reply_to=root)
+        sibling = self.post("File this improvement")
+        self.committed(self.command("stack.join", {"into": root}, {"message_id": sibling}, {"join_revision": 0}))
+        self.deliver(root, preview, waiting=[{"text": "Review the preview", "default": "Keep working", "message_id": preview}])
+        item = self.file("Improve reading", sibling)
+        later_item = self.file("Follow up on reading", preview)
+        self.topic("release-notes")
+        card = self.committed(self.command(
+            "release_card.create", {"payload": payload(commit="%040x" % 9),
+                                    "divergence_reason": "A distinct synthetic release"},
+            target={"topic_id": "release-notes"}))["message_id"]
+        self.ship(8)
+        pending = self.shown(root)
+        reader = self.shown(root, "agent-b")["cover"]["payload"]
+        self.assertIsNone(pending["cover"]["payload"]["done"])
+        self.assertEqual(self.waiting(), (1, 1, 1))
+        before = self.sql("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover'", (root,))
+        self.ship(9, item)
+        self.ship(10, later_item)
+        shipped = {"how": "release", "release": 9, "item": item, "workspace_id": "w1"}
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"], shipped,
+                         "a still-going-out card leaves the verified shipment's item link in place")
+        self.committed(self.command("release_card.update", {"payload": payload(commit="%040x" % 9, state="live")},
+                                    target={"message_id": card}, expected={"message_revision": 1}))
+
+        for _ in range(2):
+            shown = self.shown(root)
+            delivery = shown["cover"]["payload"]
+            self.assertEqual(shown["cover_revision"], pending["cover_revision"])
+            self.assertEqual(delivery["done"], dict(shipped, topic_id="release-notes", message_id=card))
+            self.assertEqual(delivery["link"], pending["cover"]["payload"]["link"])
+            self.assertEqual(shown["cover"]["waiting"], [])
+            self.assertEqual(self.shown(root, "agent-b")["cover"]["payload"], reader)
+            self.assertEqual(self.waiting(), (0, 0, 0))
+            self.assertIn("Live in Release 9", "\n".join(cover_lines(root, shown["cover_revision"], shown["cover"], "owner")))
+            page = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
+            row = next(entry for entry in page["items"] if entry["root_id"] == root)
+            self.assertEqual((row["waits"], row["stage"]), (False, "Live in Release 9"))
+        self.assertEqual(self.sql("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover'", (root,)), before)
+        self.committed(self.command("stack.join", {"into": None}, {"message_id": sibling}, {"join_revision": 1}))
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 10,
+                         "splitting off the earlier source uses the remaining source's verified release")
+        self.committed(self.command("stack.cover", {"stands": "Still editable"},
+                                    {"message_id": root}, {"cover_revision": pending["cover_revision"]}, actor="agent-a"))
+
+    def test_page_settles_only_its_wait_and_a_manual_acceptance_keeps_its_receipt(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Design notes")
+        page = self.post("Page to open", actor="agent-a", reply_to=root)
+        other = self.post("Answer this too", actor="agent-a", reply_to=root)
+        self.deliver(root, page, kind="page", waiting=[
+            {"text": "Check the page", "default": "Keep it", "message_id": page},
+            {"text": "Check the wording", "default": "Keep it", "message_id": other},
+        ])
+        prior = self.post("Already accepted", actor="agent-a")
+        self.deliver(prior, prior)
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": prior}, {"thumb_revision": 0}))
+        acceptance = self.shown(prior)["cover"]["payload"]["done"]
+        answer = self.post("An answer", actor="agent-a")
+        self.deliver(answer, answer, kind="answer")
+        item = self.file("Ship the page", page, prior, answer)
+        self.ship(1, item)
+
+        cover = self.shown(root)["cover"]
+        self.assertEqual(cover["payload"]["done"], {"how": "release", "release": 1, "item": item, "workspace_id": "w1"})
+        self.assertEqual([wait["message_id"] for wait in cover["waiting"]], [other])
+        self.assertEqual(cover["quote_wait_indices"], [1])
+        self.assertEqual(self.waiting(), (1, 1, 1))
+        self.assertEqual(acceptance["how"], "thumb")
+        self.assertEqual(self.shown(prior)["cover"]["payload"]["done"], acceptance)
+        self.assertIsNone(self.shown(answer)["cover"]["payload"]["done"])
+
+    def test_release_in_nonshipping_pipeline_does_not_settle_an_implicit_wait(self):
+        preview = self.post("An unaccepted preview", actor="agent-a")
+        self.deliver(preview, preview)
+        item = self.file("Ordinary work", preview)
+        self.ship(1, item)
+        self.assertIsNone(self.shown(preview)["cover"]["payload"]["done"])
+        self.assertEqual(self.waiting()[:2], (1, 1))
+
+
 class ReaderFreshnessCase(Fixture):
     def fresh(self, source):
         answer = self.store.view("agent-b", "stack_positions", {"topic_id": "t1", "message_ids": [source]})

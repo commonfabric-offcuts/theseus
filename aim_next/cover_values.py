@@ -374,6 +374,31 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         cover["quote_wait_indices"] = quote_wait_indices
     return cover
 
+
+def preview_wait(wait, payload, root, owner):
+    """A linked Ask and a separate wait still need their own answer."""
+    return ((wait.get("actor_id") or owner) == owner and not wait.get("ask_id")
+            and (wait.get("message_id") or root) == payload["message_id"])
+
+
+def pending_preview(payload):
+    return payload is not None and payload["kind"] in ("preview", "page") and not payload.get("done")
+
+
+def shown_live_preview(cover, authored_waits, root, done):
+    payload, owner = cover["payload"], cover["owner"]
+    waiting, indices = [], []
+    positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))
+    for index, wait in zip(positions, cover["waiting"]):
+        if not preview_wait(authored_waits[index], payload, root, owner):
+            waiting.append(wait)
+            indices.append(index)
+    projected = dict(cover, payload=dict(payload, done=done), waiting=waiting)
+    if len(waiting) != len(cover["waiting"]):
+        projected["quote_wait_indices"] = indices
+    return projected
+
+
 def payload_images(db, actor, covers):
     """Project visible payload source credits and verified image descriptors for the page."""
     from .file_tags import FILE_AVAILABLE

@@ -131,6 +131,61 @@ def sources_by_root(db, actor, topic, requested, roots):
     return grouped
 
 
+def preview_releases(db, actor, requested, roots):
+    """Earliest verified shipment for the requested visible dossier roots.
+
+    Start with numbered sources in the release pipeline, not the topic's
+    messages or release history. Resolve only shipped sources in these topics.
+    """
+    if not requested:
+        return {}
+    from .whispers import VISIBLE
+
+    rows = db.execute(
+        "SELECT m.id,m.topic_id,s.workspace_id,s.number,r.release "
+        "FROM pipelines p CROSS JOIN pipeline_item_sources s INDEXED BY source_cover_topics "
+        "ON s.workspace_id=p.workspace_id AND s.message_id IS NOT NULL "
+        "JOIN source_cover_releases r ON r.item=s.number "
+        "CROSS JOIN messages m ON m.id=s.message_id JOIN workspaces w ON w.id=p.workspace_id "
+        "WHERE p.ships_in_releases=1 AND m.topic_id IN (SELECT value FROM json_each(:topics)) "
+        "AND (w.owner_id=:actor OR EXISTS(SELECT 1 FROM workspace_members wm "
+        "WHERE wm.workspace_id=w.id AND wm.actor_id=:actor)) AND " + VISIBLE,
+        {"actor": actor, "topics": json.dumps(list(requested))}).fetchall()
+    roots.prefetch(row["id"] for row in rows)
+    shipped = {}
+    for row in rows:
+        root = roots.root(row["id"])
+        if root not in requested[row["topic_id"]]:
+            continue
+        key = row["release"], row["number"]
+        if root not in shipped or key < shipped[root][0]:
+            shipped[root] = (key, {"how": "release", "release": row["release"],
+                                   "workspace_id": row["workspace_id"], "item": row["number"]})
+    return {root: value for root, (_, value) in shipped.items()}
+
+
+def release_destination(db, actor, done):
+    # A typed release card is preferred when the reader can open its message.
+    # Older verified records can still be reached through the numbered item.
+    from .contract import READABLE
+    from .message_edit import withheld
+    from .release_cards import PREFIX, identity_key
+    from .removal import ACTIVE
+    from .whispers import VISIBLE
+
+    row = db.execute(
+        "SELECT m.id,m.topic_id FROM metadata k JOIN messages m ON m.id=json_extract(k.value,'$') "
+        "JOIN metadata card ON card.key=:message_prefix||m.id "
+        "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
+        "WHERE k.key=:key AND json_extract(card.value,'$.deployed_ms') IS NOT NULL "
+        "AND " + ACTIVE + " AND " + VISIBLE + " AND " + READABLE,
+        {"actor": actor, "key": identity_key(done["workspace_id"], done["release"]),
+         "message_prefix": PREFIX + "message:"}).fetchone()
+    if row is None or withheld(row["id"]):
+        return done
+    return dict(done, message_id=row["id"], topic_id=row["topic_id"])
+
+
 def _written_target(target, *, angled=False):
     target = re.sub(_MARKDOWN_ESCAPE, r"\1", target)
     if _AUTHORED_URL_START.match(target) or (angled and _LOCAL_TARGET.match(target)):
