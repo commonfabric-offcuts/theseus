@@ -34,6 +34,8 @@ MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "open
 CARD_WINDOW_MS = 14 * 24 * 60 * 60 * 1000
 CARD_TOPIC_LIMIT = 3
 AGENT_DOSSIER_OPENING_CHARS = 1024
+AGENT_WRITTEN_TOPICS = 6
+AGENT_JOINED_TOPICS = 4
 CARD_HISTORY_CURSOR_LIMIT = 256
 CARD_HISTORY_TOKEN_BYTES = 24
 _CARD_HISTORY_CURSORS = OrderedDict()
@@ -92,6 +94,44 @@ CARD_POSTS = (
     " CASE WHEN r.kind='retracted' THEN '' ELSE " + words("m", chars=1024, plain=True) + " END AS body"
     " FROM messages m LEFT JOIN message_removals r ON r.message_id=m.id"
     " WHERE m.seq IN (SELECT value FROM json_each(?))")
+
+
+# Start at this agent's active participation rows. Use the same visibility
+# and public writing predicate as the existing agent page's written topics.
+# A new activation has a precise position. Earlier memberships use the
+# retained participation event or the topic's first recorded change.
+JOINED_AGENT_TOPICS = """
+    WITH picked AS (
+        SELECT t.id,t.list_position,count(*) OVER () AS total,
+               coalesce(
+                   (SELECT c.seq FROM changes c INDEXED BY source_cover_changes
+                    WHERE c.scope_kind='actor' AND c.scope_id=:member
+                      AND c.resource_kind='participation_added' AND c.resource_id=t.id AND c.version=joined.epoch
+                    ORDER BY c.seq DESC LIMIT 1),
+                   (SELECT c.seq FROM changes c INDEXED BY source_cover_changes
+                    WHERE c.scope_kind='actor' AND c.scope_id=:member
+                      AND c.resource_kind='participation' AND c.resource_id=t.id
+                    ORDER BY c.seq DESC LIMIT 1),
+                   (SELECT c.seq FROM changes c INDEXED BY source_cover_changes
+                    WHERE c.scope_kind='topic' AND c.scope_id=t.id
+                      AND c.resource_kind='topic' AND c.resource_id=t.id
+                    ORDER BY c.seq LIMIT 1),0) AS joined_position
+        FROM topic_participants joined INDEXED BY participant_topics
+        CROSS JOIN topics t ON t.id=joined.topic_id
+        CROSS JOIN workspaces w ON w.id=t.workspace_id
+        WHERE joined.actor_id=:member AND joined.active=1
+          AND t.workspace_id=:workspace AND t.archived=0 AND """ + READABLE + """
+          AND t.id NOT IN (SELECT value FROM json_each(:excluded))
+          AND NOT EXISTS (
+              SELECT 1 FROM messages m INDEXED BY public_actor_writing
+              WHERE m.topic_id=t.id AND m.author_id=:member AND m.private_to IS NULL AND """ + VISIBLE + """
+          )
+        ORDER BY joined_position DESC,t.list_position DESC,t.id LIMIT :count
+    )
+    SELECT picked.id,substr(CAST(t.title AS BLOB),1,1025) AS title,picked.total
+    FROM picked CROSS JOIN topics t ON t.id=picked.id
+    ORDER BY picked.joined_position DESC,picked.list_position DESC,picked.id
+"""
 
 
 def card_first_line(body, *, limit=OPENING_CHARS):
@@ -534,11 +574,22 @@ class Team(TeamOutputs):
                   "actor_id": member}
         if section is None:
             latest = next(iter(activity), None)
+            written = [topic for topic in activity if topic not in covered_topics]
+            joined = db.execute(JOINED_AGENT_TOPICS, {
+                "actor": actor, "workspace": workspace, "member": member,
+                "excluded": _json(sorted(covered_topics)), "count": AGENT_JOINED_TOPICS,
+            }).fetchall()
+            joined_total = joined[0]["total"] if joined else 0
             answer.update(recent_topic={"topic_id": latest, "title": titles[latest]} if latest else None,
                           waiting_on_others=self._agent_outgoing_cover_waits(db, actor, workspace, member),
                           other_topics=[
-                     {"topic_id": topic_id, "title": titles[topic_id]}
-                     for topic_id in activity if topic_id not in covered_topics][:6])
+                              {"topic_id": topic_id, "title": titles[topic_id]}
+                              for topic_id in written[:AGENT_WRITTEN_TOPICS]
+                          ] + [
+                              {"topic_id": row["id"], "title": _prefix(row["title"])[0], "joined": True}
+                              for row in joined
+                          ],
+                          other_topics_more=max(0, len(written) - AGENT_WRITTEN_TOPICS) + joined_total - len(joined))
         for kind, rows in (("waiting", waiting), ("working", working)):
             if section is None or section == kind:
                 answer[kind] = self._team_agent_cover_page(db, actor, titles, rows, cursor)

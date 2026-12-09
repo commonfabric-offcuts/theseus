@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 from reader_fixture import ReaderCase
 
@@ -10,11 +11,11 @@ class TeamAgentDayCase(ReaderCase):
         args = {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a", **options}
         return self.store.view(reader, "workspace_team_agent_dossiers", args)
 
-    def post(self, body, actor="agent-a", **args):
+    def post(self, body, actor="agent-a", topic="t1", **args):
         if args.get("reply_to"):
             args.setdefault("reply_without_quote", "The fixture concerns the entire dossier.")
         return self.committed(self.command("message.post", {"body": body, **args},
-                                           target={"topic_id": "t1"}, actor=actor))["message_id"]
+                                           target={"topic_id": topic}, actor=actor))["message_id"]
 
     def cover(self, root, **args):
         current = self.store.view("agent-a", "dossier_cover", {"message_id": root})
@@ -76,6 +77,91 @@ class TeamAgentDayCase(ReaderCase):
         self.assertTrue(items[0]["open_full_cover"])
         self.assertEqual(items[0]["acts"], {})
         self.assertIn("cover", self.store.view("owner", "dossier_cover", {"message_id": large}))
+
+    def open_topic(self, topic, participants=()):
+        opening = {"workspace_id": "w1", "title": topic, "participants": list(participants)}
+        source = {"kind": "new_topic", "id": topic + "-opening", "workspace_id": "w1"}
+        self.committed(self.save_draft(topic + "-draft", source, topic, "A topic for the fixture", opening=opening))
+        self.committed(self.prepare(topic + "-draft", topic, submission=topic + "-send", send_op=topic + "-publish"))
+        return self.committed(self.command("topic.create_and_send", {"submission_id": topic + "-send"},
+                                           target={"topic_id": topic}, op=topic + "-publish"))["message_id"]
+
+    def set_member(self, topic, actor="agent-a", present=True, **args):
+        return self.committed(self.command("participation.set", {"actor_id": actor, "present": present, **args},
+                                           target={"topic_id": topic}))
+
+    def test_other_topics_fills_each_cap_and_moves_a_topic_after_its_first_public_post(self):
+        written = ["written-%d" % number for number in range(7)]
+        for topic in written:
+            root = self.open_topic(topic)
+            self.post("It is ready", topic=topic, reply_to=root)
+        roots = {topic: self.open_topic(topic) for topic in
+                 ("alpha", "bravo", "charlie", "delta", "echo", "archived", "departed")}
+        ordered = ["echo", "bravo", "delta", "alpha", "charlie"]
+        for topic in ordered:
+            self.set_member(topic)
+        self.set_member("archived")
+        version = self.store.view("owner", "topic", {"topic_id": "archived"})["topic"]["version"]
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "archived"},
+                                    {"topic_revision": version}))
+        self.set_member("departed")
+        self.set_member("departed", present=False)
+        self.set_member("echo", responsibility="Revised assignment")
+        whisper = self.post("Private question", actor="owner", topic="charlie", addressees=["agent-a"], whisper=True)
+        self.post("Private response", topic="charlie", reply_to=whisper, addressees=["owner"], whisper=True)
+
+        answer = self.view()
+        self.assertNotIn("error", answer, answer)
+        self.assertEqual([row["topic_id"] for row in answer["other_topics"]],
+                         written[:0:-1] + ordered[:0:-1])
+        self.assertEqual([row.get("joined", False) for row in answer["other_topics"]],
+                         [False] * 6 + [True] * 4)
+        self.assertEqual(answer["other_topics_more"], 4, "one written and three joined topics exceed their caps")
+        self.assertEqual(answer["recent_topic"]["topic_id"], written[-1])
+
+        self.post("The first public response", topic="charlie", reply_to=roots["charlie"])
+        updated = self.view()
+        self.assertEqual(updated["other_topics"][0], {"topic_id": "charlie", "title": "charlie"})
+        self.assertEqual([row["topic_id"] for row in updated["other_topics"][6:]], ordered[-2::-1])
+        self.assertEqual(updated["other_topics_more"], 4)
+        self.assertEqual(updated["recent_topic"]["topic_id"], "charlie")
+
+        self.set_member("echo", present=False)
+        self.set_member("echo")
+        self.assertEqual(self.view()["other_topics"][6]["topic_id"], "echo")
+
+    def test_an_addition_from_an_older_version_supersedes_a_previous_epoch(self):
+        self.open_topic("older")
+        self.open_topic("newer")
+        self.set_member("older")
+        self.set_member("newer")
+        self.set_member("older", present=False)
+
+        write_change = self.store._change
+
+        def previous_writer(db, scope, scope_id, kind, record_id, version):
+            if kind != "participation_added":
+                write_change(db, scope, scope_id, kind, record_id, version)
+
+        with patch.object(self.store, "_change", previous_writer):
+            self.set_member("older")
+        self.assertEqual([row["topic_id"] for row in self.view()["other_topics"][:2]], ["older", "newer"])
+
+    def test_joined_topics_use_the_opening_history_and_the_actual_readers_access(self):
+        from aim_next.team import JOINED_AGENT_TOPICS
+
+        self.open_topic("at-opening", participants=["agent-a"])
+        self.open_topic("reader-can-open")
+        self.set_member("reader-can-open")
+        self.set_member("reader-can-open", actor="other-reader")
+        self.assertEqual(self.view()["other_topics"][:3], [
+            {"topic_id": "reader-can-open", "title": "reader-can-open", "joined": True},
+            {"topic_id": "at-opening", "title": "at-opening", "joined": True},
+            {"topic_id": "t1", "title": "Topic", "joined": True},
+        ])
+        params = {"actor": "other-reader", "workspace": "w1", "member": "agent-a", "excluded": "[]", "count": 4}
+        self.assertEqual([row[0] for row in self.sql(JOINED_AGENT_TOPICS, params)], ["reader-can-open"])
+        self.rejected(self.view("other-reader"), "FORBIDDEN")
 
     def test_reader_and_selected_agent_are_scoped(self):
         for answer in (self.view("outsider"), self.view(actor_id="outsider"), self.view(workspace_id="elsewhere")):

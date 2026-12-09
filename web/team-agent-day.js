@@ -233,7 +233,9 @@ export class TeamAgentDay {
     this.other.replaceChildren();
     answer.other_topics.forEach((item, index) => {
       this.other.append(index ? ' · ' : 'Other topics: ', link(this.doc, item.title, item.topic_id));
+      if (item.joined) this.other.append(' (added, not yet active)');
     });
+    if (answer.other_topics_more > 0) this.other.append(` · +${answer.other_topics_more} more`);
   }
 
   paintOutgoing(waits) {

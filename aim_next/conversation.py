@@ -240,7 +240,8 @@ class Conversation:
             raise Refusal("INVALID_ARGUMENT", "Participation must be explicitly true or false")
         member = self._recipients(db, [args.get("actor_id")], require_enabled=present)[0]
         old = db.execute("SELECT * FROM topic_participants WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
-        if present and (not old or not old["active"]):
+        joined = present and (not old or not old["active"])
+        if joined:
             count = db.execute("SELECT count(*) FROM topic_participants WHERE topic_id=? AND active=1", (topic["id"],)).fetchone()[0]
             if count + self._retirement_reservations(db, topic['id']) >= LIMITS["topic_participants"]:
                 raise Refusal("TOO_MANY_PARTICIPANTS", "Topic participant limit includes its creator")
@@ -268,6 +269,8 @@ class Conversation:
             self._settle_unreadable_corrections(db, member)
         version = self._touch_topic(db, topic)
         self._change(db, "actor", member, "participation", topic["id"], version)
+        if joined:
+            self._change(db, "actor", member, "participation_added", topic["id"], epoch)
         for _, question in unwaited:
             self._change(db, "actor", member, "waiting", topic["id"], version)
             if question is not None:
