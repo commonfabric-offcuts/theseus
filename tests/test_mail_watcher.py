@@ -379,6 +379,30 @@ class MailWatcherTest(unittest.TestCase):
         self.assertIn('after-total.pdf (Not attached: over 100 MB total)', preview)
         self.assertEqual([(file.name, len(file.data)) for file in attachments], files[1:5])
 
+    def test_inline_forward_keeps_the_original_email_and_its_files_together(self):
+        original = EmailMessage(policy=policy.SMTP)
+        original.set_content('The forwarded email.')
+        original.add_attachment(b'%PDF-1.7', maintype='application', subtype='pdf', filename='inner.pdf')
+        expected = original.as_bytes()
+        for disposition in (None, 'inline', 'attachment'):
+            with self.subTest(disposition=disposition):
+                message = EmailMessage(policy=policy.SMTP)
+                message.set_content('Forwarding the original email.')
+                message.add_attachment(original)
+                enclosed = message.get_payload()[-1]
+                del enclosed['Content-Disposition']
+                if disposition:
+                    enclosed['Content-Disposition'] = disposition
+                raw = message.as_bytes()
+                preview, _, attachments = watcher.message_preview(raw)
+                self.assertEqual(attachments, [watcher.MailAttachment('forwarded email.eml', 'message/rfc822', expected)])
+                self.assertIn('Attachments: forwarded email.eml', preview)
+                self.assertNotIn('inner.pdf', preview)
+                preview, _, attachments = watcher.message_preview(raw, permit_attachments=False)
+                self.assertEqual(attachments, [])
+                self.assertIn('forwarded email.eml (Not attached: sender not approved)', preview)
+                self.assertNotIn('inner.pdf', preview)
+
     def test_attached_email_counts_against_both_size_limits(self):
         original = EmailMessage(policy=policy.SMTP)
         original.set_content('The attached email.')

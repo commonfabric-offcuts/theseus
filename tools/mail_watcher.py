@@ -434,12 +434,15 @@ class MailAttachment(NamedTuple):
 
 def attachment_parts(part):
     name = part.get_filename()
-    inline_image = part.get_content_maintype() == 'image' and part.get('Content-ID') is not None
-    if name or part.get_content_disposition() == 'attachment' or inline_image:
+    content_type = part.get_content_type()
+    attached_email = content_type == 'message/rfc822'
+    inline_image = content_type.startswith('image/') and part.get('Content-ID') is not None
+    if attached_email or name or part.get_content_disposition() == 'attachment' or inline_image:
         # A display name is data. It never becomes a filesystem path.
-        name = bounded_header(name or 'attachment', 256).replace('\x00', ' ')
+        fallback_name = 'forwarded email.eml' if attached_email else 'attachment'
+        name = bounded_header(name or fallback_name, 256).replace('\x00', ' ')
         yield part, name
-        if part.get_content_type() == 'message/rfc822':
+        if attached_email:
             # Files inside the attached email belong to that file.
             return
     for child in part.iter_parts():
