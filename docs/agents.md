@@ -640,9 +640,18 @@ live reading position. Work links use the readable topic named by the
 current hosted turn. A turn without a visible work location can still show
 that the agent is working.
 
-Press an agent’s pill in the topic header or an Agents card to see that
-agent’s work in place of the feed. The header and activity panels reuse the
-Team status, queue, recent outputs and calendar. The message box sends a new
+Press an agent’s name in the topic header to open the Agents grid at
+their card. The card scrolls into view, takes focus and lights briefly.
+A visiting agent’s name takes you to their Add pill. The count still opens
+the oldest question or wait. Right-click on a team agent’s title name to open
+Setup, or on a topic-only agent’s title name to change their color.
+Press a full card’s name to see that agent’s work in place of the grid.
+Topic-only cards report membership and any wait in this topic.
+Command-click on the card’s name opens the agent’s page in a separate tab
+through the outcome’s Conversation.
+
+The agent page reuses the Team status, queue, recent outputs and calendar.
+The message box sends a new
 dossier in the current topic with the selected agent addressed. A confirmed
 send names the agent and topic and says the reply comes back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
