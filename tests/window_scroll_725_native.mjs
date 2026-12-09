@@ -172,8 +172,15 @@ try {
     assert.ok(await coverBody.evaluate(el => el.scrollTop > 0));
     const code = coverBody.locator('.md-pre').first();
     await code.scrollIntoViewIfNeeded();
-    assert.ok(await code.evaluate(el => el.scrollWidth - el.clientWidth > 500));
-    const codeTop = await coverBody.evaluate(el => el.scrollTop);
+    // Let scroll anchoring settle after the programmatic move before sending a native wheel.
+    await settled();
+    const codeTop = await code.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const target = document.elementFromPoint(bounds.x + bounds.width / 2, Math.min(806, bounds.y + bounds.height / 2));
+      if (!el.contains(target) || el.scrollWidth - el.clientWidth <= 500) return null;
+      return el.closest('.message-window-body').scrollTop;
+    });
+    assert.notEqual(codeTop, null, 'the centered pointer hits overflowing code');
     await wheel(code, 0, 100, 'vertical wheel over wide code scrolls the cover', .5, .5, () =>
       page.waitForFunction(({ root, before }) => {
         const body = document.querySelector(`[data-window-cover="${root}"] .message-window-body`);
