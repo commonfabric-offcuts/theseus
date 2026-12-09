@@ -678,7 +678,7 @@ export class AgentCardWaits {
     heading.tabIndex = -1;
     if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
       const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
-      const remaining = Math.max(0, count - Number(answered));
+      const remaining = Math.max(0, count - Number(answered && !first.more_from_author));
       const label = remaining ? `For you · ${remaining}` : 'For you';
       if (heading.textContent !== label) heading.textContent = label;
     });

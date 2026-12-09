@@ -886,7 +886,7 @@ class Team(TeamOutputs):
                     source, wait, preview = min(sources.values(), key=lambda entry: entry[0]["seq"])
                     first = self._team_wait_row(db, actor, source, wait, preview)
                     first.update(root_id=dossier["message_id"], order=[dossier["seq"], 0],
-                                 more_here=count_here - 1)
+                                 more_here=count_here - 1, more_from_author=len(sources) - 1)
                     waiting[author] = {"count": 0, "first": first}
                 waiting[author]["count"] += 1
         return waiting

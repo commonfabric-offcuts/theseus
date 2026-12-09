@@ -298,6 +298,19 @@ def main():
                     current = case.store.view("owner", "workspace", scope)["workspace"]
                     answer = case.committed(case.command("workspace.member_set", {"actor_id": "watcher", "present": False},
                         scope, {"workspace_revision": current["version"]}))
+                elif request["method"] == "agent-card-second-wait":
+                    now = int(time.time() * 1000)
+                    first = request["first"]
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": first})
+                    question = "Keep the follow-up too?"
+                    second = case.post(question, ms=now, actor="agent-a", reply_to=first,
+                        addressees=["owner", "agent-b"], intent="ask",
+                        reply_without_quote="The follow-up concerns the original dossier.",
+                        ask_wait={"root_id": first, "cover_revision": cover["cover_revision"], "questions": [{
+                            "actor_id": "owner", "text": question, "options": ["Keep", "Change"],
+                            "default": "Keep", "reason": None,
+                        }]})
+                    answer = {"second": second}
                 elif request["method"] == "agent-card-waits":
                     now = int(time.time() * 1000)
 
