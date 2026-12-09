@@ -107,8 +107,12 @@ try {
     const pill = page.locator('.new-below');
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
     if (!reduced) {
-      await page.waitForFunction(() => document.querySelector('.record-fold-space'));
-      if (output && extra && !gesture) await page.screenshot({ path: join(output, '1280-light-mid-fold.png') });
+      // Normal runs keep observations even if the fold finished before Playwright reached this step.
+      await page.waitForFunction(interrupt => interrupt ? !!document.querySelector('.record-fold-space') :
+        window.recordSamples.some(sample => sample.slot), interruptingFold);
+      if (output && extra && !gesture && await page.locator('.record-fold-space').count()) {
+        await page.screenshot({ path: join(output, '1280-light-mid-fold.png') });
+      }
       if (gesture === 'key') await page.keyboard.press('Shift');
       if (gesture === 'wheel') await page.evaluate(() => document.dispatchEvent(new WheelEvent('wheel')));
     }
