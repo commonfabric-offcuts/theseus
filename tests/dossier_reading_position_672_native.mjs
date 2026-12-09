@@ -173,8 +173,13 @@ try {
     await card(four).waitFor();
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('.record-fold-space'));
-    await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
-    await page.waitForFunction(() => document.scrollingElement.scrollHeight - innerHeight - scrollY <= 1);
+    // Continue scrolling if reading the preview makes the card grow.
+    await page.waitForFunction(() => {
+      const end = document.scrollingElement.scrollHeight - innerHeight;
+      if (end - scrollY <= 1) return true;
+      window.scrollTo({ top: end, behavior: 'instant' });
+      return false;
+    });
     await pill.waitFor({ state: 'hidden' });
     if (extra) {
       const source = page.locator(`#messages .message-card[data-id="${windowSource}"]`);
