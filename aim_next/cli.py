@@ -197,7 +197,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -418,6 +418,7 @@ def _parser(verbs_out=None):
     edit = verb("edit")
     edit.add_argument("message")
     edit.add_argument("--expected", type=int, required=True)
+    edit.add_argument("--attach", action="append", default=[])
     edit.add_argument("text")
     whisper = verb("whisper")
     whisper.add_argument("topic")
@@ -1865,9 +1866,13 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         message = item["message"]
         if item.get("correction"):
             # Its author edited a message this agent was sent: read it again, act on its latest words, then ack this line's id.
+            names = item["correction"].get("added_images", [])
+            preview = message["body"]
+            if names:
+                preview += " · Added image%s: %s" % ("" if len(names) == 1 else "s", ", ".join(names))
             return 'correction "%s" #%s %s edited %s to revision %s: %s  [%s in %s]' % (
                 _one_line(item["topic"]["title"], 60), message["seq"], message["author_id"], message["id"], item["correction"]["revision"],
-                _one_line(message["body"]), item["id"], message["topic_id"])
+                _one_line(preview), item["id"], message["topic_id"])
         return '%s "%s" #%s %s: %s  [%s in %s]%s' % (
             "whisper" if message.get("whisper") else "delivery",
             _one_line(item["topic"]["title"], 60), message["seq"], message["author_id"],
@@ -2211,7 +2216,20 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         handed the old words is sent a correction, and each person who had read them sees them struck through, the
         message unread for them again."""
         options = self.options
-        result = self.command("message.edit", {"message_id": options.message}, {"body": self.text()}, {"message_revision": options.expected})
+        target = {"message_id": options.message}
+        if options.attach:
+            body = self.text()
+            source = self.view("source", {"source_ref": {"kind": "message", "id": options.message}})
+            if source["author"] != self.actor:
+                self.refuse("FORBIDDEN", "Only whoever wrote a message edits it")
+            if source["revision"] != options.expected:
+                self.refuse("REVISION_CONFLICT", "The message is now at revision %d" % source["revision"])
+            kept = source["attachments"]
+            attachments = [{"id": item["id"]} for item in kept] + self.attach(kept)
+            result = self.command("message.edit", target, {"body": body, "attachments": attachments},
+                                  {"message_revision": options.expected})
+        else:
+            result = self.command("message.edit", target, {"body": self.text()}, {"message_revision": options.expected})
         self.out.plain("edited %s to revision %s (corrections: %s; unread again: %s)" % (
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
 

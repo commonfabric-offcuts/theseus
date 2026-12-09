@@ -48,6 +48,36 @@ class AgentVerbCase(test_agent_cli.AgentCLIBase):
 
 
 class PostAndOutboxCase(AgentVerbCase):
+    def test_edit_attach_appends_a_verified_image_without_replacing_existing_ones(self):
+        image = ROOT / "tests" / "fixtures" / "media" / "one.png"
+        body = "Words to keep"
+        code, output, problem = self.run_cli("post", "t1", "--divergence-reason", "Image edit fixture",
+                                             "--attach", str(image), body)
+        self.assertEqual(code, 0, (output, problem))
+        message_id = self.latest()[0]
+        source = {"source_ref": {"kind": "message", "id": message_id}}
+        original = self.store.view("agent-a", "source", source)["attachments"][0]
+
+        code, output, problem = self.run_cli("edit", message_id, "--expected", "1",
+                                             "--attach", str(image), "-", stdin=body.encode())
+        self.assertEqual(code, 0, (output, problem))
+        self.assertIn("to revision 2", output)
+        revised = self.store.view("agent-a", "source", source)
+        self.assertEqual(revised["body"], body)
+        old, added = revised["attachments"]
+        self.assertEqual(old, original)
+        self.assertTrue(added["inline"])
+        self.assertNotEqual(added["id"], old["id"])
+        self.assertEqual(added["sha256"], old["sha256"])
+
+        code, output, problem = self.run_cli("edit", message_id, "--expected", "2",
+                                             "--attach", str(image), "-", stdin=body.encode())
+        self.assertEqual(code, 0, (output, problem))
+        self.assertIn("to revision 3", output)
+        repeated = self.store.view("agent-a", "source", source)
+        self.assertEqual(repeated["attachments"][:2], revised["attachments"])
+        self.assertEqual(len({item["id"] for item in repeated["attachments"]}), 3)
+
     def test_tell_with_a_choice_prompts_before_saving_or_uploading(self):
         root = self.opening["id"]
         before = self.latest()
