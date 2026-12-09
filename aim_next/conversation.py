@@ -359,14 +359,16 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery")})
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery")},
+                                 mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
         if snapshot.get("reply_to") is not None:
             _identifier(snapshot["reply_to"], "reply_to")
         topic_id = _identifier(target["topic_id"], "topic_id")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
-        result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
+                                         mail=delivery is not None)
         if delivery is not None:
             mail_delivery.record(db, result["message_id"], delivery)
         if exchange is not None:
@@ -496,7 +498,7 @@ class Conversation:
         return intent
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
-                 decision_reply=False, fold_answered=True):
+                 decision_reply=False, fold_answered=True, *, mail=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -535,7 +537,7 @@ class Conversation:
         if snapshot.get("go_ahead") and (intent != "ask" or private is not None):
             raise Refusal("INVALID_ARGUMENT", GO_AHEAD_NEEDS_ASK)
         linked = self._check_ask_wait(db, actor, topic, snapshot, intent, private)
-        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True)
+        snapshot["attachments"] = self._attachment_refs(db, writer, snapshot["attachments"], ready=True, mail=mail)
         if not snapshot["body"].strip() and not snapshot["attachments"]:
             raise Refusal("EMPTY_MESSAGE", "A message needs writing or a ready attachment")
         if snapshot.get("exchange_id"):

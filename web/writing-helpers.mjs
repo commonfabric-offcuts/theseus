@@ -55,6 +55,15 @@ export function pasteImageError(editor, mode, readOnly) {
   return null;
 }
 
+export function pasteImages(event, attach) {
+  const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
+  const files = items.length ? items.map(item => item.getAsFile())
+    : [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith('image/'));
+  if (!files.length) return;
+  event.preventDefault();
+  return attach(files);
+}
+
 export function namedPastedImage(file) {
   if (file.name) return file;
   const extension = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }[file.type] ?? 'bin';

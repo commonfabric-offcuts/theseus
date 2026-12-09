@@ -1957,9 +1957,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 mail = json.loads(body)
             except ValueError:
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery needs valid JSON; nothing was sent")
-            if (not isinstance(mail, dict) or set(mail) != {"body", "mail_delivery"}
+            if (not isinstance(mail, dict) or set(mail) - {"attachments"} != {"body", "mail_delivery"}
                     or not isinstance(mail["body"], str)):
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery JSON needs a text body and delivery metadata")
+            if options.attach:
+                self.refuse("INVALID_ARGUMENT", "--mail-delivery takes ready media references in its JSON")
             args.update(mail)
         decision_question, decision_people = None, None
         if options.decide is not None:
