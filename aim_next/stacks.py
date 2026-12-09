@@ -33,8 +33,8 @@ change:
   another stack (`into`, a message of that stack), or split back out (none).
   The topic's, wiki style, with who did it.
 - `cover` (stack.cover, covers.py): the dossier's cover on its first message:
-  where it stands, what waits on the outcome's owner, and its payload, whose
-  Done only the owner's own 👍 or word gives (item 624). The topic's.
+  where it stands, what waits on the outcome's owner, and its payload. Done
+  follows acceptance or a verified shipment for a preview (items 624 and 704). The topic's.
 - `aside` (stack.aside): the reader moved the dossier this message is the first
   message of below More, as far as a message (`through`), or brought it back
   (none). Theirs alone. A topic keeps starred archives in Open dossiers.
@@ -283,7 +283,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)" % marks,
         list(message_ids) + [actor]).fetchall()
-    owners = {}
+    owners, preview_topics, preview_waits = {}, {}, {}
     for row in rows:
         kind = row["kind"]
         acts = found.setdefault(row["message_id"], dict(EMPTY))
@@ -301,6 +301,9 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                owner_name=owner["owner_name"])
+            if actor == owner["owner_id"] and acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
+                preview_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
+                preview_waits[row["message_id"]] = value["waiting"]
             if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
                 acts["cover_nature"] = nature
             if source_items:
@@ -320,8 +323,12 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         from .dossier_tags import shown_tags
         for message_id, tags in shown_tags(db, actor, message_ids).items():
             found.setdefault(message_id, dict(EMPTY))["tags"] = tags
-    from .source_item_covers import bulk_sequence, project, source_sequences_by_root, sources_by_root
+    from .source_item_covers import bulk_sequence, preview_releases, project, release_destination, source_sequences_by_root, sources_by_root
     roots = context.setdefault('roots', StackRoots(db, actor))
+    live_previews = preview_releases(db, actor, preview_topics, roots)
+    for mid, done in live_previews.items():
+        cover = found[mid]["cover"]
+        found[mid]["cover"] = cover_values.shown_live_preview(cover, preview_waits[mid], mid, release_destination(db, actor, done))
     snapshots = context.setdefault('clocks', {})
     bulk = context.setdefault('bulk', {})
     dossiers = context.setdefault('dossiers', {})
@@ -332,18 +339,18 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             by_topic.setdefault(row['topic_id'], {})[mid] = row['seq']
     for topic, topic_roots in by_topic.items():
         sources = sources_by_root(db, actor, topic, topic_roots, roots)
-        member_sequences = source_sequences_by_root(db, actor, topic, sources, roots)
+        clock_roots = sources.keys() | (topic_roots.keys() & live_previews.keys())
+        member_sequences = source_sequences_by_root(db, actor, topic, clock_roots, roots)
         if topic not in snapshots:
             snapshots[topic] = _seen_acts(db, actor, topic)
         if topic not in bulk:
             bulk[topic] = bulk_sequence(db, actor, topic)
         for mid, latest in topic_roots.items():
             acts = found.setdefault(mid, dict(EMPTY))
-            sequence = bulk[topic]
+            member_sequence = member_sequences.get(mid, 0)
+            sequence = max(bulk[topic], member_sequence)
             if mid in sources:
                 acts['cover'] = project(db, actor, mid, acts['cover'], relations=sources[mid])
-                member_sequence = member_sequences.get(mid, 0)
-                sequence = max(sequence, member_sequence)
                 # An unreadable destination alone leaves exactly the same public
                 # clock as a root with no linked item. A revocation's bulk clock
                 # still overtakes the admitted snapshot even if its rows disappear.

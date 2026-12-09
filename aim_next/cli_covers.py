@@ -86,6 +86,8 @@ def done_words(done, owner):
     """How the payload was done, or that it is proposed, in the words the page says."""
     if not done:
         return "payload proposed: Done when %s gives its message a 👍, or replies to it and the cover names that reply" % owner
+    if done["how"] == "release":
+        return "Live in Release %d" % done["release"]
     if done["how"] == "thumb":
         return "done: %s's 👍 at %s" % (done["by"], _at(done["at_ms"]))
     return "done: %s's word%s at %s" % (done["by"], " (%s)" % done["message_id"] if done.get("message_id") else "", _at(done["at_ms"]))
