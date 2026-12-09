@@ -150,6 +150,23 @@ try {
       await message.waitFor();
       assert.equal(await notice.isVisible(), false, 'the receipt does not follow the reader back in');
       await send('A page leave clears the focused receipt.');
+      if (variant === '1280-light') {
+        await page.setViewportSize({ width: 810, height: 880 });
+        const rail = page.getByRole('separator', { name: 'Rail width' });
+        const railBox = await rail.boundingBox();
+        assert.ok(railBox, 'the app rail can resize without a viewport change');
+        const title = receipt.locator('.agent-send-destination > span:last-child');
+        const beforeDrag = await title.textContent();
+        await page.mouse.move(railBox.x + railBox.width / 2, railBox.y + 140);
+        await page.mouse.down();
+        await page.mouse.move(479, railBox.y + 140, { steps: 6 });
+        await page.mouse.up();
+        await page.waitForFunction(oldTitle => {
+          const title = document.querySelector('.agent-send-destination > span:last-child');
+          return title?.textContent.length < oldTitle.length &&
+            /\S…$/u.test(title.textContent) && title.scrollWidth <= title.clientWidth;
+        }, beforeDrag);
+      }
       await open.focus();
       await page.evaluate(() => window.addEventListener('pagehide', () => {
         sessionStorage.setItem('fixture-receipt-on-pagehide', document.querySelector('.agent-send-receipt') ? 'present' : 'cleared');

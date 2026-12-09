@@ -57,6 +57,17 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
   const fitTitle = () => fitTopicTitle(title, topic.title);
   fitTitle();
 
+  // The rail can change the composer's room without resizing the window.
+  const composer = notice.parentElement;
+  let composerWidth = composer.clientWidth;
+  const resize = new win.ResizeObserver(() => {
+    const nextWidth = composer.clientWidth;
+    if (nextWidth === composerWidth) return;
+    composerWidth = nextWidth;
+    fitTitle();
+  });
+  resize.observe(composer);
+
   const events = new AbortController();
   const options = { signal: events.signal };
   let hover = win.matchMedia('(any-hover: hover)').matches && notice.matches(':hover');
@@ -65,6 +76,7 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
 
   const clear = () => {
     events.abort();
+    resize.disconnect();
     win.clearTimeout(timer);
     fade?.cancel();
     if (receipt.parentNode === notice) showLine(notice, '');
@@ -101,7 +113,6 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
   }, options);
   notice.addEventListener('focusin', () => { focus = true; updateTimer(); }, options);
   notice.addEventListener('focusout', event => { focus = notice.contains(event.relatedTarget); updateTimer(); }, options);
-  win.addEventListener('resize', fitTitle, options);
   win.addEventListener('pagehide', clear, options);
   updateTimer();
   return clear;
