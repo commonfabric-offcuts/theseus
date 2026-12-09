@@ -138,10 +138,20 @@ export class CardScroll {
     if (!item?.preview || card.dataset.whole === 'shown') return false;
     const pending = this.loading.get(card);
     if (pending) return pending;
+    const epoch = this.epochs.get(item.id);
     const reading = this.expandCard(card, item, current, options);
     this.loading.set(card, reading);
     try { return await reading; }
-    finally { this.loading.delete(card); }
+    finally {
+      this.loading.delete(card);
+      const end = this.ends.get(card);
+      // An intersection reported during the obsolete read could not take the slot.
+      // Re-observe only the current endpoint, so a fold or scroll still wins.
+      if (end?.item.preview && card.isConnected && card.dataset.whole !== 'shown' &&
+          (end.item.id !== item.id || end.revision !== revisionOf(item) || this.epochs.get(item.id) !== epoch)) {
+        this.observeDossierEnd(card);
+      }
+    }
   }
 
   async expandCard(card, item, current, { readClass = 'background', height: feedHeight } = {}) {
@@ -196,14 +206,5 @@ export class CardScroll {
       else paint();
       return true;
     } catch { return false; }
-    finally {
-      const end = this.ends.get(card);
-      // An intersection reported during the obsolete read could not take the slot.
-      // Re-observe only the current endpoint, so a fold or scroll still wins.
-      if (end?.item.preview && card.isConnected && card.dataset.whole !== 'shown' &&
-          (end.item.id !== item.id || end.revision !== revisionOf(item) || this.epochs.get(item.id) !== epoch)) {
-        this.observeDossierEnd(card);
-      }
-    }
   }
 }
