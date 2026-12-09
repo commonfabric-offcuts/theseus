@@ -6,8 +6,9 @@ import json
 
 from . import dossier_order
 from .contract import LIMITS, Refusal, _identifier, _revision
+from .dossier_archive import archive_boundary
 from .dossier_tags import _act_version, _tag_name
-from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_acts, _seen_seq, _value, dossier_members
+from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_acts, _seen_seq, _value, dossier_members, human_reader
 from .topic_reading import unread_groups
 
 
@@ -41,14 +42,16 @@ def _target_fields(act, options):
     raise Refusal("INVALID_ARGUMENT", "Choose one of star, tag, Move below More or Move to Trash and its arguments")
 
 
-def _batch_targets(targets, fields):
+def _batch_targets(targets, fields, *, archive=False):
     limit = LIMITS["dossier_batch_targets"]
     if not isinstance(targets, list) or not 1 <= len(targets) <= limit:
         raise Refusal("INVALID_ARGUMENT", "Choose 1 to %d dossiers in one topic" % limit)
     seen = set()
     for target in targets:
-        if not isinstance(target, dict) or set(target) != fields:
+        if not isinstance(target, dict) or set(target) - ({"rearchive"} if archive else set()) != fields:
             raise Refusal("INVALID_ARGUMENT", "Supply each dossier's root and the revisions read for the action")
+        if "rearchive" in target and type(target["rearchive"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Rearchive must be a boolean")
         root = _identifier(target["message_id"], "message_id")
         if root in seen:
             raise Refusal("INVALID_ARGUMENT", "Choose each dossier only once")
@@ -161,7 +164,7 @@ class DossierBatch:
         topic_id = _identifier(target["topic_id"], "topic_id")
         act = args.get("act")
         options = {name: value for name, value in args.items() if name not in {"act", "targets"}}
-        targets = _batch_targets(args.get("targets"), _target_fields(act, options))
+        targets = _batch_targets(args.get("targets"), _target_fields(act, options), archive=act == "stack.aside")
         try:
             topic = self._topic(db, actor, topic_id)
             if act == "stack.tag":
@@ -222,8 +225,7 @@ class DossierBatch:
             result["changes"].append({"message_id": root, "acts": [delta for _, delta, _ in changes]})
         return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
 
-    def _command_stack_hide(self, db, actor, envelope):
-        target, args = envelope["target"], envelope["args"]
+    def _hide_topic(self, db, actor, target):
         if set(target) != {"topic_id"}:
             raise Refusal("INVALID_ARGUMENT", "Name one topic")
         topic_id = _identifier(target["topic_id"], "topic_id")
@@ -231,12 +233,37 @@ class DossierBatch:
         if topic["kind"] != "topic":
             raise Refusal("INVALID_ARGUMENT", "Hide quiet belongs to Open dossiers in a topic")
 
+        return topic
+
+    def _hide_quiet(self, actor, envelope):
         from .dossier_feed import quiet_roots
 
-        if set(args) == {"quiet"} and args["quiet"] is True:
-            messages, unchanged = quiet_roots(db, actor, topic, self._ask_waits), []
-        elif set(args) == {"root_ids"}:
-            messages, unchanged = self._named_hide_roots(db, actor, topic, args["root_ids"])
+        def prepare(db, reader, command):
+            topic = self._hide_topic(db, reader, command["target"])
+            return self._commit_seq(db), quiet_roots(db, reader, topic, self._ask_waits)
+
+        def commit(db, reader, command):
+            if self._commit_seq(db) != revision:
+                raise Refusal("HIDE_QUIET_CHANGED", "The topic changed while selecting quiet dossiers; try again", recorded=False)
+            return self._command_stack_hide(db, reader, command, quiet=roots)
+
+        for _ in range(3):
+            prepared = self._execute_command(actor, envelope, preflight=prepare)
+            if isinstance(prepared, dict):
+                return prepared
+            revision, roots = prepared
+            receipt = self._execute_command(actor, envelope, effect=commit)
+            if (receipt.get("error") or {}).get("code") != "HIDE_QUIET_CHANGED":
+                return receipt
+        return receipt
+
+    def _command_stack_hide(self, db, actor, envelope, *, quiet=None):
+        topic = self._hide_topic(db, actor, envelope["target"])
+        topic_id, args = topic["id"], envelope["args"]
+        if quiet is not None:
+            messages, unchanged = quiet, []
+        elif "root_ids" in args and set(args) <= {"root_ids", "rearchive"}:
+            messages, unchanged = self._named_hide_roots(db, actor, topic, args["root_ids"], args.get("rearchive", {}))
         else:
             raise Refusal("INVALID_ARGUMENT", "Choose quiet dossiers or name their roots")
 
@@ -264,13 +291,17 @@ class DossierBatch:
             result["changes"].append({"message_id": root, "acts": [delta]})
         return self._publish_dossier_batch(db, actor, topic_id, plans, version, result)
 
-    def _named_hide_roots(self, db, actor, topic, named):
+    def _named_hide_roots(self, db, actor, topic, named, rearchive):
         limit = LIMITS["dossier_batch_targets"]
         if not isinstance(named, list) or not 1 <= len(named) <= limit:
             raise Refusal("INVALID_ARGUMENT", "Choose 1 to %d dossiers in one topic" % limit)
         named = [_identifier(root, "root_id") for root in named]
         if len(named) != len(set(named)):
             raise Refusal("INVALID_ARGUMENT", "Choose each dossier only once")
+        if not isinstance(rearchive, dict) or set(rearchive) - set(named):
+            raise Refusal("INVALID_ARGUMENT", "Name re-archive revisions for the dossiers selected")
+        for revision in rearchive.values():
+            _integer(revision, "archive revision", minimum=1)
 
         from .dossier_feed import _archived
 
@@ -284,8 +315,12 @@ class DossierBatch:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
                 if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                     raise Refusal("DOSSIER_UNAVAILABLE", "This dossier is in Trash")
-                prior, _ = _snapshot(db, actor, root, "aside")
-                if _archived(db, actor, topic["id"], root, prior["through"], context):
+                prior, revision = _snapshot(db, actor, root, "aside")
+                requested = bool(prior.get("request"))
+                if root in rearchive:
+                    _revision({"aside_revision": rearchive[root]}, "aside_revision", revision)
+                renew = root in rearchive and not requested and human_reader(db, actor, context)
+                if not renew and _archived(db, actor, topic["id"], root, prior["through"], context, requested=requested):
                     unchanged.append(root)
                 else:
                     messages.append(message)
@@ -330,11 +365,13 @@ class DossierBatch:
 
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
-        if prior["through"] == through and not prior.get("keep"):
-            return []
         if prior["through"] is not None and not prior.get("keep"):
-            _, other, _ = _dossier_totals(db, actor, root)
-            if other is None or other <= prior["through"]:
+            human = human_reader(db, actor, {})
+            requested = bool(prior.get("request"))
+            returned = target.get("rearchive", False) and human and not requested
+            if not returned:
+                _, other, _ = _dossier_totals(db, actor, root, return_after=prior["through"] if human and not requested else None)
+            if not returned and (prior["through"] == through or other is None or other <= prior["through"]):
                 return []
         delta = _delta(message, act, prior, revision)
         delta["previous_order"] = dossier_order.stored_rank(db, actor, message["topic_id"], root)
@@ -493,6 +530,10 @@ class DossierBatch:
             self._write_dossier_tag(db, actor, topic, message, change["name"], change["key"],
                                     previous["state"], current, revision, version)
             return version
-        if kind == "aside" and change["previous_order"] != change["order"]:
-            dossier_order.restore_rank(db, actor, topic["id"], message["id"], change["previous_order"])
+        if kind == "aside":
+            if change["previous_order"] != change["order"]:
+                dossier_order.restore_rank(db, actor, topic["id"], message["id"], change["previous_order"])
+            if previous["through"] is not None and not previous.get("request") and human_reader(db, actor, {}):
+                boundary = archive_boundary(db, actor, message["id"], change["before_revision"])
+                previous = dict(previous, archive_boundary=dict(boundary))
         return self._record_act(db, kind, message, actor, actor, previous, revision + 1, tell=False, order=False)

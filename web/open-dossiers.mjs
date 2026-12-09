@@ -741,7 +741,9 @@ export class OpenDossiers {
     if (!projection || !this.readCurrent()) return;
     if (projection.kept === true) return this.restore(projection, row, unread);
     if (!unread && this.hideDossiers) {
-      return this.hideDossiers({ root_ids: [id] }, {
+      const args = { root_ids: [id] };
+      if (Number.isSafeInteger(projection.rearchive_revision)) args.rearchive = { [id]: projection.rearchive_revision };
+      return this.hideDossiers(args, {
         committed: result => {
           if (result.hidden) this.announce(`${projection.title} is not in the feed`);
         },

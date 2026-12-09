@@ -2498,7 +2498,13 @@ function paintStack(section, stack, byId, context) {
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;
   section.dataset.askCover = String(Boolean(coverTools.get(p.tools)?.node));
   paintFolderColor(section, stack, colorOf);
-  reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []), ...(recordToggle ? [recordToggle] : []),
+  const release = stack.id === rootId ? positionOf(stack)?.archive_release : null;
+  if (release) {
+    p.archiveRelease ??= element(doc, 'p', 'stack-archive-release');
+    detailText(p.archiveRelease, `${release.item} is live in Release ${release.release}`);
+  }
+  reconcile(section, [...(separate ? [p.header] : []), ...(coverSlot ? [coverSlot] : []),
+    ...(release ? [p.archiveRelease] : []), ...(recordToggle ? [recordToggle] : []),
     ...(coverDisclosure ? [coverDisclosure] : []), ...(coverRows.length ? [p.coverChanges] : []),
     ...(p.requestLine ? [p.requestLine] : []), ...(headEcho ? [headEcho] : []), head,
     ...(pendingPeek === head ? [pendingPair] : []),

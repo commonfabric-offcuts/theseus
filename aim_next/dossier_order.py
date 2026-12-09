@@ -2,6 +2,8 @@ from __future__ import annotations
 
 """Personal dossier positions (731). Reads never create records. See docs/dossier-order.md."""
 
+import json
+
 from .contract import Refusal
 from .whispers import VISIBLE
 
@@ -70,9 +72,11 @@ def raise_to_top(db, actor, topic, root, seq):
 
 def published(db, readers, message):
     """Only this publication's roots/readers are touched, inside its publication transaction."""
-    from .stacks import StackRoots, MEMBERS
+    from .stacks import StackRoots, MEMBERS, _dossier_totals
+    from .dossier_archive import archive_start
     topic, seq = message['topic_id'], message['seq']
     addressees, answers = message['addressees'], message['answers']
+    quiet_archives = archive_start(db, {}) is not None
     for actor in readers:
         root = StackRoots(db, actor).root(message['id'])
         if root == message['id']:
@@ -85,13 +89,27 @@ def published(db, readers, message):
             "WHERE message_id=? AND kind='trash' AND owner=? ORDER BY revision DESC LIMIT 1",
             (root, actor)).fetchone()
         if not trashed or not trashed[0]:
-            if addressees and actor not in addressees and actor != answers:
+            between_others = addressees and actor not in addressees and actor != answers
+            quiet_reply = quiet_archives and (message["intent"] != "ask" or actor not in addressees)
+            if between_others or quiet_reply:
                 below = db.execute(
-                    "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "
+                    "SELECT (SELECT value FROM message_acts "
                     "WHERE message_id=? AND kind='aside' AND owner=? ORDER BY revision DESC LIMIT 1) "
                     "FROM actors WHERE id=? AND kind='human'", (root, actor, actor)).fetchone()
-                if below and below[0] is not None:
-                    continue
+                aside = json.loads(below[0]) if below and below[0] is not None else {}
+                through = aside.get("through")
+                if through is not None:
+                    if between_others:
+                        continue
+                    if not aside.get("request"):
+                        # An archived dossier with an addressed Ask since the
+                        # boundary already returned. The saved rank avoids an
+                        # ancestry walk for a quiet dossier's ordinary Tell.
+                        if rank(db, actor, topic, root)["tie"] <= through:
+                            continue
+                        _, latest_ask, _ = _dossier_totals(db, actor, root, return_after=through)
+                        if latest_ask is None:
+                            continue
             # The existing aside boundary still decides whether the dossier is open.
             raise_to_top(db, actor, topic, root, seq)
             continue

@@ -200,8 +200,10 @@ What an agent is handed is exactly what the store answered it. A client that
 shows the agent less than it read (the hosted notice previews 20 of the
 deliveries it reads; the assessment read tool passes on some fields) still
 counts what it read, so it may correct more than needed, and never misses one.
-A person's reads record nothing; a person's row is written only by an agent's
-edit (above).
+A person's reads do not record an edit exposure. The first exposure used by
+Unsend is recorded only if the durable revision still matches the answer's
+snapshot. If another commit won the lock, Core reads again outside the write
+transaction before trying to record the exposure.
 
 ### Corrections
 
