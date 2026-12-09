@@ -51,8 +51,10 @@ try {
       await button(card, 'All topics for Builder').waitFor();
       await button(card, 'Setup for Builder').waitFor();
       await button(calendar, 'Today').waitFor();
-      await card.locator('.file-tile').filter({ hasText: `Release ${release}` }).waitFor();
-      assert.equal(await card.getByText(new RegExp(`Release ${release}$`)).count(), 1);
+      const releaseTile = card.locator('.file-tile').filter({ has: page.getByText('RELEASE', { exact: true }) });
+      await releaseTile.waitFor();
+      assert.equal(await releaseTile.count(), 1);
+      assert.equal(await releaseTile.locator('.file-name').textContent(), String(release));
       await calendar.locator('.agent-calendar-days[aria-busy="false"]').waitFor();
       const day = date => calendar.locator(`[data-calendar-date="${date}"]`);
       const pageDay = day(pageDate);
@@ -67,12 +69,12 @@ try {
       assert.ok(await pageDay.isEnabled() && await releaseDay.isEnabled());
       assert.ok(await emptyDay.isDisabled());
       assert.equal(await emptyDay.getAttribute('data-output-only'), null);
-      const ring = await pageDay.evaluate(element => {
-        const style = getComputedStyle(element, '::after');
+      const ring = await pageDay.locator('.agent-calendar-bar').evaluate(element => {
+        const style = getComputedStyle(element);
         return [style.width, style.height, style.borderTopWidth, style.backgroundColor];
       });
-      assert.deepEqual(ring, ['4px', '4px', '1px', 'rgba(0, 0, 0, 0)']);
-      assert.equal(await emptyDay.evaluate(element => getComputedStyle(element, '::after').content), 'none');
+      assert.deepEqual(ring, ['5px', '5px', '1px', 'rgba(0, 0, 0, 0)']);
+      assert.equal(await emptyDay.locator('.agent-calendar-bar').evaluate(element => element.getBoundingClientRect().height), 0);
       assert.equal(dayReads, 0, 'Loading the calendar makes no separate day requests');
       await card.screenshot({ path: join(out, `${width}-${theme}-card.png`) });
       await postDay.focus();

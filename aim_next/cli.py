@@ -195,7 +195,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
          "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
          "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
+         "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
          "| cover MESSAGE [--refresh [--operation ID]] [--expected N] [--nature TEXT] [--stands TEXT | --release-chart OUTCOME [--release-chart-since YYYY-MM-DD] [--release-chart-on-change]] [--now TEXT] [--next TEXT] [--note TEXT] [--waits TEXT --default TEXT]... [--no-waits] "
@@ -397,6 +397,11 @@ def _parser(verbs_out=None):
     thumb = verb("thumb")
     thumb.add_argument("message")
     thumb.add_argument("--off", action="store_true")
+    react = verb("react")
+    react.add_argument("message")
+    react.add_argument("emoji")
+    react.add_argument("--off", action="store_true")
+    react.add_argument("--operation")
     answered_in = verb("answered-in")
     answered_in.add_argument("post")
     answered_in.add_argument("answer")
@@ -1559,6 +1564,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             # A person's 👍 on an ask to them answers it yes (item 239): "(👍 tony (yes))".
             self.out.plain("  (👍 " + ", ".join(thumb["actor_id"] + (" (yes)" if thumb.get("answered") else "")
                                                 for thumb in reactions["thumbs"]) + ")")
+        grouped = {}
+        for reaction in reactions.get("emoji", []):
+            grouped.setdefault(reaction["emoji"], []).append(reaction["actor_id"])
+        for emoji, actors in grouped.items():
+            self.out.plain("  (" + emoji + " " + ", ".join(actors) + ")")
         about = item.get("about")
         if about and not about.get("hidden"):
             self.out.plain('  (about %s by %s in "%s")' % (about["message_id"], about["author_id"], _one_line(about["topic_title"], 60)))
@@ -1957,9 +1967,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 mail = json.loads(body)
             except ValueError:
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery needs valid JSON; nothing was sent")
-            if (not isinstance(mail, dict) or set(mail) != {"body", "mail_delivery"}
+            if (not isinstance(mail, dict) or set(mail) - {"attachments"} != {"body", "mail_delivery"}
                     or not isinstance(mail["body"], str)):
                 self.refuse("INVALID_ARGUMENT", "--mail-delivery JSON needs a text body and delivery metadata")
+            if options.attach:
+                self.refuse("INVALID_ARGUMENT", "--mail-delivery takes ready media references in its JSON")
             args.update(mail)
         decision_question, decision_people = None, None
         if options.decide is not None:
@@ -2332,6 +2344,29 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         result = self.command("message.thumb", {"message_id": message}, {"thumbed": not self.options.off}, {"thumb_revision": current})
         words = "thumbed up" if result["thumbed"] else "took back the thumbs-up on"
         self.out.plain("%s %s%s" % (words, result["message_id"], "" if result["changed"] else " (already so)"))
+
+    def do_react(self):
+        from .emoji_reactions import normalize_emoji
+        target = {"message_id": self.options.message}
+        emoji = normalize_emoji(self.options.emoji)
+        on = not self.options.off
+        thumb = emoji == "👍"
+        kind = "message.thumb" if thumb else "message.react"
+        args = {"thumbed": on} if thumb else {"emoji": emoji, "reacted": on}
+        operation = self.operation_of()
+        if operation is not None and (self.outbox() / (operation + ".request.json")).exists():
+            directory, request, envelope = self._saved_operation()
+            if envelope["kind"] != kind or envelope["target"] != target or envelope["args"] != args:
+                self.refuse("OPERATION_PAYLOAD_MISMATCH", "Operation %s already names a different reaction" % operation)
+            result = self._retry_saved(directory, request, envelope)
+        else:
+            reactions = self.view("reactions", target)["reactions"]
+            expected = ({"thumb_revision": reactions["thumb_revision"]} if thumb else
+                        {"emoji_revision": reactions.get("emoji_revisions", {}).get(emoji, 0)})
+            result = self.command(kind, target, args, expected, operation=operation)
+        self.out.plain("%s %s on %s (operation %s)%s" %
+                       ("Added" if on else "Took back", emoji, result["message_id"], self.operation,
+                        "" if result["changed"] else " (already so)"))
 
     def do_answered_in(self):
         result = self.command("message.answered_in", {"message_id": self.options.post},
