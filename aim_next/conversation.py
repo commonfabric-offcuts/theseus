@@ -241,7 +241,8 @@ class Conversation:
             raise Refusal("INVALID_ARGUMENT", "Participation must be explicitly true or false")
         member = self._recipients(db, [args.get("actor_id")], require_enabled=present)[0]
         old = db.execute("SELECT * FROM topic_participants WHERE topic_id=? AND actor_id=?", (topic["id"], member)).fetchone()
-        if present and (not old or not old["active"]):
+        joined = present and (not old or not old["active"])
+        if joined:
             count = db.execute("SELECT count(*) FROM topic_participants WHERE topic_id=? AND active=1", (topic["id"],)).fetchone()[0]
             if count + self._retirement_reservations(db, topic['id']) >= LIMITS["topic_participants"]:
                 raise Refusal("TOO_MANY_PARTICIPANTS", "Topic participant limit includes its creator")
@@ -269,6 +270,8 @@ class Conversation:
             self._settle_unreadable_corrections(db, member)
         version = self._touch_topic(db, topic)
         self._change(db, "actor", member, "participation", topic["id"], version)
+        if joined:
+            self._change(db, "actor", member, "participation_added", topic["id"], epoch)
         for _, question in unwaited:
             self._change(db, "actor", member, "waiting", topic["id"], version)
             if question is not None:
@@ -475,6 +478,8 @@ class Conversation:
             raise untitled
         db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,?,?,?,0)", (topic_id, workspace_id, title, actor))
         db.executemany("INSERT INTO topic_participants(topic_id,actor_id,active,epoch) VALUES (?,?,1,1)", [(topic_id, member) for member in participants])
+        for member in participants:
+            self._change(db, "actor", member, "participation_added", topic_id, 1)
         db.execute("INSERT INTO topic_summaries(topic_id,message_count,latest_message_id) VALUES (?,0,NULL)", (topic_id,))
 
     def _intent(self, db, actor, snapshot):

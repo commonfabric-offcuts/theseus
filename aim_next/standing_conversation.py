@@ -189,6 +189,9 @@ class StandingConversation:
             self._change(db, "workspace", workspace_id, "topic", conversation["id"], version)
             for member in changed:
                 self._change(db, "actor", member, "participation", conversation["id"], version)
+                if member in wanted:
+                    epoch = rows[member]["epoch"] + 1 if member in rows else 1
+                    self._change(db, "actor", member, "participation_added", conversation["id"], epoch)
             conversation = self._conversation_of(db, workspace_id)
         return conversation
 

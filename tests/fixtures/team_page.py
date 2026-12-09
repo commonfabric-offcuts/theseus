@@ -212,6 +212,30 @@ def main():
                             "reason": "Read the record there and send the result.",
                         }]})
                     answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
+                elif request["method"] == "agent-day-joined":
+                    now = int(time.time() * 1000)
+                    for number in range(1, 8):
+                        topic = f"written-topic-{number}"
+                        case.topic(topic, f"Written topic {number}", actor="owner")
+                        written = case.post("A topic with public activity", ms=now + number, topic=topic)
+                        case.post("I have posted here", ms=now + number, topic=topic, actor="agent-a",
+                                  reply_to=written, reply_without_quote="This concerns this topic.")
+                    roots = {}
+                    for number in range(1, 6):
+                        topic = f"joined-topic-{number}"
+                        title = f"Joined topic {number}"
+                        if number == 1:
+                            title += " with a long name" + " that stays on one line" * 8
+                        case.topic(topic, title, actor="owner")
+                        roots[topic] = case.post("A topic for this agent", ms=now + number, topic=topic)
+                        case.committed(case.command("participation.set", {"actor_id": "agent-a", "present": True},
+                                                    {"topic_id": topic}))
+                    answer = {"root": roots["joined-topic-5"]}
+                elif request["method"] == "agent-day-first-public-reply":
+                    message = case.post("I have started work here", ms=int(time.time() * 1000),
+                                        topic="joined-topic-5", actor="agent-a",
+                                        reply_to=request["root"], reply_without_quote="This concerns the joined topic.")
+                    answer = {"message": message}
                 elif request["method"] == "agent-day-titles":
                     now = int(time.time() * 1000)
                     long_title = ("Release notes and comparison evidence " * 8)[:299] + "."
