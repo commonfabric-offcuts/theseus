@@ -58,13 +58,15 @@ def hosted_major(workflow):
         if head[start:start + 2] != '- ':
             raise ValueError('expected block steps in jobs.check')
         step = fields([' ' * (start + 2) + head[start + 2:]] + body)
-        action, _ = step.get('uses', ('', []))
-        if 'uses' in step and not re.fullmatch(r'[a-zA-Z0-9_.@:/+-]+', action):
+        action, continuation = step.get('uses', ('', []))
+        if 'uses' in step and (continuation or not re.fullmatch(r'[a-zA-Z0-9_.@:/+-]+', action)):
             raise ValueError('expected a literal action reference in jobs.check')
         if re.fullmatch(r'actions/setup-node@[^\s]+', action, flags=re.IGNORECASE):
             if 'if' in step or step.get('continue-on-error', ('false', [])) != ('false', []):
                 raise ValueError('the actions/setup-node step in jobs.check must be unconditional and required')
-            major, _ = fields(section(step, 'with')).get('node-version', ('', []))
+            major, continuation = fields(section(step, 'with')).get('node-version', ('', []))
+            if continuation:
+                raise ValueError('the node-version for actions/setup-node must be a single-line literal')
             versions.append(major)
     if len(versions) != 1 or not re.fullmatch(r'[1-9][0-9]*', versions[0]):
         raise ValueError('expected one actions/setup-node step with a literal node-version major in jobs.check')

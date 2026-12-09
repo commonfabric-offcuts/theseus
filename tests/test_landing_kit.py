@@ -1232,6 +1232,8 @@ class NodeSuite(Seat):
                                           '      - name: Set up Node\n        "if": false\n'),
             'optional': before.replace('      - name: Set up Node\n',
                                        '      - name: Set up Node\n        continue-on-error: true\n'),
+            'continued range': before.replace(f"          node-version: '{self.node_major}' # same major for both sides\n",
+                                              f"          node-version: {self.node_major}\n            || 24\n"),
             'alias': (before.replace('      - uses: actions/setup-node@v4\n',
                                      '      - &plan_node\n        uses: actions/setup-node@v4\n')
                       + '      - *plan_node\n'),
