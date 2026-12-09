@@ -210,13 +210,23 @@ try {
           'a single click on your own words doesn’t start a reply');
         assert.equal(await page.locator('#reader[open], .message-edit-in-card:visible').count(), 0);
       } else {
+        const ownCard = card(standalone);
+        const background = await ownCard.evaluate(node => getComputedStyle(node).backgroundColor);
         await page.touchscreen.tap(ownPoint.x, ownPoint.y);
-        const field = card(standalone).locator('textarea.message-edit-field');
+        const field = ownCard.locator('textarea.message-edit-field');
         await field.waitFor();
         assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd]), [plain.length, plain.length]);
+        assert.equal(await ownCard.evaluate(node => node.classList.contains('lit')), false,
+          'editing from a tap clears the card toolbar highlight');
+        assert.equal(await ownCard.evaluate(node => getComputedStyle(node).backgroundColor), background,
+          'the edit field is tinted and the card keeps its own background');
         assert.equal(await card(standalone).locator('.card-reply-composer:visible').count(), 0);
         assert.equal(await page.locator('#reader[open]').count(), 0);
         await page.screenshot({ path: join(output, key + '-tap-editing.png') });
+        await field.tap({ position: { x: 4, y: 10 } });
+        assert.ok(await field.evaluate(node => node.selectionStart < node.value.length),
+          'a second tap can move the editor’s caret');
+        assert.equal(await ownCard.evaluate(node => node.classList.contains('lit')), false);
         await card(standalone).getByRole('button', { name: 'Cancel', exact: true }).tap();
         await field.waitFor({ state: 'hidden' });
         await go();
