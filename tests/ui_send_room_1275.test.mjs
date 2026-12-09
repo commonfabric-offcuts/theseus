@@ -47,6 +47,10 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
     rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){}});
+  const recordStart=source.indexOf('const newBelow =');
+  const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
+  assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');
+  vm.runInContext(source.slice(recordStart,recordEnd),c,{filename:'actual-app:record-arrivals'});
   for(const n of ['restorePendingSendPlace','holdRoom','captureListAnchor','restoreListAnchor','watchListAnchor'])
     vm.runInContext(actual(n),c,{filename:'actual-app:'+n});
   active=card;
@@ -116,8 +120,17 @@ test('1275 generic room restores preceding inline CSS value',()=>{
   assert.equal(f.style.getPropertyValue('padding-top'),'20px');assert.equal(f.style.getPropertyPriority('padding-top'),'important');
 });
 test('1275 stopping page anchor watcher releases room and observers',()=>{
-  const f=fixture();f.move(-100);f.call('holdRoom',f.list,f.card,730);f.call('watchListAnchor');f.c.anchorWatch.stop();
+  const f=fixture();f.move(-100);f.call('holdRoom',f.list,f.card,730);f.call('watchListAnchor');
+  vm.runInContext(`
+    let finishedFold = false, removedPill = false;
+    newBelow.set('arrival', null);
+    recordFoldEnd = () => { finishedFold = true; };
+    newBelowButton = { remove() { removedPill = true; } };
+  `,f.c);
+  f.c.anchorWatch.stop();
   assert.equal(f.style.getPropertyValue('padding-top'),'');assert.equal(f.c.roomy,null);assert.ok(f.observers.every(o=>o.stopped));
+  assert.ok(vm.runInContext('finishedFold && removedPill && !newBelow.size && !recordFoldEnd && !newBelowButton',f.c),
+    'stopping also finishes the fold and removes the catch-up control');
 });
 
 test('1275 writing composer retains its separate hold-room value and releases it',()=>{

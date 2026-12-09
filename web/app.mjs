@@ -147,6 +147,7 @@ import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
+import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
 import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, setInlineImageRatio } from './image-pick.mjs';
@@ -1075,7 +1076,9 @@ function noteRead() {
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
 function onScreen(node, panels = messageWindows?.hasWindows ? messageWindows.readingPanels() : null) {
-  const box = node.getBoundingClientRect(), body = node.closest?.('.message-window-body');
+  return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels);
+}
+function screenExposes(box, body, panels) {
   const bounds = body?.getBoundingClientRect();
   const top = bounds ? Math.max(0, bounds.top + body.clientTop) : 0;
   const bottom = bounds ? Math.min(innerHeight, bounds.top + body.clientTop + body.clientHeight) : innerHeight;
@@ -2103,6 +2106,162 @@ function paintNewAbove() {
     newAboveButton.style.left = `${list.getBoundingClientRect().left}px`;
   }
 }
+const newBelow = new Map();
+let newBelowButton = null, recordFoldEnd = null;
+const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
+const canFollowRecord = () => document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+  !typingField(document.activeElement);
+const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+
+function paintNewBelow(reachedEnd = false) {
+  if (!newBelowButton && !newBelow.size) return;
+  const list = $('messages'), available = !retired && !topicUnavailable && !authorityReviewPending() &&
+    list.isConnected && !list.hidden && document.scrollingElement;
+  const atEnd = available && newBelow.size && feedDistance() <= 1;
+  for (const [id, coveredAt] of newBelow) {
+    if (!messageEntries.get(id)?.isConnected || !views.messages.has(id) ||
+        atEnd && (coveredAt === null || reachedEnd && readingGesture !== coveredAt)) newBelow.delete(id);
+  }
+  if (!newBelowButton && newBelow.size) {
+    newBelowButton = button('', () => {
+      if (list.hidden || retired || topicUnavailable || authorityReviewPending()) return;
+      recordFoldEnd?.();
+      recordFoldEnd = null;
+      releaseTopArrivals();
+      anchorHold = null;
+      window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
+      newBelow.clear();
+      paintNewBelow();
+    });
+    newBelowButton.className = 'new-below';
+    $('main').append(newBelowButton);
+  }
+  if (!newBelowButton) return;
+  const count = newBelow.size, label = `↓ ${count} new`;
+  if (newBelowButton.textContent !== label) {
+    newBelowButton.textContent = label;
+    newBelowButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} below`);
+  }
+  const hidden = !available || !count || Boolean(document.querySelector('dialog[open]'));
+  if (newBelowButton.hidden !== hidden) newBelowButton.hidden = hidden;
+  if (!hidden) {
+    const column = list.getBoundingClientRect();
+    const left = `${column.left + column.width / 2}px`;
+    if (newBelowButton.style.left !== left) newBelowButton.style.left = left;
+    const composerTop = $('new-message-sheet').getBoundingClientRect().top;
+    const inset = composerTop > 0 && composerTop < innerHeight ? `${innerHeight - composerTop + 8}px` : '';
+    if (newBelowButton.style.getPropertyValue('--composer-clearance') !== inset) {
+      newBelowButton.style.setProperty('--composer-clearance', inset);
+    }
+  }
+}
+
+function followRecordArrival(entry, { current, interrupted, offerBelow }) {
+  let destination, began, landed, previousY, movedAt;
+  const follow = now => {
+    if (!current()) return;
+    if (interrupted() || !entry.isConnected || !canFollowRecord()) {
+      offerBelow();
+      return;
+    }
+    began ??= now;
+    const box = entry.getBoundingClientRect(), y = window.scrollY;
+    if (y !== previousY) { previousY = y; movedAt = now; }
+    const delta = Math.min(box.bottom - innerHeight, box.top - 12);
+    const limit = document.scrollingElement.scrollHeight - innerHeight;
+    const target = Math.max(0, Math.min(limit, Math.round(y + delta)));
+    const tall = box.height > innerHeight;
+    const visible = box.top >= -1 && (tall ? box.top <= 13 : box.bottom <= innerHeight + 1);
+    if (messageWindows?.hasWindows) {
+      const offset = visible ? 0 : y - target;
+      const projected = { left: box.left, right: box.right, height: box.height, top: box.top + offset, bottom: box.bottom + offset };
+      if (!screenExposes(projected, null, messageWindows.readingPanels())) {
+        if (destination !== undefined) window.scrollTo({ top: y, behavior: 'instant' });
+        offerBelow(entry);
+        return;
+      }
+    }
+    if (visible) landed ??= now;
+    else {
+      landed = undefined;
+      if (target !== Math.round(y) && (target !== destination || now - movedAt > 100)) {
+        destination = target;
+        movedAt = now;
+        window.scrollTo({ top: target, behavior: smoothRecord() });
+      }
+    }
+    // The arrival can first be a short preview and expand after it is read.
+    if (now - (landed ?? now) < 180 && now - began < 1000) requestAnimationFrame(follow);
+    else if (landed === undefined) offerBelow();
+  };
+  requestAnimationFrame(follow);
+}
+
+function beforeRecordArrival(ids) {
+  recordFoldEnd?.();
+  recordFoldEnd = null;
+  const list = $('messages'), state = stackState(list), source = views, gesture = readingGesture, roots = new Set();
+  for (const id of ids) {
+    const item = views.messages.get(id);
+    if (item?.stack_position?.root_id) roots.add(item.stack_position.root_id);
+  }
+  const cards = entries(list);
+  const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
+    .filter(node => !node.closest('[hidden], .record-fold-space') &&
+      (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
+  const before = captureRecordFolds(list, cards, candidates, roots);
+  return { ids, before, roots, source, gesture, nearBottom: feedDistance() <= 120,
+    prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
+}
+
+function afterRecordArrival(saved) {
+  const list = $('messages'), state = stackState(list), folded = new Set();
+  const current = () => !retired && list.isConnected && !list.hidden && !topicUnavailable &&
+    !authorityReviewPending() && views === saved.source;
+  const interrupted = () => readingGesture !== saved.gesture;
+  const untouched = () => current() && !interrupted();
+  for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
+    if (!saved.prior.has(id)) folded.add(id);
+  }
+  const arrivals = [...saved.ids].flatMap(id => {
+    const item = views.messages.get(id), entry = messageEntries.get(id);
+    return item && item.author_id !== bootstrap.actor && entry?.isConnected &&
+      !messageWindows?.isMoved(id) && drawn(list, id) ? [entry] : [];
+  });
+  const newest = arrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
+  const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
+  const offerBelow = (covered = null) => {
+    if (!current()) return;
+    for (const entry of arrivals) {
+      const id = entry.dataset.id;
+      if (messageEntries.get(id) !== entry || !list.contains(entry) || !drawn(list, id)) continue;
+      if (entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
+        newBelow.set(id, covered ? saved.gesture : null);
+      }
+    }
+    paintNewBelow();
+  };
+  const finishArrival = completed => {
+    if (follow && completed && untouched() && newest.isConnected && canFollowRecord()) {
+      anchorHold = listEndHold = null;
+      roomy?.();
+      roomy = null;
+      followRecordArrival(newest, { current, interrupted, offerBelow });
+      paintNewBelow();
+    } else offerBelow();
+  };
+  if (folded.size && saved.before) {
+    anchorHold = null;
+    recordFoldEnd = animateRecordFolds(saved.before, folded, (node, top) => {
+      const delta = holdRoom(list, node, top);
+      if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
+    }, current, interrupted, completed => {
+      recordFoldEnd = null;
+      if (follow) finishArrival(completed);
+    });
+  }
+  if (!recordFoldEnd || !follow) finishArrival(true);
+}
 function watchListAnchor() {
   anchorWatch?.stop();
   const list = $('messages'), main = $('main'), observed = new Set();
@@ -2113,6 +2272,7 @@ function watchListAnchor() {
     if (changed) restoreListAnchor(saved);
     else if (changed === null) anchorHold = null;
     rememberListAnchor();
+    paintNewBelow();
   };
   const sizes = new ResizeObserver(settle);
   const observe = () => {
@@ -2133,6 +2293,7 @@ function watchListAnchor() {
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
     if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
     rememberListAnchor();
+    paintNewBelow(!nested);
   };
   // Capture before handlers and accept their final layout before paint.
   // A frame callback also covers handlers that stop the event's bubbling.
@@ -2151,6 +2312,8 @@ function watchListAnchor() {
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
   window.addEventListener('resize', acted);
   anchorWatch = { mutations, observe, stop: () => {
+    recordFoldEnd?.(); recordFoldEnd = null;
+    newBelow.clear(); newBelowButton?.remove(); newBelowButton = null;
     roomy?.(); roomy = null;
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
@@ -2507,7 +2670,10 @@ function paintViews(kind, reactionId = null) {
     paintMessageContext(); syncCardReplies(); paintSubmittedWriting();
   }
   }, null, { incoming: kind === 'messages', coverChange: kind === 'messages' });
+  const recordArrival = kind === 'messages' && arrivalsForFeed?.size && topic?.kind === 'topic' &&
+    document.scrollingElement && !$('messages').hidden ? beforeRecordArrival(arrivalsForFeed) : null;
   paint();
+  if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
 }
 // Each admitted canonical message's entry; local submitted writing is separate.

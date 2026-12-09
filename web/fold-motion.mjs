@@ -152,3 +152,105 @@ export function quietDossierMotion(list, change, { leaving = [], returning = [],
   }
   return result;
 }
+
+// Snapshot before the live paint moves any cards into the Record.
+export function captureRecordFolds(list, cards, candidates, roots) {
+  const doc = list.ownerDocument, view = doc.defaultView;
+  if (!view?.requestAnimationFrame || !roots.size) return null;
+  const inView = rect => rect && rect.bottom > 0 && rect.top < view.innerHeight;
+  const inDossier = node => roots.has(node.closest('.reply-stack')?.dataset.stack);
+  const reduced = view.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const latest = new Map();
+  for (const node of cards) if (inDossier(node)) {
+    const root = node.closest('.reply-stack').dataset.stack;
+    const previous = latest.get(root);
+    if (!previous || Number(node.dataset.seq) > Number(previous.dataset.seq)) latest.set(root, node);
+  }
+  const newest = new Set(latest.values());
+  const anchors = candidates.flatMap(node => {
+    const rect = box(node);
+    return inView(rect) ? [{ node, top: rect.top, seq: rect.top >= 0 && newest.has(node) ? Number(node.dataset.seq) : 0 }] : [];
+  });
+  const parents = new Map(), rows = new Map();
+  if (!reduced) for (const node of cards) {
+    if (!inDossier(node) || node.dataset.windowReference !== undefined) continue;
+    const rect = box(node);
+    if (!rect?.height) continue;
+    const parent = node.parentElement;
+    if (!parents.has(parent)) parents.set(parent, [...parent.children]);
+    rows.set(node, { rect, ghost: inView(rect) ? node.cloneNode(true) : null });
+  }
+  return { list, doc, view, anchors, parents, rows, reduced };
+}
+
+// The canonical cards are already in the Record. Temporary, inert copies
+// fade in their previous slots, then their space closes over 260 ms.
+export function animateRecordFolds(before, folded, adjust, current, interrupted, settled) {
+  if (!before || !folded.size) return null;
+  const { list, doc, view, anchors, parents, rows, reduced } = before;
+  const stays = anchors.filter(({ node }) => !folded.has(node.dataset.id) && list.contains(node) && box(node)?.height > 0);
+  const anchor = stays.reduce((newest, saved) => saved.seq > (newest?.seq ?? 0) ? saved : newest, null) ?? stays[0];
+  const keep = (top = anchor?.top) => { if (anchor && current() && box(anchor.node)?.height > 0) adjust(anchor.node, top); };
+  if (reduced || !list.animate) { keep(); return null; }
+  const slots = [];
+  for (const [parent, children] of parents) {
+    if (!list.contains(parent)) continue;
+    let next = null;
+    for (const node of children.reverse()) {
+      const row = folded.has(node.dataset.id) && rows.get(node);
+      if (!row) {
+        if (node.parentElement === parent) next = node;
+        continue;
+      }
+      const { rect, ghost } = row;
+      const slot = doc.createElement('div');
+      slot.className = 'record-fold-space';
+      slot.setAttribute('aria-hidden', 'true');
+      slot.inert = true;
+      slot.style.height = rect.height + 'px';
+      if (ghost) {
+        for (const part of [ghost, ...ghost.querySelectorAll('[id],[data-id],[data-seq],[data-dossier-ask]')]) {
+          for (const name of ['id', 'data-id', 'data-seq', 'data-dossier-ask']) part.removeAttribute(name);
+        }
+        ghost.style.margin = '0';
+        slot.append(ghost);
+        ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CLOSE_HOLD, fill: 'forwards' });
+      }
+      parent.insertBefore(slot, next);
+      slots.push({ slot, height: rect.height });
+      next = slot;
+    }
+  }
+  keep();
+  if (!slots.length) return null;
+  let frame = 0, start = null, finished = false;
+  const finish = (completed = false) => {
+    if (finished) return;
+    finished = true;
+    view.cancelAnimationFrame(frame);
+    const actualTop = interrupted() && box(anchor?.node)?.top;
+    for (const { slot } of slots) slot.remove();
+    keep(typeof actualTop === 'number' ? actualTop : anchor?.top);
+    settled?.(completed);
+  };
+  const step = now => {
+    start ??= now;
+    const elapsed = now - start;
+    if (!current() || interrupted()) {
+      finish();
+      return;
+    }
+    if (elapsed >= CLOSE_HOLD + CLOSE_SLIDE) {
+      finish(true);
+      return;
+    }
+    if (elapsed > CLOSE_HOLD) {
+      const remaining = (1 - (elapsed - CLOSE_HOLD) / CLOSE_SLIDE) ** 3;
+      for (const { slot, height } of slots) slot.style.height = height * remaining + 'px';
+    }
+    keep();
+    frame = view.requestAnimationFrame(step);
+  };
+  frame = view.requestAnimationFrame(step);
+  return finish;
+}
