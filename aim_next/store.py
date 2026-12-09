@@ -64,7 +64,7 @@ from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
 from .cover_refresh import CoverRefresh, WRITER_SCHEMA
-from .dossier_move import DossierMove, MOVE_SCHEMA
+from .dossier_move import DossierMove, IMAGE_EDIT_UP, MOVE_SCHEMA
 from .dossier_tags import DossierTags, TAG_SCHEMA, RESOURCE_TAG_SCHEMA, TAG_COUNTS_UP
 from .file_tags import FileTags, FILE_TAG_UP
 from .page_tags import PageTags, PAGE_TAG_UP
@@ -100,7 +100,7 @@ from .passkey_setup import PasskeySetup
 from .passkey_sign_in import PasskeySessions, require_person_session, session_refusal
 from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
-SCHEMA_VERSION = "94"
+SCHEMA_VERSION = "95"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -198,7 +198,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
-                              WATCHER_UP + list(POST_ANSWER_UP)):
+                              WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
