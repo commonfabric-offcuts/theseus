@@ -903,7 +903,7 @@
 .cover-link-arrived{animation:cover-link-arrived 1.4s ease-out}
 @keyframes cover-link-arrived{from{background:color-mix(in srgb,var(--accent) 19%,transparent)}to{background:transparent}}
 @media(prefers-reduced-motion:reduce){.cover-link-arrived{animation:none}}
-@media(pointer:coarse){
+@media(max-width:600px),(pointer:coarse){
   .cover-link-row,.cover-payload,.cover-links-more{min-block-size:44px}
   .cover-delivery-link{align-items:center;min-block-size:44px}
 }

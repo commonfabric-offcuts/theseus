@@ -119,7 +119,7 @@ try {
       assert.equal(await record.getAttribute('aria-expanded'), 'false');
       const waitingRow = cover(waiting).locator('.cover-payload-acceptance');
       assert.equal(await waitingRow.getAttribute('data-state'), 'proposed');
-      assert.match(await waitingRow.textContent(), /^Waiting for .+$/);
+      await waitingRow.getByRole('button', { name: 'Accept', exact: true }).waitFor();
       const previewFile = 'cover-' + width + '-' + look + '-' + colorScheme + '.png';
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.screenshot({ path: join(output, previewFile), fullPage: true, animations: 'disabled' });
@@ -143,7 +143,7 @@ try {
       });
       assert.ok(geometry.payloadBeforeLead && geometry.overflow <= 1, JSON.stringify({ screen, geometry }));
       if (phone) {
-        assert.ok(geometry.link >= 44 && geometry.headings.every(height => height >= 44));
+        assert.ok(geometry.link >= 44 && geometry.headings.every(height => height >= 44), JSON.stringify({ screen, geometry }));
         assert.equal(geometry.lineTops.length, 1, JSON.stringify({ screen, geometry }));
         assert.ok(geometry.creditTop > geometry.titleTop, JSON.stringify({ screen, geometry }));
       }

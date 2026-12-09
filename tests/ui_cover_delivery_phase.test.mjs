@@ -12,11 +12,11 @@ const base = { owner: 'owner', writer: 'builder', waiting: [], stands: 'How do w
 const fields = [{ key: 'log', text: 'First update' }, { key: 'why', text: 'For readers' }, { key: 'who', text: '  ' }, { key: 'what', text: '| Item | State |\n| --- | --- |\n| Cover | Ready |' }];
 const proposal = { kind: 'release', text: 'Cover release', link: 'https://example.test/release', message_id: 'm-delivery', seq: 8 };
 const find = (sheet, cls) => [...sheet.descendants()].filter(node => node.classList.contains(cls));
-const sheet = cover => {
+const sheet = (cover, viewContext = context) => {
   const doc = miniDocument();
   const create = doc.createElement;
   doc.createElement = tag => Object.assign(create(tag), { style: { setProperty() {} } });
-  return coverSheet(doc, cover, context);
+  return coverSheet(doc, cover, viewContext);
 };
 
 test('Core and the page list the same kinds and render only approved labels', () => {
@@ -40,7 +40,7 @@ test('Core and the page list the same kinds and render only approved labels', ()
 
 test('the shared cover puts payload first, folds ordered authored fields, and keeps the words and the delivery link', () => {
   const cover = { ...base, owner_name: 'Tony', sections: fields, payload: proposal };
-  const view = sheet(cover);
+  const view = sheet(cover, { ...context, viewer: 'reader' });
   assert.match(view.children[1].className, /cover-payload/);
   assert.match(view.children[2].className, /cover-heading/);
   assert.equal(find(view, 'cover-payload-acceptance')[0].text, 'Waiting for Tony');
