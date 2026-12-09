@@ -299,10 +299,10 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
-    "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id"},
+    "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id", "workspace_waits"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
-    "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor"},
+    "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
@@ -434,6 +434,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "card_locations is true or false")
     if name == "workspace_team" and type(args.get("directory_count", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "directory_count is true or false")
+    if name == "workspace_team" and type(args.get("workspace_waits", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "workspace_waits is true or false")
     if name == "actors" and type(args.get("with_runtime", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "with_runtime is true or false")
     if name == "topic_messages" and "exchanges" in args and ("dossier_id" not in args or type(args["exchanges"]) is not bool):
@@ -467,7 +469,8 @@ def _view_arguments(name, args):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_agent_dossiers":
             if (not isinstance(cursor, list) or len(cursor) != 2
-                    or any(type(part) is not int for part in cursor) or cursor[0] not in (0, 1)
+                    or any(type(part) is not int for part in cursor)
+                    or cursor[0] not in ((-1, 0, 1) if "focus_wait" in args else (0, 1))
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")
         elif name == "workspace_team_card_topics":

@@ -234,6 +234,30 @@ def main():
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
+                elif request["method"] == "outcome-team-waits":
+                    now = int(time.time() * 1000)
+                    conversation = case.store.view("owner", "conversation", {"workspace_id": "w1"})["conversation"]["topic_id"]
+
+                    def ask(text, topic, offset):
+                        return case.post(text, ms=now + offset, topic=topic, actor="agent-a",
+                                         addressees=["owner"], intent="ask", ask_wait={
+                                             "root_id": None, "cover_revision": 0, "questions": [
+                                                 {"actor_id": "owner", "text": text, "options": ["Yes", "Wait"],
+                                                  "default": "Wait", "reason": None},
+                                             ],
+                                         })
+
+                    first = ask("Oldest across the outcome?", "t1", 0)
+                    local = ask("Wait in Conversation?", conversation, 1)
+                    answer = {"first": first, "local": local, "conversation": conversation}
+                elif request["method"] == "outcome-team-answer":
+                    answer = case.committed(case.command("message.choose", {"ordinal": 0},
+                        {"message_id": request["first"]}, {"message_revision": 1}))
+                elif request["method"] == "outcome-team-remove":
+                    scope = {"workspace_id": "w1"}
+                    current = case.store.view("owner", "workspace", scope)["workspace"]
+                    answer = case.committed(case.command("workspace.member_set", {"actor_id": "watcher", "present": False},
+                        scope, {"workspace_revision": current["version"]}))
                 elif request["method"] == "agent-card-waits":
                     now = int(time.time() * 1000)
 
