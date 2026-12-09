@@ -2156,10 +2156,14 @@ function paintNewBelow(reachedEnd = false) {
   }
 }
 
-function followRecordArrival(entry, current, covered) {
+function followRecordArrival(entry, { current, interrupted, offerBelow }) {
   let destination, began, landed, previousY, movedAt;
   const follow = now => {
-    if (!current() || !entry.isConnected || !canFollowRecord()) return;
+    if (!current()) return;
+    if (interrupted() || !entry.isConnected || !canFollowRecord()) {
+      offerBelow();
+      return;
+    }
     began ??= now;
     const box = entry.getBoundingClientRect(), y = window.scrollY;
     if (y !== previousY) { previousY = y; movedAt = now; }
@@ -2173,7 +2177,7 @@ function followRecordArrival(entry, current, covered) {
       const projected = { left: box.left, right: box.right, height: box.height, top: box.top + offset, bottom: box.bottom + offset };
       if (!screenExposes(projected, null, messageWindows.readingPanels())) {
         if (destination !== undefined) window.scrollTo({ top: y, behavior: 'instant' });
-        covered();
+        offerBelow(entry);
         return;
       }
     }
@@ -2211,7 +2215,8 @@ function beforeRecordArrival(ids) {
 
 function afterRecordArrival(saved) {
   const list = $('messages'), state = stackState(list), folded = new Set();
-  const current = () => !retired && !list.hidden && !topicUnavailable && views === saved.source;
+  const current = () => !retired && list.isConnected && !list.hidden && !topicUnavailable &&
+    !authorityReviewPending() && views === saved.source;
   const interrupted = () => readingGesture !== saved.gesture;
   const untouched = () => current() && !interrupted();
   for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
@@ -2224,23 +2229,25 @@ function afterRecordArrival(saved) {
   });
   const newest = arrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
   const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
+  const offerBelow = (covered = null) => {
+    if (!current()) return;
+    for (const entry of arrivals) {
+      const id = entry.dataset.id;
+      if (messageEntries.get(id) !== entry || !list.contains(entry) || !drawn(list, id)) continue;
+      if (entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
+        newBelow.set(id, covered ? saved.gesture : null);
+      }
+    }
+    paintNewBelow();
+  };
   const finishArrival = completed => {
     if (follow && completed && untouched() && newest.isConnected && canFollowRecord()) {
       anchorHold = listEndHold = null;
       roomy?.();
       roomy = null;
-      followRecordArrival(newest, untouched, () => {
-        for (const entry of arrivals) if (entry === newest || entry.getBoundingClientRect().bottom > innerHeight) {
-          newBelow.set(entry.dataset.id, saved.gesture);
-        }
-        paintNewBelow();
-      });
-    } else if (current()) {
-      for (const entry of arrivals) {
-        if (entry.getBoundingClientRect().bottom > innerHeight) newBelow.set(entry.dataset.id, null);
-      }
-    }
-    paintNewBelow();
+      followRecordArrival(newest, { current, interrupted, offerBelow });
+      paintNewBelow();
+    } else offerBelow();
   };
   if (folded.size && saved.before) {
     anchorHold = null;

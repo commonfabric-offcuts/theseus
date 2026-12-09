@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, only, gesture] = process.argv.slice(2);
+const interruptingFold = gesture === 'key' || gesture === 'wheel';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
@@ -120,7 +121,7 @@ try {
     if (output) await writeFile(join(output, `${label}-frames.json`), JSON.stringify({initial,samples}, null, 2));
     assert.ok(samples.every(sample => sample.delta !== null && sample.delta <= 1),
       `${label}: anchor moved ${Math.max(...samples.map(sample => sample.delta))} px beginning at ${initial.top}`);
-    if (gesture) {
+    if (interruptingFold) {
       assert.ok(active.length > 0 && active.at(-1).height > 0, 'the gesture finished an active fold in place');
       results.push({ width, theme, gesture, animationFrames: active.length,
         maxAnchorMovement: Math.max(...samples.map(sample => sample.delta)) });
@@ -140,9 +141,41 @@ try {
     await page.waitForFunction(() => document.scrollingElement.scrollHeight - innerHeight - scrollY <= 1);
     await pill.waitFor({ state: 'hidden' });
     const followTall = phone && theme === 'light';
-    await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight - innerHeight - 78, behavior: 'instant' }));
+    const interruptingFollow = gesture === 'interrupt-follow';
+    if (interruptingFollow) await page.evaluate(() => {
+      const frame = window.requestAnimationFrame;
+      window.requestAnimationFrame = callback => {
+        if (callback.name !== 'follow') return frame.call(window, callback);
+        window.requestAnimationFrame = frame;
+        window.resumeRecordFollow = () => frame.call(window, callback);
+        return 0;
+      };
+    });
+    const near = await page.evaluate(() => {
+      window.scrollTo({ top: document.scrollingElement.scrollHeight - innerHeight - 78, behavior: 'instant' });
+      return document.scrollingElement.scrollHeight - innerHeight - scrollY;
+    });
+    assert.ok(Math.abs(near - 78) <= 1);
+
     const three = await post(agent, details('Followed arrival'), { parent: root });
     await card(three).waitFor();
+    if (interruptingFollow) {
+      await page.waitForFunction(() => typeof window.resumeRecordFollow === 'function');
+      const start = await page.evaluate(() => ({ y: scrollY,
+        x: document.querySelector('#messages').getBoundingClientRect().left + 2 }));
+      await page.mouse.move(start.x, 450);
+      await page.mouse.wheel(0, -350);
+      await page.waitForFunction(y => scrollY <= y - 150, start.y);
+      const geometry = await card(three).evaluate(node => ({ bottom: node.getBoundingClientRect().bottom, viewport: innerHeight }));
+      assert.ok(geometry.bottom > geometry.viewport, 'the wheel leaves the arriving card below the viewport');
+      await page.evaluate(() => window.resumeRecordFollow());
+      await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
+      assert.deepEqual(failures, []);
+      if (output) await page.screenshot({ path: join(output, `${label}-interrupted-follow.png`) });
+      results.push({ width, theme, followedFrom: near, gesture: 'wheel up', remainingCount: 1 });
+      await context.close();
+      continue;
+    }
     try {
       await card(three).evaluate((node, expectTall) => new Promise((resolve, reject) => {
         const by = performance.now() + 2500;
