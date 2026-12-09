@@ -606,6 +606,8 @@ class Covers:
         message, _ = self._acted_message(db, actor, {"message_id": args.get("message_id")})
         root = StackRoots(db, actor).root(message["id"])
         acts = current_acts(db, actor, [root]).get(root, EMPTY)
+        from .cover_values import payload_images
+        payload_images(db, actor, [acts["cover"]])
         return {"instance_id": self.instance_id, "message_id": message["id"], "topic_id": message["topic_id"], "root_id": root,
                 **{field: acts[field] for field in ("answered_choices", "answered_choices_at_ms") if field in acts},
                 **({"nature": acts["cover_nature"]} if "cover_nature" in acts else {}),

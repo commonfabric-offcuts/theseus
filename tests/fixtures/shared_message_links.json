@@ -1,0 +1,181 @@
+[
+  {
+    "name": "direct and Code artifacts",
+    "body": "[Review mock](https://claude.ai/artifact/Draft) https://claude.ai/code/artifact/Finish.",
+    "items": [
+      {
+        "url": "https://claude.ai/artifact/Draft",
+        "title": "Review mock",
+        "kind": "ARTIFACT",
+        "position": 0
+      },
+      {
+        "url": "https://claude.ai/code/artifact/Finish",
+        "title": null,
+        "kind": "ARTIFACT",
+        "position": 1
+      }
+    ]
+  },
+  {
+    "name": "preview hosts and paths",
+    "body": "https://Agent.TS.NET:443/change http://localhost:9000/run <http://[::1]:8020/demo> https://another.test/a/mockup/one. https://another.test/previewing",
+    "items": [
+      {
+        "url": "https://agent.ts.net/change",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      },
+      {
+        "url": "http://localhost:9000/run",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 1
+      },
+      {
+        "url": "http://[::1]:8020/demo",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 2
+      },
+      {
+        "url": "https://another.test/a/mockup/one",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 3
+      }
+    ]
+  },
+  {
+    "name": "PR variants and repeat title",
+    "body": "https://github.com/team/repo/pull/12#discussion [Fix joins](https://github.com/team/repo/pull/12/files) https://github.com/team/repo/preview https://github.com/team/repo/pull/13,",
+    "items": [
+      {
+        "url": "https://github.com/team/repo/pull/12",
+        "title": "Fix joins",
+        "kind": "PR",
+        "position": 0
+      },
+      {
+        "url": "https://github.com/team/repo/pull/13",
+        "title": null,
+        "kind": "PR",
+        "position": 1
+      }
+    ]
+  },
+  {
+    "name": "Theseus topic and message links excluded on all hosts",
+    "body": "https://service.ts.net/?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa https://else.test/mockup?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&message=m-cccccccccccccccccccccccccccccccc [message](/?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&message=m-cccccccccccccccccccccccccccccccc) [topic](?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)",
+    "items": []
+  },
+  {
+    "name": "Theseus pages on any host and relative path",
+    "body": "[Sketch](https://else.test/?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) [Local sketch](/?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb) ?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb [Unsafe](javascript:?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb)",
+    "items": [
+      {
+        "url": "https://else.test/?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "title": "Sketch",
+        "kind": "PAGE",
+        "position": 0
+      },
+      {
+        "url": "/?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "title": "Local sketch",
+        "kind": "PAGE",
+        "position": 1
+      },
+      {
+        "url": "?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=n-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "title": null,
+        "kind": "PAGE",
+        "position": 2
+      }
+    ]
+  },
+  {
+    "name": "scope matching uses the first query value",
+    "body": "https://node.ts.net/draft?topic=NotTheseus&topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa https://node.ts.net/draft?topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&page=no",
+    "items": [
+      {
+        "url": "https://node.ts.net/draft?topic=NotTheseus&topic=t-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      }
+    ]
+  },
+  {
+    "name": "punctuation, identity and unrelated addresses",
+    "body": "(https://host.test/preview/(demo)). https://HOST.test:443/a/../preview/example! [Explained](https://host.test/preview/example) https://claude.ai/artifact/ https://example.net/docs",
+    "items": [
+      {
+        "url": "https://host.test/preview/(demo)",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      },
+      {
+        "url": "https://host.test/preview/example",
+        "title": "Explained",
+        "kind": "PREVIEW",
+        "position": 1
+      }
+    ]
+  },
+  {
+    "name": "safe URL normalization and whitespace boundaries",
+    "body": "http:///a.test/preview/x https://fa\u00df.test/preview/a\u0085https://node.test/preview/^foo\ufeffhttps://node.test/preview/last https://node.test/preview/%5Efoo",
+    "items": [
+      {
+        "url": "http://a.test/preview/x",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      },
+      {
+        "url": "https://fa\u00df.test/preview/a",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 1
+      },
+      {
+        "url": "https://node.test/preview/%5Efoo",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 2
+      },
+      {
+        "url": "https://node.test/preview/last",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 3
+      }
+    ]
+  },
+  {
+    "name": "invalid and invisible host labels are ignored",
+    "body": "https://xn--a.test/preview/a https://xn--.test/preview/a https://fa\u200dss.test/preview/a https://xn--fa-hia.test./preview/a",
+    "items": [
+      {
+        "url": "https://xn--fa-hia.test./preview/a",
+        "title": null,
+        "kind": "PREVIEW",
+        "position": 0
+      }
+    ]
+  },
+  {
+    "name": "known PR host uses its canonical spelling",
+    "body": "https://\uff47ithub.com/team/repo/pull/11 https://%EF%BD%87ithub.com/team/repo/pull/11/files",
+    "items": [
+      {
+        "url": "https://github.com/team/repo/pull/11",
+        "title": null,
+        "kind": "PR",
+        "position": 0
+      }
+    ]
+  }
+]
