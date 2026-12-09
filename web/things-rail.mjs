@@ -152,7 +152,9 @@ export function sharedMessageLinks(body) {
     const topic = parsed.searchParams.get('topic'), page = parsed.searchParams.get('page');
     const pr = absolute ? pullRequest(parsed.href) : null;
     let url = absolute ? parsed.href : raw;
-    if (authority && /[^\x00-\x7f]/.test(decodeURIComponent(authority))) {
+    const decodedAuthority = authority ? decodeURIComponent(authority) : '';
+    if (/[\u200c\u200d]/.test(decodedAuthority)) continue;
+    if (/[^\x00-\x7f]/.test(decodedAuthority)) {
       url = parsed.protocol + '//' + authority + parsed.href.slice(parsed.origin.length);
     }
     let kind;

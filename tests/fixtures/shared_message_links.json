@@ -153,5 +153,10 @@
         "position": 3
       }
     ]
+  },
+  {
+    "name": "invalid and invisible host labels are ignored",
+    "body": "https://xn--a.test/preview/a https://xn--.test/preview/a https://fa\u200dss.test/preview/a",
+    "items": []
   }
 ]

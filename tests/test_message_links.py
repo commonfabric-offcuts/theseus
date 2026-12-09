@@ -97,10 +97,11 @@ class MessageLinkCase(ReaderCase):
     def test_reading_an_earlier_title_exposes_its_source_as_well_as_the_newest_share(self):
         self.participation("other-reader", True)
         named = self.post(f"[Older title]({PREVIEW})")
-        bare = self.post(PREVIEW, reply_to=named)
-        link, = self.links("other-reader")["items"]
-        self.assertEqual((link["message_id"], link["title_source_id"], link["topic_title_source_id"]),
-                         (bare, named, named))
+        bare = self.post(PREVIEW)
+        link, = self.links("other-reader", limit=1)["items"]
+        self.assertEqual((link["message_id"], link["topic_title_source_id"]), (bare, named))
+        self.assertEqual({row[0] for row in self.sql("SELECT message_id FROM message_first_exposures WHERE by='other-reader'")},
+                         {named, bare})
         for source in (named, bare):
             self.rejected(self.command("message.unsend", target={"message_id": source}), "MESSAGE_SEEN")
 

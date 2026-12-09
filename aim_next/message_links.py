@@ -36,14 +36,22 @@ _PAGE = re.compile(r"n-[0-9a-f]{32}")
 
 
 def _kind(raw):
-    from .workspace_links import comparison_url, unsafe_text
+    from .workspace_links import canonical_url, comparison_url, unsafe_text
 
     if not raw or unsafe_text(raw) or any(char.isspace() or char in "\\\ufeff" for char in raw):
         return None
 
     absolute = raw.startswith(("http://", "https://", "//"))
     authored = re.sub(r"^(https?:)/+", r"\1//", "https:" + raw if raw.startswith("//") else raw)
-    url = comparison_url(authored, preserve_path_caret=True) if absolute else raw
+    url, authority = raw, ""
+    if absolute:
+        try:
+            authority = urlsplit(authored).netloc
+            if any(joiner in unquote(authority) for joiner in ("\u200c", "\u200d")):
+                return None
+            url = comparison_url(canonical_url(authored, preserve_path_caret=True), preserve_path_caret=True)
+        except (Refusal, ValueError):
+            return None
     if url is None or len(url.encode("utf-8")) > LIMITS["link_url_utf8_bytes"]:
         return None
     parsed = urlsplit(url)
@@ -52,7 +60,6 @@ def _kind(raw):
     query = parse_qs(parsed.query, keep_blank_values=True)
     topic = query.get("topic", [""])[0]
     if absolute:
-        authority = urlsplit(authored).netloc
         if not unquote(authority).isascii():
             # Python's older IDNA mapping may change a valid browser host
             # (for example ß to ss). Keep the authored authority in that case.

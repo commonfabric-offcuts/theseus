@@ -354,7 +354,10 @@ drops the index and leaves the messages and their revisions in place.
 Kinds are `ARTIFACT` for Claude artifacts, `PR` for GitHub pull requests,
 `PREVIEW` for local, tailnet and explicit preview or mockup routes, and
 `PAGE` for a Theseus topic query naming a Notebook page. A Theseus topic
-or message link never counts as a preview, regardless of its host.
+or message link never counts as a preview, regardless of its host. For international host
+names, Core preserves the written authority so an older IDNA mapping cannot
+change the destination. A Unicode spelling and its punycode spelling can
+therefore appear separately.
 
 On the phone rail sheet, hold a selectable dossier, Notebook page, file or
 link and choose Select. Taps then add or remove rows from one section. Hold a
