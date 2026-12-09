@@ -120,6 +120,10 @@ try {
       const coverHeader = coverPanel.locator('.cover-header-content');
       await resize(coverPanel, coverHeader.locator('.cover-nature'));
       pill = coverHeader.locator('.cover-keeper');
+      result.checks.coverKeeperFits = await pill.evaluate(name => name.clientWidth > 0 &&
+        name.scrollWidth <= name.clientWidth);
+      result.checks.progressDashesFit = await coverHeader.locator('.cover-phase-bars').evaluate(bars =>
+        bars.getBoundingClientRect().right <= bars.parentElement.getBoundingClientRect().right);
       result.checks.coverPill = await open(pill);
       result.checks.coverPillLeavesUnfolded = await coverPanel.getAttribute('data-folded') === 'false';
       if (await card.count()) await page.mouse.click(4, 4);
@@ -167,6 +171,7 @@ try {
       await coverPanel.getByText(/Newest: .*A newer note/).waitFor();
       result.checks.coverPillAfterReply = await open(pill);
       if (await card.count()) {
+        await card.getByText(url, { exact: false }).first().waitFor();
         await page.screenshot({ path: join(output, label + '-cover-agent.png') });
         await page.keyboard.press('Escape');
       }

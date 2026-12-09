@@ -1645,7 +1645,19 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .cover-header-content.message-window-header>:is(.cover-next,.cover-keeper){
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
-.cover-header-content.message-window-header>.cover-status{flex:none;white-space:nowrap}
+.cover-header-content.message-window-header>.cover-keeper[data-window-agent-trigger]{
+  flex:none;max-inline-size:clamp(5.5rem,22cqi,9rem)
+}
+.cover-header-content.message-window-header>.cover-status{
+  display:inline-grid;grid-template-columns:max-content minmax(0,1fr);min-inline-size:min-content
+}
+.cover-header-content.message-window-header .cover-phase{
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+}
+@container (max-width:340px){
+  .cover-header-content.message-window-header .cover-phase-bars{gap:.16rem}
+  .cover-header-content.message-window-header .cover-phase-bars>span{inline-size:.33rem}
+}
 /* The transformed panel contains the live header's fixed box. The first
    grid row reserves its space, while the original card still owns its controls. */
 .message-window:has(>.message-window-body .message-window-header){
