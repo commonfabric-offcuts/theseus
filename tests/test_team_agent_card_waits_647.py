@@ -172,7 +172,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
     def test_one_dossier_rule_for_questions_and_payloads(self):
         first = self.ask("Which evening?")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": first})
-        self.post("What time that evening?", reply_to=first, intent="ask", addressees=["owner"],
+        second = self.post("What time that evening?", reply_to=first, intent="ask", addressees=["owner"],
                   reply_without_quote="A second question in this dossier.",
                   ask_wait={"root_id": first, "cover_revision": cover["cover_revision"], "questions": [
                       {"actor_id": "owner", "text": "What time?", "options": ["6 PM", "8 PM"],
@@ -183,7 +183,13 @@ class TeamAgentCardWaitsCase(ReaderCase):
             legacy = self.post("Older question", intent="ask", addressees=["owner"],
                                divergence_reason="A separate question.")
         payloads = [self.post(f"Preview {n}", divergence_reason="A separate preview.") for n in range(3)]
-        for source in [first] + payloads:
+        mixed_preview = self.post("A different agent's preview", actor="agent-b", reply_to=first,
+                                  reply_without_quote="A preview for the same decision.")
+        mixed_cover = self.store.view("agent-b", "dossier_cover", {"message_id": mixed_preview})
+        self.committed(self.command("stack.cover",
+            {"payload": {"text": "A second agent's preview", "kind": "preview", "message_id": mixed_preview}},
+            target={"message_id": first}, expected={"cover_revision": mixed_cover["cover_revision"]}, actor="agent-b"))
+        for source in payloads:
             cover = self.store.view("agent-a", "dossier_cover", {"message_id": source})
             self.committed(self.command("stack.cover",
                 {"payload": {"text": "For your approval", "kind": "preview", "message_id": source}},
@@ -204,6 +210,17 @@ class TeamAgentCardWaitsCase(ReaderCase):
             self.assertEqual(counts["waiting_by_author"]["agent-a"]["wait_counts"], split)
             self.assertEqual(counts["waiting_by_author"]["agent-a"]["count"], questions + accepts)
             self.assertEqual(self.team(**args)["waiting_on_you"]["agent-a"]["wait_counts"], split)
+            question_only = {"questions": 1, "to_accept": 0}
+            self.assertEqual(counts["waiting_by_author"]["agent-b"],
+                             {"count": 1, "first": first, "wait_counts": question_only})
+            card = self.team(**args)["waiting_on_you"]["agent-b"]
+            self.assertEqual((card["wait_counts"], card["first"]["message_id"]), (question_only, mixed_preview))
+            outcome_waits = self.team(workspace_waits=True)["waiting_on_you"]
+            self.assertEqual(outcome_waits["agent-b"]["wait_counts"], question_only)
+            preview_day = self.store.view("owner", "workspace_team_agent_dossiers",
+                                          {**args, "workspace_id": "w1", "actor_id": "agent-b"})["waiting"]
+            self.assertEqual(preview_day["wait_counts"], question_only)
+            self.assertEqual(preview_day["items"][0]["reply_to"], mixed_preview)
             day = self.store.view("owner", "workspace_team_agent_dossiers",
                                   {**args, "workspace_id": "w1", "actor_id": "agent-a"})["waiting"]
             self.assertEqual(day["wait_counts"], split)
@@ -227,3 +244,9 @@ class TeamAgentCardWaitsCase(ReaderCase):
         listing = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
         released = next(row for row in listing if row["root_id"] == payloads[0])
         self.assertEqual((released["waits"], released["stage"]), (False, "Live in Release 9"))
+        for ask in (first, second):
+            self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": ask},
+                                        expected={"thumb_revision": 0}))
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
+        self.assertEqual(counts["wait_counts"], {"questions": 1, "to_accept": 3})
+        self.assertEqual(counts["waiting_by_author"]["agent-b"]["wait_counts"], {"questions": 0, "to_accept": 1})

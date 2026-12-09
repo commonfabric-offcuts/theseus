@@ -55,13 +55,10 @@ def _met_candidates(waiting):
     return words if all(wait_reference(wait["text"]) is not None for wait in words) else []
 
 
-def dossier_wait_kind(sources):
+def dossier_wait_kind(authors):
     """One dossier, with questions taking precedence over acceptance."""
-    return "questions" if any(payload is None for _, _, payload in sources.values()) else "to_accept"
-
-
-def topic_dossier_wait_kind(authors):
-    return "questions" if any(dossier_wait_kind(sources) == "questions" for sources in authors.values()) else "to_accept"
+    return "questions" if any(payload is None for sources in authors.values()
+                              for _, _, payload in sources.values()) else "to_accept"
 
 
 class Covers:
@@ -285,7 +282,7 @@ class Covers:
                 yield row
 
     def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
-        """One current dossier per root, with its actionable sources grouped by author."""
+        """One current dossier per root, with sources by author and a shared category."""
         if topic_id is not None:
             topics = [topic_id]
         if topics == []:
@@ -345,7 +342,8 @@ class Covers:
                 if source_id not in sources or sources[source_id][2] is not None:
                     sources[source_id] = (ask, {"ask_id": source_id}, None)
 
-        yield from sorted(groups.values(), key=lambda group: group[0]["seq"])
+        for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
+            yield row, authors, dossier_wait_kind(authors)
 
     def _waiting_cover_sources(self, db, actor, row, value, *, live, public_only):
         root, owner = row["message_id"], row["owner_id"]
@@ -379,14 +377,14 @@ class Covers:
         return authors
 
     def _dossier_wait_kinds(self, db, actor, topic_id):
-        return {row["message_id"]: topic_dossier_wait_kind(authors)
-                for row, authors in self._waiting_dossiers(db, actor, topic_id=topic_id)}
+        return {row["message_id"]: kind
+                for row, _, kind in self._waiting_dossiers(db, actor, topic_id=topic_id)}
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None):
         counts = {}
-        for row, authors in self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics):
+        for row, _, kind in self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics):
             total = counts.setdefault(row["topic_id"], {"questions": 0, "to_accept": 0})
-            total[topic_dossier_wait_kind(authors)] += 1
+            total[kind] += 1
         return counts
 
     def _waiting_source(self, db, actor, source_id):
@@ -444,13 +442,13 @@ class Covers:
     def _topic_agent_attention(self, db, actor, topic_id):
         by_author = {}
         counts = {"questions": 0, "to_accept": 0}
-        for row, authors in self._waiting_dossiers(db, actor, topic_id=topic_id):
-            counts[topic_dossier_wait_kind(authors)] += 1
-            for author, sources in authors.items():
+        for row, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic_id):
+            counts[kind] += 1
+            for author in authors:
                 summary = by_author.setdefault(author, {"count": 0, "first": row["message_id"],
                                                          "wait_counts": {"questions": 0, "to_accept": 0}})
                 summary["count"] += 1
-                summary["wait_counts"][dossier_wait_kind(sources)] += 1
+                summary["wait_counts"][kind] += 1
         return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
                 "waiting_by_author": by_author, "wait_counts": counts}
 

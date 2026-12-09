@@ -14,7 +14,6 @@ from .agent_roles import AGENT_ROLES, RESOLVED_ROLES
 from .ask_choice_views import ask_rows
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
-from .covers import dossier_wait_kind
 from .delivery import _now_ms
 from .dossier_feed import public_open_roots
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
@@ -583,11 +582,11 @@ class Team(TeamOutputs):
 
         waiting = []
         wait_counts = {"questions": 0, "to_accept": 0}
-        for row, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
-            wait_counts[dossier_wait_kind(sources)] += 1
+            wait_counts[kind] += 1
             reply_to = min(sources.values(), key=lambda entry: entry[0]["seq"])[0]["id"]
             topic_id = row["topic_id"]
             if topic_id not in titles:
@@ -882,7 +881,7 @@ class Team(TeamOutputs):
                 or self._actor_kind(db, actor) != "human"):
             return {}
         waiting = {}
-        for dossier, authors in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
+        for dossier, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
             for author, sources in authors.items():
                 if author not in members:
@@ -894,7 +893,7 @@ class Team(TeamOutputs):
                                  more_here=count_here - 1)
                     waiting[author] = {"count": 0, "first": first, "wait_counts": {"questions": 0, "to_accept": 0}}
                 waiting[author]["count"] += 1
-                waiting[author]["wait_counts"][dossier_wait_kind(sources)] += 1
+                waiting[author]["wait_counts"][kind] += 1
         return waiting
 
     def _team_wait_row(self, db, actor, source, wait, preview):
@@ -927,7 +926,7 @@ class Team(TeamOutputs):
         if not members or self._closed(db, workspace) is not None or self._actor_kind(db, actor) != "human":
             return {}
         waits = {}
-        for dossier, authors in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        for dossier, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
             if withheld(dossier["message_id"]):
                 continue
             order = [dossier["seq"], 0]
@@ -935,7 +934,7 @@ class Team(TeamOutputs):
                 summary = waits.setdefault(author, {"count": 0, "first": None,
                                                     "wait_counts": {"questions": 0, "to_accept": 0}})
                 summary["count"] += 1
-                summary["wait_counts"][dossier_wait_kind(authors[author])] += 1
+                summary["wait_counts"][kind] += 1
                 if summary["first"] is None or order < summary["first"]["order"]:
                     summary["first"] = {"root_id": dossier["message_id"], "order": order}
         return waits
