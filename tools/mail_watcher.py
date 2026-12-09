@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import argparse
 from email import policy
-from email.errors import MultipartInvariantViolationDefect
+from email.errors import InvalidBase64CharactersDefect, InvalidBase64LengthDefect, MultipartInvariantViolationDefect
 from email.parser import BytesHeaderParser, BytesParser
 import fcntl
 import hashlib
@@ -34,7 +34,7 @@ if __package__ in (None, ""):
 
 from aim_next.contract import Refusal, StoreError
 from aim_next.mail_delivery import (
-    ATTACHMENT_BYTES, EMAIL_ATTACHMENT_BYTES, REQUEST_NOTE_LIMIT, REQUEST_SUBJECT_LIMIT, WATCHER, normalized_address,
+    ATTACHMENT_BYTES, ATTACHMENT_COUNT, EMAIL_ATTACHMENT_BYTES, REQUEST_NOTE_LIMIT, REQUEST_SUBJECT_LIMIT, WATCHER, normalized_address,
 )
 from aim_next.media import _verified_inline
 from aim_next.profile import ProfileError, load_profile
@@ -55,8 +55,6 @@ CLI_TEMPORARY_FAILURE = 75
 HEADER_BREAKS = str.maketrans({character: ' ' for character in '\r\n\v\f\x85\u2028\u2029'})
 HEADER_LIMIT = 64 * 1024
 CURSOR_LIMIT = 128 * 1024
-# Keep half the cursor budget for the bounded preview and provenance.
-PENDING_ATTACHMENT_LIMIT = (CURSOR_LIMIT - 64 * 1024) // 64
 GMAIL_HOSTS = {'imap.gmail.com', 'imap.googlemail.com'}
 AUTH_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|\((?:\\.|[^()\\])*\)|[^;()"]+|;')
 AUTH_METHOD = re.compile(r'([a-z0-9_-]+)(?:/[0-9]+)?\s*=\s*([a-z0-9_-]+)(.*)', re.I)
@@ -330,10 +328,10 @@ def sender_admission(sender, results, approved):
     domain_aligned = dmarc_checks == [True]
     if recognized_forwarding:
         if domain_aligned or approved_forwarding:
-            return dict(admission_path='forwarded', approved_from=None)
+            return dict(admission_path='forwarded', approved_from=None), domain_aligned
     elif domain_aligned:
-        return dict(admission_path='dmarc_allowlist', approved_from=sender)
-    return None
+        return dict(admission_path='dmarc_allowlist', approved_from=sender), True
+    return None, False
 
 
 def held_notice(sender):
@@ -452,22 +450,23 @@ def referenced_images(message):
         return set()
 
 
-def collect_attachments(message, *, truncated):
+def collect_attachments(message, *, truncated, approved):
     labels, files = [], []
     total = 0
     total_reached = False
-    inline_ids = referenced_images(message) if not truncated else set()
+    inline_ids = referenced_images(message) if approved and not truncated else set()
     for part, name in attachment_parts(message):
         content_type = part.get_content_type()
         reason = None
-        if truncated:
+        if not approved:
+            reason = 'sender not approved'
+        elif truncated:
             reason = 'email exceeded the preview limit'
-        elif message.defects:
-            reason = 'unreadable attachment'
         else:
             data = part.get_payload(decode=True)
             cid = str(part.get('Content-ID', '')).strip().removeprefix('<').removesuffix('>')
-            if data is None or part.defects:
+            if data is None or any(isinstance(defect, (InvalidBase64CharactersDefect, InvalidBase64LengthDefect))
+                                   for defect in part.defects):
                 reason = 'unreadable attachment'
             elif content_type.startswith('image/') and len(data) < INLINE_IMAGE_LIMIT and cid in inline_ids:
                 continue
@@ -476,7 +475,7 @@ def collect_attachments(message, *, truncated):
             elif total_reached or total + len(data) > EMAIL_ATTACHMENT_BYTES:
                 total_reached = True
                 reason = 'over 100 MB total'
-            elif len(files) >= PENDING_ATTACHMENT_LIMIT:
+            elif len(files) >= ATTACHMENT_COUNT:
                 reason = 'too many attachments to record'
             else:
                 if len(content_type) > 127 or not MEDIA_TYPE.fullmatch(content_type):
@@ -505,20 +504,22 @@ def held_attachment_notice(sender, raw):
     body = held_notice(sender)
     try:
         message = BytesParser(policy=policy.default).parsebytes(raw)
-        names = [name + ' (Not attached: sender not approved)' for _, name in attachment_parts(message)]
+        names, _ = collect_attachments(message, truncated=False, approved=False)
     except Exception:
         # The held message has no other text on display, even on malformed mail.
         return body
     return body + '\n\n' + mail_fence('Attachments: ' + bounded(', '.join(names), 4096)) if names else body
 
 
-def message_preview(raw, *, permit_request=False):
+def message_preview(raw, *, permit_request=False, permit_attachments=True):
     message = BytesParser(policy=policy.default).parsebytes(raw)
     lines = [f'{header}: {bounded_header(str(message.get(header, "")), 512)}' for header in ('From', 'Subject', 'Date')]
     truncated = len(raw) >= MESSAGE_LIMIT
-    attachment_names, attachments = collect_attachments(message, truncated=truncated)
+    attachment_names, attachments = collect_attachments(message, truncated=truncated, approved=permit_attachments)
     if attachment_names:
         lines.append('Attachments: ' + bounded(', '.join(attachment_names), 4096))
+    if any(part.defects for part in message.walk()):
+        lines.append('[Email has MIME formatting defects.]')
     part = message.get_body(preferencelist=('plain', 'html'))
     text = ''
     if part is not None:
@@ -734,11 +735,14 @@ def deliver_new(mailbox, state_path, saved, prefix, publish, approval, status=No
             except Exception:
                 # Header parser errors can contain unapproved mail.
                 sender, results = None, []
-            delivery = sender_admission(sender, results, approved)
+            delivery, permit_attachments = sender_admission(sender, results, approved)
             if delivery is not None:
                 files = []
                 try:
-                    body, request, files = message_preview(raw, permit_request=delivery['admission_path'] == 'dmarc_allowlist')
+                    body, request, files = message_preview(
+                        raw, permit_request=delivery['admission_path'] == 'dmarc_allowlist',
+                        permit_attachments=permit_attachments,
+                    )
                     if request is not None:
                         delivery['request'] = request
                 except Exception as error:

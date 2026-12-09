@@ -152,6 +152,35 @@ class MailWatcherTest(unittest.TestCase):
         self.assertEqual(self.delivery_metadata['mail-fixture-7-26']['request'], FIXTURE_REQUEST)
         self.assertIsNone(self.delivery_metadata['mail-fixture-7-27'])
 
+    def test_auto_forward_upload_requires_the_original_sender_to_be_approved(self):
+        self.catch_up()
+        forwarding = 'spf=pass smtp.mailfrom=forwarder+caf_=inbox=example.test@gmail.com'
+        self.inbox.mail[21] = email_with_attachment(sender='unlisted@example.test',
+                                                    authentication=(GMAIL_DMARC + '; ' + forwarding,))
+        self.inbox.mail[22] = email_with_attachment(authentication=(GMAIL_DMARC + '; ' + forwarding,))
+        self.catch_up()
+
+        unapproved, approved = ('mail-fixture-7-21', 'mail-fixture-7-22')
+        self.assertIn('Subject: Fixture mail', self.delivered[unapproved])
+        self.assertIn('sample.pdf (Not attached: sender not approved)', self.delivered[unapproved])
+        self.assertNotIn(unapproved, self.uploaded)
+        self.assertIsNone(self.sent_attachments[unapproved])
+        self.assertEqual(len(self.sent_attachments[approved]), 1)
+        self.assertEqual(self.uploaded[approved][0].data, b'attachment')
+        self.assertEqual(self.delivery_metadata[unapproved], self.delivery_metadata[approved])
+        self.assertEqual(self.delivery_metadata[approved]['admission_path'], 'forwarded')
+
+    def test_recoverable_mime_defects_keep_decoded_bytes(self):
+        complete = email_with_attachment()
+        no_boundary = complete.rstrip(b'\n').rsplit(b'\n', 1)[0] + b'\n'
+        no_padding = complete.replace(b'YXR0YWNobWVudA==', b'YXR0YWNobWVudA')
+        for raw in (no_boundary, no_padding):
+            with self.subTest(kind='missing boundary' if raw == no_boundary else 'missing padding'):
+                preview, _, files = watcher.message_preview(raw, permit_request=True)
+                self.assertIn('Attachments: sample.pdf', preview)
+                self.assertIn('Email has MIME formatting defects', preview)
+                self.assertEqual([(file.name, file.data) for file in files], [('sample.pdf', b'attachment')])
+
     def test_request_excludes_forwarded_and_quoted_content_and_automatic_notices(self):
         self.catch_up()
         mail = EmailMessage()

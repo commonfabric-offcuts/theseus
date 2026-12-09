@@ -13,6 +13,8 @@ REQUEST_NOTE_LIMIT = 4096
 REQUEST_SUBJECT_LIMIT = 512
 ATTACHMENT_BYTES = 25 * 1024 * 1024
 EMAIL_ATTACHMENT_BYTES = 100 * 1024 * 1024
+# Compact refs for this many files fit the mailbox cursor with its preview.
+ATTACHMENT_COUNT = 1024
 DOT_ATOM = r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+"
 DOMAIN_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 ADDRESS = re.compile(rf"({DOT_ATOM}(?:\.{DOT_ATOM})*)@({DOMAIN_LABEL}(?:\.{DOMAIN_LABEL})*)")

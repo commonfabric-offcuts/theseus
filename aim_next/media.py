@@ -482,7 +482,8 @@ class Media:
         return VerifiedMedia(self._media_descriptor(row), data)
 
     def _attachment_refs(self, db, actor, refs, ready=False, retained=(), *, mail=False):
-        if not isinstance(refs, list) or (not mail and len(refs) > LIMITS["attachment_count"]):
+        max_count = mail_delivery.ATTACHMENT_COUNT if mail else LIMITS["attachment_count"]
+        if not isinstance(refs, list) or len(refs) > max_count:
             raise Refusal("TOO_MANY_ATTACHMENTS", "Attachment count exceeds the limit")
         maximum = mail_delivery.EMAIL_ATTACHMENT_BYTES if mail else LIMITS["attachment_bytes"]
         result, size = [], 0
