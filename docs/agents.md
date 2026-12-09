@@ -623,8 +623,14 @@ that the agent is working.
 Press an agent’s pill in the topic header or an Agents card to see that
 agent’s work in place of the feed. The header and activity panels reuse the
 Team status, queue, recent outputs and calendar. The message box sends a new
-dossier in the current topic with the selected agent addressed. The setup
-control shows the existing setup actions beside the covers and Done restores
+dossier in the current topic with the selected agent addressed. A confirmed
+send names the agent and topic and says the reply comes back in that dossier.
+Open goes to the sent message. Command-click and Option-click can open the
+same destination separately. The notice clears when the reader writes again
+or leaves. It fades after ten seconds (instantly with reduced motion),
+pausing while hovered or focused. A long topic name ellipsizes inside its
+quotes and Open stays whole on a narrow screen.
+The setup control shows the existing setup actions beside the covers and Done restores
 the activity panels.
 
 The outcome’s Team page shows the same agent cards. A name there opens the
@@ -637,16 +643,20 @@ agent. Topic Agents continues to read its local wait details.
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
 and topic access. It returns the agent’s open public dossiers in that outcome
-and dossiers with its open cover waits on the reader. The current topic’s
-waiting covers come first, in the same order as the pill’s attention count.
-When supplied, `focus_wait` puts that root first if it is still waiting for
-this reader and agent.
-Both groups report their count and a bounded page of live covers. Their
-headings link to each dossier. The title is its saved name or the opening
-prose from up to 1,024 characters of its first message. The heading shows up
-to two lines and its tooltip holds the supplied title. A page names each root
-and its topic, and can be extended by passing back its cursor with
-the section name. Other topics show recent public activity without one of
+and its open waits on the reader in that outcome. The page sends
+`wait_cards: true` to read the selected agent’s individual waits with a
+dossier count. A card shows the original question, the asking message’s
+context, and the answer controls. Its dossier link opens at the exact
+message. A preview’s Accept action works from the Agent page across readable
+topics in that outcome. The topic pill’s separate number uses the same
+count within that topic and opens the oldest waiting message. A private dossier wait is
+visible only to its own readers and replies keep their private audience.
+The current topic’s waits come first. When supplied, `focus_wait` puts
+the waits in that dossier first if they are still open for this reader and
+agent. The working group shows live covers. Both groups report their count
+and a bounded page with the topic and the dossier’s saved name or opening
+prose. Pass the returned cursor with the section name to read more.
+Other topics show recent public activity without one of
 the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their
 source topic as their destination. Drafts use the topic’s New message draft.

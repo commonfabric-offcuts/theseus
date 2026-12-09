@@ -139,7 +139,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
       if (!current() || item.detached) return null;
       const blob = await readImage(editor, item, attachment);
       return current() && !item.detached ? blob : null;
-    });
+    }, false);
     const automatic = checking(editor, item);
     const active = automatic || underway(editor, item) && !item.blocked;
     const state = item.status === 'confirmed' ? 'Sent — placing…' : item.status === 'refused'

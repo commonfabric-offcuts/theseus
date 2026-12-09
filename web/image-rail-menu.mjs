@@ -1,3 +1,4 @@
+import { isPictureAttachment } from './api.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
 import { openMessageMenu, copyText } from './message-menu.mjs';
@@ -8,7 +9,6 @@ import { stackActEnvelope } from './stack-feed.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
 import { railTileTagChoice } from './dossier-tag-picker.mjs';
 
-const TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const still = current => { if (!current()) throw Error('The page changed. Open the file menu again.'); };
 export const imageAddress = (image, origin = null) => origin
   ? new URL(routeHref({ kind: 'image', id: image.attachment.id, message: image.source_ref.id }), origin).href
@@ -23,10 +23,10 @@ export async function verifiedImage(handles, image, current, cached = null) {
   const attachment = source.attachments?.find(a => a.id === image.attachment.id);
   if (source.instance_id !== handles.bootstrap.instance_id || source.source_ref?.kind !== 'message' ||
       source.source_ref.id !== image.source_ref.id || (image.topic_id && source.topic_id !== image.topic_id) ||
-      !attachment?.inline || !TYPES.has(attachment.content_type) ||
+      attachment?.removal || !isPictureAttachment(attachment) ||
       (image.attachment.sha256 && image.attachment.sha256 !== attachment.sha256)) throw Error('This image is no longer available in its message.');
   if (cached?.attachment.id === attachment.id && cached.attachment.sha256 === attachment.sha256) return { ...cached, source };
-  const media = await handles.inTurn(() => { still(current); return handles.api.media(handles.bootstrap.instance_id, attachment, image.source_ref); });
+  const media = await handles.inTurn(() => { still(current); return handles.api.media(handles.bootstrap.instance_id, attachment, image.source_ref, { messagePicture: true }); });
   still(current);
   return { ...media, attachment, source };
 }

@@ -7,11 +7,12 @@ import { revisionOf } from './message-edit-writing.mjs';
 import { timeNode } from './times.mjs';
 import { replyWords } from './reply-basis.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
-import { answerInConversation, paintCoverAnswerState } from './cover-answers.mjs';
+import { answerInConversation } from './cover-answers.mjs';
 import { AskChoices, paintChoiceRows } from './ask-choice-controls.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 import { questionOf } from './question-state.mjs';
 import { paintMessageEmoji } from './emoji-reactions.mjs';
-import { answerOf, answerParts, mayAnswer, mayThumb, paintReactions, paintReaderReactions, Reactions, thumbed } from './reactions.mjs';
+import { answerParts, mayAnswer, mayThumb, paintReactions, paintReaderReactions, Reactions, thumbed } from './reactions.mjs';
 import { samePin } from './upload-state.mjs';
 import { SheetDossierReply } from './sheet-dossier-reply.mjs';
 import { AWAITING_WORDS } from './card-reading.mjs';
@@ -54,13 +55,11 @@ export class SheetDossier {
     this.askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority, current: answerable, refresh,
       removed: id => Boolean(this.entries.get(id)?.item.removal),
       other: row => this.openOther(row) });
-    this.reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, authority,
+    this.reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: this.document, authority,
       current: answerable, learned: (item, kind) => {
         if (kind !== 'message.answer') this.learnThumb(item);
-        this.observeGoAhead(item);
         refresh();
       }, changed: id => this.paintThumbs(this.entries.get(id)), recorded: refresh });
-    this.goAheadAttempts = new Map();
     this.observe = () => this.noteRead();
     this.half = new this.window.IntersectionObserver(this.observe, { root: this.scroll, threshold: [0, 0.5] });
     this.resize = new this.window.ResizeObserver(this.observe);
@@ -108,7 +107,6 @@ export class SheetDossier {
       this.entries.clear();
       this.showNewBelow(null);
       this.reply.reset(posted);
-      this.goAheadAttempts.clear();
       this.status.textContent = this.coordinator.textContent = '';
       this.more.hidden = true;
       this.half.disconnect();
@@ -565,6 +563,9 @@ export class SheetDossier {
       const label = doc.createElement('p');
       label.className = 'topic-state mine asks-you';
       label.textContent = 'Waiting on you';
+      watchAnswerFeedback(label, () => {
+        label.hidden = waitingAnswered(doc, { ask_id: item.id, actor_id: viewer, revision: item.revision });
+      });
       panel.append(label);
     }
     if (choices.length) {
@@ -601,7 +602,6 @@ export class SheetDossier {
         row.ask_id === wait.ask_id && row.actor_id === viewer && row.revision === wait.revision &&
         (goAhead ? row.go_ahead && row.answer_revision === wait.answer_revision : acceptsReply(row))));
     return { readOnly: false, choices: this.askChoices, current, replyAfterEdit: true,
-      answerState: this.goAheadAttempts.get(wait.ask_id),
       answerWait: goAhead ? (row, answer) => this.answerGoAhead(row.ask_id, answer, { row, current }) : undefined,
     };
   }
@@ -643,89 +643,42 @@ export class SheetDossier {
 
   goAheadRow(item) {
     const row = this.document.createElement('div'), controls = this.document.createElement('div');
-    const status = this.document.createElement('p');
     row.className = 'sheet-go-ahead';
     controls.className = 'cover-answers';
-    status.setAttribute('role', 'status');
-    row.append(controls, status);
+    row.append(controls);
     this.paintGoAhead(row, item);
-    return controls.childElementCount || status.textContent ? row : null;
+    return controls.childElementCount ? row : null;
   }
 
   paintGoAhead(row, item) {
     const { actor, actor_kind } = this.bootstrap, controls = row.firstElementChild;
-    this.observeGoAhead(item);
-    const attempt = this.goAheadAttempts.get(item.id);
     if (this.goAheadAvailable(item)) paintReaderReactions(controls, item, actor, actor_kind, {
-      answersOnly: true, busy: Boolean(attempt?.busy), answer: (id, answer) => this.answerGoAhead(id, answer, { item }),
+      answersOnly: true, answer: (id, answer) => this.answerGoAhead(id, answer, { item }),
     });
     else controls.replaceChildren(...answerParts(this.document, item, actor, actor_kind));
-    const words = attempt?.words ?? '';
-    if (row.lastElementChild.textContent !== words) row.lastElementChild.textContent = words;
   }
 
-  observeGoAhead(item) {
-    const id = item.message_id ?? item.id;
-    const attempt = this.goAheadAttempts.get(id);
-    if (attempt?.answer == null || (item.reactions?.answer_revision ?? 0) < attempt.answerRevision ||
-        answerOf(item, this.bootstrap.actor) !== attempt.answer) return;
-    attempt.recorded = true;
-    if (attempt.connectionLost && !attempt.busy) {
-      this.goAheadAttempts.delete(id);
-      this.paintCoverGoAhead(id);
-    }
-  }
-
-  paintCoverGoAhead(id) {
-    const state = this.goAheadAttempts.get(id);
-    for (const group of this.cards.querySelectorAll('[data-cover-answer]')) {
-      if (group.dataset.coverAnswer === id) paintCoverAnswerState(group, state);
-    }
-  }
-
-  async answerGoAhead(id, answer, { item, row, current: coverCurrent }) {
+  answerGoAhead(id, answer, { item, row, current: coverCurrent }) {
     const posted = this.posted;
-    if (!posted || !this.reactions.current() || this.goAheadAttempts.get(id)?.busy) return;
+    if (!posted || !this.reactions.current()) return;
     const eligible = row ? coverCurrent() : item.topic_id === posted.topicId && this.goAheadAvailable(item);
     if (!eligible) return;
-    // Capture the question and answer revisions before checking the destination.
     const revision = row ? row.revision : item.revision;
     const answerRevision = row ? row.answer_revision : (item.reactions?.answer_revision ?? 0);
-    const attempt = { busy: true, words: '' };
-    const paint = () => {
-      const current = this.entries.get(id);
-      const row = current?.card.querySelector('.sheet-go-ahead');
-      if (row) this.paintGoAhead(row, current.item);
-      this.paintCoverGoAhead(id);
-    };
-    this.goAheadAttempts.set(id, attempt);
-    paint();
-    try {
+    const displayed = item ?? { id, revision, reactions: {
+      version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: answerRevision,
+    } };
+    return this.reactions.answer(displayed, answer, null, async () => {
       const { topic } = checkedView(await this.api.view('reply_destination', { topic_id: posted.topicId }), this.bootstrap.instance_id);
-      if (this.posted !== posted || !this.reactions.current()) return;
-      if (topic?.id !== posted.topicId || topic.archived !== false) throw Error('This Conversation is unavailable for answering.');
+      if (this.posted !== posted || !this.reactions.current() || topic?.id !== posted.topicId || topic.archived !== false)
+        throw Error('This Conversation is unavailable for answering.');
       const current = row ? await this.readAsk(id, posted) : this.entries.get(id)?.item;
-      if (this.posted !== posted || !this.reactions.current()) return;
-      if (!current || !this.goAheadAvailable(current) || row && !coverCurrent())
+      if (this.posted !== posted || !this.reactions.current() || !current ||
+          !this.goAheadAvailable(current) || row && !coverCurrent())
         throw Error('This Ask is unavailable for answering.');
       if (current.revision !== revision || (current.reactions?.answer_revision ?? 0) !== answerRevision)
-        throw Error('The question changed. Review it before answering again.');
-      attempt.answer = answer;
-      attempt.answerRevision = answerRevision;
-      return await this.reactions.answer(current, answer);
-    } catch (error) {
-      // An authoritative read can settle a lost receipt. Keep explicit Core refusals visible.
-      attempt.connectionLost = Boolean(error.cause);
-      if (!attempt.connectionLost || !attempt.recorded) attempt.words = error.message;
-    }
-    finally {
-      if (this.goAheadAttempts.get(id) === attempt) {
-        attempt.busy = false;
-        if (!attempt.words) this.goAheadAttempts.delete(id);
-        paint();
-        this.refresh();
-      }
-    }
+        throw Object.assign(Error('The question changed.'), { code: 'QUESTION_CHANGED' });
+    });
   }
 
   isReply(item, rootId) {
@@ -753,7 +706,6 @@ export class SheetDossier {
     this.dropDownloads();
     this.posted = null;
     this.reply.dispose();
-    this.goAheadAttempts.clear();
     this.half.disconnect();
     this.resize.disconnect();
     this.document.removeEventListener('visibilitychange', this.visibility);

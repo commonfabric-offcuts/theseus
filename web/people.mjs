@@ -290,10 +290,10 @@ function paintNamed({ host, opener }, named, remove, answers, nameOf, seatEnded)
 export class PeoplePanel {
   // read, when given, answers who is here now, read again once when a change
   // is not confirmed, so the panel says what it found.
-  constructor({ host, label, fixed = () => [] , add, remove, named = () => null, light = () => null,
+  constructor({ host, label, fixed = () => [] , add, remove, named = () => null, badge = () => null, light = () => null,
     pill = null, read = null, candidates = () => [], visiting = () => [], choiceName = distinctName,
     opened = () => {}, dismissible = false, trailing = null, topicAdd = null }) {
-    Object.assign(this, { host, label, fixed, add, remove, named, light, pill, read, candidates, visiting,
+    Object.assign(this, { host, label, fixed, add, remove, named, badge, light, pill, read, candidates, visiting,
       choiceName, opened, trailing, topicAdd });
     if (topicAdd) this.topicChanges = new Map();
     this.busy = false; this.error = ''; this.people = []; this.manage = false; this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
@@ -468,8 +468,8 @@ export class PeoplePanel {
     const here = new Set(present.map(person => person.actor_id));
     const names = [...present, ...this.visiting().filter(person => !here.has(person.actor_id))];
     const shown = names.map(person => {
-      const id = person.actor_id, label = this.choiceName(person, names);
-      return { id, label, named: this.named(person, label), className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
+      const id = person.actor_id, label = this.choiceName(person, names), named = this.named(person, label);
+      return { id, label, named, badge: this.badge(named), className: this.pill ? ['person-pill', this.pill(person)].filter(Boolean).join(' ') : 'chip',
         ended: person.seat_ended, light: this.light(person),
         removable: manage && here.has(id) && (!this.topicAdd || !this.row.hidden) && !fixed.has(id) };
     });
@@ -487,10 +487,11 @@ export class PeoplePanel {
     const heldName = [...this.namers].find(([, name]) => name === at)?.[0];
     const was = this.pills;
     this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
-    const pills = shown.map(({ id, label, named, className, ended, light, removable }) => {
+    const pills = shown.map(({ id, label, named, badge, className, ended, light, removable }) => {
       const key = JSON.stringify([className, light, removable]);
       let pill = was.get(id);
-      if (pill?.key !== key || pill.named !== named) pill = { key, named, chip: this.drawPill(id, named, className, light, removable) };
+      if (pill?.key !== key || pill.named !== named || pill.badge !== badge)
+        pill = { key, named, badge, chip: this.drawPill(id, named, badge, className, light, removable) };
       if (!named || opaquePersonId(id)) paintActorChoice(pill.chip.nameNode, id, label);
       markSeatEnded(pill.chip, ended);
       pill.out = pill.chip.out;
@@ -511,10 +512,11 @@ export class PeoplePanel {
     else if (heldName !== undefined) this.namers.get(heldName)?.focus();
   }
 
-  drawPill(id, named, className, light, removable) {
+  drawPill(id, named, badge, className, light, removable) {
     const nameNode = named ?? element('span', { ...(this.pill ? { className: 'pill-name' } : {}), textContent: id });
     const chip = element('span', { className }, nameNode);
     chip.nameNode = nameNode;
+    if (badge) chip.append(badge);
     if (light) chip.append(element('span', { className: 'wake-light', textContent: ` · ${light}` }));
     if (removable) {
       const out = element('button', { type: 'button', textContent: '×', ...(this.pill ? { className: 'pill-remove' } : {}) });

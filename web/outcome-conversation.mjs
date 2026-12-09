@@ -3,6 +3,7 @@ import { nameForId, paintActorChoice } from './actor-names.mjs';
 // ordinary topic page (835); Core still owns its coordinator and routing rules.
 import { WRITING_FIELDS, noWriting } from './editor.mjs';
 import { terminalQuestion } from './question-state.mjs';
+import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 import { authorTimeAnchor } from './card-detail-dom.mjs';
 
 const element = (doc, tag, props = {}, ...children) => {
@@ -61,9 +62,12 @@ export function paintAsksYou(author, message, waits, reader, doc = document) {
   const previous = author.querySelector(':scope > .asks-you');
   if (message?.withdrawal || message?.removal || terminalQuestion(message?.question) ||
       !(waits ?? []).some(wait => wait.on === reader && wait.ask_message_id === message?.id)) { previous?.remove(); return; }
-  if (previous) return;
-  const label = element(doc, 'span', { className: 'topic-state mine asks-you', textContent: 'Asks you' });
-  author.insertBefore(label, authorTimeAnchor(author));
+  const label = previous ?? element(doc, 'span', { className: 'topic-state mine asks-you', textContent: 'Asks you' });
+  if (!previous) author.insertBefore(label, authorTimeAnchor(author));
+  watchAnswerFeedback(label, () => {
+    const answered = waitingAnswered(doc, { ask_id: message.id, actor_id: reader, revision: message.revision });
+    if (Boolean(label.hidden) !== answered) label.hidden = answered;
+  });
 }
 
 // The words for where a reply goes when it is sent from a topic to its

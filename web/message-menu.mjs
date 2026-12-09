@@ -26,6 +26,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // the cards themselves (buttons, folded into quiet lines between others) keep
 // their shape. The bar never covers the reply arrow beside a card's time.
 import { cardIn } from './fold.mjs';
+import { dismissPopoverOnPress } from './dismiss.mjs';
 import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
 import { paintMessageEmoji } from './emoji-reactions.mjs';
@@ -832,7 +833,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
       if (blockedKeys.has(event.key)) event.preventDefault();
       return;
     }
-    if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); menu.close(true); return; }
+    if (event.key === 'Tab') { event.preventDefault(); menu.close(true); return; }
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity, ...(palette?{ArrowRight:1,ArrowLeft:-1}:{}) }[event.key];
     if (step === undefined) return;
     event.preventDefault();
@@ -842,7 +843,8 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
     enabled[next].focus({ preventScroll: true });
   };
-  const outside = event => { if (!root.contains(event.target) && !(at === null && anchor.contains(event.target))) menu.close(false); };
+  const dismissal = dismissPopoverOnPress(doc, root,
+    target => root.contains(target) || (at === null && anchor.contains(target)), restore => menu.close(restore));
   const scrolled = event => {
     if (root.contains(event.target)) return;
     if (at && scrollContainer) {
@@ -855,7 +857,6 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   };
   root.addEventListener('keydown', keys);
   root.addEventListener('click', event => event.stopPropagation());
-  doc.addEventListener('pointerdown', outside, true);
   doc.addEventListener('scroll', scrolled, true);
   const menu = { anchor, root, rail: anchor.closest?.('#things'), phoneSelectButton: select && buttons[items.indexOf(select)], settle(confirmed, words = '') {
     if (open !== menu || !foot) return;
@@ -879,7 +880,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     }
     foot.textContent = words;
   }, close(restore) {
-    doc.removeEventListener('pointerdown', outside, true);
+    dismissal();
     doc.removeEventListener('scroll', scrolled, true);
     root.remove(); anchor.setAttribute?.('aria-expanded', 'false');
     if (open === menu) open = null;

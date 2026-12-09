@@ -103,7 +103,7 @@ try {
         window.sawPullFlight = false;
         new MutationObserver(records => {
           for (const record of records) {
-            if ([...record.addedNodes].some(node => node.matches?.('.feed-dossier-swipe-flight'))) {
+            if ([...record.addedNodes].some(node => node.matches?.('.shelf-ghost'))) {
               window.sawPullFlight = true;
             }
           }
@@ -117,14 +117,14 @@ try {
       }).then(response => response.json());
       await page.mouse.wheel(-90, 0);
       if (!reduced) {
-        await page.locator('.feed-dossier-swipe-flight').waitFor();
+        await page.locator('.shelf-ghost').waitFor();
         await page.screenshot({ path: join(evidence, appearance + '-flight.png'), timeout: 2000 });
       }
       const result = await archived;
       assert.equal(result.status, 'committed');
       assert.equal(archives.length, 1);
       assert.equal(await page.evaluate(() => window.sawPullFlight), !reduced);
-      await page.locator('.feed-dossier-swipe-flight').waitFor({ state: 'detached' });
+      await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
       assert.deepEqual(errors, []);
       console.log(appearance, 'partial pull returned, full pull archived once');
     } finally {

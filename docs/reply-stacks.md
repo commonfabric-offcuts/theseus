@@ -297,8 +297,9 @@ header, including padding and gaps between controls.
 An agent's author pill in a pop-out opens a card beside the pill by click or
 Enter. A drag on the pill moves the window. The card shows the status, the
 current topic's first actionable For you row, and Agent view. An answer
-updates For you and the topic header count from Core. Escape or a click
-outside dismisses the card. A person's author pill leaves the window alone.
+updates For you and the topic header count from Core. An outside press
+dismisses the card and consumes its click. Escape closes the card and focuses
+its pill. A person's author pill leaves the window alone.
 
 The window holds the original card, replies to that card, and replies to
 the reader's own messages already in the window. Other replies stay as

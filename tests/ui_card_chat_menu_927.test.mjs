@@ -38,7 +38,13 @@ for(const [name,extra] of [['ContextMenu',{}],['F10',{shiftKey:true}]])test(`927
   const p=page(t),row=p.list.children[1];row.focus();
   assert.equal(key(p,row,name,extra).defaultPrevented,true);
   const menu=p.doc.body.querySelector('[role="menu"]');assert.ok(menu);assert.equal(p.doc.activeElement.textContent,'Copy text');
-  const menuKey=key=>menu.listeners.keydown({key,stopPropagation(){},preventDefault(){}});
+  const menuKey = key => {
+    let stopped = false;
+    const event = { key, target: p.doc.activeElement, stopPropagation() {}, preventDefault() {},
+      stopImmediatePropagation() { stopped = true; } };
+    p.doc.dispatchCapture('keydown', event);
+    if (!stopped) menu.listeners.keydown(event);
+  };
   //1096: Copy link is a mark; first ordinary row is Copy text, then Chat.
   const enabled=menu.querySelectorAll('button').filter(n=>!n.disabled),first=enabled.indexOf(p.doc.activeElement);
   menuKey('ArrowDown');assert.equal(p.doc.activeElement,chat(menu));

@@ -120,12 +120,11 @@ the payload in the same write.
 
 ## Done
 
-A payload is proposed until the outcome's owner accepts it. Only the owner can
-accept it, in one of two ways: a 👍 on the payload's message, or a reply of
-their own to that message that the cover's writer names as the word that made
-it done (the payload's `done_by`). If both happened, the earlier one counts.
+The outcome’s owner accepts a proposed payload with a 👍 on its message or a reply
+to that message that the cover’s writer names as the word that made it done
+(the payload’s `done_by`). If both happened, the earlier one counts.
 Taking the 👍 back makes the payload proposed again, unless a named reply still
-accepts it. Done always says how it was given, and when.
+accepts it. An acceptance says how it was given, and when.
 
 No reply counts unless it is named, and nothing reads what a reply says: a
 question in reply, or any other word, settles nothing by itself. A named reply
@@ -136,7 +135,7 @@ so a writer never claims Done without the owner's own record. When the owner
 approved something with a 👍 on another message, make that message the payload,
 so their 👍 is the Done it shows.
 
-Nobody writes Done. Core reads it from the owner's own record each time the
+Core reads acceptance from the owner's own record each time the
 cover is written, and again when the owner gives or takes back a 👍 on the
 payload's message. It records each change as a new row of the owner's own. A
 write that names `done`, anywhere in it, is refused with `DONE_BY_OWNER`,
@@ -149,10 +148,23 @@ their word, as a person's whisper counts as their Tell
 ([whispers.md](whispers.md)), by a writer in that whisper. A reader outside it
 sees that the payload is done by the owner's word, but no link to the whisper.
 
-Two more ways to reach Done are not built yet: a promise kept by a time, and
-the record itself showing the work landed (a release, say). Both would set the
-same `done` value with their own `how`, so a page that reads `how` will show
-them when they come.
+### When a preview ships
+
+For the outcome’s owner, an unaccepted preview or page shows **Live in Release N**
+as soon as a verified release lists an item linked to that payload. The item
+must name the payload’s message as a source, or the message must name the item
+as a subject. If neither link exists, Core uses a source in the current dossier
+when its visible sources point to exactly one item. Core uses the earliest
+matching release deployed at or after the revision that first delivered that
+payload. The cover keeps the original preview or page link and uses the
+acceptance row for a link to the release.
+
+On the current cover, `payload.done` has `how: "release"`, the release number
+in `release`, and the shipped item’s `workspace_id` and `item`. A readable
+Live or Measured release message adds `topic_id` and `message_id`. Until there is one,
+the link opens the shipped item record. This read leaves stored cover revisions
+and prior owner acceptances intact. A wait on that payload clears for the owner.
+Linked Asks and waits on other messages still need their own answer.
 
 ## What Core records
 
@@ -383,6 +395,27 @@ a bounded topic page. [Source-item cover counts](source-item-covers.md) describe
 the derived entry for an owner's met authored waits. No read or server
 migrates a store.
 
+## Counting dossiers waiting on the reader (item 705)
+
+The agent pill, For you card, Waiting on you list, topic title, outline
+and Open dossiers count distinct dossiers. An open question or authored Ask
+wait makes a dossier a question. A dossier whose only wait is an unaccepted
+payload counts as one to accept. When both kinds occur, the reader sees the
+split, for example “2 questions · 3 to accept”. The headings in For you and
+Waiting on you show the split. Compact chips give its wording in their tips.
+Open dossiers keeps the category in each waiting row's accessible label.
+An agent's count includes each dossier where that agent has an open wait.
+Each surface uses the dossier's category, including when its question and
+its preview come from different agents. Two asks from one agent in the same
+dossier count once.
+
+The existing reads carry the split as `wait_counts: {questions, to_accept}`.
+A topic's opening carries the topic split alongside its agent attention.
+The outline uses the same counts for each topic and outcome, and Open
+dossiers uses the same rule for each of its visible rows. The older
+`cover_waiting` projection still serves readers of its existing contract.
+Working and Waiting on others keep their separate meanings.
+
 ## Question-linked waits
 
 New agent asks to people append their supplied question/options/default to the
@@ -541,8 +574,13 @@ On desktop, the cover's ⧉ control opens the same sheet in a movable window.
 Dragging its header also opens the window. The dossier keeps a reference to
 the window and a Bring back control in the cover's original place. The usual
 cover controls, selection, and refresh request follow the live sheet. The
-header ends with Ask for update (↻), ⋯, and Close (✕). A header click folds
-the window and moves Ask for update into ⋯. A cover with only standing
+header ends with Ask for update (↻), ⋯, and Close (✕). Pressing an agent's
+name opens their card in expanded and folded message or cover windows. In a
+delegated message the writer's pill opens the writer's card. The card scrolls
+vertically and wraps long links in questions. A still press elsewhere on the
+header folds or unfolds the window and clears an older selection. A drag
+keeps its selection or moves the window. Folding moves Ask for update into
+⋯. A cover with only standing
 words has a separate window header so its sentence can still be selected
 and quoted. Its feed card opens with ⧉.
 
