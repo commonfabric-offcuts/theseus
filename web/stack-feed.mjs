@@ -1876,7 +1876,7 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || messagePreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (!report) return this.setAside(stack, position.through !== null, {
+      if (!report) return this.setAside(stack, position.below, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: asideRevision,
       });
       const saved = { ...item, acts: { ...item.acts, aside_revision: asideRevision } };
@@ -1884,7 +1884,7 @@ export class StackFeed {
         ...(typeof position.order_key === 'number' && { key: position.order_key }) };
       this.confirmedAct('stack.aside', saved, placement, result => {
         if (!this.gone && result.changed) {
-          if (result.through === null) {
+          if (!position.below) {
             this.shelf?.broughtBack(stack.id);
           } else {
             this.shelf?.putAway(stack.id);

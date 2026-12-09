@@ -113,6 +113,24 @@ class ShippedPreviewCase(Fixture):
         self.assertEqual(counts["returned_archives"], [root])
         self.assertEqual(archived(), [])
         archive(1, 1704067203000)
+        held = position()
+        self.assertTrue(held["below"])
+        self.committed(self.command("stack.aside", {"through": held["through"], "key": held["order_key"]},
+                                   {"message_id": root}, {"aside_revision": held["aside_revision"]}))
+        self.assertFalse(position()["below"])
+        self.assertEqual(position()["archive_release"], {"item": item, "release": 2})
+
+        through = position()["through"]
+        batch = self.command("stack.batch", {"act": "stack.aside", "clear_new": True,
+                             "targets": [{"message_id": root, "revision": 3, "through": through}]},
+                             {"topic_id": "t1"})
+        self.assertTrue(self.committed(batch)["changed"])
+        self.assertTrue(position()["below"])
+        self.committed(self.command("stack.batch_undo", {}, {"topic_id": "t1",
+                                   "operation_id": batch["operation_id"]}))
+        self.assertEqual(position()["archive_release"], {"item": item, "release": 2})
+
+        archive(5, 1704067204000)
         self.post("The release is recorded", actor="agent-a", reply_to=root, intent="tell", addressees=["owner"])
         self.assertTrue(position()["below"])
         self.assertNotIn("archive_release", position())

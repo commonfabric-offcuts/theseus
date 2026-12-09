@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _page_size
-from .dossier_archive import archive_signals
+from .dossier_archive import ARCHIVE_TIME, archive_signals
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
@@ -83,7 +83,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
     # the size of the loaded page as a total.
     candidates = db.execute(
         "WITH ranked AS ("
-        " SELECT a.message_id, a.revision, a.at_ms, json_extract(a.value,'$.through') AS through,"
+        f" SELECT a.message_id, a.revision, {ARCHIVE_TIME} AS at_ms, json_extract(a.value,'$.through') AS through,"
         " json_extract(a.value,'$.request.agent_id') AS archived_by,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"

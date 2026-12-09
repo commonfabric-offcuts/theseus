@@ -8,6 +8,24 @@ from . import cover_values
 from .source_item_covers import archive_releases, preview_releases
 
 
+ARCHIVE_TIME = "coalesce(json_extract(a.value,'$.archive_boundary.at_ms'),a.at_ms)"
+ARCHIVE_ACT = "coalesce(json_extract(a.value,'$.archive_boundary.id'),a.id)"
+
+
+def archive_boundary(db, actor, root, revision):
+    """The original boundary of the archive Undo is restoring."""
+    return db.execute(
+        f"SELECT {ARCHIVE_ACT} AS id,{ARCHIVE_TIME} AS at_ms FROM message_acts a "
+        "WHERE a.message_id=? AND a.kind='aside' AND a.owner=? AND a.revision=?",
+        (root, actor, revision)).fetchone()
+
+
+def returned_archive(db, actor, message, revision):
+    root = message["id"]
+    boundary = archive_boundary(db, actor, root, revision)
+    return boundary is not None and any(archive_signals(db, actor, message["topic_id"], {root: boundary["at_ms"]}, {})[root])
+
+
 def _open_waits(db, actor, root, owner, cover, roots):
     sources, text_only = set(), 0
     payload = cover["payload"]
@@ -37,7 +55,7 @@ def _cover_returns(db, actor, topic, after, roots):
     # Read only the current cover and the cover in effect when this reader
     # archived. A later change to unrelated cover words must not wake it.
     rows = db.execute(
-        "WITH archives AS (SELECT a.message_id AS root,a.id FROM json_each(:archives) roots"
+        f"WITH archives AS (SELECT a.message_id AS root,{ARCHIVE_ACT} AS id FROM json_each(:archives) roots"
         " CROSS JOIN message_acts a ON a.message_id=roots.value AND a.kind='aside' AND a.owner=:actor"
         " AND a.revision=(SELECT max(b.revision) FROM message_acts b"
         " WHERE b.message_id=a.message_id AND b.kind='aside' AND b.owner=:actor))"

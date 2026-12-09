@@ -319,7 +319,8 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         else:
             acts.update(_shown(kind, row))
             if kind == "aside":
-                context.setdefault("archive_times", {})[row["message_id"]] = row["at_ms"]
+                boundary = json.loads(row["value"]).get("archive_boundary")
+                context.setdefault("archive_times", {})[row["message_id"]] = boundary["at_ms"] if boundary else row["at_ms"]
         acts[kind + "_revision"] = row["revision"]
     if source_items:
         from .dossier_tags import shown_tags
@@ -1153,6 +1154,7 @@ class Stacks:
             prior = dict(prior)
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
+            prior.pop("archive_boundary", None)
             if "key" in value:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
                 moved = order_after is not None and current_order != order_after
@@ -1180,13 +1182,8 @@ class Stacks:
         if same and kind == "aside" and through is not None and not prior.get("request") and human_reader(db, actor, {}):
             # A cover or release can bring the dossier back without sending
             # any messages. Archiving it again still needs a new boundary.
-            from .dossier_archive import archive_signals
-            root = message["id"]
-            archived = db.execute(
-                "SELECT at_ms FROM message_acts WHERE message_id=? AND kind='aside' AND owner=? AND revision=?",
-                (root, actor, current)).fetchone()
-            if archived is not None:
-                same = not any(archive_signals(db, actor, message["topic_id"], {root: archived["at_ms"]}, {})[root])
+            from .dossier_archive import returned_archive
+            same = not returned_archive(db, actor, message, current)
         if same:
             return dict(result, **value, **{expected_name: current, "changed": False}), []
         revision = current + 1
@@ -1197,6 +1194,16 @@ class Stacks:
         update_order = True
         if kind == "aside":
             mid, topic_id = message["id"], message["topic_id"]
+            if through is not None and "key" in value and human_reader(db, actor, {}):
+                # The positional Undo restores the previous archive, including
+                # the boundary at which it was waiting for new activity.
+                from .dossier_archive import archive_boundary
+                previous = db.execute("SELECT value FROM message_acts WHERE message_id=? AND kind='aside'"
+                                      " AND owner=? AND revision=?", (mid, actor, current - 1)).fetchone()
+                if previous:
+                    before = json.loads(previous["value"])
+                    if before["through"] == through and before.get("keep") == value.get("keep"):
+                        recorded = dict(recorded, archive_boundary=dict(archive_boundary(db, actor, mid, current - 1)))
             if through is None and prior.get("keep"):
                 recorded = dict(value, hide_undo={
                     "through": prior["through"], "order": dossier_order.rank(db, actor, topic_id, mid),

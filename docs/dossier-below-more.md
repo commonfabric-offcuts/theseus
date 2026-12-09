@@ -51,6 +51,8 @@ reader can see in the topic. A target which is no longer a
 visible root is refused as STACK_CHANGED, so a concurrent join cannot hide a
 different dossier. Retry uses the same operation identity; ordinary act revision
 fencing prevents a late Undo from reversing another device's change.
+Undo restores the original archive boundary, so a dossier that had already
+returned for a cover or release still shows that return after Undo.
 
 `stack_positions`, args `{topic_id, message_ids:[up to 100 ids]}`, returns
 `items:[{message_id, stack_position}]`. Topic-message pages also carry

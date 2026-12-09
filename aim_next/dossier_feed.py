@@ -8,7 +8,7 @@ from threading import Lock
 
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK
 from .contract import Refusal, _identifier
-from .dossier_archive import archive_signals
+from .dossier_archive import ARCHIVE_TIME, archive_signals
 from .delivery import _now_ms
 from .cover_values import display_cover_nature
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
@@ -149,7 +149,7 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
-        " a.at_ms,json_extract(a.value,'$.request.agent_id')) FROM message_acts a"
+        f" {ARCHIVE_TIME},json_extract(a.value,'$.request.agent_id')) FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"

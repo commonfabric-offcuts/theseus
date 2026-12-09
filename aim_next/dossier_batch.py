@@ -6,8 +6,9 @@ import json
 
 from . import dossier_order
 from .contract import LIMITS, Refusal, _identifier, _revision
+from .dossier_archive import archive_boundary, returned_archive
 from .dossier_tags import _act_version, _tag_name
-from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_acts, _seen_seq, _value, dossier_members
+from .stacks import MEMBERS, NONE, StackRoots, _dossier_totals, _seen_acts, _seen_seq, _value, dossier_members, human_reader
 from .topic_reading import unread_groups
 
 
@@ -284,8 +285,11 @@ class DossierBatch:
                     raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
                 if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                     raise Refusal("DOSSIER_UNAVAILABLE", "This dossier is in Trash")
-                prior, _ = _snapshot(db, actor, root, "aside")
-                if _archived(db, actor, topic["id"], root, prior["through"], context):
+                prior, revision = _snapshot(db, actor, root, "aside")
+                requested = bool(prior.get("request"))
+                returned = (prior["through"] is not None and not requested and human_reader(db, actor, context)
+                            and returned_archive(db, actor, message, revision))
+                if not returned and _archived(db, actor, topic["id"], root, prior["through"], context, requested=requested):
                     unchanged.append(root)
                 else:
                     messages.append(message)
@@ -330,11 +334,13 @@ class DossierBatch:
 
         prior, revision = _snapshot(db, actor, root, "aside")
         _revision({"aside_revision": target["revision"]}, "aside_revision", revision)
-        if prior["through"] == through and not prior.get("keep"):
-            return []
         if prior["through"] is not None and not prior.get("keep"):
-            _, other, _ = _dossier_totals(db, actor, root)
-            if other is None or other <= prior["through"]:
+            human = human_reader(db, actor, {})
+            requested = bool(prior.get("request"))
+            returned = human and not requested and returned_archive(db, actor, message, revision)
+            if not returned:
+                _, other, _ = _dossier_totals(db, actor, root, return_after=prior["through"] if human and not requested else None)
+            if not returned and (prior["through"] == through or other is None or other <= prior["through"]):
                 return []
         delta = _delta(message, act, prior, revision)
         delta["previous_order"] = dossier_order.stored_rank(db, actor, message["topic_id"], root)
@@ -493,6 +499,10 @@ class DossierBatch:
             self._write_dossier_tag(db, actor, topic, message, change["name"], change["key"],
                                     previous["state"], current, revision, version)
             return version
-        if kind == "aside" and change["previous_order"] != change["order"]:
-            dossier_order.restore_rank(db, actor, topic["id"], message["id"], change["previous_order"])
+        if kind == "aside":
+            if change["previous_order"] != change["order"]:
+                dossier_order.restore_rank(db, actor, topic["id"], message["id"], change["previous_order"])
+            if previous["through"] is not None and not previous.get("request") and human_reader(db, actor, {}):
+                boundary = archive_boundary(db, actor, message["id"], change["before_revision"])
+                previous = dict(previous, archive_boundary=dict(boundary))
         return self._record_act(db, kind, message, actor, actor, previous, revision + 1, tell=False, order=False)

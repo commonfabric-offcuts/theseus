@@ -120,6 +120,9 @@ try {
       assert.equal(await marker.count(), 1);
       await page.screenshot({ path: `${evidence}/${topic_id}-live.png` });
       await archive(releaseRoot);
+      await page.locator('.kept-dossier-toast').getByRole('button', { name: 'Undo ⌘Z', exact: true }).click();
+      await marker.waitFor();
+      await archive(releaseRoot);
       await showShelf();
       await reply(releaseRoot, 'tell', 'The release has been recorded');
       await newCount(releaseRoot);
@@ -127,7 +130,8 @@ try {
       await leaveShelf();
       assert.deepEqual(errors, []);
       results.push({ width, colorScheme, tell: 'archived and counted', ask: 'returned',
-        release: 'returned from outside the loaded feed with its marker', rearchive: 'stays archived on next Tell' });
+        release: 'returned from outside the loaded feed with its marker', undo: 'restored the release marker',
+        rearchive: 'stays archived on next Tell' });
       console.log(JSON.stringify(results.at(-1)));
     } finally {
       await context.close();
