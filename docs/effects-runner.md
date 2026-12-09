@@ -183,8 +183,9 @@ the queue's Build recipient can also resume an entry they started. The builder's
 open waits on Audit or Designer in the outcome defer an idle builder wake.
 The builder can set a hold by explicitly setting the piece topic to Waiting
 with `aim-next state TOPIC waiting`. A note can record a reason such as a timed
-slot. The idle reminder ignores the builder's manual wait if its timestamp
-predates the current Build entry. The topic retains its recorded state.
+slot. The idle reminder ignores a manual wait on the work topic if its timestamp
+predates the current Build entry. That includes a manual wait naming a reviewer.
+The topic retains its recorded state, and an open review Ask still holds.
 Setting the topic to Active clears the hold. An outgoing Ask to the outcome
 owner does not by itself defer an idle builder wake.
 

@@ -93,21 +93,26 @@ def _work(db, routed, release_workspace, fallback_builder):
 
 def _held(store, db, actor, work):
     # A manual hold only expires for this reminder when it predates this Build.
+    build_started = work["entered_ms"]
+    state_ms = work["state_ms"]
     if (work["state"] == "waiting" and work["state_by"] == actor and
             work["state_message_id"] is None and
-            (work["state_ms"] is None or work["state_ms"] >= work["entered_ms"])):
+            (state_ms is None or state_ms >= build_started)):
         return True
     workspace = work["workspace_id"]
     reviewers = {person for role in ("audit", "preview") for person in role_holders(db, workspace, role)}
     if work["stage_id"] == "review":
         return True
     waits = db.execute(
-        "SELECT t.id,t.kind,t.workspace_id,t.state_by,t.archived,q.actor_id,q.said,q.ask_message_id "
+        "SELECT t.id,t.kind,t.workspace_id,t.state_by,t.archived,q.actor_id,q.said,q.state_ms,q.ask_message_id "
         "FROM topic_waiting q INDEXED BY reader_waiting JOIN topics t ON t.id=q.topic_id "
         "WHERE q.actor_id IN (SELECT value FROM json_each(?)) AND q.archived=0 AND t.workspace_id=?",
         (json.dumps(sorted(reviewers)), workspace))
     for wait in waits:
-        if wait["said"] and (wait["state_by"] == actor or wait["id"] == work["topic_id"]):
+        same_topic = wait["id"] == work["topic_id"]
+        wait_ms = wait["state_ms"]
+        stale = same_topic and wait_ms is not None and wait_ms < build_started
+        if wait["said"] and not stale and (wait["state_by"] == actor or same_topic):
             return True
         if wait["ask_message_id"] and next(store._iter_waiting_asks(db, wait, wait["actor_id"], author=actor), None):
             return True

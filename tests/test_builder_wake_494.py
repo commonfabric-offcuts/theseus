@@ -110,11 +110,11 @@ class BuilderWakeCase(QueueWakeFixture):
         claim, = self.claims()
         self.assertEqual(claim["builder_wake"]["kind"], "idle")
 
-    def state(self, state, **fields):
+    def state(self, state, *, actor=BUILDER, **fields):
         target = {"topic_id": "t-queue"}
-        topic = self.store.view(BUILDER, "topic", target)["topic"]
+        topic = self.store.view(actor, "topic", target)["topic"]
         self.committed(self.command("topic.update", dict(fields, state=state), target,
-                                    {"topic_revision": topic["version"]}, actor=BUILDER))
+                                    {"topic_revision": topic["version"]}, actor=actor))
 
     def return_to_build(self):
         target = {"piece_id": self.piece}
@@ -146,8 +146,26 @@ class BuilderWakeCase(QueueWakeFixture):
         self.assertIsNone(self.schedule())
         self.assertEqual(self.claims(QUIET), [])
 
+    def test_a_manual_wait_naming_a_reviewer_from_the_previous_build_expires(self):
+        self.state("waiting", waiting_on=["auditor"])
+        self.return_to_build()
+        self.end("original")
+
+        self.assertEqual(self.schedule(), self.now + QUIET)
+        self.assertEqual(self.claims(QUIET - 1), [])
+        claim, = self.claims(1)
+        self.assertEqual(claim["builder_wake"]["kind"], "idle")
+
+    def test_a_current_manual_wait_naming_a_reviewer_still_holds(self):
+        self.return_to_build()
+        self.now += 1
+        self.state("waiting", actor="owner", waiting_on=["auditor"])
+        self.end("original")
+        self.assertIsNone(self.schedule())
+        self.assertEqual(self.claims(QUIET), [])
+
     def test_a_message_linked_review_wait_from_the_previous_build_still_holds(self):
-        self.state("waiting")
+        self.state("waiting", waiting_on=["auditor"])
         self.ask("auditor")
         self.return_to_build()
         self.end("original")
