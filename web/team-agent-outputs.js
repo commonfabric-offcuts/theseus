@@ -128,10 +128,10 @@ export class TeamCardOutputs {
     this.cache = new Map();
   }
 
-  section(page, row, name, { limit = page.topicAgents ? 3 : previewSize } = {}) {
+  section(page, row, name, { compact = false, limit = compact ? 3 : previewSize } = {}) {
     const { doc } = this;
     const section = node(doc, 'section', 'agent-card-outputs');
-    const heading = node(doc, 'h3', 'agent-card-label', page.topicAgents ? 'Outputs' : 'Recent outputs');
+    const heading = node(doc, 'h3', 'agent-card-label', compact ? 'Outputs' : 'Recent outputs');
     const all = page.button(row, 'card-outputs', 'All ›',
       event => void this.openHistory(row.actor_id, name, event.currentTarget), 'agent-card-all');
     const body = node(doc, 'div', 'agent-output-body');
@@ -145,7 +145,7 @@ export class TeamCardOutputs {
     notice.hidden = true;
     section.append(heading, all, body, releases, notice);
     this.views.get(row.actor_id)?.clearThumbnails?.();
-    const view = {body, tiles, empty, releases, all, notice, compact: Boolean(page.topicAgents), limit};
+    const view = {body, tiles, empty, releases, all, notice, compact, limit};
     this.views.set(row.actor_id, view);
     this.paint(view, this.cache.get(row.actor_id));
     return section;

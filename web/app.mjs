@@ -6565,6 +6565,8 @@ async function initialize() {
   const openingPeopleLink = Boolean(bootstrap.person && anchored && !anchoredLand && !menuArrival);
   // So does a Notebook page's link, the page and perhaps its revision.
   const pageAnchor = route.kind === 'topic' && route.page ? { id: route.page, revision: route.revision ?? null } : null;
+  const teamAgentArrival = route.kind === 'conversation' && route.member
+    ? { member: route.member, waiting: route.wait ?? null, returnToTeam: true } : null;
   // A topic's unread count opens it at its oldest unread message (item 613).
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
@@ -6581,7 +6583,7 @@ async function initialize() {
     if (!found) throw Error('This outcome has no conversation yet.');
     topicId = found.topic_id;
     route = { kind: 'topic', id: topicId };
-    shell.rename(route, location.hash);
+    if (!teamAgentArrival) shell.rename(route, location.hash);
   }
   // The saved feed position precedes topic, messages and Notebook startup reads.
   const preparedSnapshot = openingId === topicId && !notebookReturning() ? await preparedOpening?.snapshot(bootstrap) : null;
@@ -7548,7 +7550,7 @@ async function initialize() {
   }
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
-  restoreTopicAgents();
+  restoreTopicAgents(teamAgentArrival);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -8574,10 +8576,17 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
   if (!current()) return;
   const cards = new TeamCardViews({ host, workspace: route.id, reader: bootstrap.actor,
     openPdf: (attachment, source) => api.openPdfPreview(bootstrap.instance_id, attachment, source, document),
+    readImage: async (attachment, source) => (await api.media(bootstrap.instance_id, attachment, source)).blob,
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
   const page = new TeamPage({ personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
+    openAgentDay: (row, { waiting, opener }) => {
+      if (!cards.prepareToLeave()) return;
+      return run(() => openDestination({
+        kind: 'conversation', id: route.id, member: row.actor_id, ...(waiting && { wait: waiting }),
+      }, displayActor(row.actor_id), opener));
+    },
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
@@ -8612,6 +8621,7 @@ function closeTopicAgents(restore = true, force = false) {
   showing.host.hidden = true;
   delete document.body.dataset.topicAgents;
   delete document.body.dataset.agentDay;
+  if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
   if (!restore) return true;
@@ -8725,13 +8735,13 @@ function takeAgentsReload(place) {
     ? saved.options : null;
 }
 
-function restoreTopicAgents() {
-  const options = takeAgentsReload(topic.id);
+function restoreTopicAgents(arrival) {
+  const options = takeAgentsReload(topic.id) ?? arrival;
   if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
 async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null, outside = false,
-  creation = false, returnToAgents = false, waiting = null } = {}) {
+  creation = false, returnToAgents = false, returnToTeam = false, waiting = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
     if (member) {
@@ -8744,7 +8754,7 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
-  const showing = topicAgents = { host, opener, scroll: window.scrollY };
+  const showing = topicAgents = { host, opener, returnToTeam, scroll: window.scrollY };
   const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const current = () => topicAgents === showing && undoCurrent();
@@ -8753,14 +8763,15 @@ async function showTopicAgents({ member = null, opener = null, setup = false, so
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
   window.scrollTo({ top: 0, behavior: 'instant' });
-  const options = { member, setup, sourceName, outside, creation, returnToAgents, waiting };
+  const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
   return loadTopicAgents(showing, options, current, undoCurrent);
 }
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
   const { host } = showing, workspace = topic.workspace_id;
-  const { member, setup, sourceName, outside, creation, returnToAgents, waiting } = options;
+  const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting } = options;
+  const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
   const openingNote = node('p', 'Opening Agents…', 'team-note');
   openingNote.setAttribute('role', 'status');
   host.replaceChildren(openingNote);
@@ -8772,7 +8783,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       host.replaceChildren(notice);
       showTeamLoadFailure(notice, {
         updated: error.updated, words: 'Agents could not open.',
-        back: () => closeTopicAgents(), retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
+        back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
+        backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+        retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
         reload: () => reloadAgents(topic.id, options),
       });
     }
@@ -8799,7 +8812,18 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
-    topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
+    topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
+      back: returnToTeam ? () => run(reopenTeam) : () => closeTopicAgents(),
+      backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+      missingAgent: returnToTeam ? () => {
+        const fallback = node('div');
+        const notice = node('p', 'This agent is unavailable.', 'team-note');
+        notice.setAttribute('role', 'status');
+        fallback.append(page.back, notice);
+        list.hidden = true;
+        list.before(fallback);
+        page.back.focus();
+      } : null,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: topicAgentWaiting,
       accept: acceptCoverPayload,
@@ -8840,10 +8864,11 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         list.before(notice);
         showTeamLoadFailure(notice, {
           updated: error.updated, words: 'The agent’s day could not open.',
-          back: () => closeTopicAgents(),
+          back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
+          backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
           retry: () => run(() => showing.openAgent(row, { setup: editing, waiting, opener: fromList })),
           reload: () => reloadAgents(topic.id, { member: row.actor_id, setup: editing, outside: page.outside,
-            returnToAgents: Boolean(fromList), waiting }),
+            returnToAgents: Boolean(fromList), returnToTeam, waiting }),
         });
       }
       return;
@@ -8858,6 +8883,10 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const id = row.actor_id;
     const still = () => current() && showing.day === day;
     const goBack = () => {
+      if (returnToTeam && !fromList) {
+        if (mayLeave()) return run(reopenTeam);
+        return;
+      }
       if (!fromList) return closeTopicAgents();
       if (day.inlineSetup?.prepareToLeave() === false) return;
       day.dispose();
@@ -8869,10 +8898,15 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     };
     const day = showing.day = new TeamAgentDay({
       host, actor: id, current: still, nameOf: displayActor, colorOf: colorShown,
-      back: goBack, backLabel: fromList ? '‹ Agents' : '‹ Feed',
+      back: goBack, backLabel: fromList ? '‹ Agents' : returnToTeam ? '‹ Team' : '‹ Feed',
+      onFirstRead: waiting ? () => {
+        const card = day.landWaiting(waiting, { exact: returnToTeam });
+        if (card) lightWaitingCard(card);
+      } : null,
       read: async (section, cursor) => {
         const answer = checkedView(await api.view('workspace_team_agent_dossiers', {
           workspace_id: workspace, topic_id: topic.id, actor_id: id, ...(section && { section, cursor }),
+          ...(returnToTeam && waiting && { focus_wait: waiting }),
         }, { readClass: 'foreground', whileBusy: still }), bootstrap.instance_id);
         if (answer.workspace_id !== workspace || answer.topic_id !== topic.id || answer.actor_id !== id)
           throw Error('The agent’s dossiers could not be confirmed.');
@@ -8926,10 +8960,6 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       if (!day.gear.hidden) day.setup(true);
     }
     await day.load(row);
-    if (still() && waiting) {
-      const card = day.landWaiting(waiting);
-      if (card) lightWaitingCard(card);
-    }
   };
   showing.refresh = followTeamCommits({ load: async () => {
     const loaded = await page.load();
