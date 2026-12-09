@@ -72,7 +72,7 @@ class ArchivedShelfCase(StackCase):
         self.assertEqual(self.roots(self.page(actor="agent-a")), [])
         self.assertIn("error", self.page(actor="outsider"))
 
-    def test_restore_and_visible_other_author_reply_remove_rows(self):
+    def test_restore_and_addressed_ask_remove_rows_while_tells_stay(self):
         root, second = self.post("Old dossier"), self.post("Another archive")
         self.committed(self.archive(root))
         self.committed(self.archive(second))
@@ -80,7 +80,13 @@ class ArchivedShelfCase(StackCase):
         self.assertCountEqual(self.roots(self.page()), [root, second])
         self.committed(self.archive(second, restore=True, revision=1))
         self.assertEqual(self.roots(self.page()), [root])
-        self.post("New reply from someone else", reply_to=root)
+        self.post("New Tell for you", reply_to=root, intent="tell", addressees=["owner"])
+        archived = self.page()
+        self.assertEqual(self.roots(archived), [root])
+        self.assertEqual(archived["items"][0]["unread"], 1)
+        self.post("An unaddressed update", reply_to=root)
+        self.assertEqual(self.roots(self.page()), [root])
+        self.post("Do you need another draft?", reply_to=root, intent="ask", addressees=["owner"])
         self.assertEqual(self.roots(self.page()), [])
 
     def test_ignores_old_archive_revisions_and_joined_roots(self):

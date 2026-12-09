@@ -982,12 +982,16 @@ class Conversation:
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
-        _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
+        context = {}
+        _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding, context=context,
+                                     include_returns=topic["kind"] == "topic")
         counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
             result["gaps"] = gaps
+        if topic["kind"] == "topic":
+            result["returned_archives"] = list(context["returned_archives"])
         return result
 
     def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None):

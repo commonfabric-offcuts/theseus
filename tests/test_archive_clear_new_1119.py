@@ -77,9 +77,9 @@ class ArchiveNewCase(StackCase):
         for name in ('deliveries', 'delivery_groups', 'recipient_schedule', 'message_marks'):
             self.assertEqual(after[name], before[name], name)
 
-    def test_newer_other_author_reply_survives_the_observed_boundary_and_revives(self):
+    def test_newer_addressed_ask_survives_the_observed_boundary_and_revives(self):
         root = self.post(); through = self.latest()
-        later = self.post('Arrived after the user acted', reply_to=root)
+        later = self.post('Arrived after the user acted', reply_to=root, intent='ask', addressees=['owner'])
         self.mark(later)
         result = self.committed(self.archive(root, through=through))
         self.assertEqual(result['cleared_new'], {'through': through, 'deliveries': 1, 'marks': 0})
@@ -88,11 +88,11 @@ class ArchiveNewCase(StackCase):
         self.assertFalse(self.position(root)['below'])
         self.assertEqual(self.position(root)['through'], through)
 
-    def test_own_reply_stays_archived_then_another_authors_reply_returns_it(self):
+    def test_own_reply_stays_archived_then_an_addressed_ask_returns_it(self):
         root = self.post(); self.committed(self.archive(root))
         own = self.post('My continuation', actor='owner', reply_to=root)
         self.assertTrue(self.position(own)['below'])
-        later = self.post('Someone answers', reply_to=own)
+        later = self.post('Someone asks for a decision', reply_to=own, intent='ask', addressees=['owner'])
         self.assertFalse(self.position(later)['below']); self.assertTrue(self.pending(later))
 
     def test_unloaded_and_joined_members_are_read_by_canonical_membership(self):

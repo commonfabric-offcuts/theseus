@@ -32,15 +32,15 @@ class AsideCase(StackCase):
         self.assertTrue(self.position(own)['below'])
         self.store = Store(self.path, 'test-instance', expected_binding=self.binding)
         self.assertTrue(self.position(root)['below'])
-        new = self.post('New answer', reply_to=own)
+        self.assertEqual(self.told(after=after_fixture), [('actor', 'owner')])
+        new = self.post('Please choose the next step', reply_to=own, intent='ask', addressees=['owner'])
         self.assertFalse(self.position(new)['below'])
         self.assertFalse(self.position(reply)['below'])
-        self.assertEqual(self.told(after=after_fixture), [('actor', 'owner')])
 
     def test_racing_reply_after_observed_sequence_brings_back_without_losing_choice(self):
         root = self.post()
         observed = self.latest()
-        self.post('Arrived while gesture was in flight', reply_to=root)
+        self.post('Arrived while gesture was in flight', reply_to=root, intent='ask', addressees=['owner'])
         self.committed(self.aside(root, observed))
         self.assertFalse(self.position(root)['below'])
         self.assertEqual(self.position(root)['through'], observed)
@@ -67,7 +67,7 @@ class AsideCase(StackCase):
         self.rejected(self.aside(second, self.latest(), 1), 'STACK_CHANGED')
         self.committed(self.aside(first, self.latest()))
         self.assertTrue(self.position(child)['below'])
-        new = self.post('Someone answers the joined child', reply_to=child)
+        new = self.post('Question for the joined child', reply_to=child, intent='ask', addressees=['owner'])
         self.assertFalse(self.position(first)['below'])
         self.committed(self.join(second, None, revision=1))
         self.assertEqual(self.position(new)['root_id'], second)
@@ -290,12 +290,12 @@ class StarHoldCase(StackCase):
         self.assertEqual(self.position(root)['starred'], [kept])
         self.assertEqual(self.position(root, 'agent-b')['starred'], [])
 
-    def test_a_new_visible_reply_still_returns_an_archived_starred_dossier(self):
+    def test_a_new_ask_returns_an_archived_starred_dossier(self):
         root, _, later = self.dossier()
         self.committed(self.star(later))
         self.committed(self.aside(root, self.latest()))
         self.assertTrue(self.position(root)['below'])
-        self.post('New visible reply', actor='agent-a', reply_to=root)
+        self.post('New visible reply', actor='agent-a', reply_to=root, intent='ask', addressees=['owner'])
         self.assertFalse(self.position(root)['below'])
         self.assertEqual(self.position(root)['starred'], [later])
 
