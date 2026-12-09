@@ -517,7 +517,9 @@ Dragging its header also opens the window. The dossier keeps a reference to
 the window and a Bring back control in the cover's original place. The usual
 cover controls, selection, and refresh request follow the live sheet. The
 header ends with Ask for update (↻), ⋯, and Close (✕). A header click folds
-the window and moves Ask for update into ⋯.
+the window and moves Ask for update into ⋯. A cover with only standing
+words has a separate window header so its sentence can still be selected
+and quoted. Its feed card opens with ⧉.
 
 The window shows the newest reply already loaded in the dossier and offers
 Open dossier. When new replies arrive, the window shows their count while the

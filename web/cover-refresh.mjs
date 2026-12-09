@@ -143,7 +143,7 @@ export const coverRequestLine = (doc, cover, context) => refreshLine(doc, coverT
 
 export function coverUpdateMenuItem(doc, cover) {
   const request = refreshRequest(doc, coverTarget(cover));
-  return request && { label: 'Ask for update', glyph: 'refresh', act: request.send, state: request.state };
+  return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
 }
 
 export function windowUpdateState({ refresh, pending, busy }) {
@@ -235,10 +235,11 @@ export function firstCoverMenuItem(doc, stack) {
     act: () => requestLink(doc, stack.head.topic_id, refresh.request_message_id, 'Open the cover request').click() }
     : { label: 'Ask for a cover', glyph: 'coverplus', act: () => request.send() };
 }
+const refreshGlyph = 'refresh';
 export function updateMenuItem(doc, item, context) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   const request = refreshRequest(doc, messageTarget(item));
-  return request ? { label: 'Ask for update', glyph: 'refresh', act: request.send, state: request.state } : null;
+  return request ? { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state } : null;
 }
 export function messageUpdateActivity(doc, item, context, existing = null) {
   if (!mayAskForUpdate(item, context.viewer) && !item.acts?.message_refresh?.request_id) return null;

@@ -294,6 +294,12 @@ export class MessageWindows {
     const controls = element(doc, 'div', 'message-window-controls');
     controls.onclick = event => event.stopPropagation();
     controls.append(title, actions);
+    const legacyWriter = cover && element(doc, 'span', 'cover-keeper');
+    if (legacyWriter) {
+      const legacy = element(doc, 'div', 'message-window-cover-credit');
+      legacy.append(element(doc, 'span', 'cover-nature', 'Cover'), legacyWriter);
+      header.append(legacy);
+    }
     header.append(controls);
     const body = element(doc, 'div', 'message-window-body');
     body.id = 'message-window-' + key;
@@ -302,7 +308,7 @@ export class MessageWindows {
     resize.setAttribute('aria-hidden', 'true');
     panel.append(header, body, footer, resize);
     title.setAttribute('aria-controls', body.id);
-    const index = { id, key, dossier, cover, panel, header, controls, title, byline, preview, fresh, actions, body, footer,
+    const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, body, footer,
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) ? saved.height : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
@@ -322,7 +328,9 @@ export class MessageWindows {
     };
     index.headerClick = event => {
       const control = event.target.closest('a,button,input,textarea,[role=button],[contenteditable],[data-open-agent]');
-      if ((control && event.currentTarget.contains(control)) || this.win.getSelection?.()?.toString()) return;
+      if (control && event.currentTarget.contains(control)) return;
+      const selection = this.win.getSelection?.();
+      if (selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(event.currentTarget)) return;
       event.stopPropagation();
       index.toggle();
       title.focus({ preventScroll: true });
@@ -362,7 +370,7 @@ export class MessageWindows {
     const key = coverKey(rootId), index = this.windows.get(key);
     const data = { rootId, section, name, cover, sheet, head, replies, latest: null };
     this.coverSheets.set(sheet, data);
-    const header = sheet.querySelector('.cover-header-content') ?? sheet.querySelector('.cover-heading');
+    const header = sheet.querySelector('.cover-header-content');
     if (header) header.dataset.coverWindowHandle = '';
     const row = sheet.querySelector('.cover-footer-meta') ?? header;
     if (row && !row.querySelector(':scope > .cover-window-tools')) {
@@ -452,7 +460,10 @@ export class MessageWindows {
     index.foldedThrough ??= latest?.seq ?? 0;
     index.cover.latest = latest;
     index.panel.setAttribute('aria-label', `Cover for ${name}`);
-    index.byline.textContent = (cover.writer ?? cover.by) ? this.nameOf(cover.writer ?? cover.by) : 'Cover';
+    const writer = cover.writer ?? cover.by;
+    const author = writer ? this.nameOf(writer) : '';
+    index.legacyWriter.textContent = author;
+    index.byline.textContent = author || 'Cover';
     index.preview.textContent = '· ' + name;
     index.title.setAttribute('aria-label', index.folded ? 'Expand cover window' : 'Fold cover window');
     index.fresh.textContent = fresh ? `↩ ${fresh}` : '';
@@ -713,7 +724,7 @@ export class MessageWindows {
   paintHeader(index) {
     const card = index.cover?.sheet ?? cardIn(this.moved.get(index.id)?.entry);
     const header = index.cover
-      ? card?.querySelector('.cover-header-content') ?? card?.querySelector('.cover-heading')
+      ? card?.querySelector('.cover-header-content')
       : card?.querySelector(':scope > .message-author');
     const placed = !index.folded && header ? header : null;
     const host = placed ?? index.header;
@@ -727,10 +738,15 @@ export class MessageWindows {
     }
     index.header.hidden = Boolean(placed);
     index.header.classList.toggle('message-window-header', !placed);
+    index.header.classList.toggle('message-window-legacy-open', Boolean(index.cover && !index.folded && !placed));
     if (!placed && card) {
       const style = this.win.getComputedStyle(card);
       index.header.style.backgroundColor = style.backgroundColor;
       index.header.style.color = style.color;
+      if (index.cover) {
+        index.header.style.setProperty('--window-cover-muted', style.getPropertyValue('--muted'));
+        index.header.style.setProperty('--window-cover-line', style.getPropertyValue('--line'));
+      }
     }
     if (index.controls.parentElement !== host) host.append(index.controls);
   }

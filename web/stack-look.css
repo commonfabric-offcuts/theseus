@@ -1564,9 +1564,24 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
 .cover-header-content.message-window-header>.cover-status{flex:none;white-space:nowrap}
-.message-window-body>.dossier-cover>.cover-heading:has(.message-window-header){
+.message-window-body>.dossier-cover>.cover-header:has(.message-window-header){
   position:sticky;top:0;z-index:1;background:inherit
 }
+.message-window-cover-credit{display:none}
+.message-window-legacy-open{
+  display:flex;align-items:center;gap:.3rem;position:relative;
+  padding:.6rem .6rem calc(.5rem + 1px);font-size:.9rem;line-height:1.4
+}
+.message-window-legacy-open::after{
+  content:'';position:absolute;inset:auto .6rem 0;border-block-end:1px solid var(--window-cover-line);
+  pointer-events:none
+}
+.message-window-legacy-open>.message-window-cover-credit{display:flex;align-items:center;gap:.3rem;min-width:0}
+.message-window-cover-credit>.cover-nature{flex:none}
+.message-window-cover-credit>.cover-keeper{
+  margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--window-cover-muted)
+}
+.message-window-legacy-open+.message-window-body>.dossier-cover{padding-block-start:.38rem}
 .message-window-header button,.message-window-footer>button{
   min-height:28px;padding:0 .38rem;border-radius:.35rem;
   border:1px solid transparent;background:transparent;color:inherit;font:inherit
@@ -1577,10 +1592,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   outline:2px solid var(--focus);outline-offset:1px
 }
 .message-window-controls{display:flex;align-items:center;gap:.2rem;margin-inline-start:auto;flex:none;min-width:0}
-.message-window-header:not(.message-window-fold) .message-window-title{
+:is(.message-window-header:not(.message-window-fold),.message-window-legacy-open) .message-window-title{
   position:absolute;inline-size:1px;block-size:1px;min-height:0;padding:0;overflow:hidden;clip-path:inset(50%)
 }
-.message-window-header:not(.message-window-fold):has(.message-window-title:focus-visible){
+:is(.message-window-header:not(.message-window-fold),.message-window-legacy-open):has(.message-window-title:focus-visible){
   outline:2px solid var(--focus);outline-offset:-2px
 }
 .message-window-controls>.message-window-title{
