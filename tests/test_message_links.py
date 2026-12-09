@@ -78,6 +78,39 @@ class MessageLinkCase(ReaderCase):
         self.committed(self.command("message.withdraw", target={"message_id": ask}))
         self.assertNotIn(ask, [row["message_id"] for row in self.links()["items"]])
 
+    def test_agent_whisper_links_invalidate_only_the_two_readers(self):
+        self.participation("other-reader", True)
+        question = self.post("Can you share the drawing?", whisper=True, addressees=["agent-a"])
+        topic = {"topic_id": "t1"}
+        version = self.store.view("owner", "topic", topic)["topic"]["version"]
+        scopes = [
+            ("owner", {"kind": "actor", "id": "owner"}),
+            ("agent-a", {"kind": "actor", "id": "agent-a"}),
+            ("other-reader", {"kind": "actor", "id": "other-reader"}),
+            ("other-reader", {"kind": "topic", "id": "t1"}),
+        ]
+
+        for body, expected in (("Still drawing", []), (ARTIFACT, [ARTIFACT]), (PREVIEW, [PREVIEW, ARTIFACT])):
+            cursors = [self.store.view(actor, "changes", {"scope": scope})["checkpoint"]
+                       for actor, scope in scopes]
+            reply = self.committed(self.command(
+                "message.post", {"body": body, "whisper": True, "addressees": ["owner"], "reply_to": question,
+                                 "reply_without_quote": "Answer the drawing question."},
+                target=topic, actor="agent-a"))
+            self.assertEqual(reply["topic"]["version"], version)
+            self.assertEqual(self.store.view("owner", "topic", topic)["topic"]["version"], version)
+            for (actor, scope), cursor in zip(scopes, cursors):
+                with self.subTest(actor=actor, scope=scope, body=body):
+                    changes = self.store.view(actor, "changes", {"scope": scope, "cursor": cursor})["items"]
+                    refreshes = [(item["resource_id"], item["version"]) for item in changes
+                                 if item["resource_kind"] == "topic_links"]
+                    participant = actor in ("owner", "agent-a")
+                    self.assertEqual(refreshes, [("t1", reply["seq"])] if participant and expected else [])
+                    if not participant:
+                        self.assertEqual(changes, [])
+                    self.assertEqual([row["url"] for row in self.links(actor)["items"]],
+                                     expected if participant else [])
+
     def test_both_dedupe_scopes_keep_the_latest_source_and_earlier_title_across_pages(self):
         root = self.post(f"[First title]({ARTIFACT})")
         independent = self.post(ARTIFACT)

@@ -49,7 +49,7 @@ try {
     await reply('pr', '[Workshop fixes](https://github.com/fixture/workshop/pull/12)');
     await reply('preview', '[Preview of the long garden shed roof and window elevations on the hillside](' +
       'https://example.test/preview/garden)');
-    await reply('whisper', '[Private drawing](https://claude.ai/artifact/whisper-drawing)', {
+    const whispered = await reply('whisper', '[Private drawing](https://claude.ai/artifact/whisper-drawing)', {
       sender: 'person', addressees: [agent], whisper: true,
     });
     await commit({ method: 'stack_act', sender: agent, kind: 'stack.cover', message_id: root,
@@ -166,6 +166,7 @@ try {
       assert.equal(await main.locator('.cover-link-row:visible .cover-delivery-title').first().textContent(), 'Newest door mockup');
       assert.equal(await main.locator('.cover-link-row:visible').count(), 3);
       console.log(variant, 'new source refreshed');
+      let openCover = main;
       if (width === 390) {
         const size = await main.locator('.cover-link-row:visible').first().boundingBox();
         assert.ok(size.height >= 44);
@@ -173,6 +174,7 @@ try {
       } else {
         await main.getByRole('button', { name: 'Pop out cover' }).click();
         const window = page.locator('.message-window[data-window-cover="' + root + '"]');
+        openCover = window;
         await window.getByText('Links · 7', { exact: true }).waitFor();
         const handle = await window.locator('.message-window-resize').boundingBox();
         const dx = 288 - (await window.boundingBox()).width;
@@ -190,6 +192,24 @@ try {
         assert.deepEqual(bounds, { overflow: false, below: true });
         await window.screenshot({ path: join(output, variant + '-window.png'), animations: 'disabled' });
       }
+      if (width === 390) {
+        await tap(openRail);
+        await rail.waitFor();
+      }
+      const priorTopic = await control({ method: 'agent_view', actor, name: 'topic', args: { topic_id: topic } });
+      for (const [offset, title] of ['Private framing plan', 'Private lighting plan'].entries()) {
+        const privateAnswer = await post('agent-whisper-' + offset,
+          '[' + title + '](https://claude.ai/artifact/private-plan-' + offset + ')', {
+            reply_to: whispered.message_id, reply_without_quote: 'Answer the private drawing request.',
+            addressees: [actor], whisper: true,
+          });
+        assert.equal(privateAnswer.topic.version, priorTopic.topic.version);
+        const link = openCover.locator('.cover-link-row:visible').first();
+        await link.getByRole('link', { name: title }).waitFor();
+        assert.equal(await link.getByText('Whisper', { exact: true }).count(), 1);
+        await rail.locator('a.outcome-link[aria-label="' + title + '"]').waitFor();
+      }
+      console.log(variant, 'both attachment-free whispers refreshed cover and rail at the same topic version');
       assert.deepEqual(pageErrors, []);
       console.log(variant, 'first card', Math.round(timing.card - timing.firstRead) + ' ms after first read, with links held');
     } catch (error) {

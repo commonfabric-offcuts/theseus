@@ -104,6 +104,7 @@ def message_links(body):
 
 
 def write_message_links(db, message_id, words, *, replace=False):
+    """Index the latest words and report whether the stored links changed."""
     rows = message_links(words)
     if replace:
         prior = [tuple(row) for row in db.execute(
@@ -115,7 +116,7 @@ def write_message_links(db, message_id, words, *, replace=False):
         db.executemany("INSERT INTO message_links(topic_id,message_id,url,title,kind,position,seq) "
                        "SELECT topic_id,id,?,?,?,?,seq FROM messages WHERE id=?",
                        [(*link, message_id) for link in rows])
-    return True
+    return bool(rows) or replace
 
 
 def backfill_message_links(db):

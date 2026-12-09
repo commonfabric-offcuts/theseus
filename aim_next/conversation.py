@@ -605,7 +605,7 @@ class Conversation:
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
         from .message_links import write_message_links
-        write_message_links(db, message_id, snapshot["body"])
+        links_changed = write_message_links(db, message_id, snapshot["body"])
         if ambiguous:
             db.execute("INSERT INTO metadata VALUES (?, '1')", (AMBIGUOUS + message_id,))
         if snapshot["attachments"]:
@@ -666,6 +666,8 @@ class Conversation:
             # Each of the two learns of it in their own scope, readable by them alone (whispers.py).
             for member in (actor, private):
                 self._change(db, "actor", member, "whisper", topic_id, sequence)
+                if not counts and links_changed:
+                    self._change(db, "actor", member, "topic_links", topic_id, sequence)
             if not counts:
                 # An agent's whisper answers a person's whisper and changes nothing shared about the topic.
                 return {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": topic["version"]},
