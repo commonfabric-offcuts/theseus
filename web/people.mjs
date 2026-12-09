@@ -10,7 +10,7 @@ import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePerso
 
 const PAGE = 100;
 
-const folded = value => String(value ?? '').toLowerCase();
+const folded = value => String(value ?? '').trim().toLowerCase();
 export function markSeatEnded(node, ended, title = '') {
   if (ended) node.setAttribute('data-seat-ended', '');
   else if (node.hasAttribute?.('data-seat-ended')) node.removeAttribute('data-seat-ended');

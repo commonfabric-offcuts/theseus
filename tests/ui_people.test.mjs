@@ -148,6 +148,42 @@ test('a registered name matching another actor’s handle stays separately selec
   assert.notEqual(list.children[1].value, handle.id);
 });
 
+test('generated choices leave registered labels available and resolve to their original actors', t => {
+  dom(t);
+  const roster = [
+    { id: 'agent-a', name: 'Reviewer', kind: 'agent' },
+    { id: 'agent-b', name: 'reviewer', kind: 'agent' },
+    { id: 'agent-c', name: 'REVIEWER · olive 1', kind: 'agent' },
+    { id: 'agent-d', name: 'Reviewer · olive 1 (2)', kind: 'agent' },
+  ];
+  const list = new Element('datalist');
+  const field = { list: { get options() { return list.children; } } };
+  const labels = () => Object.fromEntries(list.children.map(option => [option.dataset.actorId, option.value]));
+  fillNames(list, roster);
+  const expected = labels();
+  assert.deepEqual(expected, {
+    'agent-a': 'Reviewer · olive 1 (3)', 'agent-b': 'reviewer · olive 2',
+    'agent-c': 'REVIEWER · olive 1', 'agent-d': 'Reviewer · olive 1 (2)',
+  });
+  fillNames(list, [...roster].reverse());
+  assert.deepEqual(labels(), expected);
+  for (const [id, value] of Object.entries(expected)) {
+    assert.equal(nameEntered(field, value), id);
+  }
+});
+
+test('an agent and a person can both choose the same name and colour label', t => {
+  dom(t);
+  const agent = { id: 'fable', name: 'Morgan', kind: 'agent' };
+  const person = { id: 'p-' + '3'.repeat(32), name: 'morgan', kind: 'human' };
+  const list = new Element('datalist');
+  fillNames(list, [person, agent]);
+  const field = { list: { options: list.children } };
+  assert.deepEqual(list.children.map(option => option.value), ['morgan · green (2)', 'Morgan · green']);
+  assert.equal(nameEntered(field, 'Morgan · green'), agent.id);
+  assert.equal(nameEntered(field, 'morgan · green (2)'), person.id);
+});
+
 test('topic suggestions use the directory colors and a pending choice cannot change people', t => {
   dom(t);
   const person = digit => ({ id: 'p-' + digit.repeat(32), name: 'Cynthia', kind: 'human' });

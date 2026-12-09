@@ -175,6 +175,45 @@ try {
     await duplicates.close();
   }
 
+  const collisionTopic = 'reserved-display-names-664';
+  const namesByAgent = [
+    ['fixture-planning-agent', 'Analyst'], ['fixture-writing-agent', 'analyst'],
+    ['smarter-agent', 'Analyst · olive 1'],
+  ];
+  await control({ method: 'navigation_topics', topics: [{ id: collisionTopic, title: 'Analysis handover' }] });
+  for (const [sender, name] of namesByAgent) {
+    await control({ method: 'actor_name', actor_id: sender, name });
+    await control({ method: 'agent_message', sender, operation_id: '664-reserved-' + sender, topic_id: collisionTopic,
+      join: true, whole_topic: true, body: 'Notes from the analysis.',
+      post_args: { divergence_reason: 'An independent analysis note.' } }).then(committed);
+  }
+  const collision = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  try {
+    await collision.goto(origin + '/?topic=' + collisionTopic);
+    await collision.locator('body[data-ready=true]').waitFor();
+    await collision.locator('#addressable-names [data-actor-id="smarter-agent"]').waitFor({ state: 'attached' });
+    const values = await collision.locator('#addressable-names option').evaluateAll(options =>
+      options.filter(option => /^analyst/i.test(option.value)).map(option => [option.dataset.actorId, option.value]));
+    const actual = Object.fromEntries(values);
+    assert.deepEqual(actual, {
+      'fixture-planning-agent': 'Analyst · olive 1 (2)', 'fixture-writing-agent': 'analyst · olive 2',
+      'smarter-agent': 'Analyst · olive 1',
+    });
+    await collision.locator('#inline-writing-body').fill('Please review this handover.');
+    await collision.locator('#inline-who-chip').click();
+    const input = collision.locator('#inline-recipient-input');
+    for (const [id, label] of values) {
+      await input.fill(label);
+      await input.press('Enter');
+      const chip = collision.locator('#inline-recipient-chips button[data-name="' + id + '"]');
+      assert.equal(await chip.getAttribute('aria-pressed'), 'true');
+    }
+    await collision.screenshot({ path: join(output, 'reserved-name-to-1280.png') });
+    console.log('Registered-label collision resolves all three choices to their original IDs.');
+  } finally {
+    await collision.close();
+  }
+
   const outcome = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   let releaseNames;
   const namesHeld = new Promise(resolve => { releaseNames = resolve; });
