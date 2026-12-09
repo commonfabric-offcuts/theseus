@@ -2574,6 +2574,7 @@ export function arrangeStacks(list, messages, options = {}) {
   const restoreFocus = keepArrangementFocus(doc, active);
   try {
   const byId = new Map(entries(list).map(entry => [entry.dataset.id, entry]));
+  for (const entry of options.firstEntries ?? []) byId.set(entry.dataset.id, entry);
   const admitted = [...byId.keys()].map(id => messages.get(id)).filter(Boolean);
   state.trashedRoots = trashedDossiers(admitted);
   state.trashed = new Set(admitted.filter(item => state.trashedRoots.has(item.stack_position?.root_id)).map(item => item.id));

@@ -6,7 +6,7 @@ import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
-import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, keepPendingSendPlace } from './pending-sends.mjs';
+import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
@@ -2430,7 +2430,12 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'messages') for (const [id, entry] of messageEntries) if (!renderedMessages.has(id)) {
     dropCardDocuments(entry); dropCardImages(entry); forgetReadEntry(entry); entry.remove(); messageEntries.delete(id);
   }
-  let following = $('messages').firstElementChild;
+  const list = $('messages');
+  // The first dossier page can build its new stacks offscreen. A feed with
+  // existing cards or local sends still uses the ordinary connected repaint.
+  const firstEntries = kind === 'messages' && dossierPaging && stackFeed?.newestSeen == null &&
+    !messageEntries.size && !hasPendingSendCards(list) ? [] : null;
+  let following = list.firstElementChild;
   const messages = renderedMessages;
   for (const item of messages ? [...messages.values()].sort((a, b) => b.seq - a.seq) : []) {
     let card = messageEntries.get(item.id);
@@ -2438,9 +2443,12 @@ function paintViews(kind, reactionId = null) {
       const defer = (item.dossier_layout_extra || item.dossier_exchange?.labelled && item.author_id !== bootstrap.actor) &&
         !item.yours?.note && !item.yours?.reply && !item.removal;
       const entry = defer ? exchangePlaceholder(item) : messageCards.create(item);
-      // Insert before the composer, retaining the message's ordinary sequence.
-      while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
-      $('messages').insertBefore(entry, following);
+      if (firstEntries && !entry.isConnected) firstEntries.push(entry);
+      else {
+        // Insert before the composer, retaining the message's ordinary sequence.
+        while (following && following !== $('new-message-sheet') && !(Number(following.dataset.seq) < item.seq)) following = following.nextElementSibling;
+        list.insertBefore(entry, following);
+      }
       messageEntries.set(item.id, entry);
       observeReadEntry(entry);
       card = entry;
@@ -2461,7 +2469,7 @@ function paintViews(kind, reactionId = null) {
     messageWindows?.sync();
     // A direct answer settles the Ask before the folded summary is drawn.
     paintCardReading();
-    feedOf().arrived([...views.messages.values()], reading);
+    feedOf().arrived([...views.messages.values()], reading, firstEntries);
   }
   if (kind === 'messages') {
     movedDossiers.paint($('messages'), views.movedPointers ?? []);
