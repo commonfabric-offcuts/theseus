@@ -143,6 +143,27 @@ test('a topic takes only the confirmed revision’s local wait out of its subtit
   assert.equal(topicWaitFeedback(f.doc, topic, 'tony', () => 1), topic);
 });
 
+test('answering one question keeps its dossier counted while another answer or acceptance is due', async () => {
+  const f = fixture();
+  const sent = f.choices.choose(row, 0, () => {}, f.group);
+  const first = f.commands[0];
+  const current = { message_id: 'ask', actor_id: 'tony' };
+  const other = { message_id: 'other', actor_id: 'tony' };
+  const question = { asks: [current], wait_counts: { questions: 1, to_accept: 0 } };
+  const cover = { owner: 'tony', payload: { message_id: 'preview' } };
+  const ownDossier = () => ({ root: 'dossier', cover });
+  const feedback = (topic, dossier = ownDossier) => topicWaitFeedback(f.doc, topic, 'tony', () => 1, dossier);
+
+  assert.deepEqual(feedback({ ...question, asks: [current, other] }).wait_counts, question.wait_counts);
+  assert.deepEqual(feedback(question).wait_counts, { questions: 0, to_accept: 1 });
+  assert.deepEqual(feedback(question, () => ({ root: 'dossier', cover: null })).wait_counts,
+    { questions: 0, to_accept: 0 });
+  first.resolve({ ...receipt(first.request, null), status: 'rejected',
+    error: { code: 'QUESTION_CHANGED', message: 'Review the edited Ask.' } });
+  await sent;
+  assert.equal(feedback(question), question);
+});
+
 test('the answer refusal names the situation without displaying Core internals', () => {
   assert.deepEqual(answerRefusal({ code: 'REVISION_CONFLICT', current_versions: { message_revision: 2 } }),
     { words: 'The question changed while you chose. Read it again, then choose.', canRetry: false });

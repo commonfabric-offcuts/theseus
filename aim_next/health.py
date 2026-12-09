@@ -673,7 +673,7 @@ class Health:
             "AND NOT EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=:agent AND end_state='ended')",
             {"agent": agent}).fetchone())
 
-    def _health_reds(self, db, now, routes=None, watches=None):
+    def _health_reds(self, db, now, routes=None, asks=None):
         """What is red, from Core's facts alone, as {key: fact}: one rule for the page and its link.
 
         "runner" while no runner sends wakes: it paused or ended (a fault Core
@@ -690,8 +690,8 @@ class Health:
         by the page, not recorded, so it is never here."""
         from .wake_health import PARKED_AFTER
         routes = self._health_routes(db) if routes is None else routes
-        if watches is None:
-            watches = health_watchers.scope(db, release_workspace_id(db))
+        if asks is None:
+            asks = health_watchers.owner_asks(db, release_workspace_id(db))
         reds = {}
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
         if signal_recipients and owner_signal.has_retry(db, signal_recipients):
@@ -722,7 +722,7 @@ class Health:
                 fact = self._parked_fact(db, row)
                 if fact["waiting"]:
                     reds["parked:" + agent] = fact
-        for key in health_watchers.red_groups(db, watches, now):
+        for key in health_watchers.red_groups(db, asks, now):
             reds[key] = {"kind": key, "posted": False}
         return reds
 
@@ -787,13 +787,17 @@ class Health:
         whether it advanced the commit."""
         clock_posted = self._clock_settle_due(db, now)
         routes = self._health_routes(db)
-        watches = health_watchers.scope(db, release_workspace_id(db))
-        watcher_posted = self._health_watch_notices(db, now, watches)
-        every = self._health_reds(db, now, routes, watches)
+        release_workspace = release_workspace_id(db)
+        notice_started, initialized = health_watchers.notice_start(db, now)
+        asks = health_watchers.owner_asks(db, release_workspace)
+        watcher_posted = self._health_watch_notices(db, now, asks, notice_started)
+        if watcher_posted:
+            asks = health_watchers.owner_asks(db, release_workspace)
+        every = self._health_reds(db, now, routes, asks)
         posted = self._health_tell(db, now, routes, every) or clock_posted or watcher_posted
         if posted:
-            every = self._health_reds(db, now, routes, watches)
-        red, due = sorted(every), self._health_due(db, now, every, watches)
+            every = self._health_reds(db, now, routes, asks)
+        red, due = sorted(every), self._health_due(db, now, every, asks, notice_started)
         kept = dict(db.execute("SELECT key,value FROM metadata WHERE key IN (?,?)", (LIGHT_KEY, DUE_KEY)))
         previous = {}
         try:
@@ -805,7 +809,7 @@ class Health:
         due_changed = kept.get(DUE_KEY) != (None if due is None else str(due))
         # A timer settlement can move the next deadline or light without another act.
         # Keep the light even if a commit outside this step left it missing or unreadable.
-        if not (always or posted or light_changed or due_changed):
+        if not (always or posted or light_changed or due_changed or initialized):
             return False
         self._advance_commit_seq(db)
         seq = int(db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0])
@@ -889,7 +893,7 @@ class Health:
             db.execute("RELEASE health_notice")
         return True
 
-    def _health_due(self, db, now, reds, watches):
+    def _health_due(self, db, now, reds, asks, notice_started):
         """The next moment what is red, or what is told, changes with no act at all, or None.
 
         The running runner's lease's end (it is red once that passes
@@ -898,7 +902,7 @@ class Health:
         state = self._runner_state(db)
         clock_due = self._clock_next_due(db)
         moments = [] if clock_due is None else [clock_due]
-        watch_due = health_watchers.next_due(db, watches, now)
+        watch_due = health_watchers.next_due(db, asks, now, notice_started)
         if watch_due is not None:
             moments.append(watch_due if watch_due > now else now + 1000)
         if state["state"] == "running" and state["lease_until_ms"] is not None and state["lease_until_ms"] > now:
@@ -908,16 +912,14 @@ class Health:
             moments.append(runner["tell_ms"])
         return min(moments) if moments else None
 
-    def _health_watch_notices(self, db, now, watches):
+    def _health_watch_notices(self, db, now, asks, notice_started):
         """Post each threshold once beside its public source using the existing notice author."""
-        ready = health_watchers.due(db, watches, now)
+        ready = health_watchers.due(db, asks, now, notice_started)
         if not ready:
             return False
         author = self._health_author(db)
         for row in ready:
-            agents = [agent[0] for agent in db.execute(
-                "SELECT agent_id FROM health_watches WHERE source_id=? AND closed=0 ORDER BY agent_id",
-                (row["source_id"],))]
+            agents = sorted(row["agents"])
             db.execute("UPDATE health_watches SET noticed=1 WHERE source_id=?", (row["source_id"],))
             if not author:
                 continue
@@ -1046,20 +1048,28 @@ class Health:
         self._announce_answer_link(db, source, actor)
         return dict(result, changed=True), []
 
-    def _health_watch_report(self, db, actor, kinds, owner, now):
+    def _health_watch_report(self, db, actor, now, asks=None):
         from .message_edit import current_words, mark
         from .reply_intent import _authored_parts
 
-        refresh = owner is None
-        marks = ",".join("?" for _ in kinds)
+        refresh = asks is None
+        if refresh:
+            source = "health_watches h"
+            eligible = "h.closed=0 AND h.kind IN (?,?) AND h.owner_id IS NULL"
+            values = health_watchers.REFRESH_KINDS
+        else:
+            source = ("json_each(?) selected CROSS JOIN health_watches h "
+                      "ON h.source_id=json_extract(selected.value,'$[0]') AND h.agent_id=json_extract(selected.value,'$[1]')")
+            eligible = "1"
+            values = (json.dumps([(ask["source_id"], ask["agent_id"]) for ask in asks]),)
         rows = db.execute(
             "SELECT h.kind,h.message_id,h.deadline_ms,m.topic_id,a.name,author.name AS owner_name,"
             "substr(CAST(t.title AS BLOB),1,256) AS title "
-            "FROM health_watches h JOIN messages m ON m.id=h.message_id "
+            f"FROM {source} JOIN messages m ON m.id=h.message_id "
             "JOIN topics t ON t.id=m.topic_id JOIN actors a ON a.id=h.agent_id "
             "JOIN actors author ON author.id=m.author_id "
-            f"WHERE h.closed=0 AND h.kind IN ({marks}) AND h.owner_id IS ? AND h.deadline_ms<=? "
-            "ORDER BY h.deadline_ms DESC,h.source_id DESC,h.agent_id", (*kinds, owner, now))
+            f"WHERE {eligible} AND h.deadline_ms<=? "
+            "ORDER BY h.deadline_ms DESC,h.source_id DESC,h.agent_id", (*values, now))
         items = []
         for row in rows:
             try:
@@ -1093,7 +1103,8 @@ class Health:
         state = self._runner_state(db)
         quota_homes = {}
         routes = self._health_routes(db, quota_homes)
-        reds = self._health_reds(db, now, routes)
+        asks = health_watchers.owner_asks(db, release_workspace_id(db))
+        reds = self._health_reds(db, now, routes, asks)
         runner = dict(self._runner_light(db, now))
         fault = runner_faults.read(db, state['guard_generation'])
         if fault is not None:
@@ -1183,13 +1194,12 @@ class Health:
             answer['mail_watcher'] = watcher
         if release_gap is not None:
             answer['release_gap'] = release_gap
-        refreshes = self._health_watch_report(db, actor, health_watchers.REFRESH_KINDS, None, now)
+        refreshes = self._health_watch_report(db, actor, now)
         if refreshes is not None:
             answer['refresh_requests'] = refreshes
         from . import queue_wake
         if workspace_id is not None:
-            owner_id, = db.execute("SELECT owner_id FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
-            owner_posts = self._health_watch_report(db, actor, (health_watchers.POST_KIND,), owner_id, now)
+            owner_posts = self._health_watch_report(db, actor, now, asks)
             if owner_posts is not None:
                 answer["owner_posts"] = owner_posts
             _, warning = queue_wake.build_target(self, db, now, workspace_id)

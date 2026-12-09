@@ -1,5 +1,7 @@
 // Local presentation for one revision of an Ask. Core still owns the answer.
 // All copies in this document read the same selection and redraw in place.
+import { validWaitCounts } from './dossier-waits.mjs';
+
 const documents = new WeakMap();
 const painters = new WeakMap();
 const keyOf = (id, actor) => JSON.stringify([id, actor]);
@@ -69,13 +71,38 @@ export function clearAnswerFeedbackReply(doc, replyId) {
 
 // Topic summaries identify an Ask by message id. Where the page has read
 // that message, use its revision too so an edit can put the wait back.
-export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => undefined) {
+export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => undefined, dossierForAsk) {
   const asks = topic?.asks;
   if (!Array.isArray(asks)) return topic;
   const pending = asks.filter(ask => ask.actor_id !== reader || !waitingAnswered(doc, {
     ask_id: ask.message_id, actor_id: reader, revision: revisionOfAsk(ask.message_id),
   }));
-  return pending.length === asks.length ? topic : { ...topic, asks: pending };
+  if (pending.length === asks.length) return topic;
+  const projected = { ...topic, asks: pending };
+  if (dossierForAsk && validWaitCounts(topic.wait_counts))
+    projected.wait_counts = projectDossierCounts(doc, reader, topic.wait_counts, asks, pending, dossierForAsk);
+  return projected;
+}
+
+function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk) {
+  const stillOpen = new Set(pending.filter(ask => ask.actor_id === reader)
+    .map(ask => dossierForAsk(ask.message_id, false)?.root));
+  if (stillOpen.has(undefined)) return counts;
+  const unanswered = new Set(pending);
+  const answeredRoots = new Map();
+  for (const ask of asks) {
+    if (unanswered.has(ask)) continue;
+    const dossier = dossierForAsk(ask.message_id);
+    if (dossier && !stillOpen.has(dossier.root)) answeredRoots.set(dossier.root, dossier.cover);
+  }
+  const projected = { ...counts };
+  for (const cover of answeredRoots.values()) {
+    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && (wait.actor_id ?? cover.owner) === reader);
+    if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
+    projected.questions--;
+    if (cover?.owner === reader && cover.payload && !cover.payload.done) projected.to_accept++;
+  }
+  return projected;
 }
 
 export function answerRefusal(error, kind) {

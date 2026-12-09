@@ -20,7 +20,7 @@ import { choiceControls, hasChoiceOptions } from './ask-choice-controls.mjs';
 import { glyph } from './glyphs.mjs';
 import { linkNode, writtenLink } from './links.mjs';
 import { timeNode } from './times.mjs';
-import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
+import { composeFormattedWords, firstSentenceEnd, formatNodes, inheritSourceSpan, inlineNodes, literalTextAt, literalWords, markSourceDecoration, parseBlocks, sliceFormattedText, sourcePosition, splitInlineAt, splitInlineSentence } from './message-format.mjs';
 import { literalHTMLNodes } from './interactive-html.mjs';
 import { releaseChart } from './release-chart.mjs';
 import { coverChoiceSections, coverSectionNodes, coverDisclosure, coverShapeNodes, refreshCoverChoiceSections, refreshCoverItemStages, wrapCoverItemReferences } from './cover-sections.mjs';
@@ -35,6 +35,8 @@ const element = (doc, tag, className, text) => {
 };
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
+const liveWords = done => `Live in Release ${done.release}`;
+const phaseWords = (cover, phase) => cover.payload?.done?.how === 'release' ? 'Live' : PHASES[phase];
 const DECISION_RECENCY_MS = 10 * 60 * 1000;
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
@@ -135,7 +137,7 @@ function presentation(cover, sections, doc) {
 
 export function coverStatus(doc, cover) {
   const { label, next, phase } = presentation(cover, writtenSections(cover), doc);
-  return { label, status: next ?? PHASES[phase] };
+  return { label, status: next ?? phaseWords(cover, phase) };
 }
 
 function coverHeader(doc, cover, view, context) {
@@ -150,7 +152,7 @@ function coverHeader(doc, cover, view, context) {
       bar.dataset.step = index < view.phase ? 'past' : index === view.phase ? 'current' : 'future';
       bars.append(bar);
     }
-    status.append(bars, element(doc, 'span', 'cover-phase', PHASES[view.phase]));
+    status.append(bars, element(doc, 'span', 'cover-phase', phaseWords(cover, view.phase)));
     header.append(status);
   }
   if (view.next) header.append(element(doc, 'span', 'cover-next', view.next));
@@ -171,6 +173,7 @@ const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
 // "done · Ana's word at 9:29 PM"; or "payload proposed" until the owner gives it.
 export function doneWords(done, context) {
   if (!done) return 'payload proposed';
+  if (done.how === 'release') return liveWords(done);
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
@@ -182,6 +185,10 @@ export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
   const pill = element(doc, 'span', 'row-pill pill-payload');
   pill.dataset.state = done ? 'done' : 'proposed';
+  if (done?.how === 'release') {
+    pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', liveWords(done)));
+    return pill;
+  }
   if (context.ownerName) {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
@@ -212,7 +219,7 @@ export function coverPreview(doc, cover, context) {
     snippet.title = lead;
     preview.append(snippet);
   }
-  if (cover.payload && !cover.payload.done && cover.owner_name) {
+  if (cover.payload?.done?.how === 'release' || (cover.payload && !cover.payload.done && cover.owner_name)) {
     preview.append(payloadPill(doc, cover.payload, { ...context, ownerName: cover.owner_name }));
   } else if (next || phase !== null) {
     preview.append(element(doc, 'span', 'stack-cover-status', next ?? PHASES[phase]));
@@ -596,6 +603,70 @@ function addWaitFold(doc, row, words) {
   }));
 }
 
+const CHOICE_LINES = 12;
+
+function choiceMessageNodes(doc, text) {
+  const nodes = formatNodes(text, { doc });
+  for (const node of nodes) {
+    const tables = node.classList?.contains('md-table-wrap') ? [node] : node.querySelectorAll?.('.md-table-wrap') ?? [];
+    for (const table of tables) for (const code of table.querySelectorAll('.md-code')) {
+      const words = code.firstChild;
+      if (!words?.data) continue;
+      const parts = [];
+      let start = 0;
+      for (const match of words.data.matchAll(/[/-](?=.)/gu)) {
+        const end = match.index + 1;
+        parts.push(sliceFormattedText(doc, words, start, end),
+          markSourceDecoration(element(doc, 'wbr'), sourcePosition(words, end, false, false)));
+        start = end;
+      }
+      if (parts.length) code.replaceChildren(...parts, sliceFormattedText(doc, words, start, words.data.length));
+    }
+  }
+  return nodes;
+}
+
+function drawChoiceMessage(doc, row, { body, truncated }, topicId, messageId) {
+  const words = element(doc, 'div', 'cover-words cover-choice-message');
+  const lines = body.trimEnd().split('\n');
+  let visible = Math.min(CHOICE_LINES, lines.length);
+  // Keep a table header with its delimiter when the fold falls between them.
+  if (lines.length > visible && lines[visible].includes('|')) {
+    const preview = lines.slice(0, visible + 1).join('\n');
+    const boundary = preview.lastIndexOf('\n');
+    if (parseBlocks(preview).some(block => block.kind === 'table' &&
+        block.head.start < boundary && block.head.end === boundary)) visible -= 1;
+  }
+  const more = lines.length - visible;
+  const preview = () => choiceMessageNodes(doc, lines.slice(0, visible).join('\n'));
+  words.append(...preview());
+  row.append(words);
+  if (!more && !truncated) return;
+
+  const extra = `${more}${truncated ? '+' : ''} more ${more === 1 && !truncated ? 'line' : 'lines'}`;
+  const label = more ? `Whole message · ${extra} ›` : 'Whole message ›';
+  const button = element(doc, 'button', 'cover-stands-more cover-choice-more', label);
+  words.id = `cover-choice-words-${++coverFoldSerial}`;
+  button.type = 'button';
+  button.setAttribute('aria-controls', words.id);
+  button.setAttribute('aria-expanded', 'false');
+  let expanded = false;
+  button.onclick = event => {
+    event.stopPropagation();
+    expanded = !expanded;
+    words.replaceChildren(...(expanded ? choiceMessageNodes(doc, body) : preview()));
+    if (expanded && truncated) {
+      words.append(linkNode(doc, 'Open the whole message', {
+        route: { kind: 'topic', id: topicId, message: messageId }, written: true,
+      }));
+    }
+    button.setAttribute('aria-expanded', String(expanded));
+    button.textContent = expanded ? 'Show less ‹' : label;
+  };
+  button.onkeydown = event => event.stopPropagation();
+  row.append(button);
+}
+
 // Render the Markdown between chart fences with its original source offsets.
 function coverStands(doc, text, cover, context, quote, readerWait) {
   const words = element(doc, 'span', 'cover-words cover-stands');
@@ -818,6 +889,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.append(node); return node;
   };
   const payload = cover.payload;
+  const canAccept = payload && !payload.done && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
+    payload.message_id && coverActions;
   const drawPayload = () => {
     const row = line('cover-payload', [payload, cover.owner, ctx.ownerName, ctx.acceptedByName]);
 
@@ -831,10 +904,21 @@ export function coverSheet(doc, cover, context, previous = null) {
     row.append(image || kind, anchor || title);
     const credit = coverCredit(doc, payload, ctx);
     if (credit) row.append(credit);
+    const context = payload.choice_context;
+    if (canAccept && context && (context.truncated || context.body.trim() !== payload.text)) {
+      drawChoiceMessage(doc, row, context, ctx.topicId, payload.message_id);
+    }
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
-    acceptance.dataset.state = done ? 'done' : 'proposed';
-    if (done) {
+    acceptance.dataset.state = done?.how === 'release' ? 'live' : done ? 'done' : 'proposed';
+    if (done?.how === 'release') {
+      const route = done.message_id ? { kind: 'topic', id: done.topic_id, message: done.message_id }
+        : { kind: 'item', id: done.workspace_id, item: String(done.item) };
+      const live = linkNode(doc, '', { route, written: true });
+      live.classList.add('cover-payload-accepted');
+      live.append(glyph('kept', doc, 15), ' ', liveWords(done));
+      acceptance.append(live);
+    } else if (done) {
       const accepted = done.message_id ? linkNode(doc, '', {
         route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
       }) : element(doc, 'span');
@@ -842,7 +926,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       accepted.append(glyph('kept', doc, 15), ' Accepted');
       if (Number.isSafeInteger(done.at_ms)) accepted.append(' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);
-    } else if (!ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner && payload.message_id && coverActions) {
+    } else if (canAccept) {
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
@@ -889,6 +973,9 @@ export function coverSheet(doc, cover, context, previous = null) {
   const waits = cover.waiting ?? [];
   const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
   const readerWait = waits.some(isReaderWait);
+  const choiceCard = canAccept || waits.some(wait => !wait.met && isReaderWait(wait) &&
+    (wait.ask_id || wait.go_ahead || hasChoiceOptions(wait)));
+  sheet.toggleAttribute('data-cover-choice-card', Boolean(choiceCard));
   const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
   if (stands) {
     const row = line('cover-heading', [cover.stands, cover.chart_asks, view?.nature, coverFoldParts.has(stands) && coverWaitPositions.has(stands)]);
@@ -993,6 +1080,9 @@ export function coverSheet(doc, cover, context, previous = null) {
       row.dataset.askSeq = String(wait.ask_seq);
       row.dataset.askRevision = String(wait.revision);
     }
+    const context = wait.ask_context;
+    const ask = !met && isReaderWait(wait) && context && (context.truncated || context.body.trim() !== wait.text)
+      ? context : null;
     const words = element(doc, 'span', 'cover-words');
     words.append(...inlineNodes(wait.text, { doc }));
     const links = words.querySelectorAll('a');
@@ -1006,7 +1096,17 @@ export function coverSheet(doc, cover, context, previous = null) {
       link.classList.add('ask-choice-chip', 'cover-wait-link');
       link.textContent = linkText + (link.target === '_blank' ? ' ↗' : '');
     }
-    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx), ' ', quotable(words, `wait.${index}`, wait.text));
+    row.append(waitsLabel(doc, wait.actor_id ?? cover.owner, wait, ctx));
+    if (ask) {
+      if (!ask.body.includes(wait.text) && ask.revision === wait.revision) {
+        row.append(' ', quotable(words, `wait.${index}`, wait.text));
+      }
+      drawChoiceMessage(doc, row, ask, ctx.topicId, wait.ask_id);
+    }
+    else {
+      row.append(' ', quotable(words, `wait.${index}`, wait.text));
+      if (!choiceCard || !isReaderWait(wait)) addWaitFold(doc, row, words);
+    }
     if (wait.ask_id && wait.actor_id === ctx.viewer) {
       watchAnswerFeedback(row, () => {
         const settled = row.dataset.waitRecorded === 'true' || waitingAnswered(doc, wait);
@@ -1022,7 +1122,6 @@ export function coverSheet(doc, cover, context, previous = null) {
         label.replaceChildren(...replacement.childNodes);
       });
     }
-    addWaitFold(doc, row, words);
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
     const choices = choiceControls(doc, wait, waitContext);
@@ -1154,6 +1253,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     for (const { node } of availableWaits) node.remove();
     const waitSections = placeReaderWaits(doc, previous, readerWaits, waitBox, kept.waitSections);
     previous.dataset.done = sheet.dataset.done;
+    previous.toggleAttribute('data-cover-choice-card', Boolean(choiceCard));
     if (quote) previous.dataset.coverQuoteRevision = sheet.dataset.coverQuoteRevision;
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 """Isolated Team cards with real Core reads and synthetic hosted receipts."""
 
 import json
@@ -53,6 +55,9 @@ class TeamPreview(TeamCase):
     def prepare_team(self):
         now = int(time.time() * 1000)
         self.create_topic()
+        if "--long-receipt-topic" in sys.argv:
+            self.sql("UPDATE topics SET title=? WHERE id='t1'",
+                     ("A long coordination topic for the build team with the browser evidence and remaining review notes",))
         self.sql("UPDATE actors SET name='Tony' WHERE id='owner'")
         self.sql("UPDATE actors SET name='Builder' WHERE id='agent-a'")
         if "--long-agent" in sys.argv:
@@ -311,7 +316,8 @@ def main():
                             "default": "Keep", "reason": None,
                         }]})
                     answer = {"second": second}
-                elif request["method"] == "agent-card-waits":
+                elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
+                    split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
 
                     def ask(actor, text, offset, options, go_ahead=False):
@@ -322,7 +328,7 @@ def main():
                                                  "reason": None if options else "This asks for a go-ahead."}]})
 
                     first = ask("agent-a", "When should this ship?", 0, ["Tonight", "Tomorrow"])
-                    other = ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
+                    other = None if split else ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
                     go = ask("agent-a", "Go ahead with the follow-up?", 2, [], go_ahead=True)
                     preview = case.post("The revised mock", ms=now + 3, actor="agent-a",
                                         divergence_reason="The preview is a separate dossier.")
@@ -331,6 +337,20 @@ def main():
                         {"payload": {"text": "Review the revised mock", "kind": "preview", "message_id": preview}},
                         {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"first": first, "other": other, "go": go, "preview": preview}
+                    if split:
+                        case.committed(case.on(ships_in_releases=True))
+                        answer["item"] = case.add("Ship the revised mock", size="small",
+                                                  sources=[{"message_id": preview}])
+                        for offset, text in enumerate(("Color samples", "Second page"), 4):
+                            pending = case.post(text, ms=now + offset, actor="agent-a",
+                                                divergence_reason="A separate delivery.")
+                            pending_cover = case.store.view("agent-a", "dossier_cover", {"message_id": pending})
+                            case.committed(case.command("stack.cover",
+                                {"payload": {"text": text, "kind": "page", "message_id": pending}},
+                                {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="agent-a"))
+                elif request["method"] == "record-dossier-preview-release":
+                    answer = case.store.record_release({"release": 9, "commit": "%040x" % 9,
+                        "items": [request["item"]], "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy"})
                 elif request["method"] == "agent-card-written-waits":
                     now = int(time.time() * 1000)
                     written = []

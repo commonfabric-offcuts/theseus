@@ -5549,7 +5549,7 @@ test('847, 852 and 879 outcome home keeps Team, Notebook and pencil without a ri
   assert.deepEqual(shown,['prs','images','previews']);
   assert.ok(nodes.some(node=>node.href==='https://example.test/preview/835'));
   assert.ok(nodes.some(node=>node.href==='https://github.com/example/project/pull/835'));
-  assert.equal(nodes.filter(node=>node.href==='?topic=t1&message=retained835').length,1,'the image keeps its message destination; retired Starred and outcome Waiting do not appear');
+  assert.equal(nodes.filter(node=>node.href==='?image=image835&message=retained835').length,1,'the image address carries its message and attachment; retired Starred and outcome Waiting do not appear');
   assert.equal(thumbnails.length,1);
   assert.equal(await thumbnails[0](),'fixture image bytes','right-rail image uses the current page media reader');
   assert.equal(rail.sections.get('images').details.hidden,false,'the topic rail still reads current context');

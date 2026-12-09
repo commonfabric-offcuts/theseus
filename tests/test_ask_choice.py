@@ -25,10 +25,10 @@ class AskChoiceCase(fixtures.ReaderCase):
                 self.assertEqual(_ask_wait_text(body), expected)
 
     def ask(self, *, topic="t1", people=("owner",), options=("First", "Second"), go_ahead=False, parent=None, sender="agent-a",
-            default=None):
+            default=None, body="Which option?"):
         cover = self.store.view(sender, "dossier_cover", {"message_id": parent}) if parent else None
         args = {
-            "body": "Which option?", "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
+            "body": body, "addressees": list(people), "intent": "ask", "go_ahead": go_ahead,
             "ask_wait": {
                 "root_id": cover["root_id"] if cover else None,
                 "cover_revision": cover["cover_revision"] if cover else 0,
@@ -314,6 +314,34 @@ class AskChoiceCase(fixtures.ReaderCase):
                          [self.source({"kind": "message", "id": ask})["seq"] for ask in (newer, older)])
         other = self.store.view("agent-b", "dossier_cover", {"message_id": root})["cover"]
         self.assertTrue(all("ask_seq" not in row for row in other["waiting"]))
+
+    def test_cover_projects_current_body_for_the_asked_reader_only(self):
+        self.participation("other-reader", True)
+        root = self.opening["id"]
+        body = "Which option?\n\n**The second route is shorter.**"
+        ask = self.ask(parent=root, body=body)
+
+        def wait(actor="owner"):
+            cover = self.store.view(actor, "dossier_cover", {"message_id": root})["cover"]
+            return next(row for row in cover["waiting"] if row.get("ask_id") == ask)
+
+        self.assertEqual(wait()["ask_context"], {"body": body, "revision": 1, "truncated": False})
+        self.assertNotIn("ask_context", wait("other-reader"))
+        self.assertNotIn("ask_context", wait("agent-a"))
+        with mock.patch("aim_next.cover_values.withheld", side_effect=lambda source: source == ask):
+            self.assertNotIn("ask_context", wait())
+        raw = self.source({"kind": "message", "id": ask})["body"]
+        self.committed(self.command("message.edit", {"body": raw + "\n\n" + "x" * 9000},
+                                    target={"message_id": ask}, expected={"message_revision": 1},
+                                    actor="agent-a"))
+        context = wait()["ask_context"]
+        self.assertEqual(context["revision"], 2)
+        self.assertTrue(context["body"].startswith(body))
+        self.assertLess(len(context["body"]), 9000)
+        self.assertTrue(context["truncated"])
+        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertFalse(cover and any("ask_context" in row for row in cover["waiting"]))
 
     def test_failure_after_link_update_rolls_back_reply_wait_and_receipt(self):
         ask = self.ask()
