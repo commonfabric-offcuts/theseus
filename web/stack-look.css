@@ -1615,7 +1615,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* The window's real scrollers keep the remainder of a wheel gesture. The
    wheel listener owns headers, short content and other non-scrollers. */
-:is(#message-windows,#reader) :where(*){overscroll-behavior:contain}
+:is(#message-windows,#reader) :where(*),
+.message-menu-list[data-window-controls],.message-menu-list[data-window-controls] :where(*){overscroll-behavior:contain}
 .message-bar[data-window-controls],html body>.message-menu-list[data-window-controls]{z-index:61}
 .message-window{
   position:absolute;inset:0 auto auto 0;display:grid;

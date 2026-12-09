@@ -35,10 +35,27 @@ function canScroll(target, boundary, x, y) {
   return false;
 }
 
+function wheelTarget(event) {
+  return event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+}
+
+function keepWithin(event, target, boundary) {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
+  const { x, y } = wheelDeltas(event, boundary);
+  if ((x || y) && !canScroll(target, boundary, x, y)) event.preventDefault();
+}
+
+// The message toolbar and its menu are positioned beside the window in the
+// page layer. The existing owner mark distinguishes them from feed controls.
+export function keepWindowControlsScroll(control) {
+  control.addEventListener('wheel', event => {
+    if (control.hasAttribute('data-window-controls')) keepWithin(event, wheelTarget(event), control);
+  }, { passive: false });
+}
+
 export function keepWindowScroll(layer, reader) {
   const keep = event => {
-    if (event.defaultPrevented || event.ctrlKey || event.metaKey) return;
-    const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+    const target = wheelTarget(event);
     if (!target) return;
     const surface = event.currentTarget === layer ? target.closest('#message-windows > *') : reader;
     if (!surface || !event.currentTarget.contains(surface)) return;
@@ -47,9 +64,7 @@ export function keepWindowScroll(layer, reader) {
       const box = reader.getBoundingClientRect();
       if (event.clientX < box.left || event.clientX >= box.right || event.clientY < box.top || event.clientY >= box.bottom) return;
     }
-    const boundary = target.closest(chrome) ?? surface;
-    const { x, y } = wheelDeltas(event, boundary);
-    if ((x || y) && !canScroll(target, boundary, x, y)) event.preventDefault();
+    keepWithin(event, target, target.closest(chrome) ?? surface);
   };
   layer?.addEventListener('wheel', keep, { passive: false });
   reader?.addEventListener('wheel', keep, { passive: false });

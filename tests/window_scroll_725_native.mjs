@@ -128,6 +128,14 @@ try {
     await settled();
     await wheel(shortWindow.locator('.message-window-body'), 0, 200, 'short message does not pass the wheel through');
     await wheel(shortWindow.locator('.message-window-body'), -180, 0, 'short message sideways swipe folds nothing');
+    await shortWindow.locator('.message-preview').hover();
+    const windowBar = page.locator('.message-bar[data-window-controls]:visible');
+    await wheel(windowBar, 0, 180, 'floating message toolbar contains a wheel');
+    await windowBar.getByRole('button', { name: 'More for this message' }).click();
+    const windowMenu = page.locator('.message-menu-list[data-window-controls]:visible');
+    await wheel(windowMenu, 0, 180, 'floating message menu contains a wheel');
+    await page.keyboard.press('Escape');
+    await windowMenu.waitFor({ state: 'hidden' });
     await shortWindow.locator('.message-window-close').click();
 
     const cover = page.locator(`#messages [data-dossier="${root}"] > .dossier-cover`);
