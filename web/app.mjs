@@ -8027,8 +8027,8 @@ function topicVisitingAgents() {
     Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
 }
 function paintVisitorRecipients() {
-  if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice(); }
-  if (inline?.editor) { inline.paintRecipients(); inline.paintChoice(); }
+  if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice?.(); }
+  if (inline?.editor) { inline.paintRecipients(); inline.paintChoice?.(); }
   cardReplies?.paint();
 }
 // The topic's people a message can be to, as names tapped once: everyone in it but the reader.

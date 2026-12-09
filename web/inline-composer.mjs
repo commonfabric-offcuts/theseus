@@ -700,7 +700,7 @@ export class InlineComposer {
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
       this.input?.paintMentionProblem(null);
-      this.visitorAddresses(editor, []);
+      this.visitorAddresses?.(editor, []);
       if (editor) this.paintKind();
       return;
     }
@@ -709,7 +709,7 @@ export class InlineComposer {
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
     if (day) report(null);
     const names = day ? [day.id] : this.names(editor, report);
-    this.visitorAddresses(editor, day || readOnly ? [] : undefined);
+    this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
     paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
@@ -902,7 +902,7 @@ export class InlineComposer {
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.bar.holdSend()) return;
-    const addVisitor = !this.agentDay && this.visitorAddresses(editor);
+    const addVisitor = !this.agentDay && this.visitorAddresses?.(editor);
     if (addVisitor) { addVisitor.focus(); return; }
     if (this.agentDay && editor.draft.body.trimStart().startsWith('@')) {
       this.notice('Start with the message text. This form already addresses the agent.', p, editor);

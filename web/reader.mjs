@@ -1168,7 +1168,7 @@ export class Reader {
   paintChoice() {
     const editor = this.sessions?.reply, row = this.$('intent-row'), place = this.mode === 'note' ? null : this.place(editor), note = this.$('destination-note');
     note.textContent = place?.note ?? ''; note.hidden = !place?.note;
-    this.visitorAddresses(editor);
+    this.visitorAddresses?.(editor);
     if (!editor || this.mode === 'note') {
       this.input?.paintMentionProblem(null);
       clearChoice(row, this.field, this.$('send-reply'), this.$('who-sentence'), this.$('writing-to'));
@@ -1542,7 +1542,7 @@ export class Reader {
     }
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).
     if (this.compose.holdSend()) return;
-    const addVisitor = this.visitorAddresses(editor);
+    const addVisitor = this.visitorAddresses?.(editor);
     if (addVisitor) { addVisitor.focus(); return; }
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
