@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from email import policy
 from email.errors import InvalidBase64CharactersDefect, InvalidBase64LengthDefect, MultipartInvariantViolationDefect
+from email.message import Message
 from email.parser import BytesHeaderParser, BytesParser
 import fcntl
 import hashlib
@@ -47,6 +48,7 @@ MESSAGE_LIMIT = 160 * 1024 * 1024
 INLINE_IMAGE_LIMIT = 20 * 1024
 CID_REFERENCE = re.compile(r"""cid:([^"'<>\s)]+)""", re.I)
 MEDIA_TYPE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
+ATTACHED_MAIL_POLICY = policy.SMTP.clone(refold_source='none')
 IDLE_SECONDS = 12
 BINDING_RETRY_MAX_SECONDS = 30
 RETRY_SECONDS = 3
@@ -430,14 +432,34 @@ class MailAttachment(NamedTuple):
     data: bytes
 
 
-def attachment_parts(message):
-    for part in message.walk():
-        name = part.get_filename()
-        inline_image = part.get_content_maintype() == 'image' and part.get('Content-ID') is not None
-        if name or part.get_content_disposition() == 'attachment' or inline_image:
-            # A display name is data. It never becomes a filesystem path.
-            name = bounded_header(name or 'attachment', 256).replace('\x00', ' ')
-            yield part, name
+def attachment_parts(part):
+    name = part.get_filename()
+    inline_image = part.get_content_maintype() == 'image' and part.get('Content-ID') is not None
+    if name or part.get_content_disposition() == 'attachment' or inline_image:
+        # A display name is data. It never becomes a filesystem path.
+        name = bounded_header(name or 'attachment', 256).replace('\x00', ' ')
+        yield part, name
+        if part.get_content_type() == 'message/rfc822':
+            # Files inside the attached email belong to that file.
+            return
+    for child in part.iter_parts():
+        yield from attachment_parts(child)
+
+
+def attachment_data(part, content_type):
+    if content_type != 'message/rfc822':
+        return part.get_payload(decode=True)
+    # The email parser represents this type as one nested Message.
+    payload = part.get_payload()
+    encoding = str(part.get('Content-Transfer-Encoding', '7bit')).strip().lower()
+    if encoding not in {'7bit', '8bit', 'binary'}:
+        return None
+    if not isinstance(payload, list) or len(payload) != 1 or not isinstance(payload[0], Message):
+        return None
+    try:
+        return payload[0].as_bytes(policy=ATTACHED_MAIL_POLICY)
+    except (ValueError, TypeError):
+        return None
 
 
 def referenced_images(message):
@@ -463,7 +485,7 @@ def collect_attachments(message, *, truncated, approved):
         elif truncated:
             reason = 'email exceeded the preview limit'
         else:
-            data = part.get_payload(decode=True)
+            data = attachment_data(part, content_type)
             cid = str(part.get('Content-ID', '')).strip().removeprefix('<').removesuffix('>')
             if data is None or any(isinstance(defect, (InvalidBase64CharactersDefect, InvalidBase64LengthDefect))
                                    for defect in part.defects):

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from email import policy
 from email.message import EmailMessage
 import fcntl
 import hashlib
@@ -377,6 +378,24 @@ class MailWatcherTest(unittest.TestCase):
         self.assertIn('over-total.pdf (Not attached: over 100 MB total)', preview)
         self.assertIn('after-total.pdf (Not attached: over 100 MB total)', preview)
         self.assertEqual([(file.name, len(file.data)) for file in attachments], files[1:5])
+
+    def test_attached_email_counts_against_both_size_limits(self):
+        original = EmailMessage(policy=policy.SMTP)
+        original.set_content('The attached email.')
+        message = EmailMessage(policy=policy.SMTP)
+        message.set_content('Forwarding the original as a file.')
+        message.add_attachment(b'%PDF-1.7', maintype='application', subtype='pdf', filename='cover.pdf')
+        message.add_attachment(original, filename='original.eml')
+        raw = message.as_bytes()
+        size = len(original.as_bytes())
+        with patch.object(watcher, 'ATTACHMENT_BYTES', size - 1):
+            preview, _, attachments = watcher.message_preview(raw)
+        self.assertIn('original.eml (Not attached: over 25 MB)', preview)
+        self.assertEqual([file.name for file in attachments], ['cover.pdf'])
+        with patch.object(watcher, 'EMAIL_ATTACHMENT_BYTES', size + len(b'%PDF-1.7') - 1):
+            preview, _, attachments = watcher.message_preview(raw)
+        self.assertIn('original.eml (Not attached: over 100 MB total)', preview)
+        self.assertEqual([file.name for file in attachments], ['cover.pdf'])
 
     def test_truncated_mail_never_uploads_a_partial_attachment(self):
         raw = email_with_attachment()
@@ -981,19 +1000,29 @@ class MailCoreTest(unittest.TestCase):
             # Exercise real uploads followed by the CLI's addressed post and
             # CLI downloads. A lost media receipt and a lost post receipt
             # must each replay their original operation.
+            original = EmailMessage(policy=policy.SMTP)
+            original['From'] = 'original@example.test'
+            original['Subject'] = 'Original message'
+            original.set_content('This is the original email.')
+            original.add_attachment(b'inner report', maintype='application', subtype='pdf', filename='inner.pdf')
             files = {
-                'Report.pdf': ('pdf', b'%PDF-1.7\nfixture\x00\n'),
-                'Plan.xlsx': ('vnd.openxmlformats-officedocument.spreadsheetml.sheet', b'PK\x03\x04fixture\x00'),
+                'Report.pdf': ('application/pdf', b'%PDF-1.7\nfixture\x00\n'),
+                'Plan.xlsx': ('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', b'PK\x03\x04fixture\x00'),
+                'original.eml': ('message/rfc822', original.as_bytes()),
             }
 
             def attached_mail(sender):
-                message = EmailMessage()
+                message = EmailMessage(policy=policy.SMTP)
                 message['From'] = sender
-                message['Subject'] = 'Two files'
+                message['Subject'] = 'Three files'
                 message['Authentication-Results'] = GMAIL_DMARC
-                message.set_content('The report and plan are attached.')
-                for name, (subtype, data) in files.items():
-                    message.add_attachment(data, maintype='application', subtype=subtype, filename=name)
+                message.set_content('The report, plan and original email are attached.')
+                for name, (content_type, data) in files.items():
+                    if content_type == 'message/rfc822':
+                        message.add_attachment(original, filename=name)
+                    else:
+                        maintype, subtype = content_type.split('/')
+                        message.add_attachment(data, maintype=maintype, subtype=subtype, filename=name)
                 return message.as_bytes()
 
             inbox = TestInbox()
@@ -1007,7 +1036,7 @@ class MailCoreTest(unittest.TestCase):
                 outcome = actual_upload(store, actor, envelope, stream)
                 self.assertEqual(outcome['status'], 'committed', outcome)
                 exposed_ids.append(envelope['target']['media_id'])
-                if len(exposed_ids) == 2:
+                if len(exposed_ids) == len(files):
                     raise StoreError('Isolated lost upload receipt')
                 return outcome
 
@@ -1033,16 +1062,18 @@ class MailCoreTest(unittest.TestCase):
             self.assertEqual(json.loads(cursor.read_text())['uid'], 23)
 
             sent = core.view('kalyan', 'topic_messages', {'topic_id': topic})['items']
-            [approved] = [message for message in sent if 'Subject: Two files' in message['body']]
+            [approved] = [message for message in sent if 'Subject: Three files' in message['body']]
             [held] = [message for message in sent if message['body'].startswith('Held: an email from other@example.test')]
-            self.assertEqual(len(approved['attachments']), 2)
+            self.assertEqual([item['name'] for item in approved['attachments']], list(files))
             self.assertEqual(held['attachments'], [])
             self.assertNotIn('mail_delivery', held)
-            self.assertNotIn('The report and plan are attached.', held['body'])
-            for name, (subtype, data) in files.items():
+            self.assertNotIn('The report, plan and original email are attached.', held['body'])
+            self.assertNotIn('inner.pdf', approved['body'])
+            self.assertNotIn('inner.pdf', held['body'])
+            for name, (content_type, data) in files.items():
                 self.assertIn(name + ' (Not attached: sender not approved)', held['body'])
                 [attachment] = [item for item in approved['attachments'] if item['name'] == name]
-                self.assertEqual(attachment['content_type'], f'application/{subtype}')
+                self.assertEqual(attachment['content_type'], content_type)
                 output = root / ('retrieved-' + name)
                 fetched = subprocess.run(['/usr/bin/python3', '-I', str(cli), '--profile', str(kalyan),
                                           'attachment', attachment['id'], '--message', approved['id'],
