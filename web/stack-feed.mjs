@@ -341,7 +341,9 @@ export class StackFeed {
       return { message_id: id, placed: acts.placed ?? null, place_revision: acts.place_revision ?? 0, at_ms: latest + making.length - index };
     }), ...listed];
   }
-  arrange(reading, quietMotion, arrivals) {
+  arrange(reading, quietMotion) {
+    const arrivals = this.arrivalIds;
+    this.arrivalIds = null;
     const before = this.arrangeMessages;
     this.arrangeMessages = this.messages();
     try {
@@ -1060,8 +1062,9 @@ export class StackFeed {
     const newest = items.reduce((most, item) => Math.max(most, item.seq), 0);
     const mine = this.newestSeen === null ? []
       : items.filter(item => item.seq > this.newestSeen && item.author_id === this.viewer && (item.reply_to || this.actsOf(item.id).joined));
+    this.arrivalIds = arrivals;
     for (const item of mine) this.state.kept.add(item.id);
-    this.arrange(reading, undefined, arrivals);
+    this.arrange(reading);
     this.newestSeen = Math.max(this.newestSeen ?? newest, newest);
     for (const item of mine) this.deal(item);
   }
