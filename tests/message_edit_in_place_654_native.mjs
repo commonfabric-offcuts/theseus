@@ -58,7 +58,7 @@ function inkBands(bytes, rgb) {
   return bands.filter(([top, end]) => end - top >= 3).map(([top]) => top);
 }
 
-async function check(page, card, value, key, press, { mobile = false, reader = false } = {}) {
+async function check(page, card, value, key, press, { mobile = false, reader = false, popout = false } = {}) {
   const words = reader ? card.locator('#source-body') : card.locator(':scope > .message-preview');
   const field = reader ? card.locator('#message-edit-field') : card.locator('.message-edit-in-card textarea');
   const point = await pointAt(words, word, 4);
@@ -92,7 +92,7 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
   const capture = name => page.screenshot({ path: join(output, key + '-' + name + '.png'),
     clip: { x: Math.floor(frame.x), y: Math.floor(frame.y),
       width: Math.min(Math.ceil(frame.width) + 1, Math.floor(page.viewportSize().width - frame.x)),
-      height: Math.min(205, Math.floor(880 - frame.y)) },
+      height: Math.min(popout ? 310 : 205, Math.floor(880 - frame.y)) },
     caret: 'initial' });
   await capture('before');
   const basePixels = value === plain ? await page.screenshot({ clip }) : null;
@@ -126,6 +126,24 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
     const inset = reader ? await words.evaluate(el => parseFloat(getComputedStyle(el).paddingLeft)) : 0;
     assert.ok(Math.abs(before.x + inset - after.x) <= 1);
     results.push({ key, baseRows, editRows, caret: await field.evaluate(node => node.selectionStart) });
+  }
+  const draftLabel = card.locator('.message-edit-status');
+  const label = await draftLabel.evaluate(node => {
+    const rect = node.getBoundingClientRect(), detail = node.querySelector('.message-edit-draft-detail').getBoundingClientRect();
+    return { title: node.title, full: detail.y < rect.bottom, oneLine: rect.height <= parseFloat(getComputedStyle(node).lineHeight) + 1 };
+  });
+  assert.equal(label.title, 'Editing · kept as a draft');
+  assert.equal(label.oneLine, true);
+  if (popout || mobile && !reader) assert.equal(label.full, false, JSON.stringify({ key, label }));
+  if (!mobile && !popout) assert.equal(label.full, true, JSON.stringify({ key, label }));
+  if (popout) {
+    const fullyVisible = await card.evaluate(node => {
+      const body = node.closest('.message-window-body').getBoundingClientRect();
+      const field = node.querySelector('.message-edit-field').getBoundingClientRect();
+      const controls = node.querySelector('.message-edit-actions').getBoundingClientRect();
+      return field.top >= body.top && controls.bottom <= body.bottom;
+    });
+    assert.equal(fullyVisible, true, 'the pop-out shows the words and both edit controls');
   }
   await capture('editing');
   if (mobile) {
@@ -250,10 +268,10 @@ try {
         const original = await floating.boundingBox();
         await page.mouse.move(grip.x + 8, grip.y + 8);
         await page.mouse.down();
-        await page.mouse.move(grip.x + 8 + 288 - original.width, grip.y + 8, { steps: 8 });
+        await page.mouse.move(grip.x + 8 + 288 - original.width, grip.y + 108, { steps: 8 });
         await page.mouse.up();
         assert.equal(Math.round((await floating.boundingBox()).width), 288);
-        await check(page, floating.locator(`.message-card[data-id="${standalone}"]`), plain, key + '-window-288', dbl);
+        await check(page, floating.locator(`.message-card[data-id="${standalone}"]`), plain, key + '-window-288', dbl, { popout: true });
       }
       await go('&message=' + standalone);
       const reader = page.locator('#reader[open]');

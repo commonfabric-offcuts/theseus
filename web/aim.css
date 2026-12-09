@@ -1629,10 +1629,15 @@ textarea.message-edit-field:focus-visible{outline:none}
 }
 .message-edit-in-card .message-edit-conflict{background:transparent}
 .message-edit-bar{
-  display:flex;align-items:baseline;gap:.4rem;min-width:0;
+  display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.4rem;min-width:0;
   font:.75rem/1.4 ui-monospace,SFMono-Regular,Menlo,monospace
 }
+.message-edit-feedback{display:flex;flex:1 1 100%;flex-wrap:wrap;align-items:baseline;gap:0 .4rem;min-width:0}
+.message-edit-bar[data-draft-label]>.message-edit-feedback{flex:1 1 0}
+.message-edit-actions{display:flex;gap:.4rem;margin-inline-start:auto}
 .message-edit-status{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--muted)}
+.message-edit-bar[data-draft-label] .message-edit-status{max-block-size:1.4em;overflow:hidden;overflow-wrap:normal}
+.message-edit-draft-detail{display:inline-block;white-space:nowrap}
 .message-edit-status:is([data-state=busy],[data-state=uncertain],[data-state=failed],[data-state=refused]){color:var(--ink)}
 .message-edit-bar button{
   flex:none;min-height:1.65rem;padding:0 .2rem;border:0;background:none;color:inherit

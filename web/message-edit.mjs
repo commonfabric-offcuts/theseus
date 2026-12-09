@@ -44,6 +44,7 @@ export function focusMessageEdit(field, point = null) {
 }
 
 export const SAY = {
+  draft: 'Editing · kept as a draft',
   saving: 'Saving…',
   conflict: 'This message was edited elsewhere',
   uncertain: 'Not known whether this was saved: Theseus did not confirm it.',
@@ -86,6 +87,7 @@ export class MessageEdit {
     this.conflictBox.append(this.savedWords, this.mine, this.useSaved);
     this.status = node('span', 'message-edit-status');
     this.status.setAttribute('role', 'status');
+    this.draftDetail = node('span', 'message-edit-draft-detail', '· kept as a draft');
     this.retry = control('Try again', 'retry');
     this.retry.onclick = () => writing.retry();
     this.here = control('Edit here', 'here', 'quiet');
@@ -99,9 +101,13 @@ export class MessageEdit {
     this.save.setAttribute('aria-label', 'Save the edit');
     this.save.title = 'Save the edit (⌘ Return)';
     this.save.onclick = () => writing.save();
-    const bar = node('div', 'message-edit-bar');
-    bar.append(this.status, this.here, this.retry, this.cancel, this.save);
-    host.replaceChildren(this.field, this.conflictBox, bar);
+    const feedback = node('div', 'message-edit-feedback');
+    feedback.append(this.status, this.here, this.retry);
+    const actions = node('div', 'message-edit-actions');
+    actions.append(this.cancel, this.save);
+    this.bar = node('div', 'message-edit-bar');
+    this.bar.append(feedback, actions);
+    host.replaceChildren(this.field, this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
     this.paint();
@@ -126,11 +132,23 @@ export class MessageEdit {
     this.retry.hidden = !pendingAgain;
     this.here.hidden = !w.elsewhere || w.readOnly;
     this.status.classList.toggle('message-edit-conflict-title', state === 'conflict');
-    this.status.textContent = state === 'conflict' ? SAY.conflict : state === 'saving' ? SAY.saving
+    const status = state === 'conflict' ? SAY.conflict : state === 'saving' ? SAY.saving
       : state === 'uncertain' ? SAY.uncertain : state === 'busy' ? SAY.busy
       : state === 'failed' ? `Not saved: ${w.error}` : state === 'refused' ? w.error
       : w.journalError ? `This device could not keep the edit: ${w.journalError}` : w.elsewhere ? SAY.elsewhere
-      : state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : 'Editing · kept as a draft';
+      : state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : SAY.draft;
+    const showDraft = status === SAY.draft;
+    this.bar.toggleAttribute('data-draft-label', showDraft);
+    if (showDraft) {
+      if (this.status.textContent !== SAY.draft) {
+        this.status.textContent = '';
+        this.status.replaceChildren('Editing ', this.draftDetail);
+      }
+      this.status.title = SAY.draft;
+    } else {
+      if (this.status.textContent !== status) this.status.textContent = status;
+      this.status.removeAttribute('title');
+    }
     this.status.dataset.state = w.elsewhere && state === 'editing' ? 'elsewhere' : state;
     // Save is the one way to send: off while sending, while the words are
     // blank, in a conflict (its own choices stand in), after a refusal that
