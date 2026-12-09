@@ -1653,7 +1653,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window-body>.message-fold>.fold-line{display:none}
 .message-window-footer{grid-row:3;padding:.35rem .6rem .55rem;background:#080909;color:#eff2f2}
 .message-window-history{margin-bottom:.35rem}
-.message-window-footer-actions{display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
+.message-window-footer-actions:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
+.message-window-footer:not(:has(>:not([hidden]))),.cover-window-message-footer:not(:has(>:not([hidden]))){display:none}
 .message-window-footer:has(>.card-reply-composer:not([hidden]))>.message-window-footer-actions{display:none}
 .message-window-thumbs>.message-reactions:has(>[data-thumb-chip]){display:flex;margin:0}
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)>.message-reactions

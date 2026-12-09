@@ -249,6 +249,7 @@ export class MessageWindows {
     reply.setAttribute('aria-label', reply.title);
     reply.append(glyph('reply', doc, 18));
     const footerActions = element(doc, 'div', 'message-window-footer-actions');
+    footerActions.hidden = this.messages().get(id)?.author_id === this.viewer;
     const thumbs = element(doc, 'div', 'message-window-thumbs');
     footerActions.append(thumbs, reply);
     footerActions.onclick = event => event.stopPropagation();
