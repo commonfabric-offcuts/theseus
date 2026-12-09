@@ -1,16 +1,44 @@
 import { showLine } from './lines.mjs';
 import { routeHref } from './topic-navigation.mjs';
 
+const titleCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function fitTopicTitle(title, full) {
+  title.textContent = full;
+  const range = title.ownerDocument.createRange();
+  const width = title.getBoundingClientRect().width;
+  const fits = () => {
+    range.selectNodeContents(title);
+    return range.getBoundingClientRect().width <= width;
+  };
+  if (fits()) return;
+
+  const breaks = Array.from(titleCharacters.segment(full), part => part.index);
+  const shortened = length => full.slice(0, breaks[length]).trimEnd() + '…';
+  let low = 0, high = breaks.length - 1;
+  while (low < high) {
+    const length = Math.ceil((low + high) / 2);
+    title.textContent = shortened(length);
+    if (fits()) low = length;
+    else high = length - 1;
+  }
+  title.textContent = shortened(low);
+}
+
 export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
   const doc = notice.ownerDocument, win = doc.defaultView;
   const receipt = doc.createElement('span');
   receipt.className = 'agent-send-receipt';
+  const fullDestination = doc.createElement('span');
+  fullDestination.className = 'sr-only';
+  fullDestination.textContent = `Sent to ${agent} in “${topic.title}”.`;
   const destination = doc.createElement('span');
   destination.className = 'agent-send-destination';
+  destination.setAttribute('aria-hidden', 'true');
   const name = doc.createElement('span');
   name.textContent = name.title = agent;
   const title = doc.createElement('span');
-  title.textContent = title.title = topic.title;
+  title.title = topic.title;
   destination.append('Sent to\u00a0', name, '\u00a0in\u00a0“', title, '”.');
 
   const reply = doc.createElement('span');
@@ -24,8 +52,10 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
     else open(topic.id, message, link);
   };
   reply.append('The reply comes back in that dossier. ', link);
-  receipt.append(destination, ' ', reply);
+  receipt.append(fullDestination, destination, ' ', reply);
   showLine(notice, receipt);
+  const fitTitle = () => fitTopicTitle(title, topic.title);
+  fitTitle();
 
   const events = new AbortController();
   const options = { signal: events.signal };
@@ -71,6 +101,7 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
   }, options);
   notice.addEventListener('focusin', () => { focus = true; updateTimer(); }, options);
   notice.addEventListener('focusout', event => { focus = notice.contains(event.relatedTarget); updateTimer(); }, options);
+  win.addEventListener('resize', fitTitle, options);
   win.addEventListener('pagehide', clear, options);
   updateTimer();
   return clear;

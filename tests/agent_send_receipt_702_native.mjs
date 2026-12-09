@@ -62,10 +62,10 @@ try {
       assert.equal(await open.count(), 0, 'an unsuccessful send has no receipt link');
 
       await send('First receipt has time to read.');
-      assert.equal((await receipt.textContent()).replace(/\s+/g, ' '),
-        `Sent to Builder in “${topic}”. The reply comes back in that dossier. Open ›`);
+      assert.equal(await receipt.locator('.sr-only').textContent(), `Sent to Builder in “${topic}”.`);
+      assert.equal(await open.locator('..').textContent(), 'The reply comes back in that dossier. Open ›');
       const layout = await receipt.evaluate(node => {
-        const [destination, reply] = node.children;
+        const [, destination, reply] = node.children;
         const [name, title] = destination.querySelectorAll('span');
         const link = reply.querySelector('a');
         const range = document.createRange();
@@ -75,15 +75,18 @@ try {
           replyOneLine: Math.max(...tops) - Math.min(...tops) < 3,
           wraps: reply.getBoundingClientRect().top > destination.getBoundingClientRect().top + 5,
           agentVisible: name.scrollWidth <= name.clientWidth,
-          clipped: title.scrollWidth > title.clientWidth,
-          ellipsis: getComputedStyle(title).textOverflow,
+          visibleTitle: title.textContent,
+          fullTitle: title.title,
+          titleFits: title.scrollWidth <= title.clientWidth,
           linkRects: link.getClientRects().length,
           noOverflow: document.documentElement.scrollWidth <= innerWidth + 1,
         };
       });
       assert.equal(layout.agentVisible, true, variant);
-      assert.equal(layout.clipped, true, variant);
-      assert.equal(layout.ellipsis, 'ellipsis', variant);
+      assert.equal(layout.fullTitle, topic, variant);
+      assert.match(layout.visibleTitle, /\S…$/u, 'the ellipsis directly follows visible title text');
+      assert.ok(topic.startsWith(layout.visibleTitle.slice(0, -1)), 'the displayed title is a prefix');
+      assert.equal(layout.titleFits, true, variant);
       assert.equal(layout.linkRects, 1, variant);
       assert.equal(layout.noOverflow, true, variant);
       if (phone) {
