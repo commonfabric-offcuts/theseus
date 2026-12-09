@@ -161,9 +161,16 @@ async function verify(context, facts, run) {
     run.hover = [];
     for (const chip of [coverChoice, otherButton(cover), messageChoice, otherButton(panel)]) {
       await chip.hover();
-      const background = await chip.evaluate(node => getComputedStyle(node).backgroundColor);
+      const { background, expected } = await chip.evaluate(node => {
+        const reference = node.ownerDocument.createElement('span');
+        reference.style.backgroundColor = 'var(--row-hover)';
+        node.append(reference);
+        const result = { background: getComputedStyle(node).backgroundColor, expected: getComputedStyle(reference).backgroundColor };
+        reference.remove();
+        return result;
+      });
       run.hover.push(background);
-      assert.equal(background, 'rgb(37, 46, 48)');
+      assert.equal(background, expected);
     }
     await page.mouse.move(0, 0);
   }

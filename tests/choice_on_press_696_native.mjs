@@ -84,10 +84,14 @@ try {
     page.on('pageerror', error => faults.push(error.message));
     page.setDefaultTimeout(9000);
     await page.goto(facts.origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
     let cover = page.locator('#messages .dossier-cover').filter({ hasText: question }).first();
     if (mode === 'windows' && !goAhead) {
-      await cover.getByRole('button', { name: 'Pop out cover' }).press('Enter');
+      const pop = cover.getByRole('button', { name: 'Pop out cover' });
+      await pop.focus();
+      await pop.press('Enter');
       cover = page.locator(`[data-window-cover="${id}"] .dossier-cover`);
+      await cover.waitFor();
     }
     const group = cover.getByRole('group', { name: question, exact: true });
     let button = group.getByRole('button', { name: label, exact: true });
@@ -97,7 +101,11 @@ try {
       await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
       button = page.locator(`[data-window-message="${id}"]`).getByRole('button', { name: label, exact: true });
     }
-    await button.waitFor();
+    try { await button.waitFor(); }
+    catch (error) {
+      await page.screenshot({ path: join(output, `${width}-${theme}-${form}-no-control.png`) });
+      throw error;
+    }
     let trigger = button, feed, reader;
     if (mode === 'surfaces') {
       const card = page.locator(`#messages .message-card[data-id="${id}"]`);
@@ -127,7 +135,8 @@ try {
     let release, releaseReads, pendingRead = false, commandCount = 0;
     const held = new Promise(resolve => { release = resolve; });
     const heldReads = new Promise(resolve => { releaseReads = resolve; });
-    const changed = 'The question changed. Review it before answering again.';
+    const changed = 'The question changed while you chose. Read it again, then choose.';
+    const diagnostic = 'Writing changed; preserve this attempt and reconcile';
     await page.route('**/api/view', async route => {
       if (mode === 'candidate' && commandCount && ['message_acts', 'reactions', 'topic_messages'].includes(route.request().postDataJSON()?.name)) {
         pendingRead = true;
@@ -144,7 +153,7 @@ try {
         else await new Promise(resolve => setTimeout(resolve, 110));
         return route.fulfill({ status: 409, json: { instance_id: command.instance_id, operation_id: command.operation_id,
           kind, status: 'rejected', recorded: phone, result: null, affected: [], error: {
-            code: 'QUESTION_CHANGED', message: changed, retryable: false,
+            code: 'QUESTION_CHANGED', message: diagnostic, retryable: false,
           } } });
       }
       if (mode === 'edit') {
@@ -237,11 +246,13 @@ try {
       } else if (mode === 'edit') {
         const reason = await page.evaluate(() => window.choiceTiming.find(event => event.name === 'refused')?.detail);
         assert.ok(reason);
-        await cover.getByText(reason, { exact: true }).waitFor();
+        await cover.getByText(changed, { exact: true }).waitFor();
+        assert.equal(await cover.getByText(reason, { exact: true }).count(), 0);
         await page.screenshot({ path: join(output, `${width}-${theme}-edit-refused.png`) });
         await page.waitForFunction(() => !document.querySelector('#messages button.ask-choice-chip[title="Ship"]'));
         assert.equal(await page.getByRole('button', { name: 'Try again', exact: true }).count(), 0);
-        await cover.getByText(reason, { exact: true }).waitFor();
+        await cover.getByText(changed, { exact: true }).waitFor();
+        assert.equal(await cover.getByText(reason, { exact: true }).count(), 0);
       } else if (mode === 'refusal') {
         await group.getByText(changed, { exact: true }).waitFor();
         await button.waitFor();

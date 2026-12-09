@@ -346,7 +346,7 @@ function appFunction(start,end,env,name) { const text=app.slice(app.indexOf(star
 test('862 actual topic title click uses the rail owner and refuses stale or unavailable routes', () => {
   const f=fixture('topic'), title=f.doc.createElement('button'), opened=[], shell={handles:{route:{kind:'topic',id:'t'}}};
   const env={$:()=>title,bootstrap:f.handles.bootstrap,topicState:{says:true},paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
-  const paint=extra=>appFunction('function paintHeader(current)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
+  const paint=extra=>appFunction('function askRevision(id)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
   paint()(f.record.topic);title.onclick();assert.equal(opened.length,1);assert.equal(opened[0],title);assert.equal(title.hidden,false);assert.equal(title.dataset.topicId,'t');
   shell.handles.route.id='other';title.onclick();assert.equal(opened.length,1);
   paint({topicUnavailable:true})(f.record.topic);assert.equal(title.hidden,true);title.onclick();assert.equal(opened.length,1);

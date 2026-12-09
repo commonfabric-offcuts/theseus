@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AttemptError } from '../web/api.mjs';
 import { AskChoices } from '../web/ask-choice-controls.mjs';
-import { answerFeedback, topicWaitFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
+import { answerFeedback, answerRefusalWords, topicWaitFeedback, waitingAnswered } from '../web/answer-feedback.mjs';
 import { Reactions } from '../web/reactions.mjs';
 
 const authority = () => ({ authority_id: 'bound', authority_epoch: 1 });
@@ -90,7 +90,7 @@ test('an exact refusal restores the wait and keeps the reason on the same revisi
     error: { code: 'QUESTION_CHANGED', message: 'Read the edited request before answering.' } });
   assert.equal(await pending, null);
   assert.equal(f.state().phase, 'refused');
-  assert.equal(f.state().words, 'Read the edited request before answering.');
+  assert.equal(f.state().words, 'The question changed while you chose. Read it again, then choose.');
   assert.equal(waitingAnswered(f.doc, row), false);
   assert.equal(answerFeedback(f.doc, row.ask_id, row.actor_id, 2), null);
   f.reads[0].reject(Error('Fixture held this read'));
@@ -106,7 +106,7 @@ test('an option refusal applies only to the revision that was pressed', async ()
   assert.equal(f.choices.state(row).refused, 0);
   f.choices.learn({ ...row, revision: 2, can_choose: false, can_reply_after_edit: true });
   assert.equal(f.choices.state(row).refused, undefined);
-  assert.equal(f.choices.state(row).notice, 'Review the edited Ask.');
+  assert.equal(f.choices.state(row).notice, 'The question changed while you chose. Read it again, then choose.');
 });
 
 test('authority recovery retires an uncertain option and the next press gets a new operation', async () => {
@@ -141,4 +141,23 @@ test('a topic takes only the confirmed revision’s local wait out of its subtit
     error: { code: 'QUESTION_CHANGED', message: 'Review the edited Ask.' } });
   await sent;
   assert.equal(topicWaitFeedback(f.doc, topic, 'tony', () => 1), topic);
+});
+
+test('the answer refusal names the situation without displaying Core internals', () => {
+  assert.equal(answerRefusalWords({ code: 'REVISION_CONFLICT', current_versions: { message_revision: 2 } }),
+    'The question changed while you chose. Read it again, then choose.');
+  assert.equal(answerRefusalWords({ code: 'QUESTION_NOT_WAITING' }), 'This was already answered.');
+  assert.equal(answerRefusalWords({ code: 'AUTHORITY_CHANGED' }), "That didn't save. Try again.");
+  assert.equal(answerRefusalWords({ code: 'OTHER', message: 'Internal fixture detail' }), "That didn't save.");
+});
+
+test('a confirming read retires the local choice so a later wait can show', async () => {
+  const f = fixture();
+  const pending = f.choices.choose(row, 0, () => {}, f.group);
+  const first = f.commands[0], choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
+  first.resolve(receipt(first.request, { message_id: 'ask', choice }));
+  await pending;
+  assert.equal(waitingAnswered(f.doc, row), true, 'the local confirmation stays while reads are outstanding');
+  f.choices.learn({ ...row, answer: choice });
+  assert.equal(waitingAnswered(f.doc, row), false, 'a later wait displays from the authoritative projection');
 });

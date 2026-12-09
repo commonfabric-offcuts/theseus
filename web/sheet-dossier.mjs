@@ -677,7 +677,7 @@ export class SheetDossier {
           !this.goAheadAvailable(current) || row && !coverCurrent())
         throw Error('This Ask is unavailable for answering.');
       if (current.revision !== revision || (current.reactions?.answer_revision ?? 0) !== answerRevision)
-        throw Error('The question changed. Review it before answering again.');
+        throw Object.assign(Error('The question changed.'), { code: 'QUESTION_CHANGED' });
     });
   }
 

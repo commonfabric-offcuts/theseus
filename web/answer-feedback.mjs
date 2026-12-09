@@ -77,3 +77,15 @@ export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => unde
   }));
   return pending.length === asks.length ? topic : { ...topic, asks: pending };
 }
+
+export function answerRefusalWords(error, { kind, busy } = {}) {
+  const { code, current_versions } = error ?? {};
+  if (code === 'QUESTION_CHANGED' || code === 'CHOICE_REVISION_STALE' ||
+      code === 'REVISION_CONFLICT' && Number.isSafeInteger(current_versions?.message_revision))
+    return 'The question changed while you chose. Read it again, then choose.';
+  if (code === 'QUESTION_NOT_WAITING' || code === 'ALREADY_ANSWERED') return 'This was already answered.';
+  if (busy || kind === 'restarted' || kind === 'conflict' ||
+      ['AUTHORITY_CHANGED', 'AUTHORITY_BUSY', 'AUTHORITY_MISMATCH', 'REVISION_CONFLICT'].includes(code))
+    return "That didn't save. Try again.";
+  return "That didn't save.";
+}

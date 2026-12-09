@@ -10,7 +10,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 // module keeps what the page has read of them, sends the person's own, and
 // paints the small line each card carries.
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
-import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, watchAnswerFeedback, answerRefusalWords } from './answer-feedback.mjs';
 import { samePin } from './upload-state.mjs';
 
 const EMPTY = Object.freeze({ version: 0, thumbs: [], answers: [], thumb_revision: 0, answer_revision: 0 });
@@ -373,7 +373,7 @@ export class Reactions {
     try {
       if (authorize && !uncertain) {
         try { await authorize(); } catch (error) {
-          if (current()) finishAnswerFeedback(feedback, 'refused', null, error.message);
+          if (current()) finishAnswerFeedback(feedback, 'refused', null, answerRefusalWords(error));
           else finishAnswerFeedback(feedback, 'clear');
           return null;
         }
@@ -389,12 +389,12 @@ export class Reactions {
       const reconcile = () => {
         this.read(item.id).then(value => {
           if (!current()) return;
-          if (feedback.phase === 'uncertain' && answerOf(value, this.viewer) === answer &&
-              value.reactions.answer_revision > request.expected.answer_revision) {
-            feedback.answerRevision = value.reactions.answer_revision;
-            finishAnswerFeedback(feedback, 'saved');
-          }
+          const known = answerOf(value, this.viewer) === answer;
+          const revision = value.reactions.answer_revision;
+          const confirmed = known && (feedback.phase === 'saved' && revision >= feedback.answerRevision ||
+            feedback.phase === 'uncertain' && revision > request.expected.answer_revision);
           this.learned(value, request.kind);
+          if (confirmed) finishAnswerFeedback(feedback, 'clear');
         }, () => { /* Freshness retries an unavailable read. */ });
       };
       if (result?.message_id === item.id && result.answer === answer &&
@@ -410,7 +410,7 @@ export class Reactions {
       const missed = refused ? notTaken({ receipt }) : error && !receipt?.operation_id ? notTaken({ error }) : null;
       if (refused && receipt.recorded === true ||
           !uncertain && ['busy', 'restarted', 'conflict', 'refused'].includes(missed?.kind)) {
-        finishAnswerFeedback(feedback, 'refused', null, receipt?.error?.message || missed?.why || NOT_TAKEN[missed?.kind] || 'The answer was refused.');
+        finishAnswerFeedback(feedback, 'refused', null, answerRefusalWords(receipt?.error, { kind: missed?.kind, busy: missed?.kind === 'busy' }));
       } else {
         finishAnswerFeedback(feedback, 'uncertain', null, 'Connection interrupted, so whether that was saved is unknown. Press the same option again to check.');
       }

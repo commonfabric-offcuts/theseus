@@ -1,7 +1,7 @@
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
-import { answerFeedback, startAnswerFeedback, finishAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, answerRefusalWords } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 const exactOperation = (receipt, request) => receipt?.instance_id === request.instance_id &&
@@ -52,11 +52,7 @@ export class AskChoices {
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
       if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
       if (!confirmed && row.can_reply_after_edit && state.busy) state.edited = true;
-      if (state.feedback) {
-        if (confirmed && row.answer.kind === 'choice' && row.answer.ordinal === state.feedback.selection)
-          finishAnswerFeedback(state.feedback, 'saved', row.answer.reply_id);
-        else finishAnswerFeedback(state.feedback, 'clear');
-      }
+      finishAnswerFeedback(state.feedback, 'clear');
       if (confirmed && row.answer.reply_id === state.reply && state.afterPaint) queueMicrotask(state.afterPaint);
       return this.states.delete(keyOf(row));
     }
@@ -125,7 +121,7 @@ export class AskChoices {
       }
       if (!pending.confirmedReply) finishAnswerFeedback(pending.feedback, 'clear');
       if (pending.edited && !this.state(row) && exact && receipt.status === 'rejected' && receipt.error?.message) {
-        this.states.set(key, { notice: receipt.error.message, anchor });
+        this.states.set(key, { notice: answerRefusalWords(receipt.error), anchor });
         changed();
       }
       return;
@@ -139,7 +135,7 @@ export class AskChoices {
       else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
-      const notice = (refused && receipt.error?.message) || missed?.why || NOT_TAKEN[missed?.kind] || 'The answer was refused.';
+      const notice = answerRefusalWords(receipt?.error, { kind: missed?.kind, busy: missed?.kind === 'busy' });
       this.states.set(key, { notice, refused: ordinal, revision: row.revision, anchor, ...(missed.kind === 'busy' ? { retry: request } : {}) });
       finishAnswerFeedback(pending.feedback, 'clear');
     } else {
