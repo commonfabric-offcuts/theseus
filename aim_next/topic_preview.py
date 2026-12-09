@@ -16,7 +16,7 @@ from .message_edit import mark, revision, withheld, words
 OPENING_CHARS = 180
 
 
-def opening(text):
+def opening(text, *, limit=OPENING_CHARS):
     """Opening prose, without quoted passages, reply prefaces or Markdown marks."""
     prose = []
     for line in text.splitlines():
@@ -32,7 +32,7 @@ def opening(text):
         line = re.sub(r"(?<!\w)_+|_+(?!\w)", "", line)
         prose.append(line)
     text = " ".join(" ".join(prose).split())
-    return text[:OPENING_CHARS], len(text) > OPENING_CHARS
+    return text[:limit], len(text) > limit
 
 
 def latest_by_topic(db, topic_ids):

@@ -212,6 +212,25 @@ def main():
                             "reason": "Read the record there and send the result.",
                         }]})
                     answer = {"ask": ask, "root": root, "working": working, "distant": distant, "distant_ask": distant_ask}
+                elif request["method"] == "agent-day-titles":
+                    now = int(time.time() * 1000)
+                    long_title = ("Release notes and comparison evidence " * 8)[:299] + "."
+                    long_root = case.post(long_title + "\nKeep the supporting details here.", ms=now, actor="agent-a")
+                    short_root = case.post("QA", ms=now + 1, actor="agent-a")
+                    case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                                {"topic_id": "t1"}))
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": short_root})
+                    case.post("Check the heading", ms=now + 2, actor="agent-a", reply_to=short_root,
+                              addressees=["visitor-person"], intent="ask", reply_without_quote="This concerns the heading.",
+                              ask_wait={"root_id": short_root, "cover_revision": cover["cover_revision"], "questions": [{
+                                  "actor_id": "visitor-person", "text": "Check the heading", "options": ["Checked", "Hold"],
+                                  "default": "Checked", "reason": None,
+                              }]})
+                    case.topic("other-heading-topic", "Other heading topic", actor="owner")
+                    other = case.post("Background coordination", ms=now + 3, topic="other-heading-topic")
+                    case.post("Here is the context", ms=now + 4, actor="agent-a", topic="other-heading-topic",
+                              reply_to=other, reply_without_quote="This concerns the other topic.")
+                    answer = {"long_title": long_title, "long_root": long_root, "short_root": short_root}
                 elif request["method"] == "agent-day-messages":
                     answer = [dict(body=row[0], to=json.loads(row[1]), reply_to=row[2], topic=row[3]) for row in case.sql(
                         "SELECT body,addressees,reply_to,topic_id FROM messages WHERE author_id='owner' ORDER BY seq")]
