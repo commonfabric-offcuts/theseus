@@ -115,7 +115,7 @@ export function dismissPopoverOnPress(doc, root, inside, close, canEscape = () =
   const canDismiss = target => {
     if (stack.at(-1) !== outside) return false;
     const dialog = target?.closest?.('dialog[open]');
-    if (dialog && !dialog.contains(root)) return false;
+    if (dialog?.matches(':modal')) return dialog.contains(root);
     // Native dialogs can intercept the interaction even when focus fell back
     // to the document. A popover behind one must leave that dialog in control.
     return Array.from(doc.querySelectorAll('dialog:modal')).every(modal => modal.contains(root));

@@ -117,6 +117,14 @@ try {
       assert.ok(await guideMore.evaluate(node => node === document.activeElement), 'the menu in a modal restores its opener');
       await page.keyboard.press('Escape');
       await guide.waitFor({ state: 'hidden' });
+      await press(message);
+      await menu.waitFor();
+      await page.locator('dialog').evaluate(node => node.show());
+      await press(guideAction);
+      await menu.waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => window.guideClicks), 1, 'the dismissing press stops before the nonmodal button');
+      await press(guideAction);
+      assert.equal(await page.evaluate(() => window.guideClicks), 2, 'the next press reaches the nonmodal button');
       proof.push({ width, colorScheme, kind: 'modal boundary' });
     } finally {
       await context.close();
