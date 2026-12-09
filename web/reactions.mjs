@@ -1,4 +1,4 @@
-import { nameForId } from './actor-names.mjs';
+import { actorName, nameForId } from './actor-names.mjs';
 import { timingCall } from './action-timing.mjs';
 import { questionOf, terminalQuestion } from './question-state.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -39,7 +39,8 @@ export const currentThumbs = item => reactionsOf(item).thumbs.filter(thumb => !b
 const earlierThumbs = item => reactionsOf(item).thumbs.filter(thumb => beforeEdit(item, thumb));
 export const thumbed = (item, viewer) => currentThumbs(item).some(thumb => thumb.actor_id === viewer);
 export const answerOf = (item, viewer) => reactionsOf(item).answers.find(answer => answer.actor_id === viewer)?.answer ?? null;
-const thumbNames = (thumbs, viewer, nameOf) => thumbs.map(thumb => thumb.actor_id === viewer ? 'you' : nameOf(thumb.actor_id));
+const reactionName = (reaction, nameOf) => reaction.actor_name ? actorName({ id: reaction.actor_id, name: reaction.actor_name }) : nameOf(reaction.actor_id);
+const thumbNames = (thumbs, viewer, nameOf) => thumbs.map(thumb => thumb.actor_id === viewer ? 'you' : reactionName(thumb, nameOf));
 
 function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = false, nameOf = nameForId } = {}) {
   const mine = mayThumb(item, viewer) && thumbs.some(thumb => thumb.actor_id === viewer);
@@ -72,7 +73,7 @@ function earlierThumbChip(doc, item, thumbs, viewer, { repeat = null, busy = fal
 export function paintReactions(card, item, viewer, kind, doc = card.ownerDocument, pending = null, { thumbsOnly = false, currentOnly = false, nameOf = nameForId } = {}) {
   const value = reactionsOf(item), goAhead = !thumbsOnly && !currentOnly && item.go_ahead === true;
   const answerable = goAhead && mayAnswer(item, viewer, kind), allowed = mayThumb(item, viewer);
-  const key = JSON.stringify([value.version, item.edited_ms, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, nameOf(t.actor_id)]), value.answers.map(a => nameOf(a.actor_id)), pending]);
+  const key = JSON.stringify([value.version, item.edited_ms, goAhead, currentOnly, Boolean(item.withdrawal), Boolean(item.removal), questionOf(item)?.state, answerable, allowed, value.thumbs.map(t => [t.actor_id, reactionName(t, nameOf)]), value.answers.map(a => reactionName(a, nameOf)), pending]);
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
@@ -148,7 +149,7 @@ export function answerParts(doc, item, viewer, kind, { buttons = false, busy = f
     parts.push(choice);
   }
   const others = value.answers.filter(answer => answer.actor_id !== viewer || !answerable);
-  if (others.length) parts.push(node(doc, 'span', others.map(a => `${a.answer === 'yes' ? '✅' : '🚫'} ${a.actor_id === viewer ? 'you' : nameOf(a.actor_id)}`).join(' · '), 'reaction-said'));
+  if (others.length) parts.push(node(doc, 'span', others.map(a => `${a.answer === 'yes' ? '✅' : '🚫'} ${a.actor_id === viewer ? 'you' : reactionName(a, nameOf)}`).join(' · '), 'reaction-said'));
   else if (!item.withdrawal && !terminalQuestion(questionOf(item)) && !answerable && !value.answers.length) parts.push(node(doc, 'span', 'Asks for a go-ahead', 'reaction-said'));
   return parts;
 }
