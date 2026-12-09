@@ -50,11 +50,11 @@ export function roleWarnings(team, roles, resolvedRoles) {
 // step replaces it in the same storage write as its receipt. Reloading the
 // tab or returning to the grid can resume an exact, partially applied draft.
 export class AgentCreation {
-  constructor({ api, bootstrap, read, workspace, storage = sessionStorage, id = () => crypto.randomUUID() }) {
+  constructor({ api, bootstrap, read, workspace, topicId = null, storage = sessionStorage, id = () => crypto.randomUUID() }) {
     const { authority_id, authority_epoch } = bootstrap.authority;
     this.scope = { instance: bootstrap.instance_id, actor: bootstrap.actor, authority: { authority_id, authority_epoch } };
-    Object.assign(this, { api, read, storage, id, principal: bootstrap.actor_kind });
-    this.key = 'theseus-agent-creation:' + JSON.stringify([this.scope, workspace]);
+    Object.assign(this, { api, read, storage, id, topicId, principal: bootstrap.actor_kind });
+    this.key = 'theseus-agent-creation:' + JSON.stringify(topicId ? [this.scope, workspace, topicId] : [this.scope, workspace]);
     const stored = storage.getItem(this.key);
     this.record = stored ? JSON.parse(stored) : null;
   }
@@ -95,10 +95,11 @@ export class AgentCreation {
       }
       if (receipt.status === 'rejected' && (receipt.recorded === true || receipt.error?.retryable === false)) {
         const { code, message, current_versions } = receipt.error ?? {};
-        const revision = extra.workspaceRetry && current_versions?.workspace_revision;
+        const field = extra.workspaceRetry ? 'workspace_revision' : extra.topicRetry ? 'topic_revision' : null;
+        const revision = field && current_versions?.[field];
         if (!attempt && receipt.recorded && code === 'REVISION_CONFLICT' &&
-            Number.isSafeInteger(revision) && revision !== request.expected.workspace_revision) {
-          request = newRequest({ ...request.expected, workspace_revision: revision });
+            Number.isSafeInteger(revision) && revision !== request.expected[field]) {
+          request = newRequest({ ...request.expected, [field]: revision });
           continue;
         }
         // An invitation file refused on replay may still have a recorded agent.
@@ -169,6 +170,14 @@ export class AgentCreation {
         }
         throw Error(message, { cause: error });
       }
+    }
+    if (this.topicId && !this.record.receipts.topic) {
+      const topic = this.record.pending?.key === 'topic' ? null :
+        (await this.read('topic', { topic_id: this.topicId })).topic;
+      await this.step('topic', 'participation.set', { topic_id: this.topicId },
+        { actor_id: agent.id, present: true }, { topic_revision: topic?.version },
+        value => value?.topic_id === this.topicId && value.actor_id === agent.id && value.present === true,
+        { topicRetry: true });
     }
     return { agent, seat: result.seat };
   }
@@ -499,8 +508,10 @@ export class AgentDraft {
       toggle.setAttribute('aria-pressed', String(on));
       if (outcome) {
         const row = this.outcomes.find(row => row.id === outcome);
-        toggle.disabled = !this.eligible(row);
-        if (toggle.disabled) toggle.title = 'Only an outcome owner or coordinator can add agents to its team.';
+        const required = Boolean(this.creation.topicId && outcome === this.workspace);
+        toggle.disabled = required || !this.eligible(row);
+        if (required) toggle.title = 'The agent starts on this topic’s outcome.';
+        else if (toggle.disabled) toggle.title = 'Only an outcome owner or coordinator can add agents to its team.';
       }
     }
     const label = programs.find(([id]) => id === this.program)[1];

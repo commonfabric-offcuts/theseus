@@ -259,8 +259,9 @@ test('confirmed topic adds leave the picker before a delayed roster read and bot
   panel.paint(people(['owner']), true, 1);
   assert.deepEqual(offered(), [], 'an unrelated stale repaint cannot offer the confirmed choices again');
   panel.paint(people(['owner', 'sara', 'smarter-agent']), true, 3);
-  for (const id of sent) assert.match(panel.pills.get(id).chip.className, /\bteam-card-arrival\b/);
+  for (const id of sent) assert.match(panel.pills.get(id).chip.className, /\bpill-arrive\b/);
   assert.deepEqual(sent, ['sara', 'smarter-agent']);
+  panel.clearTopicUndo();
 });
 const chips = host => host.filter(node => node.className === 'chip').map(chip => chip.children[0].textContent);
 const removable = host => host.filter(node => node.tag === 'button' && node.textContent === '×').map(node => node.attributes['aria-label']);

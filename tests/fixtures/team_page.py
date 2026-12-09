@@ -159,6 +159,16 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-agents-730" in sys.argv:
+                case.sql("UPDATE topics SET title=? WHERE id='t1'", ("A long topic title about the workshop. " * 9,))
+                now = int(time.time() * 1000)
+                for actor, words in [("relay", "Would you read the visitor’s note?"),
+                                     ("visitor", "Please check this topic-only sample.")]:
+                    case.post(words, ms=now, actor=actor, intent="ask", addressees=["owner"],
+                              divergence_reason="Separate roster fixture.",
+                              ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                                  {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                   "default": "Later", "reason": None}]})
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"

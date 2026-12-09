@@ -7103,7 +7103,18 @@ async function initialize() {
         Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
     },
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
-    topicAdd: { title: () => $('workspace-name').textContent, showAll: opener => run(() => showTopicAgents({ opener, outside: true })) },
+    topicAdd: {
+      title: () => $('workspace-name').textContent,
+      showAll: opener => run(() => showTopicAgents({ opener, outside: true })),
+      current: () => topic?.id === topicId && !retired && !topicUnavailable &&
+        !shell.peopleFenced && !api.signedOut && !authorityReviewPending(),
+      changed: () => topicAgents?.page?.paint(),
+      arrived: (id, present) => {
+        const arrivals = topicAgents?.page?.topicRoster?.arrivals;
+        if (present) arrivals?.add(id);
+        else arrivals?.delete(id);
+      },
+    },
     opened: () => refreshMembers(),
     add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
@@ -7996,6 +8007,7 @@ function openSent(item) {
 function paintParticipants(current, participants) {
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
   participantsPanel?.paint(people, current.kind !== 'conversation' && managesTopic(current, bootstrap.actor), current.version);
+  topicAgents?.page?.paint();
   // The team's entries come first: they carry names, which participants do not.
   // A disabled person cannot be sent to, so they are not offered.
   fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
@@ -9222,6 +9234,24 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
+      roster: {
+        state: () => ({
+          people: participantsPanel?.presentPeople() ?? [],
+          busy: participantsPanel?.busy,
+          manage: participantsPanel?.manage,
+          error: participantsPanel?.error,
+        }),
+        directory: () => directoryPeople,
+        readDirectory: () => refreshDirectory(true),
+        color: participantPill,
+        change: (person, present) => current() && participantsPanel?.changeTopic(person, present),
+        openWait: wait => {
+          const message = wait?.first_message_id;
+          const target = message ?? wait?.first;
+          if (!target || !closeTopicAgents(false)) return;
+          run(() => landOnMessage(target, { question: Boolean(message), dossier: !message, exact: true }));
+        },
+      },
       back: returnToTeam ? () => run(reopenTeam) : () => closeTopicAgents(),
       backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
       missingAgent: returnToTeam ? () => {
@@ -9386,8 +9416,11 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   }, live, onError: failed });
   page.back.focus({ preventScroll: true });
   await showing.refresh.refresh();
+  if (outside && current() && page.answer) {
+    if (document.activeElement === page.back) page.topicRoster.focus();
+    void page.showOutside(true);
+  }
   if (creation && current()) await page.openCreation();
-  if (outside && current() && document.activeElement === page.back) page.additions.focus();
 }
 function imageWindowsCurrent() {
   return !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
