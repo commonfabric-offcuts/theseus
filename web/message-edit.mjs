@@ -18,6 +18,9 @@
 // - empty: Save is off while a message with no images is blank.
 // Saved, Cancel, Use saved and words saved unchanged end it (done).
 import { ENDED } from './message-edit-writing.mjs';
+import { listenForFileDrop } from './file-picker.mjs';
+import { paintImageRows } from './image-rows.mjs';
+import { imageChoices, pasteImages } from './writing-helpers.mjs';
 import { drawnText, sourcePosition } from './message-format.mjs';
 
 function messageCaret(words, x, y) {
@@ -122,7 +125,12 @@ export class MessageEdit {
     actions.append(this.cancel, this.save);
     this.bar = node('div', 'message-edit-bar');
     this.bar.append(feedback, actions);
-    host.replaceChildren(this.field, this.conflictBox, this.bar);
+    if (writing.images) {
+      this.chips = node('div', 'attachments image-strip message-edit-attachments');
+      this.field.addEventListener('paste', event => pasteImages(event, files => writing.images.add(files)));
+      listenForFileDrop(this.field, () => writing.images.current, files => writing.images.add(files));
+    }
+    host.replaceChildren(this.field, ...(this.chips ? [this.chips] : []), this.conflictBox, this.bar);
     this.ended = false;
     writing.changed = () => this.paint();
     this.paint();
@@ -141,7 +149,9 @@ export class MessageEdit {
     this.conflictBox.hidden = state !== 'conflict';
     if (state === 'conflict') {
       this.savedWords.textContent = w.conflict?.body ?? 'The saved words could not be read. Use saved shows them.';
-      this.mine.disabled = !Number.isSafeInteger(w.conflict?.revision); this.useSaved.disabled = this.mine.disabled;
+      this.useSaved.disabled = !Number.isSafeInteger(w.conflict?.revision);
+      this.mine.disabled = this.useSaved.disabled || Boolean(w.images?.block ||
+        w.images?.hasImages && !Array.isArray(w.conflict?.attachments));
     }
     const pendingAgain = state === 'uncertain' || state === 'busy' || state === 'failed';
     this.retry.hidden = !pendingAgain;
@@ -151,7 +161,7 @@ export class MessageEdit {
       : state === 'uncertain' ? SAY.uncertain : state === 'busy' ? SAY.busy
       : state === 'failed' ? `Not saved: ${w.error}` : state === 'refused' ? w.error
       : w.journalError ? `This device could not keep the edit: ${w.journalError}` : w.elsewhere ? SAY.elsewhere
-      : state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : SAY.draft;
+      : w.images?.notice || w.images?.block || (state === 'editing' && w.dirty ? (w.confirmed ? SAY.confirmed : SAY.kept) : SAY.draft);
     const showDraft = status === SAY.draft;
     this.bar.toggleAttribute('data-draft-label', showDraft);
     if (showDraft) {
@@ -168,8 +178,31 @@ export class MessageEdit {
     // Save is the one way to send: off while sending, while the words are
     // blank, in a conflict (its own choices stand in), after a refusal that
     // will not change, and while a send waits for Try again.
-    this.save.disabled = state === 'saving' || state === 'conflict' || pendingAgain || w.readOnly || w.empty || w.over;
+    this.save.disabled = Boolean(state === 'saving' || state === 'conflict' || pendingAgain || w.readOnly || w.empty || w.over || w.images?.block);
+    if (this.chips && w.images.uploads) this.paintImages();
     this.cancel.disabled = state === 'saving' || w.over;
     this.host.dataset.state = this.status.dataset.state;
+  }
+
+  paintImages() {
+    const images = this.writing.images;
+    const uploads = images.uploads;
+    const choices = imageChoices(uploads, images.current).map(choice => {
+      const { name, size } = uploads.find(choice.id).file;
+      return { ...choice, file: { name, size }, actions: choice.actions.filter(action => action.method !== 'asDownload') };
+    });
+    paintImageRows(this.chips, choices, images.current, async (action, choice, control) => {
+      if (!images.current) return;
+      images.notice = '';
+      try {
+        await uploads[action.method](choice.id);
+        if (action.method === 'remove' && images.current && [this.doc.body, control].includes(this.doc.activeElement))
+          this.field.focus({ preventScroll: true });
+      } catch (error) { images.notice = error.message; }
+      finally {
+        if (control.isConnected) control.disabled = !images.current;
+        this.paint();
+      }
+    });
   }
 }
