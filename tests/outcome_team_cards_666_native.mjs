@@ -24,15 +24,24 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
       try {
         const page = await context.newPage();
         page.setDefaultTimeout(12000);
-        const reads = [], errors = [];
+        const reads = [], errors = [], outstanding = new Set();
         page.on('request', request => {
-          if (request.method() === 'POST' && request.url().endsWith('/api/view')) reads.push(request.postDataJSON());
+          if (request.method() !== 'POST') return;
+          if (request.url().endsWith('/api/view')) reads.push(request.postDataJSON());
+          if (/\/api\/(view|command)$/.test(request.url())) outstanding.add(request);
         });
-        page.on('pageerror', error => errors.push(error.message));
+        page.on('requestfinished', request => outstanding.delete(request));
+        page.on('requestfailed', request => outstanding.delete(request));
+        page.on('pageerror', error => errors.push({ page: page.url(), message: error.message }));
+        const go = async address => {
+          // Scripted jumps should not retire a page during its fixture reads.
+          await Promise.all([...outstanding].map(async request => (await request.response())?.finished()));
+          await page.goto(address);
+        };
         const press = target => width === 390 ? target.tap() : target.click();
         const { origin } = await fixture.control({ method: 'ready' });
         const { first, local, conversation } = await fixture.control({ method: 'outcome-team-waits' });
-        await page.goto(origin + '/?workspace=w1');
+        await go(origin + '/?workspace=w1');
         await page.locator('body[data-ready=true]').waitFor();
         if (width === 390) await press(page.getByRole('tab', { name: /^Agents/ }));
         await press(page.locator('#outcome-team').getByRole('link', { name: 'Team page ›', exact: true }));
@@ -137,7 +146,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
           read.args.topic_id === conversation), true);
         await page.screenshot({ path: join(output, `${id}-wait.png`), fullPage: true });
 
-        await page.goto(origin + '/?topic=t1');
+        await go(origin + '/?topic=t1');
         await page.locator('body[data-ready=true]').waitFor();
         await press(page.locator('#topic-team-link'));
         const topicCard = page.locator('.topic-agents-list [data-team-actor=agent-a]');
@@ -146,26 +155,26 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         assert.equal(await topicCard.locator('.agent-card-for-you').count(), 0);
         await topicCard.locator('.agent-card-waits').getByText('Oldest across the outcome?', { exact: true }).waitFor();
 
-        await page.goto(origin + '/?team=w1');
+        await go(origin + '/?team=w1');
         await wait.waitFor();
         await wait.focus();
         await fixture.control({ method: 'outcome-team-answer', first });
         await builder.getByRole('button', { name: '1 for you', exact: true }).waitFor();
-        await page.goto(origin + '/?' + new URLSearchParams({ conversation: 'w1', member: 'agent-a', wait: first }));
+        await go(origin + '/?' + new URLSearchParams({ conversation: 'w1', member: 'agent-a', wait: first }));
         await day.getByText('This dossier is no longer waiting for you.', { exact: true }).waitFor();
         assert.equal(await day.locator('.agent-day-cover:focus').count(), 0);
         assert.equal(await day.locator(`[data-dossier="${local}"]`).isVisible(), true);
         if (id === 'chromium-1280-light') {
           await press(page.locator('#topic-team-link'));
           await page.waitForURL(url => url.searchParams.get('topic') === conversation && !url.searchParams.has('member'));
-          await page.goto(origin + '/?team=w1');
+          await go(origin + '/?team=w1');
           const lastWait = builder.getByRole('button', { name: '1 for you', exact: true });
           await lastWait.focus();
           await fixture.control({ method: 'outcome-team-answer', first: local });
           await lastWait.waitFor({ state: 'detached' });
           assert.equal(await pill.evaluate(node => document.activeElement === node), true);
           await fixture.control({ method: 'outcome-team-remove' });
-          await page.goto(origin + '/?conversation=w1&member=watcher');
+          await go(origin + '/?conversation=w1&member=watcher');
           await page.getByText('This agent is unavailable.', { exact: true }).waitFor();
           assert.equal(await page.getByRole('button', { name: 'Builder', exact: true }).count(), 0);
           await press(page.getByRole('button', { name: '‹ Team', exact: true }));
