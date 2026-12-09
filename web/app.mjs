@@ -1682,7 +1682,7 @@ document.addEventListener('click', event => {
     const member = teamLink.dataset.topicTeam;
     event.preventDefault();
     if (member && Object.hasOwn(teamLink.dataset, 'topicAgent')) {
-      run(() => showTopicAgents({ member, opener: teamLink }));
+      run(() => showTopicAgents({ gridMember: member, opener: teamLink }));
       return;
     }
     run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
@@ -9164,21 +9164,30 @@ function restoreTopicAgents(arrival) {
   if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
-async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null, outside = false,
+async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
   creation = false, returnToAgents = false, returnToTeam = false, waiting = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
-    if (member) {
-      const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
-      if (row) await topicAgents.openAgent(row, { setup });
-      else topicAgents.page?.focusAgent(member, setup, sourceName);
+    if (!gridMember) {
+      if (member) {
+        const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
+        if (row) await topicAgents.openAgent(row, { setup });
+        else topicAgents.page?.focusAgent(member, setup, sourceName);
+      }
+      return;
     }
-    return;
+    if (!topicAgents.day && !topicAgents.directMember) {
+      topicAgents.action = null;
+      Object.assign(topicAgents, { gridMember, opener });
+      topicAgents.focusGridMember?.();
+      return;
+    }
+    if (!closeTopicAgents()) return;
   }
   closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
-  const showing = topicAgents = { host, opener, returnToTeam, scroll: window.scrollY };
+  const showing = topicAgents = { host, opener, returnToTeam, gridMember, directMember: member, scroll: window.scrollY };
   const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const current = () => topicAgents === showing && undoCurrent();
@@ -9210,7 +9219,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
         backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
         retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
-        reload: () => reloadAgents(topic.id, options),
+        reload: () => reloadAgents(topic.id, { ...options, gridMember: showing.gridMember }),
       });
     }
     return;
@@ -9412,8 +9421,20 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     }
     await day.load(row);
   };
+  showing.focusGridMember = () => {
+    if (!current() || !page.answer || !showing.gridMember) return;
+    const member = showing.gridMember;
+    showing.gridMember = null;
+    if (!page.focusAgent(member) && !page.topicRoster.focusChoice(member))
+      page.back.focus({ preventScroll: true });
+  };
   showing.refresh = followTeamCommits({ load: async () => {
     const loaded = await page.load();
+    if (loaded) {
+      showing.directMember = null;
+      if (document.activeElement === page.back) showing.focusGridMember();
+      else showing.gridMember = null;
+    }
     if (current() && showing.day && (loaded || !page.answer)) await showing.day.load(page.answer?.items.find(row =>
       row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
     return loaded;
