@@ -281,11 +281,11 @@ class PageLinkCase(test_agent_verbs.AgentVerbCase):
         self.committed(self.memory(item="topic-page"))
         self.committed(self.memory(item="topic-page", revision=1))
         self.committed(self.memory(item="results", scope={"kind": "workspace", "id": "w1"}))
-        self.assertEqual(self.run_cli("note", "link", "topic-page"), (0, "?topic=t1&page=topic-page\n", ""))
-        self.assertEqual(self.run_cli("note", "link", "topic-page", "--revision", "1"), (0, "?topic=t1&page=topic-page&revision=1\n", ""))
-        self.assertEqual(self.run_cli("note", "link", "results", "--origin", "https://mac.example.ts.net:5192"),
+        self.assertEqual(self.run_cli("note", "link", "topic-page"), (0, "[Notebook](?topic=t1&page=topic-page)\n", ""))
+        self.assertEqual(self.run_cli("note", "link", "topic-page", "--revision", "1"), (0, "[Notebook](?topic=t1&page=topic-page&revision=1)\n", ""))
+        self.assertEqual(self.run_cli("note", "link", "results", "--origin", "https://mac.example.ts.net:5192", "--url-only"),
                          (0, "https://mac.example.ts.net:5192/?workspace=w1&page=results\n", ""))
-        self.assertEqual(self.run_cli("note", "link", "results", "--revision", "1", "--origin", "http://127.0.0.1:5210", actor="agent-b"),
+        self.assertEqual(self.run_cli("note", "link", "results", "--revision", "1", "--origin", "http://127.0.0.1:5210", "--url-only", actor="agent-b"),
                          (0, "http://127.0.0.1:5210/?workspace=w1&page=results&revision=1\n", ""))
         code, out, _ = self.run_cli("--json", "note", "link", "topic-page", "--origin", "http://127.0.0.1:5210")
         self.assertEqual((code, json.loads(out.splitlines()[-1])), (0, {"link": "http://127.0.0.1:5210/?topic=t1&page=topic-page"}))

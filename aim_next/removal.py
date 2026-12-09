@@ -85,6 +85,10 @@ def content_ids(answer, pairs, args=None):
                 # ids also accompany body/attachments, but are not messages.
                 if 'id' in item and 'name' in item and 'body' in item and 'attachments' in item:
                     ids.add(item['id'])
+            if item.get("message_id") and item.get("image"):
+                ids.add(item["message_id"])
+            if item.get("url") and type(item.get("topic_first")) is bool:
+                ids.update(item[key] for key in ("message_id", "title_source_id", "topic_title_source_id") if item.get(key))
             if isinstance(item.get('first'), dict) and not item['first'].get('withheld') and (item['first'].get('body') or item['first'].get('attachments')):
                 ids.add(item.get('root_id'))
             for child in item.values():
@@ -253,10 +257,8 @@ class Removal:
                              (now, actor, parent, result.get('answer_revision'))).rowcount
         if not changed:
             return []
-        version = db.execute('SELECT sum(revision) FROM message_reactions WHERE message_id=?', (parent,)).fetchone()[0]
         message = db.execute('SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?', (parent,)).fetchone()
-        for reader in self._message_readers(db, message, actor):
-            self._change(db, 'actor', reader, 'reaction', parent, version)
+        version = self._publish_reactions(db, message, actor)
         return [{'kind': 'reaction', 'id': parent, 'version': version}]
 
     def _removed_waits(self, db, actor, topic, message_id, *, by=None):

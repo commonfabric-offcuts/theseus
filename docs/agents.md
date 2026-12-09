@@ -632,6 +632,20 @@ the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their
 source topic as their destination. Drafts use the topic’s New message draft.
 
+The initial read returns up to six written-in topics in recent public-post
+order, followed by up to four topics where the agent is an active
+participant without a public post. Those rows carry `joined: true` and appear
+under “Added, not yet active.” The joined group follows addition order, newest
+first. A first public post changes the row to the written group. Archived
+and unreadable topics and topics already represented by a dossier stay out
+of both groups. `other_topics_more_by_group` counts topics beyond each cap.
+Each “more” button reads the rest of its own group in bounded pages. Its
+continuation cursor identifies the ordered topic list from that read.
+
+An actual addition records its position with the existing participation
+change. Earlier memberships use the retained participation change, or the
+topic’s first change for a membership from its opening.
+
 ## Prompt versions
 
 Schema 81 gives each agent a separate prompt history. Its migration copies

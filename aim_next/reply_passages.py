@@ -96,8 +96,10 @@ def read(db, message_id):
 
 def keep_on_edit(db, message_id, body):
     basis = read(db, message_id)
-    if basis is not None and not body.startswith(prefix(basis)):
+    protected = prefix(basis) if basis is not None else ""
+    if not body.startswith(protected):
         raise Refusal("REPLY_BASIS_REQUIRED", "Keep the reply's quoted passage or stated reason at its start")
+    return len(protected)
 
 
 def for_reader(store, db, actor, message_id):
