@@ -1525,6 +1525,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   :is(.message-author,[data-cover-window-handle]){cursor:grab}
   .reply-stack:has(>.stack-tools>.message-pop-out){--stack-base-tools:4}
   .cover-window-tools{display:flex;gap:.25rem;opacity:0;pointer-events:none}
+  .cover-window-tools .stack-tool{color:inherit}
+  .cover-window-tools .stack-tool:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
   .dossier-cover:is(:hover,:focus-within) .cover-window-tools{opacity:1;pointer-events:auto}
 }
 @media(max-width:760px),(hover:none),(pointer:coarse){
@@ -1546,7 +1548,11 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   cursor:grab;touch-action:none;user-select:none
 }
 .message-card>.message-author.message-window-header{
-  display:flex;flex-wrap:wrap;align-items:center;column-gap:.3rem
+  display:flex;flex-wrap:wrap;align-items:center;column-gap:.3rem;
+  position:sticky;top:0;z-index:1;background:inherit
+}
+.message-window-body>.dossier-cover>.cover-heading:has(.message-window-header){
+  position:sticky;top:0;z-index:1;background:inherit
 }
 .message-window-header button,.message-window-footer>button{
   min-height:28px;padding:0 .38rem;border-radius:.35rem;
@@ -1585,14 +1591,37 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window-body:has(>[data-floating-entry]+[data-floating-entry]){
   background:linear-gradient(transparent 1.1rem,#080909 1.1rem)
 }
-.message-window-body>[data-floating-entry]:not([data-floating-root]){margin-inline:.45rem}
+.message-window[data-window-message]>.message-window-body{padding-inline:.45rem}
 .message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
+.message-window-body .message-card.scroll-in-place{
+  max-height:none!important;overflow:visible;scrollbar-gutter:auto
+}
+.message-window-body .message-card[data-whole=shown]>.message-preview-cue{display:none}
+.message-window-body .message-card>.message-preview.scroll-in-place{max-height:none;overflow:visible}
 [data-floating-entry] :is(.stack-head,.message-folded,.message-earlier),
 .message-window-body>.message-fold>.fold-line{display:none}
 .message-window-footer{grid-row:3;padding:.35rem .6rem .55rem;background:#080909;color:#eff2f2}
-.message-window-reply{width:100%;text-align:left;color:#c2cdce}
 .message-window-history{margin-bottom:.35rem}
-.message-window-footer:has(>.card-reply-composer:not([hidden]))>.message-window-reply{display:none}
+.message-window-footer-actions{display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
+.message-window-footer:has(>.card-reply-composer:not([hidden]))>.message-window-footer-actions{display:none}
+.message-window-thumbs>.message-reactions:has(>[data-thumb-chip]){display:flex;margin:0}
+.message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)>.message-reactions
+  >:is([data-thumb-chip],.reaction-pending),
+.message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending))){display:none}
+.message-window-footer-actions :is(.message-window-reply,[data-thumb-chip]){
+  --window-action-size:32px;display:inline-grid;grid-auto-flow:column;place-content:center;align-items:center;gap:.12rem;
+  inline-size:var(--window-action-size);block-size:var(--window-action-size);min-block-size:var(--window-action-size);
+  padding:0;border:1px solid #879598;
+  border-radius:50%;background:transparent;color:inherit;font:inherit;line-height:1;opacity:1
+}
+.message-window-footer-actions .reaction-ungiven-emoji{filter:grayscale(1) brightness(1.55)}
+.message-window-footer-actions .reaction-number{font-size:.65rem}
+.message-window-footer-actions :is(.message-window-reply,button[data-thumb-chip]):hover{background:#263133}
+.message-window-footer-actions button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+@media(any-pointer:coarse){
+  .message-window-footer-actions :is(.message-window-reply,[data-thumb-chip]){--window-action-size:44px}
+}
 .message-window-resize{
   position:absolute;inset:auto 0 0 auto;width:16px;height:16px;cursor:nwse-resize;
   touch-action:none;background:linear-gradient(135deg,transparent 60%,#869398 61%,#869398 66%,transparent 67%,transparent 79%,#869398 80%,#869398 85%,transparent 86%)

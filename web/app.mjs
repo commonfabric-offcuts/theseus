@@ -3000,6 +3000,7 @@ function paintThumbMessage(id, pendingOnly = true, timing = null, endpoint = nul
       stackFeed?.paintFoldedThumb(cardIn(entry), item);
     }
     menu?.paintMessage(id, entry);
+    messageWindows?.paintReaction(id);
   };
   if (pendingOnly) paint(); else keepListAnchor(paint, entry ? { id, anchor: cardIn(entry) } : null);
   if (readerItem()?.id === id) paintReaderThumb$();
@@ -6909,6 +6910,10 @@ async function initialize() {
         return choice;
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
+      expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
+      paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayPerson }),
+      thumb: entry => menu?.act('thumb', entry),
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
         if (entry?.isConnected && views.messages.has(id)) observeReadEntry(entry);
@@ -7300,7 +7305,6 @@ async function initialize() {
   if (messageWindows) {
     const restore = () => run(() => {
       if (retired) return;
-      feedOf().arrange();
       menu?.paintBar();
       return messageWindows.restore();
     });

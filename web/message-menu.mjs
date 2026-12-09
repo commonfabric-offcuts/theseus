@@ -441,7 +441,9 @@ export class MessageMenu {
     if (clip) top = Math.max(clip.top, top);
     const topEdge = Math.max(floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
-    for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
+    for (const kept of [card.querySelector(':scope > .message-author .replied-mark'),
+      card.querySelector(':scope > .message-folded > .folded-thumb'),
+      card.querySelector(':scope > .message-author.message-window-header > .message-window-controls')]) {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
         top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
@@ -478,8 +480,8 @@ export class MessageMenu {
     if (item && entry?.dataset.id === id) paintReactions(cardIn(entry), item, this.viewer, this.kind, this.doc, this.pending?.(id) ?? null, { nameOf: this.nameOf });
     if (this.lit?.dataset.id === id) this.paintBar();
   }
-  act(name) {
-    const entry = this.lit, item = entry && this.item(entry.dataset.id);
+  act(name, entry = this.lit) {
+    const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
     if (name === 'edit') {

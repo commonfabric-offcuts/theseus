@@ -38,22 +38,24 @@ try {
       try { await page.locator('body[data-ready=true]').waitFor(); }
       catch (error) { console.error(await page.locator('#app-status').textContent()); throw error; }
       const feedCard = page.locator(`#messages .message-card[data-id="${id}"]`);
+      const pop = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
       const window = page.locator(`.message-window[data-window-message="${id}"]`);
       const title = window.locator('.message-window-title');
       const header = feedCard.locator(':scope > .message-author');
       await header.waitFor();
       await feedCard.evaluate(card => { globalThis.originalWindowCard = card; });
       if (width === 390) {
-        assert.equal(await feedCard.getByRole('button', { name: 'Pop out message' }).isVisible(), false);
+        await feedCard.focus();
+        assert.equal(await pop.isVisible(), false);
         const box = await header.boundingBox();
         await page.mouse.move(box.x + box.width - 22, box.y + box.height / 2);
         await page.mouse.down(); await page.mouse.move(box.x + 24, box.y + 30, { steps: 6 }); await page.mouse.up();
         assert.equal(await window.count(), 0);
         await page.screenshot({ path: join(output, variant + '-feed.png') });
       } else {
-        const button = feedCard.getByRole('button', { name: 'Pop out message' });
-        await button.focus();
-        await button.press('Enter');
+        await feedCard.focus();
+        await pop.focus();
+        await pop.press('Enter');
         await window.waitFor();
         const card = window.locator(`.message-card[data-id="${id}"]`);
         assert.equal(await card.evaluate(card => card === globalThis.originalWindowCard), true);
@@ -142,7 +144,7 @@ try {
           await window.waitFor();
           const popped = await window.boundingBox();
           assert.ok(endX >= popped.x && endX <= popped.x + popped.width, 'the pointer remains over the window');
-          if (side === 'left') await window.getByRole('button', { name: /Bring back/ }).click();
+          if (side === 'left') await window.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
         }
         const resize = await window.locator('.message-window-resize').boundingBox();
         await page.mouse.move(resize.x + 10, resize.y + 10);
@@ -151,7 +153,7 @@ try {
         await page.mouse.up();
         const before = await window.boundingBox();
         assert.ok(before.width > 400, 'the bottom-right handle resizes the window');
-        await window.getByRole('button', { name: 'Write a reply…' }).click();
+        await window.getByRole('button', { name: 'Reply', exact: true }).click();
         await window.locator(`.message-window-footer #reply-${id}-writing-body`).waitFor();
         await page.screenshot({ path: join(output, variant + '-window.png') });
         await page.reload();
@@ -169,7 +171,7 @@ try {
         await page.waitForURL(url => url.searchParams.get('topic') === topic);
         await window.waitFor();
         assert.equal(Math.round((await window.boundingBox()).width), Math.round(before.width));
-        await window.getByRole('button', { name: /Bring back/ }).click();
+        await window.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
         await feedCard.waitFor();
         const reported = await control({ method: 'agent_message', sender: agent, join: true, topic_id: topic,
           whole_topic: true, operation_id: topic + '-report', body: 'Registration is open.',
@@ -181,7 +183,7 @@ try {
         await arrivals.or(agentCard.filter({ visible: true })).first().waitFor();
         if (await arrivals.isVisible()) await arrivals.click();
         await agentCard.hover();
-        await agentCard.getByRole('button', { name: 'Pop out message' }).click();
+        await pop.click();
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');

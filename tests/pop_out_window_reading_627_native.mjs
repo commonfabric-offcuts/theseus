@@ -5,7 +5,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const scenario = process.argv[2];
-assert.ok(['width', 'reading', 'covered', 'covered-folded'].includes(scenario));
+assert.ok(['width', 'reading', 'covered', 'covered-folded', 'covered-dragging'].includes(scenario));
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const topic = 'window-reading-' + scenario;
@@ -40,10 +40,11 @@ try {
   await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
   await page.locator('body[data-ready=true]').waitFor();
 
+  const button = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
   const openWindow = async id => {
     const card = page.locator(`#messages .message-card[data-id="${id}"]`);
     await card.hover();
-    await card.getByRole('button', { name: 'Pop out message' }).click();
+    await button.click();
     const panel = page.locator(`.message-window[data-window-message="${id}"]`);
     await panel.waitFor();
     return panel;
@@ -56,7 +57,6 @@ try {
     await page.mouse.up();
   };
   const source = page.locator(`#messages .message-card[data-id="${root}"]`);
-  const button = source.getByRole('button', { name: 'Pop out message' });
   if (scenario === 'width') {
     await source.waitFor();
     assert.equal(await button.isVisible(), false, 'the narrow page has no visible Pop out control');
@@ -109,11 +109,20 @@ try {
     await page.mouse.move(box.x + 15, box.y + box.height / 2);
     await page.mouse.wheel(0, Math.round(card.y - box.y + box.height));
     if (cover) {
+      if (scenario === 'covered-dragging') {
+        const header = await cover.locator('.message-window-header').boundingBox();
+        await page.mouse.move(header.x + 12, header.y + header.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(header.x + 20, header.y + header.height / 2, { steps: 4 });
+        assert.equal(await cover.evaluate(panel => getComputedStyle(panel).opacity), '0.85');
+        await viewport.evaluate(body => { body.scrollTop = body.scrollHeight; });
+      }
       await page.waitForFunction(id => document.querySelector(`[data-window-message="${id}"] .message-window-body`).scrollTop > 0, root);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(!sightings.some(seen => seen?.[reply]), 'the covered reply remains unread while its body scrolls');
+      if (scenario === 'covered-dragging') await page.mouse.up();
       reading = acknowledged();
-      await cover.getByRole('button', { name: /Bring back/ }).click();
+      await cover.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
     }
     const receipt = await (await reading).json();
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));

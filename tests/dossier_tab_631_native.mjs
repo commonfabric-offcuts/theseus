@@ -28,8 +28,6 @@ function measureTab(tab) {
       cover: rect(node.closest('.reply-stack').querySelector('.dossier-cover')),
       toggle: rect(node.closest('.reply-stack').querySelector('.stack-toggle')),
       headOpen: node.closest('.reply-stack').dataset.headOpen,
-      pop: node.querySelector('.message-pop-out') ?
-        { ...get('.message-pop-out'), display: getComputedStyle(node.querySelector('.message-pop-out')).display } : null,
       titleHeight: parseFloat(getComputedStyle(title).lineHeight), metaHeight: parseFloat(style.lineHeight),
       contentTop: box.top + parseFloat(style.paddingTop),
       clipped: title.scrollWidth > title.clientWidth, ellipsis: getComputedStyle(title).textOverflow,
@@ -138,7 +136,8 @@ try {
       await editor.press('Escape');
       await editor.waitFor({ state: 'hidden' });
 
-      const pop = tab(long).getByRole('button', { name: 'Pop out message' });
+      const tools = stack(long).locator(':scope > .stack-tools');
+      const pop = tools.getByRole('button', { name: 'Pop out message' });
       const window = page.locator(`#message-windows [data-window-message="${long}"]`);
       const settleClosedTab = async () => {
         if (await stack(long).getAttribute('data-head-open') === 'true')
@@ -155,10 +154,11 @@ try {
         geometry.popBefore = await measureTab(tab(long));
         assertRows(geometry.popBefore);
         assert.equal(await pop.isVisible(), true);
-        assert.ok(geometry.popBefore.pop.right <= geometry.popBefore.box.right, 'Pop out fits in the title row');
+        assert.ok((await pop.boundingBox()).x >= geometry.popBefore.box.right, 'Pop out is beside the tab');
+        assert.equal(await pop.evaluate(button => button.nextElementSibling.dataset.tool), 'menu');
         await pop.click();
         await window.locator(`.message-card[data-id="${long}"]`).waitFor();
-        await window.getByRole('button', { name: 'Bring back' }).click();
+        await window.getByRole('button', { name: 'Bring back (Esc)' }).click();
         await window.waitFor({ state: 'detached' });
         await settleClosedTab();
         await pop.waitFor();
@@ -170,7 +170,7 @@ try {
         await pop.waitFor();
         await pop.press('Space');
         await window.locator(`.message-card[data-id="${long}"]`).waitFor();
-        await window.getByRole('button', { name: 'Bring back' }).click();
+        await window.getByRole('button', { name: 'Bring back (Esc)' }).click();
         await window.waitFor({ state: 'detached' });
         await settleClosedTab();
         await pop.waitFor();

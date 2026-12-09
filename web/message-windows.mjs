@@ -1,5 +1,6 @@
 import { cardIn, opened } from './fold.mjs';
 import { glyph } from './glyphs.mjs';
+import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
 import { shownTime, timeNode } from './times.mjs';
@@ -23,9 +24,9 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, more, update, reply, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate }) {
+    layout, nameOf, unread, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread,
-      more, update, reply, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -39,7 +40,11 @@ export class MessageWindows {
     const options = { signal: this.listeners.signal };
     for (const surface of [list, layer]) surface.addEventListener('pointerdown', event => this.press(event), options);
     this.doc.addEventListener('pointermove', event => this.travel(event), options);
-    for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) this.doc.addEventListener(kind, event => this.release(event), options);
+    for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      this.doc.addEventListener(kind, event => this.release(event.pointerId), options);
+    this.win.addEventListener('blur', () => {
+      if (this.gesture) this.release(this.gesture.pointer);
+    }, options);
     this.doc.addEventListener('click', event => {
       if (this.dragClick && event.detail > 0 && (event.pointerId === this.dragClick || event.pointerId === undefined)) {
         this.dragClick = null;
@@ -143,7 +148,10 @@ export class MessageWindows {
     if (this.frame) this.win.cancelAnimationFrame(this.frame);
     if (this.readFrame) this.win.cancelAnimationFrame(this.readFrame);
     this.readSizes?.disconnect();
-    for (const index of this.windows.values()) this.win.clearTimeout(index.updateTimer);
+    for (const index of this.windows.values()) {
+      this.win.clearTimeout(index.updateTimer);
+      this.clearHeader(index);
+    }
     this.windows.clear(); this.moved.clear();
     this.layer.replaceChildren();
   }
@@ -166,7 +174,7 @@ export class MessageWindows {
 
   paintButton(tools, item) {
     const button = tools.querySelector(':scope > .message-pop-out');
-    if (!this.eligible(item) || this.moved.has(item.id)) { button?.remove(); return; }
+    if (!available(item) || item.topic_id !== this.topicId || this.moved.has(item.id)) { button?.remove(); return; }
     const pop = button ?? element(this.doc, 'button', 'stack-tool message-pop-out', '⧉');
     pop.title = 'Pop out (drag the header too)';
     pop.setAttribute('aria-label', 'Pop out message');
@@ -220,11 +228,24 @@ export class MessageWindows {
     index.update = element(this.doc, 'button', 'message-window-update');
     actions.prepend(index.update);
     actions.append(this.moreButton(id));
-    const reply = element(this.doc, 'button', 'message-window-reply', 'Write a reply…');
+    const reply = element(this.doc, 'button', 'message-window-reply');
+    reply.title = 'Reply';
+    reply.setAttribute('aria-label', reply.title);
+    reply.append(glyph('reply', this.doc, 18));
     const history = element(this.doc, 'button', 'message-window-history', 'Earlier replies');
-    footer.append(history, reply);
+    const footerActions = element(this.doc, 'div', 'message-window-footer-actions');
+    const thumbs = element(this.doc, 'div', 'message-window-thumbs');
+    footerActions.append(thumbs, reply);
+    footer.append(history, footerActions);
     index.history = history;
-    reply.onclick = () => this.reply(id, cardIn(entry));
+    index.thumbs = thumbs;
+    thumbs.onclick = event => {
+      const control = event.target.closest('button[data-react=thumb]');
+      const moved = this.moved.get(id);
+      if (!control || control.getAttribute('aria-disabled') === 'true' || !moved || !this.current()) return;
+      this.thumb(moved.entry);
+    };
+    reply.onclick = () => this.reply(id, cardIn(this.moved.get(id)?.entry));
     history.onclick = () => void this.loadHistory(index, this.earlier(index.dossier));
     this.add(index);
     this.move(index, item, entry, true);
@@ -269,6 +290,7 @@ export class MessageWindows {
     back.setAttribute('aria-label', back.title);
     actions.append(back);
     const controls = element(doc, 'div', 'message-window-controls');
+    controls.onclick = event => event.stopPropagation();
     controls.append(title, actions);
     header.append(controls);
     const body = element(doc, 'div', 'message-window-body');
@@ -297,10 +319,11 @@ export class MessageWindows {
       title.focus({ preventScroll: true });
     };
     index.headerClick = event => {
-      if (event.target.closest('a,button,input,textarea,[role=button],[contenteditable],[data-open-agent]') ||
-          this.win.getSelection?.()?.toString()) return;
+      const control = event.target.closest('a,button,input,textarea,[role=button],[contenteditable],[data-open-agent]');
+      if ((control && event.currentTarget.contains(control)) || this.win.getSelection?.()?.toString()) return;
       event.stopPropagation();
       index.toggle();
+      title.focus({ preventScroll: true });
     };
     back.onclick = event => { event.stopPropagation(); this.close(key, true); };
     return index;
@@ -347,10 +370,10 @@ export class MessageWindows {
       pop.onclick = () => this.openCover(sheet);
       const more = this.moreButton(rootId);
       more.classList.add('stack-tool');
-      more.setAttribute('aria-label', 'More for this cover');
       actions.append(pop, more);
       row.append(actions);
     }
+    this.paintCoverMore(row?.querySelector('.message-window-more'), rootId);
     sheet.dataset.coverWindowSource = rootId;
     if (!index || section !== index.cover.section) return sheet;
     if (index.cover.sheet !== sheet) index.body.replaceChildren(sheet);
@@ -366,7 +389,8 @@ export class MessageWindows {
     if (!this.canOpen()) return null;
     const index = this.panel(rootId, rootId, saved, data);
     const { actions, body, footer } = index, doc = this.doc;
-    actions.append(this.moreButton(rootId));
+    index.more = this.moreButton(rootId);
+    actions.append(index.more);
     index.newest = element(doc, 'div', 'cover-window-newest');
     const dossier = element(doc, 'button', 'cover-window-open', 'Open dossier ›');
     dossier.onclick = () => {
@@ -406,7 +430,15 @@ export class MessageWindows {
     if (focus) index.title.focus({ preventScroll: true });
   }
 
+  paintCoverMore(button, rootId) {
+    if (!button) return;
+    button.disabled = !this.messages().has(rootId);
+    button.title = button.disabled ? 'First message not shown' : 'More for this cover';
+    button.setAttribute('aria-label', button.title);
+  }
+
   paintCover(index) {
+    this.paintCoverMore(index.more, index.id);
     const { cover, name, head, replies } = index.cover, doc = this.doc;
     let latest = null, fresh = 0;
     for (const item of [head, ...replies]) {
@@ -495,6 +527,8 @@ export class MessageWindows {
     const card = opened(entry);
     const focus = entry.contains(doc.activeElement) ? doc.activeElement : null;
     const selection = typeof focus?.selectionStart === 'number' ? [focus.selectionStart, focus.selectionEnd, focus.selectionDirection] : null;
+    const feedHeight = card.getBoundingClientRect().height;
+    const feedScroll = card.scrollTop, feedRevision = revisionOf(item);
     this.moving(entry);
     entry.replaceWith(line);
     entry.hidden = false;
@@ -502,7 +536,7 @@ export class MessageWindows {
     if (root) entry.dataset.floatingRoot = '';
     entry.dataset.stackContext = 'false';
     for (const name of ['folded', 'earlier', 'headOpen']) delete card.dataset[name];
-    this.moved.set(item.id, { window: index, entry, line, jump, root });
+    this.moved.set(item.id, { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision });
     index.body.append(entry);
     this.readSizes?.observe(entry);
     this.placeReply(item.id);
@@ -516,11 +550,15 @@ export class MessageWindows {
     const moved = this.moved.get(id);
     if (!moved) return;
     this.moved.delete(id);
+    if (moved.root) this.clearHeader(moved.window);
     this.readSizes?.unobserve(moved.entry);
     delete moved.entry.dataset.floatingEntry;
     delete moved.entry.dataset.floatingRoot;
-    if (moved.line.isConnected && this.entry(id) === moved.entry) moved.line.replaceWith(moved.entry);
-    else moved.line.remove();
+    if (moved.line.isConnected && this.entry(id) === moved.entry) {
+      moved.line.replaceWith(moved.entry);
+      if (moved.feedScroll && moved.feedRevision === revisionOf(this.messages().get(id)))
+        cardIn(moved.entry).scrollTop = moved.feedScroll;
+    } else moved.line.remove();
     this.placeReply(id);
     this.returned(id);
   }
@@ -608,7 +646,7 @@ export class MessageWindows {
       for (const item of index.thread) {
         if (!this.moved.has(item.id)) {
           const entry = this.materialize(item);
-          if (entry?.isConnected) this.move(index, item, entry);
+          if (entry?.isConnected) this.move(index, item, entry, item.id === index.id);
         }
         const record = this.moved.get(item.id);
         if (!record) continue;
@@ -635,6 +673,7 @@ export class MessageWindows {
       const newest = (index.thread ?? []).filter(reply => reply.id !== index.id && reply.seq > index.foldedThrough && this.unread(reply)).length;
       index.fresh.textContent = newest && index.folded ? `↩ ${newest} new` : '';
       this.paintHistory(index);
+      this.paintThumb(index.thumbs, item);
       this.paintUpdate(index, item);
     }
     index.title.setAttribute('aria-expanded', String(!index.folded));
@@ -642,7 +681,22 @@ export class MessageWindows {
     index.body.hidden = index.folded; index.footer.hidden = index.folded;
     this.paintHeader(index);
     this.size(index);
+    if (!index.cover && !index.folded) this.expandRoot(index);
     this.scheduleReading();
+  }
+
+  expandRoot(index) {
+    const item = this.messages().get(index.id), moved = this.moved.get(index.id);
+    const card = moved && cardIn(moved.entry);
+    if (!item?.preview || !card || card.dataset.whole === 'shown') return;
+    const revision = revisionOf(item);
+    if (moved.expanding === revision) return;
+    const current = () => this.current() && !index.folded && this.moved.get(index.id) === moved &&
+      revisionOf(this.messages().get(index.id)) === revision;
+    moved.expanding = revision;
+    void this.expand(card, item, current, moved.feedHeight).finally(() => {
+      if (moved.expanding === revision) delete moved.expanding;
+    });
   }
 
   clearHeader(index) {
@@ -675,6 +729,11 @@ export class MessageWindows {
       index.header.style.color = style.color;
     }
     if (index.controls.parentElement !== host) host.append(index.controls);
+  }
+
+  paintReaction(id) {
+    const index = this.windows.get(id), item = index && this.messages().get(id);
+    if (item) this.paintThumb(index.thumbs, item);
   }
 
   paintUpdates() {
@@ -717,7 +776,7 @@ export class MessageWindows {
 
   press(event) {
     this.dragClick = null;
-    if (this.gesture || event.button !== 0 || event.pointerType === 'touch' || !this.desktop.matches || !this.current()) return;
+    if (this.gesture?.active || event.button !== 0 || event.pointerType === 'touch' || !this.desktop.matches || !this.current()) return;
     const panel = event.target.closest('.message-window');
     const index = this.windows.get(panel?.dataset.windowKey);
     if (index) this.front(index);
@@ -770,11 +829,11 @@ export class MessageWindows {
     } else this.position(index, x + dx, y + dy, false, box);
   }
 
-  release(event) {
-    if (this.gesture?.pointer !== event.pointerId) return;
+  release(pointer) {
+    if (this.gesture?.pointer !== pointer) return;
     if (this.frame) { this.win.cancelAnimationFrame(this.frame); this.drag(); }
     if (this.gesture.active) {
-      this.dragClick = event.pointerId;
+      this.dragClick = pointer;
       this.gesture.index.panel.classList.remove('message-window-dragging');
       this.gesture.index.seen = Date.now();
       this.save();

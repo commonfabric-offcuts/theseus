@@ -85,7 +85,8 @@ try {
       : page.locator(`[data-cover-window-source="${id}"]`);
     await source.hover();
     const feedInk = kind === 'message' ? await source.evaluate(card => getComputedStyle(card).color) : null;
-    await source.getByRole('button', { name: button }).click();
+    const actionRow = kind === 'message' ? page.getByRole('toolbar', { name: 'This message' }) : source;
+    await actionRow.getByRole('button', { name: button }).click();
     const panel = page.locator(`.message-window[data-window-${kind}="${id}"]`);
     await panel.waitFor();
     const windowInk = feedInk && await panel.locator('.message-card').evaluate(card => getComputedStyle(card).color);
@@ -112,7 +113,7 @@ try {
       console.log(`${passed ? 'PASS' : 'FAIL'} ${kind} ${target}px: ${JSON.stringify(geometry)}`);
       await panel.screenshot({ path: join(output, `${kind}-${Math.round(target)}-${theme}.png`) });
     }
-    await panel.getByRole('button', { name: /Bring back/ }).click();
+    await panel.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
   }
   assert.deepEqual(pageErrors, []);
   assert.ok(rows.every(row => row.passed), 'A pop-out window did not fit its long content.');

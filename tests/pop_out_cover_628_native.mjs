@@ -86,11 +86,12 @@ try {
       assert.match(await popup.locator('.cover-window-newest').textContent(), /Newest: .+Which room/);
       assert.equal(Math.round((await popup.boundingBox()).width), 400);
       const sizes = await popup.evaluate(panel => {
-        const controls = panel.querySelectorAll('.message-window-more, .message-window-actions>.cover-refresh button, .message-window-back, .cover-window-open');
+        const controls = panel.querySelectorAll('.message-window-actions :is(.message-window-more,.message-window-back,.cover-refresh button), .cover-window-open');
         return [...controls].map(node => [getComputedStyle(node).fontSize, node.getBoundingClientRect().height]);
       });
       assert.equal(sizes.length, 4);
-      assert.deepEqual(sizes, Array.from({ length: 4 }, () => sizes[0]));
+      assert.ok(sizes.every(([, height]) => height === 28));
+      assert.deepEqual(sizes[1], sizes[2], 'Bring back and More use matching glyphs');
       assert.equal(await toggle.locator('.message-window-preview').evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
       assert.equal(reads.slice(startReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
 
@@ -227,7 +228,7 @@ try {
       await page.mouse.move(header.x + 60, header.y + 35, { steps: 6 });
       await page.mouse.up();
       await popup.waitFor();
-      await popup.getByRole('button', { name: /Bring back/ }).click();
+      await popup.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
       await inline.waitFor();
       assert.deepEqual(pageErrors, []);
       console.log(variant + ' passed');
