@@ -285,12 +285,15 @@ class MediaCase(ReaderCase):
         original = self.source({"kind": "message", "id": message_id})["attachments"]
         appended = dict(original[0], id="appended")
         update = "UPDATE messages SET attachments=? WHERE id=?"
+        schema_before, schema_after, *_ = next(
+            step for step in migrations.STEPS if step[2] is migrations.IMAGE_EDIT_UP
+        )
 
-        migrations.migrate(self.path, "test-instance", self.binding, "94")
+        migrations.migrate(self.path, "test-instance", self.binding, schema_before)
         with sqlite3.connect(str(self.path)) as db:
             with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
                 db.execute(update, (json.dumps(original + [appended]), message_id))
-        migrations.migrate(self.path, "test-instance", self.binding, "95")
+        migrations.migrate(self.path, "test-instance", self.binding, schema_after)
         with sqlite3.connect(str(self.path)) as db:
             expanded = original + [appended]
             db.execute(update, (json.dumps(expanded), message_id))
@@ -305,13 +308,13 @@ class MediaCase(ReaderCase):
             for column, value in (("body", "Other"), ("topic_id", "unrecorded-topic"), ("writer_id", "agent-a")):
                 with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
                     db.execute("UPDATE messages SET " + column + "=? WHERE id=?", (value, message_id))
-        migrations.migrate(self.path, "test-instance", self.binding, "94")
+        migrations.migrate(self.path, "test-instance", self.binding, schema_before)
         with sqlite3.connect(str(self.path)) as db:
             stored = json.loads(db.execute("SELECT attachments FROM messages WHERE id=?", (message_id,)).fetchone()[0])
             self.assertEqual(stored, expanded)
             with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable content"):
                 db.execute(update, (json.dumps(expanded + [appended]), message_id))
-        self.assertTrue(migrations.migrate(self.path, "test-instance", self.binding, "95")["migrated"])
+        self.assertTrue(migrations.migrate(self.path, "test-instance", self.binding, schema_after)["migrated"])
 
     def test_short_actual_length_is_refused_even_when_its_digest_matches(self):
         data = b"short with correct hash"
