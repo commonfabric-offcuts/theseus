@@ -106,17 +106,21 @@ try {
       return command?.kind === 'topic.read_through' && command.args.seen_revisions?.[reply] === 1;
     });
     let reading = cover ? null : acknowledged();
-    await page.mouse.move(box.x + 15, box.y + box.height / 2);
-    await page.mouse.wheel(0, Math.round(card.y - box.y + box.height));
+    if (scenario === 'covered-dragging') {
+      const handle = cover.locator('.message-window-title');
+      await handle.hover();
+      const header = await handle.boundingBox();
+      const y = header.y + header.height / 2;
+      await page.mouse.move(header.x + header.width / 2, y);
+      await page.mouse.down();
+      await page.mouse.move(header.x + header.width / 2 + 8, y, { steps: 4 });
+      assert.equal(await cover.evaluate(panel => getComputedStyle(panel).opacity), '0.85');
+      await viewport.evaluate(body => { body.scrollTop = body.scrollHeight; });
+    } else {
+      await page.mouse.move(box.x + 15, box.y + box.height / 2);
+      await page.mouse.wheel(0, Math.round(card.y - box.y + box.height));
+    }
     if (cover) {
-      if (scenario === 'covered-dragging') {
-        const header = await cover.locator('.message-window-header').boundingBox();
-        await page.mouse.move(header.x + 12, header.y + header.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(header.x + 20, header.y + header.height / 2, { steps: 4 });
-        assert.equal(await cover.evaluate(panel => getComputedStyle(panel).opacity), '0.85');
-        await viewport.evaluate(body => { body.scrollTop = body.scrollHeight; });
-      }
       await page.waitForFunction(id => document.querySelector(`[data-window-message="${id}"] .message-window-body`).scrollTop > 0, root);
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.ok(!sightings.some(seen => seen?.[reply]), 'the covered reply remains unread while its body scrolls');

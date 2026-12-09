@@ -1548,7 +1548,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   cursor:grab;touch-action:none;user-select:none
 }
 .message-card>.message-author.message-window-header{
-  display:flex;flex-wrap:wrap;align-items:center;column-gap:.3rem;
+  display:flex;flex-wrap:wrap;align-items:baseline;column-gap:.3rem;
   position:sticky;top:0;z-index:1;background:inherit
 }
 .message-window-body>.dossier-cover>.cover-heading:has(.message-window-header){
@@ -1569,9 +1569,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   text-align:left;cursor:grab
 }
 .message-window-cue{flex:none;transform:rotate(90deg)}
-.message-window-byline{display:none;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
+.message-window-byline{display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:650}
 .message-window-preview{
-  display:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
+  display:none;flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
 .message-window-new{display:none;flex:none;margin-inline-start:auto;color:var(--alert)}
 .message-window-actions{display:flex;gap:.15rem;white-space:nowrap}

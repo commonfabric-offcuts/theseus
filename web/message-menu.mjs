@@ -433,7 +433,7 @@ export class MessageMenu {
     // A bar taking more than half its card (on a phone, four buttons a finger wide) sits flush with the card's end,
     // so it reaches over as little of the card as it can: clear of the star after who wrote it (item 473).
     const inset = width > box.width / 2 ? 0 : 12;
-    const left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
+    let left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
     const tab = this.lit.closest('.reply-stack')?.querySelector(':scope > [data-id] .stack-head, :scope > .stack-rename')?.getBoundingClientRect();
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
     let top = Math.min(Math.max(4, box.top - height / 2), box.bottom - height);
@@ -450,7 +450,16 @@ export class MessageMenu {
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
       avoid(kept);
     }
-    avoid(card.querySelector(':scope > .message-author.message-window-header > .message-window-controls'));
+    const windowControls = card.querySelector(':scope > .message-author.message-window-header > .message-window-controls');
+    if (windowControls) {
+      const panel = body.closest('.message-window').getBoundingClientRect();
+      // The floating card already has header controls. Give its hover bar
+      // space outside the card so it cannot take a press on them or its words.
+      if (panel.top - height - 2 >= 4) top = panel.top - height - 2;
+      else if (panel.left - width - 4 >= 8) left = panel.left - width - 4;
+      else if (panel.right + width + 12 <= view) left = panel.right + 4;
+      else avoid(windowControls);
+    }
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }

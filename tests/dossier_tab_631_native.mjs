@@ -158,7 +158,7 @@ try {
         assert.equal(await pop.evaluate(button => button.nextElementSibling.dataset.tool), 'menu');
         await pop.click();
         await window.locator(`.message-card[data-id="${long}"]`).waitFor();
-        await window.getByRole('button', { name: 'Bring back (Esc)' }).click();
+        await window.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
         await window.waitFor({ state: 'detached' });
         await settleClosedTab();
         await pop.waitFor();
@@ -170,7 +170,7 @@ try {
         await pop.waitFor();
         await pop.press('Space');
         await window.locator(`.message-card[data-id="${long}"]`).waitFor();
-        await window.getByRole('button', { name: 'Bring back (Esc)' }).click();
+        await window.getByRole('button', { name: 'Bring back (Esc)', exact: true }).click();
         await window.waitFor({ state: 'detached' });
         await settleClosedTab();
         await pop.waitFor();

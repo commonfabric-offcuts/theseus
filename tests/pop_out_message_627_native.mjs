@@ -82,11 +82,11 @@ try {
         await words.hover();
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
         await openEdit(toolbar.getByRole('button', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this message' }).click();
+        await window.getByRole('button', { name: 'More for this message', exact: true }).click();
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
         await words.click({ button: 'right' });
         await openEdit(menu.getByRole('menuitem', { name: 'Edit', exact: true }));
-        await window.getByRole('button', { name: 'More for this message' }).click();
+        await window.getByRole('button', { name: 'More for this message', exact: true }).click();
         await menu.getByRole('menuitem', { name: /^Tags…/ }).click();
         const picker = page.getByRole('dialog', { name: 'Tags', exact: true });
         const search = picker.getByRole('textbox', { name: 'Find or add a tag' });
@@ -187,14 +187,14 @@ try {
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');
-        await reportWindow.getByRole('button', { name: /Ask for update/ }).click();
+        await reportWindow.locator('.message-window-update').filter({ hasText: 'Ask for update' }).click();
         assert.equal((await (await request).json()).status, 'committed');
-        await reportWindow.getByRole('button', { name: /Asked just now/ }).waitFor();
+        await reportWindow.locator('.message-window-update').filter({ hasText: 'Asked just now' }).waitFor();
         const revision = await control({ method: 'agent_edit', sender: agent, message_id: reportId,
           operation_id: topic + '-updated', revision: 1, body: 'Registration opens at noon.' });
         assert.equal(revision.status, 'committed', JSON.stringify(revision));
         await reportWindow.locator('.message-preview').filter({ hasText: /opens at noon/ }).waitFor();
-        await reportWindow.getByRole('button', { name: /Updated/ }).waitFor();
+        await reportWindow.locator('.message-window-update').filter({ hasText: 'Updated' }).waitFor();
       }
       assert.deepEqual(failures, []);
       console.log(variant + ' passed');
