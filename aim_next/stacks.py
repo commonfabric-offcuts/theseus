@@ -1268,6 +1268,7 @@ class Stacks:
                 raise Refusal("INVALID_ARGUMENT", "Messages must be in the named topic")
             rows.append(row)
         found = stack_positions(db, actor, rows)
+        cover_values.payload_images(db, actor, (position.get("cover") for position in found.values()))
         # The scoped Reader lookup must distinguish an unnamed root with replies
         # from a singleton. Seek only its indexed reply/join edges, once per root;
         # EXISTS stops at the first other visible member (never unrelated history).
