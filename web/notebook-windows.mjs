@@ -86,7 +86,12 @@ class NotebookWindow {
       layer.append(frame.panel);
       frame.raise();
     }
-    frame.layout = () => this.paint();
+    frame.layout = () => {
+      const unfolding = this.folded && !frame.state.folded;
+      this.folded = frame.state.folded;
+      this.paint();
+      if (unfolding && this.page) void owner.refreshEntry(this);
+    };
     frame.place();
   }
 
@@ -133,6 +138,7 @@ class NotebookWindow {
     page.changes.hidden = true;
     host.prepend(page.changes);
     page.keyScope = target => frame.panel.contains(target);
+    page.keepOutsideFocus = true;
     page.menuCurrent = () => this.current();
     page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
     page.surfaceChanged = () => this.paint();
@@ -400,7 +406,7 @@ export class NotebookWindows {
   async close(entry, { deleted = false, preserve = false } = {}) {
     if (!entry || entry.closed) return;
     const page = entry.page;
-    if (page && !deleted && this.current()) {
+    if (page && !deleted && !preserve && this.current()) {
       if (page.renameSeen) void page.endRename(true);
       page.save(); page.textEdited();
     }
@@ -410,7 +416,7 @@ export class NotebookWindows {
     entry.frame.panel.remove();
     if (page) {
       this.windows.delete(entry.id);
-      const settle = Promise.resolve(entry.loading).then(() => !deleted && this.current() && page.writing?.flush()).catch(() => {}).finally(() => {
+      const settle = Promise.resolve(entry.loading).then(() => !deleted && !preserve && this.current() && page.writing?.flush()).catch(() => {}).finally(() => {
         page.close();
         this.leaving.delete(entry.id);
       });
@@ -430,7 +436,7 @@ export class NotebookWindows {
 
   async saw(entry) {
     const base = entry.page?.writing?.base, source = base?.source, revision = base?.revision;
-    if (!entry.current() || entry.frame.state.folded || entry.frame.panel.hidden ||
+    if (!entry.current() || entry.refreshing || entry.frame.state.folded || entry.frame.panel.hidden ||
         !source || revision <= (entry.readAt ?? 0)) return;
     if (this.doc.visibilityState !== 'visible' || !this.doc.hasFocus()) return;
     const opening = entry.readAt === undefined;
@@ -452,15 +458,22 @@ export class NotebookWindows {
     entry.page.changes.hidden = false;
   }
 
-  async refresh() {
-    if (!this.current() || !this.desktop.matches) return true;
-    const states = await Promise.all([...this.windows.values()].map(async entry => {
+  refreshEntry(entry) {
+    entry.refreshing ??= (async () => {
       await entry.loading;
       if (!entry.current() || entry.frame.state.folded) return true;
-      const loaded = await entry.page.load();
-      if (loaded) this.saw(entry);
-      return loaded;
-    }));
+      try { return await entry.page.load(); }
+      catch (error) {
+        if (entry.current()) entry.page.say(error.message, 'attention', () => this.refreshEntry(entry));
+        return false;
+      }
+    })().finally(() => { entry.refreshing = null; this.saw(entry); });
+    return entry.refreshing;
+  }
+
+  async refresh() {
+    if (!this.current() || !this.desktop.matches) return true;
+    const states = await Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)));
     return states.every(state => state !== false);
   }
 
@@ -470,7 +483,7 @@ export class NotebookWindows {
     try {
       const records = [...this.windows.values()].sort((a, b) => Number(a.frame.panel.style.zIndex) - Number(b.frame.panel.style.zIndex))
         .map(({ id, frame, page }) => ({ id, state: frame.state, mode: page?.mode, seen: Date.now() }));
-      this.win.localStorage.setItem(this.storageKey, JSON.stringify(records));
+      this.win.sessionStorage.setItem(this.storageKey, JSON.stringify(records));
     } catch { /* Local storage is optional. */ }
   }
 
@@ -478,7 +491,7 @@ export class NotebookWindows {
     if (!this.current()) return;
     let saved, draft;
     try {
-      saved = JSON.parse(this.win.localStorage.getItem(this.storageKey));
+      saved = JSON.parse(this.win.sessionStorage.getItem(this.storageKey));
       draft = JSON.parse(this.win.sessionStorage.getItem(this.draftKey));
     } catch { return; }
     if (this.desktop.matches && !this.windows.size && Array.isArray(saved)) {

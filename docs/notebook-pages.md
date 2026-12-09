@@ -280,8 +280,8 @@ creating a page. Closing a draft with words offers Keep editing and Discard.
 A created page appears at the top of the Notebook during that visit.
 
 Starting a page from the composer's Note option brings its words into the
-same draft. The draft keeps the writing before clearing the composer. Image
-uploads stay with the composer until the page accepts the attachments.
+same draft. The composer keeps its saved words and attachments until Core
+confirms the new page. A closed tab leaves that composer draft available.
 
 Core still creates through `memory.create` at revision zero in the writer's
 confirmed Notebook. A create with an uncertain result keeps the exact

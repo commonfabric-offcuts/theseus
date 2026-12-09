@@ -17,9 +17,9 @@ const firstCard = '.deck-card .deck-words';
 
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
-  const seed = await control({ method: 'seed', memory_items: 2 });
-  const [one, two] = seed.item_ids;
-  for (const [item_id, title] of [[one, 'Garden notes'], [two, 'Seed list']]) {
+  const seed = await control({ method: 'seed', memory_items: 3 });
+  const [one, two, three] = seed.item_ids;
+  for (const [item_id, title] of [[one, 'Garden notes'], [two, 'Seed list'], [three, 'Third notebook']]) {
     const receipt = await control({ method: 'memory_revise', operation_id: '711-' + item_id, item_id,
       expected_revision: 1, title, body: '## Watering\n\nLemon trees need regular water.\n\n## Soil\n\nAdd compost.' });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -107,9 +107,17 @@ try {
       await page.mouse.click(frame.x + frame.width - 125, frame.y + 20);
       assert.equal(await garden.getAttribute('data-folded'), 'true');
       await page.screenshot({ path: out + '/' + layout + '-folded.png' });
+      if (layout === 'paper') {
+        await garden.locator('.notebook-window-saved time').waitFor({ state: 'attached' });
+        const saved = await control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: one } });
+        const revision = await control({ method: 'memory_revise', operation_id: '711-folded-source', item_id: one,
+          expected_revision: saved.source_ref.revision, title: saved.title, body: saved.body.replace('Add compost.', 'Add more compost.') });
+        assert.equal(revision.status, 'committed', JSON.stringify(revision));
+      }
       await garden.locator('.floating-window-title').click();
       assert.equal(await garden.getAttribute('data-folded'), 'false');
       await garden.locator(firstCard).first().waitFor();
+      if (layout === 'paper') await garden.getByText('Add more compost.', { exact: true }).waitFor();
 
       await garden.locator('.deck-card').first().focus();
       await page.keyboard.press('Enter');
@@ -132,6 +140,45 @@ try {
       await row(two).click();
       const second = page.locator(panels + '[data-notebook-page="' + two + '"]');
       await second.locator(firstCard).first().waitFor();
+      if (layout === 'paper') {
+        const other = await context.newPage();
+        await other.goto(origin + '/?topic=t1');
+        await other.locator('body[data-ready=true]').waitFor();
+        await other.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        assert.equal(await other.locator(panels).count(), 0, 'another tab does not reopen these editors');
+        await other.close();
+        await page.bringToFront();
+        await page.reload();
+        await garden.getByRole('button', { name: 'New card (Return)' }).waitFor();
+        await second.getByRole('button', { name: 'New card (Return)' }).waitFor();
+
+        await row(three).click();
+        const third = page.locator(panels + '[data-notebook-page="' + three + '"]');
+        await third.getByRole('button', { name: 'New card (Return)' }).waitFor();
+        const reads = [];
+        const countRead = request => {
+          if (!request.url().endsWith('/api/view') || !request.postData()) return;
+          const { name, args } = request.postDataJSON();
+          if (['memory_items', 'memory_status', 'memory_current'].includes(name)) reads.push([name, args]);
+        };
+        await page.evaluate(() => document.activeElement.blur());
+        page.on('request', countRead);
+        const refreshed = page.waitForResponse(response => {
+          if (!response.url().endsWith('/api/view')) return false;
+          const read = response.request().postDataJSON();
+          return read?.name === 'memory_items' && read.args.limit === 1;
+        });
+        const update = await control({ method: 'agent_message', operation_id: '711-unrelated-commit', sender: agent,
+          topic_id: 't1', source: 'topic', addressees: [actor], intent: 'tell', join: true, member: true,
+          divergence_reason: 'Check that a new post leaves keyboard focus in the feed.', body: 'Fresh unrelated words.' });
+        assert.equal(update.status, 'committed', JSON.stringify(update));
+        await page.getByText('Fresh unrelated words.', { exact: true }).first().waitFor();
+        await refreshed;
+        page.off('request', countRead);
+        report.push({ layout, commit: 'unrelated Tell with three open editors', reads });
+        assert.equal(await page.evaluate(() => document.activeElement.closest('.notebook-window') === null), true);
+        await third.getByRole('button', { name: 'Close, keeping your writing' }).click();
+      }
       const thumb = page.locator('#things [data-rail-image] img').first();
       await thumb.click();
       const picture = page.locator('.image-window');
@@ -237,6 +284,22 @@ try {
     await made.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
     composer = await compose();
     assert.equal(await composer.locator('#inline-writing-body').inputValue(), '');
+    if (layout === 'paper') {
+      const kept = 'The tab closed before the page existed.';
+      await composer.locator('#inline-writing-body').fill(kept);
+      await page.locator('#inline-save-state [data-save="saved"], #inline-save-state[data-save="saved"]').waitFor({ state: 'attached' });
+      await composer.getByRole('button', { name: 'Start page' }).click();
+      assert.equal(await first.inputValue(), kept);
+      await page.close();
+      page = await context.newPage();
+      page.on('pageerror', error => runtimeErrors.push(error.stack));
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      composer = await compose();
+      assert.equal(await composer.locator('#inline-writing-body').inputValue(), kept);
+      await composer.locator('#inline-writing-body').fill('');
+      await page.locator('#inline-save-state [data-save="saved"], #inline-save-state[data-save="saved"]').waitFor({ state: 'attached' });
+    }
     assert.deepEqual(runtimeErrors, []);
     report.push({ layout, passed: true });
     await context.close();

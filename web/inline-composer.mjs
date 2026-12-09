@@ -525,13 +525,11 @@ export class InlineComposer {
       if (this.admits(p, editor)) this.drawEditor();
     };
     const opener = this.bar.opener ?? this.root.ownerDocument.getElementById('new-message');
-    const draft = this.callbacks.notebook.start(scope, { opener, words: body, attachments, images,
-      accepted: images.length ? clear : null });
+    const draft = this.callbacks.notebook.start(scope, { opener, words: body, attachments, images, accepted: clear });
     if (!draft) return;
     this.bar.fold();
     if (this.sheet.open) this.sheet.close();
     draft.focus();
-    if (!images.length) await clear();
   }
   async startPage() {
     const editor = this.editor, kind = this.kind, body = editor.draft.body, target = this.noteTarget;

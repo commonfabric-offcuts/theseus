@@ -1279,7 +1279,9 @@ export class DeckPage {
     // An editor opened during this paint owns focus. Otherwise a replacement
     // disclosure takes focus directly, without a stop on the picked card.
     const restored=this.disclosure?.mount(editing?null:disclosureFocus);
-    if(!editing&&!asking)this.show(!restored&&(this.list.contains(this.doc.activeElement)||this.doc.activeElement===this.doc.body));
+    const active = this.doc.activeElement;
+    if (!editing && !asking) this.show(!restored &&
+      (this.list.contains(active) || !this.keepOutsideFocus && active === this.doc.body));
     putBack();
   }
 }
