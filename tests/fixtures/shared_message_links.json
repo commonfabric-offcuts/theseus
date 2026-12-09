@@ -158,5 +158,17 @@
     "name": "invalid and invisible host labels are ignored",
     "body": "https://xn--a.test/preview/a https://xn--.test/preview/a https://fa\u200dss.test/preview/a",
     "items": []
+  },
+  {
+    "name": "known PR host uses its canonical spelling",
+    "body": "https://\uff47ithub.com/team/repo/pull/11 https://%EF%BD%87ithub.com/team/repo/pull/11/files",
+    "items": [
+      {
+        "url": "https://github.com/team/repo/pull/11",
+        "title": null,
+        "kind": "PR",
+        "position": 0
+      }
+    ]
   }
 ]

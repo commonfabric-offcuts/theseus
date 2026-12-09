@@ -59,6 +59,7 @@ def _kind(raw):
         return None
     query = parse_qs(parsed.query, keep_blank_values=True)
     topic = query.get("topic", [""])[0]
+    pr = _PR.match(url) if absolute else None
     if absolute:
         if not unquote(authority).isascii():
             # Python's older IDNA mapping may change a valid browser host
@@ -71,7 +72,6 @@ def _kind(raw):
         return None
     if not absolute:
         return None
-    pr = _PR.match(url)
     if pr:
         return "PR", pr[1]
     host = parsed.hostname
