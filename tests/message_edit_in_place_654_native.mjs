@@ -222,7 +222,11 @@ try {
           'the edit field is tinted and the card keeps its own background');
         assert.equal(await card(standalone).locator('.card-reply-composer:visible').count(), 0);
         assert.equal(await page.locator('#reader[open]').count(), 0);
-        await page.screenshot({ path: join(output, key + '-tap-editing.png') });
+        const frame = await ownCard.boundingBox();
+        const capture = await page.screenshot({ path: join(output, key + '-tap-editing.png'), scale: 'css' });
+        const backgroundPixel = pngPixels(capture).pixel(Math.round(frame.x + 9), Math.round(frame.y + 36));
+        assert.deepEqual(backgroundPixel, background.match(/\d+/g).slice(0, 3).map(Number),
+          'the browser’s tap overlay leaves the painted card background unchanged');
         await field.tap({ position: { x: 4, y: 10 } });
         assert.ok(await field.evaluate(node => node.selectionStart < node.value.length),
           'a second tap can move the editor’s caret');

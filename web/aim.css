@@ -257,6 +257,8 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 .color-picker .swatch-name{display:block;font-size:.72rem;line-height:1.2;color:var(--ink);text-align:center}
 /* A tap on a phone leaves no wash over the picker, the card whose name opened it, or a person's pill; focus rings stay. */
 .color-picker button,.message-card.agent-card,.message-card.person-card,.person-pill .pill-name{-webkit-tap-highlight-color:transparent}
+/* A tap that opens Edit keeps the own card's background and the field's soft tint. */
+.message-card.own-message{-webkit-tap-highlight-color:transparent}
 /* Nor over the Team panel's invite (agent-invite.mjs): its chips and glyphs show their own pressed state. */
 .team-invite button{-webkit-tap-highlight-color:transparent}
 .color-picker .swatch-default{width:auto;border:1px solid var(--line);font-size:.85rem}
