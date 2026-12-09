@@ -1643,8 +1643,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   .message-window-reference>.message-window-return{min-height:44px}
 }
 
-.message-window .cover-window-tools,
-.message-window[data-window-cover] .cover-footer-meta>.cover-refresh{display:none}
+.message-window[data-window-cover] .cover-footer-meta>.cover-refresh,
+.message-window .cover-window-tools{display:none}
 .message-window-body>.dossier-cover{padding:.6rem;min-inline-size:0;max-height:none;overflow:visible}
 .message-window-body :is(.cover-heading,.cover-wait,.cover-ask,.cover-wait-peek){min-inline-size:0}
 .message-window-body .cover-wait-peek{white-space:normal}
