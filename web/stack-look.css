@@ -909,13 +909,13 @@
 .message-window-body:has(>.dossier-cover){container-type:inline-size}
 @container(max-width:370px){
   :is(.cover-delivery-row,.cover-payload){grid-template-columns:4.1rem minmax(0,1fr) auto}
-  .cover-delivery-credit{grid-row:2;grid-column:2}
-  .cover-payload-acceptance,.cover-delivery-whisper{grid-column:3}
+  .cover-delivery-credit{grid-row:2;grid-column:2/-1}
+  .cover-payload-acceptance,.cover-delivery-whisper{grid-row:1;grid-column:3}
 }
 @media(max-width:600px){
   :is(.cover-delivery-row,.cover-payload){grid-template-columns:4.1rem minmax(0,1fr) auto}
-  .cover-delivery-credit{grid-row:2;grid-column:2}
-  .cover-payload-acceptance,.cover-delivery-whisper{grid-column:3}
+  .cover-delivery-credit{grid-row:2;grid-column:2/-1}
+  .cover-payload-acceptance,.cover-delivery-whisper{grid-row:1;grid-column:3}
 }
 
 .row-pill.cover-acceptance{max-width:100%;border:1px dashed currentColor;border-radius:.85rem;padding:.1rem .45rem;color:var(--ink);white-space:normal;vertical-align:middle;line-height:1.25}

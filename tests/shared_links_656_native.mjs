@@ -142,11 +142,8 @@ try {
       const openRail = page.locator('#things-open');
       if (await openRail.isVisible() && await openRail.getAttribute('aria-expanded') !== 'true') await tap(openRail);
       const rail = page.locator('#things .things-sec[data-key=previews]');
-      if (!await rail.evaluate(node => node.open)) await tap(rail.getByRole('button', { name: 'Open Links' }));
-      console.log(variant, 'rail tiles', await rail.locator('a.outcome-link').allTextContents());
-      console.log(variant, 'rail state', await rail.evaluate(node => ({
-        hidden: node.hidden, open: node.open, bounds: node.getBoundingClientRect().toJSON(),
-      })));
+      await rail.waitFor();
+      if (!await rail.evaluate(node => node.open)) await tap(rail.locator('.things-disclosure'));
       await rail.locator('a.outcome-link[aria-label="Early watercolor"]').waitFor();
       console.log(variant, 'early indexed link in rail');
       const privateLink = rail.locator('a.outcome-link[aria-label="Private drawing"]');
