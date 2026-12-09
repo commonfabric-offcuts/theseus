@@ -154,6 +154,7 @@ class TeamAgentDayCase(ReaderCase):
         self.open_topic("reader-can-open")
         self.set_member("reader-can-open")
         self.set_member("reader-can-open", actor="other-reader")
+        self.set_member("at-opening", responsibility="A note added later")
         self.assertEqual(self.view()["other_topics"][:3], [
             {"topic_id": "reader-can-open", "title": "reader-can-open", "joined": True},
             {"topic_id": "at-opening", "title": "at-opening", "joined": True},

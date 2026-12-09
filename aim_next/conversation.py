@@ -475,6 +475,8 @@ class Conversation:
             raise untitled
         db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES (?,?,?,?,0)", (topic_id, workspace_id, title, actor))
         db.executemany("INSERT INTO topic_participants(topic_id,actor_id,active,epoch) VALUES (?,?,1,1)", [(topic_id, member) for member in participants])
+        for member in participants:
+            self._change(db, "actor", member, "participation_added", topic_id, 1)
         db.execute("INSERT INTO topic_summaries(topic_id,message_count,latest_message_id) VALUES (?,0,NULL)", (topic_id,))
 
     def _intent(self, db, actor, snapshot):
