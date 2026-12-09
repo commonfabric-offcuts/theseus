@@ -1,3 +1,4 @@
+import { actorName } from './actor-names.mjs';
 import { shownTime, datedTime } from './times.mjs';
 import { feedLost } from './health-light.mjs';
 import { roleChips } from './role-chips.mjs';
@@ -152,14 +153,14 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
     else groups.push([agent]);
   }
   for (const group of groups) {
-    const many = group.length > 1, names = group.map(agent => agent.actor_id).sort();
+    const many = group.length > 1, names = group.map(actorName).sort();
     const counts = group.map(agent => agent.failing.count), low = Math.min(...counts), high = Math.max(...counts);
     const times = low === high ? `${count(high)} ${high === 1 ? 'time' : 'times'}${many ? ' each' : ''}` : `${count(low)} to ${count(high)} times`;
     let words = `${list(names)} can't be woken: ${failedPhrase(group[0].failing, now)} (${times}). ${why(group[0].failing)}`;
     const waiting = group.filter(agent => agent.waiting > 0).sort((a, b) => b.waiting - a.waiting || a.actor_id.localeCompare(b.actor_id));
     if (waiting.length) {
       const [first, ...rest] = waiting;
-      words += ` ${plural(first.waiting, 'message is', 'messages are')} waiting for ${first.actor_id}${rest.length ? `, ${list(rest.map(agent => `${count(agent.waiting)} for ${agent.actor_id}`))}` : ''}.`;
+      words += ` ${plural(first.waiting, 'message is', 'messages are')} waiting for ${actorName(first)}${rest.length ? `, ${list(rest.map(agent => `${count(agent.waiting)} for ${actorName(agent)}`))}` : ''}.`;
     }
     if (many) words += ' Their failures began together, so the cause is something they share, not any one agent.';
     const routes = new Set(group.map(agent => agent.route));
@@ -171,7 +172,7 @@ export function healthProblems(answer, { now, feed, behind = false } = {}) {
   }
   for (const agent of agents.filter(agent => agent.not_answering && !agent.failing)) {
     const item = agent.not_answering;
-    problems.push(`${agent.actor_id} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
+    problems.push(`${actorName(agent)} has not answered its last ${count(item.count)} wakes${Number.isInteger(item.since_ms) ? `, since ${at(item.since_ms, now)}` : ''}; ${plural(agent.waiting, 'message waits', 'messages wait')} for it.`);
   }
   const machine = answer.machine;
   if (overloaded(machine)) {
@@ -259,7 +260,7 @@ function agentLines(agent, now, sending) {
   } else {
     details.push('This Theseus has no route to wake it: it reads its work when it looks.');
   }
-  return { summary: `${agent.actor_id} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
+  return { summary: `${actorName(agent)} — ${state} · ${waiting}${replaced ? ' · context replaced' : ''}`, details,
     agent: agent.actor_id, roles: agent.roles, execution: agent.execution, bad: Boolean(agent.failing || agent.not_answering) };
 }
 

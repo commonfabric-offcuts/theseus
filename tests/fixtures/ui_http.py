@@ -1091,6 +1091,12 @@ def main():
                     elif freshness and request["method"] == "navigation_workspaces":
                         answer = [command("workspace.create", "navigation-workspace-" + item["id"], item)
                                   for item in request["workspaces"]]
+                    elif freshness and request["method"] == "disable_actor_664":
+                        # Keep an old reaction after its actor leaves the enabled directory.
+                        with sqlite3.connect(str(path)) as db:
+                            changed = db.execute("UPDATE actors SET enabled=0 WHERE id=?", (request["actor_id"],))
+                            assert changed.rowcount == 1
+                        answer = {"disabled": True}
                     elif freshness and request["method"] == "actor_name":
                         # Fixture-only operator rename: the production picker must
                         # keep membership IDs while reading the registered name.

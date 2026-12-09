@@ -84,6 +84,16 @@ class EmojiCase(ReactionCase):
         self.committed(self.react(public, "👩🏽‍💻", actor="agent-b"))
         self.assertEqual(self.reactions(public)["emoji"][0]["actor_id"], "agent-b")
 
+    def test_previous_reactions_keep_a_disabled_agents_registered_name(self):
+        message = self.post()
+        self.committed(self.thumb(message, actor="agent-b"))
+        self.committed(self.react(message, actor="agent-b"))
+        self.sql("UPDATE actors SET enabled=0, name=? WHERE id=?", ("Archive reviewer", "agent-b"))
+
+        reactions = self.reactions(message)
+        self.assertEqual(reactions["thumbs"][0]["actor_name"], "Archive reviewer")
+        self.assertEqual(reactions["emoji"][0]["actor_name"], "Archive reviewer")
+
     def test_suggestions_count_live_public_emoji_only(self):
         private = self.whispered()
         self.committed(self.react(private, "🫠"))

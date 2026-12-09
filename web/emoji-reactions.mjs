@@ -16,10 +16,10 @@ export function mayReact(item, viewer) {
 export function emojiGroups(item, viewer, nameOf) {
   const groups = new Map();
   if (item?.removal || item?.withheld) return groups;
-  for (const { emoji, actor_id: id } of item?.reactions?.emoji ?? []) {
+  for (const { emoji, actor_id: id, actor_name: name } of item?.reactions?.emoji ?? []) {
     if (!groups.has(emoji)) groups.set(emoji, { names: [], mine: false });
     const group = groups.get(emoji);
-    group.names.push(id === viewer ? 'You' : nameOf(id));
+    group.names.push(id === viewer ? 'You' : (name || nameOf(id)));
     group.mine ||= id === viewer;
   }
   return groups;

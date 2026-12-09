@@ -1,4 +1,4 @@
-import { nameForId, opaquePersonId } from './actor-names.mjs';
+import { nameForId } from './actor-names.mjs';
 import { paintByline } from './message-attribution.mjs';
 import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
@@ -510,7 +510,7 @@ export class SheetDossier {
   paintThumbs(entry) {
     if (!entry) return;
     const { item, card } = entry, viewer = this.bootstrap.actor;
-    const nameOf = id => opaquePersonId(id) ? this.actorName?.(id) ?? nameForId(id) : id;
+    const nameOf = this.actorName ?? nameForId;
     if (this.canThumb(item)) paintReactions(card, item, viewer, this.bootstrap.actor_kind, this.document,
       this.reactions.pending.get(item.id) ?? null, { thumbsOnly: true, nameOf });
     paintMessageEmoji(card, item, viewer, {

@@ -42,7 +42,7 @@ unknown key.
 import json
 
 from .whispers import visible
-from .contract import READABLE, Refusal, _identifier, _revision
+from .contract import READABLE, Refusal, _identifier, _prefix, _revision
 from .delivery import _now_ms
 from .emoji_reactions import normalize_emoji
 from .message_edit import current_words, edited, held_refusal, is_held, revision
@@ -506,10 +506,16 @@ class Reactions:
         if not ids:
             return found
         marks = ",".join("?" * len(ids))
-        for row in db.execute("SELECT message_id,actor_id,kind,value,at_ms,revision FROM message_reactions INDEXED BY message_reaction_rows "
-                              "WHERE message_id IN (%s) UNION ALL "
-                              "SELECT message_id,actor_id,'emoji',emoji,at_ms,revision FROM message_emoji_reactions "
-                              "WHERE message_id IN (%s) ORDER BY message_id,at_ms,actor_id" % (marks, marks), (*ids, *ids)):
+        # Disabled actors no longer appear in the directory. Their visible
+        # reactions still carry the registered name.
+        for row in db.execute("SELECT r.message_id,r.actor_id,r.kind,r.value,r.at_ms,r.revision,"
+                              "CASE WHEN a.enabled=0 THEN substr(CAST(a.name AS BLOB),1,1025) END AS actor_name "
+                              "FROM (SELECT message_id,actor_id,kind,value,at_ms,revision "
+                              "FROM message_reactions INDEXED BY message_reaction_rows WHERE message_id IN (%s) "
+                              "UNION ALL SELECT message_id,actor_id,'emoji',emoji,at_ms,revision "
+                              "FROM message_emoji_reactions WHERE message_id IN (%s)) r "
+                              "JOIN actors a ON a.id=r.actor_id ORDER BY r.message_id,r.at_ms,r.actor_id"
+                              % (marks, marks), (*ids, *ids)):
             entry = found.setdefault(row["message_id"], {"version": 0, "thumbs": [], "answers": [], "thumb_revision": 0, "answer_revision": 0})
             entry["version"] += row["revision"]
             if row["kind"] == "emoji":
@@ -519,16 +525,24 @@ class Reactions:
                 if row["actor_id"] == actor:
                     revisions[emoji] = row["revision"]
                 if row["revision"] % 2 and removal_value(db, row["message_id"]) is None:
-                    entries.append({"emoji": emoji, "actor_id": row["actor_id"], "at_ms": row["at_ms"]})
+                    reaction = {"emoji": emoji, "actor_id": row["actor_id"], "at_ms": row["at_ms"]}
+                    if row["actor_name"] is not None:
+                        reaction["actor_name"] = _prefix(row["actor_name"])[0]
+                    entries.append(reaction)
                 continue
             if row["actor_id"] == actor:
                 entry[row["kind"] + "_revision"] = row["revision"]
             if row["kind"] == "thumb" and row["revision"] % 2 == 1:
                 thumb = {"actor_id": row["actor_id"], "at_ms": row["at_ms"]}
+                if row["actor_name"] is not None:
+                    thumb["actor_name"] = _prefix(row["actor_name"])[0]
                 # A thumb that answered an ask yes says so (item 239).
                 entry["thumbs"].append(dict(thumb, answered=True) if answered_yes(row) and removal_value(db, row['message_id']) is None else thumb)
             elif row["kind"] == "answer" and row['value'] is not None and removal_value(db, row['message_id']) is None:
-                entry["answers"].append({"actor_id": row["actor_id"], "answer": row["value"], "at_ms": row["at_ms"]})
+                answer = {"actor_id": row["actor_id"], "answer": row["value"], "at_ms": row["at_ms"]}
+                if row["actor_name"] is not None:
+                    answer["actor_name"] = _prefix(row["actor_name"])[0]
+                entry["answers"].append(answer)
         return found
 
     def _reaction_fields(self, db, actor, items):
