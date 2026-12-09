@@ -8489,9 +8489,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
-    topicAgents: { setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
+    topicAgents: { topicId: topic.id, setup, sourceName, outside, back: () => closeTopicAgents(), startCreation: startAction,
       color: (id, anchor) => run(() => pickColor(id, anchor)),
       waiting: id => views?.dossierPaging?.agentAttention?.waiting_by_author?.[id],
+      accept: acceptCoverPayload,
+      reply: (id, anchor) => run(() => replyMessage(id, anchor)),
+      nameOf: displayActor,
       reportRetirementReadFailure: () => showing.day?.inlineSetup?.reportRetirementReadFailure(),
       openWaiting: id => {
         if (!closeTopicAgents(false)) return;
