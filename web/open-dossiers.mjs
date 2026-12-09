@@ -261,8 +261,11 @@ export class OpenDossiers {
     finishRailWheel(this.rail?.list.box, false);
     this.rail?.list.cancelSwipe();
     this.rail?.list.cancelMenu();
+    this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
-    this.rail = { part, visible, list: this.list() };
+    const view = this.list();
+    view.below = this.watchRowsBelow(view, part.disclosure);
+    this.rail = { part, visible, list: view };
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
@@ -271,12 +274,68 @@ export class OpenDossiers {
       this.rail.hideQuiet = this.hideQuietButton();
       part.summary.append(this.rail.hideQuiet);
     }
-    part.body.append(this.rail.list.box);
+    part.body.append(view.box, view.below.button);
     part.details.hidden = false;
     part.details.open = open || Boolean(this.narrowed);
     part.paintDisclosure();
     this.paint();
     this.shown();
+  }
+
+  watchRowsBelow({ box, list }, disclosure) {
+    const button = element(this.doc, 'button', 'open-dossiers-below quiet');
+    button.type = 'button';
+    button.hidden = true;
+    const below = { button, rows: [] };
+    // Row tops are ordered even when rows have different heights. A partly
+    // visible row already has a place in the box; count those starting below it.
+    const firstBelow = edge => {
+      let first = 0, end = below.rows.length;
+      while (first < end) {
+        const middle = Math.floor((first + end) / 2);
+        if (below.rows[middle].getBoundingClientRect().top < edge - .5) first = middle + 1;
+        else end = middle;
+      }
+      return first;
+    };
+    const top = () => box.getBoundingClientRect().top + box.clientTop;
+    let frame = null;
+    const update = () => {
+      frame = null;
+      if (!button.isConnected) return;
+      const height = box.clientHeight;
+      const count = height ? below.rows.length - firstBelow(top() + height) : 0;
+      if (count) {
+        const label = `${count} more below ↓`;
+        if (button.textContent !== label) button.textContent = label;
+      } else if (this.doc.activeElement === button) {
+        const last = height ? below.rows.at(-1)?.querySelector(ROW) : null;
+        (last ?? disclosure)?.focus({ preventScroll: true });
+      }
+      button.hidden = count === 0;
+      box.toggleAttribute('data-rows-below', count > 0);
+    };
+    below.schedule = () => {
+      if (frame === null) frame = this.win.requestAnimationFrame(update);
+    };
+    button.onclick = () => {
+      const at = top();
+      const row = below.rows[firstBelow(at + box.clientHeight)];
+      if (!row || !box.clientHeight) return;
+      box.scrollBy({ top: row.getBoundingClientRect().top - at, behavior: 'instant' });
+      row.querySelector(ROW)?.focus({ preventScroll: true });
+    };
+    const observer = new this.win.ResizeObserver(below.schedule);
+    observer.observe(box);
+    observer.observe(list);
+    box.addEventListener('scroll', below.schedule, { passive: true });
+    below.dispose = () => {
+      observer.disconnect();
+      box.removeEventListener('scroll', below.schedule);
+      if (frame !== null) this.win.cancelAnimationFrame(frame);
+      button.remove();
+    };
+    return below;
   }
 
   open(heading, opener = this.button) {
@@ -797,6 +856,7 @@ export class OpenDossiers {
   paintList(view) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
+    if (view.below) view.below.rows = [];
     const count = page.tag ? page.listCount : this.count;
     const label = `Open dossiers${count === undefined ? '' : ', ' + count}`;
     const before = this.doc.activeElement;
@@ -827,6 +887,7 @@ export class OpenDossiers {
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
       controls.item.hidden = this.archiveFolds.has(id);
+      if (!controls.item.hidden) view.below?.rows.push(controls.item);
       controls.button.toggleAttribute('data-kept', row.kept === true);
       const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
         { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
@@ -863,6 +924,7 @@ export class OpenDossiers {
     more.hidden = loadingMore || !page.error && page.cursor === null;
     const moreWords = page.error ? 'Try again' : `Show ${remaining} more`;
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
+    view.below?.schedule();
   }
 
   makeRow(id, rail) {
@@ -983,6 +1045,7 @@ export class OpenDossiers {
     this.clear();
     this.observer?.disconnect();
     this.said.remove();
+    this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
     this.rail?.list.cancelMenu();
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
