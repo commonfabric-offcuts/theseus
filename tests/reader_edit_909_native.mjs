@@ -1,4 +1,4 @@
-// Isolated real HTTP/Core; native mouse double-click and focus in Chrome for Testing.
+// Isolated real HTTP/Core; native mouse click and focus in Chrome for Testing.
 // AIM_CHROME and AIM_PLAYWRIGHT_CORE name the browser and module.
 // node tests/reader_edit_909_native.mjs /absolute/evidence
 import assert from 'node:assert/strict';
@@ -43,17 +43,17 @@ try {
     // A modified gesture retains selection and does not open Edit.
     const words = page.locator('#source-body > span').filter({ hasText: `Own Reader words ${width}` }).first();
     await words.dblclick({ modifiers: ['Alt'] }); assert.equal(await edit.isVisible(), false);
-    await words.dblclick(); await edit.waitFor(); await focused('#message-edit-field');
+    await words.click(); await edit.waitFor(); await focused('#message-edit-field');
     assert.equal(await edit.inputValue(), body);
     assert.equal(await page.evaluate(() => window.getSelection().toString()), '');
     assert.equal(await page.locator('#reader').evaluate(el => el.open), true);
     await page.screenshot({ path: `${evidence}/edit-${width}.png` });
     await page.locator('#message-edit [data-act="cancel"]').click(); await edit.waitFor({ state: 'hidden' }); await focused('#reader-menu');
     assert.equal(await page.locator('#reader').evaluate(el => el.open), true);
-    // Compare the existing menu opener and ending, then save through double-click.
+    // Compare the existing menu opener and ending, then save through a text click.
     await more.click(); await page.getByRole('menuitem', { name: 'Edit', exact: true }).click(); await edit.waitFor();
     await page.keyboard.press('Escape'); await edit.waitFor({ state: 'hidden' }); await focused('#reader-menu');
-    await words.dblclick(); await edit.waitFor(); await edit.fill(body + '\nChanged exactly');
+    await words.click(); await edit.waitFor(); await edit.fill(body + '\nChanged exactly');
     await page.locator('#message-edit [data-act="save"]').click(); await edit.waitFor({ state: 'hidden' }); await focused('#reader-menu');
     assert.match(await page.locator('#source-body').innerText(), /Changed exactly/);
     await page.screenshot({ path: `${evidence}/saved-${width}.png` });

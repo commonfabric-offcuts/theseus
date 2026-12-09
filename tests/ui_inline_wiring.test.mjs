@@ -6424,14 +6424,15 @@ test('907 another author opens Reader without Edit; touch uses the same click mo
     assert.equal(x.cardEdits.length, 0);
   }
 });
-test('663 own desktop single click leaves the words and touch opens only Edit', async () => {
+test('744 a single desktop click and a touch tap each open only Edit', async () => {
   const x = await editClick890();
+  x.f.runObservation("window.matchMedia = () => ({ matches: true }); messageEditPoint = () => ({ text: '', offset: 0 });");
   x.click(x.words, { pointerType: 'mouse' });
   await settle();
-  assert.equal(x.cardEdits.length, 0);
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id]);
   x.click();
   await settle();
-  assert.deepEqual(Array.from(x.cardEdits), [x.item.id]);
+  assert.deepEqual(Array.from(x.cardEdits), [x.item.id, x.item.id]);
   assert.equal(x.inlineOpens(), 0); assert.equal(x.opened(), 0);
 });
 test('907 controls retain their actions and a drag never becomes a body click', async () => {
@@ -8556,19 +8557,18 @@ function readerText909(x) {
   const body = x.f.get('source-body'); x.overlay.append(body);
   x.f.reader.sourceBody = body;
   const words = x.control('span', body); words.textContent = x.item.body;
-  x.f.runObservation("window.matchMedia = () => ({ matches: true }); window.setTimeout = fn => fn();");
+  x.f.runObservation("window.matchMedia = () => ({ matches: true });");
   x.f.runObservation('hit => { messageEditPoint = node => node === hit.parentElement ? { text: hit.textContent, offset: 2 } : null; }')(words);
   return { body, words, emit(type, target = words, props = {}) {
     x.emit('pointerdown', target, { pointerType: 'mouse' });
-    return x.emit(type, target, { pointerType: 'mouse', detail: 2, ...props });
+    return x.emit(type, target, { pointerType: 'mouse', ...props });
   } };
 }
-test('909 Reader own-text double click uses More Edit and replaces word selection without reopening', async () => {
+test('744 Reader single click uses More Edit without reopening', async () => {
   const x = await editClick890(); await openReader909(x); const r = readerText909(x);
-  assert.equal(r.emit('mousedown', r.words, { detail: 1 }).defaultPrevented, undefined);
-  assert.equal(r.emit('mousedown').defaultPrevented, true);
-  const event = r.emit('dblclick'); await settle();
-  assert.equal(event.defaultPrevented, true); assert.equal(event.stopped, true);
+  assert.equal(r.emit('mousedown').defaultPrevented, undefined);
+  const event = r.emit('click'); await settle();
+  assert.equal(event.defaultPrevented, true); assert.equal(event.immediate, true);
   assert.equal(x.edits.length, 1); assert.equal(x.edits[0][0], x.item.id);
   assert.equal(x.edits[0][1], x.f.get('reader-menu'));
   assert.equal(x.opened(), 1); assert.equal(x.overlay.open, true);
@@ -8585,7 +8585,7 @@ test('909 Reader Edit eligibility is rechecked for each gesture', async () => {
     if (mode === 'memory') x.f.registry.current.source.source_ref.kind = 'memory';
     if (mode === 'closed') x.overlay.open = false;
     if (mode === 'already editing') x.f.runObservation('messageEdit = {}');
-    const down = r.emit('mousedown'), event = r.emit('dblclick'); await settle();
+    const down = r.emit('mousedown'), event = r.emit('click'); await settle();
     assert.equal(down.defaultPrevented, undefined, mode); assert.equal(event.defaultPrevented, undefined, mode);
     assert.equal(x.edits.length, 0, mode); assert.equal(x.f.runObservation('selectionClears890'), 0, mode);
   }
@@ -8596,16 +8596,19 @@ test('909 controls, Reader whitespace, outside text and modified clicks keep the
     const control = x.control(tag, r.words), nested = x.control('span', control);
     for (const target of [control, nested]) {
       assert.equal(r.emit('mousedown', target).defaultPrevented, undefined, tag);
-      assert.equal(r.emit('dblclick', target).defaultPrevented, undefined, tag);
+      assert.equal(r.emit('click', target).defaultPrevented, undefined, tag);
     }
   }
   for (const [attr, value] of [['contenteditable', 'true'], ['role', 'button']]) {
     const control = x.control('span', r.words); control.setAttribute(attr, value);
-    assert.equal(r.emit('dblclick', control).defaultPrevented, undefined, attr);
+    assert.equal(r.emit('click', control).defaultPrevented, undefined, attr);
   }
-  for (const target of [r.body, x.words, x.f.get('reader-menu')]) assert.equal(r.emit('dblclick', target).defaultPrevented, undefined);
+  const more = x.f.get('reader-menu'); let menus = 0;
+  more.onclick = () => { menus++; };
+  for (const target of [r.body, x.words, more]) assert.equal(r.emit('click', target).defaultPrevented, undefined);
+  assert.equal(menus, 1);
   for (const props of [{ button: 1 }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { shiftKey: true }])
-    assert.equal(r.emit('dblclick', r.words, props).defaultPrevented, undefined);
+    assert.equal(r.emit('click', r.words, props).defaultPrevented, undefined);
   await settle(); assert.equal(x.edits.length, 0);
 });
 
@@ -8613,11 +8616,11 @@ async function openReader909(x) {
   await x.f.owners().marks.open(x.f.registry, { kind: 'message', id: x.item.id }, { opener: x.card });
   await settle();
 }
-for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + ending + ' after Reader text double-click keeps the Reader and More focus', async () => {
+for (const ending of ['Save', 'Cancel', 'Use saved', 'Escape']) test('909 ' + ending + ' after Reader text click keeps the Reader and More focus', async () => {
   {
-    const entry = 'Reader double click', x = await editFinish890(), { f } = x;
+    const entry = 'Reader single click', x = await editFinish890(), { f } = x;
     try {
-      await openReader909(x); readerText909(x).emit('dblclick');
+      await openReader909(x); readerText909(x).emit('click');
       await settle();
       const session = f.runObservation('messageEdit'); assert.ok(session, entry + ' starts a real edit');
       const host = f.get('message-edit'), field = host.children[0];

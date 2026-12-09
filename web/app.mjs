@@ -97,7 +97,7 @@ import { paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { MessageEdit, focusMessageEdit, messageEditPoint, selectMessageParagraph } from './message-edit.mjs';
+import { MessageEdit, focusMessageEdit, messageEditPoint } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from './message-removal.mjs';
 import { cardClass, paintCardColor, defaultColor, messageColor, paneClass } from './author-colors.mjs';
@@ -1632,9 +1632,9 @@ async function checkReplyTarget(editor, presentation, host,
     if (checkingReplyTarget === current) checkingReplyTarget = null;
   }
 }
-// Foreign and read-only cards keep their existing reply and Reader gestures.
-// An editable card can act on the native double-click directly.
-let editBodyClick = null, editPointer = null;
+// Own editable words act on a plain mouse release. Foreign and read-only
+// cards keep their reply and Reader gestures.
+let editBodyClick = null, editPointer = null, openingWordEdit = null;
 const editClickControl = target => {
   const control = target?.closest?.('a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action');
   // The card itself has role=button for Space; its body is still the body.
@@ -1650,6 +1650,48 @@ const cardEditWords = target => {
   const words = target?.closest?.('.message-preview');
   return words?.parentElement?.classList.contains('message-card') && !editClickControl(target) ? words : null;
 };
+function editOwnWords(event, cardWords) {
+  const previous = openingWordEdit;
+  if (retired || !reader || !bootstrap || event.defaultPrevented || event.detail < 1 ||
+      messageEdit && (!previous || messageEdit.host || reader.editing)) return false;
+  const presentation = reader.dialog.open ? readerTextEdit(event) : null;
+  const words = presentation ? reader.sourceBody : cardWords;
+  if (!words) return false;
+  const id = presentation ? presentation.source.source_ref.id : words.parentElement.dataset.id;
+  if (!presentation && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return false;
+  const point = messageEditPoint(words, event.clientX, event.clientY);
+  if (!point) return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  window.getSelection?.()?.removeAllRanges();
+  if (editPointer.hadSelection) {
+    if (presentation) reader.disarm();
+    return true;
+  }
+  if (previous?.words === words && previous.point.selectWord && previous.point.gesture === readingGesture) return true;
+
+  point.gesture = readingGesture;
+  const opening = openingWordEdit = { words, point };
+  opening.work = run(async () => {
+    if (previous) await previous.work;
+    if (openingWordEdit !== opening || readingGesture !== point.gesture) return;
+    if (!presentation) await editMessageInCard(id, point);
+    else if (registry.isSourceCurrent(presentation)) await editMessage(id, $('reader-menu'), point);
+  }).finally(() => {
+    if (openingWordEdit === opening) openingWordEdit = null;
+  });
+  return true;
+}
+
+function finishSecondEditPress(accept) {
+  const pending = openingWordEdit, press = pending?.press;
+  if (!press) return;
+  if (accept) pending.point.selectWord = true;
+  else pending.point.gesture = press.previousGesture;
+  pending.press = null;
+  pending.point.release = null;
+  press.finish();
+}
 function editAfterClicks(runEdit, words, abandoned) {
   const gesture = readingGesture;
   window.setTimeout(() => {
@@ -1667,14 +1709,43 @@ const editClickMatches = event => {
     (!first.shown || cardReplies?.shown(first.id));
 };
 document.addEventListener('pointerdown', event => {
-  editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false };
-  if (!['mouse', 'touch'].includes(event.pointerType)) editBodyClick = null;
+  finishSecondEditPress(false);
+  editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false,
+    hadSelection: window.getSelection?.()?.isCollapsed === false };
+  if (event.pointerType !== 'touch') editBodyClick = null;
 }, true);
 for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind, event => {
-  if (editPointer?.id === event.pointerId && Math.hypot(event.clientX - editPointer.x, event.clientY - editPointer.y) > 4) editPointer.dragged = true;
+  if (editPointer?.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - editPointer.x, event.clientY - editPointer.y) > 4) editPointer.dragged = true;
+  const pending = openingWordEdit;
+  if (editPointer.dragged) finishSecondEditPress(false);
+  else if (kind === 'pointerup' && pending?.press) {
+    const accept = plainPointerClick(event) && pending.words.contains(event.target) && !editClickControl(event.target);
+    finishSecondEditPress(accept);
+  }
 }, true);
-document.addEventListener('pointercancel', () => { editBodyClick = null; }, true);
-document.addEventListener('keydown', () => { editBodyClick = null; }, true);
+document.addEventListener('pointercancel', event => {
+  editBodyClick = null;
+  if (editPointer?.id !== event.pointerId) return;
+  editPointer.dragged = true;
+  finishSecondEditPress(false);
+}, true);
+document.addEventListener('keydown', () => {
+  editBodyClick = null;
+  finishSecondEditPress(false);
+}, true);
+window.addEventListener('blur', () => finishSecondEditPress(false));
+// Core may reply before the second press is released. Preserve native
+// selection until release, then carry only a completed double-click into Edit.
+document.addEventListener('mousedown', event => {
+  const pending = openingWordEdit;
+  if (!pending || event.defaultPrevented || event.detail !== 2 || !desktopTextClick(event) ||
+      pending.point.gesture + 1 !== readingGesture || !pending.words.contains(event.target) ||
+      editClickControl(event.target) || !messageEditPoint(pending.words, event.clientX, event.clientY)) return;
+  const previousGesture = pending.point.gesture;
+  pending.point.release = new Promise(finish => { pending.press = { finish, previousGesture }; });
+  pending.point.gesture = readingGesture;
+}, true);
 document.addEventListener('click', event => {
   const teamLink = event.target.closest?.('[data-topic-team]');
   if (teamLink && topic && !retired && !event.defaultPrevented && event.button === 0 &&
@@ -1688,7 +1759,9 @@ document.addEventListener('click', event => {
     run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
     return;
   }
-  const words = desktopTextClick(event) && cardEditWords(event.target);
+  const desktop = desktopTextClick(event);
+  const words = desktop && cardEditWords(event.target);
+  if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
     const card = words.parentElement;
     const readyReply = cardReplies?.shown(card.dataset.id);
@@ -5017,7 +5090,7 @@ async function copyPageLink(source, revision, say) {
 // for someone who may write it, Edit page (docs/notebook-writing.md).
 // The message's own acts live here, not in a row under it; on a phone the
 // menu opens as a sheet from the bottom.
-// The Reader's message descriptors also own a body double-click's Edit:
+// The Reader's message descriptors also own Edit from a click on the words:
 // ending that edit keeps the Reader open and returns focus to its own More.
 function readerMessageMenuItems(p) {
   const ref = p?.source?.source_ref, button = $('reader-menu');
@@ -5181,9 +5254,9 @@ async function editMessageInCard(id, point = null) {
     !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
     messageEntries.has(id) && mayEdit(feedMessages().get(id), editRights());
   if (!current()) return;
-  const session = messageEdit = { id, doubleClick: point !== null };
+  const session = messageEdit = { id };
   const stillEditing = () => messageEdit === session && current();
-  const ownsOpening = () => stillEditing() && readingGesture === gesture;
+  const ownsOpening = () => stillEditing() && readingGesture === (point?.gesture ?? gesture);
   try {
     let source = feedMessages().get(id);
     if (source.preview) {
@@ -5198,6 +5271,7 @@ async function editMessageInCard(id, point = null) {
     await writing.load();
     if (!ownsOpening()) return;
     await writing.start();
+    if (point?.release) await point.release;
     if (!ownsOpening()) { await writing.abandon({ keepDraft: true }); return; }
 
     let card, view;
@@ -5232,15 +5306,13 @@ async function editMessageInCard(id, point = null) {
     menu?.paintBar();
     session.host = host;
     session.opener = card;
-    session.focusGesture = gesture;
-    host.addEventListener('input', () => { session.doubleClick = false; });
+    session.focusGesture = readingGesture;
     host.addEventListener('click', event => {
       session.focusGesture = readingGesture;
       event.stopPropagation();
     });
     host.addEventListener('keydown', event => {
       session.focusGesture = readingGesture;
-      session.doubleClick = false;
       if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
@@ -5276,13 +5348,15 @@ async function editMessage(id, opener, point = null) {
   let store;
   try { store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id }); }
   catch (error) { reader.notice(error); return; }
-  if (!registry.isSourceCurrent(p) || messageEdit) { store.close(); return; }
+  const ownsOpening = () => shown() && registry.isSourceCurrent(p) && (!point || point.gesture === readingGesture);
+  if (!ownsOpening() || messageEdit) { store.close(); return; }
   const writing = makeMessageEditWriting(id, p.source, store);
   const session = messageEdit = { id, writing, opener, opened, presentation: p };
   // The edit mode shows only once the words kept on this device are read, and Core opened the session.
   try { await writing.load(); await writing.start(); } catch (error) { messageEdit = null; writing.close(); reader.notice(error); return; }
-  // The Reader moved on while Core answered: the session it opened is closed again, once.
-  if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
+  if (point?.release) await point.release;
+  // A newer gesture or a moved Reader releases the acquired session once.
+  if (!ownsOpening()) { messageEdit = null; await writing.abandon(); writing.close(); return; }
   const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document,
     done: state => run(() => finishEdit(session, state)) });
   reader.notice('');
@@ -7567,49 +7641,6 @@ async function initialize() {
     openReaderMenuAt({ x: event.clientX, y: event.clientY }, host);
   });
   window.addEventListener('pagehide', cancelReaderHold);
-  const editText = event => {
-    if (event.detail !== 2 || event.defaultPrevented || !desktopTextClick(event) || messageEdit) return null;
-    const p = readerTextEdit(event);
-    const words = p ? reader.sourceBody : cardEditWords(event.target);
-    if (!words) return null;
-    const id = p ? p.source.source_ref.id : words.parentElement.dataset.id;
-    if (!p && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return null;
-    const point = messageEditPoint(words, event.clientX, event.clientY);
-    if (!point) return null;
-    return { words, inReader: Boolean(p), act: () => {
-      if (!p) run(() => editMessageInCard(id, point));
-      else if (registry.isSourceCurrent(p)) run(() => editMessage(id, readerMore, point));
-    } };
-  };
-  document.addEventListener('mousedown', event => {
-    const session = messageEdit;
-    if (session?.doubleClick && session.opener?.contains(event.target)) {
-      session.doubleClick = false;
-      if (event.detail === 3 && desktopTextClick(event) && event.target.matches('.message-edit-field') &&
-          !session.writing.pending && !session.writing.sending) {
-        // An edit can open before the third native press. Give selection
-        // back its original words and release the edit, keeping prior drafts.
-        event.preventDefault();
-        const release = session.writing.abandon({ keepDraft: true });
-        leaveEdit(session, { release });
-        const words = session.opener.querySelector(':scope > .message-preview');
-        if (words) selectMessageParagraph(words, event.clientX, event.clientY);
-        return;
-      }
-    }
-    if (editText(event)) event.preventDefault();
-  }, true);
-  document.addEventListener('dblclick', event => {
-    const edit = editText(event);
-    if (!edit) return;
-    event.preventDefault(); event.stopPropagation();
-    const act = () => {
-      window.getSelection()?.removeAllRanges();
-      edit.act();
-    };
-    if (edit.inReader) editAfterClicks(act, edit.words);
-    else act();
-  }, true);
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
