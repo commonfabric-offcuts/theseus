@@ -11,7 +11,7 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
   name.textContent = name.title = agent;
   const title = doc.createElement('span');
   title.textContent = title.title = topic.title;
-  destination.append('Sent to\u00a0', name, '\u00a0in\u00a0', title, '.');
+  destination.append('Sent to\u00a0', name, '\u00a0in\u00a0“', title, '”.');
 
   const reply = doc.createElement('span');
   const link = doc.createElement('a');
@@ -71,6 +71,7 @@ export function showAgentSendReceipt(notice, { agent, topic, message, open }) {
   }, options);
   notice.addEventListener('focusin', () => { focus = true; updateTimer(); }, options);
   notice.addEventListener('focusout', event => { focus = notice.contains(event.relatedTarget); updateTimer(); }, options);
+  win.addEventListener('pagehide', clear, options);
   updateTimer();
   return clear;
 }

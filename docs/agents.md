@@ -627,7 +627,9 @@ dossier in the current topic with the selected agent addressed. A confirmed
 send names the agent and topic and says the reply comes back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
 same destination separately. The notice clears when the reader writes again
-or leaves. It expires after ten seconds, pausing while hovered or focused.
+or leaves. It fades after ten seconds (instantly with reduced motion),
+pausing while hovered or focused. A long topic name ellipsizes inside its
+quotes and Open stays whole on a narrow screen.
 The setup control shows the existing setup actions beside the covers and Done restores
 the activity panels.
 

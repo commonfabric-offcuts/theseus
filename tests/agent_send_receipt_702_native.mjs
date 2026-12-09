@@ -63,12 +63,16 @@ try {
 
       await send('First receipt has time to read.');
       assert.equal((await receipt.textContent()).replace(/\s+/g, ' '),
-        `Sent to Builder in ${topic}. The reply comes back in that dossier. Open ›`);
+        `Sent to Builder in “${topic}”. The reply comes back in that dossier. Open ›`);
       const layout = await receipt.evaluate(node => {
         const [destination, reply] = node.children;
         const [name, title] = destination.querySelectorAll('span');
         const link = reply.querySelector('a');
+        const range = document.createRange();
+        range.selectNodeContents(reply);
+        const tops = [...range.getClientRects()].map(rect => rect.top);
         return {
+          replyOneLine: Math.max(...tops) - Math.min(...tops) < 3,
           wraps: reply.getBoundingClientRect().top > destination.getBoundingClientRect().top + 5,
           agentVisible: name.scrollWidth <= name.clientWidth,
           clipped: title.scrollWidth > title.clientWidth,
@@ -82,7 +86,10 @@ try {
       assert.equal(layout.ellipsis, 'ellipsis', variant);
       assert.equal(layout.linkRects, 1, variant);
       assert.equal(layout.noOverflow, true, variant);
-      if (phone) assert.equal(layout.wraps, true, variant);
+      if (phone) {
+        assert.equal(layout.wraps, true, variant);
+        assert.equal(layout.replyOneLine, true, variant);
+      }
       await page.screenshot({ path: join(output, variant + '-receipt.png') });
 
       await page.clock.runFor(8700);
@@ -118,7 +125,11 @@ try {
           assert.equal(await day.isVisible(), true, modifier);
         }
       }
-      await press(open);
+      if (phone) await press(open);
+      else {
+        await open.focus();
+        await page.keyboard.press('Enter');
+      }
       await day.waitFor({ state: 'detached' });
       const sent = page.locator(`#messages .message-card[data-id="${id}"]:focus`);
       await sent.waitFor();
@@ -135,9 +146,16 @@ try {
       await press(page.locator('[data-team-actor="agent-a"]').locator('.pill-name'));
       await message.waitFor();
       assert.equal(await notice.isVisible(), false, 'the receipt does not follow the reader back in');
+      await send('A page leave clears the focused receipt.');
+      await open.focus();
+      await page.evaluate(() => window.addEventListener('pagehide', () => {
+        sessionStorage.setItem('fixture-receipt-on-pagehide', document.querySelector('.agent-send-receipt') ? 'present' : 'cleared');
+      }, { once: true }));
+      await page.goto(origin + '/?topic=t1');
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture-receipt-on-pagehide')), 'cleared');
       assert.deepEqual(errors, []);
       observations.push({ variant, layout, pausedBy: phone ? 'focus' : 'hover', focusedMessage: id,
-        modifiedLinks: phone ? [] : ['Alt', 'Meta'] });
+        openedWith: phone ? 'tap' : 'Enter', pagehide: 'cleared', modifiedLinks: phone ? [] : ['Alt', 'Meta'] });
       console.log(variant + ' passed');
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, variant + '-failure.png') }).catch(() => {});
