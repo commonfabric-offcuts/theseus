@@ -3407,7 +3407,7 @@ function paintCardAuthor(author, item) {
       event.stopPropagation();
       openWindowAgentCard(item, author);
     };
-  } else if (pill?.hasAttribute('data-window-agent-trigger') || floating && principal) {
+  } else if (pill?.dataset?.windowAgentTrigger !== undefined || floating && principal) {
     for (const attribute of ['data-window-agent-trigger', 'role', 'tabindex', 'aria-haspopup', 'aria-expanded', 'aria-label'])
       pill.removeAttribute(attribute);
     pill.onkeydown = null;
