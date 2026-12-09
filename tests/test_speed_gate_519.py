@@ -248,9 +248,43 @@ class SpeedGateCase(unittest.TestCase):
         }])
         self.assertEqual([(row["check_id"], row["value"]) for row in readings], [("window", 25), ("reads", 5)])
 
+    def test_hard_timing_rechecks_a_first_breach_against_the_same_limit(self):
+        timing = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")
+        check = dict(timing, target_value=25)
+
+        def reading(replay):
+            detail = {"runs": [26, 27, 28], "speed_gate": speed_checks.MATCHING_TREES}
+            if replay is not None:
+                detail["replay_runs"] = replay
+            return {check["check_id"]: {"result": "measured", "detail": detail}}
+
+        self.assertEqual(outcome_rules.regressions([check], {}, reading([22, 24, 25]))["worse"], [])
+        for replay, kind in ((None, "fewer"), ([25, 28, 28], "failed")):
+            with self.subTest(replay=replay):
+                [failure] = outcome_rules.regressions([check], {}, reading(replay))["worse"]
+                self.assertEqual(failure["kind"], kind)
+
+    def test_matching_trees_replay_a_hard_timing_breach(self):
+        timing = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")
+        check = dict(timing, target_value=25)
+        source = check["source"]
+
+        def reading(ms):
+            return dict(name=speed_checks.STEP, passed=True, series={source: [ms] * 3})
+
+        first = dict(commit="candidate", tools={"speed": "same"}, steps=[reading(30)], finished_at="finish",
+                     archives={"live": "a" * 64, "candidate": "a" * 64},
+                     base=dict(commit="base", tools={"speed": "same"}, steps=[reading(22)]))
+        replay = dict(first, steps=[reading(24)])
+        with patch.object(release_speed, "measure", side_effect=[first, replay]) as measure, \
+                patch.object(release_speed, "runtime_trees", return_value={"web": "same"}):
+            result = release_speed.confirm(Path("."), "base", "candidate", Path("test-evidence"), [check])
+        self.assertEqual(measure.call_count, 2)
+        self.assertEqual(result["steps"][0]["replay"][source], [24, 24, 24])
+
     def test_window_readings_allow_zero_views_after_a_confirmed_commit(self):
-        measured = dict(noWindows={"firstCard": 20, "ready": 30},
-                        withWindows={"firstCard": 21, "ready": 40, "commit": 2, "views": []},
+        measured = dict(noWindows={"opening": {"firstCard": 20, "ready": 30}},
+                        withWindows={"opening": {"firstCard": 21, "ready": 40}, "commit": 2, "views": []},
                         outcome={"firstCard": 58})
         self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (21, 40, 58, 0))
         del measured["withWindows"]["commit"]

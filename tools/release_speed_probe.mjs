@@ -251,12 +251,7 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
     const cold = await openTrace(page, topic, 'cold');
     const windowReads = await page.evaluate(ids => window.speedTrace.reads.filter(read =>
       read.name === 'topic_messages' && ids.includes(read.args?.dossier_id)), windowIds);
-    const afterReads = endpoint => endpoint - Math.max(cold.burst_ms, ...windowReads
-      .filter(read => read.finished != null && read.finished <= endpoint)
-      .map(read => read.finished));
     const reading = {
-      firstCard: Math.max(0, afterReads(times.firstCard)),
-      ready: Math.max(0, afterReads(times.ready)),
       opening: { ...times, burst: cold.burst_ms, windowReads },
     };
     if (!windowIds.length) return reading;

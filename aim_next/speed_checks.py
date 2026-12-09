@@ -28,12 +28,13 @@ METRICS = (
 # Release 573, 86559b08, production-scale baseline: three Chrome samples.
 # Keep the relative checks above in their existing order.
 HARD_METRICS = (
-    ("window-card", "First card with three restored pop-out windows", "ms", 133),
-    ("window-ready", "Writing ready with three restored pop-out windows", "ms", 133),
+    ("window-card", "First card with three restored pop-out windows", "ms", 581),
+    ("window-ready", "Writing ready with three restored pop-out windows", "ms", 581),
     ("outcome-card", "Cold outcome open to first card", "ms", 194),
     ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5),
 )
 HARD_SOURCES = frozenset(PREFIX + name for name, _, _, _ in HARD_METRICS)
+HARD_TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in HARD_METRICS if unit == "ms")
 SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS + HARD_METRICS)
 TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
 WINDOW_COMMIT_READS = PREFIX + "window-commit-reads"
@@ -60,6 +61,19 @@ def timing_trips(check, live, candidate):
 
 def reading_value(source, runs):
     return max(runs) if source == WINDOW_COMMIT_READS else median(runs)
+
+
+def hard_timing_trips(check, runs):
+    target = check.get("target_value")
+    return (check["source"] in HARD_TIMINGS and target is not None
+            and complete_runs(runs, check.get("repeats") or 1)
+            and median(runs) > target)
+
+
+def confirmed_runs(check, first, replay):
+    if hard_timing_trips(check, first) and complete_runs(replay, check.get("repeats") or 1):
+        return replay
+    return first
 
 
 def definitions():

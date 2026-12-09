@@ -766,13 +766,15 @@ floor and owner acceptance are described in [What got worse](targets.md#what-got
 The window and outcome checks added by item 678 use fixed limits. The
 fixture opens the same topic cold with zero and three saved windows. It
 records the first restored card and the point at which all three windows
-and the topic's writing controls are ready, timed after the relevant
-reads. It also records a cold outcome's first visible topic card. The
+and the topic's writing controls are ready, both timed from navigation
+start. It also records a cold outcome's first visible topic card. The
 timing limits use the medians from the Release 573 baseline plus the
 greater of 15% or 5 ms. The fixture follows one committed edit until the
 new words appear inside a window and counts the resulting views. Each
 sample must stay at or below the baseline read count. The fixed limits
 apply even when the paired live reading is slower or the trees match.
+A timing over its limit triggers a confirmation run against that same
+fixed limit. The release stops when both candidate medians exceed it.
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one

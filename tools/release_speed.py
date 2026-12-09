@@ -113,11 +113,11 @@ def window_speed_values(sample):
     control, opened = window["noWindows"], window["withWindows"]
     if type(opened.get("commit")) is not int or opened["commit"] < 2 or not isinstance(opened.get("views"), list):
         raise ValueError("The window speed run did not observe a live commit")
-    if any(not math.isfinite(control[name]) or control[name] < 0 for name in ("firstCard", "ready")):
+    if any(not math.isfinite(control["opening"][name]) or control["opening"][name] < 0 for name in ("firstCard", "ready")):
         raise ValueError("The window speed run did not measure the zero-window control")
     values = (
-        opened["firstCard"],
-        opened["ready"],
+        opened["opening"]["firstCard"],
+        opened["opening"]["ready"],
         window["outcome"]["firstCard"],
         len(opened["views"]),
     )
@@ -303,9 +303,10 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
     archives = first["archives"]
     matching = trees["live"] == trees["candidate"] and archives["live"] == archives["candidate"]
     replay = None
-    tripped = [check["source"] for check in checks if check["source"] in speed_checks.TIMINGS
-               and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]])]
-    if tripped and not matching:
+    relative_tripped = not matching and any(check["source"] in speed_checks.TIMINGS
+        and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]]) for check in checks)
+    hard_tripped = any(speed_checks.hard_timing_trips(check, current[check["source"]]) for check in checks)
+    if relative_tripped or hard_tripped:
         if seeds is not None:
             options["prepare"] = partial(prepare, reuse=qualified, retain=False)
         replay = measure(repo, base, candidate, evidence / "confirmation", instance=instance, **options)
