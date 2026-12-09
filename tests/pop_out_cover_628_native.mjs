@@ -131,11 +131,11 @@ try {
         console.error(await popup.textContent(), await section.locator(`[data-id="${arriving.message_id}"]`).count(), pageErrors);
         throw error;
       }
-      assert.equal(await popup.locator('[data-floating-entry]').count(), 0);
+      assert.equal(await popup.locator(`[data-floating-entry][data-id="${arriving.message_id}"]`).isVisible(), false);
       await page.screenshot({ path: join(output, variant + '-folded.png') });
       await toggle.press('Enter');
       await popup.getByText(/Newest: .*Bring the updated agenda/).waitFor();
-      assert.equal(await popup.locator('.message-window-new').textContent(), '↩ 1');
+      await popup.locator(`[data-floating-entry][data-id="${arriving.message_id}"]`).waitFor();
       await popup.getByRole('button', { name: 'Open dossier ›' }).click();
       await section.locator(`[data-id="${arriving.message_id}"]`).first().waitFor({ state: 'attached' });
       assert.equal(await popup.count(), 1);

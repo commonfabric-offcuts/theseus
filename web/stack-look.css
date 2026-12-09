@@ -1340,8 +1340,17 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask-field {
   block-size:100%; min-block-size:0; resize:none; color:var(--ink); background:transparent;
 }
-.cover-ask-field:placeholder-shown { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
-.cover-ask-field::placeholder { color:var(--muted); opacity:1; text-overflow:ellipsis; }
+.cover-ask-field::placeholder { color:transparent; }
+.cover-ask-placeholder {
+  display:none; grid-area:1 / 1; box-sizing:border-box; min-inline-size:0;
+  padding:var(--cover-ask-padding) .6rem; border:1px solid transparent;
+  align-items:start; align-self:start; gap:.22em; pointer-events:none;
+  color:var(--muted); font:inherit; font-size:13px; line-height:18px; white-space:nowrap;
+}
+.cover-ask-field:placeholder-shown + .cover-ask-placeholder { display:flex; }
+.cover-ask-placeholder-name { min-inline-size:0; overflow:hidden; text-overflow:ellipsis; }
+.cover-ask-placeholder-name:empty { display:none; }
+.cover-ask-field:disabled + .cover-ask-placeholder { opacity:.55; }
 .cover-ask-field:disabled { opacity:.55; cursor:default; }
 .cover-ask-size {
   min-block-size:var(--cover-ask-height); max-block-size:calc(6 * 18px + 2 * var(--cover-ask-padding) + 2px);
@@ -1349,7 +1358,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 }
 /* Keep the attachment controls below the textarea's sizing grid. */
 .cover-ask-box { position:relative; min-inline-size:0; }
-.cover-ask-box:has(>.cover-ask-plus:not([hidden])) > :is(.cover-ask-field,.cover-ask-size) {
+.cover-ask-box:has(>.cover-ask-plus:not([hidden])) > :is(.cover-ask-field,.cover-ask-size,.cover-ask-placeholder) {
   padding-inline-start:calc(var(--cover-ask-height) + .35rem);
 }
 .cover-ask .cover-ask-plus {
@@ -1390,7 +1399,7 @@ button.ask-choice-chip { cursor:pointer; -webkit-tap-highlight-color:transparent
 .cover-ask :is(.cover-ask-field,.cover-ask-composer,.cover-ask-reply):focus-visible, .cover-wait-link:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 @media (max-width:640px), (pointer:coarse) {
   .cover-ask { --cover-ask-padding:12px; --cover-ask-height:44px; }
-  .cover-ask-field::placeholder { font-size:12px; }
+  .cover-ask-placeholder { font-size:12px; }
   .cover-ask .plus-path-hint { display:none; }
   .cover-ask-panel :is(.tile,.panel-done), .cover-ask-chips>.image-choice[data-file]>:is(.image-open,button[data-method=remove]) {
     min-block-size:44px; min-inline-size:44px;
@@ -1687,6 +1696,27 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-window-cover] .cover-footer-meta>.cover-refresh,
 .message-window .cover-window-tools{display:none}
 .message-window-body>.dossier-cover{padding:.6rem;min-inline-size:0;max-height:none;overflow:visible}
+.message-window[data-window-cover] .message-window-body:has(.cover-window-messages:not(:empty)){
+  background:#080909
+}
+.cover-window-since{margin:.15rem .6rem 0;color:#eff2f2;font-size:.8rem;font-weight:600}
+.cover-window-messages{display:grid;grid-template-columns:minmax(0,1fr);gap:.45rem;padding:0 .6rem}
+.cover-window-messages:empty{display:none}
+.cover-window-messages>[data-floating-entry]{min-inline-size:0;margin:0}
+.cover-window-messages>.message-card[data-floating-entry]{inline-size:auto}
+.cover-window-messages>[data-cover-window-reply]{margin-inline-start:.65rem}
+.cover-window-messages .message-card[data-reply-parent-visible]>.message-reply-to{display:none}
+.cover-window-messages :is(.message-card[data-cover-window-new],[data-cover-window-new]>.message-card){
+  outline:1px solid var(--alert);outline-offset:-1px
+}
+[data-cover-window-entry] .message-visit-new{display:none}
+.cover-window-new-label{color:var(--alert);font-size:.72rem}
+.cover-window-message-footer{padding:.24rem .4rem;background:#080909;color:#eff2f2;border-radius:0 0 .4rem .4rem}
+:is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
+  >:is([data-thumb-chip],.reaction-pending),
+:is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending))){display:none}
+.cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-body :is(.cover-heading,.cover-wait,.cover-ask,.cover-wait-peek){min-inline-size:0}
 .message-window-body .cover-wait-peek{white-space:normal}
 .message-window-body .cover-wait-link{
