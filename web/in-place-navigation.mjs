@@ -25,7 +25,7 @@
 // build again in case a deploy arrived after the first check.
 import { parseRoute, routeHref, routeKey } from './topic-navigation.mjs';
 import { railDrawer } from './rail-drawer.mjs';
-import { Api, Deadline, repeatBusyRead, depart, stay } from './api.mjs';
+import { Api, Deadline, repeatBusyRead, waitForRead, depart, stay } from './api.mjs';
 import { bindingOf, supportsAdmission } from './freshness.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { unavailableTopicLink } from './topic-link-route.mjs';
@@ -591,14 +591,12 @@ export class Shell {
       else sourceReads?.release();
       sourceReads = null;
     };
-    let cancelMove;
-    const cancelled = controller && new Promise(resolve => {
-      cancelMove = () => {
-        releaseSource();
-        resolve({ cancelled: true });
-      };
-      controller.signal.addEventListener('abort', cancelMove, { once: true });
-    });
+    const buildWait = controller && new AbortController();
+    const cancelMove = () => {
+      releaseSource();
+      buildWait.abort();
+    };
+    controller?.signal.addEventListener('abort', cancelMove, { once: true });
     try {
       allowed = !confirm || this.mayLeave(way);
       if (allowed) {
@@ -616,25 +614,27 @@ export class Shell {
         }, way.timing, () => waitingForBuild);
         // An access refusal can settle a click without a build. Keep the read
         // alive through retries, but require the usual fences for success.
-        const refusal = confirm && snapshot && new Promise(resolve => {
-          snapshot.catch(error => {
-            if (unavailableTopicLink(error) && error.details?.instance_id === opening.binding.instance_id) {
-              resolve({ error });
-            }
-          });
+        let refusal;
+        if (buildWait) snapshot?.catch(error => {
+          if (waitingForBuild && !buildWait.signal.aborted && unavailableTopicLink(error) &&
+              error.details?.instance_id === opening.binding.instance_id) {
+            refusal = error;
+            buildWait.abort();
+          }
         });
-        const result = cancelled ? await Promise.race([
-          buildCheck.then(build => ({ build })), cancelled, ...(refusal ? [refusal] : []),
-        ]) : { build: await buildCheck };
+        try {
+          build = await waitForRead(buildCheck, buildWait?.signal);
+        } catch (error) {
+          if (!buildWait?.signal.aborted) throw error;
+          this.reconnecting(false);
+        }
         waitingForBuild = false;
-        build = result.build;
-        if (result.error || result.cancelled) this.reconnecting(false);
         if (retried) this.dropOpening();
-        if (confirm && !result.cancelled && current()) {
+        if (confirm && !controller.signal.aborted && current()) {
           const prepared = snapshot && opening === this.opening;
           let confirmed = false;
-          const checked = result.error || prepared ? async () => {
-            if (result.error) throw result.error;
+          const checked = refusal || prepared ? async () => {
+            if (refusal) throw refusal;
             const answer = await snapshot;
             if (!answer) return null;
             const fresh = await opening.bootstrap;

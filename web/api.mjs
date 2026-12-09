@@ -317,7 +317,7 @@ export async function repeatBusyRead(read, current, cancelled = () => new DOMExc
   throw cancelled();
 }
 
-function waitForRead(wait, signal) {
+export function waitForRead(wait, signal) {
   if (!signal) return wait;
   const cancelled = () => signal.reason ?? new DOMException('The request was cancelled.', 'AbortError');
   if (signal.aborted) return Promise.reject(cancelled());
