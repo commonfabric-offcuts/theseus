@@ -212,10 +212,13 @@ export class ForYouWindow {
   async load(cursor = null, foreground = false) {
     if (!this.available()) return;
     const serial = ++this.serial, root = this.root, startedEpoch = this.actionEpoch;
-    const same = () => serial === this.serial && this.available() && root === this.root;
     const items = [], refreshing = cursor === null;
     let answer, after = cursor, pages = 0;
+    // A committed thumb can change the total while earlier pages still contain the answered wait.
+    const same = () => serial === this.serial && this.available() && root === this.root &&
+      (pages === 0 || startedEpoch === this.actionEpoch);
     do {
+      if (!same()) return;
       try { answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same); }
       catch (error) {
         if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
@@ -276,7 +279,9 @@ export class ForYouWindow {
         }
       }
     }
-    this.count = answer.count;
+    // Show more can append rows after a thumb. Keep the total for the old first
+    // pages until the queued refresh replaces both the rows and the total.
+    if (refreshing || this.readEpoch === this.actionEpoch) this.count = answer.count;
     this.readRoot = root;
     this.readRows = readRows;
     this.cursor = after;
