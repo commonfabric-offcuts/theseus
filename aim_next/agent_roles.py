@@ -107,8 +107,8 @@ def audit_holders(db, workspace):
 
 def resolve_role(db, workspace, role):
     """Resolve a role to one agent for work that needs one target."""
-    holders = audit_holders(db, workspace) if role == 'audit' else role_holders(db, workspace, role, 2)
-    if holders and (role == 'audit' or len(holders) == 1):
+    holders = audit_holders(db, workspace)[:1] if role == 'audit' else role_holders(db, workspace, role, 2)
+    if len(holders) == 1:
         return {'status': 'assigned', 'actor_id': holders[0]}
     return {'status': 'ambiguous' if holders else 'unassigned', 'actor_id': None}
 
