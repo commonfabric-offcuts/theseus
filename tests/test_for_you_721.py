@@ -45,6 +45,15 @@ class ForYouCase(ReaderCase):
         return self.committed(self.command("stack.cover", args, target={"message_id": root},
                                            expected={"cover_revision": revision}, actor="agent-a"))
 
+    def preview(self, subject, text, *, topic="t1", recipient="owner", waiting=False):
+        root = self.post(subject, topic)
+        delivery = self.post(text, topic, reply_to=root, intent="tell", addressees=[recipient])
+        fields = {"payload": {"kind": "preview", "message_id": delivery, "text": text}}
+        if waiting:
+            fields["waiting"] = [{"text": text, "default": "Wait for review", "message_id": delivery}]
+        self.cover(root, **fields)
+        return root, delivery
+
     def ask(self, text, *, topic="t1", author="agent-a", recipient="owner", root=None, go_ahead=False):
         revision = self.store.view(author, "dossier_cover", {"message_id": root})["cover_revision"] if root else 0
         opts = [] if go_ahead else ["Now", "Later"]
@@ -58,8 +67,7 @@ class ForYouCase(ReaderCase):
     def test_three_waits_across_outcomes_share_question_cards_and_clear_when_settled(self):
         second_topic = self.conversation("w2")
         question = self.ask("Decide the order?")
-        preview = self.post("A preview on the second outcome", second_topic)
-        self.cover(preview, payload={"kind": "preview", "message_id": preview, "text": "Review this preview"})
+        preview, delivery = self.preview("A preview on the second outcome", "Review this preview", topic=second_topic)
         go_ahead = self.ask("Go ahead?", topic=second_topic, author="agent-b", go_ahead=True)
         self.post("A plain Tell", intent="tell", addressees=["owner"])
 
@@ -80,14 +88,14 @@ class ForYouCase(ReaderCase):
 
         self.committed(self.command("message.answer", {"answer": "yes"}, target={"message_id": go_ahead},
                                     expected={"answer_revision": 0, "message_revision": 1}))
-        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": preview},
+        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": delivery},
                                     expected={"thumb_revision": 0}))
         self.assertEqual(self.for_you()["items"], [card])
 
     def test_archived_topics_and_inaccessible_waits_stay_out(self):
         hidden_topic = self.conversation("w2", owner="other-reader")
-        hidden = self.post("A preview only the other outcome owner can accept", hidden_topic)
-        self.cover(hidden, payload={"kind": "preview", "message_id": hidden, "text": "Other reader's preview"})
+        hidden, _ = self.preview("A preview only the other outcome owner can accept",
+                                 "Other reader's preview", topic=hidden_topic, recipient="other-reader")
         visible = self.ask("This will be archived")
         self.participation("other-reader", True)
         participant_wait = self.ask("A question for the topic participant", recipient="other-reader")
@@ -161,8 +169,7 @@ class ForYouCase(ReaderCase):
         self.assertEqual({call.args[2]["id"] for call in checks.call_args_list}, active)
 
     def test_for_you_seeks_current_records_without_walking_cover_history(self):
-        preview = self.post("One active payload")
-        self.cover(preview, payload={"kind": "preview", "message_id": preview, "text": "Current preview"})
+        preview, _ = self.preview("One active payload", "Current preview")
         before, small = self.measured_read()
         # Seed historical revisions in the fixture. Preserve the current act
         # and its writer so the number of current covers stays constant.
@@ -186,8 +193,7 @@ class ForYouCase(ReaderCase):
 
     def test_for_you_does_not_visit_covers_from_unrelated_outcomes(self):
         elsewhere = self.conversation("w2", owner="other-reader")
-        local = self.post("A preview in the owned outcome")
-        self.cover(local, payload={"kind": "preview", "message_id": local, "text": "Review this"})
+        self.preview("A preview in the owned outcome", "Review this")
         readers = ("outsider", "owner")
         self.sql("ANALYZE")
         initial = {reader: self.measured_read(reader) for reader in readers}
@@ -195,11 +201,8 @@ class ForYouCase(ReaderCase):
         self.assertEqual(initial["owner"][0]["count"], 1)
 
         for number in range(48):
-            root = self.post("Another reader's preview %d" % number, elsewhere)
-            fields = {"payload": {"kind": "preview", "message_id": root, "text": "Review elsewhere"}}
-            if number % 2:
-                fields["waiting"] = [{"text": "Review elsewhere", "default": "Wait for review", "message_id": root}]
-            self.cover(root, **fields)
+            self.preview("Another reader's preview %d" % number, "Review elsewhere",
+                         topic=elsewhere, recipient="other-reader", waiting=bool(number % 2))
         self.sql("ANALYZE")
         for reader in readers:
             with self.subTest(reader=reader):
