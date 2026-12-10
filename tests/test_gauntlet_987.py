@@ -63,6 +63,16 @@ class Freeze987(fixture.PipelineCase):
         self.assertEqual(next(p for p in view['pieces'] if p['id'] == piece)['freeze'], value)
         self.assertEqual(self.sql('SELECT count(*) FROM pipeline_piece_freezes'), [(1,)])
 
+    def test_688_each_node_comparison_input_is_judged_on_its_own(self):
+        piece = self.piece([1])
+        for path in ("tools/landing/node_suite_check.sh", "tools/landing/node_suite_runtime.py",
+                     "tools/landing/config.py"):
+            with self.subTest(path=path):
+                value = self.committed(self.freeze(piece, [path]))["freeze"]
+                self.assertEqual(value["files"], [path])
+                self.assertTrue(value["judged"])
+                self.assertEqual(self.shown(piece)["freeze"], value)
+
     def test_987_ordinary_has_explicit_false_and_unchanged_freeze_is_a_noop(self):
         piece = self.piece([1])
         first = self.committed(self.freeze(piece, ['web/synthetic.mjs']))

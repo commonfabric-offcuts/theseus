@@ -25,6 +25,7 @@ DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_ch
                "tools/landing/config.py", "tools/landing/shipping_instance.py", "tools/landing/publish.sh",
                "tools/landing/release_backup_cleanup.py", "tools/landing/released_evidence_archive.py",
                "aim_next/audit_copies.py", "aim_next/host_work.py",
+               "tools/landing/node_suite_check.sh", "tools/landing/node_suite_runtime.py",
                "aim_next/speed_checks.py", "tests/fixtures/scale_history.py", "tests/fixtures/scale_1250.py")
 CONTROLLER = ".github/"
 MIGRATIONS = ("aim_next/migrations.py",)

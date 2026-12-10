@@ -1069,6 +1069,29 @@ class NodeSuite(Seat):
              "for (let i = 0; i < 1000; i++) test('case ' + i, () => {});\n"
              "test('needs the flag', { skip: !ready }, () => {});\n")
 
+    def setUp(self):
+        super().setUp()
+        self.real_node = Path(shutil.which('node')).resolve()
+        self.node_major = subprocess.check_output([str(self.real_node), '--version'], text=True).strip()[1:].split('.')[0]
+
+    def write_node_workflow(self, repo, major):
+        workflow = repo / '.github' / 'workflows' / 'checks.yml'
+        workflow.parent.mkdir(parents=True, exist_ok=True)
+        workflow.write_text(
+            "jobs:\n"
+            "  plan:\n"
+            "    steps:\n"
+            "      - uses: actions/setup-node@v4\n"
+            "        with:\n"
+            "          node-version: 99\n"
+            "  check:\n"
+            "    steps:\n"
+            "      - name: Set up Node\n"
+            "        uses: actions/setup-node@v4\n"
+            "        with:\n"
+            f"          node-version: '{major}' # same major for both sides\n"
+        )
+
     def trees(self, carry_flag, carry_suite=None):
         live = self.root / 'livetree'
         (live / 'tests').mkdir(parents=True)
@@ -1078,6 +1101,7 @@ class NodeSuite(Seat):
         shutil.copy(KIT / reporter.name, reporter)
         (live / 'tests' / 'a.test.mjs').write_text(self.SUITE)
         (live / 'lib' / 'flag.mjs').write_text('export const ready = true;\n')
+        self.write_node_workflow(live, self.node_major)
         subprocess.run(['git', 'init', '-q', str(live)], check=True)
         git(live, 'add', '.'); git(live, 'commit', '-q', '-m', 'live')
         carry = self.root / 'carrytree'
@@ -1127,20 +1151,103 @@ class NodeSuite(Seat):
         self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
         self.assertIn('needs the flag -> skip (the flag is off until 1300)', out.stdout)
 
-    def watch_node(self, name='first-node'):
-        real = shlex.quote(shutil.which('node'))
+    def watch_node(self, name='first-node', *, version=None, add_to_path=True, bin_name='node'):
+        real = shlex.quote(str(self.real_node))
         bin_dir = self.root / name
         bin_dir.mkdir()
-        node = bin_dir / 'node'
-        self.calls = self.root / 'node-calls'
+        node = bin_dir / bin_name
+        self.calls = self.root / (name + '-calls')
         self.node_version = bin_dir / 'version'
-        self.node_version.write_text('v22.17.1\n')
+        self.node_version.write_text((version or f'v{self.node_major}.17.1') + '\n')
         node.write_text('#!/bin/sh\nif [ "$1" = --version ]; then\n'
                         f'  cat {shlex.quote(str(self.node_version))}\n  exit 0\nfi\n'
                         f'echo run >> {shlex.quote(str(self.calls))}\n'
                         f'exec {real} "$@"\n')
         node.chmod(0o700)
-        self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
+        if add_to_path:
+            self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
+        return node
+
+    def test_ordinary_shell_path_uses_the_committed_hosted_major_on_both_sides(self):
+        carry, live = self.trees('true')
+        self.write_node_workflow(carry, '26')
+        git(carry, 'commit', '-q', '-am', 'hosted checks use Node 26')
+        old = self.watch_node('old-node', version='v22.17.1')
+        old_calls = self.calls
+        matching = self.watch_node('hosted-node', version='v26.14.0')
+        self.env['PATH'] = os.pathsep.join([str(old.parent), str(matching.parent), os.defpath])
+        out = self.check(carry, live)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f'node {matching} v26.14.0\n', (self.root / 'out' / 'binding.txt').read_text())
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        self.assertFalse(old_calls.exists())
+
+        self.write_node_workflow(carry, '22')
+        git(carry, 'commit', '-q', '-am', 'hosted checks switch major')
+        out = self.check(carry, live)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn(f'node {old} v22.17.1\n', (self.root / 'out' / 'binding.txt').read_text())
+        self.assertEqual(old_calls.read_text().splitlines(), ['run', 'run'])
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+
+    def test_missing_hosted_major_refuses_before_either_suite(self):
+        carry, live = self.trees('true')
+        self.write_node_workflow(carry, '96')
+        git(carry, 'commit', '-q', '-am', 'hosted checks require uncommon runtime')
+        self.watch_node(version='v22.17.1')
+        out = self.check(carry, live)
+        self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+        self.assertIn('Node.js 96', out.stderr)
+        self.assertIn('nodejs.org/en/download', out.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.root / 'out' / 'binding.txt').exists())
+
+    def test_absolute_runtime_override_is_checked_and_uses_the_committed_workflow(self):
+        carry, live = self.trees('true')
+        matching = self.watch_node('outside path', add_to_path=False)
+        self.settings['comparison_node'] = str(matching)
+        self.write_config()
+        self.write_node_workflow(carry, '96')
+        valid = self.check(carry, live)
+        self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        self.assertIn(f'node {matching} v{self.node_major}.17.1', (self.root / 'out' / 'binding.txt').read_text())
+
+        self.node_version.write_text('v96.0.0\n')
+        wrong = self.check(carry, live)
+        self.assertEqual(wrong.returncode, 2, wrong.stdout + wrong.stderr)
+        self.assertIn(f'Node.js {self.node_major}', wrong.stderr)
+        self.assertIn(f'comparison_node={matching}', wrong.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+
+    def test_ambiguous_or_conditional_hosted_setup_refuses_before_either_suite(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        workflow = carry / '.github/workflows/checks.yml'
+        before = workflow.read_text()
+        cases = {
+            'duplicate': (before + '      - "uses": actions/setup-node@v4\n'
+                          "        with:\n          node-version: '28'\n"),
+            'same action with different case': (before + '      - uses: Actions/Setup-Node@v4\n'
+                                                "        with:\n          node-version: '28'\n"),
+            'conditional': before.replace('      - name: Set up Node\n',
+                                          '      - name: Set up Node\n        "if": false\n'),
+            'optional': before.replace('      - name: Set up Node\n',
+                                       '      - name: Set up Node\n        continue-on-error: true\n'),
+            'continued range': before.replace(f"          node-version: '{self.node_major}' # same major for both sides\n",
+                                              f"          node-version: {self.node_major}\n            || 24\n"),
+            'alias': (before.replace('      - uses: actions/setup-node@v4\n',
+                                     '      - &plan_node\n        uses: actions/setup-node@v4\n')
+                      + '      - *plan_node\n'),
+        }
+        for name, candidate in cases.items():
+            with self.subTest(name=name):
+                workflow.write_text(candidate)
+                git(carry, 'commit', '-q', '-am', name)
+                out = self.check(carry, live)
+                self.assertEqual(out.returncode, 2, out.stdout + out.stderr)
+                self.assertIn('.github/workflows/checks.yml', out.stderr)
+                self.assertFalse(self.calls.exists())
 
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
@@ -1165,11 +1272,12 @@ class NodeSuite(Seat):
         trees = self.trees('true')
         self.watch_node()
         self.assertEqual(self.check(*trees).returncode, 0)
-        self.node_version.write_text('v22.17.2\n')
+        self.node_version.write_text(f'v{self.node_major}.17.2\n')
         version = self.check(*trees)
         self.assertEqual(version.returncode, 0, version.stdout + version.stderr)
         self.assertEqual(version.stdout.count('ran fresh'), 2)
         self.watch_node('second-node')
+        second_calls = self.calls
         path = self.check(*trees)
         self.assertEqual(path.returncode, 0, path.stdout + path.stderr)
         self.assertEqual(path.stdout.count('ran fresh'), 2)
@@ -1179,7 +1287,7 @@ class NodeSuite(Seat):
         self.assertEqual(command.returncode, 0, command.stdout + command.stderr)
         self.assertEqual(command.stdout.count('ran fresh'), 2)
         self.assertIn('--test-concurrency=1', (self.root / 'out' / 'binding.txt').read_text())
-        self.assertEqual(len(self.calls.read_text().splitlines()), 8)
+        self.assertEqual(len(second_calls.read_text().splitlines()), 4)
 
     def test_a_runner_restart_reuses_full_results_until_the_node_version_changes(self):
         trees = self.trees('true')
@@ -1208,7 +1316,7 @@ class NodeSuite(Seat):
         self.assertRegex(next_landing.stdout, r'live:.*reused from head .* \(carry\)')
         self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
 
-        self.node_version.write_text('v22.17.2\n')
+        self.node_version.write_text(f'v{self.node_major}.17.2\n')
         changed = self.check(*trees)
         self.assertEqual(changed.returncode, 0, changed.stdout + changed.stderr)
         self.assertEqual(changed.stdout.count('ran fresh'), 2)
