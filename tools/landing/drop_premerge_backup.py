@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config  # noqa: E402
 
 F = Path(sys.argv[1]).resolve(); CHECK = '--check' in sys.argv
-B = str(Path(config.get('instance')) / 'backups'); LIVE = config.get('live')
+SETTINGS = config.load()
+LIVE = SETTINGS['live']
 
 
 def refuse(why):
@@ -42,7 +43,16 @@ deploy_path, deploy_digest = printed['bundle_path'], printed['bundle_digest']
 pre = json.loads((F / 'BACKUP-VERIFIED.json').read_text())['bundle_path']
 rx = re.compile(r'^pre-merge-.+-(\d{8}T\d{6})$'); dx = re.compile(r'^pre-deploy-(\d{8}T\d{6})$')
 pm, dm = rx.fullmatch(os.path.basename(pre)), dx.fullmatch(os.path.basename(deploy_path))
-if not (pm and dm and os.path.dirname(pre) == B and os.path.dirname(deploy_path) == B and pre != deploy_path):
+B = os.path.dirname(pre)
+try:
+    legacy = config.backup_directory(SETTINGS['instance'])
+    if B != str(legacy):
+        selected = config.backup_directory(SETTINGS['instance'], config.backup_setting(SETTINGS))
+        if B != str(selected):
+            refuse('the pre-merge bundle is outside the configured backup directory')
+except (OSError, ValueError) as error:
+    refuse(str(error))
+if not (pm and dm and os.path.dirname(deploy_path) == B and pre != deploy_path):
     refuse('unexpected bundle names or folders')
 if not dm.group(1) > pm.group(1):
     refuse('the deploy backup is not later than the pre-merge one')
