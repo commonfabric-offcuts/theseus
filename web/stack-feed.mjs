@@ -93,7 +93,7 @@ function learned(kind, result, viewer, now) {
 const CARD_WORDS = 40;
 const DOING = {
   'stack.level': args => args.level === null ? 'restoring the default view of' : args.level === 'open' ? 'opening' : 'collapsing',
-  'stack.aside': args => args.through === null ? 'bringing back' : 'archiving',
+  'stack.aside': args => args.through === null ? 'bringing back' : args.keep ? 'quieting' : 'archiving',
   'stack.trash': args => args.trashed ? 'moving to Trash' : 'moving out of Trash',
   'stack.tag': args => args.applied ? `adding “${args.name}” to` : `removing “${args.name}” from`,
   'message.star': args => args.starred ? 'starring' : 'unstarring',
@@ -731,7 +731,9 @@ export class StackFeed {
       if (!QUIET.has(act.kind)) this.notices.set(op, { words: WAITING[why](what) });
       this.paintNotice();
     } else {
-      if (!QUIET.has(act.kind)) this.answered(op, notSaved(what, notTaken(error)), 'acts');
+      // The Open dossiers placement shows the refusal in its own toast.
+      if (!QUIET.has(act.kind) && !(act.projected && act.kind === 'stack.aside'))
+        this.answered(op, notSaved(what, notTaken(error)), 'acts');
       act.refused?.(error);
     }
     if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();

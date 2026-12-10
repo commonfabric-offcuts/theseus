@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out] = process.argv.slice(2);
@@ -80,6 +81,8 @@ try {
       await route.continue();
     });
     const pause = (refuse = false) => (gate = { arrived: Promise.withResolvers(), release: Promise.withResolvers(), refuse });
+    const arrived = trial => Promise.race([trial.arrived.promise,
+      delay(8500, null, { ref: false }).then(() => { throw Error('The dossier placement command did not arrive.'); })]);
     const writes = (since = 0) => requests.slice(since).filter(request =>
       request.path === '/api/command' && request.kind !== 'performance.record');
     const placementReads = (since = 0) => requests.slice(since).filter(request =>
@@ -115,7 +118,7 @@ try {
       }, { capture: true, once: true }));
       const quiet = pause(), offset = requests.length;
       await press(row(rail));
-      const request = await quiet.arrived.promise;
+      const request = await arrived(quiet);
       await page.waitForFunction(() => window.firstQuietFrame);
       const frame = await page.evaluate(() => window.firstQuietFrame);
       timings.push({ width, quietFirstFrameMs: frame.ms });
@@ -151,7 +154,7 @@ try {
     };
     const returned = pause(), offset = requests.length;
     await left(row(surface));
-    const request = await returned.arrived.promise;
+    const request = await arrived(returned);
     await landed(id);
     assert.equal(await popup.isVisible(), false);
     assert.equal((await placement()).kept, true);
@@ -173,7 +176,7 @@ try {
 
     const failure = pause(true);
     await press(row(surface));
-    await failure.arrived.promise;
+    await arrived(failure);
     await landed(id);
     failure.release.resolve();
     await toast.getByText(/changed on another tab or device/).waitFor();
@@ -203,9 +206,10 @@ try {
       const reply = await post('The creek path is clear.', { sender: agent, reply_to: id,
         addressees: [actor], reply_without_quote: 'A current observation about the crossing.' });
       await page.locator(`[data-id="${reply.message_id}"]`).first().waitFor({ state: 'attached' });
+      await head(id).evaluate(element => element.scrollIntoView({ block: 'center' }));
       const quietFailure = pause(true);
       await row(rail).press('Enter');
-      assert.equal((await quietFailure.arrived.promise).args.through, reply.seq);
+      assert.equal((await arrived(quietFailure)).args.through, reply.seq);
       await section(id).waitFor({ state: 'hidden' });
       await row(rail).and(rail.locator('[data-kept]')).waitFor();
       quietFailure.release.resolve();
@@ -213,7 +217,8 @@ try {
       await section(id).waitFor();
       await row(rail).and(rail.locator(':not([data-kept])')).waitFor();
       assert.equal(await row(rail).evaluate(button => document.activeElement === button), true);
-      await toast.getByText(/changed on another tab or device/).waitFor();
+      await toast.getByText(/Quieting “Creek crossing” was not saved/).waitFor();
+      assert.equal(await page.getByText(/Quieting “Creek crossing” was not saved/).count(), 1);
       assert.equal(await toast.getByRole('button').count(), 0);
       assert.equal((await placement()).kept, undefined);
     }
