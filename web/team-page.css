@@ -490,7 +490,12 @@
   font-size: .88rem;
   font-weight: 600;
 }
-.topic-agents-controls :is(.team-back, .team-add-agent):hover { background: var(--soft); }
+.topic-agents-controls :is(.team-back, .team-add-agent:enabled):hover { background: var(--soft); }
+.team-management-controls .team-add-agent:disabled {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
 .topic-agents-short { display: none; }
 @media (max-width: 520px) {
   .topic-agents-short { display: inline; }
