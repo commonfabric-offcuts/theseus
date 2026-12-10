@@ -151,6 +151,13 @@ class DatabaseContentionCase(unittest.TestCase):
             self.assertEqual(len(slow_writes(path, now)), len(previous) + 1)
             self.assertGreater(journal.stat().st_size, 64 * 1024)
 
+    def test_a_backward_clock_step_does_not_invalidate_earlier_samples(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'sample.sqlite3'
+            record_write(path, 'runner', 1600, clock=lambda: 60)
+            record_write(path, 'command', 600, clock=lambda: 61, started_at_ns=62_000_000_000)
+            self.assertEqual(slow_writes(path, 62_000), {58_400_000_000: ['runner', 1600, 60_000]})
+
     def test_interruption_after_lock_acquisition_does_not_leave_the_gate_held(self):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'sample.sqlite3'

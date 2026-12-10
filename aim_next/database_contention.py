@@ -252,8 +252,11 @@ def record_write(path, category, hold_ms, clock=time.time, *,
             started_at_ns = (at_ms - hold_ms) * NS_PER_MS
         else:
             at_ms = min(now_ms, started_at_ns // NS_PER_MS + hold_ms)
-        _record_slow_write(path, category, hold_ms, started_at_ns,
-                           at_ms, max(at_ms, now_ms))
+        # A clock adjustment can make this observation inconsistent. Keep
+        # earlier valid history rather than writing an unreadable sample.
+        if 0 <= started_at_ns and started_at_ns // NS_PER_MS <= at_ms:
+            _record_slow_write(path, category, hold_ms, started_at_ns,
+                               at_ms, max(at_ms, now_ms))
     filename = _filename(path)
     lock = str(filename) + '.lock'
     try:
