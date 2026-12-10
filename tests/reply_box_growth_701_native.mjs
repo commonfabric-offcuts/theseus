@@ -33,21 +33,29 @@ try {
       reply_to: root, reply_without_quote: 'A full reply to the workshop notes.', body: 'Please review the schedule.',
       addressees: [actor],
     });
+    const reloadRoot = width === 390 ? await post({
+      sender: 'person', topic_id: topic, operation_id: topic + '-reload-root', whole_topic: true, body: 'Draft recovery notes',
+    }) : null;
+    const reloadSource = reloadRoot ? await post({
+      sender: agent, topic_id: topic, operation_id: topic + '-reload-source',
+      reply_to: reloadRoot, reply_without_quote: 'A reply to the draft recovery notes.', body: 'Keep a reply to this message through reload.',
+      addressees: [actor],
+    }) : null;
     const context = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce',
       hasTouch: width === 390, isMobile: width === 390, colorScheme: look === 'paper' ? 'light' : 'dark' });
     try {
       await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       const faults = [];
-      const reloadCancellations = [];
-      let reloading = false;
+      const navigationCancellations = [];
+      let navigating = false;
       const newPage = async () => {
         const tab = await context.newPage();
         tab.setDefaultTimeout(9000);
         tab.on('pageerror', error => {
           const first = error.stack?.split('\n')[0];
-          if (engine === 'webkit' && reloading && ['view', 'bootstrap'].some(read =>
+          if (engine === 'webkit' && navigating && ['view', 'bootstrap'].some(read =>
             first === `Fetch API cannot load ${origin}/api/${read} due to access control checks.`)) {
-            reloadCancellations.push(first);
+            navigationCancellations.push(first);
           } else faults.push(error.message);
         });
         return tab;
@@ -129,7 +137,45 @@ try {
       }
 
       const feedURL = origin + '/?topic=' + topic + '&message=' + root + '&land=dossier';
-      await page.goto(feedURL);
+      await page.goto(reloadRoot ? origin + '/?topic=' + topic + '&message=' + reloadRoot + '&land=dossier' : feedURL);
+      await page.locator('body[data-ready=true]').waitFor();
+      if (reloadSource) {
+        const from = page.locator(`#messages .message-card[data-id="${reloadSource}"]`);
+        await from.locator(':scope > .message-preview').tap();
+        const composer = page.locator(`[id="reply-${reloadSource}-composer"]`);
+        const field = composer.locator(`[id="reply-${reloadSource}-writing-body"]`);
+        const savedWords = long + '\nThese words are kept through reload.';
+        const saved = page.waitForResponse(response => {
+          const data = response.request().postData();
+          return response.url().endsWith('/api/command') && response.ok() &&
+            data?.includes('"draft.save"') && data.includes('These words are kept through reload.');
+        });
+        await field.fill(savedWords);
+        await composer.locator('.taller-field').tap();
+        assert.equal((await (await saved).json()).status, 'committed', 'the draft is saved before reload');
+        // Reload into the full Reader of the same message, by its deep link.
+        const readerURL = origin + '/?topic=' + topic + '&message=' + reloadSource;
+        await page.evaluate(url => history.replaceState(history.state, '', url), readerURL);
+        const readerComposer = page.locator('#reader[open] #reader-composer');
+        const readerField = readerComposer.locator('#writing-body'), readerToggle = readerComposer.locator('#taller-field');
+        navigating = true;
+        try {
+          await page.reload();
+          await page.waitForFunction(words => document.querySelector('#reader[open] #writing-body')?.value === words, savedWords);
+        } finally { navigating = false; }
+        await readerField.tap();
+        assert.equal(await readerComposer.getAttribute('data-compose'), 'writing');
+        assert.equal(await readerToggle.getAttribute('aria-pressed'), 'false', 'the restored draft keeps its manual shrink');
+        await readerField.fill('');
+        await readerField.fill(long);
+        assert.equal(await readerToggle.getAttribute('aria-pressed'), 'true', 'clearing the restored draft resets automatic growth');
+        await readerField.fill('');
+        navigating = true;
+        try {
+          await page.goto(feedURL);
+          await page.locator('body[data-ready=true]').waitFor();
+        } finally { navigating = false; }
+      }
       await page.locator('body[data-ready=true]').waitFor();
       const card = page.locator(`#messages .message-card[data-id="${parent}"]`);
       const cardWords = card.locator(':scope > .message-preview');
@@ -171,30 +217,6 @@ try {
         assert.equal((await cardField.boundingBox()).height, expandedCard, 'the card grows again after the Reader clears the draft');
         await page.screenshot({ path: join(output, name + '-returned-card.png') });
 
-        const savedWords = long + '\nThese words are kept through reload.';
-        const saved = page.waitForResponse(response => {
-          const data = response.request().postData();
-          return response.url().endsWith('/api/command') && response.ok() &&
-            data?.includes('"draft.save"') && data.includes('These words are kept through reload.');
-        });
-        await cardToggle.tap();
-        await cardField.fill(savedWords);
-        await saved;
-        // The Reader handoff can leave its message URL in place. Reload the
-        // dossier route so the browser restores the draft on its card.
-        await page.evaluate(url => history.replaceState(history.state, '', url), feedURL);
-        reloading = true;
-        try {
-          await page.reload();
-          await page.locator('body[data-ready=true]').waitFor();
-        } finally { reloading = false; }
-        if (!await cardField.isVisible()) await cardWords.tap();
-        await cardField.waitFor();
-        assert.equal(await cardField.inputValue(), savedWords, 'the same words return after reload');
-        assert.equal(await cardToggle.getAttribute('aria-pressed'), 'false', 'the restored draft keeps its manual shrink');
-        await cardField.fill('');
-        await cardField.fill(long);
-        assert.equal(await cardToggle.getAttribute('aria-pressed'), 'true', 'clearing the restored draft resets automatic growth');
       }
       await cardField.fill('');
       await cardComposer.getByRole('button', { name: 'Close reply, keeping the writing' }).press('Enter');
@@ -273,7 +295,7 @@ try {
       await pencilField.fill(long);
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'sending resets automatic growth');
       assert.deepEqual(faults, []);
-      if (reloadCancellations.length) console.log(engine, name, 'WebKit reads cancelled during reload', reloadCancellations.length);
+      if (navigationCancellations.length) console.log(engine, name, 'WebKit reads cancelled during navigation', navigationCancellations.length);
       console.log(engine, name, 'passed');
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
