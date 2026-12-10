@@ -829,7 +829,7 @@ export class StackFeed {
     if (clearing) {
       this.archiveReads ??= new Map();
       if (!this.archiveReads.has(envelope.operation_id))
-        this.archiveReads.set(envelope.operation_id, this.captureArchive?.(item.id, envelope.args.through) ?? null);
+        this.archiveReads.set(envelope.operation_id, this.captureArchive?.(item.id, envelope.args.through, projected) ?? null);
       finishArchive = this.archiveReads.get(envelope.operation_id);
     }
     let receipt;
@@ -1772,7 +1772,7 @@ export class StackFeed {
       refused: undo?.discard,
       committed: result => {
         if (this.gone) return;
-        this.shelf?.trashChanged(result);
+        if (!projected) this.shelf?.trashChanged(result);
         this.press.after('stacks', () => this.arrange());
         this.say(trashed ? 'Moved to Trash' : 'Moved out of Trash');
         if (result.changed) {

@@ -3267,7 +3267,7 @@ const openedIds = new Set();
 function openedHere(id) { clearVisitNew(id); if (openedIds.has(id)) return; openedIds.add(id); paintCardReading(id, feedMessages()); queueReadingPaint(id); }
 const newOnPage = item => !cardRead(item) || Boolean(visitNew?.has(item.id));
 let visitPaintQueued = null;
-function captureArchiveReading(root, through) {
+function captureArchiveReading(root, through, projected = false) {
   const epoch = listAccessEpoch, topicId = topic?.id, instanceId = bootstrap.instance_id;
   const authority = { authority_id: registry.runtime.current.authority_id, authority_epoch: registry.runtime.current.authority_epoch };
   return captureArchivedNew({ root, through, messages: feedMessages, viewer: bootstrap.actor, marks, visit: visitNew, revisionOf,
@@ -3277,7 +3277,7 @@ function captureArchiveReading(root, through) {
     changed: () => {
       paintReadChanges([...feedMessages().values()].filter(item => (item.stack_position?.root_id ?? item.id) === root && item.seq <= through).map(item => item.id));
       attention?.refresh();
-      if (commitReload) run(commitReload);
+      if (!projected && commitReload) run(commitReload);
     } });
 }
 // The batch owns its page/epoch, not whichever page is current when its
@@ -5986,7 +5986,12 @@ async function readOpenDossiers(args, current, tag) {
       answer.next_cursor !== null && !answer.items.length ||
       answer.items.some(row => typeof row.root_id !== 'string' || typeof row.title !== 'string' ||
         !Number.isSafeInteger(row.unread) || row.unread < 0 || typeof row.waits !== 'boolean' || typeof row.starred !== 'boolean' ||
-        (row.kept !== undefined && row.kept !== true) ||
+        (row.kept !== undefined && row.kept !== true) || (row.placement !== undefined &&
+          (!Number.isSafeInteger(row.placement?.observed_through) || row.placement.observed_through < 1 ||
+          !(row.placement.through === null || Number.isSafeInteger(row.placement.through) && row.placement.through >= 0) ||
+          !Number.isFinite(row.placement.order_key) || typeof row.placement.aside_keep !== 'boolean' ||
+          !Number.isSafeInteger(row.placement.aside_revision) || row.placement.aside_revision < 0 ||
+          !Number.isSafeInteger(row.placement.trash_revision) || row.placement.trash_revision < 0)) ||
         !(row.kind === null || typeof row.kind === 'string') || !(row.stage === null || typeof row.stage === 'string')) ||
       new Set(answer.items.map(row => row.root_id)).size !== answer.items.length)
     throw Error('The open dossier list could not be confirmed.');
@@ -6058,7 +6063,9 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
     const departure = !undo && !returning && shelf?.departing(dossierSection(root));
     const from = !undo && returning && row.getBoundingClientRect();
     const gesture = readingGesture;
-    let refused = false, cancelFlight;
+    const openedPopup = roster.popup.open, popupOpener = roster.popupOpener;
+    const openedRail = panes.things?.isOpen(), y = window.scrollY;
+    let refused = false, cancelFlight, returnLanding;
     roster.placements.set(root, local);
     roster.paint();
     const done = feed.placeRailDossier(item, args);
@@ -6074,7 +6081,9 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
       const still = () => !refused && samePage() && readingGesture === gesture;
       const jump = unread ? jumpOpenDossierUnread : jumpOpenDossier;
       run(async () => {
-        const jumped = await jump(root, still);
+        const landing = jump(root, still);
+        returnLanding = landingSerial;
+        const jumped = await landing;
         const section = jumped && still() && dossierSection(root);
         if (section && from.width && from.height) cancelFlight = shelf?.back(from, section, { scroll: false });
       });
@@ -6088,6 +6097,13 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
       if (previous) roster.placements.set(root, previous);
       else roster.placements.delete(root);
       roster.paint();
+      if (!undo && returning && readingGesture === gesture && landingSerial === returnLanding) {
+        if (roomy) { roomy(); roomy = null; }
+        window.scrollTo({ top: y, behavior: 'instant' });
+        if (openedPopup && !roster.popup.open) roster.open(roster.heading, popupOpener);
+        else if (openedRail && !panes.things?.isOpen()) panes.things?.open();
+        if (row.getClientRects().length) row.focus({ preventScroll: true });
+      }
       roster.showUndo(result.refused);
       return;
     }

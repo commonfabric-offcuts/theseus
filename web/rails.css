@@ -330,7 +330,7 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-row:hover{background:var(--row-hover);border-color:var(--muted)}
 .open-dossier-row[aria-current=true]{background:var(--row-current)}
 .open-dossier-row:active{background:color-mix(in srgb,var(--accent) 20%,var(--panel))}
-.open-dossier-row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.open-dossier-row:focus-visible,.open-dossier-row[data-kept][aria-current=true]:focus{outline:2px solid var(--focus);outline-offset:-2px}
 .open-dossier-title,.open-dossier-detail{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .open-dossier-row[data-kept] .open-dossier-title{color:var(--muted)}
 .open-dossier-row[data-title-star] .open-dossier-title::before{content:"★︎ " / "";color:var(--stack-star,var(--warn))}

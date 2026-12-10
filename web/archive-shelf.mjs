@@ -516,7 +516,7 @@ export class ArchiveShelf {
   cancelFlights() { for (const id of this.flights.keys()) this.land(id); }
   visibleReplica(replica) {
     if (!this.beside()) return null;
-    const rail = this.root.parentElement ?? this.doc.getElementById('things');
+    const rail = replica.closest?.('.open-dossiers-popup') ?? this.root.parentElement ?? this.doc.getElementById('things');
     const at = box(replica), view = this.doc.defaultView;
     if (!at?.height || !at.width) return null;
     const list = replica.closest?.('.open-dossiers-list');
