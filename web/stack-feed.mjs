@@ -4,6 +4,7 @@ import { checkedView } from './freshness.mjs';
 import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
 import { unstarDossier } from './dossier-unstar.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 import { openSplitSources } from './dossier-splits.mjs';
 import { openDossierJoin } from './dossier-join.mjs';
 // What a person does to reply stacks on a topic page or a Conversation
@@ -23,7 +24,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
 import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji } from './reply-stacks.mjs';
-import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition } from './stack-order.mjs';
+import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
 import { messagePreview } from './message-preview.mjs';
@@ -192,7 +193,7 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    popMessage = null, coverSlot = null, writingSource = null, doc = document }) {
+    popMessage = null, coverSlot = null, writingSource = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
@@ -210,6 +211,9 @@ export class StackFeed {
     this.popMessage = popMessage;
     this.coverSlot = coverSlot;
     this.writingSource = writingSource;
+    this.landStar = landStar;
+    this.starReadCurrent = starReadCurrent;
+    this.lastStar = new Map();
     this.archiveReads = new Map();
     this.starredFoldFeedback = new StarredFoldFeedback(doc);
     this.thumbPending = thumbPending;
@@ -405,7 +409,7 @@ export class StackFeed {
       arrange: () => this.arrange(),
       navigate: () => this.navigate(), more: () => this.moreChanged(), rename: stack => this.startRename(stack), renamed: (stack, text, how) => this.rename(stack, text, how), renameFinished: stack => { this.arrange(); this.focusOn(stack.id); }, cancelled: stack => { this.arrange(); this.focusOn(stack.id); },
       coordinationCount: (count, news) => this.paintCoordination(count, news),
-      star: stack => this.starDossier(stack), firstStarred: stack => this.firstStarred(stack),
+      star: stack => this.starDossier(stack), nextStar: (stack, ids) => this.nextStar(stack, ids),
       split: item => this.split(item), unplace: stack => this.unplace(stack), unfold: id => this.unfoldId(id), fold: id => this.foldId(id),
       level: (stack, level) => this.setDossierLevel(stack, level),
       folded: (stack, was) => {
@@ -909,18 +913,60 @@ export class StackFeed {
       this.arrange(); this.say(on ? 'Starred, for you only' : 'Star taken off');
     });
   }
-  // The header toggle belongs to the actual first message.
-  firstStarred(stack) {
-    const root = dossierOf(stack), item = (this.arrangeMessages ?? this.messages()).get(root) ?? { acts: { starred: Boolean(positionOf(stack)?.starred?.includes(root)) } };
-    return Boolean(this.actsOf(root, item).starred);
+  nextStar(stack, ids) {
+    const root = dossierOf(stack);
+    if (!ids.length) { this.lastStar.delete(root); return 0; }
+    const previous = this.lastStar.get(root);
+    const order = this.state.starredMembers?.get(root)?.readOrder && previous?.order.length === ids.length &&
+      previous.order.every(id => ids.includes(id)) ? previous.order : ids;
+    return (order.indexOf(previous?.id) + 1) % ids.length;
+  }
+  async jumpToDossierStar(stack, { ids, readOrder }) {
+    const root = dossierOf(stack), topic_id = stack.head.topic_id;
+    const wanted = new Set(ids), current = () => {
+      const shown = this.state.starredMembers?.get(root)?.ids;
+      return !this.gone && shown?.length === wanted.size && shown.every(id => wanted.has(id));
+    };
+    if (readOrder) {
+      // The ID list holds stars outside the page. Their current positions
+      // account for joins and edits when two or more starred replies compete.
+      const stillReading = this.starReadCurrent();
+      const reading = () => stillReading() && current();
+      const messages = this.messages(), members = new Map([[root, { id: root }]]);
+      for (const id of ids) if (id !== root && messages.has(id)) members.set(id, messages.get(id));
+      const missing = ids.filter(id => !members.has(id));
+      for (let at = 0; at < missing.length; at += 100) {
+        const pages = await readNamedMessagePages(missing.slice(at, at + 100), message_ids =>
+          this.readNamed('topic_messages', { topic_id, message_ids }), reading);
+        if (!pages || !reading()) return;
+        for (const { batch, page } of pages) {
+          checkedView(page, this.instanceId);
+          if (page.items?.length !== batch.length || new Set(page.items.map(item => item.id)).size !== batch.length ||
+            page.items.some(item => !batch.includes(item.id) || item.topic_id !== topic_id || item.withheld ||
+              item.stack_position?.root_id !== root || !Number.isSafeInteger(item.seq))) {
+            throw Error('These starred messages could not be confirmed in this dossier.');
+          }
+          if (page.items.some(item => item.acts?.starred !== true)) { this.reread(); return; }
+          for (const item of page.items) members.set(item.id, item);
+        }
+      }
+      ids = [...ids].sort((a, b) => compareDossierMembers(members.get(a), members.get(b), root));
+    }
+    const id = ids[(ids.indexOf(this.lastStar.get(root)?.id) + 1) % ids.length];
+    if (await this.landStar(id, root, current) && current()) {
+      this.lastStar.set(root, { id, order: ids });
+      this.arrange();
+    }
   }
   async starDossier(stack) {
     const root = dossierOf(stack), anchor = stack.head.id;
-    if (this.gone) return;
-    if ([...this.doubts.values()].some(act => act.kind === 'message.star' && act.item.id === root)) { this.paintNotice(); return; }
-    if (this.headerStars.has(root) || this.pending.get(root)?.some(mark => 'starred' in mark)) return;
-    this.headerStars.add(root);
+    if (this.gone || this.headerStars.has(root)) return;
+    const starred = this.state.starredMembers?.get(root);
+    if (!starred) this.headerStars.add(root);
     try {
+      if (starred) { await this.jumpToDossierStar(stack, starred); return; }
+      if ([...this.doubts.values()].some(act => act.kind === 'message.star' && act.item.id === root)) { this.paintNotice(); return; }
+      if (this.pending.get(root)?.some(mark => 'starred' in mark)) return;
       // Read one named message, without inserting it into the loaded page or
       // navigating there. Its identity and revision must both come from Core.
       const page = await this.readNamed('topic_messages', { topic_id: stack.head.topic_id, message_ids: [root] });
@@ -930,20 +976,22 @@ export class StackFeed {
           item.topic_id !== stack.head.topic_id || item.stack_position?.root_id !== root || !current || dossierOf(current) !== root) {
         throw Error('This dossier’s first message is unavailable or its dossier changed. No star was changed.');
       }
+      if (this.state.starredMembers?.has(root) || item.stack_position.starred?.length) {
+        this.reread(); return;
+      }
       if (this.pending.get(root)?.some(mark => 'starred' in mark)) return;
       const known = this.messages().get(root) ?? this.standIns.get(root) ?? item;
       known.acts = laterActs(known.acts, item.acts);
       if (!this.messages().has(root)) this.standIns.set(root, known);
-      const on = !this.actsOf(root, known).starred;
       // Keep this header's New mark, folding and focus. Existing message.star
       // owns the command, revision fence, uncertain-result recovery and More.
       await this.cardAct(anchor, () => {
-        const sent = this.toggleStar(known, on, current, { quiet: true });
+        const sent = this.toggleStar(known, true, current, { quiet: true });
         this.arrange(); return sent;
       });
-      if (!this.gone) this.say(on ? 'Starred, for you only' : 'Star taken off');
+      if (!this.gone) this.say('Starred, for you only');
     } catch (error) { if (!this.gone && !(error instanceof ActFailure)) this.status(error); }
-    finally { this.headerStars.delete(root); }
+    finally { if (!starred) this.headerStars.delete(root); }
   }
   toggleStar(item, starred, stack, options = {}) {
     const position = stack && positionOf(stack);
