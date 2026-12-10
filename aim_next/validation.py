@@ -24,6 +24,7 @@ COMMANDS = {
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
+    "for_you.release_ack": "_command_for_you_release_ack",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
@@ -227,6 +228,7 @@ EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
+EXPECTED["for_you.release_ack"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
@@ -307,7 +309,7 @@ VIEWS = {
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"cursor", "exclude_root", "dismissed", "window"},
+    "for_you": {"cursor", "exclude_root", "dismissed", "window", "releases"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
@@ -526,6 +528,11 @@ def _view_arguments(name, args):
         elif name == "people_passkeys":
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
+        elif name == "for_you" and args.get("releases") is True:
+            if (not isinstance(cursor, list) or len(cursor) != 3
+                    or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
+                    or cursor[0] > 0 or cursor[1] not in (0, 1) or cursor[2] >= 0):
+                raise Refusal("INVALID_ARGUMENT", "Invalid For you release cursor")
         elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
                     "workspace_team_holds"):
             if cursor != "":
