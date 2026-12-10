@@ -750,6 +750,14 @@ class Carry(Seat):
         self.assertEqual(git(Path(saved['wt']), 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, self.live])
         self.assertFalse((self.landing / 'compared').exists())
 
+        # The background preparation may finish after the normal carry was pushed.
+        saved_worktree = Path(saved['wt'])
+        late = git(saved_worktree, 'commit-tree', saved['tree'], '-p', self.head, '-p', self.live,
+                   '-m', 'Late preparation of the same carry tree')
+        self.assertNotEqual(late, saved['source'])
+        late_preparation = dict(carry=late, tree=saved['tree'], base=self.live, startup_archive=None)
+        (self.kit / 'ordinary_ahead.py').write_text(f"print({json.dumps(late_preparation)!r})\n")
+
         self.env.update(FIXTURE_APPROVED='yes', GIT_AUTHOR_DATE='2026-11-01T13:00:00Z', GIT_COMMITTER_DATE='2026-11-01T13:00:00Z')
         prepared = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry', '--prepare-only')
         self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
@@ -790,9 +798,7 @@ class Carry(Seat):
         next_piece = {'id': 'p', 'kind': 'piece', 'items': [1300], 'stage': {'stage_id': 'wait'},
                       'freeze': freeze, 'approval': approved}
         snapshot = {'releases': {'items': [release]},
-                    'pipeline': {'release_piece': current, 'pieces': [next_piece, dict(next_piece, items=[1301])]},
-                    'pipeline_landing_path': {'workspace_id': 'w', 'piece_id': 'p', 'freeze': freeze,
-                                              'observation': {'freeze_revision': 5, 'approval': approved}}}
+                    'pipeline': {'release_piece': current, 'pieces': [next_piece, dict(next_piece, items=[1301])]}}
 
         (self.kit / 'node_suite_check.sh').write_text(
             '#!/bin/bash\nset -e\n'
@@ -843,11 +849,24 @@ class Carry(Seat):
         git(remote, 'update-ref', 'refs/heads/live', self.live, previous)
         git(live, 'checkout', '-q', '--detach', self.live)
         release.update(release=8, commit=self.live)
-        snapshot['pipeline_landing_path']['observation']['freeze_revision'] = 6
+        freeze['piece_revision'] = 6
         board.write_text(json.dumps(snapshot))
         stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
         self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
-        snapshot['pipeline_landing_path']['observation']['freeze_revision'] = 5
+        freeze['piece_revision'] = 5
+
+        # An unchanged approval and freeze do not clear a new hold or stage move.
+        next_piece['held'] = True
+        board.write_text(json.dumps(snapshot))
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        next_piece.pop('held')
+        next_piece['stage'] = {'stage_id': 'review'}
+        board.write_text(json.dumps(snapshot))
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        next_piece['stage'] = {'stage_id': 'wait'}
+
         board.write_text(json.dumps(snapshot))
         cancelled = preceding / 'ordinary-ahead.cancelled'
         cancelled.touch()

@@ -51,17 +51,15 @@ resume_archive() {
   [ -n "$STARTUP_RECEIPT" ]
 }
 AHEAD=
-if [ -z "${RESOLVER:-}" ]; then
-  AHEAD=$(/usr/bin/python3 -I "$K/ordinary_ahead.py" select "$F" "$LIVE"); AHEAD_EXIT=$?
-  [ "$AHEAD_EXIT" != 7 ] || exit 2
-  [ "$AHEAD_EXIT" = 0 ] || AHEAD=
-fi
-if [ -n "$AHEAD" ]; then
-  READY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$AHEAD") || exit 2
-  STARTUP_RECEIPT=$(/usr/bin/python3 -I -c 'import json,sys; s=json.loads(sys.argv[1])["startup_archive"]; print(json.dumps(s) if s else "")' "$AHEAD") || exit 2
-  restore_carry "$READY"
-  echo "Reusing prepared carry $READY on the verified predecessor $LIVE"
-elif [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
+select_ahead() {
+  [ -z "${RESOLVER:-}" ] || return 1
+  local status
+  AHEAD=$(/usr/bin/python3 -I "$K/ordinary_ahead.py" select "$F" "$LIVE"); status=$?
+  [ "$status" != 7 ] || exit 2
+  [ "$status" = 0 ] || { AHEAD=; return 1; }
+  [ -n "$AHEAD" ]
+}
+if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
    [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
    { { [ "$SAVED" = "$HEAD" ] && git merge-base --is-ancestor "$LIVE" "$SAVED"; } ||
@@ -73,6 +71,11 @@ elif resume_archive; then
   PENDING_CARRY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$STARTUP_RECEIPT") || exit 3
   restore_carry "$PENDING_CARRY"
   echo "Reusing staged archive carry $PENDING_CARRY on the same approved head and live base"
+elif select_ahead; then
+  READY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$AHEAD") || exit 2
+  STARTUP_RECEIPT=$(/usr/bin/python3 -I -c 'import json,sys; s=json.loads(sys.argv[1])["startup_archive"]; print(json.dumps(s) if s else "")' "$AHEAD") || exit 2
+  restore_carry "$READY"
+  echo "Reusing prepared carry $READY on the verified predecessor $LIVE"
 else
   [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
   cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }

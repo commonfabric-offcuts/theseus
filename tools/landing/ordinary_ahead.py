@@ -48,11 +48,16 @@ def git(repo, *args, fds=(), exits=(0,)):
     return result.stdout.strip(), result.returncode
 
 
+def waiting_ordinary(piece):
+    freeze = piece.get("freeze") or {}
+    return (piece.get("kind") == "piece" and (piece.get("stage") or {}).get("stage_id") == "wait"
+            and piece.get("approval") and not piece.get("held") and freeze.get("judged") is False
+            and (piece.get("landing_offer") or {}).get("status") != "held")
+
+
 def queued_item(page):
     for piece in page["pieces"]:
-        freeze = piece.get("freeze") or {}
-        if (piece.get("kind") == "piece" and (piece.get("stage") or {}).get("stage_id") == "wait"
-                and piece.get("approval") and not piece.get("held") and freeze.get("judged") is False):
+        if waiting_ordinary(piece):
             return piece if len(piece["items"]) == 1 else None
     return None
 
@@ -168,10 +173,12 @@ def prepared(settings, spec, base, *, recorder=None):
         return None
     if (record["piece"], record["approved_head"]) != (spec["piece"], spec["approved_head"]):
         return None
-    state = recorder.path_state(spec["piece"])
-    observation = state["observation"]
-    if (observation.get("approval"), observation.get("freeze_revision"),
-            (state["freeze"] or {}).get("head_commit")) != (
+    page = recorder.view("pipeline", {"workspace_id": settings["workspace"], "section": "now", "limit": 1})
+    source = next((piece for piece in page["pieces"] if piece["id"] == spec["piece"]), None)
+    if source is None or not waiting_ordinary(source) or source["items"] != spec["items"]:
+        return None
+    freeze = source["freeze"]
+    if (source["approval"], freeze["piece_revision"], freeze["head_commit"]) != (
             record["approval"], record["freeze_revision"], record["approved_head"]):
         return None
     head, tree = record["carry"], record["tree"]
