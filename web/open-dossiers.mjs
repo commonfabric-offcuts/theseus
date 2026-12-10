@@ -111,6 +111,7 @@ export class OpenDossiers {
     const cancel = event => { event.preventDefault(); this.close(true); };
     this.popup.addEventListener('cancel', cancel);
     this.onPointer = event => {
+      if (this.keptSwipe) this.keptSwipe.focus = false;
       this.finishWheel();
       if (event.isTrusted && event.pointerType === 'mouse') {
         const { clientX, clientY } = event;
@@ -120,6 +121,7 @@ export class OpenDossiers {
       if (!this.popup.contains(event.target) || event.target === this.popup && this.media.matches) this.close(false);
     };
     this.onKey = event => {
+      if (this.keptSwipe) this.keptSwipe.focus = false;
       if (event.key === 'Escape' && this.finishWheel(false, true)) {
         event.preventDefault();
         return;
@@ -165,6 +167,8 @@ export class OpenDossiers {
       else this.finishWheel(false);
     };
     this.onFocus = ({ target }) => {
+      const swipe = this.keptSwipe;
+      if (swipe && target !== swipe.row && !(swipe.pending && target === swipe.startFocus)) swipe.focus = false;
       if (!this.ringedDossier) return;
       const inList = this.popList.box.contains(target) || this.rail?.list.box.contains(target);
       if (inList) this.markRailFocus();
@@ -298,9 +302,50 @@ export class OpenDossiers {
   }
 
   visibleRailRow(id) {
-    if (!this.rail?.visible()) return null;
+    if (!this.rail?.part.details.open || !this.rail.visible()) return null;
     const row = this.rail.list.rows.get(id)?.button;
     return row?.getClientRects().length ? row : null;
+  }
+
+  // The rail owns the current row at release. Only the most recent swipe can
+  // give it focus at landing, and a newer interaction keeps its own focus.
+  beginKeptSwipe(root) {
+    const previous = this.keptSwipe ?? { root: this.current };
+    this.setCurrent(root);
+    const swipe = this.keptSwipe = { root, previous, pending: true, focus: true, startFocus: this.doc.activeElement };
+    const endFlight = () => {
+      swipe.pending = false;
+      swipe.pageY = this.win.scrollY;
+    };
+    return {
+      land: () => {
+        endFlight();
+        const row = this.keptSwipe === swipe && swipe.focus && this.readCurrent() && this.visibleRailRow(root);
+        if (!row) return;
+        swipe.row = row;
+        row.focus({ preventScroll: true, focusVisible: true });
+        if (this.doc.activeElement !== row) return;
+        this.markRailFocus();
+        const list = this.rail.list.box, rail = list.closest('#things');
+        const { top, height } = list.getBoundingClientRect();
+        // Set the inner scroll first, even when the outer rail clips the list.
+        revealSelection(row, { margin: 0, scroller: list, viewport: { offsetTop: top, height } });
+        if (rail) revealSelection(row, { margin: 0, scroller: rail });
+        return row;
+      },
+      cancel: () => { endFlight(); swipe.focus = false; },
+      confirmed: () => { swipe.previous = null; },
+      refused: () => {
+        swipe.refused = true;
+        if (this.keptSwipe !== swipe) return false;
+        // An older swipe may have been refused while this one was flying.
+        let fallback = swipe.previous;
+        while (fallback?.refused) fallback = fallback.previous;
+        this.keptSwipe = null;
+        this.setCurrent(fallback?.root ?? null);
+        return swipe.focus;
+      },
+    };
   }
 
   focusHeading() {
@@ -902,6 +947,7 @@ export class OpenDossiers {
 
   setCurrent(id) {
     if (this.current === id) return;
+    if (this.keptSwipe?.root !== id) this.keptSwipe = null;
     for (const view of [this.popList, this.rail?.list]) {
       view?.rows.get(this.current)?.button.removeAttribute('aria-current');
       view?.rows.get(id)?.button.setAttribute('aria-current', 'true');
@@ -912,7 +958,7 @@ export class OpenDossiers {
   markRailFocus() {
     const active = this.doc.activeElement?.dataset;
     const id = active?.openDossier ?? active?.openDossierUnread;
-    if (id || !this.railPage.items.size) this.setCurrent(id ?? null);
+    if (!this.keptSwipe?.pending && (id || !this.railPage.items.size)) this.setCurrent(id ?? null);
     this.ringRailDossier(id);
   }
 
@@ -949,6 +995,9 @@ export class OpenDossiers {
         if (entry.isIntersecting && this.sections.has(entry.target)) this.atLine.add(entry.target);
         else this.atLine.delete(entry.target);
       }
+      // The archive redraw is not a new reading position. A later page scroll
+      // or an explicit current selection can pick a different dossier.
+      if (this.keptSwipe && (this.keptSwipe.pending || this.keptSwipe.pageY === this.win.scrollY)) return;
       if (this.ringedDossier || this.doc.activeElement?.matches('#messages :is(.stack-toggle, .stack-frame-head .stack-name)')) return;
       for (const [node, id] of this.sections) if (this.atLine.has(node)) {
         this.setCurrent(id);

@@ -392,9 +392,9 @@ test('862 topic move delegates to existing visible ordering and names an absent 
 });
 test('862 actual Notebook rail adapter only reads layout and view preferences while drawing', () => {
   let constructed=0;const shell={handles:{}},source=notebookSource();
-  const env={railNotebook:null,NotebookRailMenu,tagRailResource(){},notebookSheet:null,topic:{id:'t'},views:{},notebookViewsOf:()=>({get:()=> 'text'}),notebookDockWanted:()=>true,
+  const env={railNotebook:null,NotebookRailMenu,tagRailResource(){},notebookSheet:null,notebookWindows:null,topic:{id:'t'},views:{},notebookViewsOf:()=>({get:()=> 'text'}),notebookDockWanted:()=>true,
     globalThis:{matchMedia:()=>({matches:true})},retired:false,shell,panes:{},openNotebook:()=>{constructed++;assert.fail('drawing opened Notebook');}};
-  const make=appFunction('function notebookRailMenu()', 'function openNotebook(',env,'notebookRailMenu');
+  const make=appFunction('function notebookRailMenu()', 'async function openNotebook(',env,'notebookRailMenu');
   const owner=make(),items=owner.items(source,()=>{});
   assert.equal(items.find(x=>x.key==='text').checked,true);assert.ok(!items.some(x=>x.key==='layout'),'1096 leaves layout in the sheet header');assert.equal(items.find(x=>x.key==='draft').checked,true);assert.equal(constructed,0);
 });

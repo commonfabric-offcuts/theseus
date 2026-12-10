@@ -2500,7 +2500,7 @@ const focusIn = (f, list) => { for (const [, name, fn] of f.events) if (name ===
 const drain = async () => { for (let n = 0; n < 6; n++) await new Promise(setImmediate); };
 
 test('a topic\'s manager adds team members and removes participants, and the composer offers the team and participants', async () => {
-  const f = fixture();
+  const f = fixture('https://fixture/?topic=t1', { setTimeout: () => 1, clearTimeout() {} });
   pickerApi(f);
   await f.initialize();
   await drain();
@@ -2510,10 +2510,11 @@ test('a topic\'s manager adds team members and removes participants, and the com
   await addToTopic(f.get('participants'), 'ally');
   assert.equal(walk(f.get('participants')).some(node => node.dataset?.id === 'tony'), false);
   assert.equal(walk(f.get('participants')).some(node => node.tagName === 'INPUT'), false);
+  f.pickers.topic.version += 1; // A commit on another device has yet to reach the page.
   await removeButton(f.get('participants'), 'fable').onclick();
   assert.deepEqual(sentOf(f, 'participation.set', 'topic_revision'),
-    [[3, { actor_id: 'ally', present: true }], [3, { actor_id: 'fable', present: false }], [4, { actor_id: 'fable', present: false }]],
-    'a remove sends present:false; sent at a revision the add had moved on, it is sent once more at the current one');
+    [[3, { actor_id: 'ally', present: true }], [4, { actor_id: 'fable', present: false }], [5, { actor_id: 'fable', present: false }]],
+    'a remove starts with the add receipt version and retries once after another device moves it on');
   assert.deepEqual(f.pickers.participants.map(row => row.actor_id), ['fixture-person', 'ally']);
   assert.ok(f.events.some(([kind]) => kind === 'request'), 'a change asks for fresh views');
   assert.equal(walk(f.get('participants')).find(node => node.className === 'notice').hidden, true);
@@ -7133,16 +7134,21 @@ test('894 a recovered newer version in the same opening is not dismissed by an o
   assert.equal(f.sheet.open, true); assert.equal(f.editor.draft.body, 'Recovered newer writing'); assert.equal(f.opened.length, 0);
 });
 
-test('894 openNotebook is the single opening door for docked and phone/full-page creations', async () => {
+test('894 openNotebook routes desktop windows, explicit docks and full-screen touch', async () => {
   const app = webSource('app.mjs');
-  const body = app.slice(app.indexOf('function openNotebook(id,'), app.indexOf('// An outcome\'s Notebook page opening'));
+  const body = app.slice(app.indexOf('async function openNotebook(id,'), app.indexOf('// An outcome\'s Notebook page opening'));
   const calls = [], sheet = { canDock: () => true, open: (id, options) => calls.push(['sheet', id, options]) };
-  const open = new Function('notebookSheetOf', 'openDestination', body + '\nreturn openNotebook;')(() => sheet, (route, label) => calls.push(['page', route, label]));
-  open('new', { beside: true, mode: 'text' }); assert.equal(calls[0][0], 'sheet');
+  const windows = { current: () => true, desktop: { matches: true }, windows: new Map(), leaving: new Map(),
+    close: () => {}, open: (id, options) => calls.push(['window', id, options]),
+    openMobile: (id, options) => calls.push(['mobile', id, options]) };
+  const open = new Function('notebookSheetOf', 'notebookWindowsOf', 'openDestination', 'reader', 'notebookSheet',
+    body + '\nreturn openNotebook;')(() => sheet, () => windows, (route, label) => calls.push(['page', route, label]), null, null);
+  await open('existing'); assert.equal(calls[0][0], 'window');
+  await open('new', { beside: true, mode: 'text' }); assert.equal(calls[1][0], 'sheet');
   sheet.canDock = () => false;
-  open('phone', { beside: true, mode: 'text' }); assert.deepEqual(calls[1][1], { kind: 'cards', id: 'phone', view: 'text' });
-  open('card', { beside: true, mode: 'cards' }); assert.deepEqual(calls[2][1], { kind: 'cards', id: 'card' });
-  open('existing'); assert.equal(calls[3][0], 'sheet', 'ordinary Notebook openings keep their behavior');
+  await open('card', { beside: true, mode: 'cards' }); assert.deepEqual(calls[2][1], { kind: 'cards', id: 'card' });
+  windows.desktop.matches = false;
+  await open('phone', { beside: true, mode: 'text' }); assert.equal(calls[3][0], 'mobile');
 });
 
 // Build 2: the mounted owner catches folding/blur, and the actual image gate is driven.

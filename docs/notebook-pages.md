@@ -270,30 +270,23 @@ the page opened in place on its outcome's page, name its revision
 
 ## Start a page (296)
 
-A pencil beside a Notebook heading opens a single title line in place: beside
-the Notebook section of the right rail, which then shows even before the
-Notebook has a page (its one line says No pages yet) and opens if it was
-folded, and beside Outcome Notebook on the outcome's own page. The side rail
-has none (item 464). The right rail always shows the current topic's pencil,
-the Conversation included; the outcome's pencil is on the outcome's own page.
-Each pencil shows only to someone Core lets write that
-Notebook (its `reader_may_write`): a teammate who reads a topic without taking
-part in it has none, and a topic's owner who has stepped out of it keeps
-theirs. Return
-creates an empty page in that exact outcome or topic using `memory.create`
-with item revision zero, then opens it in the composer over the page, in Cards
-with the first card ready to write.
-Escape creates from a nonempty title through that same owner; an empty
-Escape or a press outside closes the line. The author, owner scope and item
-identity come from the bound page; there is no implicit fallback to another
-Notebook. The section remains visible when its Notebook is empty.
+**+ New page** in the Notebook heading opens an unmade page in the shared
+floating frame on desktop and full screen on touch (item 711). A writer can
+use it even when that Notebook is empty. Its header holds the page title and
+the first card is ready to type. Return from the title creates the page and
+moves to the first card. Escape or ⌘Return from the card also creates it,
+using its first line when the title is empty. An empty draft closes without
+creating a page. Closing a draft with words offers Keep editing and Discard.
+A created page appears at the top of the Notebook during that visit.
 
-An uncertain create retains its exact operation and item identity for Return
-to retry, including its original title. Changing that title first does not
-start a second page. A confirmed refusal keeps the typed title and permits a
-new attempt. The title cannot change during an in-flight create. Closing the
-line retains its pending request for reopening on this page; this control is
-not an autosaved draft across a browser reload.
+Starting a page from the composer's Note option brings its words into the
+same draft. The composer keeps its saved words and attachments until Core
+confirms the new page. A closed tab leaves that composer draft available.
+
+Core still creates through `memory.create` at revision zero in the writer's
+confirmed Notebook. A create with an uncertain result keeps the exact
+request and page identity in the tab for retry, including its title and
+first card. A confirmed refusal keeps the writing and permits a new attempt.
 
 `?cards=ID&write=new` requests the initial blank card editor only when that
 page's body is still empty. Existing Cards links and nonempty pages keep their

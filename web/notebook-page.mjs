@@ -233,6 +233,7 @@ export class NotebookPage extends DeckPage {
         return reused ? prepared.source : null;
       }));
       if(this.detached)return false;
+      this.notebook = this.writing.base?.source?.relevant_versions?.notebook ?? this.notebook;
       await this.deleteUI?.register(this);
       if(this.detached)return false;
       globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
@@ -935,16 +936,21 @@ export class NotebookPage extends DeckPage {
     this.pick(0);
     if(this.deck.cards.length)this.edit(0);else this.start();
   }
-  async endRename(save=true) {
+  get hasPendingRename() {
+    return Boolean(this.renameSeen && this.titleBox.value.trim() && this.titleBox.value !== this.renameSeen.content.title);
+  }
+  async endRename(save=true, { focus = true } = {}) {
     const w=this.writing,seen=this.renameSeen;
     if(!seen||w!==this.renameWriter||!this.titleWritable())return false;
     // All UI completion keys save. Retain the old programmatic cancel option
     // for callers without giving Escape a separate rollback meaning.
-    if(save&&this.titleBox.value.trim()&&this.titleBox.value!==seen.content.title&&
+    if(save&&this.hasPendingRename&&
         !w.edit({title:this.titleBox.value},seen,this.mode))return false;
     if(w.conflict)return false;
     this.renameSeen=null;this.renameWriter=null;this.titleBox.hidden=true;this.sync();
-    if(save)this.focusAfterRename();else this.more.focus({preventScroll:true});
+    if(focus) {
+      if(save)this.focusAfterRename();else this.more.focus({preventScroll:true});
+    }
     if(save){
       await w.flush();
       // A completed save may update this page, but never focus a page which
