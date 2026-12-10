@@ -68,6 +68,37 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Preparing one ordinary carry ahead
+
+With the matching landing kit and deploy guard installed, an ordinary
+landing can prepare the first approved ordinary single item behind it.
+Preparation starts after the preceding release's timed comparisons have
+finished and passed. It uses the exact merged commit as the proposed
+predecessor and prepares the approved head in disposable worktrees. The
+worker inherits the landing lease while it runs the Node comparison. Its
+temporary comparison results stay private until the predecessor is
+verified Live. The preceding release continues through backup, deploy,
+and verification while the worker prepares the carry. A failed deploy stops
+the preparation worker and its children so recovery can take the landing
+lease, and marks its receipts as discarded.
+
+Run the next item's normal carry command on the actual Live commit. It
+reuses a prepared carry only when the verified release number and commit,
+the checkout, and the exact source approval match. A hold, rollback,
+changed head or mismatched predecessor falls through to a normal carry.
+The normal preflight, Node comparison, viewport phase and deploy checks
+still run. The Node comparison can reuse validated results for the exact
+trees from the matching preparation. Deploy checks the serving predecessor
+again before starting. Each successful release can prepare one successor
+after its own timed checks have finished.
+
+Review `ordinary-ahead.out` and `ordinary-ahead/` in the preceding landing
+folder for the preparation and Node receipts. The kit records the actual
+time between verified releases for the first ten queued landings with a
+preparation in `ordinary-ahead/first-ten.json` under the configured scratch
+folder. Each row names the predecessor, the prepared item, whether the next
+landing reused it, and the predecessor's deploy-to-verification time.
+
 ### Ordinary carries with an archive conflict
 
 When `web/startup-modules.json.gz` is the sole conflict, the carry tool

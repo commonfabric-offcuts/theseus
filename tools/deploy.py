@@ -1168,14 +1168,15 @@ def settle_mail_watcher(config, watcher):
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
-           train=None, github=None, revert=()):
+           train=None, github=None, revert=(), *, after_checks=None):
     seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
     with release_speed_seed.for_deploy(seed_directory) as seeds:
         return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
-                       train, github, revert, seeds)
+                       train, github, revert, seeds, after_checks=after_checks)
 
 
-def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
+def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds,
+            *, after_checks=None):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
     evidence.mkdir(parents=True, exist_ok=True)
@@ -1351,6 +1352,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
 
     if keep_host:
         kept_runner(config, host_policy, held_owner, runner_pids)
+
+    # At this point all timed comparisons and their verdict have finished.
+    if planned is not None and after_checks is not None:
+        after_checks()
 
     # 2. Take the last slow step while HTTP still serves a compatible schema.
     verify_backup = planned is not None and config.release_branch
