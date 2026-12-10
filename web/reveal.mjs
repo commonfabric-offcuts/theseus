@@ -54,7 +54,7 @@ export function revealBy(selection, area, margin = MARGIN) {
 
 // A box's scroll-padding on one side, in pixels: how much of its edge a bar
 // that stays put there (sticky or fixed) covers, as the page declares it.
-function padding(style, side) {
+export function scrollPadding(style, side) {
   const value = parseFloat(style[`scrollPadding${side}`]);
   return Number.isFinite(value) ? value : 0;
 }
@@ -68,7 +68,7 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   const style = view.getComputedStyle(box ?? doc.documentElement);
   const top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? view.innerHeight);
-  const area = { top: Math.max(shown.top, top) + padding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - padding(style, 'Bottom') };
+  const area = { top: Math.max(shown.top, top) + scrollPadding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - scrollPadding(style, 'Bottom') };
   const selection = el.getBoundingClientRect();
   // Sticky controls and the bottom shelf declare what they cover.
   for (const cover of box?.querySelectorAll?.('[data-selection-occluder]') ?? []) {

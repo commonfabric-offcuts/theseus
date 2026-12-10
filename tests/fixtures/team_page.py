@@ -209,6 +209,26 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "pinned-topic-header":
+                    title = "Workshop schedule and room assignments " * 9
+                    case.sql("UPDATE topics SET title=? WHERE id='t1'", (title.strip(),))
+                    now = int(time.time() * 1000)
+                    def filler(index):
+                        case.post(f"Workshop update {index}\n\n" + "Keep these notes visible while reading the feed. " * 12,
+                                  ms=now + index, divergence_reason="A separate fixture update.")
+                    for index in range(7):
+                        filler(index)
+                    words = "Which workshop time should we keep?"
+                    target = case.post(words, ms=now + 7, actor="agent-a", addressees=["owner"], intent="ask",
+                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                            "actor_id": "owner", "text": words, "options": ["Morning", "Afternoon"],
+                            "default": "Morning", "reason": None,
+                        }]})
+                    tall = case.post("\n\n".join(f"Workshop note {index} stays visible below the pinned bar."
+                        for index in range(36)), ms=now + 8, divergence_reason="A separate fixture update.")
+                    for index in range(9, 21):
+                        filler(index)
+                    answer = {"title": title.strip(), "target": target, "words": words, "tall": tall}
                 elif request["method"] == "desktop-topic-header":
                     case.sql("UPDATE topics SET title=? WHERE id='t1'", ("The desktop topic header has two quiet rows. " * 9,))
                     for index in range(12):
