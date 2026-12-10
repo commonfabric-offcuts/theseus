@@ -284,6 +284,33 @@ class DayCoverCase(PipelineCase):
         self.assertEqual(len(self.sql("SELECT revision FROM message_acts WHERE message_id=? AND kind='cover'",
                                       (self.root,))), before + 2)
 
+    def test_live_day_cover_advances_when_a_release_keeps_the_runner(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        clock = DEPLOYED_MS + MINUTE_MS
+
+        def now():
+            return clock
+
+        with patch("aim_next.delivery._now_ms", side_effect=now), patch("aim_next.stacks._now_ms", side_effect=now):
+            with self.store.runner_guard("test-runner") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertEqual(self.store.publish_queue_hosted_routes(guard, token, [], f"{1:040x}")["status"], "ok")
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                initial = self.cover()
+                self.assertIn("Release 1 is Live.", initial["cover"]["stands"])
+
+                self.deploy(2, minutes=2)
+                clock = DEPLOYED_MS + 2 * MINUTE_MS + 1
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                advanced = self.cover()
+                self.assertEqual(advanced["cover"]["stands"], "Release status: Release 2 is Live.\nA note to keep.")
+                self.assertEqual(advanced["cover_revision"], initial["cover_revision"] + 1)
+                self.committed(self.refresh(2, chart=False))
+                self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+                self.store.stop_runner(guard, token)
+
     def test_live_day_cover_follows_a_code_only_rollback_and_return(self):
         self.committed(self.bind(self.root))
         self.deploy(1)

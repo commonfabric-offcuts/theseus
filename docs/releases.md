@@ -600,7 +600,8 @@ the cover says the database was busy and some pages may not have loaded.
 Health shows the refusal count.
 Each warning clears when its reading clears. A recent cover edit delays
 release-gap wording. The cover gets a new status when the running code names
-a different recorded release, including after a code-only rollback.
+a different recorded release, including after a code-only rollback. If a
+later deployment keeps its runner, the status uses the latest recorded release.
 
 The runner prepares each day-cover history batch using a read snapshot.
 It deletes the selected rows only when the snapshot's commit sequence still

@@ -89,10 +89,14 @@ class DayCover:
             self._day_cover_release = cached = (count, release)
         return cached[1]
 
-    def _day_cover_running_release(self, db, runner_token):
+    def _day_cover_observed_release(self, db, runner, recorded):
         routes = queue_wake._record(db, queue_wake.ROUTES_KEY)
-        if not routes or routes.get("runner_token") != runner_token or not routes.get("live_revision"):
+        if not routes or routes.get("runner_token") != runner["runner_token"] or not routes.get("live_revision"):
             return None
+        # A web-only deploy can keep a runner that started on the preceding
+        # release. Only a newer acquisition can establish a code-only rollback.
+        if recorded is not None and runner["runner_started_ms"] <= recorded["deployed_ms"]:
+            return recorded
         return db.execute("SELECT number,commit_sha,deployed_ms,source FROM releases WHERE commit_sha=?",
                           (routes["live_revision"],)).fetchone()
 
@@ -266,7 +270,7 @@ class DayCover:
         now_steps, next_step = self._day_cover_forecast(db, workspace, selection)
         runner = self._runner_state(db)
         if runner["state"] == "running" and runner["lease_until_ms"] > _now_ms():
-            release = self._day_cover_running_release(db, runner["runner_token"]) or release
+            release = self._day_cover_observed_release(db, runner, release) or release
         last_gap = selection.get("last_gap")
         # A delayed landing refresh updates the forecast and keeps a later gap observation.
         newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
@@ -375,7 +379,7 @@ class DayCover:
                 # The pending handoff is still retained for the next cover refresh.
                 pass
 
-    def _tick_day_cover(self, db, now, refused=0, *, runner_token):
+    def _tick_day_cover(self, db, now, refused=0, *, runner):
         self._day_cover_pruning = False
         row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
         if row is None:
@@ -390,7 +394,7 @@ class DayCover:
         busy = "The database was busy in the past minute, so some pages may not have loaded." if refused else None
         warning = " ".join(words for words in (disk, busy) if words is not None)
         recorded = self._day_cover_latest_release(db)
-        running = self._day_cover_running_release(db, runner_token)
+        running = self._day_cover_observed_release(db, runner, recorded)
         release = running or recorded
         changed_release = running is not None and running["number"] != selection.get("running_release")
         rolled_back = running is not None and running["number"] != recorded["number"]

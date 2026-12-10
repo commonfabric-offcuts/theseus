@@ -301,7 +301,7 @@ class Runner:
             day_cover_history.prune(self, db, prune_plan)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
-            self._tick_day_cover(db, now, refused, runner_token=runner_token)
+            self._tick_day_cover(db, now, refused, runner=state)
             return {"status": "renewed", "lease_until_ms": until}, True
         if getattr(self, "_day_cover_pruning", False):
             return self._effect(guard, action, prepare=lambda: day_cover_history.prepare(self, guard, runner_token))
