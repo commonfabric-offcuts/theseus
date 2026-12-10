@@ -38,7 +38,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { showGlyph, tagMark } from './glyphs.mjs';
+import { glyph, showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
@@ -621,15 +621,19 @@ function foldHeaderContext(entry) {
   return section?.dataset.single === 'false' && !section.closest('.only-new');
 }
 
-// One drawn, noninteractive chevron lives in the card's padding, outside its
-// author fragments and folded row. Reusing it lets CSS turn it when the saved
-// fold changes; no new focus stop, listener or fold state is introduced (1167).
+// The glyphs sit outside the byline so its redraw leaves them intact. The
+// left chevron serves both views, while the center glyph serves open cards.
 function paintFoldHeader(entry, doc) {
   const card = cardIn(entry), header = card.querySelector(':scope > .message-author');
   const eligible = Boolean(header && foldHeaderContext(entry)), prior = foldHeaders.get(card);
   card.classList.toggle('message-header-foldable', eligible);
   if (prior?.header !== header || !eligible) prior?.header.classList.remove('message-fold-header');
-  if (!eligible) { prior?.chevron.remove(); foldHeaders.delete(card); return; }
+  if (!eligible) {
+    prior?.chevron.remove();
+    prior?.foldGlyph?.remove();
+    foldHeaders.delete(card);
+    return;
+  }
   header.classList.add('message-fold-header');
   let chevron = prior?.chevron;
   if (!chevron) {
@@ -642,7 +646,18 @@ function paintFoldHeader(entry, doc) {
     chevron.append(path);
   }
   if (chevron.parentElement !== card) card.append(chevron);
-  foldHeaders.set(card, { header, chevron });
+  let foldGlyph = prior?.foldGlyph;
+  if (card.dataset.folded === 'true' || card.dataset.earlier === 'true') {
+    foldGlyph?.remove();
+    foldGlyph = null;
+  } else {
+    if (!foldGlyph) {
+      foldGlyph = glyph('fold', doc, 14);
+      foldGlyph.classList.add('message-header-fold-glyph');
+    }
+    if (foldGlyph.parentElement !== card) card.append(foldGlyph);
+  }
+  foldHeaders.set(card, { header, chevron, foldGlyph });
 }
 
 // Lets go of the replies kept in view in the stacks where pick(section)

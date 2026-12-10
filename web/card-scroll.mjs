@@ -97,8 +97,8 @@ export class CardScroll {
   // A menu choice belongs to this card for this page's life. Feed repaints
   // reuse its node; nothing is saved to Core or browser storage.
   clipped(card, item) {
+    if (card?.dataset.dossierEnd === 'true') return false;
     const preview = card?.querySelector(':scope > .message-preview');
-    if (card?.dataset.dossierEnd === 'true' && (!item?.preview || card.dataset.whole === 'shown')) return false;
     return Boolean(preview?.getBoundingClientRect().height && card.dataset.full !== 'shown' &&
       ((item?.preview && card.dataset.whole !== 'shown') || card.scrollHeight > card.clientHeight + 1 || preview.scrollHeight > preview.clientHeight + 1));
   }
@@ -190,9 +190,24 @@ export class CardScroll {
       // height root. Keep the whole card's size, including its header and cue.
       // A reply may have docked while the whole source was loading. Its
       // field is outside the source's scrolling room, including on close.
-      const height = feedHeight || parseFloat(card.style.getPropertyValue?.('--reply-card-height')) || card.getBoundingClientRect().height;
+      const end = card.dataset.dossierEnd === 'true';
+      const view = card.ownerDocument.defaultView;
+      const keptHeight = feedHeight || parseFloat(card.style.getPropertyValue?.('--reply-card-height'));
+      let height = keptHeight || card.getBoundingClientRect().height;
+      const composer = end && !keptHeight && card.querySelector(':scope > .card-reply-composer:not([hidden])');
+      if (composer) {
+        const style = view.getComputedStyle(composer);
+        height -= composer.getBoundingClientRect().height + (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
+      }
+      let cap = `${Math.ceil(height)}px`;
+      if (end && !feedHeight && view?.matchMedia?.('(pointer: coarse)').matches) {
+        // The endpoint's excerpt can grow past the phone cap. Keep the same
+        // limit as other cards underneath it, for when a reply takes its place.
+        const frame = Math.max(0, Math.ceil(height - preview.getBoundingClientRect().height));
+        cap = `min(${cap}, calc(${frame}px + var(--card-excerpt-height, ${cap})))`;
+      }
       const paint = () => {
-        card.style.maxHeight = `${Math.ceil(height)}px`;
+        card.style.maxHeight = cap;
         formatWords(preview, body, { replyBasis: this.bases.get(item.id), agentReply: item.author_kind === 'agent' && Boolean(item.reply_to), copyFences: 'feed', revision: this.revisions.get(item.id), struck: this.strikes.get(item.id), displayRules: this.displayRules(), showChanges: this.changes?.shown(item.id, revisionOf(item)) ?? true });
         preview.classList.add('scroll-in-place');
         card.classList.add('scroll-in-place');
@@ -202,7 +217,7 @@ export class CardScroll {
         if (cue) cue.textContent = SCROLL_CUE;
         card.dataset.whole = 'shown'; this.changed(card, item);
       };
-      if (card.dataset.dossierEnd === 'true') this.hold(paint);
+      if (end) this.hold(paint);
       else paint();
       return true;
     } catch { return false; }

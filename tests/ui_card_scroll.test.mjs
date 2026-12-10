@@ -116,6 +116,21 @@ test('dossier ends load whole words and return the previous end to its kept cap'
   assert.equal(held.length, 2);
 });
 
+test('a dossier end has no expansion choice while it waits for its source', async () => {
+  const end = fixture(), middle = fixture();
+  let finish;
+  const scroll = new CardScroll({ read: () => new Promise(resolve => { finish = resolve; }) });
+  scroll.dossierEnds(new Map([[end.card, end.item]]));
+  await new Promise(setImmediate);
+  assert.equal(end.card.dataset.whole, undefined);
+  assert.equal(scroll.clipped(end.card, end.item), false);
+  assert.equal(scroll.clipped(middle.card, middle.item), true);
+  scroll.dossierEnds(new Map());
+  assert.equal(scroll.clipped(end.card, end.item), true);
+  finish(source);
+  await new Promise(setImmediate);
+});
+
 test('an old endpoint cannot paint after the dossier has been folded', async () => {
   const f = fixture(); let resolve;
   const scroll = new CardScroll({ read: () => new Promise(done => { resolve = done; }) });

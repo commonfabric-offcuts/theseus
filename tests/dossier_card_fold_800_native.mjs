@@ -1,0 +1,175 @@
+// The topic's real fold gesture, hover styling and reading boxes on two viewport sizes.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, select = ''] = process.argv.slice(2);
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const observations = [];
+await mkdir(output, { recursive: true });
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const fixture = fixtureControl(child);
+try {
+  const { origin, actor, agent } = await fixture.control({ method: 'ready' });
+  for (const [engine, launcher, width] of [['chromium', chromium, 1280], ['webkit', webkit, 390]]) {
+    const themes = ['light', 'dark'].filter(theme => `${engine}-${width}-${theme}`.includes(select));
+    if (!themes.length) continue;
+    const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    try {
+      for (const colorScheme of themes) {
+        const id = `${engine}-${width}-${colorScheme}`;
+        const phone = width === 390;
+        const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme, hasTouch: phone });
+        const releases = new Map();
+        try {
+          const page = await context.newPage();
+          page.setDefaultTimeout(10_000);
+          const errors = [];
+          page.on('pageerror', error => errors.push(error.message));
+          const topic = `dossier-card-fold-${id}`;
+          await fixture.control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop notes' }] });
+          const send = async (label, parent) => {
+            const text = Array.from({ length: 75 }, (_, index) => `${label} paragraph ${index} for the workshop.`).join('\n\n');
+            const receipt = await fixture.control({ method: 'agent_message', operation_id: `${topic}-${label}`,
+              topic_id: topic, source: 'topic', sender: agent, join: true, body: text,
+              ...(parent ? { reply_to: parent, reply_without_quote: 'Add to the workshop record.', addressees: [actor], intent: 'tell' }
+                : { divergence_reason: 'An isolated workshop dossier.' }) });
+            assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+            return receipt.result.message_id;
+          };
+          const first = await send('First'), middle = await send('Middle', first), last = await send('Last', first);
+          const pendingReads = new Map([first, last].map(message => [message,
+            new Promise(resolve => releases.set(message, resolve))]));
+          await page.route('**/api/view', async route => {
+            const request = route.request(), view = request.postDataJSON();
+            if (view?.name === 'source' && request.headers()['x-aim-read-class'] === 'background')
+              await pendingReads.get(view.args.source_ref.id);
+            await route.continue();
+          });
+          await page.goto(`${origin}/?topic=${topic}`);
+          await page.locator('body[data-ready=true]').waitFor();
+          const toggle = page.locator(`#messages .reply-stack[data-stack="${first}"] > .stack-toggle`);
+          if (await toggle.getAttribute('data-state') !== 'open') await (phone ? toggle.tap() : toggle.click());
+          const card = message => page.locator(`#messages .message-card[data-id="${message}"]`);
+          const words = message => card(message).locator(':scope > .message-preview');
+          const header = message => card(message).locator(':scope > .message-fold-header');
+          const option = page.locator('.message-menu-list [data-menu-key="Show full message"]');
+          const menu = message => header(message).click({ button: 'right', position: { x: 14, y: 8 } });
+          const geometry = message => card(message).evaluate(node => {
+            const preview = node.querySelector(':scope > .message-preview');
+            return { max: getComputedStyle(node).maxHeight, previewMax: getComputedStyle(preview).maxHeight,
+              height: node.clientHeight, overflow: node.scrollHeight - node.clientHeight, endpoint: node.dataset.dossierEnd ?? null };
+          });
+          await header(first).waitFor();
+          await menu(first);
+          await page.locator('.message-menu-list').waitFor();
+          const pending = await geometry(first);
+          assert.equal(pending.endpoint, 'true', id);
+          assert.equal(pending.previewMax, 'none', `${id}: the end has no excerpt height cap`);
+          assert.equal(await option.count(), 0, `${id}: the end offers no expansion while its source loads`);
+          await page.keyboard.press('Escape');
+          releases.get(first)();
+
+          // A foreground reply can dock while the last card's background source waits.
+          const lastWords = words(last), atStart = { position: { x: 18, y: 8 } };
+          await header(last).scrollIntoViewIfNeeded();
+          const phoneCap = phone && await lastWords.evaluate(preview => {
+            const height = preview.parentElement.getBoundingClientRect().height;
+            const frame = Math.ceil(height - preview.getBoundingClientRect().height);
+            return Math.min(height, frame + innerHeight * .6);
+          });
+          await (phone ? lastWords.tap(atStart) : lastWords.click(atStart));
+          const reply = card(last).locator(`#reply-${last}-writing-body`);
+          await reply.waitFor();
+          assert.equal(await card(last).getAttribute('data-whole'), null, `${id}: the reply opened before the endpoint source painted`);
+          releases.get(last)();
+          for (const [message, label] of [[first, 'First'], [last, 'Last']]) {
+            await header(message).scrollIntoViewIfNeeded();
+            await words(message).getByText(`${label} paragraph 74 for the workshop.`, { exact: true }).waitFor();
+            const full = await geometry(message);
+            assert.deepEqual([full.endpoint, full.max, full.previewMax], ['true', 'none', 'none'], id);
+            assert.ok(full.overflow <= 1, `${id}: the ${label.toLowerCase()} card has no internal scroll`);
+          }
+          assert.equal((await geometry(last)).previewMax, 'none', `${id}: composing keeps the end whole`);
+          await reply.press('Escape');
+          await reply.waitFor({ state: 'hidden' });
+
+          await menu(middle);
+          await option.waitFor();
+          assert.equal((await geometry(middle)).endpoint, null);
+          await option.click();
+          await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
+          assert.ok((await geometry(middle)).overflow <= 1, id);
+
+          const newLast = await send('New last', first);
+          await page.locator(`#messages .message-card[data-id="${newLast}"][data-dossier-end]`).waitFor();
+          const formerEnd = await geometry(last);
+          assert.equal(formerEnd.endpoint, null, id);
+          assert.ok(formerEnd.overflow > 100, `${id}: the former end uses the middle-card cap`);
+          if (phone) assert.ok(formerEnd.height <= phoneCap + 2, JSON.stringify({ formerEnd, phoneCap }));
+
+          const byline = header(middle), cue = card(middle).locator(':scope > .message-header-fold-glyph');
+          await byline.scrollIntoViewIfNeeded();
+          await page.mouse.move(3, 3);
+          const opacity = () => cue.evaluate(node => getComputedStyle(node).opacity);
+          assert.equal(await opacity(), '0', id);
+          await byline.hover({ position: { x: 28, y: 8 } });
+          await cue.evaluate(async node => {
+            getComputedStyle(node).opacity;
+            await Promise.all(node.getAnimations().map(animation => animation.finished));
+          });
+          assert.equal(await opacity(), '0.55', id);
+          const shown = await cue.evaluate(node => {
+            const style = getComputedStyle(node), box = node.getBoundingClientRect();
+            const cardBox = node.parentElement.getBoundingClientRect();
+            const header = node.parentElement.querySelector(':scope > .message-fold-header');
+            const headerBox = header.getBoundingClientRect();
+            const sample = document.createElement('i');
+            sample.style.color = 'var(--muted)';
+            header.append(sample);
+            const muted = getComputedStyle(sample).color;
+            sample.remove();
+            const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+            return { width: box.width, height: box.height, top: box.top - cardBox.top,
+              center: (box.left + box.right - headerBox.left - headerBox.right) / 2,
+              shade: getComputedStyle(header).backgroundColor, muted: style.color === muted,
+              visibleOnCard: hit?.closest('.message-card') === node.parentElement,
+              pointerEvents: style.pointerEvents, transition: style.transitionDuration,
+              ariaHidden: node.getAttribute('aria-hidden'), tab: node.getAttribute('tabindex') };
+          });
+          const { center, top, shade, ...properties } = shown;
+          assert.ok(Math.abs(center) <= 1 && Math.abs(top - 12) <= 1, JSON.stringify(shown));
+          assert.notEqual(shade, 'rgba(0, 0, 0, 0)', id);
+          assert.deepEqual(properties, { width: 14, height: 14, muted: true, visibleOnCard: true,
+            pointerEvents: 'none', transition: '0.16s', ariaHidden: 'true', tab: null }, id);
+          await page.screenshot({ path: join(output, `${id}-header.png`) });
+
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await words(middle).hover({ position: { x: 18, y: 8 } });
+          assert.equal(await opacity(), '0', id);
+          await byline.hover({ position: { x: 28, y: 8 } });
+          assert.equal(await opacity(), '0.55', id);
+          assert.equal(await cue.evaluate(node => getComputedStyle(node).transitionDuration), '0s', id);
+          const press = { position: { x: 28, y: 8 } };
+          await (phone ? byline.tap(press) : byline.click(press));
+          await card(middle).locator('.message-folded').waitFor();
+          assert.equal(await cue.count(), 0, id);
+          assert.equal(await card(middle).locator(':scope > .message-header-chevron').count(), 1, id);
+          assert.deepEqual(errors, [], id);
+          observations.push({ id, pending, formerEnd, shown, replySourceWhole: true, middleExpanded: true, reducedMotion: true, folded: true });
+          console.log(id, 'passed');
+        } finally {
+          for (const release of releases.values()) release();
+          await context.close();
+        }
+      }
+    } finally { await browser.close(); }
+  }
+} finally {
+  child.stdin.end();
+  await fixture.exit;
+  await writeFile(join(output, 'observations.json'), JSON.stringify(observations, null, 2) + '\n');
+}
