@@ -73,7 +73,7 @@ test('875 actual starred rail handler and app landing draw newest seven and the 
   const f = fixture(); let result, requested, scope;
   const stackFeed = Object.assign(Object.create(StackFeed.prototype), { list: f.list });
   const context = vm.createContext({ entries, reveal, opened, stackFeed, $: () => f.list, releaseTopArrivals() {},
-    windowReadSerial: 0, anchorHold: null, rememberListAnchor() {}, listAccessEpoch: 1,
+    windowReadSerial: 0, messageWindows: null, anchorHold: null, rememberListAnchor() {}, listAccessEpoch: 1,
     registry: { generation: 1, disposed: false, cleanup: { foreground: () => ({ read: work => work({}), release() {} }) } },
     retired: false, topicUnavailable: false, topic: { id: 'isolated-topic' }, windowTargets: new Set(),
     bootstrap: { instance_id: 'fixture' }, checkedView: value => value,

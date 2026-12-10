@@ -5,6 +5,7 @@ import { glyph } from './glyphs.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { revealSelection } from './reveal.mjs';
 import { shownTime, timeNode } from './times.mjs';
 
 const LIMIT = 6;
@@ -126,37 +127,64 @@ export class MessageWindows {
     try { this.win.localStorage.setItem(this.storageKey, JSON.stringify(saved)); } catch { /* Local storage is optional. */ }
   }
 
-  async restore() {
-    if (this.disposed || this.restoring || !this.current() || !this.desktop.matches || this.windows.size) return;
-    const all = this.stored(), recent = Date.now() - LIFETIME;
-    if (!Array.isArray(all[this.topicId])) return;
+  savedWindows() {
+    const saved = this.stored()[this.topicId], recent = Date.now() - LIFETIME;
+    return Array.isArray(saved) ? saved.slice(0, LIMIT).filter(record =>
+      record && typeof record.id === 'string' && record.seen > recent &&
+      [record.x, record.y, record.width].every(Number.isFinite)) : [];
+  }
+
+  canLand(id, dossier = this.messages().get(id)?.stack_position?.root_id) {
+    if (this.disposed || !this.desktop.matches) return false;
+    if (this.moved.has(id)) return true;
+    const matches = record => record.id === id || Boolean(dossier && record.dossier === dossier);
+    if (this.windows.size && !this.restoring)
+      return [...this.windows.values(), ...this.unrestored.values()].some(matches);
+    return this.savedWindows().some(matches);
+  }
+
+  restoreForLanding(id) {
+    if (this.canLand(id)) return this.restore();
+  }
+
+  restore() {
+    if (this.restoreFlight) return this.restoreFlight;
+    if (this.disposed || !this.current() || !this.desktop.matches || this.windows.size) return;
+    const saved = this.savedWindows();
+    if (!saved.length) return;
     this.restoring = true;
-    try {
-      for (const saved of all[this.topicId].slice(0, LIMIT)) {
-        if (!this.current() || this.disposed || !this.desktop.matches) return;
-        if (!saved || typeof saved.id !== 'string' || !(saved.seen > recent) ||
-            ![saved.x, saved.y, saved.width].every(Number.isFinite)) continue;
-        if (saved.cover === true) {
-          const sheet = this.findCover(saved.id);
-          if (!sheet || !this.openCover(sheet, { saved, focus: false })) this.unrestored.set(coverKey(saved.id), saved);
-          continue;
-        }
-        const resident = this.messages().get(saved.id);
-        if (resident && !this.eligible(resident)) continue;
-        const dossier = resident?.stack_position?.root_id ?? saved.dossier;
-        const current = () => !this.disposed && this.current() && this.desktop.matches;
-        // A saved reply can predate the latest dossier page. Recover its card
-        // by name if the opening missed it, and offer history from the window.
-        const named = !resident && dossier !== saved.id;
-        try { await this.load({ id: saved.id, dossier, named, current }); }
-        catch { this.unrestored.set(saved.id, saved); }
-        if (!current()) return;
-        const item = this.messages().get(saved.id);
-        if (this.eligible(item)) this.open(saved.id, { saved, focus: false, load: false });
-        else if (!item) this.unrestored.set(saved.id, saved);
+    this.restoreFlight = this.restoreSaved(saved).finally(() => {
+      this.restoreFlight = null;
+      this.restoring = false;
+      if (!this.current() || !this.desktop.matches) return;
+      this.sync();
+      this.save();
+    });
+    return this.restoreFlight;
+  }
+
+  async restoreSaved(records) {
+    const current = () => !this.disposed && this.current() && this.desktop.matches;
+    for (const saved of records) {
+      if (!current()) return;
+      if (saved.cover === true) {
+        const sheet = this.findCover(saved.id);
+        if (!sheet || !this.openCover(sheet, { saved, focus: false })) this.unrestored.set(coverKey(saved.id), saved);
+        continue;
       }
-    } finally { this.restoring = false; }
-    if (this.current() && this.desktop.matches) this.save();
+      const resident = this.messages().get(saved.id);
+      if (resident && !this.eligible(resident)) continue;
+      const dossier = resident?.stack_position?.root_id ?? saved.dossier;
+      // A saved reply can predate the latest dossier page. Recover its card
+      // by name if the opening missed it, and offer history from the window.
+      const named = !resident && dossier !== saved.id;
+      try { await this.load({ id: saved.id, dossier, named, current }); }
+      catch { this.unrestored.set(saved.id, saved); }
+      if (!current()) return;
+      const item = this.messages().get(saved.id);
+      if (this.eligible(item)) this.open(saved.id, { saved, focus: false, load: false });
+      else if (!item) this.unrestored.set(saved.id, saved);
+    }
   }
 
   dispose() {
@@ -499,12 +527,7 @@ export class MessageWindows {
   }
 
   raiseCover(index, focus) {
-    this.front(index);
-    if (index.folded) {
-      index.folded = false;
-      this.sync();
-      this.save();
-    }
+    this.expose(index);
     if (focus) index.title.focus({ preventScroll: true });
   }
 
@@ -734,10 +757,7 @@ export class MessageWindows {
     if (raiseWindow(this.layer, index.panel)) this.scheduleReading();
   }
 
-  raise(id, focus = false) {
-    const record = this.moved.get(id);
-    if (!record) return false;
-    const { window: index, entry, root } = record;
+  expose(index, id) {
     this.front(index);
     if (index.folded) {
       index.folded = false;
@@ -746,9 +766,33 @@ export class MessageWindows {
       this.save();
     }
     if (index.record?.ids.has(id)) index.record.show(true);
-    if (!root) entry.scrollIntoView({ block: 'nearest' });
+  }
+
+  raise(id, focus = false) {
+    const record = this.moved.get(id);
+    if (!record) return false;
+    const { window: index, entry, root } = record;
+    this.expose(index, id);
+    if (!root) revealSelection(entry, { scroller: index.body, margin: 0 });
     if (focus) (root ? index.title : cardIn(entry)).focus({ preventScroll: true });
     return true;
+  }
+
+  land(id, { waiting = false, question = false } = {}) {
+    const item = this.messages().get(id);
+    if (!this.eligible(item)) return null;
+    const record = this.moved.get(id);
+    const cover = (question || waiting) && this.windows.get(coverKey(item.stack_position?.root_id ?? id));
+    const row = cover && cover.cover.sheet.querySelector(`[data-question-source="${this.win.CSS.escape(id)}"]`);
+    const useRow = row && (!record || question && record.window === cover);
+    const index = useRow ? cover : record?.window;
+    if (!index) return null;
+    this.expose(index, id);
+    const entry = this.moved.get(id)?.entry;
+    const target = useRow ? row : entry && opened(entry);
+    if (!target?.isConnected) return null;
+    revealSelection(target, { scroller: index.body, margin: 0 });
+    return target;
   }
 
   sync(arrivals = null) {
