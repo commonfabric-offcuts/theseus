@@ -195,7 +195,9 @@ export class OutlineRail {
     const scrollport = host.closest('.rail');
     if (scrollport) {
       const ownScroll = () => { this.savedScrollTop = null; };
-      for (const type of ['pointerdown', 'wheel', 'keydown']) listen(scrollport, type, ownScroll, { capture: true, passive: true });
+      for (const type of ['pointerdown', 'wheel', 'keydown']) {
+        scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
+      }
     }
     this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
     this.menus = new OutlineMenus(this);
@@ -1098,6 +1100,16 @@ export class OutlineRail {
       } });
     const close = lineFromButton({ button: this.newOutcome, after: this.newOutcome.closest('.ol-heading'), line });
   }
+  restoreSnapshotScroll(settled = false) {
+    const saved = this.savedScrollTop;
+    if (saved == null) return;
+    const rail = this.phone ? null : this.host.closest('.rail');
+    // Early paints can have only part of the rail mounted. Writing too soon
+    // clamps the offset. Allow a clamp once the first refresh has settled.
+    if (rail && !settled && (!rail.clientHeight || rail.scrollHeight - rail.clientHeight < saved)) return;
+    if (rail) rail.scrollTop = saved;
+    this.savedScrollTop = null;
+  }
   // Everything the outline says, as it now stands. Rows are kept and only
   // their words change; an outcome's place is its place in the list Core gives.
   paint() {
@@ -1185,16 +1197,6 @@ export class OutlineRail {
     for (const outcome of this.outcomes.values()) outcome.fold.soon();
     this.restoreSnapshotScroll();
     this.scheduleSnapshot();
-  }
-  restoreSnapshotScroll(settled = false) {
-    const saved = this.savedScrollTop;
-    if (saved == null) return;
-    const rail = this.phone ? null : this.host.closest('.rail');
-    // Early paints can have only part of the rail mounted. Writing too soon
-    // clamps the offset. Allow a clamp once the first refresh has settled.
-    if (rail && !settled && (!rail.clientHeight || rail.scrollHeight - rail.clientHeight < saved)) return;
-    if (rail) rail.scrollTop = saved;
-    this.savedScrollTop = null;
   }
   waitingCountFor(items) {
     const total = totals(items).waiting;
