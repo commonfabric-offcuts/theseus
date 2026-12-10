@@ -2104,7 +2104,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 dialog.for-you-sheet[open] {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
   max-block-size: min(80dvh, calc(var(--vv-height, 100dvh) - 1rem));
   margin: 0;
   border: solid var(--line);
@@ -2116,6 +2116,7 @@ dialog.for-you-sheet[open] {
 dialog.for-you-sheet[data-topic-scope][open] {
   block-size: min(72dvh, calc(var(--vv-height, 100dvh) - 1rem));
 }
+dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto; block-size: auto; }
 .for-you-sheet[data-topic-scope] .for-you-sheet-head {
   position: relative;
   min-block-size: 44px;
@@ -2147,6 +2148,14 @@ dialog.for-you-sheet[data-topic-scope][open] {
   border: 0;
   background: transparent;
 }
+.for-you-sheet-footer {
+  padding-inline: .65rem;
+  border-block-start: 1px solid var(--line);
+  color: var(--muted);
+  font-size: .8rem;
+}
+.for-you-sheet-footer > span:not([hidden]) { display: block; padding-block-start: .35rem; }
+.for-you-sheet-footer button { min-block-size: 44px; }
 .for-you-sheet-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
 .for-you-sheet-body :is(button, .for-you-dossier) { min-block-size: 44px; min-inline-size: 44px; }
 .for-you-sheet-body .for-you-dossier { align-items: center; }
