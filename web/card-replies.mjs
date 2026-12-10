@@ -193,6 +193,7 @@ export class CardReplies {
   hide(id, row, { focus = true } = {}) {
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
+    row.ui.bar.setTall(false);
     if (focus) row.card.focus({ preventScroll: true }); this.changed(id); return true;
   }
   // Capture only the visible empty reply on which the action began. A later
@@ -300,8 +301,10 @@ export class CardReplies {
       if (!hidden && !row.card.hasAttribute('data-card-reply')) {
         row.card.style.setProperty('--reply-message-height', `${row.sourceHeight}px`);
       }
+      const shownAgain = !hidden && row.ui.root.hidden;
       row.ui.root.hidden = hidden; row.card.toggleAttribute('data-card-reply', !hidden);
-      if (!hidden && row.ui.field.value !== row.p.editors.reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
+      if (!hidden && row.ui.field.value !== reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
+      else if (shownAgain && row.ui.bar.state === 'writing') row.ui.bar.fit();
       row.ui.paintStatus(); if (!hidden) row.ui.bar.expand();
     }
   }

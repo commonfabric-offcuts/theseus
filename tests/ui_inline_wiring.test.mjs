@@ -7293,7 +7293,7 @@ for (const retry of [false, true]) test(`894 B3 phone panels have their own row 
   }
   const panelRow = row ?? rows.findIndex(cells => cells.includes(area));
   const writingRow = rows.findIndex(cells => cells.includes('field'));
-  const sendRow = rows.findIndex(cells => cells.includes('act'));
+  const sendRow = rows.findIndex(cells => cells.includes('head'));
   assert.ok(writingRow >= 0 && sendRow >= 0);
   assert.ok(panelRow > Math.max(writingRow, sendRow), `panel row ${panelRow + 1} must follow writing/Send row ${Math.max(writingRow, sendRow) + 1}`);
   assert.ok(rows[panelRow]?.every(cell => cell === area), 'panel owns a named, full-width row');

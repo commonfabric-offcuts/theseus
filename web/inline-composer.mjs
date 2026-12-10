@@ -705,7 +705,7 @@ export class InlineComposer {
       this.coverQuoteLabel.textContent = section ? `From the cover · ${section}` : '';
     }
     const caret = this.editor.draft.caret; this.field.setSelectionRange(caret.start, caret.end);
-    this.bar.fit();
+    if (this.bar.state === 'writing' && this.field.parentNode) this.bar.fit();
   }
   // A failure goes to the notice as the error itself (lines.mjs).
   notice(what, p = this.presentation, editor = this.editor) {

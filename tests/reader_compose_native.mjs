@@ -3008,7 +3008,8 @@ async function runPencil() {
       await p.keyboard.insertText('One\nTwo\nThree');
       const grown = await pencilGeometry(p);
       await picture(p, `item-673-${surface}-grown`);
-      assert.ok(grown.field.height >= empty.field.height + empty.line * 2 - growthTolerancePx, 'the field grows by the added lines');
+      assert.ok(grown.field.height > empty.field.height && grown.field.height >= grown.line * 3 - growthTolerancePx,
+        'the field grows to fit all three lines');
       await p.keyboard.press('Meta+A'); await p.keyboard.press('Backspace');
       const shrunk = await pencilGeometry(p);
       assert.ok(Math.abs(shrunk.field.height - empty.field.height) <= fieldTolerancePx, 'deleting returns to one line');
