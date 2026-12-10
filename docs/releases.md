@@ -605,7 +605,8 @@ later deployment keeps its runner, the status uses the latest recorded release.
 
 The runner prepares each day-cover history batch using a read snapshot.
 It deletes the selected rows only when the snapshot's commit sequence still
-matches. If a write intervenes, the runner tries again on a later heartbeat.
+matches. If a write intervenes or the reference snapshot cannot be verified,
+cleanup skips the batch and the runner can renew normally.
 
 Core exposes `pipeline_day_cover` with `workspace_id`, returning the selection
 revision and the dossier's first message when the caller can read it.

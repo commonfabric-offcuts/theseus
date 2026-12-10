@@ -3,6 +3,7 @@ from __future__ import annotations
 """Bound the automatic history of the registered day cover."""
 
 import json
+import logging
 import sqlite3
 import time
 
@@ -22,16 +23,16 @@ def _quote_revisions(db, message):
     # source may differ from its reply destination, so check its stored quotes.
     # A decision quote can depend on a chain of acts at the answer's timestamp.
     quotes = db.execute(
-        "WITH RECURSIVE writing(quotes) AS ("
-        " SELECT quotes FROM messages WHERE reply_to=:root AND quotes<>'[]'"
-        " UNION ALL SELECT json_extract(payload,'$.quotes') FROM drafts WHERE topic_id=:topic"
-        " UNION ALL SELECT json_extract(s.snapshot,'$.quotes') FROM submissions s"
+        "WITH RECURSIVE writing(document,path) AS ("
+        " SELECT quotes,'$' FROM messages WHERE reply_to=:root AND quotes<>'[]'"
+        " UNION ALL SELECT payload,'$.quotes' FROM drafts WHERE topic_id=:topic"
+        " UNION ALL SELECT s.snapshot,'$.quotes' FROM submissions s"
         " LEFT JOIN operations o ON o.actor_id=" + SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id"
         " WHERE s.topic_id=:topic AND (o.outcome IS NULL OR json_extract(o.outcome,'$.status')<>'committed')"
         "), refs AS ("
         " SELECT DISTINCT json_extract(q.value,'$.source.revision') AS revision,"
         " json_extract(q.value,'$.source.part') AS part"
-        " FROM writing CROSS JOIN json_each(writing.quotes) q"
+        " FROM writing CROSS JOIN json_each(writing.document,writing.path) q"
         " WHERE q.type='object' AND json_extract(q.value,'$.source.kind')='cover'"
         " AND json_extract(q.value,'$.source.id')=:root AND json_type(q.value,'$.source.revision')='integer'"
         "), decisions(revision,at_ms,choice_ms) AS ("
@@ -41,9 +42,14 @@ def _quote_revisions(db, message):
         " UNION SELECT a.revision,a.at_ms,d.choice_ms FROM decisions d JOIN message_acts a"
         " ON a.message_id=:root AND a.kind='cover' AND a.owner='' AND a.revision=d.revision-1"
         " WHERE d.at_ms=d.choice_ms"
-        ") SELECT revision FROM refs UNION SELECT revision FROM decisions",
+        ") SELECT revision FROM refs UNION SELECT revision FROM decisions"
+        " UNION SELECT NULL WHERE EXISTS (SELECT 1 FROM writing"
+        " WHERE json_type(document,path) <> 'array')",
         {"root": message["id"], "topic": message["topic_id"]})
-    return {row[0] for row in quotes}
+    revisions = {row[0] for row in quotes}
+    if None in revisions:
+        raise ValueError("The cover quote list could not be verified")
+    return revisions
 
 
 def _archive_revisions(db, root):
@@ -88,7 +94,19 @@ def _obsolete_rows(db, message):
 
 
 def prepare(store, guard, runner_token):
-    """Find a small batch in one read snapshot. An expired plan can do no harm."""
+    """Plan optional cleanup without making the runner lease depend on the plan."""
+    try:
+        return _read_plan(store, guard, runner_token)
+    except Exception:
+        # The ordinary renewal still verifies the bound guard and instance.
+        # Report a failed read once per process without including draft words.
+        if not getattr(store, "_day_cover_plan_reported", False):
+            store._day_cover_plan_reported = True
+            logging.getLogger(__name__).warning("Skipped day-cover cleanup because its reference snapshot could not be verified.")
+        return None
+
+
+def _read_plan(store, guard, runner_token):
     from .day_cover import _selection
     from .releases import release_workspace_id
     from .store import _connect

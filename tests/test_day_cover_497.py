@@ -841,6 +841,31 @@ class DayCoverCase(PipelineCase):
         self.assertIn(1, after)
         self.assertEqual(len(after), len(before) - day_cover_history.PRUNE_BATCH)
 
+    def test_unreadable_prune_snapshot_keeps_history_and_renews_the_runner(self):
+        self.committed(self.bind(self.root))
+        self.seed_automatic_history(1, 85)
+        self.save_cover_quote("legacy-draft", self.opening, self.cover_quote(2))
+        self.renew_batch(1)
+        before = self.cover_history()
+
+        with self.assertLogs("aim_next.day_cover_history", level="WARNING") as log:
+            for invalid_quotes in ("x", "[]"):
+                with self.subTest(quotes=invalid_quotes):
+                    with sqlite3.connect(str(self.path)) as db:
+                        db.execute("UPDATE drafts SET payload=json_set(payload,'$.quotes',?) WHERE id='legacy-draft'",
+                                   (invalid_quotes,))
+                    self.renew_batch(2)
+                    self.assertEqual(self.cover_history(), before)
+        self.assertEqual([record.getMessage() for record in log.records],
+                         ["Skipped day-cover cleanup because its reference snapshot could not be verified."])
+
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE drafts SET payload=json_set(payload,'$.quotes',json(?)) WHERE id='legacy-draft'",
+                       (json.dumps([self.cover_quote(2)]),))
+        self.renew_batch(1)
+        self.assertIn(2, [revision for revision, _ in self.cover_history()])
+        self.assertEqual(len(self.cover_history()), len(before) - day_cover_history.PRUNE_BATCH)
+
     def test_cli_selection_survives_restart_and_clear_retains_its_revision(self):
         profile = self.profile("owner")
 
