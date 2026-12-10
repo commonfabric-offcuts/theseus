@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const browsers = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, mode = 'candidate', engine = 'chromium'] = process.argv.slice(2);
+const [output, mode = 'candidate', engine = 'chromium', cell] = process.argv.slice(2);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
@@ -15,10 +15,11 @@ try {
   const facts = await control({ method: 'ready' });
   await mkdir(output, { recursive: true });
   browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const cases = ['baseline', 'immediate', 'surfaces', 'windows'].includes(mode) ? [[1280, 'light']]
+  const cases = ['baseline', 'immediate', 'surfaces', 'windows', 'read-first'].includes(mode) ? [[1280, 'light']]
     : mode === 'edit' ? [[390, 'light']] : mode === 'waits' ? [[390, 'dark'], [1280, 'light']]
     : [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']];
-  for (const [width, theme] of cases) for (const goAhead of mode === 'edit' ? [false] : [false, true]) {
+  for (const [width, theme] of cases) for (const goAhead of ['edit', 'read-first'].includes(mode) ? [false] : [false, true]) {
+    if (cell && cell !== `${width}-${theme}-${goAhead ? 'go-ahead' : 'option'}`) continue;
     const phone = width === 390, form = goAhead ? 'go-ahead' : 'option';
     const topic = `choice-press-${width}-${theme}-${form}`;
     const question = goAhead ? 'Send the plan?' : 'Which plan should we send?';
@@ -103,7 +104,7 @@ try {
     }
     let row;
     if (mode === 'for-you') {
-      if (phone) await page.getByRole('button', { name: /^For you · / }).click();
+      if (phone) await page.locator('#phone-for-you[aria-haspopup=dialog]').tap();
       else await page.locator('.for-you-window .floating-window-title').click();
       row = page.locator(`.for-you-list-row[data-dossier="${id}"]`);
       cover = row;
@@ -127,7 +128,7 @@ try {
       feed = card.locator(goAhead ? '.message-reactions' : '.message-ask-choices');
       if (!await feed.isVisible()) await card.locator('.stack-head .stack-who').click();
       await feed.waitFor();
-      await cover.getByRole('link', { name: 'Waits on you' }).click();
+      await card.press('Enter');
       reader = page.locator('#reader:modal').locator(goAhead ? '#reader-reactions' : '#reader-ask-choices');
       trigger = reader.getByRole('button', { name: label, exact: true });
       await trigger.waitFor();
@@ -147,7 +148,7 @@ try {
       await page.keyboard.press('Escape');
       await dossierPopup.waitFor({ state: 'hidden' });
     }
-    let release, releaseReads, pendingRead = false, commandCount = 0;
+    let release, releaseReads, pendingRead = false, commandCount = 0, readFirst = false;
     const operations = [];
     const held = new Promise(resolve => { release = resolve; });
     const heldReads = new Promise(resolve => { releaseReads = resolve; });
@@ -186,6 +187,16 @@ try {
         await held;
         return route.abort();
       }
+      if (mode === 'read-first') {
+        await held;
+        const receipt = await (await route.fetch()).json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.locator('#messages .message-ask-choices span.ask-choice-chip[data-result=chosen]')
+          .filter({ hasText: '✓ Ship' }).waitFor({ state: 'attached' });
+        readFirst = true;
+        return route.abort();
+      }
       if (mode === 'fast') {
         const reply_id = 'fixture-answer';
         const result = goAhead
@@ -211,7 +222,9 @@ try {
       if (!['baseline', 'edit', 'fast', 'for-you'].includes(mode)) {
         const first = await page.evaluate(() => window.choiceTiming.find(event => event.name === 'first-frame'));
         assert.equal(first.detail.chosen, chosenWords);
-        if (!['feedback', 'uncertain', 'reduced', 'refusal'].includes(mode)) assert.equal(first.detail.met, true);
+        if (!['feedback', 'uncertain', 'reduced', 'refusal', 'surfaces', 'read-first'].includes(mode)) {
+          assert.equal(first.detail.met, true);
+        }
         assert.equal(first.detail.saving, false);
       }
       if (mode === 'waits') {
@@ -254,7 +267,7 @@ try {
         assert.ok(ms >= 995, `Saving appeared early at ${ms} ms`);
         await page.screenshot({ path: join(output, `${width}-${theme}-${form}-saving.png`) });
       }
-      if (['feedback', 'uncertain', 'for-you', 'reduced'].includes(mode)) {
+      if (['feedback', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
         assert.equal(await selected.locator('[data-answer-mark=saved]').count(), 0);
         await mark.filter({ visible: true }).waitFor();
         const ring = await mark.evaluate(element => {
@@ -262,7 +275,7 @@ try {
           return { width: box.width, height: box.height, animation: style.animationName,
             label: element.parentElement.textContent, top: style.borderTopColor, side: style.borderRightColor };
         });
-        if (mode === 'reduced') assert.equal(ring.animation, 'answer-mark-show');
+        if (mode === 'reduced' || mode === 'read-first') assert.equal(ring.animation, 'answer-mark-show');
         else assert.match(ring.animation, /answer-mark-spin/);
         assert.equal(ring.label, chosenWords);
         assert.notEqual(ring.top, ring.side);
@@ -285,8 +298,13 @@ try {
         assert.equal(await selected.textContent(), chosenWords);
         await press(selected);
       }
-      if (['feedback', 'fast', 'uncertain', 'for-you', 'reduced'].includes(mode)) {
+      if (['feedback', 'fast', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
         const saved = selected.locator('[data-answer-mark=saved]');
+        if (mode === 'read-first') {
+          const uncertain = cover.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true });
+          await Promise.race([saved.waitFor(), uncertain.waitFor()]);
+          assert.equal(await uncertain.count(), 0, 'a lost reply cannot override the confirming read');
+        }
         await saved.waitFor();
         assert.equal(await saved.getAttribute('aria-hidden'), 'true');
         if (mode === 'fast') assert.equal(await page.evaluate(() => window.choiceTiming.some(event => event.name === 'ring')), false);
@@ -302,7 +320,11 @@ try {
           await receipt.waitFor();
         }
       }
-      await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'receipt'));
+      if (mode === 'read-first') {
+        assert.equal(readFirst, true);
+        await mark.waitFor({ state: 'detached' });
+        assert.equal(await cover.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true }).count(), 0);
+      } else await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'receipt'));
       assert.equal(commandCount, mode === 'uncertain' ? 2 : 1);
       if (mode === 'uncertain') assert.equal(operations[0], operations[1]);
       if (mode === 'candidate') {

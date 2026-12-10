@@ -53,9 +53,11 @@ export class AskChoices {
     }
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
       if (state.feedback?.showingSaved && state.reply === row.answer?.reply_id) return;
-      if (confirmed && state.busy && state.feedback?.origin &&
-          row.revision === state.request.expected.message_revision && row.answer.ordinal === state.feedback.selection) return;
-      if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
+      if (confirmed && state.busy) {
+        state.confirmedReply = row.answer.reply_id;
+        if (state.feedback?.origin && row.revision === state.request.expected.message_revision &&
+            row.answer.ordinal === state.feedback.selection) return;
+      }
       if (!confirmed && row.can_reply_after_edit && state.busy) state.edited = true;
       finishAnswerFeedback(state.feedback, 'clear');
       if (confirmed && row.answer.reply_id === state.reply && state.afterPaint) queueMicrotask(state.afterPaint);
@@ -140,9 +142,24 @@ export class AskChoices {
     const recorded = exact && receipt.recorded === true;
     const refused = exact && ['rejected', 'retryable'].includes(receipt.status);
     const missed = refused ? notTaken({ receipt }) : failure && !receipt?.operation_id ? notTaken({ error: failure }) : null;
+    const confirmedReply = pending.confirmedReply;
+    if (!reply && confirmedReply && !this.removed(confirmedReply)) {
+      // A current read has already confirmed this choice. Its saved state
+      // survives a lost response, without passing off a read as a receipt.
+      const confirmed = { reply: confirmedReply, ordinal, changed, anchor, feedback: pending.feedback };
+      this.states.set(key, confirmed);
+      finishAnswerFeedback(pending.feedback, 'saved', confirmedReply);
+      changed();
+      await pending.feedback?.shown;
+      if (this.state(row) === confirmed) this.states.delete(key);
+      finishAnswerFeedback(pending.feedback, 'clear');
+      if (current()) { changed(); this.refresh(row.ask_id); }
+      return;
+    }
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
-      if (accepted) this.states.set(key, { reply, ordinal, changed, anchor, afterPaint, feedback: pending.feedback });
+      if (accepted) this.states.set(key, { reply, ordinal, changed, anchor,
+        afterPaint: confirmedReply === reply ? null : afterPaint, feedback: pending.feedback });
       else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
@@ -165,6 +182,7 @@ export class AskChoices {
       if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
           (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
       this.refresh(row.ask_id);
+      if (accepted && confirmedReply === reply) return afterPaint?.();
     }
   }
 

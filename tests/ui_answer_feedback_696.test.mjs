@@ -187,3 +187,15 @@ test('a confirming read retires the local choice so a later wait can show', asyn
   f.choices.learn({ ...row, answer: choice });
   assert.equal(waitingAnswered(f.doc, row), false, 'a later wait displays from the authoritative projection');
 });
+
+test('a lost choice response cannot override a read that confirmed the same answer', async () => {
+  const f = fixture(), phases = [];
+  const pending = f.choices.choose(row, 0, () => phases.push(f.state()?.phase), f.group);
+  const choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
+  f.choices.learn({ ...row, answer: choice });
+  f.commands[0].reject(new AttemptError('The response was lost after Core committed'));
+  await pending;
+  assert.ok(phases.includes('saved'), 'the confirming read produces the saved mark');
+  assert.ok(!phases.includes('uncertain'));
+  assert.equal(f.state(), null, 'the confirming read takes over after the hold');
+});
