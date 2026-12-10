@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from aim_next import audit_copies, backup
-from tools.landing import backup_space, release_backup_cleanup
+from tools.landing import backup_space, config, release_backup_cleanup
 from tools.landing.cleanup_released_work import compact_receipts
 import test_recovery_activation
 
@@ -65,6 +65,35 @@ class ReleasedBackups(unittest.TestCase):
         self.fixture.api().activate(request)
         self.assertEqual(self.fixture.records(request['candidate_path']), self.fixture.records(self.fixture.path))
 
+    def test_configured_ssd_retains_two_rollbacks_and_preserves_old_receipts(self):
+        legacy_pre, legacy = self.released(690, 582, 6)
+        legacy_receipt = self.work / '690-land' / 'deploy' / '04-backup.json'
+        original_receipt = legacy_receipt.read_bytes()
+        self.root = self.fixture.root / 'overflow' / 'backups'
+        self.root.mkdir(parents=True, mode=0o700)
+        self.settings.update(coordinator=str(self.work), archive_root=str(self.root.parent))
+        (self.work / 'deploy-trains.json').write_text(json.dumps({
+            'instance': self.settings['instance'], 'backup_root': str(self.root)}))
+        _, oldest = self.released(691, 583, 7)
+        second_pre, second = self.released(692, 584, 8, backup_time='015500')
+        before_switch = legacy_pre.parent / second_pre.name
+        second_pre.rename(before_switch)
+        receipt = self.work / '692-land' / 'BACKUP-VERIFIED.json'
+        receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), bundle_path=str(before_switch))))
+        _, newest = self.released(693, 585, 8, backup_time='011000')
+        result = self.clean()
+        self.assertEqual(result['rollback'], newest['bundle_path'])
+        self.assertFalse(Path(oldest['bundle_path']).exists())
+        self.assertEqual(len(result['archived']), 1)
+        self.assertTrue(legacy_pre.exists())
+        self.assertTrue(before_switch.exists())
+        self.assertEqual(legacy_receipt.read_bytes(), original_receipt)
+        for deploy in (legacy, second, newest):
+            backup.inspect(deploy['bundle_path'], expected_digest=deploy['bundle_digest'])
+        request = self.fixture.request(backup=newest)
+        self.fixture.api().activate(request)
+        self.assertEqual(self.fixture.records(request['candidate_path']), self.fixture.records(self.fixture.path))
+
     def test_verified_release_order_wins_when_the_local_clock_moves_back(self):
         first_pre, first = self.released(691, 583, 8, backup_time='015500')
         second_pre, second = self.released(692, 584, 8, backup_time='011000')
@@ -111,7 +140,7 @@ class BackupAdmission(unittest.TestCase):
     def test_prune_and_resample_between_target_and_floor(self):
         with tempfile.TemporaryDirectory() as folder:
             instance = Path(folder).resolve()
-            free = [49_000_000_000, 49_900_000_000, 48_500_000_000, 47_500_000_000]
+            free = [49_000_000_000, 49_900_000_000, 41_500_000_000, 40_500_000_000]
             readings = [shutil._ntuple_diskusage(90_000_000_000, 90_000_000_000 - n, n) for n in free]
             database = instance / 'data.sqlite3'
             with database.open('wb') as stream:
@@ -124,8 +153,45 @@ class BackupAdmission(unittest.TestCase):
                 prune.assert_called_once_with(instance)
                 with self.assertRaises(backup_space.InsufficientSpace) as stopped:
                     backup_space.guard(instance)
-                self.assertEqual(stopped.exception.reading['projected_free'], 46_500_000_000)
+                self.assertEqual(stopped.exception.reading['projected_free'], 39_500_000_000)
                 self.assertIn(str(database), stopped.exception.reading['largest_folders_bytes'])
+
+    def test_separate_volume_leaves_the_system_floor_independent_of_backup_cost(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scratch = Path(folder).resolve()
+            instance = scratch / 'instance'
+            ssd = scratch / 'ssd'
+            instance.mkdir()
+            ssd.mkdir()
+            for system_free, backup_free, admitted in ((41, 9, True), (39, 9, False), (51, 2, False)):
+                with self.subTest(system_free=system_free, backup_free=backup_free, admitted=admitted), \
+                        patch.object(backup_space, 'same_volume', return_value=False), \
+                        patch.object(backup_space, 'expected_bytes', return_value=3_000_000_000) as estimate, \
+                        patch.object(backup_space, 'landing_settings', return_value=None), \
+                        patch.object(backup_space.host_work, 'sweep_test_temp', return_value={}), \
+                        patch.object(backup_space.shutil, 'disk_usage') as disk_usage:
+                    disk_usage.side_effect = lambda path: Mock(free=(
+                        backup_free if path == ssd else system_free) * 1_000_000_000)
+                    if admitted:
+                        reading = backup_space.guard(instance, backup_root=ssd)
+                        self.assertIn('warning', reading)
+                    else:
+                        with self.assertRaises(backup_space.InsufficientSpace) as stopped:
+                            backup_space.guard(instance, backup_root=ssd)
+                        reading = stopped.exception.reading
+                    self.assertEqual(reading['projected_free'], system_free * 1_000_000_000)
+                    self.assertEqual(reading['backup_projected_free'], (backup_free - 3) * 1_000_000_000)
+                    estimate.assert_called_once_with(instance / 'data.sqlite3', ssd)
+
+    def test_unmounted_configured_ssd_refuses_even_with_a_mountpoint_folder(self):
+        folder = Path('/Volumes') / 'unmounted-ssd' / 'backups'
+        with tempfile.TemporaryDirectory() as instance, \
+                patch.object(config.os.path, 'ismount', return_value=False), \
+                patch.object(backup_space, 'expected_bytes') as estimate:
+            with self.assertRaisesRegex(ValueError, 'SSD not attached'):
+                backup_space.guard(instance, backup_root=folder, create=True)
+            estimate.assert_not_called()
+            self.assertFalse((Path(instance) / 'backups').exists())
 
 
 class NativeSpeedCleanup(unittest.TestCase):

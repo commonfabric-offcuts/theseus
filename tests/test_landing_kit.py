@@ -1654,7 +1654,7 @@ class AdmissionCompatibility(unittest.TestCase):
 
 
 class BackupAndRehearsal(Seat):
-    def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False):
+    def backed_up_board(self, *, with_media=False, unreadable_newer=False, with_people=False, backup_root=None):
         from aim_next import Store, initialize
         from aim_next.profile import write_profile
 
@@ -1727,17 +1727,66 @@ class BackupAndRehearsal(Seat):
                 connection.close()
         self.settings['profile'] = str(profile)
         self.write_config()
-        (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(
-            json.dumps({'instance': str(instance), 'server_profile': profile.name}))
+        settings = {'instance': str(instance), 'server_profile': profile.name}
+        if backup_root is not None:
+            settings['backup_root'] = str(backup_root)
+        (Path(self.settings['coordinator']) / 'deploy-trains.json').write_text(json.dumps(settings))
         folder = self.folder()
         (folder / 'SPEC.json').write_text(json.dumps({'base': head, 'release': 2, 'items': [1]}))
         self.assertFalse((instance / 'backups').exists())
         saved = self.run_kit('backup_live.py', folder)
         self.assertEqual(saved.returncode, 0, saved.stderr)
         backup = json.loads(saved.stdout)['bundle_path']
-        self.assertEqual((instance / 'backups').stat().st_mode & 0o777, 0o700)
+        selected = Path(backup_root) if backup_root is not None else instance / 'backups'
+        self.assertEqual(Path(backup).parent, selected)
+        self.assertEqual(selected.stat().st_mode & 0o777, 0o700)
         self.assertTrue(json.loads((folder / 'BACKUP-VERIFIED.json').read_text())['verified'])
         return live, head, folder, backup, older, newer
+
+    def test_premerge_and_predeploy_write_verified_bundles_to_the_configured_root(self):
+        from aim_next import backup
+        from tools import deploy
+
+        root = self.root / 'backup-volume' / 'backups'
+        root.parent.mkdir()
+        live, _, folder, premerge, _, _ = self.backed_up_board(with_media=True, backup_root=root)
+        instance = Path(self.settings['instance'])
+        config_path = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        raw = json.loads(config_path.read_text())
+        raw.update(live=str(live), port=9599, runner_profile='test.json', runner_id='fixture', routes='routes.json')
+        config_path.write_text(json.dumps(raw))
+        deploy_config = deploy.load_config(config_path)
+        database = instance / 'data.sqlite3'
+        disk = deploy.backup_space.guard(instance, database=database, backup_root=deploy_config.backup_root, create=True)
+        destination = deploy.recheck_backup_volume(deploy_config, disk) / 'pre-deploy-20261210T100000'
+        result = deploy.take_backup(deploy_config, destination, True, database=database)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pre_receipt = json.loads((folder / 'BACKUP-VERIFIED.json').read_text())
+        deploy_receipt = json.loads(result.stdout)
+        self.assertEqual(pre_receipt['bundle_path'], premerge)
+        self.assertEqual(deploy_receipt['bundle_path'], str(destination))
+        for receipt in (pre_receipt, deploy_receipt):
+            verified = backup.inspect(receipt['bundle_path'], expected_digest=receipt['bundle_digest'])
+            self.assertEqual([row['name'] for row in verified['media']], ['fixture'])
+        self.assertEqual(json.loads((folder / 'BACKUP-SPACE.json').read_text())['bundle_path'], premerge)
+        copies = self.root / 'copies'
+        copies.mkdir(mode=0o700)
+        copied = subprocess.run([sys.executable, '-I', str(live / 'bin' / 'aim-next-admin'),
+                                 'dev-copy', '--bundle', deploy_receipt['bundle_path'],
+                                 '--bundle-digest', deploy_receipt['bundle_digest'],
+                                 '--destination', str(copies / 'rollback')], capture_output=True, text=True)
+        self.assertEqual(copied.returncode, 0, copied.stdout + copied.stderr)
+        with sqlite3.connect('file:%s?mode=ro' % (copies / 'rollback' / 'data.sqlite3'), uri=True) as db:
+            self.assertEqual(db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
+        raw['backup_root'] = '/Volumes/theseus-unmounted-test-volume/backups'
+        config_path.write_text(json.dumps(raw))
+        refused_folder = self.folder('1301')
+        shutil.copyfile(folder / 'SPEC.json', refused_folder / 'SPEC.json')
+        refused = self.run_kit('backup_live.py', refused_folder)
+        self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+        self.assertIn('SSD not attached', refused.stderr)
+        self.assertFalse((refused_folder / 'BACKUP-VERIFIED.json').exists())
+        self.assertFalse((instance / 'backups').exists())
 
     def test_fresh_instance_backup_and_rehearsal_use_the_configured_seat(self):
         live, _, folder, backup, older, newer = self.backed_up_board()
