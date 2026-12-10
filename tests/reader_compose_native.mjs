@@ -170,7 +170,7 @@ async function open(p, id, words = id === first ? 'First agent' : 'Second agent'
     // pointer; the cue under it ("Open to read it whole") opens it from there.
     await p.mouse.move(x, y);
     const cue = p.locator(`${card} .message-preview-cue`);
-    if (await cue.count()) await cue.first().click(); else await p.mouse.click(x, y);
+    if (await cue.first().isVisible()) await cue.first().click(); else await p.mouse.click(x, y);
   }
   await until(p, s => document.querySelector('#reader').open && document.querySelector('#source-body').textContent.includes(s), 'the Reader on the message', words)
     .catch(async error => { await picture(p, 'open-failed'); throw Error(`${error.message}: ${await p.evaluate(s => JSON.stringify({ open: document.querySelector('#reader').open, lit: document.querySelector(s)?.className, at: document.activeElement?.id, body: document.querySelector('#source-body').textContent.slice(0, 40) }), card)}`); });
@@ -227,7 +227,7 @@ async function shot(p, name) {
 // what a person sees under the message while reading.
 const controlsUnder = p => p.evaluate(() => {
   const article = document.querySelector('#source-body').getBoundingClientRect();
-  return [...document.querySelectorAll('#reader button, #reader input, #reader textarea, #reader select, #reader [role=button]')]
+  return [...document.querySelectorAll('#reader-composer :is(button, input, textarea, select, [role=button])')]
     .filter(el => el.getClientRects().length && !el.closest('#source-body') && getComputedStyle(el).visibility !== 'hidden')
     .filter(el => el.getBoundingClientRect().top >= article.bottom - 1)
     .map(el => el.id || el.className || el.tagName);
@@ -2200,7 +2200,7 @@ const LONG = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a draft lon
 // the page itself, reach past what shows.
 const sized = (p, which, tolerance = {positionPx:1, overflowPx:4}) => p.evaluate(([which, tolerance]) => {
   const [dialog, composer] = which === 'sheet' ? ['#new-message-sheet', '#inline-composer'] : ['#reader', '#reader-composer'];
-  const d = document.querySelector(dialog), c = document.querySelector(composer), field = c.querySelector('textarea'), send = c.querySelector('.compose-send');
+  const d = document.querySelector(dialog), c = document.querySelector(composer), field = c.querySelector('#inline-writing-body, #writing-body'), send = c.querySelector('.compose-send');
   const box = el => { const b = el.getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), left: Math.round(b.left), right: Math.round(b.right), width: Math.round(b.width), height: Math.round(b.height) }; };
   const view = { top: Math.round(visualViewport.offsetTop), height: Math.round(visualViewport.height), width: innerWidth, innerHeight };
   const shown = el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden';

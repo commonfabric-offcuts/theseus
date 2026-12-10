@@ -38,6 +38,8 @@ dialog#reader[open]:not([data-card-reply]){
   .reading-pane{padding:.8rem 1.25rem 0}
   .reading-pane article{font-size:.95rem;line-height:1.6}
 
+  &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-head{margin:0}
+  &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-head>:not(.review-chips){display:none}
 }
 /* The writing, wherever a reply is written: the Reader's reply and the inline reply on a message card share one
    grammar, the pencil sheet's (the card reply is the same composer, cloned per card in card-replies.mjs). */

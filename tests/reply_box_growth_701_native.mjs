@@ -131,6 +131,10 @@ try {
       const reader = page.locator('#reader[open]');
       const readerComposer = reader.locator('#reader-composer'), readerField = reader.locator('#writing-body');
       await readerField.waitFor();
+      if (width === 390) {
+        assert.equal(await readerComposer.locator('#who-chip').isVisible(), false, 'the reading line stays quiet');
+        assert.equal(await readerComposer.locator('#send-reply').isVisible(), false, 'Send shows once writing starts');
+      }
       if (width === 390) await grow(readerComposer, readerField, 'reader');
       else {
         await readerField.fill(long);
