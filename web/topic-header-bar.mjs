@@ -350,7 +350,7 @@ export class TopicHeaderBar {
 
   async openWait() {
     const topicId = this.topic?.id;
-    if (this.forYou && await this.forYou(this.wait) === true) return;
+    if (this.forYou && (await this.forYou(this.wait)) !== false) return;
     if (!this.wait.isConnected || this.wait.hidden || this.topic?.id !== topicId) return;
     const target = this.askTarget ?? oldestCoverWait(this.coverWaits, id => this.sourceTime(id, this.topic));
     return this.jump(target);

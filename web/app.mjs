@@ -7732,14 +7732,18 @@ async function initialize() {
     feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
     agents: openAgentsTab,
     refresh: () => { participantsPanel?.paint(); if (topic) paintHeader(topic); },
-    forYou: bootstrap.actor_kind === 'human' ? opener => run(async () => {
-      const topicId = topic?.id;
-      const panel = await openForYouWindow();
-      if (!panel || !topicId || topic?.id !== topicId || !opener.isConnected) return false;
-      const shown = topicWithWaitCounts(topic);
-      panel.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
-      return panel.openTopic(opener);
-    }) : null,
+    forYou: bootstrap.actor_kind === 'human' ? async opener => {
+      const topicId = topic?.id, landing = landingSerial;
+      const panel = await run(openForYouWindow);
+      // A newer landing owns the page even if this lazy open later refuses.
+      if (!topicId || topic?.id !== topicId || !opener.isConnected || landingSerial !== landing) return null;
+      if (!panel) return false;
+      return await run(() => {
+        const shown = topicWithWaitCounts(topic);
+        panel.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
+        return panel.openTopic(opener);
+      }) === true;
+    } : null,
     jump: id => run(() => closeTopicAgents(false) && landOnTopicWait(id, ++landingSerial, { fromHeader: true })),
     done: () => topicState?.markDone(),
     sourceTime: (id, record) => record?.asks?.find(ask => ask.message_id === id)?.since_ms ??

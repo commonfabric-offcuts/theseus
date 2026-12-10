@@ -574,6 +574,10 @@ test('the header opens For you when it can and otherwise lands on the existing w
   await TopicHeaderBar.prototype.openWait.call(header);
   assert.deepEqual(opened, ['oldest']);
 
+  header.forYou = async () => null;
+  await TopicHeaderBar.prototype.openWait.call(header);
+  assert.deepEqual(opened, ['oldest']);
+
   header.forYou = async () => {
     header.topic = { id: 'different-topic' };
     return false;
