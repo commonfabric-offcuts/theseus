@@ -5638,7 +5638,8 @@ function paintDossierCounts(answer, paging) {
 function paintAgentAttention(counts, paging, commit) {
   if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
   const waitsChanged = JSON.stringify(paging.agentAttention?.waiting_by_author) !== JSON.stringify(counts.waiting_by_author);
-  const headingChanged = JSON.stringify(paging.agentAttention?.wait_counts) !== JSON.stringify(counts.wait_counts);
+  const headingChanged = paging.agentAttention?.first_ask_id !== counts.first_ask_id ||
+    JSON.stringify(paging.agentAttention?.wait_counts) !== JSON.stringify(counts.wait_counts);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
   if (topic && (headingChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
