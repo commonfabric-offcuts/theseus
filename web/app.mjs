@@ -120,6 +120,7 @@ import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine }
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
 import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
+import { topicWorker } from './topic-agent-roster.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
@@ -1154,6 +1155,7 @@ async function present(presentation, timing = null) {
   if (presentation.surface === 'inline') {
     inline.show(presentation);
     topicAgents?.day?.paintComposer();
+    topicAgents?.page?.topicRoster?.paintFirst();
     if (presentation.editors.reply.openingRecovery) {
       const discoveryStarted = timingCall(timing, 'span', 'recovery_discovery');
       inlineDiscovery = recoverInlineVersions(presentation);
@@ -7504,7 +7506,10 @@ async function initialize() {
     renderPending: () => paintReview(),
     retry: () => run(() => holdCardReplyRestores ? recoverTopicWriting() : retryInline()),
     people: whisperPeople,
-    composerClosed: () => topicAgents?.day?.paintComposer(),
+    composerClosed: () => {
+      topicAgents?.day?.paintComposer();
+      topicAgents?.page?.topicRoster?.paintFirst();
+    },
     recipientsPainted: names => { if (here?.conversation || answering.size) answeredBy(inline, $('inline-composer').querySelector('.audience'), names, Boolean(here?.conversation)); },
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
@@ -8200,7 +8205,9 @@ async function initialize() {
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
-  restoreTopicAgents(teamAgentArrival);
+  const pickTopicAgents = !anchored && !pageAnchor && !atUnread && !atLatest && emptyTopicForFirstMessage() &&
+    managesTopic(topic, bootstrap.actor) && !views.participants.some(topicWorker);
+  restoreTopicAgents(teamAgentArrival ?? (pickTopicAgents ? {} : null));
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
   // This run's first marks read establishes what its reading act may clear.
@@ -8215,7 +8222,7 @@ async function initialize() {
       finishLinkedOpening();
       return;
     }
-    writeTopicOnArrival({ route, topic, registry, shell, field: inline.field, current: still });
+    writeTopicOnArrival({ route, topic, registry, shell, field: pickTopicAgents ? null : inline.field, current: still });
     const landOnUnread = () => {
       if (!still()) return;
       // Pressing the unread count in the phone drawer closes it like any move.
@@ -9302,6 +9309,7 @@ function closeTopicAgents(restore = true, force = false) {
     showing.page?.management?.pinUndoBefore(showing.host);
   }
   topicAgents = null;
+  inline?.hideFirstMessage(showing.page?.topicRoster?.firstHost);
   showing.refresh?.dispose();
   showing.day?.dispose();
   showing.cards?.dispose();
@@ -9487,6 +9495,10 @@ function restoreTopicAgents(arrival) {
   if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
+function emptyTopicForFirstMessage() {
+  return topic?.kind === 'topic' && !topic.archived && views.messageTarget === null;
+}
+
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
   creation = false, returnToAgents = false, returnToTeam = false, waiting = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
@@ -9572,6 +9584,22 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
       roster: {
+        firstMessage: !returnToTeam && topic.kind === 'topic' ? {
+          empty: emptyTopicForFirstMessage,
+          paint: (slot, people) => {
+            if (!current() || showing.day || showing.directMember ||
+                (!emptyTopicForFirstMessage() || !people.length) && !inline.awaitingFirstMessage(slot)) {
+              inline.hideFirstMessage(slot);
+              return;
+            }
+            inline.showFirstMessage(slot, {
+              people, title: topic.title, current, leave: () => closeTopicAgents(false),
+              openSent: message => {
+                if (current() && closeTopicAgents(false)) return jumpOpenDossier(message);
+              },
+            });
+          },
+        } : null,
         state: () => ({
           people: participantsPanel?.presentPeople() ?? [],
           busy: participantsPanel?.busy,
@@ -9653,6 +9681,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     showing.day?.dispose();
     page.closeSheet();
     page.management?.pinUndoBefore(list);
+    inline.hideFirstMessage(page.topicRoster?.firstHost);
     list.hidden = true;
     document.body.dataset.agentDay = '';
     const dayCards = new CardViews({ host, ...cardOptions });
@@ -9669,6 +9698,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       showing.day = null;
       list.hidden = false;
       delete document.body.dataset.agentDay;
+      page.topicRoster?.paintFirst();
       const focus = fromList.isConnected ? fromList : page.back;
       focus.focus({ preventScroll: true });
     };
@@ -9756,6 +9786,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const loaded = await page.load();
     if (loaded) {
       showing.directMember = null;
+      page.topicRoster?.paintFirst();
       if (document.activeElement === page.back) showing.focusGridMember();
       else showing.gridMember = null;
     }
