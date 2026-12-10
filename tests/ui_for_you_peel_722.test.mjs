@@ -1,0 +1,260 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ForYouWindow } from '../web/for-you-window.mjs';
+import { MessageWindows } from '../web/message-windows.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
+
+function makeEnv(items) {
+  const doc = escapeDocument();
+  doc.visibilityState = 'visible';
+  let timerId = 1;
+  const timers = new Map();
+  const win = doc.defaultView;
+  Object.assign(win, {
+    innerWidth: 1280,
+    innerHeight: 880,
+    Element: doc.body.constructor,
+    CSS: { escape: value => String(value) },
+    getSelection: () => ({ rangeCount: 0, isCollapsed: true, removeAllRanges() {} }),
+    matchMedia: query => ({
+      matches: !query.includes('reduce') ? true : true,
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+    setTimeout: (fn, ms) => { const id = timerId++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: id => { timers.delete(id); },
+    requestAnimationFrame: fn => { fn(0); return 1; },
+    cancelAnimationFrame() {},
+  });
+  const layer = doc.createElement('div');
+  layer.id = 'message-windows';
+  layer.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1280, bottom: 880, width: 1280, height: 880 });
+  doc.body.append(layer);
+
+  const popped = new Set();
+  const calls = [];
+  let answer = { count: items.length, next_cursor: null, items };
+  const fy = new ForYouWindow({
+    layer,
+    read: async () => answer,
+    reader: 'tony',
+    nameOf: id => id,
+    colorOf: () => 'blue',
+    current: () => true,
+    boundary: () => ({ right: 1268, bottom: 868, observe: [], below: null }),
+    navigate: (target, title) => calls.push({ kind: 'navigate', target, title }),
+    accept: async () => true,
+    reply: async () => {},
+    keepReply: async () => true,
+    popOut: async (item, detail) => {
+      calls.push({ kind: 'popOut', item, detail });
+      if (item.topic_id === 't1') {
+        popped.add(item.wait.ask_id ?? item.wait.message_id);
+        fy.syncPoppedOut();
+        return true;
+      }
+      return true;
+    },
+    isPoppedOut: item => item.topic_id === 't1' && popped.has(item.wait.ask_id ?? item.wait.message_id),
+    changed: () => {},
+    dismissed: new Map(),
+    notice: error => { throw error; },
+  });
+  return { doc, win, layer, fy, popped, calls, timers, setAnswer: next => { answer = next; } };
+}
+
+function dispatch(target, type, props = {}) {
+  let defaultPrevented = false, stopped = false;
+  const event = {
+    type,
+    target,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+    ...props,
+    preventDefault() { defaultPrevented = true; },
+    stopPropagation() { stopped = true; },
+    stopImmediatePropagation() { stopped = true; },
+    get defaultPrevented() { return defaultPrevented; },
+  };
+  for (let current = target; current && !stopped; current = current.parent ?? (current !== target.ownerDocument ? target.ownerDocument : null)) {
+    event.currentTarget = current;
+    for (const entry of current.events?.get(type) ?? []) {
+      if (entry.signal?.aborted) continue;
+      entry.fn(event);
+      if (stopped) break;
+    }
+  }
+  return event;
+}
+
+const sampleItems = () => [
+  {
+    root_id: 'r1', topic_id: 't1', topic_title: 'Here', workspace_id: 'w1', outcome_color: 'blue',
+    title: 'Same-topic wait', cover_revision: 1,
+    wait: { kind: 'ask', message_id: 'm1', ask_id: 'm1', revision: 1, author_id: 'agent-a', sent_ms: 1000,
+      text: 'Ship tonight?', options: ['Tonight', 'Tomorrow'], default: 'Tonight' },
+  },
+  {
+    root_id: 'r2', topic_id: 't2', topic_title: 'Elsewhere', workspace_id: 'w1', outcome_color: 'violet',
+    title: 'Other-topic wait', cover_revision: 1,
+    wait: { kind: 'preview', message_id: 'm2-reply', revision: 1, author_id: 'agent-b', sent_ms: 900,
+      text: 'Review the preview' },
+  },
+];
+
+test('pressing ⧉ pops out a same-topic row, removes it while popped out, and restores it when brought back unanswered', async () => {
+  const env = makeEnv(sampleItems());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+
+  const row1 = env.fy.rows.get('r1').element;
+  const pop = row1.querySelector('.for-you-pop');
+  assert.ok(pop, 'renders the ⧉ pop-out button');
+  assert.equal(pop.textContent, '⧉');
+  assert.equal(pop.title, 'Pop out (drag the header too)');
+  assert.equal(pop.getAttribute('aria-label'), 'Pop out message');
+
+  pop.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].kind, 'popOut');
+  assert.equal(env.calls[0].item.root_id, 'r1');
+  assert.equal(row1.hidden, true, 'popped-out row leaves the visible For you list');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Bringing the window back unanswered restores the row and count.
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, false, 'unanswered row returns when its message window closes');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  env.fy.dispose();
+});
+
+test('popping out the only row hides For you without claiming Nothing needs you, and bringing it back restores its unfolded state', async () => {
+  const env = makeEnv([sampleItems()[0]]);
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  assert.equal(env.fy.frame.panel.hidden, false);
+  assert.equal(env.fy.empty.hidden, true);
+
+  const row1 = env.fy.rows.get('r1').element;
+  row1.querySelector('.for-you-pop').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(env.fy.frame.panel.hidden, true, 'window steps aside while its only wait is popped out');
+  assert.equal(env.fy.frame.state.folded, false, 'preserves unfolded state for Bring back');
+
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, false, 'window reappears when the unanswered wait is brought back');
+  assert.equal(env.fy.frame.state.folded, false);
+  assert.equal(row1.hidden, false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.dispose();
+});
+
+test('dragging a row header inside For you does nothing, while dragging it outside pops out at the drop point', async () => {
+  const env = makeEnv(sampleItems());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  env.fy.frame.panel.getBoundingClientRect = () => ({ left: 916, top: 500, right: 1260, bottom: 860, width: 344, height: 360 });
+  const row2 = env.fy.rows.get('r2').element;
+  row2.getBoundingClientRect = () => ({ left: 924, top: 640, right: 1252, bottom: 740, width: 328, height: 100 });
+  const meta = row2.querySelector('.agent-card-wait-meta');
+
+  // Drag ending inside the For you panel does nothing.
+  dispatch(meta, 'pointerdown', { clientX: 980, clientY: 652 });
+  dispatch(env.doc, 'pointermove', { clientX: 960, clientY: 670 });
+  assert.ok(env.layer.querySelector('.for-you-drag-ghost'), 'creates drag ghost after >6px movement');
+  assert.equal(env.layer.querySelector('.for-you-drag-ghost').hasAttribute('data-out'), false);
+  dispatch(env.doc, 'pointerup', { clientX: 960, clientY: 670 });
+  assert.equal(env.layer.querySelector('.for-you-drag-ghost'), null, 'removes ghost on release');
+  assert.equal(env.calls.length, 0, 'release inside For you triggers no pop-out');
+
+  // Drag ending outside the For you panel calls popOut with the drop coordinates.
+  dispatch(meta, 'pointerdown', { clientX: 980, clientY: 652 });
+  dispatch(env.doc, 'pointermove', { clientX: 540, clientY: 680 });
+  const ghost = env.layer.querySelector('.for-you-drag-ghost');
+  assert.ok(ghost?.hasAttribute('data-out'), 'marks ghost data-out once outside For you');
+  dispatch(env.doc, 'pointerup', { clientX: 540, clientY: 680 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.layer.querySelector('.for-you-drag-ghost'), null);
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].item.root_id, 'r2');
+  assert.deepEqual(env.calls[0].detail.point, { x: 540, y: 680, grabX: 56, grabY: 12 });
+  env.fy.dispose();
+});
+
+test('MessageWindows.beside places For you pop-outs beside the For you panel and at least 12px above the composer, shifting left when needed', () => {
+  const host = {
+    list: { getBoundingClientRect: () => ({ left: 264, right: 980, top: 80, bottom: 800 }) },
+    win: { innerWidth: 1280, innerHeight: 880 },
+    windows: new Map(),
+  };
+  const placed = MessageWindows.prototype.beside.call(
+    host,
+    { top: 560 },
+    { width: 400, height: 220 },
+    {},
+    { left: 916, right: 1260, top: 500, bottom: 860 },
+    { left: 315, right: 940, top: 468, height: 140 }
+  );
+  assert.equal(placed.x, 504, 'places 400px window 12px to the left of For you (916 - 400 - 12)');
+  assert.equal(placed.y, 236, 'lifts window so bottom edge sits 12px above composer top (468 - 220 - 12)');
+
+  // When there is no vertical room above the composer, shifts left of the composer first if room exists.
+  const shifted = MessageWindows.prototype.beside.call(
+    host,
+    { top: 300 },
+    { width: 320, height: 260 },
+    {},
+    { left: 916, right: 1260, top: 500, bottom: 860 },
+    { left: 480, right: 900, top: 200, height: 140 }
+  );
+  assert.equal(shifted.x, 148, 'shifts 12px left of the composer (480 - 320 - 12) when vertical room above composer is insufficient');
+});
+
+test('explicit Close For you stays closed across feed pop-out/return and settling never says Nothing needs you while a wait is popped out', async () => {
+  const env = makeEnv([
+    sampleItems()[0],
+    {
+      root_id: 'r3', topic_id: 't1', topic_title: 'Here', workspace_id: 'w1', outcome_color: 'blue',
+      title: 'Second same-topic wait', cover_revision: 1,
+      wait: { kind: 'ask', message_id: 'm3', ask_id: 'm3', revision: 1, author_id: 'agent-b', sent_ms: 950,
+        text: 'Keep second?', options: ['Keep', 'Drop'], default: 'Keep' },
+    },
+  ]);
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+
+  // Pop out r1, then settle r3: header byline must not claim Nothing needs you while r1 is popped out.
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  await env.fy.settle(env.fy.rows.get('r3'), 'Keep');
+  assert.notEqual(env.fy.frame.byline.textContent, ' — Nothing needs you');
+  assert.equal(env.fy.empty.hidden, true);
+
+  // Now with only r1 remaining and unpopped, explicitly close For you, then pop/return r1 from the feed: For you stays closed.
+  env.fy.rows.delete('r3');
+  env.setAnswer({ count: 1, next_cursor: null, items: [sampleItems()[0]] });
+  env.popped.delete('m1');
+  await env.fy.load();
+  assert.equal(env.fy.frame.panel.hidden, false);
+  await env.fy.close();
+  assert.equal(env.fy.frame.panel.hidden, true);
+
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, true);
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, true, 'explicitly closed For you does not reopen on unchanged feed Bring back');
+  env.fy.dispose();
+});
+

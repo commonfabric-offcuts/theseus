@@ -28,9 +28,9 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintAgentPill, closeAgentCard }) {
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintAgentPill, closeAgentCard });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintAgentPill, closeAgentCard, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -232,10 +232,14 @@ export class MessageWindows {
   }
   writingChanged(id) { this.moved.get(id)?.window.record?.settleGrouping(); }
   isMoved(id) { return this.moved.has(id); }
+  isPoppedOut(id) {
+    const moved = this.moved.get(id);
+    return Boolean(this.windows.has(id) || (moved && !moved.window.cover));
+  }
   placeholder(id) { return this.moved.get(id)?.line; }
   replyHost(id) { return this.moved.get(id)?.footer ?? this.windows.get(id)?.footer; }
 
-  open(id, { rect, point, saved, focus = true, load = true } = {}) {
+  open(id, { rect, fromPanel = null, avoidComposer = null, point, saved, focus = true, load = true, save = false } = {}) {
     const item = this.messages().get(id);
     if (!this.desktop.matches || !this.eligible(item)) return null;
     const existing = this.moved.get(id);
@@ -262,7 +266,8 @@ export class MessageWindows {
     this.add(index);
     this.move(index, item, entry, true, existing);
     this.paint(index);
-    this.place(index, { rect, point, saved, focus });
+    this.place(index, { rect, fromPanel, avoidComposer, point, saved, focus, save });
+    this.windowsChanged();
     if (load) void this.loadHistory(index);
     return index;
   }
@@ -397,7 +402,8 @@ export class MessageWindows {
     this.readSizes?.observe(index.body);
   }
 
-  place(index, { rect, point, saved, focus }) {
+  place(index, { rect, fromPanel = null, avoidComposer = null, point, saved, focus, save = false }) {
+    const readComposer = () => typeof avoidComposer === 'function' ? avoidComposer() : avoidComposer;
     const box = index.panel.getBoundingClientRect();
     let place = saved;
     if (!place && point) {
@@ -406,12 +412,17 @@ export class MessageWindows {
       const grabY = point.grabY + (header ? header.top - box.top : 0);
       place = { x: point.x - clamp(grabX, 12, box.width - 12), y: point.y - grabY };
     }
-    place ??= this.beside(rect ?? this.list.getBoundingClientRect(), box, index);
+    place ??= this.beside(rect ?? this.list.getBoundingClientRect(), box, index, fromPanel, readComposer());
     this.position(index, place.x, place.y, true);
     this.sync();
     this.layout();
+    if (!saved && !point && avoidComposer) {
+      const settledBox = index.panel.getBoundingClientRect();
+      const settled = this.beside(rect ?? this.list.getBoundingClientRect(), settledBox, index, fromPanel, readComposer());
+      this.position(index, settled.x, settled.y, true);
+    }
     this.front(index);
-    if (!point) this.save();
+    if (!point || save) this.save();
     if (focus && !index.panel.contains(this.doc.activeElement)) index.title.focus({ preventScroll: true });
   }
 
@@ -600,14 +611,31 @@ export class MessageWindows {
     index.history.disabled = Boolean(index.loading);
   }
 
-  beside(rect, box, index) {
+  beside(rect, box, index, fromPanel = null, avoidComposer = null) {
     const feed = this.list.getBoundingClientRect();
-    let x = clamp(feed.right + 12, 8, this.win.innerWidth - box.width - 8);
-    let y = clamp(rect.top, 8, this.win.innerHeight - box.height - 8);
+    const preferredX = fromPanel
+      ? (fromPanel.left - box.width - 12 >= 8 ? fromPanel.left - box.width - 12 : fromPanel.right + 12)
+      : feed.right + 12;
+    let x = clamp(preferredX, 8, this.win.innerWidth - box.width - 8);
+    const composerVisible = Boolean(
+      avoidComposer && avoidComposer.height > 0 && avoidComposer.top > 0 && avoidComposer.top < this.win.innerHeight
+    );
+    const overlapsComposerX = candidateX =>
+      composerVisible && candidateX < avoidComposer.right && candidateX + box.width > avoidComposer.left;
+    const composerMaxY = composerVisible ? avoidComposer.top - box.height - 12 : Infinity;
+    if (overlapsComposerX(x) && composerMaxY < 8) {
+      if (avoidComposer.left - box.width - 12 >= 8) x = avoidComposer.left - box.width - 12;
+      else x = 8;
+    }
+    const maxYFor = candidateX =>
+      overlapsComposerX(candidateX) ? Math.max(8, composerMaxY) : this.win.innerHeight - box.height - 8;
+    let y = clamp(rect.top, 8, maxYFor(x));
     for (const other of this.windows.values()) {
       if (other !== index && Math.abs(other.x - x) < 35 && Math.abs(other.y - y) < 40) {
         x = clamp(x - 24, 8, this.win.innerWidth - box.width - 8);
-        y = clamp(y + 42, 8, this.win.innerHeight - box.height - 8);
+        const limitY = maxYFor(x);
+        const nextY = y + 42 <= limitY ? y + 42 : y - 42;
+        y = clamp(nextY, 8, limitY);
       }
     }
     return { x, y };
@@ -722,6 +750,7 @@ export class MessageWindows {
     this.readSizes?.unobserve(index.body);
     index.panel.remove();
     this.layout();
+    this.windowsChanged();
     this.scheduleReading();
     if (save) this.save();
     if (focus) {
@@ -801,8 +830,10 @@ export class MessageWindows {
       });
       for (const item of index.thread) if (!wanted.has(item.id)) wanted.set(item.id, index);
     }
+    let poppedChanged = false;
     for (const [id, record] of this.moved) {
       if (wanted.get(id) === record.window && this.entry(id) === record.entry) continue;
+      if (!record.window.cover) poppedChanged = true;
       this.returnCard(id); record.line.remove();
     }
     for (const index of messageWindows) {
@@ -810,7 +841,10 @@ export class MessageWindows {
       for (const item of index.thread) {
         if (!this.moved.has(item.id)) {
           const entry = this.materialize(item);
-          if (entry?.isConnected) this.move(index, item, entry, item.id === index.id);
+          if (entry?.isConnected) {
+            this.move(index, item, entry, item.id === index.id);
+            poppedChanged = true;
+          }
         }
         const record = this.moved.get(item.id);
         if (!record) continue;
@@ -824,6 +858,7 @@ export class MessageWindows {
     }
     for (const index of coverWindows) this.paintCoverThread(index, wanted, arrivals);
     if (rememberedUnread) this.save();
+    if (poppedChanged) this.windowsChanged();
   }
 
   paintCoverThread(index, wanted, arrivals) {

@@ -7838,6 +7838,7 @@ async function initialize() {
           { background: true, pin: id });
       },
       notice: status,
+      windowsChanged: () => forYouWindow?.syncPoppedOut(),
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
       paintAuthor: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
@@ -8826,6 +8827,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
+      if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false)) return false;
       if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
         question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
@@ -9960,7 +9962,39 @@ async function openForYouWindow() {
       }
       await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope });
     },
-    keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item)),
+    keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
+    popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {
+      if (!current()) return false;
+      if (item.topic_id === topic?.id && !closeTopicAgents(false)) return false;
+      const id = sourceOf(item);
+      if (messageWindows && item.topic_id === topic?.id && messageWindows.current() && messageWindows.desktop.matches) {
+        if (!messageWindows.isPoppedOut(id) && !messageWindows.canOpen()) return false;
+        if (cardReplies.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
+        if (!current() || !messageWindows.current()) return false;
+        if (!feedMessages().has(id)) {
+          const loaded = await loadDossierMembers(item.root_id, null, id === item.root_id ? null : id,
+            () => current() && messageWindows.current(), null, { background: false, pin: id });
+          if (!loaded || !current() || !messageWindows.current()) return false;
+        }
+        const avoidComposer = () => {
+          const cBox = composer.getBoundingClientRect();
+          const sBox = $('inline-send').getBoundingClientRect();
+          const composerTop = [cBox, sBox].filter(r => r.height && r.top > 0 && r.top < innerHeight)
+            .reduce((edge, r) => Math.min(edge, r.top), Infinity);
+          return Number.isFinite(composerTop)
+            ? { left: cBox.width ? cBox.left : sBox.left, right: Math.max(cBox.right, sBox.right), top: composerTop, height: Math.max(cBox.height, sBox.height) }
+            : null;
+        };
+        return Boolean(messageWindows.open(id, { rect, fromPanel, avoidComposer, point, focus: true, save: true }));
+      }
+      if (cardReplies.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
+      if (!current()) return false;
+      const target = { ...topicTarget(item.topic_id, id), land: item.wait.ask_id ? 'question' : true };
+      return openDestination(target, item.title, opener);
+    },
+    isPoppedOut: item => Boolean(
+      messageWindows && item.topic_id === topic?.id && messageWindows.isPoppedOut(sourceOf(item))
+    ),
     changed: () => {
       if (messageWindows) messageWindows.scheduleReading();
       else if (!readingFrame) readingFrame = requestAnimationFrame(() => {

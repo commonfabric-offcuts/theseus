@@ -26,9 +26,9 @@ function node(doc, tag, className, words = '') {
 
 export class ForYouWindow {
   constructor({ layer, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
-    changed, dismissed, notice }) {
+    popOut = null, isPoppedOut = () => false, changed, dismissed, notice }) {
     Object.assign(this, { layer, read, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
-      changed, dismissed, notice });
+      popOut, isPoppedOut, changed, dismissed, notice });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktop);
@@ -49,6 +49,20 @@ export class ForYouWindow {
     this.doc.addEventListener('visibilitychange', () => {
       if (this.doc.visibilityState === 'visible') this.refresh();
     }, options);
+    this.doc.addEventListener('pointermove', event => this.moveTear(event), options);
+    for (const kind of ['pointerup', 'pointercancel']) {
+      this.doc.addEventListener(kind, event => this.endTear(event), options);
+    }
+    this.layer.addEventListener('lostpointercapture', event => {
+      if (this.tear?.pointerId === event.pointerId) this.cancelTear();
+    }, options);
+    this.win.addEventListener('blur', () => this.cancelTear(), options);
+    this.doc.addEventListener('click', event => {
+      if (!this.suppressTearClick) return;
+      this.suppressTearClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { ...options, capture: true });
     this.stop = live?.listen(event => {
       if (event.kind === 'refused') this.fence();
       else if (refreshesContent(event)) this.refresh();
@@ -74,11 +88,25 @@ export class ForYouWindow {
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
   }
 
+  hiddenRow(item) {
+    return item.root_id === this.root || Boolean(this.isPoppedOut(item));
+  }
+
+  shownCount() {
+    const popped = [...this.rows.values()]
+      .filter(row => !row.result && row.item.root_id !== this.root && this.isPoppedOut(row.item)).length;
+    return Math.max(0, this.count - popped);
+  }
+
+  syncPoppedOut() {
+    if (!this.fenced && this.available()) this.paint();
+  }
+
   setCurrent(root) {
     if (root === this.root) return;
     this.root = root;
     ++this.serial;
-    for (const row of this.rows.values()) row.element.hidden = row.item.root_id === root;
+    for (const row of this.rows.values()) row.element.hidden = !row.result && this.hiddenRow(row.item);
     this.refresh();
   }
 
@@ -145,6 +173,7 @@ export class ForYouWindow {
     frame.dockedPosition = (width, height) => this.docked ? this.position(width, height) : null;
     this.docked = true;
     this.list = node(this.doc, 'div', 'for-you-list');
+    this.list.addEventListener('pointerdown', event => this.startTear(event), { signal: this.listeners.signal });
     this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
     this.empty.setAttribute('role', 'status');
     this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
@@ -206,10 +235,26 @@ export class ForYouWindow {
 
   paint() {
     if (this.fenced || !this.available()) return;
-    const visible = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
+    const activeRows = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
+    const poppedCount = activeRows.filter(row => this.isPoppedOut(row.item)).length;
+    const visible = activeRows.filter(row => !this.isPoppedOut(row.item));
+    const settling = [...this.rows.values()].some(row => row.result);
+    const shownCount = Math.max(0, this.count - poppedCount);
     const first = visible[0]?.item;
-    if (this.closed && (!first || visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
+    if (this.closed && ((!activeRows.length && !(shownCount > 0 && this.cursor != null)) ||
+        visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
     if (first && this.closed) return;
+    if (!first && !settling && poppedCount > 0 && shownCount > 0 && this.cursor != null && !this.autoPaging) {
+      this.autoPaging = true;
+      this.wantsMore = true;
+      this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
+    }
+    if (!first && !settling && poppedCount > 0 && !(shownCount > 0 && this.cursor != null)) {
+      this.win.clearTimeout(this.emptyTimer);
+      this.emptyTimer = null;
+      if (this.frame && !this.frame.panel.hidden) this.hide();
+      return;
+    }
     if ((!this.frame || this.frame.panel.hidden) && !first) return;
     const frame = this.frame ?? this.create();
     const wasHidden = frame.panel.hidden;
@@ -221,17 +266,22 @@ export class ForYouWindow {
     if (first) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
-      frame.setName(this.count ? `For you · ${this.count}` : 'For you');
-      frame.byline.textContent = this.count ? ` — ${this.nameOf(first.wait.author_id)}: ${first.wait.text}` : '';
+      frame.setName(shownCount ? `For you · ${shownCount}` : 'For you');
+      frame.byline.textContent = shownCount ? ` — ${this.nameOf(first.wait.author_id)}: ${first.wait.text}` : '';
+    } else if (shownCount > 0 && this.cursor != null) {
+      this.win.clearTimeout(this.emptyTimer);
+      this.emptyTimer = null;
+      frame.setName(`For you · ${shownCount}`);
+      frame.byline.textContent = '';
     } else {
       frame.setName('For you');
-      frame.byline.textContent = ' — Nothing needs you';
+      frame.byline.textContent = poppedCount ? '' : ' — Nothing needs you';
     }
-    this.empty.hidden = Boolean(first || [...this.rows.values()].some(row => row.result));
+    this.empty.hidden = Boolean(first || settling || poppedCount > 0 || (shownCount > 0 && this.cursor != null));
     this.moreRows.hidden = this.cursor == null;
     const ordered = [...this.rows.values()];
     for (const [index, row] of ordered.entries()) {
-      row.element.hidden = row.item.root_id === this.root;
+      row.element.hidden = !row.result && this.hiddenRow(row.item);
       if (row.element !== this.list.children[index]) this.list.insertBefore(row.element, this.list.children[index] ?? null);
     }
     for (const element of [...this.list.children]) {
@@ -241,12 +291,12 @@ export class ForYouWindow {
     if (!this.empty.hidden && this.emptyTimer == null) {
       this.emptyTimer = this.win.setTimeout(() => {
         this.emptyTimer = null;
-        if (this.count > 0 || !this.frame) return;
+        if (this.shownCount() > 0 || !this.frame) return;
         frame.state.folded = true;
         frame.place();
         if (this.motion.matches) this.hide();
         else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
-          .then(() => { if (this.count === 0) this.hide(); }, () => {});
+          .then(() => { if (this.shownCount() === 0) this.hide(); }, () => {});
       }, emptyTime);
     }
   }
@@ -322,6 +372,17 @@ export class ForYouWindow {
       event.preventDefault();
       if (context.current()) this.navigate(target, title, link);
     };
+    const pop = node(doc, 'button', 'for-you-pop', '⧉');
+    pop.title = 'Pop out (drag the header too)';
+    pop.setAttribute('aria-label', 'Pop out message');
+    pop.onclick = () => {
+      if (!context.current() || pop.disabled || !this.popOut) return;
+      pop.disabled = true;
+      status.textContent = '';
+      Promise.resolve(this.peel(entry, { opener: pop }))
+        .catch(error => { if (element.isConnected) status.textContent = error.message; })
+        .finally(() => { pop.disabled = false; });
+    };
     const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
     dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
     dismiss.onclick = () => {
@@ -331,9 +392,112 @@ export class ForYouWindow {
         this.settle(entry, '', false);
       }).catch(error => { status.textContent = error.message; });
     };
-    footer.append(link, dismiss);
+    footer.append(link, pop, dismiss);
     card.append(actions, status, host, footer);
     return entry;
+  }
+
+  async peel(entry, { point = null, opener = null } = {}) {
+    const { item, element } = entry;
+    if (!this.available() || !element.isConnected || entry.result || entry.superseded || !this.popOut) return false;
+    const rect = element.getBoundingClientRect();
+    const fromPanel = this.frame && !this.frame.panel.hidden ? this.frame.panel.getBoundingClientRect() : null;
+    return this.popOut(item, { point, rect, fromPanel, opener: opener ?? element });
+  }
+
+  startTear(event) {
+    this.suppressTearClick = false;
+    if (this.tear || !this.popOut || event.button !== 0 || event.pointerType === 'touch' || !this.available()) return;
+    const meta = event.target.closest('.agent-card-wait-meta');
+    if (!meta || !this.list?.contains(meta) || event.target.closest('a, button, input, textarea, [contenteditable]')) return;
+    const rowElement = meta.closest('.for-you-list-row');
+    const entry = rowElement && this.rows.get(rowElement.dataset.dossier);
+    if (!entry || entry.element !== rowElement || entry.result || entry.superseded || rowElement.hidden) return;
+    const box = rowElement.getBoundingClientRect();
+    this.tear = {
+      pointerId: event.pointerId,
+      entry,
+      row: rowElement,
+      startX: event.clientX,
+      startY: event.clientY,
+      grabX: event.clientX - box.left,
+      grabY: event.clientY - box.top,
+      width: box.width,
+      active: false,
+      out: false,
+      ghost: null,
+    };
+    event.preventDefault();
+  }
+
+  moveTear(event) {
+    const tear = this.tear;
+    if (!tear || tear.pointerId !== event.pointerId) return;
+    if (!this.available() || !tear.row.isConnected || tear.entry.result || tear.entry.superseded ||
+        !this.frame || this.frame.panel.hidden) {
+      this.cancelTear();
+      return;
+    }
+    const dx = event.clientX - tear.startX, dy = event.clientY - tear.startY;
+    if (!tear.active) {
+      if (Math.hypot(dx, dy) <= 6) return;
+      tear.active = true;
+      this.menu?.close(false);
+      this.win.getSelection()?.removeAllRanges();
+      const ghost = tear.row.cloneNode(true);
+      ghost.className = 'for-you-drag-ghost';
+      ghost.removeAttribute('data-dossier');
+      ghost.setAttribute('aria-hidden', 'true');
+      for (const descendant of ghost.querySelectorAll('[id]')) descendant.removeAttribute('id');
+      ghost.style.width = `${Math.round(tear.width)}px`;
+      this.layer.append(ghost);
+      tear.ghost = ghost;
+      tear.row.classList.add('for-you-tearing');
+      if (this.layer.setPointerCapture) {
+        try {
+          this.layer.setPointerCapture(event.pointerId);
+          tear.captured = true;
+        } catch {}
+      }
+    }
+    const panelBox = this.frame.panel.getBoundingClientRect();
+    tear.out = event.clientX < panelBox.left - 6 || event.clientX > panelBox.right + 6 ||
+      event.clientY < panelBox.top - 6 || event.clientY > panelBox.bottom + 6;
+    tear.ghost.toggleAttribute('data-out', tear.out);
+    const layerBox = this.layer.getBoundingClientRect();
+    const x = Math.round(event.clientX - tear.grabX - layerBox.left);
+    const y = Math.round(event.clientY - tear.grabY - layerBox.top);
+    tear.ghost.style.transform = `translate3d(${x}px,${y}px,0)`;
+    event.preventDefault();
+  }
+
+  cancelTear() {
+    const tear = this.tear;
+    if (!tear) return;
+    this.tear = null;
+    if (tear.captured) {
+      try { this.layer.releasePointerCapture?.(tear.pointerId); } catch {}
+    }
+    tear.ghost?.remove();
+    tear.row.classList.remove('for-you-tearing');
+  }
+
+  endTear(event) {
+    const tear = this.tear;
+    if (!tear || tear.pointerId !== event.pointerId) return;
+    const { active, out, entry, grabX, grabY } = tear;
+    this.cancelTear();
+    if (!active) return;
+    this.suppressTearClick = true;
+    this.win.setTimeout(() => { this.suppressTearClick = false; }, 0);
+    if (out && event.type === 'pointerup') {
+      Promise.resolve(this.peel(entry, {
+        point: { x: event.clientX, y: event.clientY, grabX, grabY },
+      })).catch(error => {
+        if (entry.status && entry.element.isConnected) entry.status.textContent = error.message;
+        else this.notice?.(error);
+      });
+    }
   }
 
   async settle(row, words, showReceipt = true) {
@@ -375,11 +539,14 @@ export class ForYouWindow {
     for (const row of this.rows.values()) {
       if (!await this.keepReply(row.item)) return;
     }
-    this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
+    this.closed = new Set([...this.rows.values()]
+      .filter(row => !row.result && !this.hiddenRow(row.item))
+      .map(row => this.key(row.item)));
     this.hide();
   }
 
   hide() {
+    this.cancelTear();
     this.menu?.close(false);
     if (this.frame) this.frame.panel.hidden = true;
     this.changed();
@@ -392,6 +559,7 @@ export class ForYouWindow {
   }
 
   dispose() {
+    this.cancelTear();
     this.listeners.abort();
     this.stop?.();
     this.win.clearTimeout(this.refreshTimer);
