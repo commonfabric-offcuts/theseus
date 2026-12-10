@@ -820,6 +820,43 @@ class DayCoverCase(PipelineCase):
         print(f"Day-cover history: {len(before)} revisions and {sum(size for _, size in before)} bytes → "
               f"{len(after)} revisions and {sum(size for _, size in after)} bytes.")
 
+    def test_moved_day_cover_keeps_quotes_from_its_original_topic(self):
+        self.build_topic("destination")
+        self.build_topic("third-topic")
+        elsewhere = self.build_topic("unrelated-topic")
+        self.committed(self.save_draft("unrelated-writing", elsewhere, "unrelated-topic", "Another dossier's draft"))
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE drafts SET payload=json_set(payload,'$.quotes','x') WHERE id='unrelated-writing'")
+        self.committed(self.bind(self.root))
+        self.seed_automatic_history(1, 85)
+        saved_quote, prepared_quote = self.cover_quote(5), self.cover_quote(9)
+        reply = self.committed(self.command("message.post", {
+            "body": "Another reply editor", "reply_to": self.root,
+        }, {"topic_id": "t1"}))["message_id"]
+        self.save_cover_quote("saved-before-move", self.opening, saved_quote)
+        self.save_cover_quote("prepared-before-move", {"kind": "message", "id": reply}, prepared_quote)
+        self.committed(self.prepare("prepared-before-move", "t1", submission="prepared-move", send_op="send-prepared-move"))
+
+        def move(previous, destination, revision):
+            self.committed(self.command("stack.move", {"topic_id": destination}, {"message_id": self.root},
+                                        {"source_topic_id": previous, "move_revision": revision}))
+            self.committed(self.bind(self.root, revision=revision + 1))
+
+        move("t1", "destination", 0)
+        move("destination", "third-topic", 1)
+        before = self.cover_history()
+        self.renew_batch(5, check_sizes=True)
+        self.assertLess(len(self.cover_history()), len(before))
+        self.assertNotIn(2, [revision for revision, _ in self.cover_history()])
+        move("third-topic", "t1", 2)
+
+        self.committed(self.prepare("saved-before-move", "t1", submission="saved-move", send_op="send-saved-move"))
+        for key, quote in (("prepared-move", prepared_quote), ("saved-move", saved_quote)):
+            with self.subTest(submission=key):
+                sent = self.committed(self.command("message.send", {"submission_id": key},
+                                                   {"topic_id": "t1"}, op="send-" + key))
+                self.assertEqual(self.source({"kind": "message", "id": sent["message_id"]})["quotes"], [quote])
+
     def test_intervening_commit_keeps_a_newly_quoted_revision(self):
         self.committed(self.bind(self.root))
         self.seed_automatic_history(1, 85)

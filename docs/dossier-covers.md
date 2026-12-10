@@ -49,7 +49,8 @@ mark or reply count. Older revisions derive their changed fields from the
 preceding revision when it is available. For the registered day cover, Core
 keeps the newest 50 automatic revisions, all authored revisions, cover
 citations in published replies, saved drafts and recoverable submissions,
-and archived readers' comparison revisions. It removes older unneeded
+and archived readers’ comparison revisions. Saved and prepared replies keep
+their cited versions when the dossier moves to another topic. Core removes older unneeded
 automatic revisions in small batches. Where a retained revision's
 predecessor has expired, the detail shows the words available for that
 revision and reports that the previous revision is unavailable.

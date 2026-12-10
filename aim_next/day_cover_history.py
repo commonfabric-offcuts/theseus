@@ -20,15 +20,20 @@ PLAN_SECONDS = 0.05
 
 def _quote_revisions(db, message):
     # Cover quotes are only valid in a reply to this root. The private editor's
-    # source may differ from its reply destination, so check its stored quotes.
+    # source may differ from its reply destination. A dossier move leaves its
+    # private writing in the topic where it was saved or prepared.
     # A decision quote can depend on a chain of acts at the answer's timestamp.
     quotes = db.execute(
-        "WITH RECURSIVE writing(document,path) AS ("
+        "WITH RECURSIVE cover_topics(id) AS ("
+        " SELECT :topic UNION SELECT d.from_topic_id FROM dossier_move_members m"
+        " JOIN dossier_moves d ON d.id=m.move_id WHERE m.message_id=:root"
+        "), writing(document,path) AS ("
         " SELECT quotes,'$' FROM messages WHERE reply_to=:root AND quotes<>'[]'"
-        " UNION ALL SELECT payload,'$.quotes' FROM drafts WHERE topic_id=:topic"
+        " UNION ALL SELECT payload,'$.quotes' FROM drafts WHERE topic_id IN (SELECT id FROM cover_topics)"
         " UNION ALL SELECT s.snapshot,'$.quotes' FROM submissions s"
         " LEFT JOIN operations o ON o.actor_id=" + SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id"
-        " WHERE s.topic_id=:topic AND (o.outcome IS NULL OR json_extract(o.outcome,'$.status')<>'committed')"
+        " WHERE s.topic_id IN (SELECT id FROM cover_topics)"
+        " AND (o.outcome IS NULL OR json_extract(o.outcome,'$.status')<>'committed')"
         "), refs AS ("
         " SELECT DISTINCT json_extract(q.value,'$.source.revision') AS revision,"
         " json_extract(q.value,'$.source.part') AS part"
