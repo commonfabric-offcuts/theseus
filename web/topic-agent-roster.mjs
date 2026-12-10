@@ -2,15 +2,18 @@ import { actorId, actorName, paintActorChoice } from './actor-names.mjs';
 import { arrange } from './topic-navigation.mjs';
 
 const agent = row => row.kind !== 'person' && row.kind !== 'human';
-const available = row => agent(row) && row.enabled !== false && !row.seat_ended && row.seat_state !== 'ended';
+export const topicWorker = row => agent(row) && row.enabled !== false && !row.retired && !row.seat_ended && row.seat_state !== 'ended';
 
 export class TopicAgentRoster {
   constructor(page) {
     Object.assign(this, { page, doc: page.doc, ...page.topicAgents.roster });
-    const heading = this.node('header', 'topic-roster-heading');
+    this.sectionHeader = this.node('header', 'topic-roster-heading');
+    this.backHost = page.back.parentElement;
+    this.backLabel = page.back.textContent;
     this.heading = this.node('h2', '', 'In this topic');
     this.hint = this.node('span', '', 'The agents in this topic · they get its messages');
-    heading.append(this.heading, this.hint);
+    this.sectionHeader.append(this.heading, this.hint);
+    this.firstHost = this.node('div', 'topic-first-message');
     this.line = this.node('div', 'topic-roster-add');
     this.label = this.node('span', 'topic-roster-label');
     this.outcome = this.node('strong');
@@ -31,7 +34,7 @@ export class TopicAgentRoster {
       this.line.append(create);
     }
     this.host = this.node('section', 'topic-agent-roster');
-    this.host.append(heading, this.line, this.error);
+    this.host.append(this.sectionHeader, this.line, this.error, this.firstHost);
     this.buttons = new Map();
     this.short = new Map();
     this.arrivals = new Set();
@@ -103,16 +106,27 @@ export class TopicAgentRoster {
 
   paint(answer) {
     this.host.hidden = !answer;
-    if (!answer) return;
+    if (!answer) { this.paintFirst([]); return; }
     const { people, busy, manage, error } = this.state();
     const here = people.filter(agent);
     const joined = new Set(here.map(actorId));
     const teamIds = new Set(answer.items.map(actorId));
-    const team = answer.items.filter(available);
+    const team = answer.items.filter(topicWorker);
     const addable = team.filter(row => !joined.has(actorId(row)));
     const otherCount = Number.isSafeInteger(answer.directory_agents) ? Math.max(0, answer.directory_agents -
-      team.length - here.filter(row => available(row) && !teamIds.has(actorId(row))).length) : null;
-    this.heading.textContent = `In this topic · ${here.length}`;
+      team.length - here.filter(row => topicWorker(row) && !teamIds.has(actorId(row))).length) : null;
+    const picking = Boolean(this.firstMessage?.empty());
+    this.heading.textContent = picking ? 'Pick who works here' : `In this topic · ${here.length}`;
+    this.hint.textContent = picking ? "Agents you add here get this topic's messages." :
+      'The agents in this topic · they get its messages';
+    const back = this.page.back;
+    if (picking !== this.sectionHeader.hasAttribute('data-pick-topic-agents')) {
+      const focus = this.doc.activeElement === back;
+      this.sectionHeader.toggleAttribute('data-pick-topic-agents', picking);
+      back.textContent = picking ? 'Go to the feed ›' : this.backLabel;
+      (picking ? this.sectionHeader : this.backHost).append(back);
+      if (focus) back.focus({ preventScroll: true });
+    }
     this.outcome.textContent = `${answer.title} team`;
     this.line.hidden = !manage && this.page.management?.add.hidden !== false;
     this.label.hidden = !manage;
@@ -123,7 +137,7 @@ export class TopicAgentRoster {
     this.other.setAttribute('aria-expanded', String(Boolean(this.expanded)));
     this.others.hidden = !manage || !this.expanded;
     const otherRows = this.expanded && manage ? this.directory().filter(row =>
-      available(row) && !teamIds.has(actorId(row)) && !joined.has(actorId(row))) : [];
+      topicWorker(row) && !teamIds.has(actorId(row)) && !joined.has(actorId(row))) : [];
     const active = this.doc.activeElement;
     const choices = (rows, outside) => rows.map(row => this.choice(row, busy, outside));
     const onTeam = choices(manage ? addable : [], false);
@@ -134,6 +148,15 @@ export class TopicAgentRoster {
     for (const [id, button] of this.buttons) if (!shown.has(button)) this.buttons.delete(id);
     this.error.textContent = error || (this.expanded ? this.directoryError : '') || '';
     this.error.hidden = !this.error.textContent;
+    this.paintFirst(here);
+  }
+
+  paintFirst(people = this.state().people) {
+    if (!this.firstMessage) return;
+    const roster = [...this.page.answer?.items ?? [], ...people];
+    this.firstMessage.paint(this.firstHost, (this.page.answer ? people : []).filter(topicWorker).map(person => ({
+      id: actorId(person), name: this.page.personChoice(person, roster), color: this.color(person),
+    })));
   }
 
   choice(row, busy, outside) {
