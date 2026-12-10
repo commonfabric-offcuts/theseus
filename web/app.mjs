@@ -1845,7 +1845,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
       // A link's feed landing and Reader opening are one destination. Delegate
       // its sole release to landOn when loaded; otherwise the Reader owns it.
       sourceShown?.();
-      if (!land || !landOn(ref.id)) releaseTopArrivals();
+      if (!land || !landOn(ref.id, { windows: false })) releaseTopArrivals();
       return presentation;
     }
   }
@@ -3362,12 +3362,12 @@ function paintThumbMessage(id, pendingOnly = true, timing = null, endpoint = nul
 // A message the page shows, brought into view: its stack opened first when it
 // folds the message away, and its fold opened. A hidden structural question
 // lands on its first visible dossier card. Null when no visible card is loaded.
-function landOn(id, { full = false, waiting = false, question = false, windowOnly = false, open = false } = {}) {
-  const inWindow = messageWindows?.land(id, { waiting, question });
+function landOn(id, { full = false, waiting = false, question = false, windowOnly = false, open = false, windows = true } = {}) {
+  const inWindow = windows ? messageWindows?.land(id, { waiting, question }) : null;
   if (inWindow || windowOnly) return inWindow ?? null;
   releaseTopArrivals();
   const entry = open ? messageEntries.get(id) : stackFeed.landingEntry(id);
-  if (!entry) return null;
+  if (!entry || !windows && entry.closest?.('.message-window, [data-window-reference]')) return null;
   anchorHold = null;
   if (open) {
     const placed = reveal(entry, { full: true, open: true });

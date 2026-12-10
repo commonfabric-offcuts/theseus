@@ -100,6 +100,16 @@ try {
       await assertWaiting(askId);
 
       await fold(ask);
+      const reader = page.locator('#reader[open]');
+      await page.goto(origin + '/?topic=' + topic + '&message=' + holder);
+      await ask.locator('.message-window-title[aria-expanded="false"]').waitFor();
+      await reader.getByRole('link', { name: 'the schedule' }).click();
+      await reader.locator('#source-body').getByText('Choose the workshop schedule.', { exact: true }).waitFor();
+      assert.equal(await isFolded(ask), 'true', 'a Reader link preserves the saved fold');
+      await page.keyboard.press('Escape');
+      await reader.waitFor({ state: 'hidden' });
+      assert.equal(await isFolded(ask), 'true', 'leaving the Reader keeps the window folded');
+
       await rail(other).click();
       await page.waitForURL(url => url.searchParams.get('topic') === other);
       await assertWaiting(askId);
