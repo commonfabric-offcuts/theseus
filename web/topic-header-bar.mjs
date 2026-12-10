@@ -101,6 +101,13 @@ export class TopicHeaderBar {
 
   build() {
     const { people } = this;
+    this.phoneControls = this.header.querySelector?.('.phone-header-controls');
+    if (this.phoneControls) {
+      const pencil = this.doc.getElementById('new-message');
+      this.pencilHome = this.doc.createComment('Topic pencil');
+      pencil.before(this.pencilHome);
+      this.doc.getElementById('phone-note').append(glyph('draft', this.doc, 22));
+    }
     this.bar = this.make('div', 'topic-header-bar');
     this.bar.hidden = true;
     this.pinEdge = this.make('span', 'topic-header-pin-edge');
@@ -228,6 +235,29 @@ export class TopicHeaderBar {
     return button;
   }
 
+  mountPhoneControls(phone, focused) {
+    const row = this.phoneControls;
+    if (!row || row.hidden === !phone) return;
+    const left = this.doc.getElementById('rail-open');
+    const right = this.doc.getElementById('things-open');
+    const pencil = this.doc.getElementById('new-message');
+    row.hidden = !phone;
+    if (phone) {
+      row.prepend(left);
+      const actions = row.lastElementChild;
+      actions.append(pencil);
+      if (right) actions.append(right);
+    } else {
+      const eyebrow = this.doc.getElementById('workspace-name');
+      eyebrow.before(left);
+      if (right) eyebrow.after(right);
+      this.pencilHome.after(pencil);
+    }
+    if ([left, right, pencil].includes(focused) && focused?.getClientRects().length) {
+      focused.focus({ preventScroll: true });
+    }
+  }
+
   mount(active) {
     const focused = this.doc.activeElement;
     const rosterFocus = this.tray.contains(focused);
@@ -244,6 +274,7 @@ export class TopicHeaderBar {
     this.lastFit = 0;
     const layout = phone ? 'phone' : 'desktop';
     const oldLayout = this.header.getAttribute('data-topic-header-layout');
+    this.mountPhoneControls(active && phone, focused);
     if (active && oldLayout !== layout) this.header.setAttribute('data-topic-header-layout', layout);
     if (!active && oldLayout !== null) this.header.removeAttribute('data-topic-header-layout');
     if (this.bar.hasAttribute('data-phone') !== (active && phone)) this.bar.toggleAttribute('data-phone', active && phone);
@@ -701,6 +732,7 @@ export class TopicHeaderBar {
     if (this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();
+      this.pencilHome?.remove();
       this.pinEdge.remove();
       this.bar.remove();
     } else {

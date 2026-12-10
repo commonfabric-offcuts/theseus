@@ -46,7 +46,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const panel = page.locator('.for-you-window');
     if (phone) {
       let replyReveal = null;
-      const chip = page.locator('.eyebrow-row .for-you-chip');
+      const chip = page.locator('.phone-header-controls .for-you-chip');
       await page.getByRole('button', { name: 'For you · 5', exact: true }).waitFor();
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
       assert.equal(await panel.count(), 0, 'touch uses the sheet even above 760 pixels');
@@ -55,12 +55,12 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       assert.ok(chipBox.x >= 0 && chipBox.x + chipBox.width <= width && chipBox.y >= 0 && chipBox.y + chipBox.height <= 880);
       if (width <= 390) {
         const header = await chip.evaluate(button => {
-          const row = button.parentElement;
+          const row = button.closest('.phone-header-controls');
           const controls = ['#rail-open', '.for-you-chip', '#things-open'].map(selector => {
             const control = row.querySelector(selector);
             const { x, y, width, height } = control.getBoundingClientRect();
-            return { x, y, width, height, label: control.textContent.trim(),
-              fits: control.scrollWidth <= control.clientWidth };
+            return { x, y, width, height, label: control.getAttribute('aria-label'),
+              fits: width >= 44 && height >= 44 };
           });
           return { row: row.getBoundingClientRect().toJSON(), controls };
         });
@@ -75,7 +75,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       await page.screenshot({ path: join(output, label + '-chip.png') });
       if (width === 360) {
         const fitsWithBadges = await chip.evaluate(button => {
-          const row = button.parentElement;
+          const row = button.closest('.phone-header-controls');
           const badges = Array.from(row.querySelectorAll(':is(#rail-open, #things-open) .unread-count'));
           const saved = badges.map(badge => [badge.hidden, badge.textContent]);
           for (const badge of badges) {
@@ -84,14 +84,15 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
           }
           const fits = Array.from(row.querySelectorAll('#rail-open, .for-you-chip, #things-open')).every(control => {
             const bounds = control.getBoundingClientRect();
-            return bounds.right <= innerWidth && control.clientWidth >= control.scrollWidth;
+            const badge = control.querySelector('.unread-count:not([hidden])')?.getBoundingClientRect();
+            return bounds.right <= innerWidth && (!badge || badge.right <= innerWidth);
           });
           badges.forEach((badge, index) => {
             [badge.hidden, badge.textContent] = saved[index];
           });
           return badges.length === 2 && fits;
         });
-        assert.ok(fitsWithBadges, 'the top bar wraps within the viewport when both unread badges are wide');
+        assert.ok(fitsWithBadges, 'the top bar fits within the viewport with wide unread badges');
       }
 
       await chip.tap();
@@ -180,7 +181,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
         .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
       await answer(go, /Go ahead/, 'For you · 4');
-      assert.equal(await chip.textContent(), 'For you · 4');
+      assert.equal(await chip.getAttribute('aria-label'), 'For you · 4');
       await page.screenshot({ path: join(output, label + '-four.png') });
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');

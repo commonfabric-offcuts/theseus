@@ -63,7 +63,7 @@ for (const { theme, engine, scheme, phone } of cases) {
     assert.equal(await name.textContent(), 'For you · 4');
     assert.equal(await list.count(), 5);
     if (phone) {
-      assert.equal(await heading.textContent(), 'For you · 4');
+      assert.equal(await heading.getAttribute('aria-label'), 'For you · 4');
       for (const target of [link, release.getByRole('button', { name: 'OK' })]) {
         const box = await target.boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44);
@@ -95,8 +95,18 @@ for (const { theme, engine, scheme, phone } of cases) {
     await panel.getByText('For you', { exact: true }).waitFor();
     if (phone) {
       await press(panel.getByRole('button', { name: 'Close For you' }));
-      assert.equal(await heading.textContent(), 'For you');
-      await press(heading);
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 880 });
+        const chip = page.getByRole('button', { name: 'For you: 1 release notice', exact: true });
+        await chip.waitFor();
+        assert.equal((await chip.innerText()).trim(), 'For you');
+        assert.equal(await chip.evaluate(button => getComputedStyle(button).backgroundColor),
+          await page.locator('#rail-open').evaluate(button => getComputedStyle(button).backgroundColor));
+        await page.screenshot({ path: join(output, 'phone-release-only-' + width + '.png') });
+        await press(chip);
+        await release.waitFor();
+        if (width === 390) await press(panel.getByRole('button', { name: 'Close For you' }));
+      }
     } else assert.equal((await peek.textContent()).trim(), '— ' + item + ' is live in Release 9');
     assert.equal(await release.isVisible(), true);
     await press(link);

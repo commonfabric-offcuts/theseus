@@ -3114,19 +3114,28 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   // The header's pills in each state "☰ Outcomes" has (item 516), its count hidden or shown and its waiting light off or
   // on: nothing new and nothing waiting, a one-digit count, a one-digit count with the light, a two-digit count with the
-  // light, a two-digit count without it, and the light alone (the question read and not yet answered). Every state is
-  // measured at 320, 375, 390, a narrow laptop and a laptop, light and dark. On a phone the header row holds "☰ Outcomes",
-  // the outcome's name and "Pipeline & pages". The name gives up its room first, down to none, and its place then costs
-  // nothing beyond the one gap between the pills; so "Pipeline & pages" goes under, on the row's second line, whole and
-  // inside the screen, exactly when "☰ Outcomes", one gap and "Pipeline & pages" are wider than the row (at 320, the light
-  // with a count of one or two digits), and otherwise the two share the first line with the name between them, its
-  // words a gap from each pill, clipped only when they are longer than the room left. At a narrow laptop (1024) the
-  // outline is beside the page, so only "Pipeline & pages" shows, on the name's line; on a laptop both rails are beside
-  // the page and neither pill shows. Nothing scrolls sideways: no element's box, where no box around it clips it, ends
-  // past the right edge of the screen the page was opened at. (A page wider than a phone's screen widens Chromium's
-  // layout viewport with it, so scrollWidth against innerWidth grows with the page and is no measure on its own.)
-  await check('rail the header at 320, 375, 390, a narrow laptop and a laptop, light and dark, in each state of "☰ Outcomes" (nothing, a count, a count and the light, two digits with and without the light, the light alone): "Pipeline & pages" goes under "☰ Outcomes" only when the two pills and one gap do not fit the row, otherwise the outcome\'s name gives up its room and the two share one line, and nothing scrolls sideways', async () => {
-    const news = async (from, to) => { for (let n = from; n < to; n++) await control({ method: 'agent_message', operation_id: `rail-head-${n}`, body: `News ${n} for the header`, topic_id: 'rail-head-t' }); };
+  // light, a two-digit count without it, and the light alone. On a phone the
+  // two rail buttons share the action row and the outcome name is below them.
+  // The medium desktop width keeps the right rail button beside the name.
+  await check('rail the header at 320, 375, 390, a narrow laptop and a laptop, light and dark, keeps both rails reachable and fits the viewport as unread counts and waits change', async () => {
+    const send = (operation, words, options = {}) => control({ method: 'agent_message',
+      operation_id: operation, body: words, topic_id: 'rail-head-t',
+      divergence_reason: 'Separate fixture message for measuring the header.', ...options });
+    const news = async (from, to) => {
+      for (let n = from; n < to; n++) await send(`rail-head-${n}`, `News ${n} for the header`);
+    };
+    const ask = (operation, words, read = false) => send(operation, words, { whole_topic: true, read,
+      post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,
+        divergence_reason: 'Separate fixture question for measuring the header.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{
+          actor_id: facts.actor, text: words, options: [], default: null,
+          reason: 'The fixture measures a wait for a written reply.'
+        }] }
+      }
+    });
+    const answer = (operation, words, question) => control({ method: 'agent_message',
+      operation_id: operation, body: words, topic_id: 'rail-head-t', sender: 'person',
+      reply_to: question.result.message_id, reply_without_quote: 'Answers the fixture question.' });
     const SIZE_HEAD = { ...SIZE_464, 1024: { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false } };
     const openHead = (name, size, theme) => page(name, null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
       await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -3159,26 +3168,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         else await control({ method: 'topic_state', operation_id: `rail-head-active-${question.topic_id}`, topic_id: question.topic_id, args: { state: 'active' } });
       }
     };
-    // Each part of the header row as drawn, or null where it takes no room: its box (unrounded widths, so a fit is
-    // judged as layout judges it), whether its content is wider than its box (clipped), and how many lines its words
-    // take (text boxes whose middles are within 8px are a line). For the name, also where its words start and how wide
-    // its words are when nothing clips them (measured in its own font); for the row, its top, its content width and the
-    // gap between its parts.
-    const header = p => p.evaluate(`(()=>{const el=id=>document.getElementById(id),c=el('rail-open'),row=document.querySelector('#main .eyebrow-row');
+    // The actual control boxes and the visible number of text lines.
+    const header = p => p.evaluate(`(()=>{const el=id=>document.getElementById(id),c=el('rail-open');
       const lines=e=>{const mids=[];const walk=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode()){
         if(!n.textContent.trim())continue;const r=document.createRange();r.selectNodeContents(n);for(const b of r.getClientRects())if(b.width>0)mids.push(b.top+b.height/2);}
         mids.sort((a,b)=>a-b);return mids.filter((m,i)=>i===0||m-mids[i-1]>8).length;};
       const part=e=>{if(!e||!e.getClientRects().length)return null;const b=e.getBoundingClientRect();
         return {left:b.left,right:b.right,top:Math.round(b.top),bottom:Math.round(b.bottom),mid:Math.round(b.top+b.height/2),
           width:b.width,half:b.height/2,clipped:e.scrollWidth>e.clientWidth+1,lines:lines(e)};};
-      const words=e=>{const t=document.createTreeWalker(e,NodeFilter.SHOW_TEXT).nextNode();if(!t)return null;const r=document.createRange();r.selectNodeContents(t);return r.getClientRects()[0]?.left??null;};
-      const natural=e=>{const s=getComputedStyle(e),g=document.createElement('canvas').getContext('2d');g.font=[s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].join(' ');return g.measureText(e.textContent).width;};
-      const s=getComputedStyle(row);
       return {count:Number(c.querySelector('.unread-count:not([hidden])')?.textContent??0),light:Boolean(c.querySelector('.outcome-light:not([hidden])')),
         rows:[...document.querySelectorAll('#outline .ol-outcome')].map(li=>li.dataset.workspaceId),
-        outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),words:words(el('workspace-name')),natural:natural(el('workspace-name')),
-        row:row.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),rowTop:Math.round(row.getBoundingClientRect().top+parseFloat(s.paddingTop)),gap:parseFloat(s.columnGap)||0,
-        scroll:document.documentElement.scrollWidth,width:innerWidth};})()`);
+        outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),
+        phoneRow:part(document.querySelector('.phone-header-controls')),scroll:document.documentElement.scrollWidth,width:innerWidth};})()`);
     // The element whose box ends furthest right, each box cut at the right edge of every box around it (below the
     // body) that clips its overflow, as it is drawn.
     const rightmost = p => p.evaluate(`(()=>{const cut=e=>{let r=Infinity;for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement)
@@ -3188,15 +3189,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         if(right>far.right)far={right,what:e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.classList[0]?'.'+e.classList[0]:'')};}
       return far;})()`);
     const sameLine = (a, b) => Math.abs(a.mid - b.mid) < Math.min(a.half, b.half);
-    // Every measurement's first failed assertion, so one run says which states and widths fail, and the names seen
-    // whole and clipped between the two pills.
-    const failed = [], names = { whole: [], clipped: [] };
-    // state: its words, which counts and light it is, and at 320 whether the two pills and one gap fit the row
-    // ("Pipeline & pages" shares the line). Both engines give the same answer at 320 in every state; at 375 and 390
-    // they fit in every state.
-    // rows: the outcomes the outline must have drawn, so the total is read from them and not before they are read.
-    const measure = async ({ state, is, fitsAt320, rows = ['w1', 'rail-head-o'] }) => {
-      assert.equal(typeof fitsAt320, 'boolean', `${state}: the case says whether the two pills fit at 320`);
+    const failed = [];
+    // Wait for the outline to read these outcomes before measuring counts.
+    const measure = async ({ state, is, rows = ['w1', 'rail-head-o'] }) => {
       for (const size of [320, 375, 390, 1024, 'laptop']) for (const theme of ['light', 'dark']) {
         const at = `${state}, ${size} ${theme}`, phone = SIZE_HEAD[size].mobile;
         const p = await openHead(`rail-head-${state.replace(/\W+/g, '-')}-${size}-${theme}`, size, theme);
@@ -3211,33 +3206,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           assert.ok(far.right <= screen + 0.5, `${at}: nothing scrolls sideways: ${far.what} ends at ${far.right}, past the right edge of the ${screen}px screen (scrollWidth ${seen.scroll}, innerWidth ${seen.width}) (${drawn})`);
           assert.ok(seen.scroll <= screen && seen.width <= screen, `${at}: no sideways scroll (${seen.scroll}, ${seen.width}, ${screen})`);
           if (phone) {
-            const { outcomes, pages, name, row, gap } = seen;
-            assert.ok(outcomes && pages, `${at}: both pills show (${drawn})`);
-            for (const [pill, what] of [[outcomes, '"☰ Outcomes"'], [pages, '"Pipeline & pages"']]) {
-              assert.ok(pill.left >= 0 && pill.right <= screen, `${at}: ${what} is inside the screen (${drawn})`);
-              assert.ok(!pill.clipped && pill.lines === 1, `${at}: ${what} is whole, on one line of its own words (${drawn})`);
+            const { outcomes, pages, name, phoneRow } = seen;
+            assert.ok(outcomes && pages && phoneRow, `${at}: both rail buttons show in the phone row (${drawn})`);
+            for (const button of [outcomes, pages]) {
+              assert.ok(button.left >= 0 && button.right <= screen, `${at}: the button fits on screen (${drawn})`);
+              assert.equal(button.width, 44, `${at}: both rail buttons keep their size (${drawn})`);
             }
-            const fits = outcomes.width + gap + pages.width <= row;
-            assert.equal(fits, size === 320 ? fitsAt320 : true, `${at}: the two pills and one gap ${size === 320 && !fitsAt320 ? 'do not fit' : 'fit'} the row (${drawn})`);
-            // The row's lines: "☰ Outcomes" starts the first; the name stays on it; "Pipeline & pages" is on the first
-            // when the two pills fit with one gap, and wholly under "☰ Outcomes", on the second, when they do not.
-            const line = part => !part ? 'none' : sameLine(part, outcomes) ? 1 : part.top >= outcomes.bottom ? 2 : 'neither';
-            assert.ok(Math.abs(outcomes.top - seen.rowTop) <= 1, `${at}: "☰ Outcomes" starts the header row's first line (${drawn})`);
-            assert.deepEqual({ outcomes: 1, name: line(name), pages: line(pages) }, { outcomes: 1, name: 1, pages: fits ? 1 : 2 },
-              `${at}: the line each is on: "☰ Outcomes" and the name the first, "Pipeline & pages" the ${fits ? 'first' : 'second'} (${drawn})`);
-            assert.ok(seen.words >= outcomes.right + gap - 1, `${at}: the outcome's name starts a gap after "☰ Outcomes" (${drawn})`);
-            if (fits) {
-              assert.ok(name.left >= outcomes.right - 1 && name.right <= pages.left - gap + 1, `${at}: the outcome's name gives up its room, between the two pills, a gap before "Pipeline & pages" (${drawn})`);
-              // Judged where its words and the room differ by more than 2px: scrollWidth is a whole number of pixels
-              // and the words are measured apart from the line they are laid out on.
-              const room = name.right - seen.words, longer = seen.natural > room;
-              if (Math.abs(seen.natural - room) > 2) {
-                assert.equal(name.clipped, longer, `${at}: the outcome's name is clipped exactly when its words (${seen.natural}px) are longer than the room left between the pills (${room}px) (${drawn})`);
-                names[longer ? 'clipped' : 'whole'].push(at);
-              }
-            } else {
-              assert.ok(name.right <= outcomes.left + row + 1, `${at}: the outcome's name ends inside the row (${drawn})`);
-            }
+            assert.equal(outcomes.mid, pages.mid, `${at}: both rail buttons stay on the same line (${drawn})`);
+            assert.ok(phoneRow.bottom <= name.top, `${at}: the outcome name is below the controls (${drawn})`);
           } else if (size === 1024) {
             assert.equal(seen.outcomes, null, `${at}: no "☰ Outcomes" with the outline beside the page (${drawn})`);
             assert.ok(seen.pages.right <= screen && !seen.pages.clipped && seen.pages.lines === 1 && sameLine(seen.pages, seen.name), `${at}: "Pipeline & pages" is whole on the name's line (${drawn})`);
@@ -3257,23 +3233,22 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
     };
     await settle();
-    await measure({ state: 'nothing', is: h => h.count === 0 && !h.light, fitsAt320: true, rows: ['w1'] });
+    await measure({ state: 'nothing', is: h => h.count === 0 && !h.light, rows: ['w1'] });
     await control({ method: 'light_outcome', outcome: 'rail-head-o', title: 'Header outcome', topic: { id: 'rail-head-t', title: 'Header topic' } });
     await news(0, 3);
-    await measure({ state: 'a count', is: h => h.count >= 1 && h.count <= 9 && !h.light, fitsAt320: true });
-    await control({ method: 'agent_message', operation_id: 'rail-head-ask', body: 'Which header do we keep?', topic_id: 'rail-head-t', addressees: [facts.actor], intent: 'ask' });
-    await measure({ state: 'a count and the light', is: h => h.count >= 1 && h.count <= 9 && h.light, fitsAt320: false });
+    await measure({ state: 'a count', is: h => h.count >= 1 && h.count <= 9 && !h.light });
+    const question = await ask('rail-head-ask', 'Which header do we keep?');
+    await measure({ state: 'a count and the light', is: h => h.count >= 1 && h.count <= 9 && h.light });
     await news(3, 10);
-    await measure({ state: 'two digits and the light', is: h => h.count >= 10 && h.count <= 99 && h.light, fitsAt320: false });
-    await control({ method: 'agent_message', operation_id: 'rail-head-answer', sender: 'person', topic_id: 'rail-head-t', whole_topic: true, body: 'This one.' });
-    await measure({ state: 'two digits without the light', is: h => h.count >= 10 && h.count <= 99 && !h.light, fitsAt320: true });
+    await measure({ state: 'two digits and the light', is: h => h.count >= 10 && h.count <= 99 && h.light });
+    await answer('rail-head-answer', 'This one.', question);
+    await measure({ state: 'two digits without the light', is: h => h.count >= 10 && h.count <= 99 && !h.light });
     // A second question, which the person reads through and has not answered: the light with the count hidden.
-    await control({ method: 'agent_message', operation_id: 'rail-head-ask-read', body: 'And which footer?', topic_id: 'rail-head-t', addressees: [facts.actor], intent: 'ask', read: true });
-    await measure({ state: 'the light alone', is: h => h.count === 0 && h.light, fitsAt320: true });
+    const readQuestion = await ask('rail-head-ask-read', 'And which footer?', true);
+    await measure({ state: 'the light alone', is: h => h.count === 0 && h.light });
     // It is answered, so the checks after this one start with nothing new and no light this one lit.
-    await control({ method: 'agent_message', operation_id: 'rail-head-answer-read', sender: 'person', topic_id: 'rail-head-t', whole_topic: true, body: 'The short one.' });
+    await answer('rail-head-answer-read', 'The short one.', readQuestion);
     assert.equal(failed.length, 0, `${failed.length} of 60 measurements failed:\n${failed.join('\n')}`);
-    assert.ok(names.whole.length && names.clipped.length, `the case sees the outcome's name both whole and clipped between the two pills (whole: ${names.whole.join('; ')}; clipped: ${names.clipped.join('; ')})`);
   });
 
   await check('rail the side rail shows no Outcome Notebook on a topic, a Conversation, a pipeline page or the outcome\'s page, with pages or none, at 320 375 390 and a laptop, light and dark', async () => {
@@ -3622,7 +3597,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal((await buildCounts('w1')).build, 0);
     await until(async () => { const now = (await outline(quiet)).outcomes; return now.w1?.open && Boolean(now['rail-build-o']); }, 'the outline has read the outcomes, the Build topics\' outcome among them');
     const none = await thingsButton(quiet);
-    assert.deepEqual([none.badge, none.label], [0, null], 'no count, and no words for one');
+    assert.deepEqual([none.badge, none.label], [0, 'Pipeline & pages'], 'the icon keeps its accessible name with no count');
     assert.deepEqual(quiet.errors, []); await quiet.close();
   });
 
