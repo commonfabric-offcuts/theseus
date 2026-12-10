@@ -379,6 +379,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const edited = replyAfterEdit && row.can_reply_after_edit === true;
   const otherActionable = actionable || (edited && row.actor_id === viewer && !answer && Boolean(owner));
   const defaultOrdinal = row.options.indexOf(row.default), defaultWords = '\u00a0· default';
+  const replyLabel = otherReply ? 'Reply…' : 'Other…';
   group.setAttribute('role', 'group'); group.setAttribute('aria-label', row.text);
   const key = keyOf(row), settled = owner?.learn(row);
   const controls = [];
@@ -405,7 +406,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (otherActionable) {
     other = doc.createElement('button');
     other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
-    other.textContent = otherReply ? 'Reply…' : 'Other…';
+    other.textContent = replyLabel;
     other.onclick = event => {
       event.stopPropagation();
       if (!current()) return;
@@ -501,7 +502,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const check = edited && Boolean(state?.request);
       if (other) {
         if (chosen) other.dataset.result = 'other'; else delete other.dataset.result;
-        other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
+        other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : replyLabel;
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
       }
       retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;
