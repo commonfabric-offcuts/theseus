@@ -75,7 +75,7 @@ try {
       };
       await open('#rail-open', '#rail.open');
       await open('#things-open', 'html[data-things-open] #things', '#things-close');
-      await open('.for-you-chip', '#for-you-sheet[open]', '.for-you-sheet-close');
+      await open('.for-you-chip[aria-haspopup=dialog]', '#for-you-sheet[open]', '.for-you-sheet-close');
       await page.locator('#phone-note').tap();
       await page.locator('#new-message-sheet[open] #inline-kind-note-card[aria-selected=true]').waitFor();
       assert.equal(await page.locator('#phone-note').getAttribute('aria-expanded'), 'true');

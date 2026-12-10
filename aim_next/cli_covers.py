@@ -129,7 +129,15 @@ def cover_lines(root, revision, cover, owner, *, nature=None):
     if payload:
         lines.append("  payload%s: %s  [%s #%s]%s" % (" (%s)" % payload["kind"] if payload.get("kind") else "", payload["text"],
                                                     payload["message_id"], payload["seq"], "  " + payload["link"] if payload.get("link") else ""))
-        lines.append("    " + done_words(payload.get("done"), owner))
+        done = payload.get("done")
+        if payload.get("kind") == "release":
+            shipment = payload.get("shipment")
+            if shipment:
+                lines.append("    Live in Release %d" % shipment["release"])
+            if done:
+                lines.append("    " + done_words(done, owner))
+        else:
+            lines.append("    " + done_words(done, owner))
     return lines
 
 

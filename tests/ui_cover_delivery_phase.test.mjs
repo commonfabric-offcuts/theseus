@@ -10,7 +10,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 const context = { viewer: 'owner', nameOf: id => id === 'builder' ? 'Builder' : 'Tony', topicId: 't', rootId: 'm' };
 const base = { owner: 'owner', writer: 'builder', waiting: [], stands: 'How do we ship?', birth: { nature: 'question', done_when: 'The release is online.' } };
 const fields = [{ key: 'log', text: 'First update' }, { key: 'why', text: 'For readers' }, { key: 'who', text: '  ' }, { key: 'what', text: '| Item | State |\n| --- | --- |\n| Cover | Ready |' }];
-const proposal = { kind: 'release', text: 'Cover release', link: 'https://example.test/release', message_id: 'm-delivery', seq: 8 };
+const proposal = { kind: 'preview', text: 'Cover preview', link: 'https://example.test/preview', message_id: 'm-delivery', seq: 8 };
 const find = (sheet, cls) => [...sheet.descendants()].filter(node => node.classList.contains(cls));
 const sheet = (cover, viewContext = context) => {
   const doc = miniDocument();
@@ -45,13 +45,13 @@ test('the shared cover puts payload first, folds ordered authored fields, and ke
   assert.match(view.children[2].className, /cover-heading/);
   assert.equal(find(view, 'cover-payload-acceptance')[0].text, 'Waiting for Tony');
   assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
-  assert.equal(coverSummary(cover, miniDocument()), 'Cover release');
+  assert.equal(coverSummary(cover, miniDocument()), 'Cover preview');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
   assert.equal(find(view, 'cover-section-peek')[1].text, 'Item, State · 1 row');
   assert.ok(find(view, 'cover-structured-section').every(node => node.open === false));
   assert.equal(find(view, 'md-table').length, 1);
-  assert.match(copyOfCover(view)(), /^Payload: Cover release.*\n\nHow do we ship\?/);
+  assert.match(copyOfCover(view)(), /^Payload: Cover preview.*\n\nHow do we ship\?/);
   assert.match(copyOfCover(view)(), /\n\nLog\nFirst update$/);
   assert.notEqual(coverKey(cover, context), coverKey({ ...cover, owner_name: 'Tonia' }, context));
   assert.notEqual(coverKey(cover, context), coverKey({ ...cover, sections: [] }, context));

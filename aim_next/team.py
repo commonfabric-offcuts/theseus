@@ -602,16 +602,26 @@ class Team(TeamOutputs):
         releases = args.get("releases", False)
         if type(releases) is not bool or (releases and not window):
             raise Refusal("INVALID_ARGUMENT", "Release notices belong to the For you window")
+        release_only = args.get("release_only", False)
+        if type(release_only) is not bool or (release_only and not releases):
+            raise Refusal("INVALID_ARGUMENT", "Release-only reads need release notices")
         excluded = _identifier(args["exclude_root"], "exclude_root") if "exclude_root" in args else None
+        excluded_workspace = (_identifier(args["exclude_workspace_id"], "exclude_workspace_id")
+                              if "exclude_workspace_id" in args else None)
         dismissed = args.get("dismissed", {})
         if not isinstance(dismissed, dict) or any(type(rev) is not int or rev < 0 for rev in dismissed.values()):
             raise Refusal("INVALID_ARGUMENT", "Dismissed dossiers need their cover revisions")
         for root in dismissed:
             _identifier(root, "dismissed root")
         workspace = args.get("workspace_id")
+        if workspace is not None and excluded_workspace is not None:
+            raise Refusal("INVALID_ARGUMENT", "Choose an outcome to include or exclude")
         elsewhere = 0
         rows = []
-        for dossier, authors, _ in self._waiting_dossiers(db, actor):
+        dossiers = () if release_only else self._waiting_dossiers(db, actor)
+        for dossier, authors, _ in dossiers:
+            if dossier["workspace_id"] == excluded_workspace:
+                continue
             root = dossier["message_id"]
             if root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
                 continue
@@ -627,7 +637,7 @@ class Team(TeamOutputs):
         elsewhere_releases = 0
         if releases:
             for notice in release_notices(db, actor):
-                if notice["root_id"] == excluded:
+                if notice["root_id"] == excluded or notice["workspace_id"] == excluded_workspace:
                     continue
                 if workspace is not None and notice["workspace_id"] != workspace:
                     elsewhere_releases += 1

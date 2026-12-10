@@ -423,6 +423,34 @@ def main():
                         second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
                         third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
                         answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "release-cover-wait":
+                    from test_release_cards_1288 import payload as release_card
+                    now = int(time.time() * 1000)
+                    notes = "t-release-cover-notes"
+                    case.topic(notes, "Release records")
+                    case.committed(case.on(ships_in_releases=True))
+                    root = case.post("The field guide is live", ms=now)
+                    source = case.post("The printed guide is available.", ms=now + 1, actor="agent-a",
+                        reply_to=root, reply_without_quote="This is the release notice.")
+                    item = case.add("Ship the field guide", size="small", sources=[{"message_id": root}])
+                    card = case.committed(case.command("release_card.create", {
+                        "payload": release_card(commit="%040x" % 9),
+                        "divergence_reason": "A separate synthetic release record.",
+                    }, {"topic_id": notes}))["message_id"]
+                    case.store.record_release({"release": 9, "commit": "%040x" % 9, "items": [item],
+                        "deployed_at": datetime.now(timezone.utc).isoformat(), "source": "deploy"})
+                    case.committed(case.command("release_card.update",
+                        {"payload": release_card(commit="%040x" % 9, state="live")},
+                        {"message_id": card}, {"message_revision": 1}))
+                    case.committed(case.command("stack.cover", {"nature": "Release",
+                        "stands": "The printed guide is available.",
+                        "payload": {"text": "Print edition in Release 9", "message_id": source,
+                                    "link": "?topic=" + notes + "&message=" + card, "kind": "release"}},
+                        {"message_id": root}, {"cover_revision": 0}, actor="agent-a"))
+                    if request.get("accepted"):
+                        case.committed(case.command("message.thumb", {"thumbed": True},
+                                       {"message_id": source}, {"thumb_revision": 0}))
+                    answer = {"root": root, "card": card, "release_topic": notes}
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
@@ -447,6 +475,29 @@ def main():
                     answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
                         {"message_id": request["root"]},
                         {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
+                elif request["method"] == "for-you-quiet-wait":
+                    elsewhere = "for-you-only-wait"
+                    case.committed(case.command("workspace.create", {
+                        "id": elsewhere, "title": "Another outcome", "team": ["agent-a"],
+                    }))
+                    case.topic(elsewhere, "One waiting question", workspace_id=elsewhere)
+                    now = int(time.time() * 1000)
+
+                    def quiet_ask(topic, words, sent):
+                        return case.post(words, ms=sent, actor="agent-a", topic=topic, intent="ask",
+                                         addressees=["owner"], divergence_reason="Each fixture question is separate.",
+                                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                             "actor_id": "owner", "text": words, "options": ["Ready", "Later"],
+                                             "default": "Later", "reason": None,
+                                         }]})
+
+                    source = quiet_ask(elsewhere, "Can you check the room list?", now)
+                    if request.get("sibling_waits"):
+                        sibling = "for-you-newer-local-waits"
+                        case.topic(sibling, "Newer questions in this outcome")
+                        for index in range(6):
+                            quiet_ask(sibling, f"Newer local question {index + 1}", now + index + 1)
+                    answer = {"other_topic": elsewhere, "source": source}
                 elif request["method"] == "for-you-outcome":
                     now = int(time.time() * 1000)
                     other_workspace = "for-you-build"
@@ -474,8 +525,15 @@ def main():
                                 divergence_reason="A separate local note.")
                     else:
                         case.topic("for-you-design-topic", "Second Design topic")
+                        if request.get("phone"):
+                            case.topic("for-you-design-empty", "No waits in this topic")
+                            case.committed(case.command("workspace.create", {
+                                "id": "for-you-empty", "title": "No waits in this outcome", "team": ["agent-a"],
+                            }))
+                            case.topic("for-you-empty-topic", "Open work", workspace_id="for-you-empty")
+                        in_current_topic = 4 if request.get("phone") and not request.get("split") else 2
                         for index in range(82):
-                            topic = "t1" if index < 2 else "for-you-design-topic" if index < 4 else other_topic
+                            topic = "t1" if index < in_current_topic else "for-you-design-topic" if index < 4 else other_topic
                             words = "Wait " + str(index + 1)
                             case.post(words, ms=now + index, actor="agent-a", topic=topic, intent="ask",
                                       addressees=["owner"], divergence_reason="Each wait is in its own dossier.",

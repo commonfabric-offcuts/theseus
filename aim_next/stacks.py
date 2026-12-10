@@ -300,7 +300,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                 value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
-                                               owner_name=owner["owner_name"])
+                                               root=row["message_id"], owner_name=owner["owner_name"])
             if actor == owner["owner_id"] and acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
                 preview_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
                 preview_waits[row["message_id"]] = value["waiting"]

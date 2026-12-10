@@ -383,6 +383,10 @@ export class TopicHeaderBar {
     const topicId = this.topic?.id;
     if (this.forYou && (await this.forYou(this.wait)) !== false) return;
     if (!this.wait.isConnected || this.wait.hidden || this.topic?.id !== topicId) return;
+    return this.jumpToWait();
+  }
+
+  jumpToWait() {
     const target = this.askTarget ?? oldestCoverWait(this.coverWaits, id => this.sourceTime(id, this.topic));
     return this.jump(target);
   }

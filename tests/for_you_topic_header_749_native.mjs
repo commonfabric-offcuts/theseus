@@ -78,8 +78,9 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       results.push({ label, answeredOldestWait: true, retainedDraftVisible: true });
       continue;
     }
-    const trigger = page.locator('.topic-header-wait');
-    await trigger.getByText('2', { exact: true }).waitFor();
+    const trigger = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+    if (phone) await trigger.waitFor();
+    else await trigger.getByText('2', { exact: true }).waitFor();
     const topic = (await page.locator('#topic-title').textContent()).trim();
     const rows = () => surface.locator('.for-you-list-row:visible').evaluateAll(nodes => nodes.map(node => node.dataset.dossier));
     if (kept) {
@@ -88,7 +89,8 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       const oldest = here[0];
       await page.locator(`[data-question-source="${oldest}"]:focus, #messages [data-id="${oldest}"]:focus`).waitFor();
       assert.equal(await surface.isVisible(), false);
-      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      if (phone) assert.equal(await trigger.getAttribute('aria-haspopup'), null);
+      else assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
       assert.deepEqual(errors, []);
       results.push({ label, oldestWaitLanded: true, usedForYou: false });
       continue;
@@ -156,13 +158,13 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
         sidewaysKept: true, roundTripKept: true, minimumKept: true, netResizeSaved: true, replyReachable: true });
       continue;
     }
+    if (phone) await page.locator('#phone-for-you[aria-haspopup=dialog]').waitFor();
     await activate(trigger);
-    const scope = surface.getByRole('group', { name: 'Show For you' });
     const title = surface.locator('.floating-window-name');
     const scopeLink = surface.locator('.for-you-scope-link');
-    const only = phone ? scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true })
+    const only = phone ? surface.getByRole('heading', { name: /^For you · 2\+?$/ })
       : title.filter({ hasText: /^For you · 2\+?$/ });
-    const all = phone ? scope.getByRole('button', { name: `Everywhere · ${total}`, exact: true }) : scopeLink;
+    const all = scopeLink;
     const showMore = async () => {
       const n = (await rows()).length;
       await surface.getByRole('button', { name: 'Show more' }).click();
@@ -283,22 +285,25 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     }
     for (const id of here) await surface.locator(`[data-dossier="${id}"]:visible`).waitFor();
     assert.deepEqual(await rows(), [...here].reverse());
-    if (phone) assert.equal(await only.getAttribute('aria-pressed'), 'true');
+    if (phone) assert.equal(await surface.getAttribute('data-topic-scope'), '');
     assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
     assert.ok(reads.some(args => args.cursor != null), 'the scoped view can find rows after the first page');
     await page.screenshot({ path: join(output, label + '-topic.png') });
 
     const readsBeforeSwitch = reads.length;
     await activate(all);
-    if (phone) assert.equal(await all.getAttribute('aria-pressed'), 'true');
-    else {
+    if (phone) {
+      await surface.getByRole('heading', { name: 'For you · 9', exact: true }).waitFor();
+      const more = surface.getByRole('button', { name: 'Show more' });
+      if (await more.isVisible()) await showMore();
+    } else {
       await title.filter({ hasText: /^For you · 9$/ }).waitFor();
       await showMore();
     }
     assert.deepEqual((await surface.getByRole('heading', { level: 3 }).allTextContents()),
       [topic + ' · 2', 'Elsewhere · 7']);
     assert.deepEqual(await rows(), [...here].reverse().concat([...elsewhere].reverse()));
-    if (phone) assert.equal(reads.length, readsBeforeSwitch, 'the phone scope switch reorders the loaded rows');
+    if (phone) assert.ok(reads.slice(readsBeforeSwitch).every(args => args.workspace_id === 'w1'));
     else assert.ok(reads.slice(readsBeforeSwitch).some(args => args.workspace_id === 'w1' && args.cursor == null));
     await page.screenshot({ path: join(output, label + '-everywhere.png') });
 
@@ -307,6 +312,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.ok(Math.abs(box.height - 618) < 25 && box.y > 100, JSON.stringify(box));
       await surface.getByRole('button', { name: 'For you sheet actions' }).tap();
       await surface.getByRole('menuitem', { name: 'Show this topic' }).tap();
+      await only.waitFor();
       assert.deepEqual(await rows(), [...here].reverse());
       await all.tap();
       await page.touchscreen.tap(box.x + 2, box.y + box.height / 2);
@@ -319,16 +325,15 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     }
     await surface.waitFor({ state: 'hidden' });
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
-    await page.locator('.topic-header-wait:focus').waitFor();
+    await page.locator(phone ? '#phone-for-you:focus' : '.topic-header-wait:focus').waitFor();
 
     await activate(trigger);
     await only.waitFor();
-    if (phone) assert.equal(await only.getAttribute('aria-pressed'), 'true', 'a second press always starts on this topic');
+    if (phone) assert.equal(await surface.getAttribute('data-topic-scope'), '', 'a second press always starts on this topic');
     assert.deepEqual(await rows(), [...here].reverse());
     await activate(surface.locator(`[data-dossier="${here[1]}"]`).getByRole('button', { name: 'Yes', exact: true }));
     if (phone) {
-      await surface.getByRole('button', { name: topic + ' · 1', exact: true }).waitFor();
-      await scope.getByRole('button', { name: 'Everywhere · 8', exact: true }).waitFor();
+      await surface.getByRole('heading', { name: 'For you · 1', exact: true }).waitFor();
     } else {
       await title.filter({ hasText: /^For you · 1\+?$/ }).waitFor();
     }
@@ -337,9 +342,17 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
     await surface.waitFor({ state: 'hidden' });
     if (phone) {
-      await activate(page.getByRole('button', { name: 'For you · 8', exact: true }));
-      assert.equal(await scope.isVisible(), false, 'the top-bar chip still opens the original global sheet');
-      assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), true);
+      const updatedChip = page.getByRole('button', { name: 'For you · 8', exact: true })
+        .and(page.locator('[aria-haspopup=dialog]'));
+      await activate(updatedChip);
+      try {
+        await surface.getByRole('heading', { name: /^For you · 1\+?$/ }).waitFor();
+      } catch (error) {
+        throw new Error(JSON.stringify({ url: page.url(), sheet: await surface.allTextContents(), reads, errors }), { cause: error });
+      }
+      assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), false);
+      await all.tap();
+      await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]:visible`).waitFor();
     }
     assert.deepEqual(errors, []);
     results.push({ label, topicCount: 2, everywhereCount: 9, scopeUsedExistingPages: true,
