@@ -12,12 +12,16 @@ const results = [];
 const cases = [
   { label: 'bookends-light', launcher: chromium, width: 1280, scheme: 'light' },
   { label: 'paper-dark', launcher: chromium, width: 1280, scheme: 'dark' },
-  { label: 'phone', launcher: webkit, width: 390, scheme: 'light' },
+  { label: 'phone-light', launcher: webkit, width: 390, scheme: 'light' },
+  { label: 'phone-dark', launcher: webkit, width: 390, scheme: 'dark' },
+  { label: 'phone-360', launcher: webkit, width: 360, scheme: 'light' },
+  { label: 'phone-320', launcher: webkit, width: 320, scheme: 'light' },
+  { label: 'phone-coarse', launcher: webkit, width: 834, scheme: 'light' },
 ];
 const separated = (one, other) => one.y + one.height <= other.y || other.y + other.height <= one.y ||
   one.x + one.width <= other.x || other.x + other.width <= one.x;
 for (const { label, launcher, width, scheme } of cases.filter(item => item.label.includes(filter))) {
-  const phone = width < 761;
+  const phone = launcher === webkit;
   const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
   const fixture = fixtureControl(child);
@@ -41,10 +45,188 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await page.locator('body[data-ready=true]').waitFor();
     const panel = page.locator('.for-you-window');
     if (phone) {
-      assert.equal(await panel.count(), 0);
-      assert.deepEqual(reads, []);
-      results.push({ label, reads });
+      let replyReveal = null;
+      const chip = page.locator('.eyebrow-row .for-you-chip');
+      await page.getByRole('button', { name: 'For you · 5', exact: true }).waitFor();
+      await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+      assert.equal(await panel.count(), 0, 'touch uses the sheet even above 760 pixels');
+      const chipBox = await chip.boundingBox();
+      assert.ok(chipBox.width >= 44 && chipBox.height >= 44);
+      assert.ok(chipBox.x >= 0 && chipBox.x + chipBox.width <= width && chipBox.y >= 0 && chipBox.y + chipBox.height <= 880);
+      if (width <= 390) {
+        const header = await chip.evaluate(button => {
+          const row = button.parentElement;
+          const controls = ['#rail-open', '.for-you-chip', '#things-open'].map(selector => {
+            const control = row.querySelector(selector);
+            const { x, y, width, height } = control.getBoundingClientRect();
+            return { x, y, width, height, label: control.textContent.trim(),
+              fits: control.scrollWidth <= control.clientWidth };
+          });
+          return { row: row.getBoundingClientRect().toJSON(), controls };
+        });
+        const { controls, row } = header;
+        assert.ok(controls[0].label.includes('Outcomes') && controls[2].label.includes('Pipeline & pages'));
+        assert.ok(controls.every(control => control.fits && control.height >= 44 &&
+          control.x >= row.left - 1 && control.x + control.width <= row.right + 1), JSON.stringify(header));
+        if (width >= 360) {
+          assert.ok(controls.every(control => Math.abs(control.y - controls[0].y) < 1), JSON.stringify(header));
+        }
+      }
+      await page.screenshot({ path: join(output, label + '-chip.png') });
+      if (width === 360) {
+        const fitsWithBadges = await chip.evaluate(button => {
+          const row = button.parentElement;
+          const badges = Array.from(row.querySelectorAll(':is(#rail-open, #things-open) .unread-count'));
+          const saved = badges.map(badge => [badge.hidden, badge.textContent]);
+          for (const badge of badges) {
+            badge.hidden = false;
+            badge.textContent = '120';
+          }
+          const fits = Array.from(row.querySelectorAll('#rail-open, .for-you-chip, #things-open')).every(control => {
+            const bounds = control.getBoundingClientRect();
+            return bounds.right <= innerWidth && control.clientWidth >= control.scrollWidth;
+          });
+          badges.forEach((badge, index) => {
+            [badge.hidden, badge.textContent] = saved[index];
+          });
+          return badges.length === 2 && fits;
+        });
+        assert.ok(fitsWithBadges, 'the top bar wraps within the viewport when both unread badges are wide');
+      }
+
+      await chip.tap();
+      const sheet = page.locator('#for-you-sheet');
+      await sheet.getByRole('heading', { name: 'For you · 5', exact: true }).waitFor();
+      assert.equal(await chip.getAttribute('aria-expanded'), 'true');
+      const sheetBox = await sheet.boundingBox();
+      assert.ok(sheetBox.height > 140 && Math.abs(sheetBox.y + sheetBox.height - 880) < 2);
+      const targets = await sheet.locator('.for-you-list-row :is(button, .for-you-dossier)').evaluateAll(nodes => nodes
+        .filter(node => node.getClientRects().length)
+        .map(node => {
+          const box = node.getBoundingClientRect();
+          return [box.width, box.height, node.textContent.trim()];
+        }));
+      assert.ok(targets.length > 10 && targets.every(([width, height]) => width >= 44 && height >= 44), JSON.stringify(targets));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
+      await page.screenshot({ path: join(output, label + '-sheet.png') });
+
+      if (width === 390) {
+        const replies = sheet.getByRole('button', { name: 'Reply…', exact: true });
+        const setup = await replies.evaluateAll(buttons => {
+          const body = document.querySelector('.for-you-sheet-body');
+          const bottom = body.getBoundingClientRect().bottom;
+          const limit = body.scrollHeight - body.clientHeight;
+          const positions = buttons.map(button => body.scrollTop + button.getBoundingClientRect().bottom - bottom + 4);
+          const index = positions.findIndex(top => top > 0 && top < limit);
+          if (index < 0) return { index, positions, limit };
+          body.scrollTop = positions[index];
+          const viewport = window.visualViewport;
+          return { index, top: body.scrollTop, clearance: bottom - buttons[index].getBoundingClientRect().bottom,
+            page: [scrollY, viewport.offsetTop, viewport.height] };
+        });
+        assert.ok(setup.index >= 0 && setup.clearance >= 0 && setup.clearance <= 6, JSON.stringify(setup));
+        await replies.nth(setup.index).tap();
+        const field = sheet.getByRole('textbox', { name: 'Reply', exact: true });
+        await field.waitFor();
+        const revealed = await field.evaluate(input => {
+          const body = input.closest('.for-you-sheet-body');
+          const composer = input.closest('.card-reply-composer');
+          const bounds = body.getBoundingClientRect();
+          const send = composer.querySelector('.compose-send').getBoundingClientRect();
+          const viewport = window.visualViewport;
+          return { focused: document.activeElement === input, top: body.scrollTop,
+            fieldInside: input.getBoundingClientRect().top >= bounds.top - 1 &&
+              input.getBoundingClientRect().bottom <= bounds.bottom + 1,
+            sendInside: send.height > 0 && send.top >= bounds.top - 1 && send.bottom <= bounds.bottom + 1,
+            page: [scrollY, viewport.offsetTop, viewport.height] };
+        });
+        assert.ok(revealed.focused && revealed.top > setup.top && revealed.fieldInside && revealed.sendInside,
+          JSON.stringify({ setup, revealed }));
+        assert.deepEqual(revealed.page, setup.page);
+        replyReveal = { before: setup, after: revealed };
+        await page.screenshot({ path: join(output, label + '-reply-visible.png') });
+        await field.press('Escape');
+        await field.waitFor({ state: 'hidden' });
+        await replies.nth(setup.index).and(page.locator(':focus')).waitFor();
+      }
+
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'hidden' });
+      assert.equal(await chip.getAttribute('aria-expanded'), 'false');
+      await page.locator('.for-you-chip:focus').waitFor();
+      if (label === 'phone-light') {
+        const destination = await context.newPage();
+        try {
+          await destination.goto(origin + '/?topic=t1');
+          await destination.locator('.for-you-chip').tap();
+          const modal = destination.locator('#for-you-sheet');
+          await modal.locator(`[data-dossier="${go}"] a.for-you-dossier`).tap();
+          await modal.waitFor({ state: 'hidden' });
+          const landed = destination.locator(`#messages [data-question-source="${go}"]:focus, #messages [data-id="${go}"]:focus`);
+          await landed.waitFor();
+        } finally {
+          await destination.close();
+        }
+        await page.bringToFront();
+      }
+      await chip.tap();
+
+      const row = root => sheet.locator(`[data-dossier="${root}"]`);
+      const answer = async (root, name, count) => {
+        await row(root).getByRole('button', { name }).tap();
+        await row(root).waitFor({ state: 'detached' });
+        await sheet.getByRole('heading', { name: count, exact: true }).waitFor();
+      };
+      const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
+        .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
+      await answer(go, /Go ahead/, 'For you · 4');
+      assert.equal(await chip.textContent(), 'For you · 4');
+      await page.screenshot({ path: join(output, label + '-four.png') });
+      await answer(first, /Tonight/, 'For you · 3');
+      await answer(payload, /Accept/, 'For you · 2');
+      await answer(distant.root, /Accept/, 'For you · 1');
+      await answer(other, /Hide this dossier/, 'For you');
+      await chip.waitFor({ state: 'hidden' });
+      await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
+      await sheet.getByRole('button', { name: 'Close For you' }).tap();
+      await sheet.waitFor({ state: 'hidden' });
+      assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
+      assert.deepEqual(errors, []);
+      results.push({ label, initialWaits: 5, cleared: 5, reads: reads.length, ...(replyReveal && { replyReveal }) });
       continue;
+    }
+    if (label === 'bookends-light') {
+      const resizeContext = await browser.newContext({ viewport: { width, height: 880 }, reducedMotion: 'reduce' });
+      try {
+        const resize = await resizeContext.newPage();
+        resize.setDefaultTimeout(15000);
+        await resize.goto(origin + '/?topic=t1');
+        const desktop = resize.locator('.for-you-window');
+        await desktop.getByRole('button', { name: 'Close For you' }).click();
+        await desktop.waitFor({ state: 'hidden' });
+        await resize.setViewportSize({ width: 390, height: 880 });
+        await resize.locator('.for-you-chip').click();
+        await resize.locator('#for-you-sheet').getByRole('button', { name: 'Reply…', exact: true }).first().click();
+        const phoneField = resize.locator('#for-you-sheet').getByRole('textbox', { name: 'Reply', exact: true });
+        await phoneField.fill('Keep this draft through resize');
+        await phoneField.press('Home');
+        await phoneField.press('Shift+ArrowRight');
+        const selection = await phoneField.evaluate(input => [input.selectionStart, input.selectionEnd]);
+        await resize.setViewportSize({ width, height: 880 });
+        const desktopField = desktop.getByRole('textbox', { name: 'Reply', exact: true });
+        await desktopField.waitFor();
+        assert.deepEqual(await desktopField.evaluate(input =>
+          [input.value, input === document.activeElement, input.selectionStart, input.selectionEnd]),
+        ['Keep this draft through resize', true, ...selection]);
+        await resize.setViewportSize({ width: 390, height: 880 });
+        await phoneField.waitFor();
+        assert.deepEqual(await phoneField.evaluate(input =>
+          [input.value, input === document.activeElement, input.selectionStart, input.selectionEnd]),
+        ['Keep this draft through resize', true, ...selection]);
+        await phoneField.fill('');
+      } finally {
+        await resizeContext.close();
+      }
     }
     // The feed's document observer can reposition the window after any DOM write.
     // Repositioning an unchanged window must not feed another mutation back to it.
@@ -246,7 +428,8 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const shelf = page.locator('#things button[data-open-dossier="' + fresh.go + '"]');
     await shelf.click();
     await count(3);
-    assert.equal(await row(fresh.go).count(), 0, 'the current feed dossier disappears from the window');
+    // A previously queued refresh can show the count before it removes the row.
+    await row(fresh.go).waitFor({ state: 'detached' });
     assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
     assert.deepEqual(errors, []);
     results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length, placement });

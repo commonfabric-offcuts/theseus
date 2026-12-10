@@ -1389,7 +1389,7 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 /* ↑ Previous · ↓ Next at the end of the message, on a phone only. */
 .reader-end{display:none}
 /* The ⋯ as a sheet from the bottom, on a phone. */
-.message-menu-list.menu-sheet{position:fixed;left:0;right:0;top:auto;bottom:calc(100% - var(--vv-top,0px) - var(--vv-height,100dvh));width:auto;max-width:none;padding:.5rem .5rem calc(.5rem + env(safe-area-inset-bottom));border-radius:1rem 1rem 0 0;border-width:1px 0 0;box-shadow:0 -10px 40px rgb(0 0 0 / .25)}
+.message-menu-list.menu-sheet,dialog.for-you-sheet[open]{position:fixed;left:0;right:0;top:auto;bottom:calc(100% - var(--vv-top,0px) - var(--vv-height,100dvh));width:auto;max-width:none;padding:.5rem .5rem calc(.5rem + env(safe-area-inset-bottom));border-radius:1rem 1rem 0 0;border-width:1px 0 0;box-shadow:0 -10px 40px rgb(0 0 0 / .25)}
 .message-menu-list.menu-sheet button{min-height:3rem;font-size:1rem}
 :root .message-menu-list.menu-sheet button:is(:hover,:focus,:active){background:var(--row-current);color:var(--ink)}
 .message-menu-list.dossier-tag-picker.menu-sheet{width:auto;padding:.9rem .9rem calc(.9rem + env(safe-area-inset-bottom))}
