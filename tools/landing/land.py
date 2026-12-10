@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, inspect, json, os, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -121,6 +121,7 @@ def stage(name, argv):
 phase='preflight'
 group_runner_hold = ExitStack()
 waited_before_merge = False
+ahead_worker = None
 try:
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
@@ -443,6 +444,20 @@ try:
                        else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
             if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
                 raise RuntimeError(refusal or 'The release left Checks before deploy')
+        ahead_options = {}
+        if KIND == 'ordinary':
+            import ordinary_ahead
+            from landing_path_reading import Recorder as AheadRecorder
+            if SPEC.get('ordinary_ahead') and not ordinary_ahead.serving_predecessor(SETTINGS, AheadRecorder(SETTINGS), RELEASE, BASE):
+                raise RuntimeError('Prepared carry lost its verified predecessor; carry again on Live')
+            if PIECE and 'after_checks' in inspect.signature(deployment.deploy).parameters:
+                def prepare_next_ordinary():
+                    global ahead_worker
+                    try:
+                        ahead_worker = ordinary_ahead.launch(SETTINGS, OUT, release_piece, RELEASE, merge)
+                    except OSError as error:
+                        print(f'Ordinary preparation unavailable: {error}', flush=True)
+                ahead_options['after_checks'] = prepare_next_ordinary
         phase='deploy'
         deploy_start = {'at': now(), 'release': RELEASE, 'merge': merge, 'source': SOURCE, 'base': BASE, 'tree': TREE}
         if GROUP_ORDINARY:
@@ -450,8 +465,14 @@ try:
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
-        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
+        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github,
+                          **ahead_options)
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
+        if KIND == 'ordinary':
+            try:
+                ordinary_ahead.record_verified(SETTINGS, SPEC, merge)
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+                print(f'Ordinary landing timing could not be recorded: {error}', flush=True)
     group_runner_hold.close()
     try:
         refreshed = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'), 'refresh'],
@@ -471,3 +492,5 @@ except BaseException as error:
     raise
 finally:
     group_runner_hold.close()
+    if ahead_worker is not None:
+        ahead_worker.wait()

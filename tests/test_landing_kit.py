@@ -759,6 +759,103 @@ class Carry(Seat):
         self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes', 'yes'])
         self.assertTrue((self.landing / 'compared').exists())
 
+    def test_prepares_one_exact_predecessor_and_recarries_after_rollback(self):
+        repo = self.root / 'work'
+        live = Path(self.settings['live'])
+        previous = git(repo, 'merge-base', self.head, self.live)
+        git(live, 'init', '-q')
+        git(live, 'fetch', '-q', self.settings['remote'], 'live')
+        git(live, 'checkout', '-q', '--detach', previous)
+        cli = live / 'bin' / 'aim-next'
+        cli.write_text(
+            "import json, pathlib, sys\n"
+            "snapshot = json.loads(pathlib.Path(__file__).with_name('board.json').read_text())\n"
+            "binding = {'actor_id': 'tester', 'instance_id': 'landing-fixture'}\n"
+            "if sys.argv[-1] == 'binding': print(json.dumps({'v': 1, 'binding': binding}))\n"
+            "else:\n"
+            "    assert sys.argv[-2:] == ['view', '-']\n"
+            "    request = json.load(sys.stdin)\n"
+            "    assert request['binding'] == binding\n"
+            "    print(json.dumps(dict(snapshot[request['view']['name']], instance_id='landing-fixture')))\n"
+        )
+        board = cli.with_name('board.json')
+        release = {'release': 7, 'commit': previous, 'source': 'deploy'}
+        current = {'id': 'release-8', 'release_number': 8, 'commit': self.live, 'stage': {'stage_id': 'checks'}}
+        approved = {'seq': 12, 'at_ms': 34}
+        freeze = {'judged': False, 'head_commit': self.head, 'piece_revision': 5}
+        next_piece = {'id': 'p', 'kind': 'piece', 'items': [1300], 'stage': {'stage_id': 'wait'},
+                      'freeze': freeze, 'approval': approved}
+        snapshot = {'releases': {'items': [release]},
+                    'pipeline': {'release_piece': current, 'pieces': [next_piece, dict(next_piece, items=[1301])]},
+                    'pipeline_landing_path': {'workspace_id': 'w', 'piece_id': 'p', 'freeze': freeze,
+                                              'observation': {'freeze_revision': 5, 'approval': approved}}}
+
+        (self.kit / 'node_suite_check.sh').write_text(
+            '#!/bin/bash\nset -e\n'
+            'test "$THESEUS_COMPARISON_WRAPPED" = 1\n'
+            'test "$5" = --prepare-cache\n'
+            'echo "$(git -C "$1" rev-parse HEAD^1) $(git -C "$2" rev-parse HEAD)"\n'
+        )
+        preceding = self.root / 'release-8'
+        preceding.mkdir()
+        lock = self.kit.parent / 'lane_lock.py'
+        command = [sys.executable, '-I', str(lock), 'landing', '--label', 'release 8 fixture', '--',
+                   sys.executable, '-I', str(self.kit / 'ordinary_ahead.py'), 'prepare', str(preceding),
+                   current['id'], '8', self.live]
+
+        # A release two places ahead cannot prepare a successor.
+        release['release'] = 6
+        board.write_text(json.dumps(snapshot))
+        completed = subprocess.run(command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse((preceding / 'ordinary-ahead').exists())
+
+        release['release'] = 7
+        board.write_text(json.dumps(snapshot))
+        completed = subprocess.run(command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        ahead = preceding / 'ordinary-ahead'
+        prepared = json.loads((ahead / 'comparison.json').read_text())
+        self.assertEqual((prepared['item'], prepared['base'], prepared['exit']), (1300, self.live, 0))
+        self.assertEqual((ahead / 'node.out').read_text().strip(), f'{self.head} {self.live}')
+        self.assertEqual(git(live, 'rev-parse', 'HEAD'), previous)
+        self.assertEqual(git(self.root / 'remote.git', 'for-each-ref', '--format=%(refname)'),
+                         'refs/heads/live\nrefs/heads/piece')
+
+        # First use requires the exact commit now verified, plus its still-current approval.
+        git(live, 'checkout', '-q', '--detach', self.live)
+        release.update(release=8, commit=self.live)
+        snapshot['pipeline_landing_path']['observation']['freeze_revision'] = 6
+        board.write_text(json.dumps(snapshot))
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        snapshot['pipeline_landing_path']['observation']['freeze_revision'] = 5
+        board.write_text(json.dumps(snapshot))
+        (self.kit / 'land.py').write_text("print('PREFLIGHT OK')\n")
+        carried = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'ahead-carry', '--prepare-only')
+        self.assertEqual(carried.returncode, 0, carried.stdout + carried.stderr)
+        self.assertIn('Reusing prepared carry', carried.stdout)
+        spec_path = self.landing / 'SPEC.json'
+        spec = json.loads(spec_path.read_text())
+        self.assertEqual(spec['source'], prepared['carry'])
+
+        # A rollback or replacement can have identical bytes and a different commit.
+        git(repo, 'commit', '-q', '--allow-empty', '-m', 'replacement of release 8')
+        replacement = git(repo, 'rev-parse', 'HEAD')
+        self.assertEqual(git(repo, 'rev-parse', 'HEAD^{tree}'), git(repo, 'rev-parse', self.live + '^{tree}'))
+        git(repo, 'push', '-q', self.settings['remote'], 'live')
+        git(live, 'fetch', '-q', self.settings['remote'], 'live')
+        git(live, 'checkout', '-q', '--detach', replacement)
+        release['commit'] = replacement
+        board.write_text(json.dumps(snapshot))
+        carried = self.run_kit('carry_ordinary.sh', '1300', self.head, replacement, 'replacement-carry', '--prepare-only')
+        self.assertEqual(carried.returncode, 0, carried.stdout + carried.stderr)
+        self.assertIn('Discarding ordinary preparation', carried.stderr)
+        spec = json.loads(spec_path.read_text())
+        self.assertNotIn('ordinary_ahead', spec)
+        self.assertEqual(git(Path(spec['wt']), 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, replacement])
+        self.assertNotEqual(spec['source'], prepared['carry'])
+
     def archive_conflict(self, *, source_conflict=False, good_bundle=True):
         repo = self.root / 'work'
         git(repo, 'switch', '-qc', 'archive-base', git(repo, 'merge-base', self.head, self.live))
@@ -1141,6 +1238,24 @@ class NodeSuite(Seat):
                         f'exec {real} "$@"\n')
         node.chmod(0o700)
         self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
+
+    def test_prepared_node_results_need_an_explicit_verified_cache(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        private = self.root / 'prepared'
+        prepared = self.run_kit('node_suite_check.sh', carry, live, self.root / 'prepare-out', '', '--prepare-cache', private)
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        self.assertEqual(len(list(private.glob('*.zip'))), 2)
+        self.assertFalse((Path(self.settings['scratch']) / 'node-suite-results').exists())
+        for name in ('verified-out', 'verified-again'):
+            verified = self.run_kit('node_suite_check.sh', carry, live, self.root / name, '', '--prepared-cache', private)
+            self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+            self.assertEqual(verified.stdout.count('reused from head'), 2)
+            self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        normal = self.check(carry, live)
+        self.assertEqual(normal.returncode, 0, normal.stdout + normal.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run'] * 4)
 
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
