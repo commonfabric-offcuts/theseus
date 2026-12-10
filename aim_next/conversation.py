@@ -605,7 +605,10 @@ class Conversation:
                 db, writer, (private,) if private else audience, snapshot["body"], topic["workspace_id"],
                 protected=protected)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
-        counts = private is None or (not owner_wait_notice and self._actor(db, actor)["kind"] == "human")
+        if owner_wait_notice:
+            counts = False
+        else:
+            counts = private is None or self._actor(db, actor)["kind"] == "human"
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
         stored_op = delegation.storage_id(writer if writer != actor else None, operation_id)
         sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
