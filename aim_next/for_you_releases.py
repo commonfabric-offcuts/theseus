@@ -31,7 +31,7 @@ def _notice_sources(db, actor, selected, **params):
     rows = db.execute(
         "WITH notices AS (" + selected + ") "
         "SELECT r.number AS release,r.recorded_ms AS sent_ms,json_extract(n.value,'$[0]') AS item,"
-        " m.id AS source_id,m.topic_id,m.author_id "
+        " m.id AS source_id,m.topic_id,t.workspace_id,m.author_id "
         "FROM notices n CROSS JOIN releases r ON r.number=json_extract(n.value,'$[1]') "
         "CROSS JOIN json_each(n.value,'$[2]') source CROSS JOIN messages m ON m.id=source.value "
         "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "

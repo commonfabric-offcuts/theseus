@@ -728,6 +728,12 @@ The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+An optional `workspace_id` limits the page to dossiers whose topics are in that
+outcome. The read keeps the same topic visibility rules. `count` counts
+the reader's waits in the selected outcome, and `elsewhere` counts their waits
+in other outcomes after the same exclusions. Omit `workspace_id` for the
+Everywhere result, which has no `elsewhere` field. Page positions and cursor
+formats stay the same.
 With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
 `outcome_color`. The wait supplies its author and time even for a payload.
 The window reads separately after topic opening and refreshes on live changes.
@@ -744,7 +750,8 @@ releases do not count. A deployment queues only its own release notices.
 The row uses the first eligible source in filing order. Its `release` object
 has `item` and `number`, and its `root_id` names the source
 dossier. An Ask and a release can appear for the same dossier. The count
-includes only waits. Release rows share the same paged list. With release
+includes only waits, as does `elsewhere`. A scoped release row follows its
+selected source topic's outcome. Release rows share the same paged list. With release
 rows enabled, pass the returned three-number cursor back as-is. Other reads
 keep their wait rows and integer cursors.
 

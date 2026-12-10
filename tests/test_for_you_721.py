@@ -167,6 +167,56 @@ class ForYouCase(ReaderCase):
             self.assertTrue(all(call.kwargs.get("topic_id") == "t1" for call in calls.call_args_list))
         self.assertEqual(self.for_you()["items"][0]["root_id"], expected)
 
+    def test_outcome_scopes_counts_and_keeps_everywhere_page_positions(self):
+        second_topic = self.conversation("w2")
+        here, there = [], []
+        for index in range(78):
+            if index % 20 == 0:
+                here.append(self.ask("Local question %d" % index))
+            there.append(self.ask("Other outcome question %d" % index, topic=second_topic))
+
+        all_rows = []
+        page = self.for_you()
+        while True:
+            self.assertEqual(page["count"], 82)
+            self.assertNotIn("elsewhere", page)
+            all_rows.extend(row["root_id"] for row in page["items"])
+            cursor = page["next_cursor"]
+            if cursor is None:
+                break
+            page = self.for_you(cursor=cursor)
+        self.assertEqual(set(all_rows), set(here + there))
+        self.assertEqual(len(all_rows), 82)
+
+        local = self.for_you(workspace_id="w1")
+        self.assertEqual((local["count"], local["elsewhere"], local["next_cursor"]), (4, 78, None))
+        self.assertEqual([row["root_id"] for row in local["items"]], here[::-1])
+        other = self.for_you(workspace_id="w2")
+        self.assertEqual((other["count"], other["elsewhere"]), (78, 4))
+        cursor = other["next_cursor"]
+        self.assertIsInstance(cursor, int)
+        tail = self.for_you(workspace_id="w2", cursor=cursor)
+        global_tail = self.for_you(cursor=cursor)
+        self.assertEqual([row["root_id"] for row in other["items"] + tail["items"]], there[-12:][::-1])
+        self.assertEqual(global_tail["items"][0]["root_id"], tail["items"][0]["root_id"])
+        self.assertEqual((tail["count"], tail["elsewhere"]), (78, 4))
+
+        cover_revision = self.store.view("owner", "dossier_cover", {"message_id": there[0]})["cover_revision"]
+        excluded = self.for_you(workspace_id="w1", exclude_root=here[0], dismissed={there[0]: cover_revision})
+        self.assertEqual((excluded["count"], excluded["elsewhere"]), (3, 77))
+        invisible = self.for_you("outsider", workspace_id="w1")
+        self.assertEqual((invisible["count"], invisible["elsewhere"], invisible["items"]), (0, 0, []))
+        invalid = self.store.view("owner", "for_you", {"workspace_id": []})
+        self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
+
+        # Asks to agents have no cover wait and use the topic's Ask index.
+        local_ask = self.post("Please check this topic", actor="owner", intent="ask", addressees=["agent-a"])
+        self.post("Please check the other outcome", topic=second_topic, actor="owner",
+                  intent="ask", addressees=["agent-a"])
+        agent_page = self.for_you("agent-a", workspace_id="w1")
+        self.assertEqual((agent_page["count"], agent_page["elsewhere"]), (1, 1))
+        self.assertEqual([row["root_id"] for row in agent_page["items"]], [local_ask])
+
     def test_explicit_go_ahead_wins_when_a_manual_wait_uses_the_same_message(self):
         root = self.ask("Go ahead?", go_ahead=True)
         revision = self.store.view("agent-b", "dossier_cover", {"message_id": root})["cover_revision"]
@@ -349,6 +399,13 @@ class ForYouCase(ReaderCase):
         self.assertEqual(outside["release"], {"item": unrelated, "number": 43})
         self.assertNotIn("w1", str(outside))
         self.assertNotIn("Another outcome’s dossier", str(outside))
+        personal = self.release_rows("other-reader", workspace_id="personal")
+        self.assertEqual({row["release"]["item"] for row in personal["items"]}, {unrelated, together, from_member})
+        self.assertEqual((personal["count"], personal["elsewhere"]), (0, 0))
+        # The reader can still scope to a participated topic in the shipping
+        # outcome, even without membership in the outcome itself.
+        shipping = self.release_rows("other-reader", workspace_id="w1")
+        self.assertEqual([row["release"]["item"] for row in shipping["items"]], [hidden])
         self.committed(self.acknowledge(unrelated, 43, actor="other-reader"))
         self.assertEqual({row["release"]["item"] for row in self.release_rows("other-reader")["items"]},
                          {hidden, together, from_member})
@@ -368,6 +425,20 @@ class ForYouCase(ReaderCase):
         tail = self.release_rows(cursor=page["next_cursor"])
         self.assertIsNone(tail["next_cursor"])
         self.assertEqual([row["release"]["item"] for row in page["items"] + tail["items"]], items[::-1])
+        scoped = self.release_rows(workspace_id="w1")
+        self.assertEqual(scoped["next_cursor"], page["next_cursor"])
+        tail_scoped = self.release_rows(workspace_id="w1", cursor=scoped["next_cursor"])
+        self.assertEqual((scoped["count"], scoped["elsewhere"]), (0, 0))
+        self.assertEqual(tail_scoped["items"], tail["items"])
+
+        another_topic = self.conversation("w2")
+        outside = self.post("A source elsewhere", topic=another_topic, actor="owner")
+        shared = self.file("Sources in both outcomes", outside, root)
+        self.ship(43, shared)
+        local = self.release_rows(workspace_id="w1")
+        self.assertNotIn(shared, [row["release"]["item"] for row in local["items"]])
+        elsewhere, = self.release_rows(workspace_id="w2")["items"]
+        self.assertEqual((elsewhere["release"]["item"], elsewhere["root_id"]), (shared, outside))
 
     def test_release_notice_read_cost_does_not_follow_acknowledged_history(self):
         self.committed(self.on(ships_in_releases=True))

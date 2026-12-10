@@ -608,10 +608,15 @@ class Team(TeamOutputs):
             raise Refusal("INVALID_ARGUMENT", "Dismissed dossiers need their cover revisions")
         for root in dismissed:
             _identifier(root, "dismissed root")
+        workspace = args.get("workspace_id")
+        elsewhere = 0
         rows = []
         for dossier, authors, _ in self._waiting_dossiers(db, actor):
             root = dossier["message_id"]
             if root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
+                continue
+            if workspace is not None and dossier["workspace_id"] != workspace:
+                elsewhere += 1
                 continue
             source = max((entry for waits in authors.values() for entry in waits.values()),
                          key=lambda entry: (entry[0]["seq"], bool(entry[1].get("ask_id")), entry[2] is not None))
@@ -621,7 +626,7 @@ class Team(TeamOutputs):
         wait_count = len(rows)
         if releases:
             for notice in release_notices(db, actor):
-                if notice["root_id"] != excluded:
+                if notice["root_id"] != excluded and (workspace is None or notice["workspace_id"] == workspace):
                     rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
                                  "position": (-notice["sent_ms"], 1, -notice["item"])})
         rows.sort(key=lambda row: row["position"])
@@ -646,6 +651,8 @@ class Team(TeamOutputs):
             page["count"] = wait_count
         elif page["next_cursor"] is not None:
             page["next_cursor"] = -page["next_cursor"][0]
+        if workspace is not None:
+            page["elsewhere"] = elsewhere
         return dict(page, instance_id=self.instance_id)
 
     def _command_for_you_release_ack(self, db, actor, envelope):
