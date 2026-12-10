@@ -2219,7 +2219,11 @@ const sized = (p, which, tolerance = {positionPx:1, overflowPx:4}) => p.evaluate
   // A row given less than its height would be drawn over the next (an image's choices under Send).
   const rows = [...c.children].filter(el => shown(el) && getComputedStyle(el).position === 'static' && el.matches('.notice, #inline-retry, .compose-head, .compose-panel, .image-strip, .plus-button, .field-box, .compose-send, #thumb-source')
     && !(el.matches('.compose-head') && c.dataset.compose !== 'writing')).map(el => [el.id || el.className, box(el), el.matches('.plus-button, .field-box, .compose-send, #thumb-source') ? 'foot' : el]);
-  const over = rows.flatMap(([a, ba, ra], i) => rows.slice(i + 1).filter(([, bb, rb]) => (ra !== 'foot' || rb !== 'foot') && Math.min(ba.bottom, bb.bottom) - Math.max(ba.top, bb.top) > tolerance.positionPx).map(([b]) => `${a} / ${b}`));
+  const over = rows.flatMap(([a, ba, ra], i) => rows.slice(i + 1).filter(([, bb, rb]) =>
+    (ra !== 'foot' || rb !== 'foot') &&
+    Math.min(ba.bottom, bb.bottom) - Math.max(ba.top, bb.top) > tolerance.positionPx &&
+    Math.min(ba.right, bb.right) - Math.max(ba.left, bb.left) > tolerance.positionPx
+  ).map(([b]) => `${a} / ${b}`));
   // The surface never scrolls, so its own head (the Reader's ✕ and ↑ ↓, the sheet's title and ✕) stays where it is: what is taller scrolls inside the composer.
   const head = d.querySelector(which === 'sheet' ? '.inline-composer>h2' : '.reader-header');
   return { open: d.open, dialog: box(d), surfaceScrolled: d.scrollTop, head: box(head), composer: { ...box(c), scrolls: c.scrollHeight > c.clientHeight + tolerance.positionPx }, field: { ...box(field), scrolls: field.scrollHeight > field.clientHeight + tolerance.overflowPx, line: parseFloat(getComputedStyle(field).minHeight) }, send: shown(send) ? { ...box(send), seen: seen(send) } : null, panel: panel && box(panel),
@@ -2367,8 +2371,12 @@ async function runSizes() {
       }
       // Beside the message: the Reader, writing a reply, on a page of its own
       // (an image still being taken in keeps the page on the new message).
-      if (!wide) { await close(p); p = await page(shape, scheme); }
-      await open(p, second);
+      if (!wide) {
+        await close(p);
+        p = await page(shape, scheme, '/?topic=t1&message=' + second);
+        await until(p, () => document.querySelector('#reader').open &&
+          document.querySelector('#source-body').textContent.includes('Second agent'), 'the linked message in Reader');
+      } else await open(p, second);
       await press(p, '#writing-body');
       await until(p, () => document.activeElement?.id === 'writing-body' && document.querySelector('#reader-composer').dataset.compose === 'writing', 'the field taking the writing');
       await fill('reader', '#writing-body', '#plus-button', '#choose-image');
