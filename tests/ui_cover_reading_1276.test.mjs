@@ -84,7 +84,8 @@ function fixture(placement = 'visible', stands = 'Initial cover words') {
     windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
     entries,drawn,typingField:()=>false,views:{messages},bootstrap:{actor:'reader'},messageEntries:cards,topic:{id:'isolated-1276'},stackState,
     cardIn:n=>n,opened:n=>n,reveal(){},button:()=>doc.createElement('button'),$:id=>({main,messages:list,'new-message-sheet':home})[id],
-    ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++frame,f);return frame;},cancelAnimationFrame:id=>frames.delete(id)});
+    ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++frame,f);return frame;},cancelAnimationFrame:id=>frames.delete(id),
+    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
   vm.runInContext(restoreSource+'\n'+anchorSource+';globalThis.api={captureListAnchor,restoreListAnchor,keepListAnchor,watchListAnchor,state:()=>({anchorActing,anchorHold})};',context);
   const revise=(patch={},newHeight=height)=>{cover={...cover,...patch,revision:cover.revision+1,at_ms:cover.at_ms+1000};height=newHeight;
     messages.get(targetId).acts={cover,cover_revision:cover.revision};

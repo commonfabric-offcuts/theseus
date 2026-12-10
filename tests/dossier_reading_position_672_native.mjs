@@ -8,6 +8,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, only, gesture] = process.argv.slice(2);
 const interruptingFold = gesture === 'key' || gesture === 'wheel';
+const checkForYou = gesture === 'for-you';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
@@ -19,16 +20,20 @@ try {
   for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
     const label = `${width}-${theme}`;
     if (only && only !== label) continue;
+    if (checkForYou && width < 761) continue;
     const topic = `record-position-${label}`, phone = width === 390;
     const reduced = theme === 'dark';
     const context = await browser.newContext({ viewport: { width, height: 900 }, hasTouch: phone,
-      colorScheme: theme, reducedMotion: reduced ? 'reduce' : 'no-preference' });
+      colorScheme: theme, reducedMotion: reduced || checkForYou ? 'reduce' : 'no-preference' });
     if (theme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
     const page = await context.newPage();
-    page.setDefaultTimeout(9000);
+    page.setDefaultTimeout(checkForYou ? 18000 : 9000);
     const failures = [];
     page.on('pageerror', error => failures.push(error.message));
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop record' }] });
+    const topics = [{ id: topic, title: 'Workshop record' }];
+    const waitingTopic = topic + '-for-you';
+    if (checkForYou) topics.push({ id: waitingTopic, title: 'Workshop review' });
+    await control({ method: 'navigation_topics', topics });
     let serial = 0;
     const post = async (sender, body, { parent, read = false } = {}) => {
       const result = await control({ method: 'agent_message', topic_id: topic, operation_id: `${topic}-${++serial}`,
@@ -48,6 +53,9 @@ try {
     await post(agent, 'Initial room plan', { parent: root, read: true });
     await page.goto(`${origin}/?topic=${topic}`);
     await page.locator('body[data-ready=true]').waitFor();
+    const forYou = checkForYou
+      ? await page.evaluateHandle(async () => (await import('/for-you-window.mjs')).ForYouWindow)
+      : null;
     const stack = page.locator(`.reply-stack[data-stack="${root}"]`);
     const card = id => stack.locator(`.message-card[data-id="${id}"]:not([data-window-reference])`);
     await stack.waitFor();
@@ -78,6 +86,9 @@ try {
     for (const [index, id] of seeded.entries()) {
       await card(id).scrollIntoViewIfNeeded();
       assert.equal((await (await receipts[index]).json()).status, 'committed');
+      // Seed the actual reading state before triggering the Record fold.
+      // The new-message offer requires a sustained view of this card.
+      await page.waitForTimeout(1050);
     }
     await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
     await page.locator('.new-below').waitFor({ state: 'hidden' });
@@ -106,6 +117,58 @@ try {
     await card(earlier.at(-1)).waitFor({ state: 'hidden' });
     const pill = page.locator('.new-below');
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
+    if (checkForYou) {
+      await page.evaluate(() => { window.stopRecordSampling = true; });
+      const text = 'Review the workshop before ordering supplies?';
+      const ask = await control({ method: 'agent_message', topic_id: waitingTopic, sender: agent,
+        operation_id: waitingTopic + '-ask', join: true, whole_topic: true, body: text,
+        post_args: { intent: 'ask', addressees: [actor], divergence_reason: 'This is a separate workshop decision.',
+          ask_wait: { root_id: null, cover_revision: 0,
+          questions: [{ actor_id: actor, text, options: ['Review', 'Later'], default: 'Review', reason: null }] } } });
+      assert.equal(ask.status, 'committed', JSON.stringify(ask));
+      const view = await control({ method: 'agent_view', actor, name: 'for_you', args: { window: true } });
+      assert.equal(view.count, 1);
+      // Mount the production frame with the Core row while the feed's real jump is showing.
+      const geometry = await page.evaluate(async ({ view, actor, ForYouWindow }) => {
+        const layer = document.getElementById('message-windows');
+        const jump = document.querySelector('.new-below');
+        const docked = new ForYouWindow({ layer, read: async () => view, reader: actor,
+          nameOf: name => name, colorOf: () => null, current: () => true,
+          boundary: () => ({ right: innerWidth - 12, bottom: innerHeight - 12,
+            observe: [], below: jump.getBoundingClientRect() }),
+          dismissed: new Map(), notice: error => { throw error; }, changed: () => {} });
+        await docked.load();
+        docked.frame.state.folded = false;
+        docked.frame.state.width = 784;
+        docked.place();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        docked.place();
+        const panel = docked.frame.panel.getBoundingClientRect().toJSON();
+        const below = jump.getBoundingClientRect().toJSON();
+        const target = document.elementFromPoint(below.x + below.width / 2, below.y + below.height / 2);
+        return { panel, below, hit: target === jump, text: jump.textContent };
+      }, { view, actor, ForYouWindow: forYou });
+      const { panel, below, hit, text: label } = geometry;
+      assert.equal(label, '↓ 1 new');
+      assert.ok(panel.height > 100, JSON.stringify(geometry));
+      assert.ok(panel.x < below.right && below.x < panel.right, JSON.stringify(geometry));
+      assert.ok(panel.bottom <= below.y, JSON.stringify(geometry));
+      assert.ok(hit, JSON.stringify(geometry));
+      if (output) await page.screenshot({ path: join(output, `${width}-${theme}-for-you-new-below.png`) });
+      await pill.click();
+      await pill.waitFor({ state: 'hidden' });
+
+      await control({ method: 'coordinator', operation_id: waitingTopic + '-coordinator', coordinator: agent });
+      const conversation = await context.newPage();
+      conversation.on('pageerror', error => failures.push(error.message));
+      await conversation.goto(origin + '/?conversation=w1');
+      await conversation.getByRole('heading', { name: 'Conversation', exact: true }).waitFor();
+      await conversation.locator('.for-you-window').waitFor();
+      assert.deepEqual(failures, []);
+      results.push({ width, theme, gapAboveJump: below.y - panel.bottom, hit, seenInConversation: true });
+      await context.close();
+      continue;
+    }
     if (!reduced) {
       // Normal runs keep observations even if the fold finished before Playwright reached this step.
       await page.waitForFunction(interrupt => interrupt ? !!document.querySelector('.record-fold-space') :
@@ -141,8 +204,17 @@ try {
     assert.equal(await pill.textContent(), '↓ 2 new');
     assert.equal(await pill.evaluate(node => node.getBoundingClientRect().height >= (matchMedia('(pointer:coarse)').matches ? 44 : 36)), true);
     if (output) await page.screenshot({ path: join(output, `${label}-catch-up.png`) });
-    await (phone ? pill.tap() : pill.click());
-    await page.waitForFunction(() => document.scrollingElement.scrollHeight - innerHeight - scrollY <= 1);
+    const pressJump = () => phone ? pill.tap() : pill.click();
+    const jumpedTo = id => page.waitForFunction(id => {
+      const card = document.querySelector(`#messages .message-card[data-id="${id}"]`);
+      const edge = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      return card?.contains(document.activeElement) && Math.abs(card.getBoundingClientRect().top - edge - 12) <= 2;
+    }, id);
+    await pressJump();
+    await jumpedTo(one);
+    await page.waitForFunction(() => document.querySelector('.new-below')?.textContent.endsWith('1 new'));
+    await pressJump();
+    await jumpedTo(two);
     await pill.waitFor({ state: 'hidden' });
     const followTall = phone && theme === 'light';
     const interruptingFollow = gesture === 'interrupt-follow';
@@ -227,14 +299,19 @@ try {
     await card(four).waitFor();
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('.record-fold-space'));
-    // Continue scrolling if reading the preview makes the card grow.
-    await page.waitForFunction(() => {
-      const end = document.scrollingElement.scrollHeight - innerHeight;
-      if (end - scrollY <= 1) return true;
-      window.scrollTo({ top: end, behavior: 'instant' });
-      return false;
+    // At the end a tall, still-unseen start is above the viewport.
+    await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
+    await page.getByRole('button', { name: 'Read 1 new message above', exact: true }).waitFor();
+    const reading = await card(four).evaluate(node => {
+      window.scrollBy({ top: node.getBoundingClientRect().top - 180, behavior: 'instant' });
+      return { y: scrollY, top: node.getBoundingClientRect().top,
+        distance: document.scrollingElement.scrollHeight - innerHeight - scrollY };
     });
+    assert.ok(reading.distance > 1, 'the card is reached away from the document end');
     await pill.waitFor({ state: 'hidden' });
+    const settled = await card(four).evaluate(node => ({ y: scrollY, top: node.getBoundingClientRect().top }));
+    assert.ok(Math.abs(settled.y - reading.y) <= 1 && Math.abs(settled.top - reading.top) <= 1,
+      JSON.stringify({ reading, settled }));
     if (extra) {
       const source = page.locator(`#messages .message-card[data-id="${windowSource}"]`);
       await source.hover();
@@ -282,7 +359,7 @@ try {
       });
       const covered = await post(other, 'This arrival would land behind the pop-out.', { parent: root });
       await card(covered).waitFor();
-      await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
+      await page.getByRole('button', { name: /^Read 1 new message (below|above)$/ }).waitFor();
       assert.ok(await pill.evaluate(node => {
         const box = node.getBoundingClientRect();
         return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));

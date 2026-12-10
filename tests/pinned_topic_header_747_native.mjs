@@ -72,15 +72,15 @@ for (const [engine, launcher, width] of [['chromium', chromium, 1280], ['webkit'
           await page.screenshot({ path: join(output, `${id}-pinned.png`) });
 
           const wait = bar.locator('.topic-header-wait');
-          await wait.click();
           const question = page.locator(`[data-question-source="${target}"]:visible, [data-id="${target}"]:focus`);
           await question.evaluate(node => scrollBy({ top: node.getBoundingClientRect().top - 10, behavior: 'instant' }));
           assert.ok((await question.boundingBox()).y < barBox.height - 1, 'the question starts behind the bar');
           await wait.click();
-          const row = page.locator(`[data-question-source="${target}"]:focus, [data-id="${target}"]:focus`);
-          await row.waitFor();
-          assert.match(await row.textContent(), new RegExp(words.replace('?', '\\?')));
-          assert.ok((await row.boundingBox()).y >= (await pinned.boundingBox()).height - 1);
+          const scoped = page.locator('.for-you-window .for-you-scope button[aria-pressed="true"]');
+          await scoped.waitFor();
+          assert.match(await scoped.textContent(), /Workshop schedule and room assignments/);
+          assert.equal(await pinned.isVisible(), true);
+          await page.locator('.for-you-window').getByRole('button', { name: 'Close For you' }).click();
           await compact.click();
           await page.waitForFunction(() => scrollY === 0);
           await pinned.waitFor({ state: 'detached' });
@@ -114,8 +114,8 @@ for (const [engine, launcher, width] of [['chromium', chromium, 1280], ['webkit'
           await toolbar.waitFor({ state: 'hidden' });
           await detail.close();
         } else {
-          assert.equal(await bar.count(), 0);
-          assert.equal(await padding(), 0);
+          assert.equal(await bar.getAttribute('data-phone'), '');
+          assert.equal(await padding(), 48);
         }
 
         assert.deepEqual(errors, [], id);

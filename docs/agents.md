@@ -724,8 +724,35 @@ and payloads to accept across readable topics in open outcomes. It returns
 dossier appears once, ordered by its newest outstanding message. Archived
 and replaced topics stay out. The caller can pass `next_cursor` as `cursor`
 to continue; both the wait and its visibility are checked on every page.
-The window decides whether to hide the dossier already open in the feed.
-This view runs separately from topic opening.
+The window can pass `exclude_root` for the dossier already open in the feed,
+and a `dismissed` object mapping dismissed roots to their cover revisions.
+These are display choices for this read. They change the count and page together
+without settling any wait. A revised cover appears again.
+With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
+`outcome_color`. The wait supplies its author and time even for a payload.
+The window reads separately after topic opening and refreshes on live changes.
+
+With `window: true, releases: true`, For you also returns one row per item
+that went live with a verified deployment. Each person who wrote a filed
+message source gets their own row. When all filed message sources are by
+agents, the row goes to the person who opened each source dossier. The
+reader must be able to open the source dossier. The notice only exposes
+release and item numbers, and its link opens the source dossier. Archived
+dossiers still qualify. Links filed after deployment and backfilled
+releases do not count. A deployment queues only its own release notices.
+
+The row uses the first eligible source in filing order. Its `release` object
+has `item` and `number`, and its `root_id` names the source
+dossier. An Ask and a release can appear for the same dossier. The count
+includes only waits. Release rows share the same paged list. With release
+rows enabled, pass the returned three-number cursor back as-is. Other reads
+keep their wait rows and integer cursors.
+
+OK sends `for_you.release_ack` with target `{item, release}` and
+empty args. Core moves the notice from the reader’s pending rows to their
+acknowledgments. Its dismissal survives refresh and reload. Retrying the same
+OK is safe. The action does not mark the dossier read or settle its Ask or
+payload.
 
 ## Prompt versions
 

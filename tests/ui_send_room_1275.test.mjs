@@ -36,7 +36,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     documentElement:{get scrollHeight(){return height+padding('padding-top')+padding('padding-bottom');}}};
   list.ownerDocument=doc;list.querySelectorAll=()=>card.dataset.pendingSend?[card]:[];
   const home={style,open:false,parentElement:list,contains:()=>false};
-  const main={contains:()=>false,addEventListener(){},removeEventListener(){}};
+  const main={style,contains:()=>false,addEventListener(){},removeEventListener(){},removeAttribute(){}};
   const observers=[];
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}unobserve(){}disconnect(){this.stopped=true;}takeRecords(){return [];}}
   const c=vm.createContext({desktopTopicBar:null,document:doc,window:win,innerHeight:900,innerWidth:1512,
@@ -44,9 +44,10 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     getComputedStyle:n=>({getPropertyValue:k=>n.style.getPropertyValue(k)}),Node:{DOCUMENT_POSITION_FOLLOWING:4},
     roomy:null,anchorHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
     inline:null,registry:{},views:{},typingField:()=>false,actedListCard:()=>null,firstInView:()=>card,
-    entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),
+    entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),newAboveButton:null,
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
-    rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){}});
+    rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){},
+    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
   const recordStart=source.indexOf('const newBelow =');
   const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
   assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');

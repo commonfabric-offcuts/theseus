@@ -30,7 +30,7 @@ import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
 import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
-import { paintMessageEmoji } from './emoji-reactions.mjs';
+import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -141,11 +141,11 @@ export class MessageMenu {
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
-      const react = event.target.closest?.('[data-react]');
-      if (react && cardIn(entry).contains(react)) {
+      const control = event.target.closest?.('[data-react], .message-card-reply');
+      if (control && cardIn(entry).contains(control)) {
         event.preventDefault(); event.stopPropagation();
         this.light(entry);
-        if (react.getAttribute('aria-disabled') !== 'true') this.act(react.dataset.react);
+        if (control.getAttribute('aria-disabled') !== 'true') this.act(control.dataset.react ?? 'reply');
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card
@@ -325,7 +325,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji') ||
+    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const header = at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
@@ -504,6 +504,19 @@ export class MessageMenu {
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
+    const line = card.querySelector(':scope > .message-reactions');
+    if (!line) return;
+    let reply = line.querySelector(':scope > .message-card-reply');
+    if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
+    if (!reply) {
+      reply = this.doc.createElement('button');
+      reply.type = 'button';
+      reply.className = 'message-card-reply';
+      reply.append(glyph('reply', this.doc, 18));
+    }
+    const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
+    if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
+    if (reply !== line.lastElementChild) line.append(reply);
   }
   // A local reaction changes this message's card and the corresponding bar.
   paintMessage(id, entry) {
@@ -548,7 +561,7 @@ export class MessageMenu {
   // Return consumes only the visible promise, before native activation or a
   // dossier handler. With no outline use the existing current-page pencil.
   returnKey(event) {
-    if (open || event.target.closest?.('.message-emoji, .emoji-picker')) return false;
+    if (open || event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply')) return false;
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.

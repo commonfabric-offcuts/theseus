@@ -584,6 +584,14 @@ class Conversation:
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
+        # Check the exact wait before the new reply can affect it.
+        answers_wait = ((ambiguous or intent == "tell") and not record_only and private is None
+                        and parent is not None and parent["intent"] == "ask"
+                        and parent["author_id"] in snapshot["addressees"] and self._actor_kind(db, actor) == "human"
+                        and self._reply_settles_ask(db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
+                        and self._ask_waits(db, topic, parent, actor))
+        if ambiguous and answers_wait:
+            intent, ambiguous = "tell", False
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
@@ -776,6 +784,8 @@ class Conversation:
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},
                   "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}}
+        if answers_wait and settles:
+            result["answered_ask"] = {"id": parent["id"], "at_ms": sent_ms}
         if basis is not None:
             result["reply_basis"] = basis
         if private is not None:

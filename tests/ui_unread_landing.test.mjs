@@ -11,6 +11,7 @@ import { seenRanges } from '../web/card-reading.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const source = app.slice(app.indexOf('async function loadToUnread()'), app.indexOf('// Where the oldest unread message is, read again'));
+const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
 const reading = app.slice(app.indexOf('function readingAllowed()'), app.indexOf('// A card counts as on screen'));
 const arrivalStart = app.indexOf('    const landOnUnread = ');
 const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread));', arrivalStart);
@@ -34,14 +35,15 @@ function fixture({ renewed = false } = {}) {
     messages: new Map([['old', { id: 'old', seq: 1, topic_id: 'beds', author_id: 'outside', stack_position: { root_id: 'root' } }], ['later', { id: 'later', seq: 2, topic_id: 'beds', author_id: 'outside' }]]), runOf: () => 'run', sighted() {} },
     loadUntil: async wanted => { transient = true; actions.noteRead(); if (wanted()?.id === 'root' && renewed) { revision = 3; marks.learn('old', 3); } return entry; },
     entries: () => [entry, later], $: id => id === 'main' ? main : {}, reveal: (e, options) => { transient = false; reveals.push(options); return e; }, opened: () => card,
-    topic: { id: 'beds' }, topicUnavailable: false, listAccessEpoch: 0, retired: false, releaseTopArrivals() {}, anchorHold: null, authorityReviewPending: () => false, review: { open: false }, laidOut: true,
+    topic: { id: 'beds' }, landingSerial: 0, topicUnavailable: false, listAccessEpoch: 0, retired: false, releaseTopArrivals() {}, anchorHold: null, authorityReviewPending: () => false, review: { open: false }, laidOut: true,
     readThrough: { seen: (topic, from, through) => { readReports.push([from, through]); return Promise.resolve(null); } },
     halfShown: new Set([1, 2]), atMiddle: new Set(), seenEntries: new Map([[1, entry], [2, later]]), readingStopped: false,
     readingFeedTop: () => 0, messageWindows: null, messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
+    sightNewArrivals() {}, paintNewBelow() {},
     cardIn: entry => ({ querySelector: () => entry }), drawnRevision: () => 1, revisionOf: () => 1,
     revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc, still: () => current,
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };
-  const actions = new Function(...Object.keys(bindings), reading + source + arrival +
+  const actions = new Function(...Object.keys(bindings), reading + source + arrival + landing +
     '\nreturn { landOnUnread, loadToUnread, noteRead };')(...Object.values(bindings));
   return { ...actions, marks, sent, focus, reveals, readReports, doc, main, revision: () => revision, leave: () => { current = false; }, hide: () => { doc.visibilityState = 'hidden'; }, show: () => { doc.visibilityState = 'visible'; marks.resume(); }, offscreen: () => { visible = false; } };
 }

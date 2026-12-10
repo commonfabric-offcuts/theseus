@@ -113,7 +113,10 @@ export function paintState(host, item, reader, nameOf) {
   const mark = document.createElement('span');
   const mine = waitTotal(item.wait_counts) > 0;
   mark.className = 'topic-state'; mark.dataset.state = mine || waitsOn(item).length ? 'waiting' : item.state;
-  if (mine || waitsOn(item).includes(reader)) mark.classList.add('mine');
+  if (mine || waitsOn(item).includes(reader)) {
+    mark.classList.add('mine');
+    mark.dataset.lands = 'waiting';
+  }
   mark.textContent = stateLabel(item, reader, nameOf);
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
   mark.title = stateTitle(item, reader, nameOf);
@@ -602,6 +605,11 @@ export class TopicStatePanel {
   reconnected() {
     for (const field of Object.values(this.fields)) if (field.out?.lost) this.post(field, true);
     return this.queue;
+  }
+
+  get hasUnprotectedWriting() {
+    return Object.values(this.fields).some(field =>
+      field.out || field.next || (field.line && field.start && !this.same(field)));
   }
 
   // Settles once no answer is awaited.

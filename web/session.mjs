@@ -372,8 +372,8 @@ export class EditorSession {
       for (const entry of this.attempts) entry.detached = true;
       for (const item of this.editor.submissions) item.detached = true;
       this.authority = copy(refreshed.authority);
-      this.editor.draft = { ...this.editor.draft, id: remote?.id ?? this.id(), revision: remote?.revision ?? 0,
-        ...(note ? {} : { generation: remote?.generation ?? this.id() }) };
+      this.editor.bindDraftIdentity({ id: remote?.id ?? this.id(), revision: remote?.revision ?? 0,
+        ...(note ? {} : { generation: remote?.generation ?? this.id() }) });
       this.editor.conflict = null;
       this.editor.ackVersion = Math.min(this.editor.ackVersion, this.editor.localVersion - 1);
       this.recovery = null;
@@ -797,9 +797,7 @@ export class EditorSession {
       }
       this.editor.conflict = null;
       if (moved) this.editor.pin(refused.sourceRef);
-      this.editor.draft.id = state.draft.id;
-      this.editor.draft.revision = null;
-      this.editor.draft.generation = null;
+      this.editor.bindDraftIdentity({ id: state.draft.id, revision: null, generation: null });
       // The server successor will be blank; even previously saved B must be
       // saved into that new generation after exact A has been prepared.
       if (this.editor.draft.body || this.editor.draft.attachments.length || this.editor.draft.quotes.length || this.editor.draft.addressees.length) {

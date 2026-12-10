@@ -272,6 +272,43 @@ test('a module served under a build names it; the build the server serves is rea
   assert.equal(await servedBuild(answer({ ok: false, status: 503 })), undefined, 'an unavailable server can be retried');
 });
 
+test('a confirmed new build reloads the same address only when the hidden page can leave', () => {
+  const { shell, win } = shellAt('?topic=t1', { build: 'A' });
+  shell.doc = { visibilityState: 'visible', body: { dataset: {} } };
+  shell.confirmBuild('B');
+  assert.equal(shell.reloadHiddenBuild(), false);
+  shell.doc.visibilityState = 'hidden';
+  let dirty = true;
+  shell.guard(() => dirty);
+  assert.equal(shell.reloadHiddenBuild(), false);
+  dirty = false;
+  shell.doc.body.dataset.peopleChecking = 'true';
+  assert.equal(shell.reloadHiddenBuild(), false);
+  delete shell.doc.body.dataset.peopleChecking;
+  shell.moving = true;
+  assert.equal(shell.reloadHiddenBuild(), false);
+  shell.moving = false;
+  shell.popping = { from: 1, to: 0 };
+  assert.equal(shell.reloadHiddenBuild(), false);
+  shell.popping = null;
+  const line = { value: 'Unsubmitted title', getAttribute: name => line[name] };
+  shell.doc.querySelectorAll = () => [line];
+  assert.equal(shell.reloadHiddenBuild(), false);
+  line.value = '';
+  line['aria-busy'] = 'true';
+  assert.equal(shell.reloadHiddenBuild(), false);
+  delete line['aria-busy'];
+  let editingSettings = true;
+  shell.guardBackgroundReload(() => editingSettings);
+  assert.equal(shell.reloadHiddenBuild(), false);
+  assert.equal(shell.mayLeave({ still: () => true }), true, 'explicit navigation keeps its existing departure rules');
+  editingSettings = false;
+  assert.equal(shell.reloadHiddenBuild(), true);
+  assert.equal(shell.reloadHiddenBuild(), false);
+  assert.deepEqual(win.order, ['depart', 'reload']);
+  assert.equal(win.location.href, 'http://aim.test/?topic=t1');
+});
+
 test('270 an unreachable build retains the page and defers the move, then checks the writing guard again', async () => {
   const read = answerable(), tab = shellAt('?topic=t1', { build: 'A', served: read.served });
   const notice = { hidden: true };

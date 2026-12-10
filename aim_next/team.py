@@ -18,6 +18,7 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page
 from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .dossier_feed import dossier_title, public_open_roots
+from .for_you_releases import acknowledge_release, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import mark, plain, revision, withheld, words
 from .outcome_end import ENDED
@@ -558,22 +559,30 @@ class Team(TeamOutputs):
         return {"items": items, "count": count, "next_cursor": list(candidates[len(items) - 1]["position"])
                 if items and len(items) < len(candidates) else None}
 
-    def _team_agent_wait_page(self, db, actor, rows, cursor):
+    def _team_agent_wait_page(self, db, actor, rows, cursor, describe=None):
         candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
         roots = self._team_agent_titles(db, actor, list(dict.fromkeys(row["root_id"] for row in candidates[:6])))
         budget = LIMITS["summary_utf8_bytes"] // 3
         items = []
         for row in candidates[:6]:
-            source, prompt, preview = row["source"]
-            wait = self._team_wait_row(db, actor, source, prompt, preview)
-            if wait.get("ask_id"):
-                wait["text"] = prompt.get("text") or wait["text"]
-                context = choice_context(db, actor, source["id"], ask=True)
-                if context:
-                    wait["ask_context"] = context
+            notice = row.get("notice")
+            if notice:
+                source = notice
+                wait = {"kind": "release", "message_id": notice["source_id"],
+                        "text": "%d is live in Release %d" % (notice["item"], notice["release"])}
+            else:
+                source, prompt, preview = row["source"]
+                wait = self._team_wait_row(db, actor, source, prompt, preview)
+                if wait.get("ask_id"):
+                    wait["text"] = prompt.get("text") or wait["text"]
+                    context = choice_context(db, actor, source["id"], ask=True)
+                    if context:
+                        wait["ask_context"] = context
             root = row["root_id"]
             item = {"root_id": root, "topic_id": row["topic_id"], "title": self._team_agent_title(roots[root]),
                     "wait": wait}
+            if describe is not None:
+                describe(item, row, source)
             size = len(_json(plain(item)).encode("utf-8")) + 1
             if size > budget and items:
                 break
@@ -587,18 +596,60 @@ class Team(TeamOutputs):
                 if items and len(items) < len(candidates) else None}
 
     def _view_for_you(self, db, actor, args):
+        window = args.get("window", False)
+        if type(window) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Request window row details with a boolean")
+        releases = args.get("releases", False)
+        if type(releases) is not bool or (releases and not window):
+            raise Refusal("INVALID_ARGUMENT", "Release notices belong to the For you window")
+        excluded = _identifier(args["exclude_root"], "exclude_root") if "exclude_root" in args else None
+        dismissed = args.get("dismissed", {})
+        if not isinstance(dismissed, dict) or any(type(rev) is not int or rev < 0 for rev in dismissed.values()):
+            raise Refusal("INVALID_ARGUMENT", "Dismissed dossiers need their cover revisions")
+        for root in dismissed:
+            _identifier(root, "dismissed root")
         rows = []
         for dossier, authors, _ in self._waiting_dossiers(db, actor):
+            root = dossier["message_id"]
+            if root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
+                continue
             source = max((entry for waits in authors.values() for entry in waits.values()),
                          key=lambda entry: (entry[0]["seq"], bool(entry[1].get("ask_id")), entry[2] is not None))
-            rows.append({"root_id": dossier["message_id"], "topic_id": dossier["topic_id"],
-                         "source": source, "position": (-source[0]["seq"],)})
+            position = (-source[0]["sent_ms"], 0, -source[0]["seq"]) if releases else (-source[0]["seq"],)
+            rows.append({"root_id": root, "topic_id": dossier["topic_id"],
+                         "source": source, "position": position})
+        wait_count = len(rows)
+        if releases:
+            for notice in release_notices(db, actor):
+                if notice["root_id"] != excluded:
+                    rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
+                                 "position": (-notice["sent_ms"], 1, -notice["item"])})
         rows.sort(key=lambda row: row["position"])
-        cursor = (-args["cursor"],) if "cursor" in args else None
-        page = self._team_agent_wait_page(db, actor, rows, cursor)
-        if page["next_cursor"] is not None:
+        cursor = args.get("cursor")
+        if cursor is not None:
+            cursor = tuple(cursor) if releases else (-cursor,)
+
+        def describe(item, row, source):
+            topic = db.execute("SELECT workspace_id,substr(CAST(title AS BLOB),1,1025) FROM topics WHERE id=?",
+                               (row["topic_id"],)).fetchone()
+            item.update(cover_revision=self._act_revision(db, row["root_id"], "cover", ""),
+                        topic_title=_prefix(topic[1])[0], workspace_id=topic[0],
+                        outcome_color=self._outcome_color(db, actor, topic[0])["color"])
+            item["wait"].update(author_id=source["author_id"], sent_ms=source["sent_ms"])
+            if row.get("notice"):
+                item["release"] = {"item": source["item"], "number": source["release"]}
+            elif row["source"][2] is not None:
+                item["wait"]["payload_kind"] = row["source"][2].get("kind")
+
+        page = self._team_agent_wait_page(db, actor, rows, cursor, describe if window else None)
+        if releases:
+            page["count"] = wait_count
+        elif page["next_cursor"] is not None:
             page["next_cursor"] = -page["next_cursor"][0]
         return dict(page, instance_id=self.instance_id)
+
+    def _command_for_you_release_ack(self, db, actor, envelope):
+        return acknowledge_release(self, db, actor, envelope)
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")

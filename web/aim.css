@@ -82,8 +82,19 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}
 .new-above:hover{background:var(--accent)}
 @media(pointer:coarse){.new-above{min-height:44px}}
-.new-below{position:fixed;bottom:max(calc(env(safe-area-inset-bottom) + 3.25rem),var(--composer-clearance,0px));z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
+.new-below{position:fixed;bottom:var(--arrival-dock-bottom);z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
 .new-below:hover{background:var(--accent);color:var(--on-accent)}
+#main{--arrival-dock-bottom:var(--arrival-inset,calc(env(safe-area-inset-bottom) + 3.25rem))}
+#main[data-arrivals-docked]>.new-above{
+  top:auto;bottom:var(--arrival-dock-bottom);
+  left:var(--arrival-above-left)!important;transform:translateX(-50%);z-index:61
+}
+#main[data-arrivals-merged]>.new-above{display:none}
+#main[style*="--arrival-tail"]::after{content:"";display:block;height:var(--arrival-tail)}
+#main[style*="--arrival-room"]:not(:has(.composer-home:not([open]) #inline-composer:not([hidden])))::after{
+  content:"";display:block;height:calc(var(--arrival-room) + var(--arrival-tail,0px))
+}
+
 @media(pointer:coarse){.new-below{min-height:44px}}
 .record-fold-space{display:flow-root;flex:none;overflow:hidden;pointer-events:none}
 
@@ -1160,13 +1171,18 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .rail:not(.open){padding:0;border:0}
 .rail:not(.open)>:not(.notice,.page-notices){display:none!important}
 .rail:not(.open)>.notice:not([hidden]),.rail:not(.open) #page-notices>.notice:not([hidden]){margin:.6rem 1rem 0}
+}
+@media(min-width:761px) and (pointer:coarse){
+.workspace-layout:has(.topic-header[data-topic-header-layout="phone"])>main{grid-column:2}
+.workspace-layout:not(:has(>.rail[hidden])) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
+.topic-header[data-topic-header-layout="phone"] .eyebrow-row{display:flex;align-items:center;gap:.6rem}
+}
 .rail.open{position:fixed;inset:0 auto 0 0;z-index:25;width:min(22rem,86vw);overflow:hidden auto;overscroll-behavior:none contain;touch-action:pan-y pinch-zoom;background:var(--paper);border-right:1px solid var(--line);border-bottom:0;padding:max(.8rem,env(safe-area-inset-top)) 1rem max(1rem,env(safe-area-inset-bottom));box-shadow:0 6px 24px rgb(0 0 0 / .25)}
 .rail.open #workspaces,.rail.open #topics,.rail.open .topic-list,.rail.open #pipeline-links{display:block;overflow:visible;padding:0}
 .rail.open #workspaces a.nav-item,.rail.open #topics a.nav-item,.rail.open .topic-list a.nav-item,.rail.open #pipeline-links a.nav-item{display:block;width:100%;max-width:none;margin:.2rem 0}
 .rail-backdrop:not([hidden]){display:block;position:fixed;inset:0;z-index:24;background:rgb(0 0 0 / .4)}
 body:has(.rail.open){overflow:hidden}
-}
-/* The composer (docs/reader.md), the Reader's reply and the topic's new message alike. Reading, it is one quiet line: + · the field, saying whom it answers · a review chip when a send is in doubt · 👍. Writing, a head row (the who chip, the save status, review chips) sits above the field, Send at its end; the who and + panels open from them. On a phone a panel takes the keyboard's place at the keyboard's height; on a laptop it is a popover over the bottom of the message. No coloured edges: a whisper is a dashed line, a note the note's fill. */
+/* The composer (docs/reader.md), the Reader's reply and the topic's new message alike. Reading, it is one quiet line: + · the field, saying whom it answers · a review chip when a send is in doubt · 👍. Writing, the head carries the who chip, save status, and actions, above the field and +; the who and + panels open from them. On a phone a panel takes the keyboard's place at the keyboard's height; on a laptop it is a popover over the bottom of the message. No coloured edges: a whisper is a dashed line, a note the note's fill. */
 .composer{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"title title title title" "notice notice notice notice" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field review act";align-items:center;column-gap:.4rem;padding:.55rem .75rem calc(.55rem + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
 .composer>h2{grid-area:title;margin:0 0 .35rem;font-size:.8rem;font-weight:650;color:var(--muted)}
 .composer>.notice,.composer>#inline-retry{grid-area:notice;justify-self:start;margin:0 0 .4rem}
@@ -1201,19 +1217,21 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .composer[data-compose=writing]>.compose-head:has(>.to-note:not([hidden])){row-gap:0}
 .composer>.image-strip{grid-area:strip;margin-bottom:.45rem}
 .composer>.plus-button{grid-area:plus;align-self:end}
-.composer>.field-box{grid-area:field;grid-column:2/4}
-.composer>.compose-send,.composer>#thumb-source{grid-area:act;align-self:end}
+.composer>.field-box{grid-area:field;grid-column:2/-1}
+.compose-actions{display:flex;align-items:center;justify-content:flex-end;gap:.3rem;flex:none;order:10}
+.compose-actions>:is(.compose-send,.taller-field){margin:0;flex:none}
 .composer>.muted[id$=writing-hint]{display:none}
-/* Reading: one line. The who words wait until writing starts; Send waits for writing, and 👍 shows while nothing is written, on the line and beside Send while writing. A review chip stays in the line. */
-.composer[data-compose=line]>.image-strip,.composer[data-compose=line]>.compose-send{display:none}
-.composer[data-compose=line]>.compose-head{grid-area:review;margin:0}
-.composer[data-compose=line]>.compose-head>:not(.review-chips){display:none}
-.composer[data-compose=line]>.field-box{grid-column:2/3}
-.composer[data-compose=line]:not(:has(.review-chips button:not([hidden])))>.field-box{grid-column:2/4}
+/* While reading in the Reader, the review and thumb share the quiet line. */
+#reader-composer[data-compose=line]>.image-strip,#reader-composer[data-compose=line] .compose-send{display:none}
+#reader-composer[data-compose=line]>.compose-head{grid-area:review;margin:0}
+#reader-composer[data-compose=line]>.compose-head>:not(.review-chips){display:none}
+#reader-composer[data-compose=line]>.field-box{grid-column:2/-1}
+#reader-composer[data-compose=line]:where(:has(>#thumb-source:not([hidden])))>.field-box{grid-column:2/3}
+#reader-composer[data-compose=line]:has(.review-chips button:not([hidden]))>.field-box{grid-column:2/3}
+#reader-composer>#thumb-source{grid-area:act}
 .composer[data-has-writing]>#thumb-source{display:none}
-/* Writing with nothing written yet (the cursor put in the reply by Return, or a press): 👍 stands just before the dimmed Send, in the review column, until a word is typed. The field gives 👍 that column only where 👍 shares its row; the id is inside :where() so this rule never outranks a layout's own place for the field (Wide's column puts 👍 on the row under it). */
-.composer[data-compose=writing]:not([data-has-writing])>#thumb-source{grid-area:review}
-.composer[data-compose=writing]:not([data-has-writing]):where(:has(>#thumb-source:not([hidden])))>.field-box{grid-column:2/3}
+:is(#reader-composer[data-compose=writing],#reader[data-layout=wide] #reader-composer)>#thumb-source{grid-row:head;grid-column:4}
+:is(#reader-composer[data-compose=writing],#reader[data-layout=wide] #reader-composer):not([data-has-writing]):has(>#thumb-source:not([hidden]))>.compose-head{grid-column:1/4}
 /* The who chip says in words what Send does and who sees it; a whisper's chip and field are dashed. */
 .who-chip,.note-chip{position:relative;min-height:2.25rem;padding:.15rem .8rem;border-radius:1.2rem;font-size:.85rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink);text-align:left}
 .who-chip[aria-expanded=true]{background:var(--soft)}
@@ -1241,16 +1259,18 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .draft-tag{position:absolute;left:.9rem;top:50%;transform:translateY(-50%);font-size:.8rem;font-weight:600;color:var(--muted);pointer-events:none}
 .composer[data-compose=line][data-has-writing] textarea{padding-left:3.6rem}
 .composer[data-compose=writing] .draft-tag,.composer:not([data-has-writing]) .draft-tag{display:none}
-.taller-field{display:none;position:absolute;right:.3rem;top:.15rem;width:2.2rem;height:2.2rem;min-height:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}
+.taller-field{display:none;width:2.2rem;height:2.2rem;min-height:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--muted)}
 .taller-field[aria-pressed=true]{color:var(--ink);background:var(--soft)}
-/* Keep the reply controls in place while the height choice is unnecessary. */
-:is(.card-reply-composer,#reader-composer):not(:has(textarea.noting)):not([data-full-field]) .taller-field{visibility:hidden}
+/* Reserve the height control's place so Send stays put as the text wraps. */
+.composer:not(:has(textarea.noting)):not([data-full-field]) .taller-field{visibility:hidden}
+.composer[data-compose=writing] .taller-field{display:inline-grid;place-items:center}
+.composer[data-tall][data-compose=writing] textarea{max-height:calc(var(--vv-height,100dvh) * .5)}
 /* Send stands clear of the field, so a touch between them is beyond its reach and never sends (docs/reader.md). */
 .compose-send{min-height:2.5rem;margin-left:1rem;border-radius:1.25rem;padding:.3rem 1rem;font-weight:650;white-space:nowrap}.compose-send>.send-word{margin:0;opacity:1}
 .compose-send[aria-disabled=true]{opacity:.55}
-.composer>#thumb-source{width:2.5rem;min-width:2.5rem;height:2.5rem;min-height:0;padding:0;border-color:transparent;background:transparent;border-radius:.6rem}
-.plus-button:hover,.composer>#thumb-source:hover{background:var(--soft)}
-.composer>#thumb-source[aria-pressed=true]{background:var(--soft)}
+#reader-composer #thumb-source{width:2.5rem;min-width:2.5rem;height:2.5rem;min-height:0;padding:0;border-color:transparent;background:transparent;border-radius:.6rem}
+.plus-button:hover,#reader-composer #thumb-source:hover{background:var(--soft)}
+#reader-composer #thumb-source[aria-pressed=true]{background:var(--soft)}
 /* The panels: a popover over the bottom of the message on a laptop. */
 .compose-panel{position:absolute;z-index:6;left:.75rem;bottom:calc(100% + .5rem);display:flex;flex-direction:column;gap:.6rem;width:max-content;max-width:min(34rem,calc(100% - 1.5rem));max-height:min(30rem,calc(var(--vv-height,100dvh) * .6));overflow:auto;padding:.85rem 1rem 1rem;border:1px solid var(--line);border-radius:.9rem;background:var(--panel);box-shadow:0 12px 40px rgb(0 0 0 / .2)}
 .panel-done{align-self:flex-end;min-height:2.25rem;padding:.2rem .9rem;border:0;border-radius:1.2rem;background:var(--soft);font-weight:600}
@@ -1329,21 +1349,23 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 #reader:not([data-layout=wide]) .writing-pane{grid-template-rows:repeat(5,minmax(min-content,auto)) minmax(2.5rem,auto);padding-left:1rem;padding-right:1rem}
 #reader:not([data-layout=wide]) .writing-pane>.field-box{align-self:stretch;display:flex;flex-direction:column;justify-content:center}
 #reader:not([data-layout=wide]) .writing-pane textarea{flex:0 1 auto}
-/* Laptop, side by side: the column carries the head, the field filling it, the hint under it on a line of its own however narrow the column, then + · 👍 · Send. Its who panel opens inside the column. */
-#reader[data-layout=wide] .writing-pane{height:100%;grid-template-rows:auto auto auto auto auto minmax(0,1fr) auto auto;grid-template-areas:"title title title title" "notice notice notice notice" "head head head head" "panel panel panel panel" "strip strip strip strip" "field field field field" "hint hint hint hint" "plus . review act";align-content:stretch;padding:1rem;border-top:0;background:var(--paper)}
-#reader[data-layout=wide] .composer>.compose-head{grid-area:head;margin-bottom:.6rem}
+/* Laptop, side by side: the writing fills its column beneath the head. Its who panel opens inside the column. */
+#reader[data-layout=wide] .writing-pane{height:100%;grid-template-rows:auto auto auto auto auto minmax(0,1fr) auto;grid-template-areas:"title title title title" "notice notice notice notice" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field field field" "hint hint hint hint";align-content:stretch;padding:1rem;border-top:0;background:var(--paper)}
+#reader[data-layout=wide] .composer>.compose-head{grid-area:head;grid-column:1/-1;justify-content:initial;margin-bottom:.6rem}
 /* The status stays one row in the column, its time beside its words, so no save moves the field. */
-#reader[data-layout=wide] .composer>.compose-head>:not(.review-chips,.save-status):not([hidden]){display:revert}
+#reader[data-layout=wide] .composer>.compose-head>:not(.review-chips,.save-status,.compose-actions):not([hidden]){display:revert}
+#reader[data-layout=wide] #reader-composer>.compose-head>.compose-actions{display:flex}
 #reader[data-layout=wide] .composer>.compose-head>.save-status{display:flex}
 #reader[data-layout=wide] .composer>.image-strip{display:flex}
 #reader[data-layout=wide] .composer>.image-strip:empty{display:none}
-#reader[data-layout=wide] .composer>.field-box{grid-area:field;align-self:stretch;margin-bottom:.6rem}
+#reader[data-layout=wide] .composer>.field-box{grid-area:field;grid-column:2/-1;align-self:stretch;margin-bottom:.6rem}
+#reader[data-layout=wide] .composer>.plus-button{align-self:start}
 #reader[data-layout=wide] .composer textarea{--fit:none;height:100%;max-height:none;border-radius:.75rem;padding:.9rem 1rem;background:var(--panel);white-space:pre-wrap;overflow:auto}
 #reader[data-layout=wide] .composer .draft-tag{display:none}
 #reader[data-layout=wide] .composer[data-has-writing] textarea{padding-left:1rem}
 #reader[data-layout=wide] .composer>#writing-hint{display:block;grid-area:hint;margin-bottom:.5rem;font-size:.75rem;padding-left:.4rem}
-#reader[data-layout=wide] .composer>.compose-send{display:inline-block}
-#reader[data-layout=wide] .composer>#thumb-source{grid-area:review}
+#reader[data-layout=wide] #reader-composer .compose-send{display:inline-flex}
+#reader[data-layout=wide] #reader-composer .taller-field{display:none}
 #reader[data-layout=wide] .who-panel{position:static;grid-area:panel;width:auto;max-width:none;max-height:none;margin-bottom:.6rem;box-shadow:none}
 #reader[data-layout=wide] .plus-panel{bottom:3.75rem}
 /* The quote pill, while words are selected or a passage is pressed lit: above the reply, where a phone's own menu by the selection does not sit. */
@@ -1378,7 +1400,7 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 /* ↑ Previous · ↓ Next at the end of the message, on a phone only. */
 .reader-end{display:none}
 /* The ⋯ as a sheet from the bottom, on a phone. */
-.message-menu-list.menu-sheet{position:fixed;left:0;right:0;top:auto;bottom:calc(100% - var(--vv-top,0px) - var(--vv-height,100dvh));width:auto;max-width:none;padding:.5rem .5rem calc(.5rem + env(safe-area-inset-bottom));border-radius:1rem 1rem 0 0;border-width:1px 0 0;box-shadow:0 -10px 40px rgb(0 0 0 / .25)}
+.message-menu-list.menu-sheet,dialog.for-you-sheet[open]{position:fixed;left:0;right:0;top:auto;bottom:calc(100% - var(--vv-top,0px) - var(--vv-height,100dvh));width:auto;max-width:none;padding:.5rem .5rem calc(.5rem + env(safe-area-inset-bottom));border-radius:1rem 1rem 0 0;border-width:1px 0 0;box-shadow:0 -10px 40px rgb(0 0 0 / .25)}
 .message-menu-list.menu-sheet button{min-height:3rem;font-size:1rem}
 :root .message-menu-list.menu-sheet button:is(:hover,:focus,:active){background:var(--row-current);color:var(--ink)}
 .message-menu-list.dossier-tag-picker.menu-sheet{width:auto;padding:.9rem .9rem calc(.9rem + env(safe-area-inset-bottom))}
@@ -1395,9 +1417,6 @@ button.sent-file-tile:hover{border-color:var(--muted)}
   .composer textarea{max-height:calc(3 * 1.5em + 1.1rem)}
   .compose-send>[aria-hidden=true]{display:none}
   .compose-send{padding:.3rem .9rem}
-  .composer[data-compose=writing]>.field-box textarea{padding-right:2.6rem}
-  .composer[data-compose=writing] .taller-field{display:inline-grid;place-items:center}
-  .composer[data-tall][data-compose=writing] textarea{max-height:calc(var(--vv-height,100dvh) * .5)}
   /* A panel takes the keyboard's place, at the keyboard's height. */
   .composer>.compose-panel{position:static;grid-area:auto;grid-row:7;grid-column:1/-1;width:auto;max-width:none;height:var(--keyboard,min(45dvh,22rem));max-height:none;margin:.55rem -.6rem calc(-1 * var(--composer-end,.55rem) - env(safe-area-inset-bottom));padding:.85rem 1rem calc(1rem + env(safe-area-inset-bottom));border-width:1px 0 0;border-radius:0;box-shadow:none}
   /* Naming someone, step 1: who is named, each with its ×, on one line that scrolls sideways, then + Someone; never the whole team, so the panel is the same size however big it is. Step 2 is the naming sheet (below). */
@@ -1416,7 +1435,7 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 /* The phone layout keeps its 44px controls even when a mouse or trackpad becomes the primary pointer. The same floor covers coarse pointers at any width; individual controls cannot lower it. The Reader title shares its header's floor. */
 @media(pointer:coarse),(max-width:760px){
   .composer :is(button,input,textarea,select,[role=button]){min-width:2.75rem!important;min-height:2.75rem!important}
-  .plus-button,.composer>#thumb-source{width:2.75rem;height:2.75rem}
+  .plus-button,#reader-composer #thumb-source{width:2.75rem;height:2.75rem}
   .composer[data-compose=line] textarea{height:2.75rem}
   #reader:not([data-layout=wide]) .writing-pane{grid-template-rows:repeat(5,minmax(min-content,auto)) minmax(2.75rem,auto)}
   .reader-header>button,#reader-stepping>button,#reader-star,#reader-aside,.reader-topic{min-width:2.75rem;min-height:2.75rem}
@@ -1434,6 +1453,7 @@ main:has(#inline-composer[hidden]) #new-message:not([data-outcome-pencil]){displ
 /* What keeps the sheet's place among the dossiers while it is up (sheet-holder.mjs): drawn only while the sheet just after it is open, so the place comes back the moment it closes. This rule alone decides it: no script takes the holder away. */
 .sheet-holder{display:none}.sheet-holder:has(+dialog[open]){display:block}
 dialog.composer-home:not([open]){display:block;position:static;width:auto;height:auto;max-height:none;margin:2rem 0 0;padding:var(--hold-room,0px) 0 0;border:0;border-radius:0;background:none;box-shadow:none;overflow:visible;animation:none}
+#main[style*="--arrival-room"] dialog.composer-home:not([open]){margin-top:calc(2rem + var(--arrival-room))}
 .composer-home:not([open]) .inline-composer{border:1px solid var(--line);border-radius:.9rem;background:var(--paper)}
 dialog.composer-home[open]{top:auto;bottom:1.5rem;height:calc(var(--vv-height,100dvh) - 3rem);max-height:calc(var(--vv-height,100dvh) - 3rem);overflow:visible}
 dialog.composer-home[open] .inline-composer{border:0;border-radius:1rem}
@@ -1443,10 +1463,13 @@ dialog.composer-home[open]:not(.notebook-mode){height:auto;overflow:hidden}
 dialog.composer-home:not(.notebook-mode)::backdrop{background:transparent;backdrop-filter:none}
 dialog.composer-home[open] .inline-composer{height:auto;max-height:calc(var(--vv-height,100dvh) - 3rem);grid-template-rows:repeat(6,minmax(min-content,auto)) minmax(2.5rem,auto);align-content:start;overflow-y:auto;scroll-padding-bottom:calc(.55rem + env(safe-area-inset-bottom))}
 dialog.composer-home[open] .inline-composer textarea{--fit:auto;height:auto;max-height:min(40dvh,calc(12 * 1.5em + 1.1rem));padding-right:.9rem}
-dialog.composer-home[open] .inline-composer textarea:placeholder-shown{white-space:nowrap}
+dialog.composer-home[open] .inline-composer:not([data-tall]) textarea{max-height:min(40dvh,calc(4 * 1.5em + 1.1rem))}
+@media(max-width:760px){dialog.composer-home[open] .inline-composer:not([data-tall]) textarea{max-height:min(40dvh,calc(3 * 1.5em + 1.1rem))}}
 dialog.composer-home[open] .inline-composer .taller-field{display:none}
+dialog.composer-home[open] .inline-composer[data-compose=writing][data-full-field] .taller-field{display:inline-grid}
+dialog.composer-home[open] .inline-composer textarea:placeholder-shown{white-space:nowrap}
 /* An unavailable composer keeps the reason and its recovery control on separate rows. */
-#inline-composer:has(>#inline-retry:not([hidden])){grid-template-areas:"kinds kinds kinds kinds" "notice notice notice notice" "retry retry retry retry" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field review act" "phone-panel phone-panel phone-panel phone-panel";grid-template-rows:repeat(7,minmax(min-content,auto)) minmax(2.5rem,auto)}
+#inline-composer:has(>#inline-retry:not([hidden])){grid-template-areas:"kinds kinds kinds kinds" "notice notice notice notice" "retry retry retry retry" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field field field" "phone-panel phone-panel phone-panel phone-panel";grid-template-rows:repeat(7,minmax(min-content,auto)) minmax(2.5rem,auto)}
 #inline-composer>#inline-retry{grid-area:retry}
 /* A thumbnail's center opens its choices. Remove has its own slot, even
    before those choices open: a finger-sized corner overlay covers that center. */
@@ -1485,7 +1508,7 @@ dialog.composer-home[open] .inline-composer .taller-field{display:none}
 .composer>.sheet-close{grid-area:title;justify-self:end;width:2.5rem;height:2.5rem;min-height:0;padding:0;border-color:transparent;background:transparent;color:var(--ink)}
 .composer-home:not([open]) .sheet-close{display:none}
 /* A new message has no message above it to keep in view: its field grows further. */
-@media(min-width:761px){.inline-composer textarea{max-height:calc(12 * 1.5em + 1.1rem)}}
+@media(min-width:761px){.inline-composer[data-tall] textarea{max-height:calc(12 * 1.5em + 1.1rem)}}
 dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 /* The end line's words keep 4.5:1 on the neutral page and on every agent's color. */
 @media (prefers-color-scheme: light) {
@@ -2011,18 +2034,16 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .note-page-choice{width:auto;min-width:0;max-width:14rem;min-height:2.25rem;padding:.15rem .4rem;border:0;border-radius:.4rem;background:transparent;color:var(--muted);font-size:.85rem}
 
 /* Pencil choices take a full row, never a column beside the writing. */
-#inline-composer{grid-template-areas:"kinds kinds kinds kinds" "notice notice notice notice" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field review act" "phone-panel phone-panel phone-panel phone-panel"}
+#inline-composer{grid-template-areas:"kinds kinds kinds kinds" "notice notice notice notice" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field field field" "phone-panel phone-panel phone-panel phone-panel"}
 #inline-composer>.sheet-close{grid-area:kinds;align-self:start;z-index:1}
 
 /* Message replies share the composer; each keeps its own field and controls. */
-.card-reply-composer{position:relative;background:transparent;padding:.5rem 0;margin-top:.5rem;overflow-anchor:none;grid-template-columns:2rem 2.5rem minmax(0,1fr) auto;grid-template-areas:"title title title title" "notice notice notice notice" "head head head head" "panel panel panel panel" "images images images images" "height plus field send" "phone-panel phone-panel phone-panel phone-panel"}
-.card-reply-composer>.compose-head{grid-area:head;padding-right:2rem}
-.card-reply-composer>.image-strip{grid-area:images}
-.card-reply-composer>.field-box{grid-area:field}
+.card-reply-composer{position:relative;background:transparent;padding:.5rem 0;margin-top:.5rem;overflow-anchor:none;
+  grid-template-columns:auto minmax(0,1fr);
+  grid-template-areas:"title title" "notice notice" "head head" "panel panel" "strip strip" "plus field"}
+.card-reply-composer>.pencil-destination{display:none}
+.card-reply-composer>.compose-head{padding-right:2rem}
 .cover-quote-attribution{margin:0 .9rem .2rem;font-size:.75rem;line-height:1.2;color:var(--muted);overflow-wrap:anywhere}
-.card-reply-composer>.compose-send{grid-area:send;margin-left:.35rem}
-.card-reply-composer>.plus-button{grid-area:plus}
-.card-reply-composer>.reply-height{grid-area:height;position:static;display:grid;place-items:center;width:2rem;padding:0}
 .card-reply-composer>.card-reply-close{position:absolute;right:0;top:0;border:0;background:transparent;color:var(--muted);min-height:2rem;padding:0 .4rem}
 .card-reply-composer .to-note{display:none!important}
 .card-reply-composer[data-tall][data-compose=writing] textarea{max-height:calc(8 * 1.5em + 1.1rem)}

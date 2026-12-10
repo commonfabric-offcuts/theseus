@@ -80,6 +80,7 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   let line = card.querySelector(':scope > .message-reactions');
   if (line?.dataset.key === key) return;
   const strip = line?.querySelector(':scope > .message-emoji') ?? null;
+  const reply = line?.querySelector(':scope > .message-card-reply') ?? null;
   const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
   const first = allowed && !item.removal && !current.length && !earlier.length;
   const empty = !first && !current.length && !earlier.length && !goAhead && pending === null;
@@ -90,8 +91,8 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   const answerFocus = (react === 'yes' || react === 'no') && line.contains(active);
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key;
-  for (const child of [...line.children]) if (child !== strip) child.remove();
-  const append = (...parts) => { for (const part of parts) line.insertBefore(part, strip); };
+  for (const child of [...line.children]) if (child !== strip && child !== reply) child.remove();
+  const append = (...parts) => { for (const part of parts) line.insertBefore(part, strip ?? reply); };
   let count;
   if (current.length || first) {
     const names = thumbNames(current, viewer, nameOf).join(', '), mine = thumbed(item, viewer);
@@ -277,8 +278,8 @@ export function learnReactions(messages, answer) {
 // reading(id): a read of the message's reactions begins; the function it
 // returns is called once it has landed (stack-feed.mjs reading).
 export class Reactions {
-  constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, recorded = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
-    Object.assign(this, { api, instanceId, viewer, authority, doc, learned, recorded, cleared, reading, changed, current });
+  constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
+    Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
   }
   async read(id, timing) {
@@ -311,6 +312,10 @@ export class Reactions {
       } catch (error) { failure = { error }; }
       const committed = receipt?.status === 'committed', result = committed ? receipt.result : null;
       if (current() && result?.message_id === item.id && Number.isSafeInteger(result.mark_revision)) this.cleared(result, kind);
+      if (committed && receipt.recorded === true && receipt.instance_id === this.instanceId &&
+          receipt.operation_id === operation && receipt.kind === kind && current() && result?.message_id === item.id) {
+        this.committed(receipt, item);
+      }
       if (!failure && !committed) failure = { receipt };
       const answer = failure && notTaken(failure);
       const thrown = failure && (!said || answer.kind === 'unreached' ? unsaved(failure, answer) : (current() && said(failure), null));
