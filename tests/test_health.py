@@ -12,10 +12,12 @@ import json
 import re
 import sqlite3
 import tempfile
+import time
 from pathlib import Path
 from unittest import mock
 
 from aim_next import cli
+from aim_next.database_contention import WriteHold, record_write
 from aim_next.health import FAILING_AFTER, HANDOVER_MS, WHY, machine_load as _real_machine_load, report_lines, why_words
 from aim_next.profile import write_profile
 from aim_next.runner import RunnerError
@@ -1438,6 +1440,216 @@ class CommandLineCase(HealthCase):
 
 
 @own_cases
+class WriteHoldHealthCase(PipelineCase):
+    def test_a_pause_as_sqlite_releases_cannot_reorder_holds(self):
+        self.committed(self.on(ships_in_releases=True))
+        start = int(time.time()) * 1000 - 602_000
+        now = start
+
+        def settle():
+            with mock.patch("aim_next.delivery._now_ms", return_value=now):
+                return self.store.settle_health_due(now)["status"]
+
+        def notices():
+            return self.sql("SELECT body FROM messages WHERE author_id='theseus' AND "
+                            "(body LIKE 'Health: %held the database%' OR body LIKE 'Health: Database write holds%') "
+                            "ORDER BY seq")
+
+        record_write(self.path, "command", 1500, clock=lambda: now / 1000)
+        self.assertEqual(settle(), "settled")
+        opened = notices()
+        self.assertEqual(len(opened), 1)
+
+        with sqlite3.connect(self.path) as first, sqlite3.connect(self.path) as second:
+            earlier, later = WriteHold(self.path), WriteHold(self.path)
+            self.addCleanup(earlier.publish, "runner")
+            self.addCleanup(later.publish, "read_exposure")
+
+            class PausedCommit:
+                def commit(self):
+                    nonlocal now
+                    first.commit()
+                    # The first SQLite call has released the writer, but
+                    # neither of its caller's post-release clocks has run.
+                    now = start + 600_200
+                    later.begin(second)
+                    now = start + 601_700
+                    later.commit(second)
+                    later.publish("read_exposure")
+                    check_pending()
+                    now = start + 602_000
+
+            def check_pending():
+                self.assertEqual(settle(), "writes_pending")
+                self.assertEqual(notices(), opened)
+
+            with mock.patch("aim_next.database_contention.time.time_ns", side_effect=lambda: now * 1_000_000), \
+                    mock.patch("aim_next.database_contention.time.time", side_effect=lambda: now / 1000), \
+                    mock.patch("aim_next.database_contention.time.monotonic_ns", side_effect=lambda: (now - start) * 1_000_000):
+                now = start + 599_500
+                earlier.begin(first)
+                now = start + 600_100
+                earlier.commit(PausedCommit())
+                earlier.publish("runner")
+
+        settle()
+        self.assertEqual(notices(), opened)
+        now = start + 1_201_950
+        settle()
+        self.assertEqual(len(notices()), 2)
+        self.assertIn("ten minutes no write held", notices()[-1][0])
+        now += 1000
+        settle()
+        self.assertEqual(len(notices()), 2)
+
+    def test_a_later_writer_bounds_the_reported_duration_of_an_overlapping_sample(self):
+        self.committed(self.on(ships_in_releases=True))
+        now = int(time.time()) * 1000
+        # The first caller observes completion at the same time as the second.
+        # Its true duration was at most 1,000 ms, when the second got the writer.
+        record_write(self.path, "runner", 2500, clock=lambda: now / 1000,
+                     started_at_ns=(now - 2500) * 1_000_000)
+        record_write(self.path, "read_exposure", 1500, clock=lambda: now / 1000,
+                     started_at_ns=(now - 1500) * 1_000_000)
+        with mock.patch("aim_next.delivery._now_ms", return_value=now):
+            self.assertEqual(self.store.settle_health_due(now)["status"], "settled")
+        incident = self.store.view("owner", "health", {})["database_write_incident"]
+        self.assertEqual((incident["category"], incident["hold_ms"], incident["at_ms"]),
+                         ("read_exposure", 1500, now))
+
+    def test_pending_publication_keeps_an_incident_open_across_out_of_order_holds(self):
+        self.committed(self.on(ships_in_releases=True))
+        start = int(time.time()) * 1000 - 602_000
+
+        def settle(at):
+            with mock.patch("aim_next.delivery._now_ms", return_value=at):
+                receipt = self.store.settle_health_due(at)
+                return receipt["status"], self.store.view("owner", "health", {})["database_write_incident"]
+
+        def notices():
+            return self.sql("SELECT body FROM messages WHERE author_id='theseus' AND "
+                            "(body LIKE 'Health: %held the database%' OR body LIKE 'Health: Database write holds%')")
+
+        def released(at, duration):
+            hold = WriteHold(self.path)
+            with sqlite3.connect(self.path) as db:
+                with mock.patch("aim_next.database_contention.time.monotonic_ns", side_effect=(0, duration * 1_000_000)), \
+                        mock.patch("aim_next.database_contention.time.time_ns", return_value=(at - duration) * 1_000_000):
+                    hold.begin(db)
+                    hold.commit(db)
+            self.addCleanup(hold.publish, "runner")
+            return hold
+
+        record_write(self.path, "command", 1500, clock=lambda: start / 1000)
+        initial_status, initial_incident = settle(start)
+        self.assertEqual(initial_status, "settled")
+        self.assertEqual(len(notices()), 1)
+
+        # The 600 ms hold began before the recovery threshold, but its
+        # publisher is delayed until after both the newer write and settlement.
+        earlier = released(start + 600_100, 600)
+        later = released(start + 601_700, 1500)
+        later.publish("read_exposure")
+        pending_status, pending_incident = settle(start + 601_700)
+        self.assertEqual(pending_status, "writes_pending")
+        self.assertEqual(pending_incident, initial_incident)
+        self.assertEqual(len(notices()), 1)
+
+        earlier.publish("runner")
+        settled_status, settled_incident = settle(start + 601_700)
+        self.assertEqual(settled_status, "settled")
+        self.assertEqual(settled_incident, initial_incident)
+        self.assertEqual(len(notices()), 1)
+        with mock.patch("aim_next.delivery._now_ms", return_value=start + 1_201_950):
+            self.assertEqual(self.store.settle_health_due(start + 1_201_950)["status"], "settled")
+            self.assertNotIn("database_write_incident", self.store.view("owner", "health", {}))
+        self.assertEqual(len(notices()), 2)
+
+    def test_slow_writes_post_one_notice_and_recover_after_ten_quiet_minutes(self):
+        from test_release_cards_1288 import payload
+
+        self.committed(self.on(ships_in_releases=True))
+        self.store.record_release({"release": 9, "commit": "a" * 40, "items": [],
+                                   "deployed_at": "2026-11-25T13:19:23-08:00", "source": "deploy"})
+        card = self.committed(self.command("release_card.create",
+            {"payload": payload(state="live"), "divergence_reason": "A distinct synthetic release"},
+            {"topic_id": "t1"}, actor="owner"))["message_id"]
+        start = 1_795_656_000_000
+        minute = 60_000
+
+        def notice_words():
+            return self.sql("SELECT body,intent,addressees FROM messages "
+                            "WHERE author_id='theseus' AND (body LIKE 'Health: %held the database%' "
+                            "OR body LIKE 'Health: Database write holds%') ORDER BY seq")
+
+        def sample(at, category=None, ms=None):
+            if category is not None:
+                record_write(self.path, category, ms, clock=lambda: at / 1000)
+            with mock.patch("aim_next.delivery._now_ms", return_value=at):
+                self.store.settle_health_due(at)
+                return self.store.view("owner", "health", {})
+
+        later_ms = start + 2 * minute
+        record_write(self.path, "runner", 1000, clock=lambda: later_ms / 1000)
+        machine = {"disk_free_bytes": 100_000_000_000, "disk_floor_bytes": 50_000_000_000,
+                   "power_source": None, "battery_percent": None}
+        with mock.patch("aim_next.delivery._now_ms", return_value=later_ms):
+            with self.store.runner_guard("fixture-write-holds") as guard:
+                token = self.store.acquire_runner(guard)["runner_token"]
+                self.assertEqual(self.store.record_machine_health(guard, token, machine)["status"], "recorded")
+                self.assertNotIn("database_write_incident", self.store.view("owner", "health", {}))
+                self.assertEqual(self.store.stop_runner(guard, token)["status"], "stopped")
+        record_write(self.path, "command", 1500, clock=lambda: later_ms / 1000, released_at=(start + minute) / 1000)
+        first = sample(later_ms)
+        self.assertEqual(first["database_write_incident"], {
+            "category": "command", "hold_ms": 1500, "at_ms": start + minute, "release": 9,
+            "release_link": {"topic": "t1", "message": card},
+        })
+        self.assertIsNone(self.store.view("outsider", "health", {})["database_write_incident"]["release_link"])
+        # The current pipeline can change while the same incident remains open.
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Second", "team": []}, actor="other-reader"))
+        self.committed(self.on(ships_in_releases=False))
+        other = self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": True},
+                                           {"workspace_id": "w2"}, {"pipeline_revision": 0}, actor="other-reader"))
+        other_health = self.store.view("other-reader", "health", {})
+        self.assertEqual(other_health["work_pipeline_id"], "w2")
+        self.assertIsNone(other_health["database_write_incident"]["release_link"])
+        self.committed(self.command("pipeline.configure", {"enabled": True, "ships_in_releases": False},
+                                    {"workspace_id": "w2"}, {"pipeline_revision": other["pipeline_revision"]}, actor="other-reader"))
+        self.committed(self.on(ships_in_releases=True))
+        self.assertIn("database_writes", first["red"])
+        body, intent, addressees = notice_words()[0]
+        local = time.strftime("%I:%M %p", time.localtime((start + minute) / 1000)).lstrip("0")
+        self.assertTrue(body.startswith(f"Health: Core command held the database for 1,500 ms at {local}."))
+        self.assertIn(f"[Release 9](?topic=t1&message={card})", body)
+        self.assertTrue(body.endswith(NOTICE_TAIL))
+        self.assertEqual(intent, "tell")
+        self.assertEqual(set(json.loads(addressees)), {"owner", "agent-a"})
+        self.store.record_release({"release": 10, "commit": "b" * 40, "items": [],
+                                   "deployed_at": "2026-11-26T01:22:00+00:00", "source": "deploy"})
+
+        sample(start + 3 * minute, "runner", 1900)
+        sample(start + 5 * minute, "read_exposure", 1400)
+        sample(start + 9 * minute, "runner", 600)
+        self.assertEqual(len(notice_words()), 1)
+        still_open = sample(start + 19 * minute - 1, "command", 500)
+        self.assertIn("database_writes", still_open["red"])
+        # This hold ends across the deadline but starts before it, so the
+        # database wasn't clear for ten minutes.
+        self.assertIn("database_writes", sample(start + 19 * minute + 100, "runner", 600)["red"])
+        self.assertEqual(len(notice_words()), 1)
+        cleared = sample(start + 29 * minute + 350)
+        self.assertNotIn("database_write_incident", cleared)
+        self.assertNotIn("database_writes", cleared["red"])
+        self.assertEqual(len(notice_words()), 2)
+        self.assertIn("ten minutes no write held the database over 500 ms", notice_words()[-1][0])
+        self.assertTrue(notice_words()[-1][0].endswith(NOTICE_TAIL))
+
+        later = sample(start + 29 * minute + 1000, "read_exposure", 1500)
+        self.assertEqual(later["database_write_incident"]["release"], 10)
+        self.assertEqual(len(notice_words()), 3)
+
+
 class ReleaseGapCase(PipelineCase):
     def test_health_locates_only_a_visible_enabled_release_pipeline(self):
         self.assertIsNone(self.store.view('owner', 'health', {})['work_pipeline_id'])

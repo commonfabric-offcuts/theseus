@@ -5,11 +5,12 @@ import os
 import re
 import sqlite3
 import uuid
+from contextlib import nullcontext
 
 from . import codex_quota, delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
-from .database_contention import WriteHold, read_refusals
+from .database_contention import WriteHold, read_refusals, write_settlement
 from . import work
 from .wake_health import ANSWERING
 from .health import REASON
@@ -172,14 +173,14 @@ def _usage(value):
 
 
 class Runner:
-    def _effect(self, guard, action, *, content_unchanged=False):
+    def _effect(self, guard, action, *, content_unchanged=False, sample_write_holds=False):
         from .store import _connect
         if (not isinstance(guard, RunnerGuard) or guard.binding != dict(self.binding, instance_id=self.instance_id, db_path=str(self.path))):
             raise RunnerError("INVALID_GUARD", "Use the actual held guard for this authority")
         guard.verify()
         db = None
         commit_started = False
-        hold = WriteHold()
+        hold = WriteHold(self.path)
         try:
             try:
                 db, _ = _connect(self.path, write=True)
@@ -197,11 +198,11 @@ class Runner:
             result, changed = action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
-                self._health_commit(db, now, content_unchanged=content_unchanged)
+                with (write_settlement(self.path) if sample_write_holds else nullcontext(False)) as sample_ready:
+                    self._health_commit(db, now, content_unchanged=content_unchanged, sample_write_holds=sample_ready)
                 guard.verify()
                 commit_started = True
-                db.commit()
-                hold.released()
+                hold.commit(db)
             return dict(result, instance_id=self.instance_id)
         except sqlite3.Error as error:
             # A COMMIT which took effect before an error is not a rolled-back
@@ -216,15 +217,15 @@ class Runner:
                 try:
                     try:
                         if db.in_transaction:
-                            db.rollback()
-                            hold.released()
+                            hold.rollback(db)
                     finally:
                         db.close()
                 except (sqlite3.Error, OSError, KeyboardInterrupt) as error:
                     # A failed rollback must not skip close. A failed close
                     # after COMMIT cannot establish that the act was undone.
                     raise RunnerError("RUNNER_STORAGE_ERROR", "Runner state could not be confirmed") from error
-                hold.publish(self.path, 'runner')
+                finally:
+                    hold.publish('runner')
 
     def _runner_state(self, db):
         return db.execute("SELECT * FROM runner_state WHERE id=1").fetchone()
@@ -894,7 +895,8 @@ class Runner:
         It needs no guard and records nothing of the runner's: a runner that
         comes back finds its role lost, as before. Status "settled" when it
         wrote, "unchanged" when nothing was due to change, "early" while
-        due_ms has not yet come by Core's clock."""
+        due_ms has not yet come, or "writes_pending" when slow hold settlement
+        still needs the preceding writers to publish."""
         _bounded(due_ms, 0, 9223372036854775807, "due_ms")
         from .store import _connect
         try:
@@ -907,11 +909,12 @@ class Runner:
                     now = delivery._now_ms()
                     if due_ms > now:
                         status = "early"
-                    elif self._health_commit(db, now, always=False):
-                        db.commit()
-                        status = "settled"
                     else:
-                        status = "unchanged"
+                        with write_settlement(self.path) as sample_ready:
+                            changed = self._health_commit(db, now, always=False, sample_write_holds=sample_ready)
+                        if changed:
+                            db.commit()
+                        status = ("settled" if changed else "unchanged") if sample_ready else "writes_pending"
                     return {"status": status, "instance_id": self.instance_id}
                 finally:
                     try:
@@ -1056,7 +1059,7 @@ class Runner:
             owner_signal.record_machine_alerts(db, alerts, now, db_path=self.path,
                                                instance_id=self.instance_id, sender_revision=sender_revision)
             return {"status": "recorded", "alert": bool(alerts)}, changed
-        return self._effect(guard, action, content_unchanged=True)
+        return self._effect(guard, action, content_unchanged=True, sample_write_holds=True)
 
     def claim_owner_signal(self, guard, runner_token, sender_revision):
         revisions = (sender_revision if isinstance(sender_revision, dict)
