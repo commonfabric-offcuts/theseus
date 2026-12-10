@@ -13,16 +13,12 @@ const alternate = join(temp, 'web');
 const results = [];
 let browser;
 
-async function snapshotReady(page) {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const ready = await page.evaluate(() => {
-      const saved = JSON.parse(sessionStorage.getItem('aim-next.outline-snapshot.v1') ?? 'null');
-      return saved?.topics.filter(list => list.name === 'active' && list.id.startsWith('w-rail-')).length === 4;
-    });
-    if (ready) return;
+async function waitForPage(page, predicate, missing, attempts = 50) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (await page.evaluate(predicate)) return;
     await page.waitForTimeout(40);
   }
-  assert.fail('The rail fixture did not save all four topic lists.');
+  assert.fail(missing);
 }
 
 try {
@@ -62,6 +58,7 @@ try {
             window.railSample = () => {
               const rail = document.querySelector('#rail'), outline = document.querySelector('#outline:not([hidden])');
               if (!rail?.getClientRects().length || !outline?.getClientRects().length) return null;
+              if (getComputedStyle(outline).visibility !== 'visible') return null;
               const ids = [...outline.querySelectorAll('a[data-topic-id]')].map(link => link.dataset.topicId);
               return { ids, top: rail.scrollTop, max: rail.scrollHeight - rail.clientHeight };
             };
@@ -80,7 +77,10 @@ try {
           await page.goto(origin + '/?topic=' + topics[0].id);
           await page.locator('body[data-ready=true]').waitFor();
           await page.locator('#outline a[data-topic-id]').nth(22).waitFor();
-          await snapshotReady(page);
+          await waitForPage(page, () => {
+            const saved = JSON.parse(sessionStorage.getItem('aim-next.outline-snapshot.v1') ?? 'null');
+            return saved?.topics.filter(list => list.name === 'active' && list.id.startsWith('w-rail-')).length === 4;
+          }, 'The rail fixture did not save all four topic lists.');
           await page.locator('#rail').evaluate(rail => { rail.scrollTop = 80; });
           row.before = await page.evaluate(() => window.railSample());
           assert.equal(row.before.top, 80);
@@ -111,12 +111,12 @@ try {
             document.dispatchEvent(new Event('visibilitychange'));
           }, value);
           const title = page.locator('#outline-new-outcome-title');
-          let renewal;
           if (mode === 'writing') {
             await page.locator('#outline-new-outcome').click();
             await title.fill('Workshop notes still being written');
-            renewal = page.waitForResponse(response =>
-              new URL(response.url()).pathname === '/api/bootstrap' && response.ok()).catch(() => null);
+            await page.evaluate(() => {
+              window.beforeTitleSession = document.querySelector('meta[name="aim-next-session"]').content;
+            });
           }
           if (mode !== 'visible') await visibility('hidden');
           const servingBefore = await (await fetch(origin + '/api/build')).json();
@@ -127,7 +127,11 @@ try {
           assert.ok(row.buildChanged, 'The restarted server serves a distinct build.');
           try {
             if (mode === 'writing') {
-              assert.ok(await renewal, 'The hidden writing tab renewed its session.');
+              await waitForPage(page, () => {
+                const session = document.querySelector('meta[name="aim-next-session"]')?.content;
+                return window.beforeTitleSession && session && session !== window.beforeTitleSession;
+              }, 'The hidden writing tab did not adopt the new session in place.', 200);
+              await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
               assert.equal(await title.inputValue(), 'Workshop notes still being written');
               row.writingStayed = await page.evaluate(previous => performance.timeOrigin === previous, start);
               continue;
@@ -139,7 +143,7 @@ try {
             row.freshReadHeld = await Promise.race([firstListRead, page.waitForTimeout(3000).then(() => false)]);
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
             assert.notEqual(await page.evaluate(() => performance.timeOrigin), start);
-            row.first = await page.evaluate(() => window.railFrames.find(frame => frame.ids.length > 10));
+            row.first = await page.evaluate(() => window.railFrames[0]);
             row.destination = new URL(page.url()).searchParams.get('topic');
             await page.screenshot({ path: join(output, mode + '-' + scheme + '.png') });
           } finally { resumeReads(); }
