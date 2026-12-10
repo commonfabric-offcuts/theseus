@@ -700,7 +700,8 @@ def rollback_plan(config, source, target, known):
     identity = {"GIT_AUTHOR_NAME": "Theseus Release Tool", "GIT_COMMITTER_NAME": "Theseus Release Tool",
                 "GIT_AUTHOR_EMAIL": "release@theseus.invalid", "GIT_COMMITTER_EMAIL": "release@theseus.invalid",
                 "GIT_AUTHOR_DATE": commit_time, "GIT_COMMITTER_DATE": commit_time}
-    message = "Rollback of Release %d to Release %d\n\nRestores the exact tree of %s.\n" % (source, target, restored)
+    message = ("Rollback of Release %d to Release %d\n\nRestores the exact tree of %s.\n\n"
+               "Theseus-Rollback: %d to %d\n") % (source, target, restored, source, target)
     candidate = run(git + ["-c", "commit.gpgSign=false", "commit-tree", tree.stdout.strip(), "-p", origin],
                     input=message, env=dict(os.environ, **identity))
     sha = candidate.stdout.strip()
@@ -710,27 +711,49 @@ def rollback_plan(config, source, target, known):
 
 
 def resume_rollback(config, evidence, rollback, latest, dry):
-    """Complete recording or publication using the already verified deploy."""
+    """Verify the exact running candidate and complete a stopped rollback."""
     sha = rollback["commit"]
     mark = rollback["measurement"]
     number = mark["from_release"] + 1
     try:
         planned = json.loads(releases._read(evidence / "02-release.json", releases.MAX_FULL_BYTES))["record"]
-        verified = json.loads(releases._read(evidence / "10-verify.json", 8192))
-        server = json.loads(releases._read(evidence / "07-server.json", 8192))
-        launch = json.loads(releases._read(run_dirs(config, "server")[-1] / "launch.json", 8192))
-        pids, _ = live_processes(config, supervisor_argv(config), runner_argv(config))
         expected_run = run_dirs(config, "server")[-1]
+        launch = json.loads(releases._read(expected_run / "launch.json", 8192))
         process = json.loads(releases._read(expected_run / "pid.json", 8192))
+        supervisor_args, runner_args = supervisor_argv(config), runner_argv(config)
+        pids, bare = live_processes(config, supervisor_args, runner_args)
         require(planned["release"] == number and planned["commit"] == sha and planned["measurements"]["rollback"] == mark
-                and verified["deployed_at"] and verified["root_status"] == 200 and verified["cli_exit"] == 0
-                and verified["server_alive"] is True and verified["runner_alive"] is True
                 and launch["revision"] == sha and live_head(config) == sha
-                and server["run"] == str(expected_run)
-                and pids["server"] == [(server["pid"], process["identity"])]
-                and process["pid"] == server["pid"]
-                and pids["runner"], "the verified rollback run is no longer serving")
-        row = dict(planned, deployed_at=verified["deployed_at"], evidence=str(evidence))
+                and process["identity"] and pids["server"] == [(process["pid"], process["identity"])]
+                and len(pids["runner"]) == 1 and not (pids["supervisor"] and bare),
+                "the rollback candidate does not match its running processes")
+        try:
+            verified = json.loads(releases._read(evidence / "10-verify.json", 8192))
+        except FileNotFoundError:
+            verified = {}
+        already_verified = verified.get("deployed_at") and verified.get("root_status") == 200 and verified.get("cli_exit") == 0 \
+            and verified.get("server_alive") is True and verified.get("runner_alive") is True
+        surfaces = verify_surfaces(config)
+        require(surfaces["root_status"] == 200 and surfaces["cli_exit"] == 0 and live_head(config) == sha
+                and live_processes(config, supervisor_args, runner_args) == (pids, bare),
+                "the serving rollback candidate did not verify")
+        try:
+            prepared = json.loads(releases._read(evidence / f"release-{number}.json", releases.MAX_FULL_BYTES))
+        except FileNotFoundError:
+            prepared = None
+        if prepared:
+            require(prepared == dict(planned, evidence=str(evidence), deployed_at=prepared["deployed_at"]),
+                    "the prepared rollback record differs from its plan")
+            release_row(prepared)
+        recorded_time = latest["deployed_at"] if latest["release"] == number else (prepared or {}).get("deployed_at")
+        deployed_at = verified["deployed_at"] if already_verified else recorded_time or now()
+        if not already_verified and not dry:
+            record(evidence, "10-verify", dict(surfaces, deployed_at=deployed_at, server_alive=True, runner_alive=True))
+        row = dict(planned, deployed_at=deployed_at, evidence=str(evidence))
+        if not dry:
+            watcher = mail_watcher_plan(config, sha, sha)
+            if watcher is not None:
+                record(evidence, "10-mail-watcher", settle_mail_watcher(config, watcher))
         if latest["release"] == number:
             require(release_row(row) == release_row({field: latest[field] for field in row}),
                     "the recorded rollback differs from the verified evidence")
@@ -742,7 +765,7 @@ def resume_rollback(config, evidence, rollback, latest, dry):
                 require(wrote.returncode == 0, "the verified rollback record was refused: %s" % wrote.stderr.strip()[:300])
                 record(evidence, "11-release", {"records": [row], "writes": [
                     {"release": number, "exit": wrote.returncode, "stdout": wrote.stdout, "stderr": wrote.stderr}]})
-    except (OSError, ValueError, KeyError, TypeError, train_check.Refused, Refusal, Refused) as error:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, train_check.Refused, Refusal, Refused) as error:
         raise Refused("the rollback commit is checked out but recovery could not be verified from this evidence: %s"
                       % error) from error
     if not dry:
@@ -825,8 +848,7 @@ def release_plan(config, head, sha, measured, number, no_items, live_since=None,
     else:
         for commit, at in went_live(config, latest, head, live_since):
             missed, changes = shipped_between(config, latest["commit"], commit)
-            require(not any(change["commit"] == commit and re.fullmatch(r"Rollback of Release \d+ to Release \d+",
-                                                                       change["subject"]) for change in changes),
+            require(not any(change["commit"] == commit and change.get("rollback") for change in changes),
                     "a forward rollback is live without its ledger entry; resume it with deploy.py rollback and its evidence")
             latest = {"release": latest["release"] + 1, "commit": commit, "previous": latest["commit"], "items": missed,
                       "deployed_at": at, "measurements": None, "source": "backfill", "evidence": None}
@@ -1331,6 +1353,21 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                        train, github, revert, seeds, rollback=rollback)
 
 
+def verify_surfaces(config):
+    base = "http://127.0.0.1:%d" % config.port
+    try:
+        boot = urllib.request.urlopen(base + "/api/bootstrap").read().decode()
+    except urllib.error.HTTPError as error:
+        boot = "%s %s" % (error.code, error.read().decode()[:300])
+    try:
+        root = urllib.request.urlopen(base + "/").status
+    except urllib.error.HTTPError as error:
+        root = error.code
+    result = run([config.python, "-I", "-B", str(config.live / "bin/aim-next"), "--profile", str(config.server_profile), "binding"])
+    return {"root_status": root, "bootstrap_head": boot[:600], "cli_exit": result.returncode,
+            "cli": result.stdout[:600], "cli_err": result.stderr[:600]}
+
+
 def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds,
             *, rollback=None):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
@@ -1649,21 +1686,11 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         require(first and json.loads(first).get("event") == "acquired", "the runner did not acquire its guard: %s" % first)
 
     # 7. Verify over HTTP and the CLI.
-    base = "http://127.0.0.1:%d" % config.port
-    try:
-        boot = urllib.request.urlopen(base + "/api/bootstrap").read().decode()
-    except urllib.error.HTTPError as error:
-        boot = "%s %s" % (error.code, error.read().decode()[:300])
-    try:
-        root = urllib.request.urlopen(base + "/").status
-    except urllib.error.HTTPError as error:
-        root = error.code
-    cli = run([config.python, "-I", "-B", str(config.live / "bin/aim-next"), "--profile", str(config.server_profile), "binding"])
+    surfaces = verify_surfaces(config)
     runner_alive = bool(kept_runner(config, host_policy, held_owner, runner_pids)) if keep_host else runner.poll() is None
-    verified = {"root_status": root, "bootstrap_head": boot[:600], "cli_exit": cli.returncode,
-                "cli": cli.stdout[:600], "cli_err": cli.stderr[:600],
-                "server_alive": server.poll() is None, "runner_alive": runner_alive}
-    passed_verify = root == 200 and cli.returncode == 0 and verified["server_alive"] and verified["runner_alive"]
+    verified = dict(surfaces, server_alive=server.poll() is None, runner_alive=runner_alive)
+    passed_verify = (verified["root_status"] == 200 and verified["cli_exit"] == 0
+                     and verified["server_alive"] and verified["runner_alive"])
     deployed_at = now() if passed_verify else None  # Capture the real transition, before evidence/record I/O.
     verified["deployed_at"] = deployed_at
     try:

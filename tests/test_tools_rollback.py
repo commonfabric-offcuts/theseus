@@ -8,7 +8,7 @@ from pathlib import Path
 import subprocess
 from unittest import mock
 
-from aim_next import admin
+from aim_next import admin, release_chart
 from aim_next.contract import Refusal
 from aim_next.profile import write_profile
 from aim_next.store import SCHEMA_VERSION
@@ -156,6 +156,10 @@ class RollbackCase(ReaderCase):
         words = self.store.view("owner", "dossier_cover", {"message_id": self.opening["id"]})["cover"]["stands"]
         self.assertIn("Release 21 · Rollback of Release 20 to Release 19 ·", words)
         self.assertNotIn('"rollback":', words, "existing chart readers retain their payload shape")
+        # A writer that does not project the marker keeps the text after its fence.
+        old_writer_chart = release_chart._previous_chart(release_chart._parts(words)[1])
+        self.assertTrue(release_chart.update_stands(words, old_writer_chart).endswith(
+            "Release 21 · Rollback of Release 20 to Release 19"))
 
         started = self.started[:]
         self.assertEqual(self.rollback(), 0, self.output.getvalue())
@@ -195,6 +199,24 @@ class RollbackCase(ReaderCase):
         self.assertEqual(self.started, [])
         self.assertEqual(self.killed, [])
         self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+
+    def test_resume_verifies_a_running_rollback_when_the_verify_receipt_is_missing(self):
+        record = deploy.record
+
+        def interrupted(folder, name, data):
+            if name == "10-verify":
+                raise OSError("fixture verification write interruption")
+            record(folder, name, data)
+
+        with mock.patch.object(deploy, "record", side_effect=interrupted):
+            self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        verify = self.evidence / "10-verify.json"
+        self.assertFalse(verify.exists())
+        started = self.started[:]
+        self.assertEqual(self.rollback(), 0, self.output.getvalue())
+        self.assertEqual(self.started, started)
+        self.assertEqual(self.rows()[0]["deployed_at"], json.loads(verify.read_text())["deployed_at"])
+        self.assertEqual(self.rows()[0]["commit"], self.git("rev-parse", "HEAD"))
 
     def test_the_deploy_and_rollback_commands_share_the_same_instance_lock(self):
         with deploy.release_operation(self.config):

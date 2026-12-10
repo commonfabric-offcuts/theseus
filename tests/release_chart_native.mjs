@@ -139,7 +139,7 @@ try {
       if (chartMode === 'rollback') {
         for (const card of [gap, lead]) {
           const mark = card.getByRole('button', { name: /Rollback of Release \d+ to Release \d+/ });
-          assert.match(await mark.locator('.chart-label').first().textContent(), /^↶ \d+$/);
+          assert.equal(await mark.locator('.chart-label').filter({ hasText: /^↶ \d+$/ }).count(), 1);
           if (phone) await mark.tap();
           else await mark.hover();
           await card.locator('.chart-readout').filter({ hasText: 'Rollback of Release' }).waitFor();
