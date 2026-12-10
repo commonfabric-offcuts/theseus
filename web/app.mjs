@@ -2227,7 +2227,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   // arrivals by identity, so a later repaint or a new reply cannot lose it.
   if (saved.newest && hold?.isConnected) for (const entry of entries(list)) {
     if (saved.arrivals?.has(entry) && Number(entry.dataset.seq) > saved.newest && drawn(list, entry.dataset.id) &&
-        views.messages.get(entry.dataset.id)?.author_id !== bootstrap.actor && entry.getBoundingClientRect().top < 0) newAbove.add(entry.dataset.id);
+        views.messages.get(entry.dataset.id)?.author_id !== bootstrap.actor &&
+        (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)) &&
+        entry.getBoundingClientRect().top < 0) newAbove.add(entry.dataset.id);
   }
 }
 function rememberListAnchor(landing = false) {
@@ -2246,7 +2248,8 @@ function holdTopArrivals(saved) {
       !saved.list.isConnected || !saved.newest || anchorActing) return;
   const incoming = entries(saved.list).filter(entry => Number(entry.dataset.seq) > saved.newest &&
     views.messages.get(entry.dataset.id)?.topic_id === topic.id &&
-    views.messages.get(entry.dataset.id).author_id !== bootstrap.actor);
+    views.messages.get(entry.dataset.id).author_id !== bootstrap.actor &&
+    (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)));
   if (!(saved.tops.get(saved.anchor) > 0) || !saved.anchor?.isConnected) return;
   const state = stackState(saved.list), edge = saved.anchor.getBoundingClientRect().top;
   let changed = false;
@@ -2466,11 +2469,14 @@ function nextNewArrival(list) {
   // The feed can end before the document does, and the dock changes the
   // document height. Use the feed's bottom edge to choose the direction.
   const atEnd = list.getBoundingClientRect().bottom <= innerHeight + 1;
+  const human = bootstrap.actor_kind === 'human';
+  const countsForReader = id => !human || visitNew?.has(id);
   let below, visible, above;
   for (const id of newBelow.keys()) {
     const entry = messageEntries.get(id), item = views.messages.get(id);
     const readingHere = newBelow.get(id)?.revision === revisionOf(item);
-    if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal || !readingHere && cardRead(item)) {
+    if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal || !countsForReader(id) ||
+        !readingHere && cardRead(item)) {
       newBelow.delete(id);
       continue;
     }
@@ -2486,7 +2492,7 @@ function nextNewArrival(list) {
   if (above || $('main').hasAttribute('data-arrivals-merged')) {
     for (const id of newAbove) {
       const entry = messageEntries.get(id), item = views.messages.get(id);
-      if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal) continue;
+      if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal || !countsForReader(id)) continue;
       merged = true;
       if (!newBelow.has(id)) combined++;
       const arrival = arrivalPosition(id, item, entry);
@@ -2731,6 +2737,7 @@ function afterRecordArrival(saved) {
   const arrivals = [...saved.ids].flatMap(id => {
     const item = views.messages.get(id), entry = messageEntries.get(id);
     return item && item.author_id !== bootstrap.actor && entry?.isConnected &&
+      (bootstrap.actor_kind !== 'human' || visitNew?.has(id)) &&
       !messageWindows?.isMoved(id) && drawn(list, id) ? [entry] : [];
   });
   const newest = arrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
@@ -3769,7 +3776,13 @@ function paintReadChanges(ids) {
   });
 }
 function clearVisitNew(id) {
-  if (visitNew?.clear(id)) queueReadingPaint(id);
+  if (!visitNew?.clear(id)) return;
+  if (bootstrap.actor_kind === 'human') {
+    newAbove.delete(id);
+    if (newBelow.delete(id)) paintNewBelow();
+    stackState($('messages')).waiting?.delete(id);
+  }
+  queueReadingPaint(id);
 }
 const cardRead = item => readNow(item, { viewer: bootstrap.actor, marked: marks?.state(item.id)?.marked === true, opened: openedIds.has(item.id) });
 const dossierForYou = item => views?.unreadForDossier(item, marks?.state(item.id)?.marked === true);
@@ -7793,9 +7806,21 @@ async function initialize() {
   // The directory's snapshot must follow the checkpoint that covers its changes.
   void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
-  visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
+  visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority,
+    human: bootstrap.actor_kind === 'human' });
   arrivalsForFeed = null;
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => {
+  const positionReading = bootstrap.actor_kind === 'human' && bootstrap.read_formats?.dossier_reading?.includes('dossier-reading-v1');
+  const audienceChanged = positionReading ? (id, forReader, changedReading) => {
+    if (forReader === false && visitNew?.has(id)) clearVisitNew(id);
+    if (changedReading) queueReadingPaint(id);
+    if (forReader === false && views.line?.id === id && !marks?.state(id)?.marked) {
+      views.line = null;
+      views.placeAfresh();
+      placeLine();
+      run(loadUnread);
+    }
+  } : null;
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
     // Keep live arrivals until the feed paints, including during a held press.
     arrivalsForFeed ??= new Set();
