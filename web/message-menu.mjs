@@ -8,8 +8,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // own message, then 👍 (read and
 // understood), ✅ and 🚫 when the message asks the reader for a go-ahead,
 // Reply's glyph (the shared reply bar opens inside that message's card),
-// Show full message while the card cuts the message off, Fold (Unfold
-// on a folded message on its own; none on a starred one), and ⋯, the message's menu (Copy
+// Show full message while the card cuts the message off, and ⋯, the message's menu (Copy
 // Link, Mark read or unread; docs/links.md), which a right-click on the message
 // opens too, where the pointer is (item 473: glyphs, each named, with its name
 // as its tooltip). Under the pointer a passage
@@ -84,12 +83,12 @@ export class MessageMenu {
   // words given, a passage of them (⌘C, copies). quote(id, card, chosen): the
   // Reader on it with chosen ({start, end, text} of its words) quoted.
   // clipped(card, item): whether the card cuts its message off; showFull(card, item): shows it whole there, as ⋯'s
-  // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
+  // Show full message does.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   // feedTop(): the top edge available below pinned topic controls.
   constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    clipped = () => false, showFull = async () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
@@ -258,7 +257,6 @@ export class MessageMenu {
       no: make('no', '🚫', "Don't"),
       reply: make('reply', '', 'Reply'),
       full: make('full', '', 'Show full message'),
-      fold: make('fold', '', 'Fold'),
       pop: make('pop', '⧉', 'Pop out (drag the header too)'),
       more: make('more', '⋯', 'More for this message'),
     };
@@ -378,7 +376,7 @@ export class MessageMenu {
       return;
     }
     if (item.preview && !card.hidden) this.expand(card, item);
-    const { full, fold, pop } = this.buttons;
+    const { full, pop } = this.buttons;
     pop.hidden = this.touch || !this.canPopOut?.(item);
     full.hidden = card.hidden || !this.clipped(card, item);
     // The shared menu owns whether Edit exists. Borrow its pencil only when
@@ -400,14 +398,7 @@ export class MessageMenu {
     const answerable = mayAnswer(item, this.viewer, this.kind), mine = answerOf(item, this.viewer);
     yes.hidden = no.hidden = !answerable;
     yes.setAttribute('aria-pressed', String(mine === 'yes')); no.setAttribute('aria-pressed', String(mine === 'no'));
-    const folding = this.foldState(item);
-    fold.hidden = !folding;
     this.behind.clear();
-    if (folding) {
-      const words = folding === 'unfold' ? 'Unfold' : 'Fold';
-      if (fold.title !== words) { fold.title = words; fold.setAttribute('aria-label', words); }
-      showGlyph(fold, folding, this.doc);
-    }
     this.bar.hidden = false;
     this.place();
   }
@@ -484,14 +475,12 @@ export class MessageMenu {
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }
-  // A bar wider than the window less 8px each side (a go-ahead ask its card cuts off has seven buttons a finger
-  // wide, and "Link copied" widens its ⋯) puts Fold, then Show full message, behind its ⋯, whose menu offers both,
-  // so it keeps to one row in the window, clear of the card's words and star (item 473). Each comes back once there
-  // is room again.
+  // When the bar is wider than the window less 8px on each side, Show full
+  // message stays available in the ⋯ menu until the button fits again.
   fit(room) {
     for (const button of this.behind) button.hidden = false;
     this.behind.clear();
-    for (const button of [this.buttons.fold, this.buttons.full]) {
+    for (const button of [this.buttons.full]) {
       if (this.bar.offsetWidth <= room) return;
       if (!button.hidden) { button.hidden = true; this.behind.add(button); }
     }
@@ -549,7 +538,6 @@ export class MessageMenu {
     }
     if (name === 'more') return this.more(item, this.buttons.more);
     if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => { if (this.lit === entry) this.paintBar(); });
-    if (name === 'fold') return this.fold(item);
     if ((name === 'thumb' || name === 'thumb-again') && mayThumb(item, this.viewer)) {
       const on = name === 'thumb-again' || !thumbed(item, this.viewer);
       const visible = drawnRevision(card.querySelector(':scope > .message-preview'));

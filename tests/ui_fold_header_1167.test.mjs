@@ -107,7 +107,6 @@ test('a saved fold closes a visible reply without sending another fold', async (
   const item=f.messages.get('m2'),card=f.card(item.id);
   card.setAttribute('data-card-reply','');f.draw();
   assert.equal(card.dataset.folded,'false');
-  assert.equal(f.feed.foldState(item),'fold');
   f.feed.closeReplyToFold=async id=>{
     assert.equal(id,item.id);card.removeAttribute('data-card-reply');return true;
   };

@@ -1603,19 +1603,6 @@ export class StackFeed {
     this.say(reason);
     return false;
   }
-  // The bar's Fold (item 473), as ⋯ offers it: 'unfold' on a folded message,
-  // 'fold' on one that is not, and null on a starred one (a star keeps a
-  // message in view) or one no stack on the page holds.
-  foldState(item) {
-    if (!stackOf(this.list, this.entryFor(item.id))) return null;
-    const acts = this.actsOf(item.id, item);
-    if (acts.starred) return acts.folded ? 'unfold' : null;
-    return acts.folded && !this.hasOpenCardReply(item.id) ? 'unfold' : 'fold';
-  }
-  toggleFold(item) {
-    const state = this.foldState(item);
-    if (state) this.setFold(item, state === 'fold');
-  }
   // A link, search or Starred drew message id where its dossier sits, though
   // the dossier is put below More (reply-stacks.mjs, reveal; item 426). The
   // page reads Core's places again, and the dossier holds there while Core

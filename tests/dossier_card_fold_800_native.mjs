@@ -10,10 +10,12 @@ const [output, select = ''] = process.argv.slice(2);
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const observations = [];
 await mkdir(output, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live'],
+  { env: { ...process.env, THESEUS_DELEGATED_ACTS: '1' } });
 const fixture = fixtureControl(child);
 try {
   const { origin, actor, agent } = await fixture.control({ method: 'ready' });
+  await fixture.control({ method: 'actor_name', actor_id: agent, name: 'Al' });
   for (const [engine, launcher, width] of [['chromium', chromium, 1280], ['webkit', webkit, 390]]) {
     const themes = ['light', 'dark'].filter(theme => `${engine}-${width}-${theme}`.includes(select));
     if (!themes.length) continue;
@@ -25,16 +27,16 @@ try {
         const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme, hasTouch: phone });
         const releases = new Map();
         try {
-          const page = await context.newPage();
+          let page = await context.newPage();
           page.setDefaultTimeout(10_000);
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           const topic = `dossier-card-fold-${id}`;
           await fixture.control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop notes' }] });
-          const send = async (label, parent) => {
+          const send = async (label, parent, destination = topic) => {
             const text = Array.from({ length: 75 }, (_, index) => `${label} paragraph ${index} for the workshop.`).join('\n\n');
             const receipt = await fixture.control({ method: 'agent_message', operation_id: `${topic}-${label}`,
-              topic_id: topic, source: 'topic', sender: agent, join: true, body: text,
+              topic_id: destination, source: 'topic', sender: agent, join: true, body: text,
               ...(parent ? { reply_to: parent, reply_without_quote: 'Add to the workshop record.', addressees: [actor], intent: 'tell' }
                 : { divergence_reason: 'An isolated workshop dossier.' }) });
             assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -122,6 +124,10 @@ try {
             await Promise.all(node.getAnimations().map(animation => animation.finished));
           });
           assert.equal(await opacity(), '0.55', id);
+          assert.match(await byline.locator('.author-name').textContent(), /^Al$/, id);
+          const bar = page.getByRole('toolbar', { name: 'This message' });
+          await bar.waitFor();
+          assert.equal(await bar.locator('[data-act=fold]').count(), 0, id);
           const shown = await cue.evaluate(node => {
             const style = getComputedStyle(node), box = node.getBoundingClientRect();
             const cardBox = node.parentElement.getBoundingClientRect();
@@ -147,6 +153,12 @@ try {
             pointerEvents: 'none', transition: '0.16s', ariaHidden: 'true', tab: null }, id);
           await page.screenshot({ path: join(output, `${id}-header.png`) });
 
+          // A narrower surface removes the cue and restores it when the byline fits again.
+          await page.setViewportSize({ width: 240, height: 844 });
+          await cue.waitFor({ state: 'hidden' });
+          await page.setViewportSize({ width, height: 844 });
+          await cue.waitFor({ state: 'visible' });
+
           await page.emulateMedia({ reducedMotion: 'reduce' });
           await words(middle).hover({ position: { x: 18, y: 8 } });
           assert.equal(await opacity(), '0', id);
@@ -155,11 +167,50 @@ try {
           assert.equal(await cue.evaluate(node => getComputedStyle(node).transitionDuration), '0s', id);
           const press = { position: { x: 28, y: 8 } };
           await (phone ? byline.tap(press) : byline.click(press));
-          await card(middle).locator('.message-folded').waitFor();
+          const folded = card(middle).locator('.message-folded');
+          await folded.waitFor();
           assert.equal(await cue.count(), 0, id);
           assert.equal(await card(middle).locator(':scope > .message-header-chevron').count(), 1, id);
+          await folded.click({ button: 'right' });
+          await page.locator('.message-menu-list [data-menu-label="Unfold"]').click();
+          await byline.waitFor();
+          await card(middle).focus();
+          await page.keyboard.press('x');
+          await folded.waitFor();
+          await page.keyboard.press('x');
+          await byline.waitFor();
+          await menu(middle);
+          await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
+          await folded.waitFor();
+
+          const bylineTopic = `${topic}-byline`;
+          await fixture.control({ method: 'navigation_topics', topics: [{ id: bylineTopic, title: 'Delegated workshop reply' }] });
+          const otherRoot = await send('Delegation test', null, bylineTopic);
+          const delegated = await fixture.control({ method: 'dossier_fold_delegated', topic_id: bylineTopic, reply_to: otherRoot });
+          assert.equal(delegated.status, 'committed', JSON.stringify(delegated));
           assert.deepEqual(errors, [], id);
-          observations.push({ id, pending, formerEnd, shown, replySourceWhole: true, middleExpanded: true, reducedMotion: true, folded: true });
+          await page.unrouteAll({ behavior: 'wait' });
+          await page.close();
+          page = await context.newPage();
+          page.setDefaultTimeout(10_000);
+          page.on('pageerror', error => errors.push(error.message));
+          await page.goto(`${origin}/?topic=${bylineTopic}`);
+          await page.locator('body[data-ready=true]').waitFor();
+          const otherToggle = page.locator(`#messages .reply-stack[data-stack="${otherRoot}"] > .stack-toggle`);
+          if (await otherToggle.getAttribute('data-state') !== 'open')
+            await (phone ? otherToggle.tap() : otherToggle.click());
+          const longCard = card(delegated.result.message_id), longHeader = header(delegated.result.message_id);
+          assert.equal((await longHeader.locator('.author-name').textContent()).length, 40, id);
+          assert.match(await longHeader.locator('.delegated-for').textContent(), /^for /, id);
+          await longHeader.hover({ position: { x: 28, y: 8 } });
+          const chevron = longCard.locator('.message-header-chevron');
+          assert.equal(await chevron.evaluate(node => getComputedStyle(node).opacity), '1', id);
+          assert.equal(await longCard.locator('.message-header-fold-glyph').isVisible(), false,
+            `${id}: a long delegated byline leaves no room for the glyph`);
+          await page.screenshot({ path: join(output, `${id}-long-byline.png`) });
+          assert.deepEqual(errors, [], id);
+          observations.push({ id, pending, formerEnd, shown, longBylineClear: true, resize: true,
+            replySourceWhole: true, middleExpanded: true, reducedMotion: true, headerFold: true, menuFold: true, keyboardFold: true });
           console.log(id, 'passed');
         } finally {
           for (const release of releases.values()) release();

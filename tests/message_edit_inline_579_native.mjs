@@ -116,7 +116,8 @@ async function check({ origin, actor, agent }, width, look) {
 
     if (!await foldedWords.isVisible()) {
       await card.hover();
-      await press(page.locator('.message-bar [data-act="fold"]'));
+      await press(page.locator('.message-bar [data-act="more"]'));
+      await press(page.locator('.message-menu-list [data-menu-label="Fold"]'));
       await foldedWords.waitFor();
     }
     await openEdit(foldedWords);

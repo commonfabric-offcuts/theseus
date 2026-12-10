@@ -169,7 +169,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
-import { headerClick } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -3787,6 +3787,7 @@ function paintCardReading(id = null, messages = views?.messages) {
     const quiet = agentTalk(item, bootstrap.actor, bootstrap.actor_kind, kindOf);
     entry.dataset.talk = quiet ? 'agents' : '';
     paintReading(card, item, { read: cardRead(item), quiet, go: goToMessage });
+    refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
     paintAwaiting(card, item);
     paintOwnNoteFold(entry, item);
     // The shortcut is the card's last act, after its words and controls.
@@ -4314,6 +4315,7 @@ function paintMessageUpdates(ids = null) {
       const host = entry !== card && card.hidden ? entry.querySelector(':scope > .fold-line')
         : author.classList.contains('stack-tab-details') ? card.querySelector(':scope > .message-author') : author;
       paintVisitNew(entry, host, Boolean(visitNew?.has(id)));
+      refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
     }
   }
   if (reader?.source?.source_ref.kind === 'message') {
@@ -4403,6 +4405,7 @@ function paintCardAuthor(author, item) {
   const host = retained ? messageUpdateHost(cardIn(retained), retained) ?? author : author;
   if (update && update.parentElement !== host) host.append(update);
   paintVisitNew(author, author, Boolean(visitNew?.has(item.id)));
+  refreshFoldCue(author);
 }
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.
@@ -8483,10 +8486,8 @@ async function initialize() {
     answer: (item, answer) => act(reactions.answer(item, answer, cardSaid('message.answer', item, { answer }, 'reaction:' + item.id))),
     more: openMessageMore, copy: copyMessage,
     expand: (card, item) => cardScroll.expand(card, item),
-    // The bar's Show full message and Fold (item 473), as ⋯ offers them.
-    clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)), showFull: (card, item) => run(() => cardScroll.showFull(card, item)),
-    foldState: item => (stackFeed && !topicUnavailable ? stackFeed.foldState(item) : null),
-    fold: item => { stackFeed?.toggleFold(item); if (menu?.lit) menu.paintBar(); } });
+    // The bar's Show full message (item 473), as ⋯ offers it.
+    clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)), showFull: (card, item) => run(() => cardScroll.showFull(card, item)) });
   // The Reader's 👍 is a reply of one thumb, whether the reply is its quiet
   // line or being written: once Core holds it the Reader closes, as after
   // Send, keeping what the reply holds. Refused, or taken back, it stays.

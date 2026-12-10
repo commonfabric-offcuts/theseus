@@ -988,7 +988,9 @@ from the card's top, when the header shades on hover. The glyph is 14 pixels
 square and fades in over 160 milliseconds to 55% opacity in muted ink.
 Reduced motion shows it immediately. Pressing the header keeps the card's
 existing fold gesture and left chevron. The new glyph has no focus stop and
-is absent from folded rows.
+is absent from folded rows. It appears only when the end of the header's
+words gives its left edge at least 12 pixels of clearance. The page checks
+that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
 no reading height cap. A long end card reads its full source when it comes
@@ -996,16 +998,11 @@ into view. A middle card still offers Show full message when its words are
 cut short. If a new reply takes the latest slot, the former latest card
 returns to its usual reading height.
 
-The bar over a lit message shows Reply as its glyph, named Reply (Return), and
-two more: Show full message (two arrows pointing out), only while the card
-cuts the message off, showing it whole there as ⋯'s Show full message does;
-and Fold (arrows pointing in to a line), for the reader alone as ⋯'s Fold is.
-A starred message stays open. Outside dossiers, a folded message on its own
-can still show Unfold in its bar. Tab goes
-through them as through the rest of the bar. With these a go-ahead ask its
-card cuts off has seven buttons, too wide for a 320px window by touch: the bar
-puts Fold, then Show full message, behind its ⋯, which offers both, and keeps
-to one row (docs/interaction.md, "The light").
+The bar over a lit message shows Reply as its glyph, named Reply (Return),
+and Show full message (two arrows pointing out) while the card cuts the
+message off. The bar puts Show full message behind ⋯ when it runs out of
+room and keeps to one row. Fold and Unfold remain in the message menu and
+work from the keyboard. A starred message stays open.
 
 Nothing a glyph does is new: each is an act the menu or the keys already make,
 with the same record in Core, so how a dossier is shown stores nothing, and

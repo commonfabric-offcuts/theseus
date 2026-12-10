@@ -863,7 +863,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const line = card(ids.plain) + ' > .message-reactions';
       const count = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(line)})?.querySelector('.reaction-count');return c?{text:c.textContent,mine:c.classList.contains('mine'),label:c.getAttribute('aria-label'),tag:c.tagName}:null})()`);
       await light(p, device, ids.plain);
-      assert.deepEqual(await bar(p), { thumb: 'false', reply: null, fold: null, more: null }, device + ': 👍, Reply, Fold and ⋯; no ✅ 🚫 on a message that asks nothing, and no Show full message on one shown whole');
+      assert.deepEqual(await bar(p), { thumb: 'false', reply: null, more: null }, device + ': 👍, Reply and ⋯; no ✅ 🚫 on a message that asks nothing, and no Show full message on one shown whole');
       assert.equal(await count(), null, device + ': no count before anyone thumbs it');
       const thumb = async (on, how) => {
         await how();
@@ -971,7 +971,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         buttons:[...b.querySelectorAll('button')].filter(x=>!x.hidden).map(x=>({act:x.dataset.act,...box(x)})),sideways:document.documentElement.scrollWidth>document.documentElement.clientWidth}})()`);
     const frames = p => p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
     // What the ⋯ menu calls each button the bar can put behind it.
-    const MENU = { full: 'Show full message', fold: 'Fold' };
+    const MENU = { full: 'Show full message' };
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-ask-bar-' + device;
       const ids = await seed(topic, [['short', { sender: 'aim-core', join: true, whole_topic: true, body: 'May I deploy release 33 now?',
@@ -983,11 +983,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const problems = [];
       // Looks at the bar in one state, and answers what it shows and what it put behind its ⋯.
       const look = async (width, id, state) => {
-        const want = id === ids.long ? ['thumb', 'yes', 'no', 'reply', 'full', 'fold', 'more'] : ['thumb', 'yes', 'no', 'reply', 'fold', 'more'];
+        const want = id === ids.long ? ['thumb', 'yes', 'no', 'reply', 'full', 'more'] : ['thumb', 'yes', 'no', 'reply', 'more'];
         const at = await barNow(p, id), where = `${device} ${width} ${id === ids.long ? 'long' : 'short'} ask, ${state}`;
         if (!at) { problems.push(`${where}: no bar`); return { shown: [], behind: [] }; }
         const shown = at.buttons.map(b => b.act), behind = want.filter(act => !shown.includes(act));
-        // It shows its buttons in their order, ⋯ last, and puts only Show full message and Fold away.
+        // It shows its buttons in their order, ⋯ last, and puts only Show full message away.
         if (JSON.stringify(shown) !== JSON.stringify(want.filter(act => shown.includes(act))) || behind.some(act => !(act in MENU))) problems.push(`${where}: the bar is ${shown.join(' ')}, from ${want.join(' ')}`);
         if (state === 'Link copied' && at.said !== 'Link copied') problems.push(`${where}: the ⋯ says ${JSON.stringify(at.said)}`);
         for (const b of at.buttons) {
@@ -1001,8 +1001,6 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         if (at.sideways) problems.push(`${where}: the page scrolls sideways`);
         // Where there is room, nothing goes behind the ⋯: a laptop, and a phone's short ask at 390 before anything is said.
         if ((device === 'laptop' || (width === 390 && id === ids.short && state === 'plain')) && behind.length) problems.push(`${where}: ${behind.join(' and ')} went behind the ⋯ with room for them`);
-        // Seven buttons a finger wide are wider than 320 pixels less 8 each side, and six are not: Fold alone goes.
-        if (width === 320 && id === ids.long && state === 'plain' && JSON.stringify(behind) !== '["fold"]') problems.push(`${where}: behind the ⋯ is ${JSON.stringify(behind)}, not Fold alone`);
         observations.push({ name: 'ask bar in the window', engine, device, width, message: id === ids.long ? 'long' : 'short', state, rows, shown, behind, bar: at.bar, window: at.window });
         return { shown, behind };
       };

@@ -24,10 +24,9 @@ selects1. The rail menu uses the same choice writer.
   message also opens. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
   wider than the window less 8px each side. Where its buttons, each a finger
-  wide on a phone, do not fit in one row (a go-ahead ask its card cuts off has
-  seven, too many for a 320px window, and "Link copied" widens its ⋯), it puts
-  Fold, then Show full message, behind its ⋯, whose menu offers both, and they
-  come back once there is room again. It never covers
+  wide on a phone, do not fit in one row, Show full message stays available
+  in ⋯ and returns to the bar once there is room again. Fold and Unfold stay
+  in the message menu. It never covers
   the reply arrow beside the card's time (docs/topic-reading.md): where it
   would, it sits above that line, or below it at the window's top. ↑ and ↓
   move the light; Tab onto a message lights it, and Tab again goes through
