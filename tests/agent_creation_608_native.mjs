@@ -137,3 +137,32 @@ test('standalone Team retains the arrival when creation selects another outcome 
     assert.equal(await draft.count(), 0);
   }, '?team=w1');
 });
+
+test('inline creation supports Carbon with its sign-in prompt and fits phone width without overflow', async () => {
+  await withDraft(async ({ page, open }) => {
+    const draft = await open();
+    const carbon = draft.getByRole('button', { name: 'Carbon', exact: true });
+    await carbon.click();
+    assert.equal(await carbon.getAttribute('aria-pressed'), 'true');
+    assert.equal(await draft.getByText('You start a Carbon session; it signs in with a profile Theseus writes. Core records it as a Mac agent.').count(), 1);
+    const overflow = await draft.locator('.agent-creation-segments').evaluate(node => node.scrollWidth - node.clientWidth);
+    assert.equal(overflow, 0, 'harness segments fit phone width without horizontal overflow');
+    await draft.getByRole('textbox', { name: 'Agent name' }).fill('Carbon Neon');
+    const submitted = page.waitForRequest(request => request.method() === 'POST' &&
+      request.url().endsWith('/api/command') && request.postDataJSON().kind === 'workspace.agent_invite');
+    await draft.getByRole('button', { name: 'Create', exact: true }).click();
+    assert.equal((await submitted).postDataJSON().args.harness, 'carbon');
+    const promptBox = draft.getByRole('textbox', { name: 'Sign-in prompt' });
+    await promptBox.waitFor();
+    const words = await promptBox.inputValue();
+    for (const part of ['You run in Carbon.', 'BypassSandbox: true', 'IsDaemon: false', 'watch --once']) {
+      assert.ok(words.includes(part), `expected ${part} in Carbon sign-in prompt`);
+    }
+    const profile = await promptFor(draft, 'carbon-neon');
+    signIn(profile);
+    const show = draft.getByRole('button', { name: 'Show card' });
+    await show.waitFor();
+    await show.click();
+    await page.locator('[data-team-actor="carbon-neon"][data-creation-arrival]').waitFor();
+  }, '?team=w1', true);
+});

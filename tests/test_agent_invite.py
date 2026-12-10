@@ -305,6 +305,40 @@ class SignIn(InviteCase):
         self.assertIn("Your sandbox must let that command write in %s and %s" % (self.path.resolve().parent, self.folder / "codex-reviewer.outbox"), words)
         self.assertNotIn("Allow Bash", words)
 
+    def test_a_carbon_agent_is_told_its_sandbox_paths_and_reactive_watch_loop(self):
+        request = self.envelope(name="Carbon helper", harness="carbon")
+        request["args"]["setup"] = {"roles": ["build"], "prompt": "Ship the slice."}
+        receipt = invite(self.store, "owner", request, self.folder)
+        self.assertEqual(receipt["status"], "committed", receipt)
+        self.assertEqual(receipt["result"]["harness"], "carbon")
+        path = self.folder / "carbon-helper.profile.json"
+        self.assertEqual(self.sign_in(receipt)["path"], str(path))
+        self.assertTrue(self.sign_in(receipt)["written"])
+        words = self.sign_in(receipt)["prompt"]
+        root = Path(__file__).resolve().parents[1]
+        for said in (
+            "You are Carbon helper", "You run in Carbon.",
+            "Your Theseus ID is carbon-helper; people address you as @carbon-helper.",
+            "Your sign-in file is %s." % path,
+            "/usr/bin/python3 -I %s --profile %s" % (root / "bin" / "aim-next", path),
+            "The instance database (%s) and your outbox (%s) sit outside the workspace sandbox:" % (
+                self.path.resolve().parent, self.folder / "carbon-helper.outbox"),
+            "BypassSandbox: true",
+            "Before anything else, read the agent guide: %s" % (root / "docs" / "agent-guide.md"),
+            "Also read %s and %s." % (root / "docs" / "VISION.md", root / "docs" / "seats" / "working-with-tony.md"),
+            "with `sign-in` at the end",
+            "Your roles on this outcome are build.",
+            "Ship the slice.",
+            "IsDaemon: false",
+            "NotificationTimeoutSeconds",
+            "watch --once",
+        ):
+            self.assertIn(said, words)
+        for absent in ("Allow Bash", "persistent goal", "get_goal", "create_goal", "update_goal"):
+            self.assertNotIn(absent, words)
+        for secret in (self.binding["authority_id"], self.binding["authority_epoch"]):
+            self.assertNotIn(secret, json.dumps(receipt))
+
     def test_a_refused_invitation_writes_no_file(self):
         before = self.state()
         self.refused(self.invite(actor="agent-b"), "FORBIDDEN")
