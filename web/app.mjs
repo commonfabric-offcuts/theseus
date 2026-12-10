@@ -2049,7 +2049,9 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   // arrivals by identity, so a later repaint or a new reply cannot lose it.
   if (saved.newest && hold?.isConnected) for (const entry of entries(list)) {
     if (saved.arrivals?.has(entry) && Number(entry.dataset.seq) > saved.newest && drawn(list, entry.dataset.id) &&
-        views.messages.get(entry.dataset.id)?.author_id !== bootstrap.actor && entry.getBoundingClientRect().top < 0) newAbove.add(entry.dataset.id);
+        views.messages.get(entry.dataset.id)?.author_id !== bootstrap.actor &&
+        (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)) &&
+        entry.getBoundingClientRect().top < 0) newAbove.add(entry.dataset.id);
   }
 }
 function rememberListAnchor(landing = false) {
@@ -2068,7 +2070,8 @@ function holdTopArrivals(saved) {
       !saved.list.isConnected || !saved.newest || anchorActing) return;
   const incoming = entries(saved.list).filter(entry => Number(entry.dataset.seq) > saved.newest &&
     views.messages.get(entry.dataset.id)?.topic_id === topic.id &&
-    views.messages.get(entry.dataset.id).author_id !== bootstrap.actor);
+    views.messages.get(entry.dataset.id).author_id !== bootstrap.actor &&
+    (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)));
   if (!(saved.tops.get(saved.anchor) > 0) || !saved.anchor?.isConnected) return;
   const state = stackState(saved.list), edge = saved.anchor.getBoundingClientRect().top;
   let changed = false;
@@ -2226,6 +2229,7 @@ function paintNewBelow(reachedEnd = false) {
   const atEnd = available && newBelow.size && feedDistance() <= 1;
   for (const [id, coveredAt] of newBelow) {
     if (!messageEntries.get(id)?.isConnected || !views.messages.has(id) ||
+        bootstrap.actor_kind === 'human' && (!visitNew?.has(id) || !drawn(list, id)) ||
         atEnd && (coveredAt === null || reachedEnd && readingGesture !== coveredAt)) newBelow.delete(id);
   }
   if (!newBelowButton && newBelow.size) {
@@ -2235,10 +2239,21 @@ function paintNewBelow(reachedEnd = false) {
       recordFoldEnd = null;
       releaseTopArrivals();
       anchorHold = null;
-      window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
+      let destination;
+      const human = bootstrap.actor_kind === 'human';
+      if (human) {
+        const shown = entries(list).filter(entry => drawn(list, entry.dataset.id));
+        const latest = shown.findLast(entry => newBelow.has(entry.dataset.id) && visitNew?.has(entry.dataset.id));
+        if (!latest) { paintNewBelow(); return; }
+        if (latest !== shown.at(-1)) destination = latest;
+      }
+      if (destination) destination.scrollIntoView({ block: 'end', behavior: 'instant' });
+      else window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
       if (desktopTopicBar?.visible) {
         const clearance = feedViewportTop();
-        for (const id of newBelow.keys()) {
+        const candidates = destination ? [destination.dataset.id] : newBelow.keys();
+        for (const id of candidates) {
+          if (human && !visitNew?.has(id)) continue;
           const entry = messageEntries.get(id);
           if (!list.contains(entry) || !drawn(list, id)) continue;
           const card = cardIn(entry);
@@ -2347,6 +2362,7 @@ function afterRecordArrival(saved) {
   const arrivals = [...saved.ids].flatMap(id => {
     const item = views.messages.get(id), entry = messageEntries.get(id);
     return item && item.author_id !== bootstrap.actor && entry?.isConnected &&
+      (bootstrap.actor_kind !== 'human' || visitNew?.has(id)) &&
       !messageWindows?.isMoved(id) && drawn(list, id) ? [entry] : [];
   });
   const newest = arrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
@@ -3342,7 +3358,13 @@ function paintReadChanges(ids) {
   });
 }
 function clearVisitNew(id) {
-  if (visitNew?.clear(id)) queueReadingPaint(id);
+  if (!visitNew?.clear(id)) return;
+  if (bootstrap.actor_kind === 'human') {
+    newAbove.delete(id);
+    if (newBelow.delete(id)) paintNewBelow();
+    stackState($('messages')).waiting?.delete(id);
+  }
+  queueReadingPaint(id);
 }
 const cardRead = item => readNow(item, { viewer: bootstrap.actor, marked: marks?.state(item.id)?.marked === true, opened: openedIds.has(item.id) });
 const dossierForYou = item => views?.unreadForDossier(item, marks?.state(item.id)?.marked === true);
@@ -7223,9 +7245,21 @@ async function initialize() {
   // The directory's snapshot must follow the checkpoint that covers its changes.
   void refreshDirectory(true).catch(() => {});
   const holds = id => Boolean(dossierHeads?.records.has(id));
-  visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority });
+  visitNew = visitNewFor(document, { instanceId: bootstrap.instance_id, actor: bootstrap.actor, authority: bootstrap.authority,
+    human: bootstrap.actor_kind === 'human' });
   arrivalsForFeed = null;
-  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, arrived: items => {
+  const positionReading = bootstrap.actor_kind === 'human' && bootstrap.read_formats?.dossier_reading?.includes('dossier-reading-v1');
+  const audienceChanged = positionReading ? (id, forReader, changedReading) => {
+    if (forReader === false && visitNew?.has(id)) clearVisitNew(id);
+    if (changedReading) queueReadingPaint(id);
+    if (forReader === false && views.line?.id === id && !marks?.state(id)?.marked) {
+      views.line = null;
+      views.placeAfresh();
+      placeLine();
+      run(loadUnread);
+    }
+  } : null;
+  views = new TopicViews({ instanceId: bootstrap.instance_id, topicId, reader: bootstrap.actor, paint: paintViews, invalidate: (key, version, force) => freshness?.invalidate(key, version, force), holds, reading, actMessages: feedMessages, audienceChanged, arrived: items => {
     visitNew.arrive(items);
     // Keep live arrivals until the feed paints, including during a held press.
     arrivalsForFeed ??= new Set();

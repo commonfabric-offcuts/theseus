@@ -1290,7 +1290,7 @@ class Conversation:
                     item["ask_choice"] = choice
         from .release_cards import enrich
         enrich(db, items)
-        reading_fields(db, actor, unread_groups(db, actor, topic["id"]), items)
+        reading_fields(db, actor, unread_groups(db, actor, topic["id"]), items, human=human)
         # The reader's own private note and saved, unsent reply on each message (docs/topic-reading.md, item 127).
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
