@@ -293,7 +293,7 @@ export class MessageMenu {
   menuOpen() { return this.buttons.more.getAttribute('aria-expanded') === 'true'; }
   // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
   // the entry is lit; else none.
-  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden ? this.buttons.more : null; }
+  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null; }
   tagTarget(event) {
     if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.repeat || open) return null;
@@ -452,7 +452,8 @@ export class MessageMenu {
     const dockTop = feedTop + 4;
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
     let top = Math.min(Math.max(dockTop, box.top - height / 2), box.bottom - height);
-    if (floor > 4 || feedTop) top = Math.max(dockTop, floor, top);
+    if (floor > 4) top = Math.max(floor, top);
+    if (feedTop) top = Math.max(dockTop, top);
     if (clip) top = Math.max(clip.top, top);
     const topEdge = Math.max(dockTop, floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
@@ -702,7 +703,7 @@ export class MessageMenu {
   // (StackFeed.paintStar), then its bar's buttons, ⋯ last, then on from the
   // message; Shift-Tab comes back the same way.
   tab(event) {
-    if (!this.lit?.isConnected) return;
+    if (!this.lit?.isConnected || this.bar.style.visibility === 'hidden') return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');

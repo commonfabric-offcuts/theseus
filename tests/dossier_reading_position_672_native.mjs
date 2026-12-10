@@ -155,10 +155,26 @@ try {
         return 0;
       };
     });
-    const near = await page.evaluate(() => {
-      window.scrollTo({ top: document.scrollingElement.scrollHeight - innerHeight - 78, behavior: 'instant' });
-      return document.scrollingElement.scrollHeight - innerHeight - scrollY;
-    });
+    // A Record repaint can change the scroll range just after catch-up.
+    // Start the next arrival with the reader 78px from the settled end.
+    const near = await page.evaluate(() => new Promise((resolve, reject) => {
+      const deadline = performance.now() + 2500;
+      const target = 78;
+      let lastHeight = 0, quiet = 0;
+      const position = now => {
+        const height = document.scrollingElement.scrollHeight;
+        const distance = height - innerHeight - scrollY;
+        if (Math.abs(distance - target) > 1 || height !== lastHeight) {
+          window.scrollTo({ top: height - innerHeight - target, behavior: 'instant' });
+          quiet = 0;
+        } else quiet++;
+        lastHeight = height;
+        if (quiet === 5) resolve(distance);
+        else if (now > deadline) reject(new Error('The viewport did not settle near the feed end.'));
+        else requestAnimationFrame(position);
+      };
+      requestAnimationFrame(position);
+    }));
     assert.ok(Math.abs(near - 78) <= 1);
 
     const three = await post(agent, details('Followed arrival'), { parent: root });
