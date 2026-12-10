@@ -183,7 +183,10 @@ try {
     await page.locator('#reader:not([data-editor-pending])[open]').waitFor();
     await page.locator('#reader-close').click();
   }
-  await page.waitForFunction(() => !document.querySelector('#inline-review-versions').disabled);
+  await page.waitForFunction(draft => {
+    const writing = document.querySelector('#inline-writing-body');
+    return writing?.value === draft && !writing.disabled && !document.querySelector('#inline-review-versions').disabled;
+  }, draft, { timeout: 4_000 });
   assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
   await page.waitForFunction(() => window.openingReceipt !== undefined);
   assert.equal(await page.evaluate(() => window.openingReceipt), 'committed');
