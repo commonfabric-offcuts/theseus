@@ -14,6 +14,7 @@ const cases = [
   ['phone-light', webkit, 390, 'light'],
   ['phone-dark', webkit, 390, 'dark'],
   ['partial-count', chromium, 1280, 'light'],
+  ['moved-reply', chromium, 1280, 'light'],
   ['reached-desktop', chromium, 1280, 'light'],
   ['reached-phone', webkit, 390, 'dark'],
 ];
@@ -28,7 +29,9 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     const { origin } = await fixture.control({ method: 'ready' });
     const reached = label.startsWith('reached-');
     const partial = label === 'partial-count';
-    const { here, elsewhere } = await fixture.control({ method: 'for-you-topic-header', recent: partial });
+    const movedReply = label === 'moved-reply';
+    const total = movedReply ? 3 : 9;
+    const { here, elsewhere } = await fixture.control({ method: 'for-you-topic-header', recent: partial, moved_reply: movedReply });
     const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
       hasTouch: phone, reducedMotion: 'reduce' });
     page.setDefaultTimeout(12000);
@@ -70,13 +73,57 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       continue;
     }
     const global = phone ? page.locator('.for-you-chip') : surface.locator('.floating-window-name');
-    await global.filter({ hasText: /^For you · 9$/ }).waitFor();
+    await global.filter({ hasText: new RegExp(`^For you · ${total}$`) }).waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
     await activate(trigger);
     const scope = surface.getByRole('group', { name: 'Show For you' });
     const only = scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true });
-    const all = scope.getByRole('button', { name: 'Everywhere · 9', exact: true });
+    const all = scope.getByRole('button', { name: `Everywhere · ${total}`, exact: true });
     await only.waitFor();
+    if (movedReply) {
+      await activate(all);
+      const source = elsewhere.at(-1);
+      const row = surface.locator(`[data-dossier="${source}"]`);
+      await row.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const body = 'Keep this reply with its original destination.';
+      const draft = row.getByRole('textbox', { name: 'Reply', exact: true });
+      await draft.fill(body);
+      await fixture.control({ method: 'for-you-move-wait', root: source });
+      await row.getByText('Close this reply to update the wait.').waitFor({ state: 'attached' });
+      const more = surface.getByRole('button', { name: 'Show more' });
+      const current = scope.getByRole('button').first();
+      const group = await row.evaluate(element => {
+        let heading = element.previousElementSibling;
+        while (heading && heading.tagName !== 'H3') heading = heading.previousElementSibling;
+        return heading?.textContent;
+      });
+      assert.equal(group, await current.textContent());
+      await activate(current);
+      assert.equal(await draft.isVisible(), true);
+      assert.equal(await draft.inputValue(), body);
+      assert.equal(await current.textContent(), `${topic} · ${(await rows()).length}`);
+      assert.equal(await surface.getByText('Nothing needs you', { exact: true }).isVisible(), false);
+      assert.equal(await more.isVisible(), false);
+
+      const editor = row.locator('.card-reply-composer');
+      await editor.locator('button[id$="-who-chip"]').click();
+      const audience = editor.locator('[id$="-who-panel"]');
+      await audience.locator('button[data-intent="tell"]').click();
+      await audience.getByRole('button', { name: 'Close', exact: true }).click();
+      const prepares = page.waitForRequest(request => request.url().endsWith('/api/command') &&
+        request.method() === 'POST' && request.postDataJSON()?.kind === 'submission.prepare');
+      await editor.locator('button[id$="-send"]').click();
+      const confirmation = page.locator('#reply-target-confirm');
+      await confirmation.getByText(/This reply goes to “Other work”/).waitFor();
+      await confirmation.getByRole('button', { name: 'Send reply', exact: true }).click();
+      const { target, args } = (await prepares).postDataJSON();
+      assert.equal(target.topic_id, 't-for-you-elsewhere');
+      assert.deepEqual(args.visible_reply.source_ref, { kind: 'message', id: source });
+      assert.equal(args.visible_reply.body, body);
+      assert.deepEqual(errors, []);
+      results.push({ label, visibleInDestination: true, group, keptOriginalSendTopic: true });
+      continue;
+    }
     if (partial) {
       assert.equal(reads.filter(args => args.cursor != null).length, 0, 'a local first page needs no automatic continuation');
       const hidden = surface.locator(`[data-dossier="${here[1]}"]`);

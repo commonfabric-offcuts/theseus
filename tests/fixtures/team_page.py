@@ -428,7 +428,7 @@ def main():
                     case.topic(elsewhere, "Other work")
                     now = int(time.time() * 1000)
                     roots = []
-                    for index in range(9):
+                    for index in range(3 if request.get("moved_reply") else 9):
                         topic = "t1" if index < 2 else elsewhere
                         words = ("Here" if topic == "t1" else "Elsewhere") + " question " + str(index + 1)
                         sent = now + index + (10 if request.get("recent") and index < 2 else 0)
@@ -440,6 +440,13 @@ def main():
                                                        "default": "Later", "reason": None,
                                                    }]}))
                     answer = {"here": roots[:2], "elsewhere": roots[2:]}
+                elif request["method"] == "for-you-move-wait":
+                    source = "t-for-you-elsewhere"
+                    case.committed(case.command("participation.set", {"actor_id": "visitor", "present": True},
+                        {"topic_id": source}))
+                    answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
+                        {"message_id": request["root"]},
+                        {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
                 elif request["method"] == "agent-question-distant-preview":
                     now = int(time.time() * 1000)
                     topic = "t-agent-preview"

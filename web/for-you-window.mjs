@@ -222,6 +222,7 @@ export class ForYouWindow {
       const id = rowId(item);
       readRows.set(id, item.topic_id);
       const old = this.rows.get(id);
+      if (old) old.listTopic = item.topic_id;
       if (old?.result) {
         next.set(id, old);
         continue;
@@ -448,8 +449,7 @@ export class ForYouWindow {
   paint(keepWriting = false) {
     if (this.fenced || !this.available()) return;
     const visible = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
-    const here = row => row.item.topic_id === this.topic?.id;
-    const shown = this.scope ? visible.find(here) ?? (this.scope.everywhere ? visible[0] : null) : visible[0];
+    const shown = this.scope ? visible.find(row => this.inTopic(row)) ?? (this.scope.everywhere ? visible[0] : null) : visible[0];
     const first = shown?.item;
     const count = this.scope && !this.scope.everywhere ? this.scopeCounts(visible).here : this.count;
     if (this.phone.matches) {
@@ -495,15 +495,21 @@ export class ForYouWindow {
     }
   }
 
+  inTopic(row) {
+    // An editor can outlive the wait in the list, but keeps its original destination.
+    const topic = row.listTopic ?? row.item.topic_id;
+    return topic === this.topic?.id;
+  }
+
   showsRow(row) {
     return row.item.root_id !== this.root &&
-      (!this.scope || this.scope.everywhere || row.item.topic_id === this.topic.id);
+      (!this.scope || this.scope.everywhere || this.inTopic(row));
   }
 
   paintRows(first, visible) {
     const { scope } = this;
     const rows = [...this.rows.values()];
-    const here = row => row.item.topic_id === this.topic.id;
+    const here = row => this.inTopic(row);
     const elements = rows.map(row => row.element);
     let ordered = elements;
     this.scopeBar.hidden = !scope;
