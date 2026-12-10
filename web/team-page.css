@@ -986,7 +986,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 #inline-composer[data-first-message-composer] > :is(.sheet-close, .pencil-destination) { display: none; }
 #inline-composer[data-first-message-composer] > .field-box { grid-column: 2 / -1; }
 #inline-composer[data-first-message-composer] > .compose-head { display: contents; }
-#inline-composer[data-first-message-composer] .save-status { grid-area: head; justify-content: flex-start; }
+#inline-composer[data-first-message-composer] .save-status {
+  grid-area: head;
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+#inline-composer[data-first-message-composer] .compose-head:has(.review-chips button:not([hidden])) > .save-status {
+  grid-column: 1 / 3;
+}
 #inline-composer[data-first-message-composer] .review-chips { grid-area: review; }
 #inline-composer[data-first-message-composer] .compose-actions { grid-area: act; }
 #inline-composer[data-first-message-composer] .taller-field { display: none; }

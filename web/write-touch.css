@@ -23,16 +23,12 @@
   }
   /* The sheet's header may wrap: who it goes to is never cut off. */
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer,
-  dialog.composer-home:not([open]):not(.notebook-mode) #inline-composer{grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) auto auto auto auto;
+  dialog.composer-home:not([open]):not(.notebook-mode) #inline-composer{grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) minmax(0,max-content) auto auto auto;
     grid-template-areas:"kinds kinds kinds kinds kinds close"
-      "who who to status act act" "review review review review review review"
+      "who who to status act ." "review review review review review review"
       "notice notice notice notice notice notice" "panel panel panel panel panel panel"
       "strip strip strip strip strip strip" "plus field field field field field"}
   dialog.composer-home:not(.notebook-mode) #inline-composer:has(#inline-kind-conversation:not([hidden])){
-    grid-template-areas:"kinds kinds kinds kinds kinds close"
-      "who who to status act act" "review review review review review review"
-      "notice notice notice notice notice notice" "panel panel panel panel panel panel"
-      "strip strip strip strip strip strip" "plus field field field field field";
     &>.pencil-destination{max-width:100%;flex-wrap:wrap;justify-content:flex-start}
     &>.compose-head>.save-status{max-width:100%}
   }
