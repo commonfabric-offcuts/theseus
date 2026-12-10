@@ -160,13 +160,48 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     assert.ok(Math.abs(droppedBox.y - (rowBox.y + dy)) <= 3, `drop y ${droppedBox.y} vs expected ${rowBox.y + dy}`);
     await page.screenshot({ path: join(output, `${label}-drag-dropped.png`) });
 
-    // Answer inside the popped-out message window, then close it: answered row must not return to For you.
+    // Answer inside the popped-out message window while holding the for_you view response, then close the window
+    // before the for_you read completes: the answered row must stay hidden and the count must not jump back up.
+    const heldForYou = [];
+    let holdingForYou = true;
+    let markForYouHeld;
+    const forYouReadHeld = new Promise(resolve => { markForYouHeld = resolve; });
+    const holdForYou = async route => {
+      if (holdingForYou && route.request().postDataJSON()?.name === 'for_you') {
+        heldForYou.push(route);
+        markForYouHeld();
+        return;
+      }
+      await route.continue();
+    };
+    await page.route('**/api/view', holdForYou);
+    const choiceCommitted = page.waitForResponse(async res => {
+      if (!res.url().endsWith('/api/command')) return false;
+      if (res.request().postDataJSON()?.kind !== 'message.choose') return false;
+      const body = await res.json().catch(() => null);
+      return body?.status === 'committed';
+    });
     await targetWindow.getByRole('button', { name: /^First\b/ }).click();
-    await page.waitForResponse(res => res.url().endsWith('/api/view') && res.request().postDataJSON()?.name === 'for_you');
+    await Promise.all([choiceCommitted, forYouReadHeld]);
     await targetWindow.locator('.message-window-close').click();
     await targetWindow.waitFor({ state: 'detached' });
+
+    // Assert immediately while for_you is still held, and again after acts settles while for_you remains held.
+    assert.ok(heldForYou.length >= 1, 'for_you view read is held in flight across window close');
+    assert.equal(await targetRow.isVisible(), false, 'confirmed answered row stays hidden when window closes while for_you read is pending');
     await count(settledNum - 1);
-    assert.equal(await targetRow.count(), 0, 'answered row does not come back when its window closes');
+    await page.waitForTimeout(100);
+    assert.equal(await targetRow.isVisible(), false, 'confirmed answered row stays hidden after acts refresh while for_you read is still pending');
+    await count(settledNum - 1);
+
+    // Release the held for_you reads and confirm the final settled count and row removal.
+    holdingForYou = false;
+    const releasedForYou = page.waitForResponse(res => res.url().endsWith('/api/view') && res.request().postDataJSON()?.name === 'for_you');
+    for (const r of heldForYou.splice(0)) await r.continue();
+    await releasedForYou;
+    await page.unroute('**/api/view', holdForYou);
+    await count(settledNum - 1);
+    assert.equal(await targetRow.count(), 0, 'answered row is removed once the held for_you read completes');
 
     // 5. Other-topic fallback before 680: both ⧉ and header drag-out open that topic at the waiting message.
     const checkOtherTopicOpen = async via => {

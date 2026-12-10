@@ -1,3 +1,4 @@
+import { answerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -26,9 +27,9 @@ function node(doc, tag, className, words = '') {
 
 export class ForYouWindow {
   constructor({ layer, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
-    popOut = null, isPoppedOut = () => false, changed, dismissed, notice }) {
+    popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice }) {
     Object.assign(this, { layer, read, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
-      popOut, isPoppedOut, changed, dismissed, notice });
+      popOut, isPoppedOut, isAnswered, changed, dismissed, notice });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktop);
@@ -88,14 +89,24 @@ export class ForYouWindow {
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
   }
 
+  answeredRow(item) {
+    const id = waitSource(item);
+    return answerFeedback(this.doc, id, this.reader, item.wait.revision)?.phase === 'saved' ||
+      Boolean(this.isAnswered(item));
+  }
+
+  excludedRow(item) {
+    return Boolean(this.isPoppedOut(item) || this.answeredRow(item));
+  }
+
   hiddenRow(item) {
-    return item.root_id === this.root || Boolean(this.isPoppedOut(item));
+    return item.root_id === this.root || this.excludedRow(item);
   }
 
   shownCount() {
-    const popped = [...this.rows.values()]
-      .filter(row => !row.result && row.item.root_id !== this.root && this.isPoppedOut(row.item)).length;
-    return Math.max(0, this.count - popped);
+    const excluded = [...this.rows.values()]
+      .filter(row => !row.result && row.item.root_id !== this.root && this.excludedRow(row.item)).length;
+    return Math.max(0, this.count - excluded);
   }
 
   syncPoppedOut() {
@@ -236,15 +247,17 @@ export class ForYouWindow {
   paint() {
     if (this.fenced || !this.available()) return;
     const activeRows = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
-    const poppedCount = activeRows.filter(row => this.isPoppedOut(row.item)).length;
-    const visible = activeRows.filter(row => !this.isPoppedOut(row.item));
+    const excludedCount = activeRows.filter(row => this.excludedRow(row.item)).length;
+    const unansweredRows = activeRows.filter(row => !this.answeredRow(row.item));
+    const poppedCount = unansweredRows.filter(row => this.isPoppedOut(row.item)).length;
+    const visible = unansweredRows.filter(row => !this.isPoppedOut(row.item));
     const settling = [...this.rows.values()].some(row => row.result);
-    const shownCount = Math.max(0, this.count - poppedCount);
+    const shownCount = Math.max(0, this.count - excludedCount);
     const first = visible[0]?.item;
-    if (this.closed && ((!activeRows.length && !(shownCount > 0 && this.cursor != null)) ||
+    if (this.closed && ((!unansweredRows.length && !(shownCount > 0 && this.cursor != null)) ||
         visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
     if (first && this.closed) return;
-    if (!first && !settling && poppedCount > 0 && shownCount > 0 && this.cursor != null && !this.autoPaging) {
+    if (!first && !settling && excludedCount > 0 && shownCount > 0 && this.cursor != null && !this.autoPaging) {
       this.autoPaging = true;
       this.wantsMore = true;
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });

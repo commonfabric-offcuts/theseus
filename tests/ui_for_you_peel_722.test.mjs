@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { startAnswerFeedback, finishAnswerFeedback } from '../web/answer-feedback.mjs';
 import { ForYouWindow } from '../web/for-you-window.mjs';
 import { MessageWindows } from '../web/message-windows.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
@@ -32,11 +33,13 @@ function makeEnv(items) {
   doc.body.append(layer);
 
   const popped = new Set();
+  const answered = new Set();
   const calls = [];
+  let readImpl = async () => answer;
   let answer = { count: items.length, next_cursor: null, items };
   const fy = new ForYouWindow({
     layer,
-    read: async () => answer,
+    read: (...args) => readImpl(...args),
     reader: 'tony',
     nameOf: id => id,
     colorOf: () => 'blue',
@@ -56,11 +59,12 @@ function makeEnv(items) {
       return true;
     },
     isPoppedOut: item => item.topic_id === 't1' && popped.has(item.wait.ask_id ?? item.wait.message_id),
+    isAnswered: item => item.topic_id === 't1' && answered.has(item.wait.ask_id ?? item.wait.message_id),
     changed: () => {},
     dismissed: new Map(),
     notice: error => { throw error; },
   });
-  return { doc, win, layer, fy, popped, calls, timers, setAnswer: next => { answer = next; } };
+  return { doc, win, layer, fy, popped, answered, calls, timers, setAnswer: next => { answer = next; }, setRead: fn => { readImpl = fn; } };
 }
 
 function dispatch(target, type, props = {}) {
@@ -257,4 +261,67 @@ test('explicit Close For you stays closed across feed pop-out/return and settlin
   assert.equal(env.fy.frame.panel.hidden, true, 'explicitly closed For you does not reopen on unchanged feed Bring back');
   env.fy.dispose();
 });
+
+test('closing a popped-out window after a confirmed answer while the for_you view read is held keeps the row hidden and the count down, while unconfirmed answers return immediately', async () => {
+  const env = makeEnv(sampleItems());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row1 = env.fy.rows.get('r1').element;
+
+  // Peel r1 (m1): count drops 2 -> 1 and row1 hides.
+  row1.querySelector('.for-you-pop').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row1.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Unconfirmed ('sending') or refused ('refused') attempt returns immediately when the window closes.
+  const sending = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, false, 'unconfirmed in-flight choice still returns if the window closes early');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  finishAnswerFeedback(sending, 'refused', null, 'Refused');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  finishAnswerFeedback(sending, 'clear');
+
+  // Peel r1 again, hold the next for_you read, confirm the choice, and close the window while the read is pending.
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  let releaseRead;
+  const heldRead = new Promise(resolve => { releaseRead = resolve; });
+  env.setRead(() => heldRead);
+  const loadPending = env.fy.load();
+
+  const confirmed = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
+  finishAnswerFeedback(confirmed, 'saved', 'reply-m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'count is not double-decremented while still popped out');
+
+  // Close the window while the for_you read is still pending: row stays hidden and count stays at 1.
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true, 'confirmed answer stays out of For you on window close while read is pending');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'count stays at 1 while read is pending');
+
+  // Even after acts clears answerFeedback into feed state while for_you is still held, isAnswered keeps it out.
+  env.answered.add('m1');
+  finishAnswerFeedback(confirmed, 'clear');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true, 'confirmed answer stays out after acts clears feedback while for_you is still held');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Release the held for_you read: count remains 1 and r1 is removed cleanly.
+  releaseRead({ count: 1, next_cursor: null, items: [sampleItems()[1]] });
+  await loadPending;
+  assert.equal(env.fy.rows.has('r1'), false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.dispose();
+});
+
 
