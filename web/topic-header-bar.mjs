@@ -83,6 +83,14 @@ export class TopicHeaderBar {
     const { title, people } = this;
     this.bar = this.make('div', 'topic-header-bar');
     this.bar.hidden = true;
+    this.pinEdge = this.make('span', 'topic-header-pin-edge');
+    this.pinEdge.setAttribute('aria-hidden', 'true');
+    this.pinEdge.hidden = true;
+    this.compact = this.button('', () => {
+      this.title.tabIndex = -1;
+      this.title.focus({ preventScroll: true });
+      this.win.scrollTo({ top: 0, behavior: 'instant' });
+    }, 'topic-header-compact');
     this.tabs = this.make('div', 'topic-header-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Topic view');
@@ -131,8 +139,13 @@ export class TopicHeaderBar {
     this.probe.inert = true;
     this.probe.setAttribute('aria-hidden', 'true');
     this.tray.append(this.popup);
-    this.bar.append(this.tabs, this.actions, this.tray);
-    title.closest('.title-row').after(this.bar);
+    this.bar.append(this.compact, this.tabs, this.actions, this.tray);
+    // The title scrolls away. The bar's sticky containing block is the full page.
+    this.header.after(this.pinEdge, this.bar);
+    this.pinObserver = new this.win.IntersectionObserver(entries => {
+      const entry = entries.at(-1);
+      this.setPinned(this.visible && entry.boundingClientRect.top < 0);
+    }, { threshold: 1 });
 
     this.tray.addEventListener('pointerenter', () => {
       this.heldWidths = new Map([...this.pills].filter(([, pill]) => pill.chip.parentNode === this.chips)
@@ -157,6 +170,7 @@ export class TopicHeaderBar {
         this.observedWidth = null;
         return;
       }
+      if (this.bar.hasAttribute('data-pinned')) return;
       const width = this.tray.clientWidth;
       if (!this.chips) {
         this.observedWidth = width;
@@ -186,8 +200,8 @@ export class TopicHeaderBar {
     this.active = active;
     this.observedWidth = null;
     this.needsLayout = active;
-    this.bar.hidden = !active || !this.available;
     this.header.toggleAttribute('data-desktop-topic-header', active);
+    this.setAvailable(this.available);
     if (active) {
       this.tray.prepend(this.people);
       this.people.append(this.probe);
@@ -212,20 +226,41 @@ export class TopicHeaderBar {
     }
   }
 
+  get visible() { return this.bar?.hidden === false; }
+
   setAvailable(available) {
     this.available = available;
     if (!this.bar) return;
     const wasHidden = this.bar.hidden;
-    this.bar.hidden = !this.active || !available;
-    if (this.bar.hidden) {
+    const visible = this.active && available;
+    this.bar.hidden = this.pinEdge.hidden = !visible;
+    this.doc.documentElement.toggleAttribute('data-topic-header-bar', visible);
+    if (!visible) {
       this.observedWidth = null;
+      this.pinObserver.disconnect();
+      this.setPinned(false);
+      this.closeMore(false);
+      this.heldWidths = null;
     } else if (wasHidden) {
+      this.pinObserver.observe(this.pinEdge);
       this.needsLayout = true;
       if (this.hasLaidOut) this.layoutSoon();
     }
-    if (!available) {
+  }
+
+  setPinned(pinned) {
+    const wasPinned = this.bar.hasAttribute('data-pinned');
+    if (pinned === wasPinned) return;
+    const focused = this.doc.activeElement;
+    const leavingRoster = pinned && this.tray.contains(focused);
+    this.bar.toggleAttribute('data-pinned', pinned);
+    if (pinned) {
+      this.needsLayout = true;
       this.closeMore(false);
       this.heldWidths = null;
+      if (leavingRoster) this.compact.focus({ preventScroll: true });
+    } else if (focused === this.compact && this.visible) {
+      this.feedTab.focus({ preventScroll: true });
     }
   }
 
@@ -242,10 +277,15 @@ export class TopicHeaderBar {
     this.topic = topic;
     if (!this.active) return;
     this.title.title = topic.title;
+    if (this.compact.textContent !== topic.title) {
+      this.compact.textContent = topic.title;
+      this.compact.setAttribute('aria-label', `Back to top: ${topic.title}`);
+      this.compact.title = topic.title;
+    }
     const waiting = waitTotal(topic.wait_counts);
     const ownAsks = (topic.asks ?? []).filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
     const first = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0];
-    this.askTarget = first?.message_id;
+    this.askTarget = attention?.first_ask_id === undefined ? first?.message_id : attention.first_ask_id;
     this.coverWaits = Object.values(attention?.waiting_by_author ?? {}).map(wait => wait.first_message_id).filter(Boolean);
     const waitHidden = !waiting;
     const waitWordsText = `${waiting} for you`;
@@ -336,7 +376,7 @@ export class TopicHeaderBar {
   }
 
   layout(cleanWidth = null) {
-    if (!this.active || !this.chips || this.bar.hidden) return;
+    if (!this.active || !this.chips || this.bar.hidden || this.bar.hasAttribute('data-pinned')) return;
     if (this.frame) {
       this.win.cancelAnimationFrame(this.frame);
       this.frame = 0;
@@ -490,6 +530,7 @@ export class TopicHeaderBar {
     this.resize.disconnect();
     this.mount(false);
     this.peopleHome.remove();
+    this.pinEdge.remove();
     this.bar.remove();
   }
 }

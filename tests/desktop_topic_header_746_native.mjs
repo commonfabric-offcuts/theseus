@@ -57,6 +57,8 @@ try {
       openingAttention.resolve();
       await page.locator('body[data-ready=true]').waitFor();
       await waiting.getByText('3 for you', { exact: true }).waitFor();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await page.locator('.topic-header-bar[data-pinned]').waitFor({ state: 'detached' });
       await page.waitForFunction(() => document.querySelector('.topic-header-bar [data-topic-agent]')?.dataset.topicAgent === 'header-helper-00');
       assert.deepEqual(await page.evaluate(() => window.headerArrivals), []);
       await more.waitFor();

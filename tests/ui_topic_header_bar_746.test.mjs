@@ -70,6 +70,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     }
     setAttribute(name, value) { this.attributes.set(name, String(value)); }
     getAttribute(name) { return this.attributes.get(name) ?? null; }
+    hasAttribute(name) { return this.attributes.has(name); }
     removeAttribute(name) { this.attributes.delete(name); }
     toggleAttribute(name, force) {
       const on = force === undefined ? !this.attributes.has(name) : Boolean(force);
@@ -122,11 +123,11 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
       else this.children.splice(index, 0, node);
     }
     before(node) { this.parentNode?.insertBefore(node, this); }
-    after(node) {
+    after(...nodes) {
       if (!this.parentNode) return;
       const index = this.parentNode.children.indexOf(this);
       const next = this.parentNode.children[index + 1] ?? null;
-      this.parentNode.insertBefore(node, next);
+      for (const node of nodes) this.parentNode.insertBefore(node, next);
     }
     remove() { this.detach(); }
     contains(target) {
@@ -156,13 +157,15 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     get isConnected() {
       let cur = this;
       while (cur) {
-        if (cur === header) return true;
+        if (cur === this.ownerDocument.documentElement) return true;
         cur = cur.parentNode;
       }
       return false;
     }
   }
 
+  let pinCallback;
+  const jumps = [];
   const win = {
     innerWidth: 1280,
     devicePixelRatio: 2,
@@ -170,6 +173,11 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: id => { if (frames[id - 1]) frames[id - 1] = null; },
+    IntersectionObserver: class {
+      constructor(cb) { pinCallback = cb; }
+      observe() {}
+      disconnect() {}
+    },
     ResizeObserver: class {
       constructor(cb) { resizeCallback = cb; }
       observe() {}
@@ -198,10 +206,11 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
   people.append(chips);
   const team = doc.createElement('button');
   header.append(titleRow, people);
+  doc.documentElement.append(header);
 
   const bar = new TopicHeaderBar({
     header, title, people, team, reader: 'tony',
-    feed: () => {}, agents: () => {}, refresh: () => {}, jump: () => {}, done: () => {},
+    feed: () => {}, agents: () => {}, refresh: () => {}, jump: target => jumps.push(target), done: () => {},
     sourceTime: () => 100,
   });
   bar.tray.clientWidth = trayWidth;
@@ -220,7 +229,8 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
   };
 
   return {
-    bar, doc, win, people, chips, frames, makeRoster,
+    bar, doc, win, people, chips, frames, jumps, makeRoster,
+    firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
     flushFrames: () => {
       while (frames.some(Boolean)) {
@@ -372,5 +382,37 @@ test('pre-paint synchronous place preserves focus when reordering across the ope
   // Attention arrives before first ResizeObserver frame, promoting agent-10 into initial chips.
   h.bar.place(pills, h.chips, rows, { waiting_by_author: { 'agent-10': { count: 2, first_message_id: 'm1' } } });
   assert.equal(h.doc.activeElement, movedIn, 'focus survives pre-paint reparenting into chips');
+  h.bar.dispose();
+});
+
+test('pinning defers hidden roster measurements and unpinning restores the live fit', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'tony']);
+  h.bar.paintTopic({ id: 't1', title: 'Today', state: 'active', wait_counts: null, asks: [] }, false, null);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireResize();
+  const opened = h.counts();
+
+  h.firePin(-1);
+  h.fireResize(0);
+  assert.equal(h.bar.bar.hasAttribute('data-pinned'), true);
+  assert.deepEqual(h.counts(), opened);
+  assert.equal(h.chips.children.length, 3);
+
+  h.firePin(0);
+  h.fireResize(150);
+  assert.equal(h.bar.bar.hasAttribute('data-pinned'), false);
+  assert.ok(h.bar.popupPeople.children.length > 0);
+  h.bar.dispose();
+});
+
+test('the pinned waiting button uses the first Ask in the visible-wait projection', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  const topic = { id: 't1', title: 'Today', state: 'active', wait_counts: { questions: 1 },
+    asks: [{ actor_id: 'tony', message_id: 'archived-ask', since_ms: 1 }] };
+  h.bar.paintTopic(topic, false, { first_ask_id: 'visible-ask' });
+  h.firePin(-1);
+  h.bar.wait.onclick();
+  assert.deepEqual(h.jumps, ['visible-ask']);
   h.bar.dispose();
 });

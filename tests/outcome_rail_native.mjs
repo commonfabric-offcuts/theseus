@@ -608,10 +608,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal((await view('topic', { topic_id: id })).topic.workspace_id, 'w1', at + ': the topic is in the outcome whose pencil was tapped');
       const after = await top(p);
       assert.deepEqual([(await drawer(p)).open, after.rail, after.main[0]], [false, [], 'topic-header'], at + ': with the rail folded and the new topic first');
-      await until(() => p.evaluate(`document.activeElement?.id === 'inline-writing-body' &&
-        document.activeElement.closest('#main') && !document.activeElement.closest('dialog[open], [inert]')`), at + ': the in-page editor has the caret');
+      await until(() => p.evaluate(`document.querySelector('.topic-roster-heading[data-pick-topic-agents] h2')?.textContent === 'Pick who works here'`),
+        at + ': the new topic opens on the Agents picker');
       assert.equal(await p.evaluate("document.querySelectorAll('dialog[open]').length"), 0);
       await shot(p, 'rail-new-topic-started-' + width + '-' + theme);
+      await tap(p, '.topic-roster-heading[data-pick-topic-agents] > button');
       await tap(p, '#new-message');
       await until(() => p.evaluate("document.getElementById('new-message-sheet').open"), at + ': explicit New message still opens its sheet');
       assert.deepEqual(p.errors, []); await p.close();

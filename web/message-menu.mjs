@@ -30,7 +30,7 @@ import { cardIn } from './fold.mjs';
 import { dismissPopoverOnPress } from './dismiss.mjs';
 import { pageItself, writing, readingMovement, plainReturn, returnIntent, visibleFeedSelection } from './pane-keys.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
-import { paintMessageEmoji } from './emoji-reactions.mjs';
+import { mayReact, paintMessageEmoji } from './emoji-reactions.mjs';
 import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, thumbed, answerOf, ANSWER_WORDS } from './reactions.mjs';
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
@@ -86,9 +86,10 @@ export class MessageMenu {
   // clipped(card, item): whether the card cuts its message off; showFull(card, item): shows it whole there, as ⋯'s
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
-  constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
+  // feedTop(): the top edge available below pinned topic controls.
+  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
@@ -140,11 +141,11 @@ export class MessageMenu {
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
-      const react = event.target.closest?.('[data-react]');
-      if (react && cardIn(entry).contains(react)) {
+      const control = event.target.closest?.('[data-react], .message-card-reply');
+      if (control && cardIn(entry).contains(control)) {
         event.preventDefault(); event.stopPropagation();
         this.light(entry);
-        if (react.getAttribute('aria-disabled') !== 'true') this.act(react.dataset.react);
+        if (control.getAttribute('aria-disabled') !== 'true') this.act(control.dataset.react ?? 'reply');
         return;
       }
       // An earlier message's row shows whole at the first tap (reply-stacks.mjs, item 476); its tab, and the card
@@ -292,7 +293,7 @@ export class MessageMenu {
   menuOpen() { return this.buttons.more.getAttribute('aria-expanded') === 'true'; }
   // The ⋯ that shows the entry's menu and says "Link copied": the bar's, while
   // the entry is lit; else none.
-  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden ? this.buttons.more : null; }
+  moreFor(entry) { return entry && entry === this.lit && !this.bar.hidden && this.bar.style.visibility !== 'hidden' ? this.buttons.more : null; }
   tagTarget(event) {
     if (event.code !== 'KeyT' || !event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
         event.defaultPrevented || event.isComposing || event.repeat || open) return null;
@@ -324,7 +325,7 @@ export class MessageMenu {
   // ends a drag selecting words leaves it, so the words stay selected.
   claim(target) {
     const at = target?.nodeType === 1 ? target : target?.parentElement, focused = this.doc.activeElement;
-    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji') ||
+    if (!at || at.closest('.message-edit-in-card, .waiting-silence, .stack-star, button.ask-choice-close, button.ask-choice-reopen, .message-emoji, .message-card-reply') ||
         writing(at) || writing(focused) || focused?.isContentEditable || this.doc.getSelection?.()?.isCollapsed === false) return;
     const header = at.closest('.stack-toggle');
     const entry = header ? null : this.entryOf(at);
@@ -437,6 +438,9 @@ export class MessageMenu {
     const box = this.lit.getBoundingClientRect();
     if (clip && (box.bottom <= clip.top || box.top >= clip.bottom)) { this.light(null); return; }
     this.bar.toggleAttribute('data-window-controls', Boolean(body));
+    const feedTop = body ? 0 : this.feedTop();
+    this.bar.style.visibility = feedTop && box.bottom <= feedTop ? 'hidden' : '';
+    if (this.bar.style.visibility) return;
     const view = this.doc.documentElement.clientWidth;
     this.fit(view - 16);
     const width = this.bar.offsetWidth, height = this.bar.offsetHeight;
@@ -445,16 +449,18 @@ export class MessageMenu {
     const inset = width > box.width / 2 ? 0 : 12;
     let left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
     const tab = this.lit.closest('.reply-stack')?.querySelector(':scope > [data-id] .stack-head, :scope > .stack-rename')?.getBoundingClientRect();
+    const dockTop = feedTop + 4;
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
-    let top = Math.min(Math.max(4, box.top - height / 2), box.bottom - height);
+    let top = Math.min(Math.max(dockTop, box.top - height / 2), box.bottom - height);
     if (floor > 4) top = Math.max(floor, top);
+    if (feedTop) top = Math.max(dockTop, top);
     if (clip) top = Math.max(clip.top, top);
-    const topEdge = Math.max(floor, clip?.top ?? 4);
+    const topEdge = Math.max(dockTop, floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
     const avoid = kept => {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
-        top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
+        top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? Math.max(dockTop, box.bottom + 2) : mark.bottom + 2;
       }
     };
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
@@ -498,6 +504,19 @@ export class MessageMenu {
   paintCardReactions(card, item) {
     paintReactions(card, item, this.viewer, this.kind, this.doc, this.pending?.(item.id) ?? null, { nameOf: this.nameOf });
     if (this.emoji) paintMessageEmoji(card, item, this.viewer, this.emoji);
+    const line = card.querySelector(':scope > .message-reactions');
+    if (!line) return;
+    let reply = line.querySelector(':scope > .message-card-reply');
+    if (!mayReact(item, this.viewer)) { reply?.remove(); return; }
+    if (!reply) {
+      reply = this.doc.createElement('button');
+      reply.type = 'button';
+      reply.className = 'message-card-reply';
+      reply.append(glyph('reply', this.doc, 18));
+    }
+    const label = 'Reply to ' + (this.nameOf?.(item.author_id) ?? item.author_id);
+    if (reply.title !== label) { reply.title = label; reply.setAttribute('aria-label', label); }
+    if (reply !== line.lastElementChild) line.append(reply);
   }
   // A local reaction changes this message's card and the corresponding bar.
   paintMessage(id, entry) {
@@ -542,7 +561,7 @@ export class MessageMenu {
   // Return consumes only the visible promise, before native activation or a
   // dossier handler. With no outline use the existing current-page pencil.
   returnKey(event) {
-    if (open || event.target.closest?.('.message-emoji, .emoji-picker')) return false;
+    if (open || event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply')) return false;
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.
@@ -697,7 +716,7 @@ export class MessageMenu {
   // (StackFeed.paintStar), then its bar's buttons, ⋯ last, then on from the
   // message; Shift-Tab comes back the same way.
   tab(event) {
-    if (!this.lit?.isConnected) return;
+    if (!this.lit?.isConnected || this.bar.style.visibility === 'hidden') return;
     const card = cardIn(this.lit), at = this.doc.activeElement;
     const star = card.querySelector(':scope > .message-author > .card-star, :scope > .message-author > .message-header-tail > .card-star');
     const folded = card.querySelector(':scope > .message-folded > .folded-thumb');
