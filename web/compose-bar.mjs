@@ -15,7 +15,71 @@ const TYPING = 'textarea, input:not([type]), input[type=text], input[type=search
 // The keyboard is taken as up when the visible height falls by more than this
 // while a text field has focus: smaller changes are the browser's own bars.
 const KEYBOARD_MIN = 120;
+const sendButton = root => root.querySelector(':scope > .compose-head')?.querySelector('.compose-send')
+  ?? root.querySelector(':scope > .compose-send');
 const isNotebookChild = field => field?.hasAttribute?.('data-notebook-child-editor') === true;
+// The card and Reader can show the same live editor with different height caps.
+// Remember the choice on this device while that draft is still in use.
+const manualHeight = new WeakMap();
+const heightKey = editor => 'theseus-compose-height:' + editor.key;
+const heightIdentity = draft => draft.generation ?? draft.id ?? null;
+const matchesHeightIdentity = (saved, identity) => saved?.identity === identity || saved?.priorIdentity === identity;
+
+function cacheHeight(win, editor, tall) {
+  const draft = editor.draft;
+  manualHeight.set(editor, { draft, identity: heightIdentity(draft), tall });
+  editor.refreshComposeHeight ??= () => {
+    const cached = manualHeight.get(editor);
+    if (cached?.draft === editor.draft && cached.identity !== heightIdentity(editor.draft)) {
+      rememberHeight(win, editor, cached.tall, cached.identity);
+    }
+  };
+}
+
+function rememberHeight(win, editor, tall, priorIdentity) {
+  if (!editor?.draft) return;
+  const identity = heightIdentity(editor.draft);
+  const previous = manualHeight.get(editor);
+  if (tall === undefined) manualHeight.delete(editor);
+  else cacheHeight(win, editor, tall);
+  try {
+    const key = heightKey(editor), storage = win.localStorage;
+    if (tall !== undefined && priorIdentity === undefined) storage.setItem(key, JSON.stringify({ identity, tall }));
+    else {
+      const saved = JSON.parse(storage.getItem(key));
+      if (tall === undefined) {
+        if (matchesHeightIdentity(saved, previous ? previous.identity : identity)) storage.removeItem(key);
+      } else if (!saved || matchesHeightIdentity(saved, priorIdentity)) {
+        // A reload just before the journal keeps the receipt can still restore the prior binding.
+        const choice = typeof saved?.tall === 'boolean' ? saved.tall : tall;
+        storage.setItem(key, JSON.stringify({ identity, priorIdentity, tall: choice }));
+      }
+    }
+  } catch { /* Keep the choice in this page when device storage is unavailable. */ }
+}
+
+function chosenHeight(win, editor) {
+  if (!editor?.draft.body) return undefined;
+  const draft = editor.draft, identity = heightIdentity(draft);
+  const cached = manualHeight.get(editor);
+  if (cached?.draft === draft) {
+    editor.refreshComposeHeight?.();
+    return cached.tall;
+  }
+  // Moving the same saved writing off a cover can install a copy of its draft.
+  if (cached?.identity === identity) {
+    cacheHeight(win, editor, cached.tall);
+    return cached.tall;
+  }
+  try {
+    const saved = JSON.parse(win.localStorage.getItem(heightKey(editor)));
+    if (matchesHeightIdentity(saved, identity) && typeof saved?.tall === 'boolean') {
+      cacheHeight(win, editor, saved.tall);
+      return saved.tall;
+    }
+  } catch { /* Device storage is optional. */ }
+  return undefined;
+}
 
 // A reply docked in the page needs the page to move, not the full Reader's
 // internal scroll box. Only an opening/focus or a shrinking keyboard viewport
@@ -59,7 +123,7 @@ function revealWriting(field, win, onlyUp = false) {
   const top = Math.max(vv.offsetTop, visible?.top ?? vv.offsetTop);
   const bottom = Math.min(vv.offsetTop + vv.height, visible?.bottom ?? Infinity) - Math.max(8, parseFloat(style.scrollPaddingBottom) || 0);
   const rect = box.getBoundingClientRect();
-  const foot = Math.max(rect.bottom, ...['.compose-send', '.plus-button'].map(selector => composer.querySelector(':scope > ' + selector))
+  const foot = Math.max(rect.bottom, ...[sendButton(composer), composer.querySelector(':scope > .plus-button')]
     .filter(node => node?.getClientRects().length).map(node => node.getBoundingClientRect().bottom));
   // Safari may already have focused the writing far above the keyboard.
   // Settle down as well as up, keeping a tall field's top within view.
@@ -168,16 +232,16 @@ export function retainTouchSendFocus(send, field) {
 export class ComposeBar {
   // root: the composer; field: its textarea; panels: { who, plus } with the
   // control that opens each (openers) and the Done inside each; taller: the
-  // phone's taller-field toggle; naming: the who panel's naming sheet and
+  // taller-field toggle and the editor that owns its height choice; naming: the who panel's naming sheet and
   // its name field ({ opener, sheet, field, back, add, names }, below);
   // notice: the line the surface says what last happened in. changed(state,
   // panel) is told after each change. holds(): takes where what the field
   // shares its room with is scrolled, and gives back what puts it there again
   // (fit).
-  constructor({ root, field, panels, openers, taller = null, naming = null, notice = null, win = globalThis.window, changed = () => {}, holds = () => () => {} }) {
-    Object.assign(this, { root, field, panels, openers, taller, naming, notice, win, changed, holds });
+  constructor({ root, field, panels, openers, taller = null, editor = null, naming = null, notice = null, win = globalThis.window, changed = () => {}, holds = () => () => {} }) {
+    Object.assign(this, { root, field, panels, openers, taller, editor, naming, notice, win, changed, holds });
     this.doc = root.ownerDocument;
-    retainTouchSendFocus(root.querySelector(':scope > .compose-send'), field);
+    retainTouchSendFocus(sendButton(root), field);
     this.phone = win.matchMedia(PHONE);
     this.state = 'line'; this.panel = null;
     // What is typed in To for each writing not shown now (writes).
@@ -195,7 +259,10 @@ export class ComposeBar {
       // composer on its focus would move it from under the press.
       if (event.target === field || Object.values(panels).some(panel => panel.contains(event.target))) this.expand();
     });
-    field.addEventListener('input', () => this.fit());
+    field.addEventListener('input', () => {
+      if (taller && !field.value) rememberHeight(win, this.editor?.());
+      this.fit();
+    });
     for (const [name, opener] of Object.entries(openers)) {
       opener.setAttribute('aria-controls', panels[name].id);
       opener.setAttribute('aria-expanded', 'false');
@@ -227,8 +294,8 @@ export class ComposeBar {
     };
     this.win.addEventListener('click', this.outsideClick, true);
     taller?.addEventListener('click', () => {
-      const tall = !this.root.hasAttribute('data-tall');
-      this.root.toggleAttribute('data-tall', tall); taller.setAttribute('aria-pressed', String(tall));
+      const editor = this.editor?.();
+      if (field.value) rememberHeight(win, editor, !root.hasAttribute('data-tall'));
       this.fit(); this.field.focus({ preventScroll: true });
     });
     this.widthChanged = () => this.fit();
@@ -482,22 +549,34 @@ export class ComposeBar {
     this.changed(this.state, this.panel);
   }
 
-  // The field grows with its writing up to its max-height (aim.css: three
-  // lines on a phone, four on a laptop so the message keeps its room, more
-  // when made taller), then
-  // scrolls. Where the field's height is the layout's (the one quiet line,
+  setTall(tall) {
+    const { taller, root } = this;
+    root.toggleAttribute('data-tall', tall);
+    taller.setAttribute('aria-pressed', String(tall));
+    taller.firstElementChild.textContent = tall ? '⌄' : '⌃';
+    const reply = taller.classList.contains('reply-height');
+    taller.title = reply ? (tall ? 'Restore reply height' : 'Double reply height') : (tall ? 'Compact writing' : 'Taller writing');
+    taller.setAttribute('aria-label', taller.title);
+  }
+
+  // Fit the writing to the compact cap, then the expanded cap as needed.
+  // A manual choice belongs to this draft until its text is empty. Where
+  // the field's height is the layout's (the one quiet line,
   // the wide column), aim.css says --fit: none and the height is left alone.
   // A hidden twin measures natural height without collapsing the active
   // field under its caret. The existing hold still retains adjacent content.
   fit() {
     const field = this.field, style = this.win.getComputedStyle(field);
+    const editor = this.editor?.();
+    if (this.taller && !field.value && editor?.draft.body === '') rememberHeight(this.win, editor);
     if (style.getPropertyValue('--fit').trim() === 'none') {
       field.style.height = ''; this.root.toggleAttribute('data-full-field', false); return;
     }
     const keep = field.scrollTop, back = this.holds();
-    const max = parseFloat(style.maxHeight);
+    let max = parseFloat(style.maxHeight);
     let normalMax = max;
-    if (this.root.hasAttribute('data-tall')) {
+    const wasTall = this.root.hasAttribute('data-tall');
+    if (wasTall) {
       // The down control stays available at the ordinary cap after expansion.
       // Measure the current CSS cap (including phone/look changes) without
       // changing the person's height choice or duplicating CSS dimensions.
@@ -507,7 +586,13 @@ export class ComposeBar {
     }
     const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
     const wanted = this.measure(field) + borders;
-    this.root.toggleAttribute('data-full-field', Number.isFinite(normalMax) && wanted >= normalMax - 1);
+    const full = Number.isFinite(normalMax) && wanted >= normalMax - 1;
+    this.root.toggleAttribute('data-full-field', full);
+    if (this.taller && this.state === 'writing') {
+      const tall = Boolean(field.value) && (chosenHeight(this.win, editor) ?? (full && wanted > normalMax));
+      if (tall !== wasTall || this.taller.getAttribute('aria-pressed') !== String(tall)) this.setTall(tall);
+      if (tall !== wasTall) max = parseFloat(this.win.getComputedStyle(field).maxHeight);
+    }
     field.style.height = `${Number.isFinite(max) ? Math.min(wanted, max) : wanted}px`;
     field.scrollTop = keep;
     back();

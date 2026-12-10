@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { holdReplyImages, replyNeedsWide } from '../web/card-replies.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
+import { ComposeBar } from '../web/compose-bar.mjs';
 import { noWriting } from '../web/editor.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
@@ -14,7 +15,8 @@ function replies() {
     const root=doc.createElement('div'),card=doc.createElement('article'),field=doc.createElement('textarea'),taller=doc.createElement('button');
     card.root=true;card.append(root);root.append(field,taller);
     const p={hidden:true,source:{source_ref:{kind:'message',id}},editors:{reply:{draft:noWriting()}}};
-    owner.rows.set(id,{card,p,paintHeight(){},ui:{root,field,$:()=>taller,bar:{expand(){},close(){}}}});
+    taller.firstElementChild = doc.createElement('span');
+    owner.rows.set(id,{card,p,ui:{root,field,$:()=>taller,bar:{root,taller,setTall:ComposeBar.prototype.setTall,expand(){},close(){}}}});
   }
   return owner;
 }
