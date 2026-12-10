@@ -733,8 +733,11 @@ class Covers:
             value = values[index]
             entry = value.get("revision_entry")
             if entry is None:
-                before = stored_value(values[index + 1] if index + 1 < len(rows) else None)
-                entry = {"changed_fields": changed_cover_fields(before, stored_value(value))}
+                contiguous = index + 1 < len(rows) and rows[index + 1]["revision"] == row["revision"] - 1
+                changed = changed_cover_fields(stored_value(values[index + 1]), stored_value(value)) if contiguous else []
+                if row["revision"] == 1:
+                    changed = changed_cover_fields(stored_value(None), stored_value(value))
+                entry = {"changed_fields": changed}
             return dict(entry, revision=row["revision"], at_ms=row["at_ms"], by=row["actor_id"])
 
         return _bounded_page({"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root},
@@ -748,7 +751,7 @@ class Covers:
         root = message["id"]
         rows = db.execute(
             "SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
-            "AND revision<=? ORDER BY revision DESC LIMIT 2", (root, revision),
+            "AND revision IN (?,?) ORDER BY revision DESC", (root, revision, revision - 1),
         ).fetchall()
         if not rows or rows[0]["revision"] != revision:
             raise Refusal("COVER_REVISION_NOT_FOUND", "This cover revision is unavailable")
@@ -777,7 +780,13 @@ class Covers:
         before, after = words(rows[1] if len(rows) == 2 else None), words(rows[0])
         # A stored wait or payload can carry message, actor and answer references.
         # Expose only the authored cover words of the permitted dossier.
-        fields = [{"field": key, "before": before[key], "after": value}
-                  for key, value in after.items() if before[key] != value]
-        return {"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root,
-                "revision": revision, "fields": fields}
+        answer = {"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root, "revision": revision}
+        if revision > 1 and len(rows) == 1:
+            entry = json.loads(rows[0]["value"]).get("revision_entry") or {}
+            answer["before_available"] = False
+            answer["fields"] = [{"field": key, "before": None, "after": after[key]}
+                                for key in entry.get("changed_fields", ()) if key in after]
+        else:
+            answer["fields"] = [{"field": key, "before": before[key], "after": value}
+                                for key, value in after.items() if before[key] != value]
+        return answer
