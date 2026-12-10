@@ -2115,7 +2115,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
     { id: 'm2', seq: 2, body: 'Reply', reply_to: 'm1' },
     { id: 'm3', seq: 3, body: 'Newest reply', reply_to: 'm1' },
     { id: 'm4', seq: 4, body: 'Unrelated dossier' },
-  ].map(item => ({ ...item, author_id: 'agent-a', topic_id: 't1', unread: false, acts: { folded: false, fold_revision: 0, aside: null, aside_revision: 0, name: null, name_revision: 0 },
+  ].map(item => ({ ...item, author_id: 'agent-a', topic_id: 't1', unread: true, acts: { folded: false, fold_revision: 0, aside: null, aside_revision: 0, name: null, name_revision: 0 },
     stack_position: levelPosition858(item.id === 'm4' ? 'm4' : 'm1') }));
   for (const item of items) f.views.messages.set(item.id, item);
   const saved = savedLevels858(f);
@@ -2145,7 +2145,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
   assert.equal(chevron().dataset.state, 'open');
   f.runObservation('visitNew.arrive([...views.messages.values()]); paintMessageUpdates()');
   assert.deepEqual(marks(), ['m4'], 'Undo or a repeated live page cannot resurrect handled marks');
-  f.runObservation("visitNew.arrive([{id:'later',author_id:'agent-a'}])");
+  f.runObservation("visitNew.arrive([{id:'later',author_id:'agent-a',unread:true}])");
   assert.deepEqual(marks(), ['later', 'm4'], 'later arrivals still become new');
   assert.equal(unchangedFacts(), stored, 'message/read/fold and other dossier facts remain untouched');
   assert.equal(f.calls.filter(c => c.kind && c.kind !== 'stack.level').length, commands, 'no unrelated Core act is added');
@@ -3872,11 +3872,13 @@ test('785 a document-top arrival waits behind New above; below the header its di
       return { top, bottom: top + height, height, left: 0, right: 300, width: 300 };
     };
     f.document.querySelectorAll = () => visible();
-    const add = seq => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id: 'agent-a', body: 'Body', topic_id: 't1' });
+    const add = seq => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id: 'agent-a', body: 'Body', topic_id: 't1', unread: true });
     for (let seq = 20; seq <= 25; seq++) add(seq);
     f.paintViews('messages'); scrolls.length = 0;
     const held = visible().find(card => card.getBoundingClientRect().bottom > 0), before = held.getBoundingClientRect().top;
-    add(26); f.paintViews('messages');
+    add(26);
+    f.runObservation("visitNew.arrive([views.messages.get('m26')])");
+    f.paintViews('messages');
     assert.equal(held.getBoundingClientRect().top, before, 'same visible card keeps its position');
     assert.equal(entryIn(f, 'm26').isConnected, true);
     assert.equal(entryIn(f, 'm26').hidden, startY === 0);
