@@ -194,10 +194,10 @@ let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null;
+let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
@@ -1318,11 +1318,11 @@ async function readPage(presentation) {
 // the person removes them; the offer is made once for each reply editor, and
 // not to an author the reply would not reach (switched off, or gone from the
 // topic and its outcome's team), whose name would make the send refused.
-function offerAuthor(presentation) {
+function offerAuthor(presentation, reach = recipientReach) {
   const source = presentation.source, reply = presentation.editors.reply;
   if (presentation.sourceUnavailable || reply.offered !== undefined || source.source_ref.kind !== 'message' ||
       source.topic_id !== reply.context.topicId || !source.author || source.author === bootstrap.actor ||
-      recipientReach(source.author)?.reachable === false) return;
+      reach(source.author, reply.context.topicId)?.reachable === false) return;
   reply.offerAddressees([source.author]);
 }
 // A checked page of saved copies: the first page replaces what was listed,
@@ -2249,6 +2249,7 @@ function paintNewBelow(reachedEnd = false) {
       newBelowButton.style.setProperty('--composer-clearance', inset);
     }
   }
+  forYouWindow?.place();
 }
 
 function followRecordArrival(entry, { current, interrupted, offerBelow }) {
@@ -6362,7 +6363,7 @@ function placeUpdateStatus(dialog) {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
-    imageWindows?.clear(); notebookWindows?.clear();
+    imageWindows?.clear(); notebookWindows?.clear(); forYouWindow?.fence();
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
@@ -6380,7 +6381,10 @@ function updateStatus(state) {
   $('updates-retry').hidden = state.kind === 'manual';
   finishPageNotice($('updates-status'));
   // Updates that ran again may be retried after a later refusal.
-  if (state.kind === 'current') reconnectRetried = null;
+  if (state.kind === 'current') {
+    reconnectRetried = null;
+    if (forYouWindow?.fenced) forYouWindow.refresh();
+  }
   if (state.kind === 'reconnect') run(reconnect);
 }
 async function checkAvailability(read, current, topicDenied = true) {
@@ -6392,7 +6396,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     closeTopicAgents(false, true);
     desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
-    imageWindows?.clear(); notebookWindows?.clear();
+    imageWindows?.clear(); notebookWindows?.clear(); forYouWindow?.fence();
     topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -6791,7 +6795,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
-  imageWindows?.clear(); notebookWindows?.clear();
+  imageWindows?.clear(); notebookWindows?.clear(); forYouWindow?.fence();
   if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
   peopleAdminPage?.leave();
@@ -7232,6 +7236,7 @@ async function initialize() {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      currentChanged: root => forYouWindow?.setCurrent(root),
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
       trash: trashOpenDossier,
       focusKept: root => {
@@ -7599,6 +7604,7 @@ async function initialize() {
       captureDossierSend, sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
     changed: id => {
       messageWindows?.writingChanged(id);
+      forYouWindow?.replyChanged(id);
       const feed = stackFeed;
       // The Fold action arranges immediately after keeping its draft. Other
       // composer closes reapply the saved fold before the next paint.
@@ -8171,6 +8177,8 @@ async function initialize() {
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
+  if (window.requestIdleCallback) window.requestIdleCallback(() => run(openForYouWindow), { timeout: 1500 });
+  else setTimeout(() => run(openForYouWindow), 0);
   restoreTopicAgents(teamAgentArrival);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
@@ -9745,6 +9753,76 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
 function imageWindowsCurrent() {
   return !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
     (!registry || !registry.disposed && !authorityReviewPending());
+}
+
+async function openForYouWindow() {
+  const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
+  if (bootstrap.actor_kind !== 'human' || !current() ||
+      !window.matchMedia('(min-width: 761px) and (pointer: fine)').matches) return;
+  const { ForYouWindow } = await import('./for-you-window.mjs');
+  if (!current()) return;
+  const layer = $('message-windows'), composer = $('new-message-sheet');
+  // Dismissal is local to this document and reader, including in-place topic moves.
+  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
+  if (shell.forYouDismissals?.key !== key) shell.forYouDismissals = { key, items: new Map() };
+  const read = async (name, args, signal, foreground, owns) => checkedView(await api.view(name, args, {
+    signal, readClass: foreground ? 'foreground' : 'background', whileBusy: owns,
+  }), bootstrap.instance_id);
+  const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
+  forYouWindow = new ForYouWindow({
+    layer, live, current, reader: bootstrap.actor, nameOf: displayActor, colorOf: colorShown, notice: status,
+    dismissed: shell.forYouDismissals.items,
+    read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
+    boundary: () => {
+      const box = composer.getBoundingClientRect();
+      const send = $('inline-send').getBoundingClientRect();
+      const top = [box, send].filter(rect => rect.height && rect.top > 0 && rect.top < innerHeight)
+        .reduce((edge, rect) => Math.min(edge, rect.top - 8), innerHeight - 12);
+      return { right: innerWidth - 12, bottom: top, observe: [composer, $('inline-send')],
+        below: newBelowButton && !newBelowButton.hidden ? newBelowButton.getBoundingClientRect() : null };
+    },
+    navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
+    accept: (item, button) => acceptCoverPayload(sourceOf(item), item.topic_id, button,
+      { topicId: topic.id, workspaceId: item.workspace_id, current }),
+    reply: async (item, host) => {
+      const owns = () => current() && host.isConnected;
+      const elsewhere = item.topic_id !== topic.id;
+      const opened = elsewhere ? await read('topic', { topic_id: item.topic_id }, undefined, true, owns) : null;
+      const destination = elsewhere ? opened.topic : topic;
+      if (!owns()) return;
+      if (destination?.id !== item.topic_id || destination.workspace_id !== item.workspace_id ||
+          destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
+      let recipientScope = null;
+      if (elsewhere) {
+        const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
+          await readMembers({ view: (name, args) => read(name, args, undefined, true, owns) }, bootstrap.instance_id,
+            destination.workspace_id).catch(error => {
+            if (readFailure(error).kind === 'forbidden') return [];
+            throw error;
+          });
+        if (!owns()) return;
+        const participants = opened.participants.filter(person => person.actor_id !== bootstrap.actor && person.enabled);
+        const roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
+          .map(person => [person.actor_id, person]));
+        const offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
+          .map(person => ({ id: person.actor_id, name: person.name, seat_ended: person.seat_ended }));
+        recipientScope = {
+          addressable: () => participants.map(person => person.actor_id),
+          actorLabel: id => roster.get(id)?.name || actorLabel(id),
+          seatEnded: id => roster.get(id)?.seat_ended === true,
+          people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
+            kindOf: id => roster.get(id)?.kind }),
+          reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
+        };
+      }
+      await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope });
+    },
+    keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item)),
+    changed: () => messageWindows?.scheduleReading(),
+  });
+  forYouWindow.setCurrent(openDossiers?.current);
+  forYouWindow.refresh(0);
+  window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
 }
 
 function imageWindowsForPage() {

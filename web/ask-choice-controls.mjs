@@ -20,7 +20,8 @@ export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
 
-const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits', '#reader'];
+const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits',
+  '.for-you-window', '#reader'];
 const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 
 // One press and one saved operation belong to the Ask and addressed person,
@@ -364,7 +365,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing } = {}) {
+  current = () => true, replyAfterEdit = false, answering, committing, otherReply } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -409,7 +410,10 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       if (!current()) return;
       const state = owner.state(row);
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
-      if (!state?.request && !state?.reply && !owner.staleState(row)?.request) owner.other(row, other);
+      if (!state?.request && !state?.reply && !owner.staleState(row)?.request) {
+        if (otherReply) otherReply(row, other);
+        else owner.other(row, other);
+      }
     };
     controls.push(other); lines.append(other);
   }

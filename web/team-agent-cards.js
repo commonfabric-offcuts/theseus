@@ -11,7 +11,7 @@ import { paintWork } from './topic-state.mjs';
 import { TeamCardOutputs } from './team-agent-outputs.js';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { coverAnswers } from './cover-answers.mjs';
-import { inlineNodes } from './message-format.mjs';
+import { forYouRow } from './for-you-row.mjs';
 
 export { outputHref, outputLabel } from './team-agent-outputs.js';
 
@@ -643,26 +643,7 @@ export class TeamCardViews {
   }
 }
 
-export function forYouRow(doc, wait, open) {
-  const row = element(doc, 'div', 'agent-card-wait-row');
-  const button = element(doc, 'button', 'agent-card-wait-open');
-  button.type = 'button';
-  button.onclick = open;
-  const words = element(doc, 'span', 'agent-card-wait-source');
-  words.append(...inlineNodes(wait.text, { doc }));
-  // The whole row opens one dossier. Keep link labels as words in its button.
-  for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
-  words.title = words.textContent;
-  const meta = element(doc, 'span', 'agent-card-wait-meta');
-  const kind = wait.kind === 'preview' ? 'To accept' : wait.kind === 'message' ? 'Message' : 'Question';
-  meta.append(element(doc, 'span', 'agent-card-wait-kind', kind));
-  if (wait.dossier_title) meta.append(' · ', element(doc, 'span', 'agent-card-wait-dossier', wait.dossier_title));
-  if (Number.isFinite(wait.sent_ms)) meta.append(' · ', timeNode(wait.sent_ms, doc));
-  meta.title = meta.textContent;
-  button.append(words, meta);
-  row.append(button);
-  return row;
-}
+export { forYouRow };
 
 export class AgentCardWaits {
   constructor(doc, reader, mountOf) {
