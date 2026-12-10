@@ -16,7 +16,7 @@ who started the outcome from its start record (_created).
 
 import sqlite3
 
-from .contract import READABLE, _prefix
+from .contract import READABLE, Refusal, _prefix
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from . import outcome_rules
@@ -143,8 +143,27 @@ class OutcomeLight:
             return outcome_rules.unreadable(asks, blocking)
         return outcome_rules.stands(asks, pipeline, talk, waits, done_facts, has_topics, last, self._created(db, workspace), blocking)
 
+    def _oldest_outcome_wait(self, db, actor, workspace_id):
+        oldest = None
+        for dossier, authors, _ in self._waiting_dossiers(db, actor, workspace_id=workspace_id):
+            for sources in authors.values():
+                for source, _, _ in sources.values():
+                    if oldest is None or source["seq"] < oldest[0]["seq"]:
+                        oldest = source, dossier["topic_id"]
+        if oldest is None:
+            return None
+        source, topic_id = oldest
+        topic = self._topic(db, actor, topic_id)
+        return {"topic_id": topic_id, "title": topic["title"], "message_id": source["id"]}
+
     def _view_outcome_light(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
+        oldest = args.get("oldest_wait", False)
+        if type(oldest) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Request the oldest outcome wait with a boolean")
+        if oldest:
+            return {"instance_id": self.instance_id, "workspace_id": workspace["id"],
+                    "oldest_wait": self._oldest_outcome_wait(db, actor, workspace["id"])}
         answer = self._outcome_stands(db, actor, workspace)
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], **answer,
                 "relevant_versions": {"workspace": workspace["version"]}}

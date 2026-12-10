@@ -70,6 +70,24 @@ class ForYouCase(ReaderCase):
                               "default": opts[0] if opts else None, "reason": None if opts else "Go ahead."}
                          ]})
 
+    def test_oldest_wait_fallback_includes_covers_and_stays_in_the_outcome(self):
+        outside = self.conversation("w2")
+        outside_ask = self.ask("Older question in another outcome", topic=outside)
+        preview, delivery = self.preview("First local wait", "Review this preview")
+        self.ask("A newer question in the same dossier", root=preview)
+        self.ask("A newer local question")
+
+        def oldest(workspace):
+            return self.store.view("owner", "outcome_light", {
+                "workspace_id": workspace, "oldest_wait": True,
+            })["oldest_wait"]
+
+        self.assertEqual(oldest("w1"), {
+            "topic_id": "t1", "title": "Topic", "message_id": delivery,
+        })
+        self.assertEqual(oldest("w2")["message_id"], outside_ask)
+        self.assertNotIn("oldest_wait", self.store.view("owner", "outcome_light", {"workspace_id": "w1"}))
+
     def test_three_waits_across_outcomes_share_question_cards_and_clear_when_settled(self):
         second_topic = self.conversation("w2")
         question = self.ask("Decide the order?")

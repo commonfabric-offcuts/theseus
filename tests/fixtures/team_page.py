@@ -465,8 +465,15 @@ def main():
                         answer = {"other_topic": other_topic, "item": item}
                     else:
                         case.topic("for-you-design-topic", "Second Design topic")
+                        if request.get("phone"):
+                            case.topic("for-you-design-empty", "No waits in this topic")
+                            case.committed(case.command("workspace.create", {
+                                "id": "for-you-empty", "title": "No waits in this outcome", "team": ["agent-a"],
+                            }))
+                            case.topic("for-you-empty-topic", "Open work", workspace_id="for-you-empty")
+                        in_current_topic = 4 if request.get("phone") else 2
                         for index in range(82):
-                            topic = "t1" if index < 2 else "for-you-design-topic" if index < 4 else other_topic
+                            topic = "t1" if index < in_current_topic else "for-you-design-topic" if index < 4 else other_topic
                             words = "Wait " + str(index + 1)
                             case.post(words, ms=now + index, actor="agent-a", topic=topic, intent="ask",
                                       addressees=["owner"], divergence_reason="Each wait is in its own dossier.",
