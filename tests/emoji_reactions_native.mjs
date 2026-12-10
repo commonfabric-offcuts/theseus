@@ -121,13 +121,74 @@ try {
       await press(reader.locator('#reader-close'));
       await reader.waitFor({ state: 'hidden' });
       if (!phone) {
-        await card.locator(':scope > .message-author').hover();
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
-        await toolbar.getByRole('button', { name: 'Pop out message' }).click();
-        const window = page.locator(`[data-window-message="${message}"]`);
-        await window.locator('[data-emoji="🚀"][aria-pressed="true"]').waitFor();
-        await window.locator('[data-emoji="🚀"]').click();
-        await window.locator('[data-emoji="🚀"][aria-pressed="false"]').waitFor();
+        const popOut = async (id, source) => {
+          await source.locator(':scope > .message-author').hover();
+          await toolbar.getByRole('button', { name: 'Pop out message' }).click();
+          return page.locator(`[data-window-message="${id}"]`);
+        };
+        const drag = async (x, y, delta) => {
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + delta, y, { steps: 7 });
+          await page.mouse.up();
+        };
+        const resize = async (panel, targetWidth) => {
+          const size = await panel.boundingBox();
+          if (Math.abs(size.width - targetWidth) < 1) return;
+          if (size.x > 550) {
+            const time = await panel.locator('.message-window-header .message-time').boundingBox();
+            await drag(time.x + time.width / 2, time.y + time.height / 2, 370 - size.x);
+          }
+          const handle = await panel.locator('.message-window-resize').boundingBox();
+          await drag(handle.x + 8, handle.y + 8, targetWidth - size.width);
+          assert.equal(Math.round((await panel.boundingBox()).width), targetWidth);
+        };
+        const otherSource = page.locator(`.message-card[data-id="${otherMessage}"]`);
+        const empty = await popOut(otherMessage, otherSource);
+        await empty.getByRole('button', { name: 'Add emoji reaction' }).waitFor();
+        for (const panelWidth of [560, 288]) {
+          await resize(empty, panelWidth);
+          assert.equal(await empty.locator('.emoji-chip:visible').count(), 0);
+          assert.equal(await empty.getByRole('button', { name: 'Reply', exact: true }).isVisible(), true);
+          await empty.locator('.message-window-footer').screenshot({ path: join(output, label + '-empty-footer-' + panelWidth + '.png') });
+        }
+        await empty.locator('.message-window-close').click();
+        await empty.waitFor({ state: 'detached' });
+        const window = await popOut(message, card);
+        const footer = window.locator('.message-window-footer');
+        const windowRocket = footer.locator('[data-emoji="🚀"]');
+        await footer.getByRole('button', { name: 'Add emoji reaction' }).waitFor();
+        await footer.getByRole('button', { name: 'Reply', exact: true }).waitFor();
+        await windowRocket.and(window.locator('[aria-pressed="true"]')).waitFor();
+        assert.equal(await window.locator('[data-emoji="🚀"]:visible').count(), 1);
+        await windowRocket.click();
+        await windowRocket.and(window.locator('[aria-pressed="false"]')).waitFor();
+        await react('🎉', '-window-party');
+        await footer.locator('[data-emoji="🎉"]').waitFor();
+        for (const panelWidth of [560, 288]) {
+          await resize(window, panelWidth);
+          assert.equal(await window.locator('.emoji-chip:visible').count(), 2);
+          assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node =>
+            node.scrollWidth <= node.clientWidth + 1), true);
+          await footer.screenshot({ path: join(output, label + '-footer-' + panelWidth + '.png') });
+        }
+        const extraReactions = ['❤️', '🎈', '⭐', '🍀', '👋', '🧁', '💡', '🪴'];
+        for (const emoji of extraReactions) await react(emoji, '-window-react-' + emoji);
+        await footer.locator('[data-emoji="🪴"]').waitFor();
+        for (const panelWidth of [288, 560]) {
+          await resize(window, panelWidth);
+          assert.equal(await window.locator('.emoji-chip:visible').count(), 2 + extraReactions.length);
+          const chipRows = await footer.locator('.emoji-chip').evaluateAll(chips =>
+            new Set(chips.map(chip => Math.round(chip.getBoundingClientRect().top))).size);
+          if (panelWidth === 288) assert.ok(chipRows > 1, 'the narrow reaction group wraps');
+          assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node =>
+            node.scrollWidth <= node.clientWidth + 1), true);
+          await footer.screenshot({ path: join(output, label + '-wrapped-footer-' + panelWidth + '.png') });
+        }
+        await window.locator('.message-window-close').click();
+        await window.waitFor({ state: 'detached' });
+        await add.waitFor();
       }
       const otherCard = page.locator(`.message-card[data-id="${otherMessage}"]`);
       await add.scrollIntoViewIfNeeded();

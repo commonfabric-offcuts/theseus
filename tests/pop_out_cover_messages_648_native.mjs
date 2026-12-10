@@ -97,6 +97,69 @@ try {
         rows.map(node => node.dataset.id)), [firstId, secondId]);
       assert.equal(await page.locator(`#messages [data-window-reference][data-id="${firstId}"]`).count(), 1);
       assert.equal(reads.slice(initialReads).filter(read => read?.args?.dossier_id === root || read?.name === 'dossier_cover').length, 0);
+      const reactionFooter = id => row(id).locator('.cover-window-message-footer');
+      const addEmoji = footer => footer.getByRole('button', { name: 'Add emoji reaction' });
+      const drag = async (x, y, delta) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + delta, y, { steps: 7 });
+        await page.mouse.up();
+      };
+      const resize = async targetWidth => {
+        const size = await popup.boundingBox();
+        if (Math.abs(size.width - targetWidth) < 1) return;
+        if (size.x > 550) {
+          const nature = await popup.locator('.message-window-header .cover-nature').boundingBox();
+          await drag(nature.x + nature.width / 2, nature.y + nature.height / 2, 370 - size.x);
+        }
+        const handle = await popup.locator('.message-window-resize').boundingBox();
+        await drag(handle.x + 8, handle.y + 8, targetWidth - size.width);
+        assert.equal(Math.round((await popup.boundingBox()).width), targetWidth);
+      };
+      await addEmoji(reactionFooter(secondId)).waitFor();
+      assert.equal(await reactionFooter(secondId).locator('.emoji-chip').count(), 0);
+      await commit({ method: 'agent_thumb', sender: actor, message_id: firstId, operation_id: topic + '-thumb' });
+      for (const emoji of ['🚀', '🎉']) {
+        await commit({ method: 'agent_react', sender: actor, message_id: firstId, emoji,
+          operation_id: topic + '-react-' + emoji });
+      }
+      const footer = reactionFooter(firstId);
+      await footer.locator('[data-thumb-chip]').waitFor();
+      await footer.locator('[data-emoji="🚀"]').waitFor();
+      await footer.locator('[data-emoji="🎉"]').waitFor();
+      assert.equal(await row(firstId).locator('.emoji-chip:visible').count(), 2);
+      assert.equal(await footer.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
+      await addEmoji(footer).click();
+      const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
+      await picker.waitFor();
+      await page.keyboard.press('Escape');
+      await picker.waitFor({ state: 'hidden' });
+      await footer.screenshot({ path: join(output, variant + '-reaction-footer.png') });
+      for (const panelWidth of [560, 288]) {
+        await resize(panelWidth);
+        assert.equal(await reactionFooter(secondId).locator('.emoji-chip:visible').count(), 0);
+        assert.equal(await row(firstId).locator('.emoji-chip:visible').count(), 2);
+        assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node =>
+          node.scrollWidth <= node.clientWidth + 1), true);
+        await footer.screenshot({ path: join(output, variant + '-reaction-footer-' + panelWidth + '.png') });
+      }
+      const extraReactions = ['❤️', '🎈', '⭐', '🍀', '👋', '🧁', '💡', '🪴'];
+      for (const emoji of extraReactions) {
+        await commit({ method: 'agent_react', sender: actor, message_id: firstId, emoji,
+          operation_id: topic + '-react-' + emoji });
+      }
+      await footer.locator('[data-emoji="🪴"]').waitFor();
+      for (const panelWidth of [288, 560]) {
+        await resize(panelWidth);
+        assert.equal(await row(firstId).locator('.emoji-chip:visible').count(), 2 + extraReactions.length);
+        const chipRows = await footer.locator('.emoji-chip').evaluateAll(chips =>
+          new Set(chips.map(chip => Math.round(chip.getBoundingClientRect().top))).size);
+        if (panelWidth === 288) assert.ok(chipRows > 1, 'the narrow reaction group wraps');
+        assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node =>
+          node.scrollWidth <= node.clientWidth + 1), true);
+        await footer.screenshot({ path: join(output, variant + '-wrapped-reactions-' + panelWidth + '.png') });
+      }
+
       const replyWords = 'I’ll bring a spare printout.';
       await row(firstId).getByRole('button', { name: 'Reply', exact: true }).click();
       const writer = row(firstId).locator(`#reply-${firstId}-writing-body`);
@@ -120,13 +183,7 @@ try {
       assert.equal(await row(answer.message_id).getAttribute('data-cover-window-reply'), '');
       await popup.getByText('Since you looked', { exact: true }).waitFor();
 
-      const handle = await popup.locator('.message-window-resize').boundingBox();
-      const size = await popup.boundingBox();
-      await page.mouse.move(handle.x + 9, handle.y + 9);
-      await page.mouse.down();
-      await page.mouse.move(handle.x + 9 + 288 - size.width, handle.y + 9, { steps: 7 });
-      await page.mouse.up();
-      assert.equal(Math.round((await popup.boundingBox()).width), 288);
+      await resize(288);
       await checkPrompt(popup, 'ask');
 
       await page.waitForLoadState('networkidle');
