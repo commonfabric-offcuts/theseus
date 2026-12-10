@@ -384,7 +384,7 @@
 .team-prompt-compare pre { margin: .3rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 30rem) { .team-prompt-compare:not(:empty) { grid-template-columns: minmax(0, 1fr); } }
 
-#messages [data-question-source]:is(.waiting-landing,:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(#messages, #message-windows) [data-question-source]:is(.waiting-landing,:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
 :is(#topic-people, .topic-header-folded-pills) .person-pill > .pill-wait-count,
 .topic-header-more > .pill-wait-count {
   flex: none;

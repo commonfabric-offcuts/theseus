@@ -56,7 +56,7 @@ function appFixture(t,options={}){
  releaseTopArrivals(){},revealSelection(){},menu:{light(){},paintMessage(){},paint(){},},onScreen:()=>true,api,crypto:{randomUUID:()=> 'read-'+ ++serial},checkDossierNew,
  stackMessages:()=>f.feed.arrange(),paintReaderThumb$(){},...ports};
  const markStart=app.includes('const paintedMarkStates =')?'const paintedMarkStates =':'function paintMarks() {';
- const code=slice('const openedIds = new Set();','// Local pending feedback')+slice('function paintMessageUpdates(', '// Generated context')+slice('function paintCardAuthor(', '// Who the composers may whisper to')+slice(markStart,'// "Start a topic from this"')+slice('const dossierNewFlights =','// A message a link on the page names')+slice('function paintThumbMessage(', '// A message the page shows');
+ const code=slice('const openedIds = new Set();','// Local pending feedback')+slice('function paintMessageUpdates(', '// Generated context')+slice('function paintCardAuthor(', '// Who the composers may whisper to')+slice(markStart,'// "Start a topic from this"')+slice('function landOn(id,','// A rail landing')+slice('const dossierNewFlights =','// A message a link on the page names')+slice('function paintThumbMessage(', '// A message the page shows');
  vm.createContext(context);vm.runInContext(code+';globalThis.owner={captureArchiveReading,clearVisitNew,openedHere,paintMarks,paintThumbMessage,openDossierNew,openedIds,paintReadChanges:typeof paintReadChanges===\'function\'?paintReadChanges:null};',context);
  // The real unread provider reads current page state and Marks for every call.
  f.feed.unread=item=>vm.runInContext('newOnPage',context)(item);f.feed.keep=f.feed.unread;f.feed.arrange();
