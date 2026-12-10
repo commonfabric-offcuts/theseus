@@ -77,18 +77,22 @@ def load():
     return values
 
 
+class BackupMountUnavailable(ValueError):
+    """The configured backup volume is not mounted."""
+
+
 def backup_directory(instance, setting=None, *, create=False):
     instance = Path(instance).resolve(strict=True)
     folder = instance / 'backups' if setting is None else Path(setting)
     if not folder.is_absolute() or folder == Path(folder.anchor) or folder != folder.resolve():
         raise ValueError('The backup directory must be absolute and must not use a symlink')
+    if folder.exists() and not folder.is_dir():
+        raise ValueError('The backup path must be a directory')
     volumes = Path('/Volumes')
     if setting is not None and volumes in folder.parents:
         mount = volumes / folder.relative_to(volumes).parts[0]
         if not os.path.ismount(mount):
-            raise ValueError('SSD not attached: %s' % mount)
-    if folder.exists() and not folder.is_dir():
-        raise ValueError('The backup path must be a directory')
+            raise BackupMountUnavailable('SSD not attached: %s' % mount)
     if create:
         folder.mkdir(mode=0o700, exist_ok=True)
     return folder

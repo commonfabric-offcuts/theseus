@@ -109,7 +109,11 @@ def retire_backups(settings, specs, releases, instance_id):
     result = {'rollback': None, 'removed': [], 'archived': [], 'expired': [], 'retained': []}
     if backup_root is None and not instance.is_dir():
         return result
-    root = config.backup_directory(instance, backup_root)
+    try:
+        root = config.backup_directory(instance, backup_root)
+    except config.BackupMountUnavailable as error:
+        result['retained'].append({'path': backup_root, 'reason': str(error)})
+        return result
     if root.is_symlink() or not root.is_dir():
         return result
     setting = settings.get('archive_root')

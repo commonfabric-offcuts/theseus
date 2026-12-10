@@ -644,6 +644,41 @@ class PublishedWork(kit_fixture.Seat):
         latest = json.loads((seat_work / '.released-work.jsonl').read_text().splitlines()[-1])
         self.assertEqual(latest['disk-freed'], reading)
 
+    def test_publication_finishes_cleanup_when_the_backup_mount_is_detached(self):
+        folder, attempt, checkout, _, seat_work = self.published_fixture()
+        instance = Path(self.settings['instance'])
+        instance.mkdir()
+        volumes = self.root / 'volumes'
+        mount = volumes / 'backup-ssd'
+        backups = mount / 'backups'
+        rollback = backups / 'pre-deploy-20261210T120000' / 'manifest.json'
+        legacy = instance / 'backups' / 'pre-deploy-20261209T120000' / 'manifest.json'
+        for manifest in (rollback, legacy):
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text('rollback fixture')
+        self.assertFalse(os.path.ismount(mount))
+        # Use a scratch stand-in for /Volumes so the subprocess sees a detached
+        # mount without touching any real drive.
+        config_path = self.kit / 'config.py'
+        config_path.write_text(config_path.read_text().replace(
+            "volumes = Path('/Volumes')", f'volumes = Path({str(volumes)!r})', 1))
+        deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        deploy.write_text(json.dumps({'instance': str(instance), 'backup_root': str(backups)}))
+
+        result = self.run_kit('publish.sh', '1300', attempt)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        phases, = folder.glob('publish-*/phases.txt')
+        self.assertEqual(phases.read_text().splitlines()[-2:], ['verify exit 0', 'cleanup exit 0'])
+        self.assertFalse(checkout.exists())
+        record = json.loads((seat_work / '.released-work.jsonl').read_text())
+        self.assertEqual(record['disk-freed']['release'], 9)
+        self.assertEqual(record['backups']['retained'], [
+            {'path': str(backups), 'reason': f'SSD not attached: {mount}'},
+        ])
+        for manifest in (rollback, legacy):
+            self.assertEqual(manifest.read_text(), 'rollback fixture')
+
     def test_a_landing_without_optional_cleanup_roots_still_records_disk_space(self):
         _, attempt, checkout, _, _ = self.published_fixture()
         del self.settings['cleanup_root']
