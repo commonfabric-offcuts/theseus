@@ -300,7 +300,9 @@ export class ForYouWindow {
       };
       actions.append(button);
     } else {
-      const answers = wait.go_ahead && !wait.go_ahead_changed ? coverAnswers(doc, wait, context) : choiceControls(doc, wait, context);
+      const answers = wait.go_ahead && !wait.go_ahead_changed
+        ? coverAnswers(doc, wait, context)
+        : choiceControls(doc, { ...wait, can_close_stale: false }, context);
       if (answers) actions.append(answers);
     }
     if (!actions.querySelector('.ask-choice-other')) {

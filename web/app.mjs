@@ -1042,7 +1042,7 @@ function noteRead() {
   if (!laidOut || $('messages').dataset?.openingLink) return;
   const shown = new Set(), arrivals = new Set();
   const windows = messageWindows?.hasWindows ? messageWindows : null;
-  const panels = windows?.readingPanels() ?? null;
+  const panels = floatingReadingPanels();
   const visible = windows ? [...seenEntries.values(), ...windows.readingEntries()] : seenEntries.values();
   for (const entry of visible) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
@@ -1086,7 +1086,14 @@ function noteRead() {
 // The observers say when that changes; onScreen measures it as it is now,
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
-function onScreen(node, panels = messageWindows?.hasWindows ? messageWindows.readingPanels() : null) {
+function floatingReadingPanels() {
+  if (messageWindows?.hasWindows) return messageWindows.readingPanels();
+  const panel = forYouWindow?.frame?.panel;
+  if (!panel?.isConnected || panel.hidden) return null;
+  return [{ panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect() }];
+}
+
+function onScreen(node, panels = floatingReadingPanels()) {
   return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels);
 }
 function screenExposes(box, body, panels) {
@@ -9772,6 +9779,7 @@ async function openForYouWindow() {
     signal, readClass: foreground ? 'foreground' : 'background', whileBusy: owns,
   }), bootstrap.instance_id);
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
+  let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, live, current, reader: bootstrap.actor, nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
@@ -9821,7 +9829,13 @@ async function openForYouWindow() {
       await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope });
     },
     keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item)),
-    changed: () => messageWindows?.scheduleReading(),
+    changed: () => {
+      if (messageWindows) messageWindows.scheduleReading();
+      else if (!readingFrame) readingFrame = requestAnimationFrame(() => {
+        readingFrame = null;
+        if (current()) noteRead();
+      });
+    },
   });
   forYouWindow.setCurrent(openDossiers?.current);
   forYouWindow.refresh(0);

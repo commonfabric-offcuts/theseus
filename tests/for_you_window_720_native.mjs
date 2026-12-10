@@ -80,6 +80,10 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     assert.deepEqual({ ...bounds, length: 0 },
       { length: 0, truncated: true, cue: true, dismiss: true, time: true, byline: true });
     await page.screenshot({ path: join(output, label + '-opened.png') });
+    const choice = row(first);
+    assert.equal(await choice.getByRole('button', { name: 'Close as stale', exact: true }).count(), 0);
+    await choice.getByRole('button', { name: 'Hide this dossier until its cover changes' }).waitFor();
+    if (label === 'bookends-light') await choice.screenshot({ path: join(output, 'choice-row.png') });
 
     const handle = await title.boundingBox();
     await page.mouse.move(handle.x + 32, handle.y + 16);
