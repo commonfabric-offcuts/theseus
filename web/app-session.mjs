@@ -433,7 +433,7 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
-    previewSource = null, currentSource = () => true, openingTrigger } = {}) {
+    previewSource = null, currentSource = () => true, openingTrigger, linkedWriting = null } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
@@ -449,7 +449,10 @@ export class EditorRegistry {
     const ownsOpen = source => current() && (!previewsSource || same(this.runtime.current, sourceAuthority)) &&
       (!source || currentSource(source));
     const confirmed = source => !source?.error && source?.instance_id === this.bootstrap.instance_id && same(source.source_ref, sourceRef);
-    const [sourceAnswer, state] = await repeatBusyRead(async () => {
+    const readEditor = options => this.api.view('editor_state',
+      { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true },
+      { ...options, timing, openingTrigger });
+    let [sourceAnswer, state] = await repeatBusyRead(async () => {
       foreground ??= this.cleanup.foreground();
       let active = true;
       try {
@@ -465,10 +468,10 @@ export class EditorRegistry {
             if (ownsPreview(source)) discardPreview = previewSource(source, token);
             return source;
           };
-          return pairedReads([
-            this.api.view('source', sourceRef, { ...options, timing, openingTrigger }).then(showSource),
-            this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing, openingTrigger }),
-          ]);
+          const source = this.api.view('source', sourceRef, { ...options, timing, openingTrigger }).then(showSource);
+          // Legacy Core serializes foreground views. Admit the linked
+          // source before starting its writing reads.
+          return linkedWriting ? source.then(answer => [answer, null]) : pairedReads([source, readEditor(options)]);
         });
       } catch (error) {
         discardPreview?.(); discardPreview = null;
@@ -478,6 +481,22 @@ export class EditorRegistry {
         active = false;
       }
     }, current);
+    if (linkedWriting) {
+      // The source is readable during topic restoration. Release its read
+      // slot so the journal and topic editor can finish before we ask for
+      // the Reader's own writing. The latter gets its own read deadline.
+      foreground?.release(); foreground = null;
+      const ready = await linkedWriting();
+      if (!ownsOpen(sourceAnswer)) return null;
+      if (!ready) {
+        // The topic offers retry. Leave the admitted text closeable with
+        // its writing controls fenced.
+        discardPreview = null;
+        return null;
+      }
+      state = await foregroundRead(this.cleanup, readEditor, current);
+      if (!ownsOpen(sourceAnswer)) return null;
+    }
     // A message the person may not read, such as a whisper they are not in, is
     // refused exactly as one that is not there (docs/whispers.md): a link to
     // either opens nothing of it, and says so in plain words (docs/links.md).

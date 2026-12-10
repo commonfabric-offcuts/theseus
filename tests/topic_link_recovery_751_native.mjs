@@ -4,21 +4,41 @@ import { randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, expectation = 'early', engine = 'chromium'] = process.argv.slice(2);
+const [output, expectation = 'early', engine = 'chromium', scenario = 'catalogue'] = process.argv.slice(2);
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { engine, expectation };
+const report = { engine, expectation, scenario };
 let browser, page;
 
-function holdDiscovery() {
+function instrumentOpening({ scenario, delaySource }) {
   const reads = window.openingReads = [];
   const send = window.fetch.bind(window);
+  let topicEditorHeld = false, sourceReads = 0;
   window.fetch = async (input, options) => {
     const payload = typeof options?.body === 'string' ? JSON.parse(options.body) : null;
     if (payload?.name || payload?.kind) {
       reads.push({ name: payload.name ?? payload.kind, args: payload.args, at: performance.now(),
         lane: options.headers?.['X-AIM-Read-Class'] ?? 'foreground' });
+    }
+    if (payload?.name === 'editor_state' && payload.args.source_ref.kind === 'topic' &&
+        scenario !== 'catalogue' && !topicEditorHeld) {
+      topicEditorHeld = true;
+      window.linkShownBeforeTopicEditor = Boolean(document.querySelector('#reader[open] #source-body')?.textContent);
+      window.discoveryHeldAt = performance.now();
+      await new Promise(resolve => {
+        window.releaseDraftDiscovery = () => {
+          window.discoveryReleasedAt = performance.now();
+          resolve();
+        };
+      });
+      if (scenario === 'editor-refused') {
+        return new Response(JSON.stringify({ error: { code: 'FORBIDDEN', message: 'The topic composer was refused.' } }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } });
+      }
+    }
+    if (payload?.name === 'source' && delaySource && ++sourceReads === 2) {
+      await new Promise(resolve => { window.releaseLinkedSource = resolve; });
     }
     const response = await send(input, options);
     if (payload?.kind === 'performance.record' && payload.args.records.some(row => row.kind === 'topic_open')) {
@@ -27,6 +47,7 @@ function holdDiscovery() {
     }
     return response;
   };
+  if (scenario !== 'catalogue') return;
   const stages = new WeakSet();
   const index = IDBObjectStore.prototype.index;
   let held = false;
@@ -95,12 +116,23 @@ try {
   page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   const faults = [];
   page.on('pageerror', error => faults.push(error.message));
-  await page.addInitScript(holdDiscovery);
+  const delaySource = scenario === 'editor-delayed' && expectation !== 'baseline';
+  await page.addInitScript(instrumentOpening, { scenario, delaySource });
   await page.goto(origin + '/?topic=' + topic + '&message=' + linked, { waitUntil: 'commit' });
-  await page.waitForFunction(() => Boolean(window.releaseDraftDiscovery));
-  report.discoveryStart = await page.evaluate(() => window.discoveryHeldAt);
   const reader = page.locator('#reader[open] #source-body').filter({ hasText: linkedWords });
   const ready = page.locator('body[data-ready=true]');
+  if (delaySource) {
+    await page.waitForFunction(() => Boolean(window.releaseLinkedSource), null, { timeout: 3_000 });
+    const receipt = await call('command', { v: 1, instance_id, operation_id: randomUUID(), kind: 'topic.read_through',
+      target: { topic_id: other }, expected: { authority: { authority_id, authority_epoch } },
+      args: { seq: unread.result.seq } });
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    await page.waitForFunction(() => window.openingReads.some(read => read.name === 'topic_unread'),
+      null, { timeout: 3_000 });
+    await page.evaluate(() => window.releaseLinkedSource());
+  }
+  await page.waitForFunction(() => Boolean(window.releaseDraftDiscovery), null, { timeout: 4_000 });
+  report.discoveryStart = await page.evaluate(() => window.discoveryHeldAt);
   if (expectation === 'baseline') {
     assert.equal(await ready.count(), 0);
     assert.equal(await reader.count(), 0);
@@ -111,16 +143,24 @@ try {
       elapsed: performance.now() - window.discoveryHeldAt, released: window.discoveryReleasedAt !== undefined,
     }));
     assert.equal(report.linkWhileHeld.released, false);
-    assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
-    assert.equal(await page.locator('#inline-review-versions').isDisabled(), true);
-    await page.waitForFunction(unread => document.title.startsWith('(' + unread + ') '), expectedAttention.unread);
-    await page.waitForFunction(() => {
-      const fresh = document.querySelector('#outline-only-new'), waiting = document.querySelector('#outline-only-waiting');
-      return fresh && !fresh.disabled && waiting && !waiting.disabled;
-    });
-    const quietArrival = await page.evaluate(() => window.openingReads);
-    assert.equal(quietArrival.filter(read => read.name === 'attention').length, 1);
-    assert.ok(!quietArrival.some(read => read.name === 'topic.read_through'), 'an already-read link needs no reading write to paint the counts');
+    if (scenario === 'catalogue') {
+      assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
+      assert.equal(await page.locator('#inline-review-versions').isDisabled(), true);
+      await page.waitForFunction(unread => document.title.startsWith('(' + unread + ') '), expectedAttention.unread);
+      await page.waitForFunction(() => {
+        const fresh = document.querySelector('#outline-only-new'), waiting = document.querySelector('#outline-only-waiting');
+        return fresh && !fresh.disabled && waiting && !waiting.disabled;
+      });
+      const quietArrival = await page.evaluate(() => window.openingReads);
+      assert.equal(quietArrival.filter(read => read.name === 'attention').length, 1);
+      assert.ok(!quietArrival.some(read => read.name === 'topic.read_through'), 'an already-read link needs no reading write to paint the counts');
+    } else {
+      assert.equal(await page.evaluate(() => window.linkShownBeforeTopicEditor), true,
+        'the linked words are on screen before the topic editor occupies the foreground slot');
+      assert.equal(await page.locator('#reader[data-editor-pending]').count(), 1);
+      assert.equal(await page.locator('#reader-composer').evaluate(node => node.inert), true);
+      assert.equal(await page.locator('#inline-composer').evaluate(node => node.inert), true);
+    }
   }
   if (process.env.AIM_751_HOLD_MS) await page.waitForTimeout(Number(process.env.AIM_751_HOLD_MS));
   await page.evaluate(() => window.releaseDraftDiscovery());
@@ -130,7 +170,19 @@ try {
   }
   await ready.waitFor();
   await reader.waitFor();
-  await page.locator('#reader-close').click();
+  if (scenario === 'editor-refused') {
+    await page.locator('#inline-retry').waitFor({ state: 'attached' });
+    assert.equal(await page.locator('#reader[data-editor-pending]').count(), 1);
+    assert.equal(await page.locator('#reader-composer').evaluate(node => node.inert), true);
+    const kept = await call('view', { name: 'editor_state', args: { topic_id: topic,
+      source_ref: { kind: 'topic', id: topic }, unsent: true } });
+    assert.equal(kept.draft.body, draft);
+    await page.locator('#reader-close').click();
+    await page.locator('#inline-retry').click();
+  } else {
+    await page.locator('#reader:not([data-editor-pending])[open]').waitFor();
+    await page.locator('#reader-close').click();
+  }
   await page.waitForFunction(() => !document.querySelector('#inline-review-versions').disabled);
   assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
   await page.waitForFunction(() => window.openingReceipt !== undefined);
@@ -141,16 +193,22 @@ try {
   if (expectation !== 'baseline') {
     assert.ok(Number.isFinite(report.opening.first_card_ms));
     assert.ok(report.opening.ready_ms < report.discoveryRelease, 'the opening report finishes before discovery');
-    assert.ok(report.opening.waits_ms.recovery_discovery < 300);
+    if (scenario === 'catalogue') assert.ok((report.opening.waits_ms.recovery_discovery ?? 0) < 300);
     assert.ok(report.opening.reads.some(read => read.view === 'source' && read.trigger === 'link_destination'));
     assert.ok(report.opening.reads.some(read => read.view === 'source' && read.trigger === 'linked_reader'));
+    if (delaySource) {
+      assert.ok(report.opening.reads.some(read =>
+        read.view === 'topic_unread' && read.trigger === 'reading'),
+      'the foreground unread reread has its live reading trigger');
+    }
     const stored = await call('view', { name: 'topic_open_timings', args: {} });
     assert.ok(stored.items.some(row => row.id === report.opening.id), 'Core recorded the opening with its read triggers');
   }
   report.reads = reads.map(({ name, args, at, lane }) => ({ name, at, lane,
     ...(args?.source_ref && { source: args.source_ref.kind }) }));
   assert.equal(reads.filter(row => row.name === 'topic_opening').length, 0);
-  assert.equal(reads.filter(row => row.name === 'editor_state' && row.args?.source_ref?.kind === 'topic').length, 1);
+  assert.equal(reads.filter(row => row.name === 'editor_state' && row.args?.source_ref?.kind === 'topic').length,
+    scenario === 'editor-refused' ? 2 : 1);
   assert.deepEqual(faults, []);
 } finally {
   if (page && report.reads === undefined) {

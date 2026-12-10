@@ -1168,9 +1168,9 @@ export class PipelineRow {
     Object.assign(this, { section, host, workspace, current, read, reader });
     this.on = false; // whether the outcome's pipeline is on: a message offers Add to pipeline only then
   }
-  async load() {
+  async load(openingTrigger) {
     let answer;
-    try { answer = await this.read('pipeline_row', { workspace_id: this.workspace }); }
+    try { answer = await this.read('pipeline_row', { workspace_id: this.workspace }, openingTrigger); }
     catch { return false; }
     if (answer?.error) return false;
     const row = answer.pipeline;

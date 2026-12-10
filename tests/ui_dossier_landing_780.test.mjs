@@ -72,11 +72,14 @@ function app({loaded=false, readerOpen=false}={}) {
         attention: { refresh: () => calls.push(['attention']) }, inline: { field: null }, writeTopicOnArrival: () => {} });
       const anchors = between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')");
       const notice = between('  const linkedFeed = openingMessageLink', '  if (dossierPaging) admitDossierPage');
-      const arrival = between('  finishWritingArrival = () => {', '  if (!holdCardReplyRestores) finishWritingArrival();');
+      const arrival = between('  finishWritingArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
       await vm.runInContext(`(async () => {
         const arrivalNavigation = landingSerial;
-        let finishWritingArrival, arrivingMessage;
-        ${anchors}${notice}${arrival}
+        let finishWritingArrival;
+        const linkedWriting = null;
+        ${anchors}
+        let arrivingMessage = openingMessageLink;
+        ${notice}${arrival}
         beforeRecovery(() => { landingSerial++; });
         finishWritingArrival();
       })()`, context);

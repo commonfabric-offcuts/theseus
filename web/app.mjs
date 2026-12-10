@@ -1808,8 +1808,8 @@ function rememberEditBodyClick(id, card, event, opened) {
 }
 // act: what the person's act of reading captured (Marks.capture), for a card
 // or Read it; every other open passes none and clears nothing.
-async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null } = {}) {
-  if (holdCardReplyRestores) { status('Reply recovery is not ready.'); return null; }
+async function openSource(ref, opener, act = null, mode = 'reply', replyCard = null, { land = false, fromCardReply = false, timing = null, replyTopicId = topic.id, sourceShown = null, linkedWriting = null } = {}) {
+  if (holdCardReplyRestores && !linkedWriting) { status('Reply recovery is not ready.'); return null; }
   if (reader.pendingSource) reader.finishClose();
   if (ref.kind === 'message') clearVisitNew(ref.id);
   const request = ++opening;
@@ -1829,7 +1829,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
         return release;
       },
     } : {};
-    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, ...preview }, act);
+    const presentation = await marks.open(registry, ref, { topicId: replyTopicId, opener, mode, replyCard, fromCardReply, timing, openingTrigger: sourceShown ? 'linked_reader' : undefined, linkedWriting, ...preview }, act);
     // A cancelled open can resolve null. Even a returned presentation must
     // still be the current, available source actually shown by the Reader.
     const source = presentation?.source;
@@ -4650,13 +4650,13 @@ function loadMarks(openingTrigger = 'initial') {
 // outcome's page, or one of the topic's not loaded): each commit reads where it
 // stands now, so the Reader offers a revision made since (docs/notebook-pages.md).
 // A page the reader may no longer read has nothing to offer.
-async function loadShownPage() {
+async function loadShownPage(openingTrigger) {
   const presentation = registry?.current, generation = registry?.generation, source = presentation?.source;
   const ref = source?.source_ref, revision = ref?.revision, id = ref?.kind === 'memory' ? ref.id : null;
   if (!id || topicUnavailable) return true;
   if (authorityReviewPending()) return false;
   try {
-    const answer = checkedView(await registry.cleanup.list(options => api.view('memory_current', { item_id: id }, options)), bootstrap.instance_id);
+    const answer = checkedView(await registry.cleanup.list(options => api.view('memory_current', { item_id: id }, { ...options, openingTrigger })), bootstrap.instance_id);
     if (answer?.source_ref?.kind !== 'memory' || answer.source_ref.id !== id ||
         !Number.isSafeInteger(answer.source_ref.revision) || answer.source_ref.revision < 1) throw Error('The Notebook page could not be confirmed.');
     // A read belongs to the presentation that asked for it. Undo can reopen
@@ -5222,7 +5222,7 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
   }
 }
 function learnMessageRemoval({ message_id, removal }) {
-  if (removal.kind === 'unsent' && reader.pendingSource?.source.source_ref.id === message_id) {
+  if (reader.pendingSource?.source.source_ref.id === message_id) {
     registry.cancelOpen(); reader.finishClose();
   }
   questionStates?.remove(message_id);
@@ -5274,7 +5274,7 @@ function makeMessageEditWriting(id, source, store) {
     } });
 }
 async function editMessageInCard(id, point = null) {
-  if (messageEdit) return;
+  if (holdCardReplyRestores || messageEdit) return;
   const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch, gesture = readingGesture;
   // The send can refresh the topic header and replace the visible row while
   // Core opens the edit. Keep the request on the same topic and message.
@@ -5484,6 +5484,10 @@ async function messageEdited(key, version, read, current) {
   refreshDossierHeads(id);
   const done = await views.refresh(key, version, read, current);
   if (done === false || !current()) return done;
+  const preview = reader.pendingSource?.source;
+  if (preview?.source_ref?.id === id && revisionOf(preview) < version) {
+    registry.cancelOpen(); reader.finishClose();
+  }
   if (attention?.last?.latest_addressed?.some(row => row?.message?.id === id)) attention.refresh();
   const p = registry.current;
   if (!reader.dialog.open || !p || p.sourceUnavailable || p.source.source_ref.kind !== 'message' || p.source.source_ref.id !== id) return done;
@@ -6198,7 +6202,7 @@ async function landUnreadMessage(wanted, { root: dossier = null, still = () => t
 // line follows it only to show more unread; placed afresh (the person's
 // explicit Mark read) it goes wherever it is. Settles
 // true when it was read, false when it was not, as the marks do.
-function loadUnread() {
+function loadUnread(openingTrigger) {
   if (!views || topicUnavailable) return Promise.resolve(true);
   if (authorityReviewPending()) return Promise.resolve(false);
   const source = views, paging = source.dossierPaging, accessEpoch = listAccessEpoch;
@@ -6206,7 +6210,7 @@ function loadUnread() {
   let answer;
   return source.readUnread(async (name, args) => {
     answer = checkedView(await registry.cleanup.list(options =>
-      api.view(name, paging ? { ...args, agent_attention: true } : args, options)), bootstrap.instance_id);
+      api.view(name, paging ? { ...args, agent_attention: true } : args, { ...options, openingTrigger })), bootstrap.instance_id);
     return answer;
   }, current).then(async done => {
     if (done) {
@@ -7151,6 +7155,7 @@ async function initialize() {
   const recoverTopicWriting = (state = null, pending = null) => {
     if (writingRecovery) return writingRecovery;
     $('messages').setAttribute('aria-busy', 'true');
+    if (openingMessageLink) $('messages').inert = true;
     $('inline-composer').inert = true;
     writingRecovery = (async () => {
       const { opened, error } = journal ? {} : await (pending ?? startJournal());
@@ -7177,6 +7182,9 @@ async function initialize() {
       if (!retired) {
         $('messages').removeAttribute('aria-busy');
         $('inline-composer').inert = false;
+        // The failed composer disables its writing. Allow its Retry button
+        // in the feed when the reader closes the admitted source.
+        if (openingMessageLink && !topicUnavailable && !shell.peopleFenced && !authorityReviewPending()) $('messages').inert = false;
       }
     });
     return writingRecovery;
@@ -7849,7 +7857,7 @@ async function initialize() {
   const linkedFeed = openingMessageLink ? $('messages') : null;
   const linkedNotice = openingPeopleLink ? $('linked-message-opening') : null;
   const finishLinkedOpening = () => {
-    if (!linkedFeed) return;
+    if (!linkedFeed || !arrivingMessage) return;
     arrivingMessage = false;
     delete linkedFeed.dataset.openingLink;
     if (linkedNotice) linkedNotice.hidden = true;
@@ -7977,11 +7985,23 @@ async function initialize() {
     await showArrivingNote();
   }
   if (retired) return;
-  await recoverTopicWriting(opening?.editor, journalRead);
+  let resolveInitialWriting, linkedWritingStarted = false;
+  const initialWriting = openingMessageLink
+    ? new Promise(resolve => { resolveInitialWriting = resolve; })
+    : recoverTopicWriting(opening?.editor, journalRead);
+  const linkedWriting = openingMessageLink ? () => {
+    if (!linkedWritingStarted) {
+      linkedWritingStarted = true;
+      resolveInitialWriting(run(() => recoverTopicWriting(opening?.editor, journalRead)));
+    }
+    return initialWriting.then(() => !holdCardReplyRestores);
+  } : null;
+  if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
   if (messageWindows) {
-    const restore = () => run(() => {
+    const restore = () => run(async () => {
+      if (linkedWriting) { await initialWriting; if (holdCardReplyRestores) return; }
       if (retired) return;
       menu?.paintBar();
       return messageWindows.restore();
@@ -7992,6 +8012,7 @@ async function initialize() {
   // Keep optional stars behind the first version check, without holding
   // readiness or the unread destination on that check.
   const starsStarted = run(async () => {
+    await initialWriting;
     await inlineDiscovery;
     if (retired) return false;
     panes.outline?.startStars(shell.handles);
@@ -8020,6 +8041,7 @@ async function initialize() {
     // Recovery can finish after the outline has already landed another choice.
     const still = () => !retired && !topicUnavailable && landingSerial === arrivalNavigation;
     if (!still()) {
+      if (!retired) void linkedWriting?.();
       if (openingPeopleLink && !retired && !topicUnavailable) shell.rename(route, location.hash);
       finishLinkedOpening();
       return;
@@ -8053,11 +8075,16 @@ async function initialize() {
       run(async () => {
         try {
           const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true,
-            sourceShown: openingMessageLink ? () => { openTiming?.cardsShown(); recordOpening(); } : null });
-          // A reload before the Reader opens must still have the full link.
+            linkedWriting, sourceShown: openingMessageLink ? () => {
+              void linkedWriting?.();
+              if (!arrivingMessage) return;
+              if (openingPeopleLink && !retired) shell.rename(route, location.hash);
+              openTiming?.cardsShown();
+              finishLinkedOpening();
+            } : null });
           if (shown && openingPeopleLink && !retired) shell.rename(route, location.hash);
           if (!retired && notebookReturning()) notebookSheetOf().resume();
-        } finally { finishLinkedOpening(); }
+        } finally { void linkedWriting?.(); finishLinkedOpening(); }
       });
     } else if (!pageAnchor && notebookReturning()) {
       // Back from a reply stack in another topic, by the way back its Reader showed.
@@ -8066,7 +8093,7 @@ async function initialize() {
     if (pageAnchor?.revision) run(async () => openSource(await pageSource(pageAnchor), $('main')));
   };
   if (pageAnchor && !pageAnchor.revision && !showNoteFirst) showArrivingNote();
-  if (!holdCardReplyRestores) finishWritingArrival();
+  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();
   if (['topic-rename', 'topic-settings'].includes(route.act) && consumeMenuRoute(route)) run(() => runTopicMenuAction(topic, route.act.slice(6)));
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
@@ -8856,7 +8883,7 @@ async function initializeOutcomePage(route) {
   document.body.dataset.ready='true';
 }
 // The pipeline's views and commands (item 84; docs/pipeline.md).
-const pipelineView=async(name,args)=>checkedView(await api.view(name,args,{readClass:'foreground'}),bootstrap.instance_id);
+const pipelineView=async(name,args,openingTrigger)=>checkedView(await api.view(name,args,{readClass:'foreground',openingTrigger}),bootstrap.instance_id);
 // The pipeline page names each change's operation (pipeline.mjs change), so a change sent again is the same one.
 function pipelineSend(kind,target,args,expected={},operation_id=crypto.randomUUID()) {
   const {authority_id,authority_epoch}=bootstrap.authority;
@@ -8868,7 +8895,7 @@ function pipelineSend(kind,target,args,expected={},operation_id=crypto.randomUUI
 // loaded hears each read (a message's Add to pipeline shows only while the pipeline is on).
 function pipelineSection(workspace,current,loaded=()=>{}) {
   const row=new PipelineRow({section:$('pipeline-navigation'),host:$('pipeline-links'),workspace,current,read:pipelineView,reader:bootstrap.actor});
-  return {name:'pipeline',node:$('pipeline-navigation'),row,load:()=>row.load().then(read=>{loaded(read);return read;})};
+  return {name:'pipeline',node:$('pipeline-navigation'),row,load:openingTrigger=>row.load(openingTrigger).then(read=>{loaded(read);return read;})};
 }
 // The rail's Skills and tools (docs/skills-and-tools.md): the outcome's own and
 // those it says it uses, names only; hidden when there are none.
