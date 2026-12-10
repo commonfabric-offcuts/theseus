@@ -11,7 +11,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from aim_next import audit_copies, backup
-from tools.landing import backup_space, config, release_backup_cleanup
+from tools.ci_known_reds import read_json
+from tools.landing import backup_space, config, release_backup_cleanup, released_evidence_archive
 from tools.landing.cleanup_released_work import compact_receipts
 import test_recovery_activation
 
@@ -68,7 +69,7 @@ class ReleasedBackups(unittest.TestCase):
     def test_configured_ssd_retains_two_rollbacks_and_preserves_old_receipts(self):
         legacy_pre, legacy = self.released(690, 582, 6)
         legacy_receipt = self.work / '690-land' / 'deploy' / '04-backup.json'
-        original_receipt = legacy_receipt.read_bytes()
+        original_receipt = released_evidence_archive.file_digest(legacy_receipt)
         self.root = self.fixture.root / 'overflow' / 'backups'
         self.root.mkdir(parents=True, mode=0o700)
         self.settings.update(coordinator=str(self.work), archive_root=str(self.root.parent))
@@ -79,7 +80,7 @@ class ReleasedBackups(unittest.TestCase):
         before_switch = legacy_pre.parent / second_pre.name
         second_pre.rename(before_switch)
         receipt = self.work / '692-land' / 'BACKUP-VERIFIED.json'
-        receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), bundle_path=str(before_switch))))
+        receipt.write_text(json.dumps(dict(read_json(receipt), bundle_path=str(before_switch))))
         _, newest = self.released(693, 585, 8, backup_time='011000')
         result = self.clean()
         self.assertEqual(result['rollback'], newest['bundle_path'])
@@ -87,7 +88,7 @@ class ReleasedBackups(unittest.TestCase):
         self.assertEqual(len(result['archived']), 1)
         self.assertTrue(legacy_pre.exists())
         self.assertTrue(before_switch.exists())
-        self.assertEqual(legacy_receipt.read_bytes(), original_receipt)
+        self.assertEqual(released_evidence_archive.file_digest(legacy_receipt), original_receipt)
         for deploy in (legacy, second, newest):
             backup.inspect(deploy['bundle_path'], expected_digest=deploy['bundle_digest'])
         request = self.fixture.request(backup=newest)

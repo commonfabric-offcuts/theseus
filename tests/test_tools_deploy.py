@@ -22,7 +22,7 @@ from unittest import mock
 from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
 from aim_next.profile import profile_bytes
-from tools import deploy, known_reds, release_check, releases
+from tools import ci_known_reds, deploy, known_reds, release_check, releases
 import test_agent_cli
 from test_pipeline_steering import PipelineCase
 import test_targets
@@ -803,8 +803,8 @@ class FullDeploy(Restarting):
         self.config = self.config._replace(backup_root=str(root))
         host = FakeHost(self.config)
         self.run_deploy(host)
-        receipt = json.loads((self.evidence / '04-backup-admission.json').read_text())
-        recorded = json.loads((self.evidence / '04-backup.json').read_text())
+        receipt = ci_known_reds.read_json(self.evidence / '04-backup-admission.json')
+        recorded = ci_known_reds.read_json(self.evidence / '04-backup.json')
         self.assertEqual(receipt['backup_directory'], str(root))
         self.assertEqual(Path(recorded['path']).parent, root)
         self.assertIn(repr(recorded['path']), host.ran('-c')[0][-1])

@@ -1746,13 +1746,14 @@ class BackupAndRehearsal(Seat):
     def test_premerge_and_predeploy_write_verified_bundles_to_the_configured_root(self):
         from aim_next import backup
         from tools import deploy
+        from tools.ci_known_reds import read_json
 
         root = self.root / 'backup-volume' / 'backups'
         root.parent.mkdir()
         live, _, folder, premerge, _, _ = self.backed_up_board(with_media=True, backup_root=root)
         instance = Path(self.settings['instance'])
         config_path = Path(self.settings['coordinator']) / 'deploy-trains.json'
-        raw = json.loads(config_path.read_text())
+        raw = read_json(config_path)
         raw.update(live=str(live), port=9599, runner_profile='test.json', runner_id='fixture', routes='routes.json')
         config_path.write_text(json.dumps(raw))
         deploy_config = deploy.load_config(config_path)
@@ -1761,14 +1762,14 @@ class BackupAndRehearsal(Seat):
         destination = deploy.recheck_backup_volume(deploy_config, disk) / 'pre-deploy-20261210T100000'
         result = deploy.take_backup(deploy_config, destination, True, database=database)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        pre_receipt = json.loads((folder / 'BACKUP-VERIFIED.json').read_text())
+        pre_receipt = read_json(folder / 'BACKUP-VERIFIED.json')
         deploy_receipt = json.loads(result.stdout)
         self.assertEqual(pre_receipt['bundle_path'], premerge)
         self.assertEqual(deploy_receipt['bundle_path'], str(destination))
         for receipt in (pre_receipt, deploy_receipt):
             verified = backup.inspect(receipt['bundle_path'], expected_digest=receipt['bundle_digest'])
             self.assertEqual([row['name'] for row in verified['media']], ['fixture'])
-        self.assertEqual(json.loads((folder / 'BACKUP-SPACE.json').read_text())['bundle_path'], premerge)
+        self.assertEqual(read_json(folder / 'BACKUP-SPACE.json')['bundle_path'], premerge)
         copies = self.root / 'copies'
         copies.mkdir(mode=0o700)
         copied = subprocess.run([sys.executable, '-I', str(live / 'bin' / 'aim-next-admin'),
