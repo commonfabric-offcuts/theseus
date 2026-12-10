@@ -59,6 +59,7 @@ export class FloatingWindow {
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
+    this.placementStyle = { width: '', height: '', transform: '' };
     this.panel = node(doc, 'section', 'message-window floating-window');
     this.panel.setAttribute('role', 'group');
     const header = this.header = node(doc, 'header', 'message-window-header floating-window-header');
@@ -151,6 +152,13 @@ export class FloatingWindow {
     if (raiseWindow(this.layer, this.panel)) this.changed(false);
   }
 
+  setPlacementStyle(property, value) {
+    // CSSOM serializes fractional lengths differently from the value we requested.
+    if (this.placementStyle[property] === value) return;
+    this.panel.style[property] = value;
+    this.placementStyle[property] = value;
+  }
+
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
     const { state, win } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
@@ -171,17 +179,14 @@ export class FloatingWindow {
     if (this.panel.dataset.folded !== folded) this.panel.dataset.folded = folded;
     const expanded = String(!state.folded);
     if (this.title.getAttribute('aria-expanded') !== expanded) this.title.setAttribute('aria-expanded', expanded);
-    const widthStyle = width + 'px';
-    if (this.panel.style.width !== widthStyle) this.panel.style.width = widthStyle;
-    const heightStyle = state.folded ? '' : height + 'px';
-    if (this.panel.style.height !== heightStyle) this.panel.style.height = heightStyle;
+    this.setPlacementStyle('width', width + 'px');
+    this.setPlacementStyle('height', state.folded ? '' : height + 'px');
     const shownHeight = state.folded ? this.panel.offsetHeight : height;
     const dock = this.dockedPosition?.(width, shownHeight);
     if (dock) Object.assign(state, dock);
     state.x = clamp(state.x, 0, availableWidth - width);
     state.y = clamp(state.y, 0, availableHeight - shownHeight);
-    const transform = `translate(${state.x + margin}px, ${state.y + margin}px)`;
-    if (this.panel.style.transform !== transform) this.panel.style.transform = transform;
+    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${state.y + margin}px)`);
     this.layout?.();
   }
 }
