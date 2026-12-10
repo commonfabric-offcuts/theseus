@@ -2045,27 +2045,35 @@ a.cover-wait-source:hover{text-decoration:underline}
 .for-you-window .floating-window-name{flex:none}
 .for-you-window>.floating-window-footer{display:none}
 .for-you-window>.floating-window-body{overflow:auto;scrollbar-gutter:stable}
-.for-you-window .agent-card-wait-row{display:grid;grid-template-columns:minmax(0,1fr);gap:.42rem;min-width:0;padding:.65rem .7rem}
-.for-you-window .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
+.for-you-window .agent-card-wait-row,.for-you-drag-ghost .agent-card-wait-row{display:grid;grid-template-columns:minmax(0,1fr);gap:.42rem;min-width:0;padding:.65rem .7rem}
+.for-you-window .agent-card-wait-meta,.for-you-drag-ghost .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
   white-space:nowrap;color:var(--muted);font-size:.72rem}
-.for-you-window .agent-card-wait-meta time{margin-inline-start:auto;flex:none}
+.for-you-window .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.for-you-window .agent-card-wait-meta time,.for-you-drag-ghost .agent-card-wait-meta time{margin-inline-start:auto;flex:none}
 .for-you-place{display:inline-flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden}
-.for-you-topic,.for-you-window .agent-card-wait-dossier,.for-you-dossier-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.for-you-window .agent-card-wait-dossier{flex:1 1 0}
+.for-you-topic,.for-you-window .agent-card-wait-dossier,.for-you-drag-ghost .agent-card-wait-dossier,.for-you-dossier-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.for-you-window .agent-card-wait-dossier,.for-you-drag-ghost .agent-card-wait-dossier{flex:1 1 0}
 .for-you-agent{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;border-radius:1rem;padding:.12rem .35rem;
   background:var(--agent-tag,var(--row-hover));color:var(--ink);font-weight:600}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
-.for-you-window .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
+.for-you-window .agent-card-wait-source,.for-you-drag-ghost .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
-.for-you-footer,.for-you-window .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+.for-you-footer,.for-you-window .agent-card-wait-actions,.for-you-drag-ghost .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .for-you-footer{flex-wrap:nowrap}
 .for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}
-.for-you-dossier-cue,.for-you-dismiss{flex:none}
+.for-you-dossier-cue,.for-you-pop,.for-you-dismiss{flex:none}
 .for-you-dossier:hover{text-decoration:underline}
-.for-you-dismiss,.for-you-more{border:0;background:transparent;color:inherit;padding:.28rem .38rem;border-radius:.3rem}
-.for-you-dismiss:hover,.for-you-more:hover{background:var(--row-hover)}
+.for-you-pop,.for-you-dismiss,.for-you-more{border:0;background:transparent;color:inherit;padding:.28rem .38rem;border-radius:.3rem}
+.for-you-pop:hover,.for-you-dismiss:hover,.for-you-more:hover{background:var(--row-hover)}
 .for-you-list-row{display:grid;grid-template-rows:1fr;transition:grid-template-rows 220ms ease,opacity 220ms ease}
+.for-you-list-row.for-you-tearing{opacity:.4}
+.for-you-drag-ghost{
+  position:absolute;inset:0 auto auto 0;z-index:10000;pointer-events:none;overflow:hidden;
+  border:1px solid var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);
+  box-shadow:0 .65rem 1.5rem #0007;opacity:.92;font-size:.82rem
+}
+.for-you-drag-ghost[data-out]{border-color:var(--accent)}
 .for-you-list-row+.for-you-list-row{border-block-start:1px solid var(--line)}
 .for-you-list-row>*{min-height:0;overflow:hidden}
 .for-you-list-row.for-you-settled{grid-template-rows:0fr;opacity:0}
