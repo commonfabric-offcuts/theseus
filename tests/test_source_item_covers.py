@@ -78,6 +78,85 @@ class ShippedPreviewCase(Fixture):
                 team["waiting_on_you"].get("agent-a", {}).get("count", 0),
                 outline["items"][0]["cover_waiting"])
 
+    def test_piece_payload_settles_at_its_last_shipment_and_keeps_the_ask(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "wait", "name": "Wait"},
+                    {"stage_id": "checks", "name": "Checks", "scope": "release"})
+        self.topic("release-notes")
+        self.topic("piece-work")
+        first, last = [self.file(title) for title in ("First repair", "Last repair")]
+        piece = self.committed(self.command("pipeline.piece_start",
+            {"numbers": [first, last], "topic_id": "piece-work", "stage_id": "wait"},
+            {"workspace_id": "w1"}))["piece_id"]
+        version = self.sql("SELECT version FROM pipeline_pieces WHERE id=?", (piece,))[0][0]
+        self.committed(self.command("pipeline.freeze", {"base_commit": "a" * 40, "head_commit": "b" * 40,
+            "files": ["web/stage-fixture.mjs"]}, {"piece_id": piece}, {"piece_revision": version}))
+        self.committed(self.command("pipeline.combine", {"piece_ids": [piece], "topic_id": "release-notes"},
+                                    {"workspace_id": "w1"}))
+        root = self.post("A choice for both repairs", topic="piece-work")
+        source = self.post("Here is the decision", actor="agent-a", topic="piece-work", reply_to=root,
+                           subjects=[{"kind": "item", "ref": first}])
+        self.deliver(root, source, kind="decision")
+        pending = self.shown(root)
+        def counts():
+            return self.store.view("owner", "topic_dossier_counts", {"topic_id": "piece-work"})["counts"]["wait_counts"]
+        self.assertEqual(counts(), {"questions": 0, "to_accept": 1})
+        self.ship(1, first)
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.post("Check the words too?", actor="agent-a", topic="piece-work", reply_to=root,
+                  intent="ask", addressees=["owner"],
+                  ask_wait={"root_id": root, "cover_revision": pending["cover_revision"], "questions": [
+                      {"actor_id": "owner", "text": "Check the words too?", "options": ["Keep the words", "Change the words"],
+                       "default": "Keep the words", "reason": None},
+                  ]})
+        authored_revision = self.shown(root)["cover_revision"]
+        self.ship(2, last)
+        for _ in range(2):
+            self.assertEqual(self.shown(root)["cover"]["payload"]["done"],
+                             {"how": "release", "release": 2, "item": last, "workspace_id": "w1"})
+            self.assertEqual(counts(), {"questions": 1, "to_accept": 0})
+            entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "piece-work"})["items"]
+            row = next(entry for entry in entries if entry["root_id"] == root)
+            self.assertEqual((row["waits"], row["stage"]), (True, "Live · Release 2"))
+        self.assertEqual(self.shown(root)["cover_revision"], authored_revision)
+
+    def test_piece_payload_sent_between_shipments_and_after_both(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.topic("piece-work")
+        first, last = [self.file(title) for title in ("First repair", "Last repair")]
+        self.committed(self.command("pipeline.piece_start",
+            {"numbers": [first, last], "topic_id": "piece-work", "stage_id": "build"},
+            {"workspace_id": "w1"}))
+        before = datetime.now(timezone.utc) - timedelta(minutes=1)
+        self.ship(1, first, deployed_at=before.isoformat())
+        root = self.post("Delivery for the remaining work", topic="piece-work")
+        source = self.post("The answer", actor="agent-a", topic="piece-work", reply_to=root)
+        self.deliver(root, source, kind="answer")
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.ship(2, last)
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 2)
+        with patch("aim_next.conversation._now_ms", return_value=int(datetime.now(timezone.utc).timestamp()*1000) + 1000):
+            newer = self.post("A new answer after the shipment", actor="agent-a", topic="piece-work", reply_to=root)
+        self.deliver(root, newer, kind="answer")
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+
+    def test_explicit_item_subject_reuses_the_original_payload_acceptance(self):
+        self.committed(self.on(ships_in_releases=True))
+        item = self.file("A separate repair")
+        root = self.post("A decision outside the build topic")
+        source = self.post("Here is the decision", actor="agent-a", reply_to=root,
+                           subjects=[{"kind": "item", "ref": item}])
+        self.deliver(root, source, kind="decision")
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": source}, {"thumb_revision": 0}))
+        accepted = self.shown(root)["cover"]["payload"]["done"]
+        self.ship(1, item)
+        delivery = self.shown(root)["cover"]["payload"]
+        self.assertEqual(delivery["done"], accepted)
+        self.assertEqual(delivery["shipment"], {"how": "release", "release": 1, "item": item, "workspace_id": "w1"})
+        entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(entry for entry in entries if entry["root_id"] == root)
+        self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 1"))
+
     def test_release_payload_has_a_live_line_without_an_owner_wait(self):
         from aim_next.cli_covers import cover_lines
         from test_release_cards_1288 import payload as release_card
@@ -204,7 +283,7 @@ class ShippedPreviewCase(Fixture):
             self.assertIn("Live in Release 9", "\n".join(cover_lines(root, shown["cover_revision"], shown["cover"], "owner")))
             page = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
             row = next(entry for entry in page["items"] if entry["root_id"] == root)
-            self.assertEqual((row["waits"], row["stage"]), (False, "Live in Release 9"))
+            self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 9"))
         self.assertEqual(self.sql("SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover'", (root,)), before)
         self.committed(self.command("stack.cover", {"stands": "Still editable"},
                                     {"message_id": root}, {"cover_revision": pending["cover_revision"]}, actor="agent-a"))
