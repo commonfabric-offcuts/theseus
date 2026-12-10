@@ -14,6 +14,7 @@ const cases = [
   { label: 'paper-dark', launcher: chromium, width: 1280, scheme: 'dark' },
   { label: 'phone-light', launcher: webkit, width: 390, scheme: 'light' },
   { label: 'phone-dark', launcher: webkit, width: 390, scheme: 'dark' },
+  { label: 'phone-360', launcher: webkit, width: 360, scheme: 'light' },
   { label: 'phone-coarse', launcher: webkit, width: 834, scheme: 'light' },
 ];
 const separated = (one, other) => one.y + one.height <= other.y || other.y + other.height <= one.y ||
@@ -50,6 +51,23 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const chipBox = await chip.boundingBox();
       assert.ok(chipBox.width >= 44 && chipBox.height >= 44);
       assert.ok(chipBox.x >= 0 && chipBox.x + chipBox.width <= width && chipBox.y >= 0 && chipBox.y + chipBox.height <= 880);
+      if (width <= 390) {
+        const header = await chip.evaluate(button => {
+          const row = button.parentElement;
+          const controls = ['#rail-open', '.for-you-chip', '#things-open'].map(selector => {
+            const control = row.querySelector(selector);
+            const { x, y, width, height } = control.getBoundingClientRect();
+            return { x, y, width, height, label: control.textContent.trim(),
+              fits: control.scrollWidth <= control.clientWidth };
+          });
+          return { row: row.getBoundingClientRect().toJSON(), controls };
+        });
+        const { controls, row } = header;
+        assert.ok(controls[0].label.includes('Outcomes') && controls[2].label.includes('Pipeline & pages'));
+        assert.ok(controls.every(control => control.fits && control.height >= 44 &&
+          Math.abs(control.y - controls[0].y) < 1 && control.x >= row.left - 1 &&
+          control.x + control.width <= row.right + 1), JSON.stringify(header));
+      }
       await page.screenshot({ path: join(output, label + '-chip.png') });
 
       await chip.tap();

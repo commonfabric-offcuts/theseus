@@ -2048,6 +2048,32 @@ a.cover-wait-source:hover{text-decoration:underline}
   font-size: .85rem;
   font-weight: 650;
 }
+@media (max-width: 760px) {
+  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) {
+    flex-wrap: nowrap;
+    column-gap: .3rem;
+  }
+  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > #workspace-name {
+    min-inline-size: 0;
+    margin-inline-start: -.3rem;
+    text-indent: .3rem;
+  }
+  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > :is(#rail-open, #things-open, .for-you-chip) {
+    min-block-size: 44px;
+    padding-inline: .4rem;
+    font-size: clamp(.75rem, 3.25vw, .85rem);
+  }
+  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) .unread-count {
+    min-inline-size: 1.1rem;
+    margin-inline-start: .25rem;
+    padding-inline: .2rem;
+  }
+  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) #rail-open .outcome-light {
+    inline-size: .5rem;
+    block-size: .5rem;
+    margin-inline-start: .25rem;
+  }
+}
 dialog.for-you-sheet[open] {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
