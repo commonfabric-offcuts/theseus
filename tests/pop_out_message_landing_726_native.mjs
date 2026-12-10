@@ -206,7 +206,7 @@ try {
       const groupedRow = cover.locator(`[data-cover-wait-source="${root}"]`);
       await groupedRow.waitFor();
       await fold(cover);
-      await groupedWait.scrollIntoViewIfNeeded();
+      await groupedWait.click({ trial: true });
       const beforeCoverWait = await place();
       await groupedWait.click();
       await landed(cover, groupedRow, 'grouped-cover-wait');
