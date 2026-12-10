@@ -57,8 +57,8 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, refresh, jump, done, sourceTime }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, jump, done, sourceTime });
+  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
@@ -127,10 +127,15 @@ export class TopicHeaderBar {
     this.waitCount = this.make('span');
     this.waitWords.append(this.waitCount, this.make('span', 'topic-header-wait-detail', ' for you'));
     this.wait = this.button('', () => {
+      if (this.forYou) return this.forYou(this.wait);
       const target = this.askTarget ?? oldestCoverWait(this.coverWaits, id => this.sourceTime(id, this.topic));
       this.jump(target);
     }, 'topic-header-wait');
     this.wait.hidden = true;
+    if (this.forYou) {
+      this.wait.setAttribute('aria-haspopup', 'dialog');
+      this.wait.setAttribute('aria-expanded', 'false');
+    }
     this.waitMark = this.make('span', 'topic-header-wait-mark', '?');
     this.waitMark.setAttribute('aria-hidden', 'true');
     this.wait.append(this.waitMark, this.waitWords);

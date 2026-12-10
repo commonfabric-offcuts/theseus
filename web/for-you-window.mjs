@@ -1,6 +1,7 @@
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
+import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { forYouRow } from './for-you-row.mjs';
 import { readFailure } from './freshness.mjs';
@@ -11,6 +12,7 @@ import { routeHref, topicTarget } from './topic-navigation.mjs';
 const desktop = '(min-width: 761px) and (pointer: fine)';
 const phone = '(max-width: 760px), (pointer: coarse)';
 const refreshDelay = 180;
+const initialTopicPages = 2;
 const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
@@ -41,12 +43,19 @@ export class ForYouWindow {
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
+    this.readRows = new Set();
     this.count = 0;
     this.serial = 0;
     this.reload = reloader(async () => {
-      const more = this.wantsMore;
-      this.wantsMore = false;
-      if (!more || this.cursor != null) await this.load(more ? this.cursor : null, more);
+      const more = this.wantsMore, seeking = this.seekPending;
+      this.wantsMore = this.seekPending = false;
+      if (more && this.cursor == null) return;
+      if ((!seeking || more) && !await this.load(more ? this.cursor : null, more)) return;
+      while (this.needsTopicPage() && this.refreshTimer == null) {
+        const cursor = this.cursor;
+        --this.scope.searchPages;
+        if (!await this.load(cursor) || JSON.stringify(cursor) === JSON.stringify(this.cursor)) break;
+      }
     });
     const options = { signal: this.listeners.signal };
     const switchSurface = () => this.switchSurface();
@@ -66,18 +75,19 @@ export class ForYouWindow {
   switchSurface() {
     const focused = this.doc.activeElement;
     const writing = Boolean(this.list?.querySelector('.card-reply-composer:not([hidden])'));
+    const scoped = Boolean(this.scope && (this.sheet?.open || (this.frame && !this.frame.panel.hidden)));
     if (this.phone.matches) {
       const keepWriting = writing && this.frame && !this.frame.panel.hidden && !this.frame.state.folded;
       this.hideWindow();
       this.paint();
-      if (keepWriting) this.openSheet(focused, true);
+      if (scoped || keepWriting) this.openSheet(focused, true);
     } else {
       const keepWriting = writing && this.sheet?.open && this.desktop.matches;
       this.hidePhone();
       if (keepWriting) this.closed = null;
-      if (this.desktop.matches) this.paint(keepWriting);
+      if (this.desktop.matches) this.paint(scoped || keepWriting);
       else this.hideWindow();
-      if (keepWriting && this.frame && !this.frame.panel.hidden) {
+      if ((scoped || keepWriting) && this.frame && !this.frame.panel.hidden) {
         this.frame.state.folded = false;
         this.place();
         if (this.list.contains(focused)) focused.focus({ preventScroll: true });
@@ -88,7 +98,7 @@ export class ForYouWindow {
 
   refresh(delay = refreshDelay) {
     if (!this.available()) return;
-    this.wantsMore = false;
+    this.wantsMore = this.seekPending = false;
     this.win.clearTimeout(this.refreshTimer);
     this.refreshTimer = this.win.setTimeout(() => {
       this.refreshTimer = null;
@@ -110,8 +120,79 @@ export class ForYouWindow {
     if (root === this.root) return;
     this.root = root;
     ++this.serial;
-    for (const row of this.rows.values()) row.element.hidden = row.item.root_id === root;
+    for (const row of this.rows.values()) row.element.hidden = !this.showsRow(row);
     this.refresh();
+  }
+
+  setTopic(id, title, count) {
+    if (this.topic?.id === id && this.topic.title === title && this.topic.count === count) return;
+    if (this.scope && this.topic?.id !== id) {
+      this.finishScope();
+      this.hideSheet();
+      this.hideWindow();
+    }
+    this.topic = { id, title, count };
+    if (this.scope) this.paint();
+  }
+
+  openTopic(opener) {
+    if (!this.available() || !this.topic || this.fenced) return;
+    this.finishScope();
+    this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
+    this.closed = null;
+    opener.setAttribute('aria-expanded', 'true');
+    this.win.clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    if (this.phone.matches) this.openSheet(null, true);
+    else {
+      const frame = this.frame ?? this.create();
+      frame.state.folded = false;
+      this.paint();
+      if (!frame.panel.hidden) {
+        frame.raise();
+        frame.title.focus({ preventScroll: true });
+      }
+    }
+    this.seekTopicPage();
+  }
+
+  finishScope(restoreFocus = false) {
+    if (!this.scope) return false;
+    const { opener } = this.scope;
+    this.scope = null;
+    opener.setAttribute('aria-expanded', 'false');
+    if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
+    opener.focus({ preventScroll: true });
+    return true;
+  }
+
+  showScope(everywhere) {
+    if (!this.scope || this.scope.everywhere === everywhere) return;
+    this.scope.everywhere = everywhere;
+    this.paint();
+    this.list.parentElement.scrollTop = 0;
+    this.seekTopicPage();
+  }
+
+  needsTopicPage() {
+    return Boolean(this.scope?.searchPages && !this.scope.everywhere && this.cursor != null && this.topic.count &&
+      ![...this.rows.values()].some(row => this.readRows.has(rowId(row.item)) && !row.result && this.showsRow(row) && !row.item.release));
+  }
+
+  seekTopicPage() {
+    if (!this.needsTopicPage() || this.refreshTimer != null) return;
+    this.seekPending = true;
+    this.reload().catch(() => {});
+  }
+
+  scopeCounts(visible) {
+    const waits = visible.filter(row => !row.item.release && this.readRows.has(rowId(row.item)));
+    const here = waits.filter(row => row.item.topic_id === this.topic.id).length;
+    const complete = this.loaded && (this.cursor == null || waits.length >= this.count);
+    // A dismissed, open or peeled dossier can still count in the header.
+    // A partial list shows how many rows it knows about until it can place the rest.
+    return { here: complete ? String(here) : `${here}+`,
+      elsewhere: complete ? String(Math.max(0, this.count - here)) : `${waits.length - here}+` };
   }
 
   replyChanged(id) {
@@ -131,8 +212,10 @@ export class ForYouWindow {
     if (!same()) return;
     if (!Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
     const next = cursor === null ? new Map() : new Map(this.rows);
+    const readRows = cursor === null ? new Set() : this.readRows;
     for (const item of answer.items) {
       const id = rowId(item);
+      readRows.add(id);
       const old = this.rows.get(id);
       if (old?.result) {
         next.set(id, old);
@@ -155,8 +238,11 @@ export class ForYouWindow {
     this.count = answer.count;
     this.cursor = answer.next_cursor;
     this.rows = next;
+    this.readRows = readRows;
     this.fenced = false;
+    this.loaded = true;
     this.paint();
+    return true;
   }
 
   keepRow(row, superseded) {
@@ -189,6 +275,19 @@ export class ForYouWindow {
 
   mountRows(body) {
     if (!this.list) {
+      this.scopeBar = node(this.doc, 'div', 'for-you-scope');
+      this.scopeBar.setAttribute('role', 'group');
+      this.scopeBar.setAttribute('aria-label', 'Show For you');
+      this.topicButton = node(this.doc, 'button', '');
+      this.topicButton.onclick = () => this.showScope(false);
+      this.topicName = node(this.doc, 'span', 'for-you-scope-topic');
+      this.topicTally = node(this.doc, 'span', '');
+      this.topicButton.append(this.topicName, this.topicTally);
+      this.everywhereButton = node(this.doc, 'button', '');
+      this.everywhereButton.onclick = () => this.showScope(true);
+      this.scopeBar.append(this.topicButton, this.everywhereButton);
+      this.topicHeading = node(this.doc, 'h3', 'for-you-group');
+      this.elsewhereHeading = node(this.doc, 'h3', 'for-you-group');
       this.list = node(this.doc, 'div', 'for-you-list');
       this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
       this.empty.setAttribute('role', 'status');
@@ -208,7 +307,7 @@ export class ForYouWindow {
         } finally { this.moreRows.disabled = false; }
       };
     }
-    if (this.list.parentNode !== body) body.append(this.list, this.empty, this.moreRows);
+    if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
   }
 
   makeChip() {
@@ -229,6 +328,10 @@ export class ForYouWindow {
     this.sheetTitle = node(this.doc, 'h2', '');
     this.sheetTitle.id = 'for-you-sheet-title';
     this.sheetTitle.tabIndex = -1;
+    this.sheetMore = node(this.doc, 'button', 'for-you-sheet-more', '⋯');
+    this.sheetMore.setAttribute('aria-label', 'For you sheet actions');
+    this.sheetMore.setAttribute('aria-haspopup', 'menu');
+    this.sheetMore.onclick = () => this.more(this.sheetMore);
     const closer = node(this.doc, 'button', 'for-you-sheet-close', '✕');
     closer.setAttribute('aria-label', 'Close For you');
     const close = () => this.closeSheet().catch(this.notice);
@@ -238,7 +341,8 @@ export class ForYouWindow {
       event.preventDefault();
       close();
     });
-    header.append(this.sheetTitle, closer);
+    this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
+    header.append(this.sheetTitle, this.sheetMore, closer);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
     sheet.append(header, this.sheetBody);
     this.doc.body.append(sheet);
@@ -263,8 +367,9 @@ export class ForYouWindow {
     }
     if (!this.sheet?.open) return false;
     this.hideSheet();
-    if (!this.chip.hidden) this.chip.focus({ preventScroll: true });
-    else {
+    const restored = this.finishScope(true);
+    if (!restored && !this.chip.hidden) this.chip.focus({ preventScroll: true });
+    else if (!restored) {
       const title = this.phoneAnchor.closest('.topic-header')?.querySelector('#topic-title');
       if (title) {
         title.tabIndex = -1;
@@ -279,6 +384,7 @@ export class ForYouWindow {
     if (!this.sheet?.open) return;
     this.sheet.close();
     this.chip.setAttribute('aria-expanded', 'false');
+    this.menu?.close(false);
   }
 
   hidePhone() {
@@ -286,8 +392,8 @@ export class ForYouWindow {
     this.hideSheet();
   }
 
-  paintPhone(first) {
-    const showChip = Boolean(first);
+  paintPhone(first, visible, count) {
+    const showChip = Boolean(visible[0]);
     const label = this.count ? `For you · ${this.count}` : 'For you';
     if (showChip && !this.chip) this.makeChip();
     if (this.chip) {
@@ -295,8 +401,11 @@ export class ForYouWindow {
       if (this.chip.textContent !== label) this.chip.textContent = label;
     }
     if (!this.sheet?.open) return;
-    this.sheetTitle.textContent = label;
-    this.paintRows(first);
+    this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
+    this.sheetMore.hidden = !this.scope;
+    const title = count && count !== '0' ? `For you · ${count}` : 'For you';
+    if (this.sheetTitle.textContent !== title) this.sheetTitle.textContent = title;
+    this.paintRows(first, visible);
   }
 
   dockEdge(width) {
@@ -317,7 +426,7 @@ export class ForYouWindow {
     if (this.docked) {
       const { foot } = this.dockEdge(frame.state.width);
       const height = Math.min(Math.max(44, foot - 40), 460,
-        frame.header.offsetHeight + this.list.offsetHeight + this.empty.offsetHeight + this.moreRows.offsetHeight + 2);
+        frame.header.offsetHeight + this.scopeBar.offsetHeight + this.list.offsetHeight + this.empty.offsetHeight + this.moreRows.offsetHeight + 2);
       frame.place({ height });
     } else frame.place();
     this.changed();
@@ -334,35 +443,41 @@ export class ForYouWindow {
   paint(keepWriting = false) {
     if (this.fenced || !this.available()) return;
     const visible = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
-    const first = visible[0]?.item;
+    const here = row => row.item.topic_id === this.topic?.id;
+    const shown = this.scope ? visible.find(here) ?? (this.scope.everywhere ? visible[0] : null) : visible[0];
+    const first = shown?.item;
+    const count = this.scope && !this.scope.everywhere ? this.scopeCounts(visible).here : this.count;
     if (this.phone.matches) {
-      this.paintPhone(first);
+      this.paintPhone(first, visible, count);
       return;
     }
     if (this.closed && (!first || visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
     if (first && this.closed) return;
-    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting) return;
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope) return;
     const frame = this.frame ?? this.create();
+    const role = this.scope ? 'dialog' : 'group';
+    if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
     const wasHidden = frame.panel.hidden;
     frame.panel.hidden = false;
     if (wasHidden || !this.shown) {
       this.shown = true;
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
-    if (first) {
+    if (first || this.scope) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
-      frame.setName(this.count ? `For you · ${this.count}` : 'For you');
-      const peek = first.release ? first.wait.text : `${this.nameOf(first.wait.author_id)}: ${first.wait.text}`;
-      frame.byline.textContent = ` — ${peek}`;
+      frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
+      const peek = first ? (first.release ? first.wait.text : `${this.nameOf(first.wait.author_id)}: ${first.wait.text}`) : '';
+      const byline = peek ? ` — ${peek}` : '';
+      if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else {
       frame.setName('For you');
       frame.byline.textContent = ' — Nothing needs you';
     }
     this.mountRows(frame.body);
-    this.paintRows(first);
+    this.paintRows(first, visible);
     this.place();
-    if (!this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
+    if (!this.scope && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
       this.emptyTimer = this.win.setTimeout(() => {
         this.emptyTimer = null;
         if (this.empty.hidden || !this.frame) return;
@@ -375,17 +490,54 @@ export class ForYouWindow {
     }
   }
 
-  paintRows(first) {
-    this.empty.hidden = Boolean(first || [...this.rows.values()].some(row => row.result));
+  showsRow(row) {
+    return row.item.root_id !== this.root &&
+      (!this.scope || this.scope.everywhere || row.item.topic_id === this.topic.id);
+  }
+
+  paintRows(first, visible) {
+    const { scope } = this;
+    const rows = [...this.rows.values()];
+    const here = row => row.item.topic_id === this.topic.id;
+    const elements = rows.map(row => row.element);
+    let ordered = elements;
+    this.scopeBar.hidden = !scope;
+    if (scope) {
+      const { here: count, elsewhere } = this.scopeCounts(visible);
+      const headings = [[this.topicName, this.topic.title], [this.topicTally, ` · ${count}`],
+        [this.everywhereButton, `Everywhere · ${this.count}`],
+        [this.topicHeading, `${this.topic.title} · ${count}`],
+        [this.elsewhereHeading, `Elsewhere · ${elsewhere}`]];
+      for (const [label, words] of headings) {
+        if (label.textContent !== words) label.textContent = words;
+      }
+      this.setScopePressed(this.topicButton, !scope.everywhere);
+      this.setScopePressed(this.everywhereButton, scope.everywhere);
+      if (scope.everywhere) ordered = [this.topicHeading, ...rows.filter(here).map(row => row.element),
+        this.elsewhereHeading, ...rows.filter(row => !here(row)).map(row => row.element)];
+    }
+    this.empty.hidden = Boolean(first || (scope && (!this.loaded || this.cursor != null)) ||
+      rows.some(row => row.result && this.showsRow(row)));
     this.moreRows.hidden = this.cursor == null;
-    const ordered = [...this.rows.values()];
-    for (const [index, row] of ordered.entries()) {
-      row.element.hidden = row.item.root_id === this.root;
-      if (row.element !== this.list.children[index]) this.list.insertBefore(row.element, this.list.children[index] ?? null);
+    for (const row of rows) {
+      const hidden = !this.showsRow(row);
+      if (row.element.hidden !== hidden) row.element.hidden = hidden;
     }
+    const focused = this.doc.activeElement;
+    for (const [index, element] of ordered.entries()) {
+      if (element !== this.list.children[index]) this.list.insertBefore(element, this.list.children[index] ?? null);
+    }
+    const retained = new Set(ordered);
     for (const element of [...this.list.children]) {
-      if (!ordered.some(row => row.element === element)) element.remove();
+      if (!retained.has(element)) element.remove();
     }
+    if (focused !== this.doc.activeElement && this.list.contains(focused) && focused.getClientRects().length)
+      focused.focus({ preventScroll: true });
+  }
+
+  setScopePressed(button, pressed) {
+    const value = String(pressed);
+    if (button.getAttribute('aria-pressed') !== value) button.setAttribute('aria-pressed', value);
   }
 
   key(item) {
@@ -522,9 +674,11 @@ export class ForYouWindow {
   }
 
   more(anchor) {
-    this.menu = openMessageMenu({ anchor, label: 'For you', selectRow: false,
-      items: [{ label: 'Snap back', glyph: 'down', disabled: this.docked,
-        act: () => { this.docked = true; this.place(); } }] });
+    const items = this.sheet?.open && this.scope
+      ? [{ label: 'Show this topic', glyph: 'feed', disabled: !this.scope.everywhere, act: () => this.showScope(false) },
+        { label: 'Show everywhere', glyph: 'all', disabled: this.scope.everywhere, act: () => this.showScope(true) }]
+      : [{ label: 'Snap back', glyph: 'down', disabled: this.docked, act: () => { this.docked = true; this.place(); } }];
+    this.menu = openMessageMenu({ anchor, label: 'For you', selectRow: false, items });
   }
 
   async close() {
@@ -533,6 +687,7 @@ export class ForYouWindow {
     }
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
     this.hideWindow();
+    this.finishScope(true);
   }
 
   hideWindow() {
@@ -544,17 +699,20 @@ export class ForYouWindow {
   fence() {
     this.fenced = true;
     ++this.serial;
+    this.finishScope();
     this.hidePhone();
     this.hideWindow();
   }
 
   dispose() {
     this.listeners.abort();
+    this.finishScope();
     this.stop?.();
     this.win.clearTimeout(this.refreshTimer);
     this.win.clearTimeout(this.emptyTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
     this.sizes?.disconnect();
+    this.stopOutsideSheet?.();
     this.menu?.close(false);
     this.frame?.panel.remove();
     this.sheet?.remove();
