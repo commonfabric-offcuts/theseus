@@ -7141,12 +7141,13 @@ test('894 openNotebook routes desktop windows, explicit docks and full-screen to
   const windows = { current: () => true, desktop: { matches: true }, windows: new Map(), leaving: new Map(),
     close: () => {}, open: (id, options) => calls.push(['window', id, options]),
     openMobile: (id, options) => calls.push(['mobile', id, options]) };
-  const open = new Function('notebookSheetOf', 'notebookWindowsOf', 'openDestination', 'reader', 'notebookSheet',
-    body + '\nreturn openNotebook;')(() => sheet, () => windows, (route, label) => calls.push(['page', route, label]), null, null);
+  const open = new Function('notebookSheetOf', 'notebookWindowsOf', 'reader', 'notebookSheet',
+    body + '\nreturn openNotebook;')(() => sheet, () => windows, null, null);
+  windows.windows.set('existing', {});
   await open('existing'); assert.equal(calls[0][0], 'window');
-  await open('new', { beside: true, mode: 'text' }); assert.equal(calls[1][0], 'sheet');
+  await open('new', { mode: 'text' }); assert.deepEqual(calls[1], ['sheet', 'new', { beside: true, mode: 'text' }]);
   sheet.canDock = () => false;
-  await open('card', { beside: true, mode: 'cards' }); assert.deepEqual(calls[2][1], { kind: 'cards', id: 'card' });
+  await open('card', { mode: 'cards' }); assert.deepEqual(calls[2], ['sheet', 'card', { beside: true, mode: 'cards' }]);
   windows.desktop.matches = false;
   await open('phone', { beside: true, mode: 'text' }); assert.equal(calls[3][0], 'mobile');
 });
