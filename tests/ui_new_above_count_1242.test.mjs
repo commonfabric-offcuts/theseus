@@ -13,7 +13,7 @@ const observerStart = source.indexOf('const cardsSeen =');
 const observerEnd = source.indexOf('function revokeMedia()', observerStart);
 assert.ok(observerStart >= 0 && observerEnd > observerStart, 'actual visibility callback boundaries');
 const observerCode = source.slice(observerStart, observerEnd);
-const geometryStart = source.indexOf('function onScreen(');
+const geometryStart = source.indexOf('function readingFeedTop(');
 const geometryCode = source.slice(geometryStart, observerStart);
 const eligibilityStart = source.indexOf('function readingAllowed()');
 const readStart = source.indexOf('function noteRead()');
@@ -28,7 +28,9 @@ function fixture() {
   list.getBoundingClientRect = () => { columnReads++; return { left: 40 }; };
   const records = new Map(), entries = new Map(), flags = { authority: false, geometry: false, unavailable: false, unfocused: false };
   const writing = { text: 'Exact draft', selection: [2, 5] }; doc.activeElement = writing;
-  const ports = { messageWindows: null, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
+  const desktopTopicBar = { get visible() { return !!flags.pinned; },
+    bar: { getBoundingClientRect: () => ({ bottom: 48 }) } };
+  const ports = { desktopTopicBar, feedViewportTop: () => 48, messageWindows: null, document: doc, innerHeight: 800, retired: false, readingStopped: false, seenEntries: new Map(), cardObserver: null, middleObserver: null, topicUnavailable: false,
     authorityReviewPending: () => flags.authority, topic: { id: 'topic' }, bootstrap: { actor: 'viewer' },
     cardIn: entry => entry, drawnRevision: () => 1, revisionOf: () => 1,
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
@@ -190,4 +192,21 @@ test('1242 stale true observer event preserves the offer until current geometry 
  card.top=0; observe([{target:card,isIntersecting:true}]);
  assert.equal(f.counts().geometryReads,2,'one existing read measurement per pass, no duplicate scan');
  assert.equal(f.api.offers.has('stale'),false); assert.deepEqual(f.reports, [['topic', 1, 1, [], new Map([[1, { id: 'stale', revision: 1 }]])]]);
+});
+
+test('747 the pinned bar keeps a covered arrival out of the read report', () => {
+  const f = fixture(), card = f.add('covered');
+  f.flags.geometry = f.flags.pinned = true;
+  card.getBoundingClientRect = () => ({ top: card.top, bottom: card.top + 40, height: 40 });
+  f.api.paintNewAbove();
+  const visible = f.api.cardsSeen(f.halfShown, entry => entry.isIntersecting);
+  const intersection = [{ target: card, isIntersecting: true }];
+  card.top = 2;
+  visible(intersection);
+  assert.equal(f.api.offers.has('covered'), true);
+  assert.deepEqual(f.reports, []);
+  card.top = 50;
+  visible(intersection);
+  assert.equal(f.api.offers.has('covered'), false);
+  assert.deepEqual(f.reports, [['topic', 1, 1, [], new Map([[1, { id: 'covered', revision: 1 }]])]]);
 });
