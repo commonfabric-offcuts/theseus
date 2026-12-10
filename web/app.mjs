@@ -1000,7 +1000,7 @@ function changed(editor) {
 // person's own are never reported.
 function readingAllowed() {
   return !readingStopped && !retired && !registry?.disposed && !unreadLandingBusy && !$('main').inert && readThrough && topic && !topicUnavailable &&
-    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open && !forYouWindow?.sheet?.open &&
+    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open && !$('for-you-sheet')?.open &&
     document.visibilityState === 'visible' && document.hasFocus();
 }
 function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWindows : null) {
