@@ -192,7 +192,9 @@ try {
       await pillWait.click();
       await landed(cover, target, 'cover-pill');
 
+      const coverChoice = page.waitForResponse(response => response.url().endsWith('/api/command') && isChoice(response.request()));
       await target.getByRole('button', { name: /South room/ }).click();
+      assert.equal((await (await coverChoice).json()).status, 'committed');
       await titleWait.waitFor({ state: 'hidden' });
       await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root,
         operation_id: topic + '-unlinked-cover-wait', args: {
@@ -201,10 +203,12 @@ try {
         } });
       const groupedWait = waiting.locator('.topic-state.mine');
       await groupedWait.waitFor();
+      const groupedRow = cover.locator(`[data-cover-wait-source="${root}"]`);
+      await groupedRow.waitFor();
       await fold(cover);
+      await groupedWait.scrollIntoViewIfNeeded();
       const beforeCoverWait = await place();
       await groupedWait.click();
-      const groupedRow = cover.locator(`[data-cover-wait-source="${root}"]`);
       await landed(cover, groupedRow, 'grouped-cover-wait');
       assert.equal(await place(), beforeCoverWait, 'a grouped wait in a cover window leaves the feed in place');
       assert.deepEqual(faults, []);
