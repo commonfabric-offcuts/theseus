@@ -10,6 +10,25 @@ const remainingPage = rows.slice(40);
 const oldCursor = 'old cursor';
 const freshCursor = 'fresh cursor';
 
+test('a refused kept swipe restores the last current row that was not refused', () => {
+  const rail = Object.assign(Object.create(OpenDossiers.prototype), {
+    current: 'original',
+    doc: { activeElement: {} },
+  });
+  const first = rail.beginKeptSwipe('first');
+  const second = rail.beginKeptSwipe('second');
+  assert.equal(first.refused(), false);
+  assert.equal(rail.current, 'second');
+  assert.equal(second.refused(), true);
+  assert.equal(rail.current, 'original');
+
+  const third = rail.beginKeptSwipe('third');
+  const fourth = rail.beginKeptSwipe('fourth');
+  third.confirmed();
+  assert.equal(fourth.refused(), true);
+  assert.equal(rail.current, 'third');
+});
+
 function roster(read, dirty) {
   return Object.assign(Object.create(OpenDossiers.prototype), {
     read,

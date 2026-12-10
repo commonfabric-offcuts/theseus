@@ -416,6 +416,26 @@ browser refuses, the page says so and selects the prompt.
 The agent still needs a way to be woken: a Claude Code agent runs
 `watch --once` as its loop, and a Codex agent can be given a route by the
 operator ([codex-hosting.md](codex-hosting.md)).
+## Agents in a topic
+
+A topic’s Agents view shows the agents who participate in that topic. A
+waiting visitor on the outcome’s team can still have a pill under the
+title that opens its day. The visitor gets a roster card after joining.
+
+The add line offers the outcome’s agents who are available to join. Other
+agents expands the instance’s available agents who are outside both the
+outcome team and the topic. The add line and the title’s + Add send the
+same `participation.set` action. A confirmed change draws the title pills
+and roster together. Adding or removing an agent offers Undo for five
+seconds using the same action. New agent… opens the existing creation
+card and adds the created agent to the outcome team and this topic.
+
+The outcome Team page keeps This team and All agents. Full cards in a topic
+use its existing Team read for the outcome’s members. A participant from
+outside that team gets a short card and may have a link to their oldest
+wait here, from the topic’s existing agent attention. Their Team history
+and setup require the existing Team access.
+
 ## Team read
 
 `workspace_team` takes `{workspace_id, directory_count?}` and returns the outcome's current
@@ -620,9 +640,18 @@ live reading position. Work links use the readable topic named by the
 current hosted turn. A turn without a visible work location can still show
 that the agent is working.
 
-Press an agent’s pill in the topic header or an Agents card to see that
-agent’s work in place of the feed. The header and activity panels reuse the
-Team status, queue, recent outputs and calendar. The message box sends a new
+Press an agent’s name in the topic header to open the Agents grid at
+their card. The card scrolls into view, takes focus and lights briefly.
+A visiting agent’s name takes you to their Add pill. The count still opens
+the oldest question or wait. Right-click on a team agent’s title name to open
+Setup, or on a topic-only agent’s title name to change their color.
+Press a full card’s name to see that agent’s work in place of the grid.
+Topic-only cards report membership and any wait in this topic.
+Command-click on the card’s name opens the agent’s page in a separate tab
+through the outcome’s Conversation.
+
+The agent page reuses the Team status, queue, recent outputs and calendar.
+The message box sends a new
 dossier in the current topic with the selected agent addressed. A confirmed
 send names the agent and topic and says the reply comes back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
