@@ -5223,7 +5223,9 @@ function learnQuestionWithdrawal({ message_id, withdrawal }) {
 }
 function learnMessageRemoval({ message_id, removal }) {
   if (reader.pendingSource?.source.source_ref.id === message_id) {
-    registry.cancelOpen(); reader.finishClose();
+    registry.cancelOpen();
+    reader.finishClose();
+    status('This message was removed.');
   }
   questionStates?.remove(message_id);
   if (typeof removeChoiceReply === 'function') removeChoiceReply(message_id);
@@ -5486,7 +5488,9 @@ async function messageEdited(key, version, read, current) {
   if (done === false || !current()) return done;
   const preview = reader.pendingSource?.source;
   if (preview?.source_ref?.id === id && revisionOf(preview) < version) {
-    registry.cancelOpen(); reader.finishClose();
+    registry.cancelOpen();
+    reader.finishClose();
+    status('This message was edited. Open it again for the new words.');
   }
   if (attention?.last?.latest_addressed?.some(row => row?.message?.id === id)) attention.refresh();
   const p = registry.current;
