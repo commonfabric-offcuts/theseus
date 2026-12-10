@@ -3,6 +3,8 @@ from __future__ import annotations
 """Automatic source-item cover rows, through real synthetic Core commands."""
 
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from test_pipeline_steering import PipelineCase
 from tests.historical_fixture import untimed_operation_fixture
@@ -64,7 +66,6 @@ class ShippedPreviewCase(Fixture):
                    waiting=list(waiting))
 
     def ship(self, release, *items, deployed_at=None):
-        from datetime import datetime, timezone
         record = {"release": release, "commit": "%040x" % release, "items": list(items),
                   "deployed_at": deployed_at or datetime.now(timezone.utc).isoformat(), "source": "deploy"}
         self.assertTrue(self.store.record_release(record)["recorded"])
@@ -76,6 +77,91 @@ class ShippedPreviewCase(Fixture):
         return (topic["counts"]["waiting_by_author"].get("agent-a", {}).get("count", 0),
                 team["waiting_on_you"].get("agent-a", {}).get("count", 0),
                 outline["items"][0]["cover_waiting"])
+
+    def test_release_payload_has_a_live_line_without_an_owner_wait(self):
+        from aim_next.cli_covers import cover_lines
+        from test_release_cards_1288 import payload as release_card
+
+        self.committed(self.on(ships_in_releases=True))
+        self.topic("release-notes")
+        root = self.post("Ship the result")
+        source = self.post("Release 9 is live", actor="agent-a", reply_to=root)
+        item = self.file("Ship the result", root)
+        card = self.committed(self.command(
+            "release_card.create", {"payload": release_card(commit="%040x" % 9),
+                                    "divergence_reason": "A distinct synthetic release"},
+            target={"topic_id": "release-notes"}))["message_id"]
+        self.ship(9, item)
+        self.committed(self.command("release_card.update", {"payload": release_card(commit="%040x" % 9, state="live")},
+                                    target={"message_id": card}, expected={"message_revision": 1}))
+        link = "?topic=release-notes&message=" + card
+
+        for waits in [[], [{"text": "Review the delivery", "default": "Keep working", "message_id": source}]]:
+            self.cover(root, payload={"text": "Live in Release 9", "message_id": source, "link": link, "kind": "release"},
+                       waiting=waits)
+            for scope in ({}, {"workspace_id": "w1"}):
+                inbox = self.store.view("owner", "for_you", dict(scope, window=True))
+                self.assertEqual(inbox["count"], 0, inbox)
+            self.assertEqual(self.waiting(), (0, 0, 0))
+            cover = self.shown(root)["cover"]
+            self.assertEqual(cover["waiting"], [])
+            self.assertIsNone(cover["payload"]["done"])
+            self.assertEqual(cover["payload"]["shipment"],
+                             {"release": 9, "workspace_id": "w1", "topic_id": "release-notes", "message_id": card})
+            self.assertNotIn("payload proposed", "\n".join(cover_lines(root, 1, cover, "owner")))
+            entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+            row = next(entry for entry in entries if entry["root_id"] == root)
+            self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 9"))
+
+        self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": source}, {"thumb_revision": 0}))
+        cover = self.shown(root)["cover"]
+        self.assertEqual(cover["payload"]["done"]["how"], "thumb")
+        self.assertEqual(cover["payload"]["shipment"]["release"], 9)
+        other = self.post("Check the wording too", actor="agent-a", reply_to=root)
+        self.cover(root, waiting=[{"text": "Check the wording", "default": "Keep it", "message_id": other}])
+        self.assertEqual(self.waiting(), (1, 1, 1))
+
+    def test_mention_of_an_unrelated_release_keeps_only_the_authored_delivery(self):
+        from aim_next.cli_covers import cover_lines
+
+        self.committed(self.on(ships_in_releases=True))
+        released = self.post("Desktop scope")
+        self.ship(9, self.file("Desktop scope", released))
+        root = self.post("Phone scope")
+        text = "Release 9 shipped the desktop scope. The phone work is still pending."
+        source = self.post(text, actor="agent-a", reply_to=root)
+        link = "https://example.test/phone-draft"
+        self.cover(root, payload={"text": text, "message_id": source, "link": link, "kind": "release"},
+                   waiting=[{"text": "Review the delivery", "default": "Keep working", "message_id": source}])
+
+        cover = self.shown(root)["cover"]
+        self.assertNotIn("shipment", cover["payload"])
+        self.assertEqual((cover["payload"]["text"], cover["payload"]["link"]), (text, link))
+        lines = "\n".join(cover_lines(root, 1, cover, "owner"))
+        self.assertIn(text, lines)
+        self.assertNotIn("Live in Release 9", lines)
+        entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(entry for entry in entries if entry["root_id"] == root)
+        self.assertEqual((row["waits"], row["stage"]), (False, "Release"))
+        self.assertEqual(self.waiting(), (0, 0, 0))
+        self.assertEqual(self.store.view("owner", "for_you", {"window": True})["count"], 0)
+
+    def test_late_pinned_preview_uses_the_message_time(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("A linked design")
+        item = self.file("Ship the design", root)
+        deployed = datetime.now(timezone.utc) - timedelta(minutes=1)
+        with patch("aim_next.conversation._now_ms", return_value=int(deployed.timestamp()*1000) - 1000):
+            preview = self.post("Preview before shipment", actor="agent-a", reply_to=root)
+        self.ship(1, item, deployed_at=deployed.isoformat())
+        self.deliver(root, preview)
+        self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["release"], 1)
+        self.assertEqual(self.waiting(), (0, 0, 0))
+
+        newer = self.post("Preview after shipment", actor="agent-a", reply_to=root)
+        self.deliver(root, newer, kind="page")
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        self.assertEqual(self.waiting()[:2], (1, 1))
 
     def test_verified_release_settles_the_visible_dossier_for_its_owner_without_an_act(self):
         from aim_next.cli_covers import cover_lines
