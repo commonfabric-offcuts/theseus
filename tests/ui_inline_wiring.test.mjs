@@ -1887,7 +1887,7 @@ test('the Review list acts on the writing registered under its key, even one rep
 // as it starts, handing the shell its own way to open a place and to retire.
 test('the page begins its run of the shell as it starts, with its own way to open a place and to retire', () => {
   const begun = [];
-  fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {} } });
+  fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {} } });
   assert.equal(begun.length, 1, 'once, as the page starts');
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
@@ -1898,7 +1898,7 @@ test('the page begins its run of the shell as it starts, with its own way to ope
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
   for (const open of [null, 'reader', 'new-message-sheet']) {
     const begun = [], stayed = [], scrolled = [];
-    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, stayed: () => stayed.push('stayed') } });
+    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {}, stayed: () => stayed.push('stayed') } });
     if (open) f.get(open).open = true;
     f.get('topic-navigation-status').scrollIntoView = how => scrolled.push(JSON.stringify(how));
     const why = Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
@@ -1914,7 +1914,7 @@ test('a move the guard let go, refused as it is made, says why the page stayed w
 test('a move that found another build says Theseus updated with a Reload that reloads, by the topic line and in the Reader or New message sheet that is open', () => {
   for (const open of [null, 'reader', 'new-message-sheet']) {
     const begun = [], reloads = [], scrolled = [];
-    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {} } });
+    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {} } });
     if (open) f.get(open).open = true;
     f.get('topic-navigation-status').scrollIntoView = how => scrolled.push(JSON.stringify(how));
     begun[0].updated(() => reloads.push('reload'));

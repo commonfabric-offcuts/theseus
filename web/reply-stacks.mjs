@@ -487,7 +487,7 @@ export function lineSeq(list, seq) {
 // earlier replies (875); an already-opened row stays as the reader left it.
 // open: the dossier is drawn open whatever its level, as a topic's unread
 // count lands on a message (item 613), so the row is expanded as far as it.
-export function reveal(entry, { full = false, open = false, record: showRecord = false } = {}) {
+export function reveal(entry, { full = false, open = false, record: showRecord = false, loadCoverHistory = true } = {}) {
   const feed = entry?.closest?.('#messages');
   if (feed && states.has(feed)) {
     const state = stackState(feed);
@@ -544,7 +544,11 @@ export function reveal(entry, { full = false, open = false, record: showRecord =
     state.here.set(own, mark); state.on?.landedBelow?.(own, mark); changed = true;
   }
   if (openingRecord && stack && state.on?.readCoverRevisions && hasDossierRecord(state, stack)) {
-    void loadCoverRevisions(section, stack, state);
+    if (loadCoverHistory) void loadCoverRevisions(section, stack, state);
+    else {
+      coverHistoryOf(section);
+      state.again();
+    }
   } else if (changed) state.again();
   return state.on?.entryFor?.(own) ?? entry;
 }
@@ -1622,17 +1626,19 @@ function renameField(section, stack, head, { state, doc }) {
   // edited: the person typed in it, so what it saves is theirs, though it
   // read the same when it opened (item 470).
   let done = false, saving = false, edited = false;
-  input.addEventListener('input', () => { edited = true; });
+  const markWriting = () => input.toggleAttribute('data-unprotected-writing', edited || saving);
+  input.addEventListener('input', () => { edited = true; markWriting(); });
   const finish = async save => {
     if (done || saving) return;
     saving = true; input.readOnly = true;
+    markWriting();
     try {
       if (save) { const saved = state.on?.renamed?.(stack, input.value, { edited }); if (saved?.then) await saved; }
       if (p.rename !== field || state.renaming !== stack.id) return;
       done = true; state.renaming = null; p.rename = null; field.remove();
       if (save) state.on?.renameFinished?.(stack); else state.on?.cancelled?.(stack);
     } catch (error) { if (p.rename === field && state.renaming === stack.id) { hint.textContent = error.message; input.focus(); } }
-    finally { saving = false; input.readOnly = false; }
+    finally { saving = false; input.readOnly = false; markWriting(); }
   };
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -1658,14 +1664,19 @@ function paintUnreadDisclosure(button, count, open) {
   button.setAttribute('aria-expanded', String(open));
 }
 
-async function loadCoverRevisions(section, stack, state) {
+function coverHistoryOf(section) {
   const partsOfStack = parts.get(section);
-  const history = partsOfStack.coverHistory ??= { items: [], cursor: null, loading: false, failed: false };
+  return partsOfStack.coverHistory ??= { items: [], cursor: null, loading: false, failed: false, unloaded: true };
+}
+
+async function loadCoverRevisions(section, stack, state) {
+  const partsOfStack = parts.get(section), history = coverHistoryOf(section);
   if (history.loading) return;
   const current = () => section.isConnected && state.recordOpen.has(stack.id) && partsOfStack.coverHistory === history;
   const args = { message_id: stack.id, ...(history.cursor !== null && { cursor: history.cursor }) };
   history.loading = true;
   history.failed = false;
+  history.unloaded = false;
   state.again();
   try {
     const page = await state.on.readCoverRevisions(args);
@@ -2301,7 +2312,7 @@ function paintStack(section, stack, byId, context) {
   }
   if (!arrival && !grouped && !state.only && (level === 'open' || record === true)) rows = editMarkerRows(rows, stack, earlierReplies);
   const history = p.coverHistory, previousHistoryControl = p.lines.get('earlier-cover-revisions');
-  const hasHistoryControl = history && (history.failed || history.cursor !== null || history.loading && previousHistoryControl);
+  const hasHistoryControl = history && (history.unloaded || history.failed || history.cursor !== null || history.loading && previousHistoryControl);
   const historyFocus = previousHistoryControl && previousHistoryControl === doc.activeElement && !hasHistoryControl;
   const { rows: coverRows, writers } = coverRevisionGroups(section, stack, history?.items ?? [], context);
   if (hasHistoryControl) {
@@ -2311,7 +2322,7 @@ function paintStack(section, stack, byId, context) {
       return button;
     });
     more.setAttribute('aria-disabled', String(history.loading));
-    more.textContent = history.loading ? 'Loading cover changes…' : history.failed ? 'Retry cover changes' : 'Show earlier cover changes';
+    more.textContent = history.loading ? 'Loading cover changes…' : history.failed ? 'Retry cover changes' : history.unloaded ? 'Show cover changes' : 'Show earlier cover changes';
     more.onclick = () => { void loadCoverRevisions(section, stack, state); };
     coverRows.push(more);
   } else if (history?.loading) {

@@ -88,16 +88,16 @@ function chosenHeight(win, editor) {
   return undefined;
 }
 
-// Reveal replies on open or focus. The phone For you sheet owns its scroll,
-// while a reply docked in the feed moves with the page.
+// Reveal replies within the For you window or sheet, or in the page for a
+// reply docked in the feed.
 export function revealCardReply(field, win = globalThis.window) {
   if (!field?.closest?.('#reader[data-card-reply], .card-reply-composer')) return;
   const box = field.closest('.field-box');
   if (!box?.getClientRects().length) return;
-  const sheetBody = box.closest?.('.for-you-sheet-body');
-  if (sheetBody) {
+  const forYouBody = box.closest?.('.for-you-sheet-body') ?? forYouWindowBody(box);
+  if (forYouBody) {
     const composer = box.closest('.composer');
-    revealWithin(sheetBody, box, composer && sendButton(composer));
+    revealWithin(forYouBody, box, composer && sendButton(composer));
     return;
   }
   const rect = box.getBoundingClientRect(), vv = win.visualViewport;
@@ -105,8 +105,13 @@ export function revealCardReply(field, win = globalThis.window) {
   if (rect.top < top || rect.bottom > bottom) win.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
 }
 
+function forYouWindowBody(element) {
+  const body = element.closest?.('.floating-window-body');
+  return body?.parentElement?.classList.contains('for-you-window') ? body : null;
+}
+
 function revealForYouReply(element) {
-  const body = element.closest?.('.for-you-window > .floating-window-body');
+  const body = forYouWindowBody(element);
   if (body) revealWithin(body, element);
 }
 

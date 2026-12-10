@@ -192,6 +192,13 @@ export class OutlineRail {
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.listen = listen;
     this.phoneMedia.addEventListener?.('change', () => this.paint());
+    const scrollport = host.closest('.rail');
+    if (scrollport) {
+      const ownScroll = () => { this.savedScrollTop = null; };
+      for (const type of ['pointerdown', 'wheel', 'keydown']) {
+        scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
+      }
+    }
     this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
     this.menus = new OutlineMenus(this);
     this.starMove = 0;
@@ -258,6 +265,7 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
+    this.savedScrollTop = null;
     this.menus.reset();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
@@ -452,6 +460,7 @@ export class OutlineRail {
     this.snapshotKey = null;
     this.savedProjection = null;
     this.savedTopicPages = null;
+    this.savedScrollTop = null;
     this.dossiers.saved = null;
     this.notebookStars.saved = null;
   }
@@ -475,7 +484,7 @@ export class OutlineRail {
   saveSnapshot() {
     if (!this.tabStorage) return;
     clearTimeout(this.snapshotTimer);
-    if (!this.handles || !this.listRead || !this.pages.started || this.failed) return;
+    if (!this.handles || !(this.listRead || this.restored) || !this.pages.started || this.failed) return;
     if (this.sessionFenced() || this.snapshotKey !== outlineSnapshotKey(this.bootstrap, this.sessionMarker())) {
       this.clearSnapshot();
       return;
@@ -495,7 +504,8 @@ export class OutlineRail {
     }
     writeOutlineSnapshot(this.tabStorage, this.snapshotKey, this.readOutcomesKey ?? this.bootstrap.outline_version,
       { outcomes: snapshotPage(this.pages), topics,
-        dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known) });
+        dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known),
+        scrollTop: this.phone ? undefined : this.savedScrollTop ?? this.host.closest('.rail')?.scrollTop });
   }
   initialize(bootstrap, pageMax = PAGE) {
     this.confirmSnapshot(bootstrap);
@@ -509,6 +519,7 @@ export class OutlineRail {
     this.restored = Boolean(this.savedProjection);
     this.pages = this.savedProjection?.outcomes ?? new WorkspacePages(bootstrap.instance_id);
     this.savedTopicPages = this.savedProjection?.topics;
+    this.savedScrollTop = this.savedProjection?.scrollTop ?? null;
     if (this.savedProjection) {
       book.learn(scopeOf(null), this.pages.order);
       const known = new Set();
@@ -585,7 +596,7 @@ export class OutlineRail {
         this.clearRows();
         this.pages = this.pages.empty();
       }
-      this.failed = error; this.listRead = true; this.paint(); return false;
+      this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
     this.listRead = true;
     this.restored = false;
@@ -606,6 +617,7 @@ export class OutlineRail {
     // (including More/visible-row sync) which may predate the changed window.
     const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
       ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
+    if (mine()) this.restoreSnapshotScroll(true);
     return firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
   }
   async loadCounts(view, handles, mine) {
@@ -1088,6 +1100,16 @@ export class OutlineRail {
       } });
     const close = lineFromButton({ button: this.newOutcome, after: this.newOutcome.closest('.ol-heading'), line });
   }
+  restoreSnapshotScroll(settled = false) {
+    const saved = this.savedScrollTop;
+    if (saved == null) return;
+    const rail = this.phone ? null : this.host.closest('.rail');
+    // Early paints can have only part of the rail mounted. Writing too soon
+    // clamps the offset. Allow a clamp once the first refresh has settled.
+    if (rail && !settled && (!rail.clientHeight || rail.scrollHeight - rail.clientHeight < saved)) return;
+    if (rail) rail.scrollTop = saved;
+    this.savedScrollTop = null;
+  }
   // Everything the outline says, as it now stands. Rows are kept and only
   // their words change; an outcome's place is its place in the list Core gives.
   paint() {
@@ -1173,6 +1195,7 @@ export class OutlineRail {
     this.publishTopics();
     this.dimming.paintRows();
     for (const outcome of this.outcomes.values()) outcome.fold.soon();
+    this.restoreSnapshotScroll();
     this.scheduleSnapshot();
   }
   waitingCountFor(items) {

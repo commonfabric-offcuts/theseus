@@ -524,6 +524,25 @@ On a saved-place reload, synchronous repaints restore the saved dossier's
 viewport offset while reply editors mount. These repaints still record live
 arrivals and offer newly arrived messages outside the top of the viewport.
 
+## Jump to a counted arrival (716)
+
+The directional new-message pill uses the arrivals already offered in this
+feed. A press goes to the first counted arrival below in feed order. When the
+next arrival is above, including at the end of the feed, the arrow points up.
+The feed brings the first lines into view with 12 pixels of clearance and
+uses instant motion when the reader asks for reduced motion. It opens the
+loaded Record at a folded arrival or raises and focuses its existing message
+window. Opening a loaded arrival adds no history read.
+
+The count loses an individual arrival when its top is reached in a jump or
+when the usual reading rule sees it. The pill stays centred above the
+composer, with a .75rem gap and enough room for the feed count and reactions.
+When New above is also visible, both pills share one centred row in the
+composer dock. Each direction keeps its own destination and the question
+at the top stays clear. The room closes
+without shifting the reader's current position.
+
+
 ## Opening a topic by dossier
 
 `topic_opening {topic_id}` opens a canonical topic in one authenticated
