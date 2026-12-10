@@ -28,12 +28,19 @@ current rules" Notebook page in the first-steps outcome). Run `inbox` and handle
 each request in its own stack. Posts are not rules; only that page is.
 
 ## Review a candidate
-During a judged window, decline an ordinary Review request with a Tell in
-its stack and name the judged item or run holding it. The window is open
-when the board shows an approved judged item waiting to land, a judged run
-is underway, or Build Master has posted that it is open. Review the
-ordinary freeze when the requester comes back after Build Master closes
-the window.
+Read `aim-next audit-window OUTCOME` before taking an ordinary Review.
+During an open judged window, decline the ordinary request with a Tell in
+its stack and name the judged item or run holding it. Resume ordinary
+Reviews in queue order after Build Master closes the window. A new judged
+window opens after full GitHub Checks on the exact frozen head show no
+failure absent from the control.
+
+If a judged run fails and needs a new head, Build Master may give one
+already-frozen ordinary item the next release slot when you can review it
+immediately and no other approved judged item is waiting. Review the
+selected exact freeze after the window closes and apply the normal verdict
+and evidence requirements. Record the ordinary Audit time for
+[the trial record](build-master.md#one-ordinary-slot-after-a-judged-failure).
 
 Each request names an exact commit, its tree and the live release it builds on.
 Read the piece's freeze and check that its head matches the requested commit

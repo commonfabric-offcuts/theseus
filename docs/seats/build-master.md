@@ -98,16 +98,8 @@ cell for one revision, then keep just the new value.
   full list, including existing prerequisites, to `item-edit OUTCOME ITEM --needs N[,M...]`.
   The guarded diff takes the judged route.
   Classify and land the product diff by its own paths.
-- Post in Build when a judged window opens and when it closes. Record the
-  same change with `aim-next audit-window OUTCOME open` or
-  `aim-next audit-window OUTCOME closed` so the Audit timer follows it. Open it
-  when a judged item is approved or a judged run is about to start. Land
-  already-approved ordinary pieces before starting the judged run. During
-  the window, accept ordinary freezes and handoffs and hold ordinary Audit
-  requests. When the judged work is live, refresh the landing kit, confirm
-  the matching guard, and close the window once no approved judged item is
-  waiting and no judged run is active. Resume ordinary Audit requests in
-  queue order.
+- Coordinate the checks, Audit, and landing order in
+  [Judged release windows](#judged-release-windows).
 - At 60 minutes from approval, move any still-unshipped item off the build
   lane and record the cause, exact candidate and next check in its topic.
   Build Master and Triage own the landing problem. Use the board's set-aside
@@ -146,8 +138,9 @@ cell for one revision, then keep just the new value.
 
 - Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
   or the equivalent. A push without it starts a full run of about 45 minutes
-  that the next push cancels. Run full GitHub Checks only on a ready,
-  unstacked PR for a schema step or immediately before freezing its exact head.
+  that the next push cancels. Start full GitHub Checks for a ready, unstacked
+  judged PR as soon as its exact head is frozen. If an ordinary head needs a
+  full run, start it immediately before freezing that ready, unstacked head.
 - Before a schema step's full run, run the local checks the landing guide
   lists, each on both trees: the schema fixtures, every Python migration
   test, the browser cases that differed last time, and the act-ledger
@@ -158,6 +151,54 @@ cell for one revision, then keep just the new value.
   exact candidate and predecessor trees. If the difference disappears in
   that comparison, record it as hosted noise with both replay receipts and
   preserve the original hosted verdict.
+
+## Judged release windows
+
+On a new judged candidate, run full GitHub Checks on the exact frozen head
+before opening its window. Record the frozen SHA, the candidate and control
+runs, and the verified predecessor used for the comparison. Open the
+window for the confirming judged pair only after the full run shows no
+failure absent from the control. Land already-approved ordinary pieces
+before starting the confirming pair. Use the current verified Live
+predecessor for the confirming pair. A window already in progress keeps
+its recorded plan.
+
+Keep ordinary Audit moving during pre-window Checks. If approval of that
+source alone makes the board infer an open window during those Checks,
+record it closed while the Checks run. Follow any confirming window
+already in progress.
+
+Post in Build when a judged window opens or closes. Record the same change
+with `aim-next audit-window OUTCOME open` or `aim-next audit-window OUTCOME closed`
+so the Audit timer follows it. During the open window, accept ordinary
+freezes and hold ordinary Audit requests. When the judged work is verified
+live, refresh the landing kit, confirm the matching guard, and close the
+window once no approved judged item is waiting and no judged run is active.
+Resume ordinary Audit requests in queue order.
+
+### One ordinary slot after a judged failure
+
+This trial is interim while the protected lookahead pilot is being verified.
+When a judged run fails and needs a new head, you can give one already-frozen
+ordinary item the next release slot if Audit can review it immediately and
+no other approved judged item is waiting. Select the ordinary item in queue
+order and agree on its slot with Audit. Record the judged window closed for
+the trial. If approval of the corrected head alone makes the board infer
+an open window during that slot, record the window closed again. Keep the
+usual source approval and landing comparisons. If the ordinary item needs
+changes or misses the agreed slot, return to the judged path.
+
+After the ordinary release is verified live, start a fresh judged
+comparison using that verified Live predecessor and the newly approved
+candidate. Start the retry after the ordinary landing finishes, using the
+same full Checks requirement before opening a new judged window.
+
+In the first trial, record the number of ordinary items already frozen at
+failure. Record the timestamps for the judged failure, corrected-head
+approval, the ordinary Audit and verified Live, and the judged restart and
+verified Live. Use the queue and retry timing to estimate how much earlier
+the ordinary item reached Live and how much the trial delayed the judged
+retry. Keep those estimates with the observed timestamps.
 
 ## Keep the board light
 - Keep checks quick and meaningful. Add stronger checks only for a concrete,
