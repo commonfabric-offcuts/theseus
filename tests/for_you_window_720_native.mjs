@@ -146,7 +146,8 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const tell = editor.locator('button[data-intent="tell"]');
     await tell.click();
     assert.equal(await tell.getAttribute('aria-pressed'), 'true');
-    await editor.locator('button[id$="-who-done"]').click();
+    await tell.press('Escape');
+    await editor.locator('[id$="-who-panel"]').waitFor({ state: 'hidden' });
     await editor.locator('button[id$="-send"]').click();
     await panel.getByText('Nothing needs you', { exact: true }).waitFor();
     await panel.waitFor({ state: 'hidden' });
