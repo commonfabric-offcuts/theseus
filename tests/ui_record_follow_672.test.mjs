@@ -28,7 +28,7 @@ function nearBottom() {
   };
   const style = new Map();
   const context = vm.createContext({
-    window, document, innerHeight: 900, views: { messages: new Map([[id, item]]) },
+    window, document, desktopTopicBar: null, innerHeight: 900, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
     readingGesture: 1, messageWindows: null, anchorHold: null, listEndHold: null, roomy: null,

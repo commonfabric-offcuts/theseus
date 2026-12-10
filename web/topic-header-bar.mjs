@@ -61,10 +61,16 @@ export class TopicHeaderBar {
     this.attention = null;
     this.coverWaits = [];
     this.pills = new Map();
+    this.moreWidths = new Map();
+    this.observedWidth = null;
+    this.hasLaidOut = false;
+    this.needsLayout = false;
+    this.measuredFont = '';
     this.switchMedia = () => {
       if (this.query.matches && !this.bar) this.build();
       if (this.bar) this.mount(this.query.matches);
       this.refresh();
+      if (this.active) this.layoutSoon();
     };
     this.query.addEventListener('change', this.switchMedia);
     if (this.query.matches) {
@@ -77,6 +83,14 @@ export class TopicHeaderBar {
     const { title, people } = this;
     this.bar = this.make('div', 'topic-header-bar');
     this.bar.hidden = true;
+    this.pinEdge = this.make('span', 'topic-header-pin-edge');
+    this.pinEdge.setAttribute('aria-hidden', 'true');
+    this.pinEdge.hidden = true;
+    this.compact = this.button('', () => {
+      this.title.tabIndex = -1;
+      this.title.focus({ preventScroll: true });
+      this.win.scrollTo({ top: 0, behavior: 'instant' });
+    }, 'topic-header-compact');
     this.tabs = this.make('div', 'topic-header-tabs');
     this.tabs.setAttribute('role', 'tablist');
     this.tabs.setAttribute('aria-label', 'Topic view');
@@ -124,9 +138,14 @@ export class TopicHeaderBar {
     this.probe = this.make('div', 'topic-header-measure');
     this.probe.inert = true;
     this.probe.setAttribute('aria-hidden', 'true');
-    this.tray.append(this.popup, this.probe);
-    this.bar.append(this.tabs, this.actions, this.tray);
-    title.closest('.title-row').after(this.bar);
+    this.tray.append(this.popup);
+    this.bar.append(this.compact, this.tabs, this.actions, this.tray);
+    // The title scrolls away. The bar's sticky containing block is the full page.
+    this.header.after(this.pinEdge, this.bar);
+    this.pinObserver = new this.win.IntersectionObserver(entries => {
+      const entry = entries.at(-1);
+      this.setPinned(this.visible && entry.boundingClientRect.top < 0);
+    }, { threshold: 1 });
 
     this.tray.addEventListener('pointerenter', () => {
       this.heldWidths = new Map([...this.pills].filter(([, pill]) => pill.chip.parentNode === this.chips)
@@ -146,7 +165,20 @@ export class TopicHeaderBar {
     });
     this.stopOutside = closeOnOutsidePress({ doc: this.doc, inside: target => this.tray.contains(target),
       isOpen: () => this.active && !this.popup.hidden, close: () => this.closeMore(false) });
-    this.resize = new this.win.ResizeObserver(() => this.layoutSoon());
+    this.resize = new this.win.ResizeObserver(() => {
+      if (!this.active || this.bar.hidden) {
+        this.observedWidth = null;
+        return;
+      }
+      if (this.bar.hasAttribute('data-pinned')) return;
+      const width = this.tray.clientWidth;
+      if (!this.chips) {
+        this.observedWidth = width;
+        return;
+      }
+      if (width === this.observedWidth && !this.needsLayout) return;
+      this.layout(width);
+    });
     this.resize.observe(this.tray);
   }
 
@@ -166,10 +198,13 @@ export class TopicHeaderBar {
 
   mount(active) {
     this.active = active;
-    this.bar.hidden = !active || !this.available;
+    this.observedWidth = null;
+    this.needsLayout = active;
     this.header.toggleAttribute('data-desktop-topic-header', active);
+    this.setAvailable(this.available);
     if (active) {
       this.tray.prepend(this.people);
+      this.people.append(this.probe);
       this.tabs.append(this.team);
       this.team.append(this.agentCount);
       this.team.setAttribute('role', 'tab');
@@ -177,7 +212,10 @@ export class TopicHeaderBar {
     } else {
       this.closeMore(false);
       this.heldWidths = null;
-      for (const { chip } of this.pills.values()) chip.style.inlineSize = '';
+      this.probe.remove();
+      for (const { chip } of this.pills.values()) {
+        if (chip.style.inlineSize) chip.style.inlineSize = '';
+      }
       this.peopleHome.after(this.people);
       this.people.append(this.team);
       this.agentCount.remove();
@@ -188,13 +226,41 @@ export class TopicHeaderBar {
     }
   }
 
+  get visible() { return this.bar?.hidden === false; }
+
   setAvailable(available) {
     this.available = available;
     if (!this.bar) return;
-    this.bar.hidden = !this.active || !available;
-    if (!available) {
+    const wasHidden = this.bar.hidden;
+    const visible = this.active && available;
+    this.bar.hidden = this.pinEdge.hidden = !visible;
+    this.doc.documentElement.toggleAttribute('data-topic-header-bar', visible);
+    if (!visible) {
+      this.observedWidth = null;
+      this.pinObserver.disconnect();
+      this.setPinned(false);
       this.closeMore(false);
       this.heldWidths = null;
+    } else if (wasHidden) {
+      this.pinObserver.observe(this.pinEdge);
+      this.needsLayout = true;
+      if (this.hasLaidOut) this.layoutSoon();
+    }
+  }
+
+  setPinned(pinned) {
+    const wasPinned = this.bar.hasAttribute('data-pinned');
+    if (pinned === wasPinned) return;
+    const focused = this.doc.activeElement;
+    const leavingRoster = pinned && this.tray.contains(focused);
+    this.bar.toggleAttribute('data-pinned', pinned);
+    if (pinned) {
+      this.needsLayout = true;
+      this.closeMore(false);
+      this.heldWidths = null;
+      if (leavingRoster) this.compact.focus({ preventScroll: true });
+    } else if (focused === this.compact && this.visible) {
+      this.feedTab.focus({ preventScroll: true });
     }
   }
 
@@ -211,18 +277,49 @@ export class TopicHeaderBar {
     this.topic = topic;
     if (!this.active) return;
     this.title.title = topic.title;
+    if (this.compact.textContent !== topic.title) {
+      this.compact.textContent = topic.title;
+      this.compact.setAttribute('aria-label', `Back to top: ${topic.title}`);
+      this.compact.title = topic.title;
+    }
     const waiting = waitTotal(topic.wait_counts);
     const ownAsks = (topic.asks ?? []).filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
     const first = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0];
-    this.askTarget = first?.message_id;
+    this.askTarget = attention?.first_ask_id === undefined ? first?.message_id : attention.first_ask_id;
     this.coverWaits = Object.values(attention?.waiting_by_author ?? {}).map(wait => wait.first_message_id).filter(Boolean);
-    this.wait.hidden = !waiting;
+    const waitHidden = !waiting;
+    const waitWordsText = `${waiting} for you`;
+    const reviewHidden = topic.state !== 'review' || !canDone;
+    const actionsChanged = this.wait.hidden !== waitHidden ||
+      (!waitHidden && this.waitWords.textContent !== waitWordsText) ||
+      this.review.hidden !== reviewHidden;
+    this.wait.hidden = waitHidden;
     this.wait.disabled = !this.askTarget && !this.coverWaits.length;
-    this.waitWords.textContent = `${waiting} for you`;
+    this.waitWords.textContent = waitWordsText;
     this.wait.title = waitWords(topic.wait_counts);
-    this.review.hidden = topic.state !== 'review' || !canDone;
+    this.review.hidden = reviewHidden;
     if (this.review.hidden && this.doc.activeElement === this.doneButton) this.feedTab.focus();
-    this.layoutSoon();
+    if (actionsChanged && this.observedWidth !== null) {
+      this.needsLayout = true;
+      this.layoutSoon();
+    }
+  }
+
+  currentOrder(arrivals) {
+    const waiting = this.attention?.waiting_by_author ?? {};
+    const unread = this.attention?.unread_by_author ?? {};
+    const oldest = new Map(Object.entries(waiting).map(([id, wait], rank) =>
+      [id, this.sourceTime(wait.first_message_id, this.topic) ?? rank + 1e15]));
+    return placeTopicPeople([...this.pills.keys()], this.order, waiting, unread, oldest, this.reader, arrivals);
+  }
+
+  restoreFocus(focused, folded) {
+    if (focused === this.doc.activeElement) return;
+    if (focused?.isConnected && focused !== this.more && (!this.popup.hidden || !this.popupPeople.contains(focused))) {
+      focused.focus({ preventScroll: true });
+    } else if (folded.some(pill => pill.contains(focused)) || focused === this.more) {
+      (this.more.isConnected ? this.more : this.feedTab).focus({ preventScroll: true });
+    }
   }
 
   place(pills, chips, people, attention) {
@@ -239,6 +336,28 @@ export class TopicHeaderBar {
     }
     this.attention = attention;
     this.agentCount.textContent = String(people.filter(row => row.kind === 'agent').length);
+    this.needsLayout = true;
+    if (!this.hasLaidOut && this.observedWidth === null && !this.bar.hidden) {
+      // Mount bounded candidate pills synchronously so the opening frame lays out
+      // once natively and ResizeObserver folds any overflow before first paint,
+      // without forcing synchronous reflows in rAF #1 or rAF #2.
+      if (!this.pending.size) {
+        const order = this.currentOrder(new Set());
+        if (this.attention) this.order = order;
+        const cap = Math.max(8, Math.ceil(((this.win.innerWidth || 1280) + GAP) / 24));
+        const orderedPills = order.map(id => this.pills.get(id).chip);
+        const initial = orderedPills.slice(0, cap);
+        const rest = orderedPills.slice(cap);
+        const focused = this.doc.activeElement;
+        const held = nodes => nodes.find(node => node.contains(focused));
+        this.closeMore(false);
+        this.popupHeading.textContent = `${rest.length} more in this topic`;
+        arrange(this.chips, initial, held(initial));
+        arrange(this.popupPeople, rest, held(rest));
+        this.restoreFocus(focused, rest);
+      }
+      return true;
+    }
     this.layoutSoon();
     return true;
   }
@@ -257,40 +376,102 @@ export class TopicHeaderBar {
     button.setAttribute('aria-label', label);
   }
 
-  layout() {
-    if (!this.active || !this.tray.clientWidth) return;
+  layout(cleanWidth = null) {
+    if (!this.active || !this.chips || this.bar.hidden || this.bar.hasAttribute('data-pinned')) return;
+    if (this.frame) {
+      this.win.cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+    const available = Math.max(0, cleanWidth ?? this.tray.clientWidth);
+    this.hasLaidOut = true;
+    this.observedWidth = available;
+    this.needsLayout = false;
     const waiting = this.attention?.waiting_by_author ?? {};
     const unread = this.attention?.unread_by_author ?? {};
-    const oldest = new Map(Object.entries(waiting).map(([id, wait], rank) => [id, this.sourceTime(wait.first_message_id, this.topic) ?? rank + 1e15]));
     const arrivals = this.heldWidths ? new Set() : this.pending;
-    const previous = new Map(arrivals.size ?
+    const previous = new Map(arrivals.size && available > 0 ?
       [...this.chips.children].map(pill => [pill, pill.getBoundingClientRect().left]) : []);
-    const order = placeTopicPeople([...this.pills.keys()], this.order, waiting, unread, oldest, this.reader, arrivals);
+    const order = this.currentOrder(arrivals);
     const pills = order.map(id => this.pills.get(id).chip);
-    const measures = pills.map((pill, index) => {
+    for (let index = 0; index < pills.length; index++) {
       const width = this.heldWidths?.get(order[index]);
-      pill.style.inlineSize = width === undefined ? '' : `${width}px`;
-      const copy = pill.cloneNode(true);
-      copy.classList.remove('pill-arrive');
-      return copy;
-    });
-    const foldedLabels = [];
-    let total = 0, hasUnread = false;
-    for (let index = order.length - 1; index >= 0; index--) {
-      total += count(waiting, order[index]);
-      hasUnread ||= unread[order[index]] > 0;
-      foldedLabels[index] = { length: order.length - index, total, hasUnread };
+      const inlineSize = width === undefined ? '' : `${width}px`;
+      if (pills[index].style.inlineSize !== inlineSize) pills[index].style.inlineSize = inlineSize;
     }
-    const moreCopies = foldedLabels.map(label => {
-      const copy = this.more.cloneNode(false);
-      this.moreLabel(copy, label);
-      return copy;
-    });
-    this.probe.replaceChildren(...measures, ...moreCopies);
-    const widths = measures.map(node => node.getBoundingClientRect().width);
-    const moreWidths = moreCopies.map(node => node.getBoundingClientRect().width);
-    this.probe.replaceChildren();
-    const fit = topicPeopleFit(widths, this.tray.clientWidth, index => moreWidths[index]);
+
+    let fit = 0;
+    let foldedLabels = null;
+    if (available > 0 && pills.length > 0) {
+      const limit = Math.min(pills.length, Math.max(1, Math.ceil((available + GAP) / 24)));
+      const probePills = [];
+      const probeIndices = [];
+      const widths = new Array(limit);
+      for (let index = 0; index < limit; index++) {
+        const pill = pills[index];
+        const inChips = pill.parentNode === this.chips;
+        const inPlaceWidth = inChips ? pill.getBoundingClientRect().width : 0;
+        // #topic-people .person-pill { max-inline-size: 100% } clamps a single pill
+        // only when its natural width reaches `available`; re-measure unclamped in probe.
+        if (inChips && inPlaceWidth < available - 1) {
+          widths[index] = inPlaceWidth;
+        } else {
+          const copy = pill.cloneNode(true);
+          copy.classList.remove('pill-arrive');
+          copy.style.maxInlineSize = 'none';
+          probePills.push(copy);
+          probeIndices.push(index);
+        }
+      }
+      if (probePills.length) {
+        this.probe.replaceChildren(...probePills);
+        for (let i = 0; i < probePills.length; i++) {
+          widths[probeIndices[i]] = probePills[i].getBoundingClientRect().width;
+        }
+        this.probe.replaceChildren();
+      }
+      const measuredWidths = limit < pills.length ? [...widths, available + 1] : widths;
+      const totalWidth = measuredWidths.reduce((sum, width) => sum + width, Math.max(0, measuredWidths.length - 1) * GAP);
+
+      fit = pills.length;
+      if (totalWidth > available) {
+        const fontKey = `${this.win.devicePixelRatio}:${this.doc.documentElement?.getAttribute?.('data-type') ?? ''}:${this.win.getComputedStyle?.(this.more).font ?? ''}`;
+        if (this.measuredFont !== fontKey) {
+          this.measuredFont = fontKey;
+          this.moreWidths.clear();
+        }
+        foldedLabels = new Array(order.length);
+        let total = 0, hasUnread = false;
+        for (let index = order.length - 1; index >= 0; index--) {
+          total += count(waiting, order[index]);
+          hasUnread ||= unread[order[index]] > 0;
+          foldedLabels[index] = { length: order.length - index, total, hasUnread };
+        }
+        const moreCopies = new Map();
+        let used = 0;
+        for (let index = 0; index < measuredWidths.length && used <= available; index++) {
+          const label = foldedLabels[index];
+          const key = `${label.length}:${label.hasUnread ? 1 : 0}:${label.total}`;
+          if (!this.moreWidths.has(key) && !moreCopies.has(key)) {
+            const copy = this.more.cloneNode(false);
+            this.moreLabel(copy, label);
+            moreCopies.set(key, copy);
+          }
+          used += measuredWidths[index] + GAP;
+        }
+        if (moreCopies.size) {
+          this.probe.replaceChildren(...moreCopies.values());
+          for (const [key, copy] of moreCopies) {
+            this.moreWidths.set(key, copy.getBoundingClientRect().width);
+          }
+          this.probe.replaceChildren();
+        }
+        fit = topicPeopleFit(measuredWidths, available, index => {
+          const label = foldedLabels[index];
+          return this.moreWidths.get(`${label.length}:${label.hasUnread ? 1 : 0}:${label.total}`) ?? available + 1;
+        });
+      }
+    }
+
     const visible = pills.slice(0, fit);
     const overflow = order.slice(fit);
     const focused = this.doc.activeElement;
@@ -298,7 +479,7 @@ export class TopicHeaderBar {
     // A background read may arrive after the roster. Its first snapshot sets the opening order.
     if (this.attention) this.order = order;
     this.popupHeading.textContent = `${overflow.length} more in this topic`;
-    if (overflow.length) {
+    if (overflow.length && available > 0) {
       this.moreLabel(this.more, foldedLabels[fit]);
       visible.push(this.more);
     } else this.closeMore(false);
@@ -306,10 +487,7 @@ export class TopicHeaderBar {
     const folded = pills.slice(fit);
     arrange(this.chips, visible, held(visible));
     arrange(this.popupPeople, folded, held(folded));
-    if (focused !== this.doc.activeElement) {
-      if (focused?.isConnected && (!this.popup.hidden || !this.popupPeople.contains(focused))) focused.focus({ preventScroll: true });
-      else if (folded.some(pill => pill.contains(focused))) this.more.focus({ preventScroll: true });
-    }
+    this.restoreFocus(focused, folded);
     if (!this.heldWidths) {
       this.animate(visible, previous, arrivals);
       this.pending.clear();
@@ -353,6 +531,7 @@ export class TopicHeaderBar {
     this.resize.disconnect();
     this.mount(false);
     this.peopleHome.remove();
+    this.pinEdge.remove();
     this.bar.remove();
   }
 }

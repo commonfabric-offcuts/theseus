@@ -468,6 +468,16 @@ with access can still read the message and receive their usual deliveries.
 Waiting dots appear when an agent received the message and a reply is due.
 The same public-message rule applies in an outcome's Conversation.
 
+## The pinned topic bar (747)
+
+On desktop, the title row scrolls with the feed and the bar below it sticks at
+the safe-area top. The pinned bar keeps the tabs and what needs you available.
+The people strip gives way to a single-line title button that sends you back to
+the top. The same bar height supplies the page's top scroll padding and the
+clearance used by message, dossier and sent-message landings. Record follow and
+the New below button keep the start of their on-screen arrival below the bar.
+The current phone header reserves no pinned-bar space.
+
 ## New arrivals above the reading place (785)
 
 At document top, an outside arrival that would enter between the visible
@@ -576,7 +586,9 @@ maps under `agent_attention` when deliveries, marks, or waits change.
 Each entry has a `count`, the first visible dossier root to open, and
 `wait_counts` with `questions` and `to_accept`. The sibling `wait_counts`
 counts the topic's distinct dossiers across authors. A question takes
-precedence when the same dossier also offers a payload. Core seeks indexed
+precedence when the same dossier also offers a payload. `first_ask_id` gives
+the oldest visible Ask, or null when the reader has no visible Ask. The desktop
+bar reads the target and count from the same snapshot. Core seeks indexed
 wait candidates in this topic and attributes each wait to its visible
 asker, payload author, or cover author.
 

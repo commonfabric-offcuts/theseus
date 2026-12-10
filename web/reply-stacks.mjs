@@ -1964,8 +1964,9 @@ function paintExchange(section, row, view, { state, doc, nameOf }) {
     status.setAttribute('aria-hidden', 'true');
     const counts = element(doc, 'span', 'stack-exchange-counts');
     counts.append(element(doc, 'span', 'stack-exchange-count'), element(doc, 'time', 'stack-exchange-time'));
-    button.append(status, element(doc, 'strong', 'stack-exchange-label'), counts,
-      element(doc, 'span', 'stack-exchange-preview'));
+    const preview = element(doc, 'span', 'stack-exchange-preview');
+    preview.append(element(doc, 'span', 'stack-exchange-author'), doc.createTextNode(''));
+    button.append(status, element(doc, 'strong', 'stack-exchange-label'), counts, preview);
     const continuation = element(doc, 'a', 'stack-exchange-continues');
     node.append(button, continuation);
     return node;
@@ -1985,9 +1986,11 @@ function paintExchange(section, row, view, { state, doc, nameOf }) {
   const last = summary.last_ms ?? row.items.at(-1)?.sent_ms;
   time.hidden = !Number.isSafeInteger(first) || !Number.isSafeInteger(last);
   if (!time.hidden) paintTimeRange(time, first, last);
-  const answer = row.items.findLast(item => item.author_kind === 'agent' && !item.withheld && !item.removal && !item.withdrawal);
-  const words = summary.answer?.body ?? (answer && messagePreview(answer));
-  detailText(preview, words ? `${nameOf(summary.answer?.author_id ?? answer.author_id)}: ${words}` : '');
+  const answer = summary.answer ??
+    row.items.findLast(item => item.author_kind === 'agent' && !item.withheld && !item.removal && !item.withdrawal);
+  const words = messagePreview(answer).replace(/^(?:@[a-z0-9_.-]+(?:[\s,:;]+|$))+/i, '');
+  detailText(preview.firstChild, words ? nameOf(answer.author_id) : '');
+  detailText(preview.lastChild, words ? `: ${words}` : '');
   preview.hidden = row.open || !words;
   button.onclick = event => {
     if (event.metaKey) {
