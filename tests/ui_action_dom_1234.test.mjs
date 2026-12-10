@@ -83,7 +83,7 @@ test('1234 actual pending-card and canonical-placement painters acknowledge only
     pendingSendCard: () => item.status === 'preparing' ? pending : null, messageEntries: new Map([['canonical', canonical]]),
     paintPendingSends: () => { painted++; }, $: () => host, bootstrap: { actor_kind: 'human' }, displayActor() {}, displayRules: () => ({}), pendingSendTarget() {},
     listAccessEpoch: 1, submittedPlacements: new Map(), document: doc, window: doc.defaultView, roomy: null,
-    drawnSubmitted: id => id === 'canonical', settleWritingPlace() {}, sendWindows: new WeakMap(),
+    drawnSubmitted: id => id === 'canonical', settleWritingPlace() {}, sendWindows: new WeakMap(), writingPlace: null,
     stackFeed: { state: { sentRows: new Map([['dossier', 'previous']]) }, keepClosedReplyReceipt: () => false,
       replaceDossierReceipt: id => placed.push(['receipt', id]) },
     keepListAnchor: paint => paint(),

@@ -130,7 +130,7 @@ try {
           const beforeReceipt = order === 'arrivals-first' && await pendingHere.count()
             ? await measure(pendingHere) : await anywhere.count() ? await measure(anywhere) : null;
           releaseReceipt();
-          await anywhere.waitFor({ timeout: 4500 }).catch(async error => {
+          await anywhere.waitFor({ timeout: 4500 }).catch(error => {
             if (!reportOnly) throw error;
           });
           await pending.waitFor({ state: 'hidden', timeout: 4500 }).catch(error => {
@@ -167,6 +167,14 @@ try {
               await page.locator(`[data-id="${later}"]`).first().waitFor({ state: 'attached' });
               await nextPaint(page);
               assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'a later reply leaves the sent card in place');
+              if (surface === 'feed') {
+                const stands = paragraphs('The workshop plan changed after Send.');
+                await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root,
+                  operation_id: topic + '-cover-refresh', args: { nature: 'Tracking', stands } });
+                await dossier.locator('.dossier-cover').getByText('The workshop plan changed after Send.', { exact: true }).waitFor();
+              }
+              await page.waitForTimeout(5000);
+              assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'the hold survives ten seconds and a cover repaint');
               const move = surface === 'feed' ? { x: 450, y: 420 } : await panel.boundingBox();
               await page.mouse.move(move.x + (surface === 'window' ? 30 : 0), move.y + (surface === 'window' ? 80 : 0));
               await page.mouse.wheel(0, surface === 'feed' ? 180 : -180);

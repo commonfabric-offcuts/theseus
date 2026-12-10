@@ -733,7 +733,11 @@ function pendingSendTarget(ref) {
 }
 function drawnSubmitted(id) {
   const entry = messageEntries.get(id);
-  return entry?.isConnected && (drawn($('messages'), id) || Boolean(entry.closest('.message-window-body')));
+  if (!entry?.isConnected) return false;
+  const question = entry.closest?.('.reply-stack')?.querySelector(':scope > .stack-pending-question');
+  if (question?.dataset.pendingQuestion === id) return true;
+  return !entry.hidden && !Object.hasOwn(entry.dataset ?? {}, 'exchangePlaceholder') &&
+    (drawn($('messages'), id) || Boolean(entry.closest?.('.message-window-body')));
 }
 function focusPendingSend(item, current = () => true, fallback = null) {
   if (!current()) return;
@@ -874,7 +878,9 @@ function placeSubmittedWriting(editor, item) {
       if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false })) return false;
       if (views.messages.has(id)) regroup();
       views.paintMessages();
-    } else if (regroup()) keepListAnchor(() => stackFeed?.arrange());
+    } else if (regroup() || writingPlace?.item === item && !drawnSubmitted(id)) {
+      keepListAnchor(() => stackFeed?.arrange());
+    }
     if (current()) {
       if (stackFeed?.state.sentRows.size && messageEntries.get(id)?.isConnected)
         keepListAnchor(() => stackFeed.replaceDossierReceipt(id), null, { incoming: true });
@@ -2929,12 +2935,15 @@ function topicWindowOptions() {
   if (listActAnchor?.id) pins.add(listActAnchor.id);
   const held = anchorHold?.anchor?.closest?.('[data-id]')?.dataset.id;
   if (held) pins.add(held);
+  const written = writtenMessageId();
+  if (written) pins.add(written);
   for (const session of registry?.sessions.values() ?? []) for (const submission of session.editor.submissions) {
     const pending = pendingSendCard(submission.id);
     if (!pending) continue;
     // A local reply can sit inside its parent's dossier. Retiring that
     // placement would disconnect its independent writing/image owner.
-    if (submission.snapshot?.reply_to) pins.add(submission.snapshot.reply_to);
+    const parent = pendingSendReplyTo(submission);
+    if (parent) pins.add(parent);
     const sectionHead = pending.closest?.('.reply-stack')?.dataset.stack;
     if (sectionHead) pins.add(sectionHead);
     if (submission.status === 'confirmed') pins.add(submission.receipt.result.message_id);
@@ -7902,7 +7911,10 @@ async function initialize() {
         const entry = messageEntries.get(item.id);
         return entry && messageCards.setShown(entry, item, true, feedMessages());
       },
-      layout: () => keepListAnchor(() => feedOf().arrange()), nameOf: displayActor, unread: dossierForYou,
+      layout: () => keepListAnchor(() => {
+        feedOf().arrange();
+        if (hasPendingSendCards($('messages'))) paintSubmittedWriting();
+      }), nameOf: displayActor, unread: dossierForYou,
       writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
       more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
       update: item => {
