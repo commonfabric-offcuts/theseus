@@ -637,6 +637,7 @@ async function showCorrection(editor, item, opener, presentation = presentationF
 // (docs/replies-in-doubt.md).
 const restoredSendViews = new WeakSet();
 const sendWindows = new WeakMap();
+const releasedWritingRooms = new Map();
 let writingPlace = null;
 
 function pendingSendCard(id) {
@@ -646,17 +647,48 @@ function pendingSendCard(id) {
 
 function clearWritingPlace(afterPress = false) {
   if (!writingPlace) return;
-  const { room, port, startRoom } = writingPlace;
+  const place = writingPlace;
   writingPlace = null;
   const release = () => {
-    if (writingPlace?.room === room) return;
-    room.style.removeProperty('--sent-room-start');
-    room.style.removeProperty('--sent-room-end');
-    if (startRoom && room.isConnected) port.scrollBy({ top: -startRoom, behavior: 'instant' });
+    if (writingPlace?.room === place.room) return;
+    releasedWritingRooms.set(place.room, place);
+    trimWritingRooms();
   };
   // The press still has to reach its control at the old coordinates.
   if (afterPress && pressHold.down) void pressHold.over().then(release);
   else release();
+}
+
+function trimWritingRooms(retiring = false) {
+  for (const [room, place] of releasedWritingRooms) {
+    const { port, startRoom, endRoom } = place;
+    const discard = retiring || !room.isConnected;
+    const start = discard ? startRoom : Math.min(startRoom, Math.floor(port.scrollTop));
+    const endOutside = port.scrollHeight - port.clientHeight - port.scrollTop >= endRoom;
+    const end = discard || endOutside ? endRoom : 0;
+    place.startRoom -= Math.max(0, start);
+    place.endRoom -= Math.max(0, end);
+    if (start > 0 || discard) setWritingRoom(room, 'start', place.startRoom);
+    if (end > 0 || discard) setWritingRoom(room, 'end', place.endRoom);
+    if (!discard && start > 0) port.scrollBy({ top: -start, behavior: 'instant' });
+    if (!place.startRoom && !place.endRoom) releasedWritingRooms.delete(room);
+  }
+}
+
+function setWritingRoom(room, edge, pixels) {
+  const name = '--sent-room-' + edge;
+  if (pixels) room.style.setProperty(name, pixels + 'px');
+  else room.style.removeProperty(name);
+}
+
+function takeWritingPlace(place, identity) {
+  clearWritingPlace();
+  releasedWritingRooms.delete(place.room);
+  const { port, room } = place;
+  writingPlace = { ...place, ...identity,
+    startRoom: parseFloat(room.style.getPropertyValue('--sent-room-start')) || 0,
+    endRoom: parseFloat(room.style.getPropertyValue('--sent-room-end')) || 0,
+    scrollTop: port.scrollTop, scrollEnd: port.scrollHeight - port.clientHeight };
 }
 
 function captureWritingPlace(field) {
@@ -668,10 +700,7 @@ function captureWritingPlace(field) {
   const room = body ?? $('messages');
   const top = box.getBoundingClientRect().top - (body?.getBoundingClientRect().top ?? 0);
   const gesture = readingGesture, access = listAccessEpoch, source = views;
-  return { body, port, room, top,
-    startRoom: parseFloat(room.style.getPropertyValue('--sent-room-start')) || 0,
-    endRoom: parseFloat(room.style.getPropertyValue('--sent-room-end')) || 0,
-    current: () => room.isConnected && !room.hidden && !retired &&
+  return { body, port, room, top, current: () => room.isConnected && !room.hidden && !retired &&
     !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
     source === views && access === listAccessEpoch && gesture === readingGesture };
 }
@@ -703,15 +732,23 @@ function settleWritingPlace() {
   const wanted = port.scrollTop + delta();
   const start = Math.max(0, -wanted);
   const end = Math.max(0, wanted - (port.scrollHeight - port.clientHeight));
-  if (start > 1) {
-    place.startRoom += Math.ceil(start);
-    room.style.setProperty('--sent-room-start', place.startRoom + 'px');
-  } else if (end > 1) {
-    place.endRoom += Math.ceil(end);
-    room.style.setProperty('--sent-room-end', place.endRoom + 'px');
-  }
+  if (start > 1) setWritingRoom(room, 'start', place.startRoom += Math.ceil(start));
+  else if (end > 1) setWritingRoom(room, 'end', place.endRoom += Math.ceil(end));
   const moved = delta();
   if (Math.abs(moved) > 1) port.scrollBy({ top: moved, behavior: 'instant' });
+  place.scrollTop = port.scrollTop;
+  place.scrollEnd = port.scrollHeight - port.clientHeight;
+}
+
+function writingPlaceScrolled(target) {
+  const place = activeWritingPlace();
+  if (!place || (place.body ? target !== place.port : target !== document && target !== window)) return;
+  const { port, scrollTop, scrollEnd } = place;
+  if (Math.abs(port.scrollTop - scrollTop) <= 1) return;
+  const nowEnd = port.scrollHeight - port.clientHeight;
+  // A layout can clamp the old scroll offset before its own painter settles.
+  // Other changes belong to scrolling, even when no input reached the page.
+  if (nowEnd >= scrollEnd || Math.abs(port.scrollTop - nowEnd) > 1) clearWritingPlace();
 }
 
 function restorePendingSendPlace(card, top) {
@@ -828,8 +865,7 @@ function captureDossierSend(card, field) {
   const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
   return item => {
     if (!place?.current()) return;
-    clearWritingPlace();
-    writingPlace = { ...place, item };
+    takeWritingPlace(place, { item });
     if (place.body) {
       sendWindows.set(item, place.body);
       paintSubmittedWriting();
@@ -2486,6 +2522,7 @@ function watchListAnchor() {
     if (changed) restoreListAnchor(saved);
     else if (changed === null) anchorHold = null;
     rememberListAnchor();
+    trimWritingRooms();
     settleWritingPlace();
     paintNewBelow();
   };
@@ -2504,11 +2541,12 @@ function watchListAnchor() {
     // Own compensation's delayed event already has the saved y. Any changed
     // page offset or nested scroller invalidates; a scroll handler never restores.
     const nested = event?.target && event.target !== document && event.target !== window;
+    writingPlaceScrolled(event?.target);
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
     if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
     rememberListAnchor();
-    settleWritingPlace();
+    trimWritingRooms();
     paintNewBelow(!nested);
   };
   // Capture before handlers and accept their final layout before paint.
@@ -2536,6 +2574,7 @@ function watchListAnchor() {
     if (actionFrame) cancelAnimationFrame(actionFrame);
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
+    trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', acted);
     document.removeEventListener('load', settleWritingPlace, true);
@@ -5662,10 +5701,7 @@ function finishEdit(session, state) {
     reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
   const previousAttachmentCount = source?.attachments?.length ?? 0;
   if (state === 'saved') {
-    if (session.savePlace?.current()) {
-      clearWritingPlace();
-      writingPlace = { ...session.savePlace, id: session.id };
-    }
+    if (session.savePlace?.current()) takeWritingPlace(session.savePlace, { id: session.id });
     if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
       Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
         attachments: w.result.attachments ?? source.attachments });

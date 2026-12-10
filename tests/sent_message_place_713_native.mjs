@@ -6,8 +6,10 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const [output, selected = '.*'] = process.argv.slice(2);
 const reportOnly = process.argv.includes('--report-only');
+const longTrial = process.argv.includes('--long');
 await mkdir(output, { recursive: true });
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const engine = process.env.AIM_ENGINE ?? 'chromium';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const commit = async request => {
@@ -30,7 +32,7 @@ const command = (request, kind) => request.url().endsWith('/api/command') &&
 let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  browser = await playwright[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   for (const width of [1280, 390]) for (const look of ['bookends', 'paper']) {
     for (const surface of width === 1280 ? ['feed', 'window'] : ['feed']) {
       for (const order of ['arrivals-first', 'receipt-first']) {
@@ -80,12 +82,17 @@ try {
           if (surface === 'window') {
             await source.hover();
             await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+            const header = await panel.locator('.message-window-header').boundingBox();
+            await page.mouse.move(header.x + 5, header.y + 12);
+            await page.mouse.down();
+            await page.mouse.move(header.x + 5, 46, { steps: 8 });
+            await page.mouse.up();
             await panel.getByRole('button', { name: 'Reply', exact: true }).click();
           } else {
             await source.locator(':scope > .message-preview').click();
           }
           const field = page.locator(`#reply-${root}-writing-body`);
-          const long = look === 'paper' && surface === 'feed' && order === 'receipt-first';
+          const long = longTrial && surface === 'feed' && order === 'receipt-first';
           await field.fill(long
             ? Array.from({ length: 300 }, (_, index) => 'Workshop note ' + (index + 1)).join('\n')
             : 'Please keep my reply in place.');
@@ -94,6 +101,7 @@ try {
           await nextPaint(page);
           const writing = field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " field-box ")][1]');
           const before = await measure(writing);
+          if (surface === 'window') await page.screenshot({ path: join(output, label + '-before-send.png') });
           let received;
           const sent = new Promise(resolve => { received = resolve; });
           await page.route('**/api/command', async route => {
@@ -157,7 +165,20 @@ try {
             if (beforeReceipt) {
               assert.ok(Math.abs(localTop(beforeReceipt) - localTop(before)) <= 2, JSON.stringify(result));
             }
-            if (long) assert.match(await target.textContent(), /Workshop note 300/);
+            if (surface === 'window') {
+              const words = await measure(target.getByText('Please keep my reply in place.', { exact: true }));
+              assert.ok(words.top + Math.min(16, words.height) <= words.portBottom, 'the text of the sent reply is visible inside its window');
+            }
+            if (long) {
+              assert.match(await target.textContent(), /Workshop note 300/);
+              await page.screenshot({ path: join(output, label + '-before-release.png') });
+              await page.keyboard.press('Shift');
+              await nextPaint(page);
+              const released = await measure(target);
+              assert.ok(Math.abs(localTop(placed) - localTop(released)) <= 2, 'releasing the long reply alone leaves its card in place');
+              await page.screenshot({ path: join(output, label + '-after-release.png') });
+              console.log(JSON.stringify({ label, action: 'long reply release', before: placed, after: released }));
+            }
 
             if (width === 1280 && look === 'bookends' && order === 'receipt-first') {
               // The old hold expired on its own. Advance real time past the
@@ -175,12 +196,15 @@ try {
               }
               await page.waitForTimeout(5000);
               assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'the hold survives ten seconds and a cover repaint');
-              const move = surface === 'feed' ? { x: 450, y: 420 } : await panel.boundingBox();
-              await page.mouse.move(move.x + (surface === 'window' ? 30 : 0), move.y + (surface === 'window' ? 80 : 0));
-              await page.mouse.wheel(0, surface === 'feed' ? 180 : -180);
+              const scrollSurface = surface === 'feed' ? feed : panel.locator('.message-window-body');
+              await scrollSurface.evaluate((element, feed) => {
+                const port = feed ? element.ownerDocument.scrollingElement : element;
+                port.scrollBy(0, feed || port.scrollTop < 110 ? 180 : -110);
+              }, surface === 'feed');
               await nextPaint(page);
               const moved = await measure(target);
-              assert.ok(Math.abs(localTop(moved) - localTop(before)) > 10, 'the writer can move away immediately');
+              assert.ok(Math.abs(localTop(moved) - localTop(before)) > 10, 'a scroll with no input event releases the hold');
+              await page.screenshot({ path: join(output, label + '-after-scroll.png') });
               const changed = await post('An update after the reader scrolled.', { reply: predecessor, arrival: true });
               await page.locator(`[data-id="${changed}"]`).first().waitFor({ state: 'attached' });
               await nextPaint(page);
