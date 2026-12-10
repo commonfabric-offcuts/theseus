@@ -13,6 +13,7 @@ const cases = [
   ['light', chromium, 'light', false],
   ['dark', webkit, 'dark', false],
   ['release-only', chromium, 'light', true],
+  ['pop-last-local', chromium, 'light', true],
 ];
 for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) => name.includes(filter))) {
   const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
@@ -20,7 +21,8 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
-    const seed = await fixture.control({ method: 'for-you-outcome', release_only: releaseOnly });
+    const seed = await fixture.control({ method: 'for-you-outcome', release_only: releaseOnly,
+      pop_last_local: label === 'pop-last-local' });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme, reducedMotion: 'reduce' });
     page.setDefaultTimeout(15000);
     const reads = [];
@@ -51,11 +53,32 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
     const open = route => loadDocument(() => page.goto(origin + route));
 
     if (releaseOnly) {
-      await open('/?topic=' + seed.other_topic);
+      await open('/?topic=' + seed.other_topic + (seed.note ? '&message=' + seed.note + '&land=dossier' : ''));
+      if (seed.local) {
+        await count(1);
+        await title.click();
+        const local = panel.locator(`[data-dossier="${seed.local}"]`);
+        await local.getByRole('button', { name: 'Pop out message' }).click();
+        await page.locator(`.message-window[data-window-message="${seed.local}"]`).waitFor();
+        await local.waitFor({ state: 'hidden' });
+        await panel.locator('.for-you-empty').getByText('Nothing here needs you').waitFor();
+        await scopeLink.getByText('1 release notice elsewhere ›').click();
+        await panel.locator(`[data-release-item="${seed.item}"]`).waitFor();
+        assert.deepEqual(errors, []);
+        results.push({ label, lastLocalWaitPopped: true, releaseNoticeReached: true });
+        continue;
+      }
+      const emptyByline = title.getByText('— Nothing here needs you', { exact: true });
+      await emptyByline.waitFor();
       await title.click();
+      await emptyByline.waitFor({ state: 'hidden' });
       await panel.locator('.for-you-empty').getByText('Nothing here needs you').waitFor();
       await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
       await page.screenshot({ path: join(output, 'release-only.png') });
+      await title.click();
+      await emptyByline.waitFor();
+      await title.click();
+      await emptyByline.waitFor({ state: 'hidden' });
       await scopeLink.click();
       await panel.locator(`[data-release-item="${seed.item}"]`).waitFor();
       await scopeLink.getByText('Only this outcome ›').waitFor();

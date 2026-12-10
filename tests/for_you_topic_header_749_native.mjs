@@ -227,6 +227,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       });
       assert.equal(group, await current.textContent());
       await activate(trigger);
+      await title.filter({ hasText: /^For you · \d+$/ }).waitFor();
       assert.equal(await draft.isVisible(), true);
       assert.equal(await draft.inputValue(), body);
       assert.equal(await title.textContent(), `For you · ${(await rows()).length}`);
