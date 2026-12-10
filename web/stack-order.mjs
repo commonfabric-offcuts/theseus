@@ -1,3 +1,4 @@
+import { readNamedMessagePages } from './named-message-reads.mjs';
 import { coverWithChoices, currentQuestionCover } from './question-state.mjs';
 // How a topic's loaded messages read as reply stacks (docs/reply-stacks.md):
 // which stack each message is in, the order inside a stack and of the stacks,
@@ -797,7 +798,9 @@ export class DossierHeads {
     let pending = batch;
     try {
       while (pending.length) {
-        const remaining = accept(pending, await read(pending));
+        const pages = await readNamedMessagePages(pending, read, () => pending.some(current));
+        if (!pages) break;
+        const remaining = pages.flatMap(({ batch, page }) => accept(batch, page));
         if (remaining.length === pending.length) throw Error('The dossier source answer made no progress.');
         pending = remaining.filter(current);
       }

@@ -595,9 +595,18 @@ status and forecasts use existing cover revisions. Other cover fields
 remain available for the reader’s work.
 
 The runner also keeps a short Health warning line on the registered cover.
-It uses the same disk floor and past-minute read refusal counts as Health.
-Each warning clears when its reading clears. A recent cover edit delays the
-release-gap wording but does not suppress the disk or database warnings.
+It uses the Health disk floor. When a read is refused in the past minute,
+the cover says the database was busy and some pages may not have loaded.
+Health shows the refusal count.
+Each warning clears when its reading clears. A recent cover edit delays
+release-gap wording. The cover gets a new status when the running code names
+a different recorded release, including after a code-only rollback. If a
+later deployment keeps its runner, the status uses the latest recorded release.
+
+The runner prepares each day-cover history batch using a read snapshot.
+It deletes the selected rows only when the snapshot's commit sequence still
+matches. If a write intervenes or the reference snapshot cannot be verified,
+cleanup skips the batch and the runner can renew normally.
 
 Core exposes `pipeline_day_cover` with `workspace_id`, returning the selection
 revision and the dossier's first message when the caller can read it.
