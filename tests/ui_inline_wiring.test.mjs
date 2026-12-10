@@ -555,8 +555,8 @@ test('For you keeps the conversation card beneath it unread', () => {
     messageWindows = null;
     const cardBox = { left: 450, right: 750, top: 350, bottom: 450, height: 100 };
     const card = { getBoundingClientRect: () => cardBox };
-    const popup = { isConnected: true, hidden: false, style: { zIndex: '1' }, getBoundingClientRect: () => cardBox };
-    forYouWindow = { frame: { panel: popup } };
+    const popup = { hidden: false, style: { zIndex: '1' }, getBoundingClientRect: () => cardBox };
+    $('message-windows').querySelector = () => popup.hidden ? null : popup;
     const coveredByForYou = onScreen(card);
     popup.hidden = true;
     [coveredByForYou, onScreen(card)]

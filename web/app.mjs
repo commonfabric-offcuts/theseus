@@ -1001,6 +1001,12 @@ function readingAllowed() {
     !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open &&
     document.visibilityState === 'visible' && document.hasFocus();
 }
+function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWindows : null) {
+  if (windows) return windows.readingPanels();
+  if (topic?.kind !== 'conversation') return null;
+  const panel = $('message-windows')?.querySelector('.for-you-window:not([hidden])');
+  return panel ? [{ panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect() }] : null;
+}
 function noteRead() {
   if (!readingAllowed()) return;
   const source = registry.current?.source;
@@ -1042,7 +1048,7 @@ function noteRead() {
   if (!laidOut || $('messages').dataset?.openingLink) return;
   const shown = new Set(), arrivals = new Set();
   const windows = messageWindows?.hasWindows ? messageWindows : null;
-  const panels = floatingReadingPanels();
+  const panels = floatingReadingPanels(windows);
   const visible = windows ? [...seenEntries.values(), ...windows.readingEntries()] : seenEntries.values();
   for (const entry of visible) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
@@ -1086,13 +1092,6 @@ function noteRead() {
 // The observers say when that changes; onScreen measures it as it is now,
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
-function floatingReadingPanels() {
-  if (messageWindows?.hasWindows) return messageWindows.readingPanels();
-  const panel = forYouWindow?.frame?.panel;
-  if (!panel?.isConnected || panel.hidden) return null;
-  return [{ panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect() }];
-}
-
 function onScreen(node, panels = floatingReadingPanels()) {
   return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels);
 }

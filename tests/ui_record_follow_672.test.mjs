@@ -12,6 +12,7 @@ function nearBottom() {
   const id = 'arrival';
   const item = { author_id: 'agent', stack_position: { root_id: 'dossier' } };
   const frames = [], scrolls = [];
+  let placements = 0;
   const window = { scrollY: 1022, scrollTo: request => scrolls.push(request) };
   let cardBottom = 2250, cardHeight = 180;
   const card = {
@@ -31,7 +32,7 @@ function nearBottom() {
     window, document, innerHeight: 900, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
-    readingGesture: 1, messageWindows: null, anchorHold: null, listEndHold: null, roomy: null,
+    readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
     stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
     $: name => ({ messages: list, main: { append() {} },
@@ -53,6 +54,7 @@ function nearBottom() {
   assert.equal(frames.length, 1, 'the arrival schedules its first follow frame');
   return {
     context, scrolls, frame: (time = 16) => frames.shift()(time),
+    placements: () => placements,
     pill: () => vm.runInContext('newBelowButton?.textContent', context),
     scrollAway() { context.readingGesture++; window.scrollY -= 160; },
     exposeCard() { cardBottom = window.scrollY + 550; },
@@ -66,6 +68,7 @@ test('672 wheeling away before the first near-bottom glide keeps the arrival in 
   page.frame();
   assert.deepEqual(page.scrolls, []);
   assert.equal(page.pill(), '↓ 1 new');
+  assert.ok(page.placements() > 0, 'the live jump updates the dock boundary');
 });
 
 test('672 interrupted following does not count a card now exposed in the feed', () => {
