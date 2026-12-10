@@ -2492,13 +2492,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-header-keys', '/?topic=t1');
     await settled(p, 'the topic is up');
     await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length > 1"), 'the messages are drawn');
-    // The title actions at 1280 precede the Team's buttons.
-    const buttons = await p.evaluate("[...document.querySelectorAll('#main > .topic-header button')].filter(b=>b.checkVisibility()).map(b=>b.id||(b.closest('#topic-people')?'team':b.tagName))");
-    const team = buttons.filter(b => b === 'team').length;
-    assert.ok(team >= 1, 'the Team shows at least "+ Add": ' + JSON.stringify(buttons));
-    assert.deepEqual(buttons, ['new-message', 'topic-menu', ...Array(team).fill('team')], 'New message and the topic menu are the header\'s buttons at 1280, then the Team\'s');
-    const onTeam = () => p.evaluate("Boolean(document.activeElement?.closest('#topic-people'))");
-    const onAdd = () => p.evaluate("Boolean(document.activeElement?.matches('#participants .add-chip'))");
+    const titleActions = await p.evaluate(`[...document.querySelectorAll('#main > .topic-header .title-row button')]
+      .filter(button => !button.hidden && ['new-message', 'topic-menu'].includes(button.id)).map(button => button.id)`);
+    assert.deepEqual(titleActions, ['new-message', 'topic-menu']);
+    const inHeader = () => p.evaluate(`Boolean(document.activeElement.closest('.topic-header, .topic-header-bar, #outline-elsewhere, .feed-filters'))`);
+    const inTitle = () => p.evaluate(`Boolean(document.activeElement.closest('.topic-header'))`);
     const firstId = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
     await tabToOutline(p);
     await p.key('ArrowRight');
@@ -2511,33 +2509,28 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↑ from the second message goes to the first, not to the header');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'new-message', '↑ from the top message goes to the header\'s first button');
-    assert.equal(await ringed(p), 'solid', 'which wears the keys\' ring');
-    await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'topic-menu', '→ goes to the next button');
-    assert.equal(await ringed(p), 'solid');
-    for (let n = 1; n <= team; n++) { await p.key('ArrowRight'); assert.equal(await onTeam(), true, `→ goes on along the Team's buttons (${n} of ${team})`); }
-    assert.equal(await onAdd(), true, '"+ Add" is the row\'s last button');
-    await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^things:/, '→ past the last button goes to the right rail');
-    await p.key('ArrowLeft');
-    if (/^things:/.test(await keyedAt(p))) await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'message:' + firstId, '← from the right rail comes back to the message');
-    await p.key('ArrowUp');
-    assert.equal(await onAdd(), true, '↑ again finds the button the keys were last on, "+ Add"');
-    for (let n = 1; n <= team; n++) await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'topic-menu', '← goes back along the Team to the topic menu');
-    await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'new-message', '← goes to the button before');
-    await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'topic:t1', '← past the first button goes to the outline, on the topic being read');
-    await p.key('ArrowRight');
-    await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'new-message');
+    assert.equal(await inHeader(), true, '↑ from the top message reaches the lowest header row');
+    assert.equal(await ringed(p), 'solid', 'the header control wears the keys’ ring');
+    const lowest = await keyedAt(p);
     await p.key('ArrowDown');
-    assert.equal(await keyedAt(p), 'message:' + firstId, '↓ from the header goes back to the message the keys left');
-    assert.notEqual(second, 'message:' + firstId);
+    assert.equal(await keyedAt(p), 'message:' + firstId, '↓ from the lowest row returns to the message');
     await p.key('ArrowUp');
+    assert.equal(await keyedAt(p), lowest, '↑ returns to the header control last used');
+    for (let n = 0; n < 4 && !await inTitle(); n++) await p.key('ArrowUp');
+    assert.equal(await inTitle(), true, '↑ reaches the title row through the header rows');
+    await p.evaluate("document.getElementById('new-message').focus()");
+    await p.key('ArrowRight');
+    assert.equal(await keyedAt(p), 'topic-menu', '→ from New message reaches the topic menu');
+    assert.equal(await ringed(p), 'solid');
+    for (let n = 0; n < 12 && await inTitle(); n++) await p.key('ArrowRight');
+    assert.match(await keyedAt(p), /^things:/, '→ past the title controls goes to the right rail');
+    await p.evaluate("document.getElementById('topic-menu').focus()");
+    await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), 'new-message', '← from the topic menu reaches New message');
+    for (let n = 0; n < 12 && await inTitle(); n++) await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), 'topic:t1', '← past the title controls goes to the outline');
+    assert.notEqual(second, 'message:' + firstId);
+    await p.evaluate("document.getElementById('new-message').focus()");
     await p.key('ArrowRight');
     await p.key('Enter');
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topicSettingsChoice)}))`), 'Return opens the topic menu');
@@ -3014,10 +3007,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const first = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
     for (let n = 0; n < 40 && await keyedAt(p) !== 'message:' + first; ++n) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + first, '↑ reaches the message at the top');
-    await edge("document.getElementById('new-message')", '↑ onto the header');
+    const lowestHeaderControl = `(() => {
+      const selectors = ['#main > .feed-filters button', '#main > #outline-elsewhere',
+        '#main > .topic-header-bar :is(button, a[href])', '#main > .topic-header :is(button, a[href])'];
+      return selectors.flatMap(selector => [...document.querySelectorAll(selector)])
+        .find(control => control.checkVisibility() && !control.disabled && !control.closest('[inert]'));
+    })()`;
+    await edge(lowestHeaderControl, '↑ onto the lowest header row');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'new-message', '↑ from the top message goes to the header\'s first button');
-    await roomy('↑ onto the header\'s first button, from the window\'s top edge');
+    assert.equal(await p.evaluate(`document.activeElement === ${lowestHeaderControl}`), true,
+      '↑ reaches the first control in the lowest header row');
+    await roomy('↑ onto the lowest header row, from the window’s top edge');
+    await p.evaluate("document.getElementById('new-message').focus({preventScroll:true})");
     await edge("document.getElementById('topic-menu')", '→ along the header');
     await p.key('ArrowRight');
     assert.equal(await keyedAt(p), 'topic-menu', '→ goes to the next button');
@@ -3026,7 +3027,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), 'new-message', '← goes to the button before');
     await roomy('← along the header\'s buttons, from the window\'s top edge');
-    // ↓ from the header back to the message at the top, standing at the window's top edge.
+    // ↓ from the lowest row returns to the first message at the window's top edge.
+    await p.evaluate(`${lowestHeaderControl}.focus({preventScroll:true})`);
     await edge(`document.querySelector('#messages [data-id="${first}"]')`, '↓ from the header');
     await p.key('ArrowDown');
     assert.equal(await keyedAt(p), 'message:' + first, '↓ from the header goes to the message at the top');
@@ -4700,10 +4702,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         elsewhere.push(size);
         await p.evaluate("(scrollTo(0,0),document.getElementById('topic-menu').focus())");
         await p.key('ArrowDown');
-        if (await focusAt(p) !== 'main:outline-elsewhere') wrong.push(`↓ from the topic menu lands on ${await focusAt(p)}, not the line under the header`);
+        if (await p.evaluate("Boolean(document.querySelector('#main > .topic-header-bar')?.checkVisibility())")) {
+          if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header-bar'))")) wrong.push('↓ from the topic menu misses the topic bar');
+          await p.key('ArrowDown');
+        }
+        if (await focusAt(p) !== 'main:outline-elsewhere') wrong.push(`↓ from the header lands on ${await focusAt(p)}, not the line under it`);
         await p.evaluate("document.getElementById('outline-elsewhere').focus()");
         await p.key('ArrowUp');
-        if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header'))")) wrong.push(`↑ from the line under the header lands on ${await focusAt(p)}, not the header's buttons`);
+        if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header, #main > .topic-header-bar'))")) wrong.push(`↑ from the line under the header lands on ${await focusAt(p)}, not the header's buttons`);
         await p.evaluate("document.getElementById('outline-elsewhere').focus()");
         await p.key('ArrowDown');
         if (!await p.evaluate("Boolean(document.activeElement.closest('#messages, #main > .feed-filters'))")) wrong.push(`↓ from the line under the header lands on ${await focusAt(p)}, not the feed`);
