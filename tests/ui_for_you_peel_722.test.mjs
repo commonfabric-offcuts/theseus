@@ -489,6 +489,29 @@ test('a thumb between two For you pages keeps 81 waits until the queued refresh 
   }
 });
 
+test('peeling the last wait leaves an open draft for an answered wait visible', async () => {
+  const [first, other] = sampleItems();
+  const second = { ...other, topic_id: first.topic_id };
+  const env = makeEnv([first, second]);
+  try {
+    await env.fy.load();
+    const { element } = env.fy.rows.get(first.root_id);
+    const editor = env.doc.createElement('div');
+    editor.className = 'card-reply-composer';
+    element.append(editor);
+    env.answered.add(first.wait.ask_id);
+    env.setAnswer({ count: 1, next_cursor: null, items: [second] });
+    await env.fy.load();
+    assert.equal(element.hidden, false);
+    env.popped.add(second.wait.message_id);
+    env.fy.syncPoppedOut();
+    assert.equal(env.fy.frame.panel.hidden, false);
+    assert.equal(element.hidden, false);
+  } finally {
+    env.fy.dispose();
+  }
+});
+
 test('undoing a thumb preserves a confirmed written answer while For you is held', async () => {
   const items = sampleItems();
   const env = makeEnv(items);
