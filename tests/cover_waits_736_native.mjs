@@ -311,12 +311,18 @@ try {
       const questionsBack = [];
       for (const deliberate of [false, true]) {
         const source = await nextAsk('check-' + deliberate, deliberate ? 'Which file should we read?' : 'Which date should we use?');
-        await openAnswer(source, deliberate ? answerText : 'could you check X first?');
+        await openAnswer(source, deliberate ? answerText : 'can you wait until Friday?');
         if (deliberate) {
           await press(reader.locator('#who-chip'));
-          await press(reader.getByRole('button', { name: /^Ask .+ back \(keeps the question open\)$/u }));
+          const askBack = reader.getByRole('button', { name: /^Ask .+ back \(keeps the question open\)$/u });
+          await press(askBack);
+          assert.match(await reader.locator('#writing-to').textContent(), /^Asking .+ back · the question stays open$/u);
+          await press(reader.locator('#intent-row').getByRole('button', { name: 'Tell', exact: true }));
+          assert.match(await reader.locator('#writing-to').textContent(), /^Answering .+'s question$/u);
+          await press(askBack);
           await press(reader.locator('#who-done'));
         }
+        assert.match(await reader.locator('#writing-to').textContent(), /^Asking .+ back · the question stays open$/u);
         assert.match(await reader.locator('#who-chip').textContent(), /^Ask /u);
         const result = await send();
         const askedBack = await from(result.message_id, 'aim-core');

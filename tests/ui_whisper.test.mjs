@@ -49,6 +49,13 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   for (const text of ['Could you check the first route?', '**Could you** check the first route', 'A later time?']) {
     assert.equal(choiceOf({ body: text }, names, kindOf, reply).choice, 'ask');
   }
+  const question = 'can you wait until Friday?';
+  f.paint({ body: question }, names, { ...reply, to });
+  assert.equal(to.textContent, 'Asking fable back · the question stays open');
+  f.paint({ body: question, ...chosen('tell') }, names, { ...reply, to });
+  assert.equal(to.textContent, "Answering fable's question");
+  f.paint({ body: question, ...chosen('whisper') }, names, { ...reply, to });
+  assert.equal(to.textContent, 'To fable');
   assert.equal(choiceOf({ body, ...chosen('ask') }, names, kindOf, reply).choice, 'ask');
   assert.equal(choiceOf({ body }, ['warp'], kindOf, reply).choice, 'ask');
   assert.equal(choiceOf({ body }, names, kindOf, { replyDefault: true }).choice, 'ask');

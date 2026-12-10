@@ -231,9 +231,10 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   const word = send?.querySelector('.send-word');
   if (word) word.textContent = sendWord(state, names);
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
-  if (to) {
-    const words = asker ? `Answering ${asker}'s question` : toWords(shownNames, place);
-    if (to.textContent !== words) to.textContent = words;
+  if (to) { const words = toWords(shownNames, place);
+    const label = asker && state.choice === 'tell' ? `Answering ${asker}'s question`
+      : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
+    if (to.textContent !== label) to.textContent = label;
     to.hidden = false;
   }
   if (chip) {
