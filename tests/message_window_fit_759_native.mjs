@@ -54,8 +54,12 @@ try {
       const panelFor = item => page.locator(`[data-window-message="${item.message_id}"]`);
       const open = async item => {
         const card = page.locator(`#messages .message-card[data-id="${item.message_id}"]`);
-        await card.locator('.message-author').hover();
-        await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        const author = card.locator('.message-author');
+        if (width === 390) await tearOut(author);
+        else {
+          await author.hover();
+          await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        }
         const panel = panelFor(item);
         await panel.waitFor();
         return panel;
@@ -66,9 +70,18 @@ try {
         await page.mouse.move(source.x + dx, source.y + dy, { steps: 7 });
         await page.mouse.up();
       };
+      const tearOut = async header => {
+        await header.scrollIntoViewIfNeeded();
+        const box = await header.boundingBox();
+        await drag({ x: box.x + 3, y: box.y + box.height / 2 }, 0, box.y < 36 ? 24 : -24);
+      };
       const resize = async (panel, dx, dy) => {
-        const grip = await panel.locator('.message-window-resize').boundingBox();
-        await drag({ x: grip.x + 8, y: grip.y + 8 }, dx, dy);
+        const grip = panel.locator('.message-window-resize');
+        const box = await grip.boundingBox();
+        const source = { x: box.x + 8, y: box.y + 8 };
+        assert.ok(await grip.evaluate((element, { x, y }) => document.elementFromPoint(x, y) === element, source),
+          `The resize handle is not reachable at ${JSON.stringify(source)}`);
+        await drag(source, dx, dy);
       };
       const close = panel => panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
       const save = (panel, what) => panel.screenshot({ path: join(out, `${label}-${what}.png`), animations: 'disabled' });
@@ -95,11 +108,10 @@ try {
       });
       await page.goto(`${origin}/?topic=${topic_id}`);
       await page.locator('body[data-ready=true]').waitFor();
-      if (width === 390) {
-        // Pick the message through the feed's normal controls. The tools must
-        // have room to remain beside even a short viewport-width message.
-        await page.evaluate(() => window.scrollTo(0, 0));
-      }
+      // The closed mobile rail still has a viewport-wide layout box. A
+      // desktop-style pop-out ordinarily never measures it as a resize floor.
+      const hideMobileRail = () => width === 390 && page.addStyleTag({ content: '#things { display: none !important; }' });
+      await hideMobileRail();
       const shortPanel = await open(short);
       const previous = await geometry(shortPanel);
       assert.ok(previous.radius > 0);
@@ -122,6 +134,7 @@ try {
         localStorage.setItem(key, JSON.stringify(state));
       }, { topic: topic_id, id: short.message_id });
       await page.reload();
+      await hideMobileRail();
       await shortPanel.waitFor();
       bounds((await geometry(shortPanel)).height, previous.height, 'legacy oversized bounds reopen clamped');
       await close(shortPanel);
@@ -151,7 +164,7 @@ try {
       bounds(preferred.laterInset, preferred.laterEnd, 'the second card has equal gutters');
       assert.ok(preferred.laterInset >= 6 && parseFloat(preferred.laterRadius) > 0, JSON.stringify(preferred));
       const body = longPanel.locator('.message-window-body');
-      await body.evaluate(el => { el.scrollTop = 80; });
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
       assert.ok(await body.evaluate(el => el.scrollTop > 0));
       await longPanel.and(page.locator('[data-window-scrolled]')).waitFor();
       assert.notEqual(await header.evaluate(el => getComputedStyle(el).boxShadow), 'none');
@@ -164,16 +177,23 @@ try {
 
       const edit = (body, revision) => commit({ method: 'agent_edit', sender: agent, message_id: long.message_id, body, revision });
       await edit('The survey is complete.', 1);
-      await longPanel.getByText('The survey is complete.', { exact: true }).waitFor();
+      await body.getByText('The survey is complete.', { exact: true }).waitFor();
+      // Removed words still occupy space until this reader accepts the edit.
+      const accept = longPanel.getByRole('button', { name: 'Accept changes', exact: true });
+      if (await accept.count()) {
+        await accept.click();
+        await body.locator('del.struck-words').waitFor({ state: 'detached' });
+      }
       const shorter = await geometry(longPanel);
       assert.ok(shorter.height < preferred.height - 80, JSON.stringify(shorter));
       await edit(longWords, 2);
-      await longPanel.getByText(/Field report 1\./).first().waitFor({ state: 'attached' });
+      await body.getByText(/Field report 1\./).first().waitFor({ state: 'attached' });
       bounds((await geometry(longPanel)).height, preferred.height, 'a growing edit stops at the remembered height');
       await close(longPanel);
 
-      await page.locator(`[data-cover-window-source="${cover.message_id}"]`)
-        .getByRole('button', { name: 'Pop out cover' }).press('Enter');
+      const coverSource = page.locator(`[data-cover-window-source="${cover.message_id}"]`);
+      if (width === 390) await tearOut(coverSource.locator('.cover-header-content'));
+      else await coverSource.getByRole('button', { name: 'Pop out cover' }).press('Enter');
       const coverPanel = page.locator(`[data-window-cover="${cover.message_id}"]`);
       const coverBefore = await geometry(coverPanel);
       await resize(coverPanel, 0, 230);
