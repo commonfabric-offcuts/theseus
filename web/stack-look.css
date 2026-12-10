@@ -1841,19 +1841,20 @@ a.cover-wait-source:hover{text-decoration:underline}
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)
   >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
-.message-window-footer-actions :is(.message-window-reply,[data-thumb-chip]),.message-card-reply{
+.message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]),.message-card-reply{
   --window-action-size:32px;display:inline-grid;grid-auto-flow:column;place-content:center;align-items:center;gap:.12rem;
   inline-size:var(--window-action-size);block-size:var(--window-action-size);min-block-size:var(--window-action-size);
   padding:0;border:1px solid #879598;
   border-radius:50%;background:transparent;color:inherit;font:inherit;line-height:1;opacity:1
 }
 .message-window-footer-actions .reaction-ungiven-emoji{filter:grayscale(1) brightness(1.55)}
+.message-window-footer-actions .message-window-reply{align-self:end;flex:none}
 .message-window-footer-actions .message-window-reply[hidden]{display:none}
 .message-window-footer-actions .reaction-number{font-size:.65rem}
 .message-window-footer-actions :is(.message-window-reply,button[data-thumb-chip]):hover{background:#263133}
 .message-window-footer-actions button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 @media(any-pointer:coarse){
-  .message-window-footer-actions :is(.message-window-reply,[data-thumb-chip]){--window-action-size:44px}
+  .message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]){--window-action-size:44px}
 }
 .message-reactions>.message-card-reply{display:none;flex:none;margin-inline-start:auto;border-color:var(--muted)}
 .message-card-reply:hover{background:var(--row-hover)}

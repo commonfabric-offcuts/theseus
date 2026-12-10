@@ -139,6 +139,9 @@ try {
         await resize(panelWidth);
         assert.equal(await reactionFooter(secondId).locator('.emoji-chip:visible').count(), 0);
         assert.equal(await row(firstId).locator('.emoji-chip:visible').count(), 2);
+        const thumbNames = footer.locator('[data-thumb-chip] .reaction-who');
+        assert.equal(await thumbNames.textContent(), 'You');
+        assert.equal(await thumbNames.evaluate(node => node.scrollWidth <= node.clientWidth + 1), true);
         assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node =>
           node.scrollWidth <= node.clientWidth + 1), true);
         await footer.screenshot({ path: join(output, variant + '-reaction-footer-' + panelWidth + '.png') });
@@ -155,8 +158,11 @@ try {
         const chipRows = await footer.locator('.emoji-chip').evaluateAll(chips =>
           new Set(chips.map(chip => Math.round(chip.getBoundingClientRect().top))).size);
         if (panelWidth === 288) assert.ok(chipRows > 1, 'the narrow reaction group wraps');
-        assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node =>
-          node.scrollWidth <= node.clientWidth + 1), true);
+        assert.equal(await footer.locator('.message-window-footer-actions').evaluate(node => {
+          const bottom = node.querySelector('.message-window-reply').getBoundingClientRect().bottom;
+          return node.scrollWidth <= node.clientWidth + 1 &&
+            Math.abs(bottom - node.getBoundingClientRect().bottom) <= 1;
+        }), true);
         await footer.screenshot({ path: join(output, variant + '-wrapped-reactions-' + panelWidth + '.png') });
       }
 
