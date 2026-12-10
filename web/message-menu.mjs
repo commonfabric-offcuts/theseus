@@ -543,7 +543,7 @@ export class MessageMenu {
     if (!full && !pop) {
       if (tools?.contains(active)) card.focus({ preventScroll: true });
       tools?.remove();
-      if (line && !line.childElementCount) line.remove();
+      if (line?.children.length === 0) line.remove();
       return;
     }
     if (!line) {
