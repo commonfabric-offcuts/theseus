@@ -10509,7 +10509,7 @@ function fenceForYou() {
 
 function phoneSheetAvailable(local) {
   const panel = forYouWindow;
-  return panel && panel.loadedWorkspace !== undefined && !panel.fenced && (!local || !panel.readFailed) &&
+  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && (!local || !panel.readFailed) &&
     typeof window.HTMLDialogElement?.prototype.showModal === 'function';
 }
 
@@ -10524,9 +10524,10 @@ function paintPhoneForYou() {
   if (phoneSheetAvailable(count)) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
-      chip.setAttribute('aria-controls', 'for-you-sheet');
       chip.setAttribute('aria-expanded', 'false');
     }
+    if (forYouWindow.sheet?.isConnected && !chip.hasAttribute('aria-controls'))
+      chip.setAttribute('aria-controls', forYouWindow.sheet.id);
   } else if (chip.getAttribute('aria-expanded') !== 'true') {
     for (const attribute of ['aria-haspopup', 'aria-controls', 'aria-expanded']) chip.removeAttribute(attribute);
   }

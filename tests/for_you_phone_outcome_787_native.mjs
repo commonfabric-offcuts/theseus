@@ -81,8 +81,10 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         await open('t1');
         await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
         assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
+        assert.equal(await chip.getAttribute('aria-controls'), null);
         await openSheet();
         await count(4);
+        assert.equal(await chip.getAttribute('aria-controls'), 'for-you-sheet');
         await footer.getByRole('button', { name: '78 more in other outcomes ›', exact: true }).waitFor();
         assert.equal(await rows.count(), 4);
         assert.equal(await sheet.getAttribute('data-topic-scope'), '');

@@ -89,7 +89,8 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       const oldest = here[0];
       await page.locator(`[data-question-source="${oldest}"]:focus, #messages [data-id="${oldest}"]:focus`).waitFor();
       assert.equal(await surface.isVisible(), false);
-      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      if (phone) assert.equal(await trigger.getAttribute('aria-haspopup'), null);
+      else assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
       assert.deepEqual(errors, []);
       results.push({ label, oldestWaitLanded: true, usedForYou: false });
       continue;
@@ -340,8 +341,14 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
     await surface.waitFor({ state: 'hidden' });
     if (phone) {
-      await activate(page.getByRole('button', { name: 'For you · 8', exact: true }));
-      await surface.getByRole('heading', { name: 'For you · 1', exact: true }).waitFor();
+      const updatedChip = page.getByRole('button', { name: 'For you · 8', exact: true })
+        .and(page.locator('[aria-haspopup=dialog]'));
+      await activate(updatedChip);
+      try {
+        await surface.getByRole('heading', { name: /^For you · 1\+?$/ }).waitFor();
+      } catch (error) {
+        throw new Error(JSON.stringify({ url: page.url(), sheet: await surface.allTextContents(), reads, errors }), { cause: error });
+      }
       assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), false);
       await all.tap();
       await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]:visible`).waitFor();

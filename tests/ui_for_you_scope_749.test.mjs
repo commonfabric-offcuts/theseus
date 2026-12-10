@@ -97,3 +97,28 @@ test('switching from an outcome to Everywhere discards the old cursor and late p
   assert.equal(panel.elsewhere, 0);
   assert.deepEqual(panel.cursor, [200, 0, 7]);
 });
+
+test('the phone sheet keeps its retained reply visible when its outcome has no waits', () => {
+  const element = { hidden: false, querySelector: () => ({}) };
+  const draft = { item: { root_id: 'waiting-root' }, element, superseded: true };
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    rows: new Map([['waiting-root', draft]]),
+    sheet: { open: true },
+    scopeBar: {},
+    empty: {},
+    moreRows: {},
+    loaded: true,
+    cursor: null,
+    doc: { activeElement: null },
+    list: { children: [element] },
+    showsRow: () => true,
+    onDesktopOutcome: () => false,
+  });
+
+  panel.paintRows(null, [], 0);
+  assert.equal(panel.empty.hidden, true);
+  assert.equal(element.hidden, false);
+  draft.element.querySelector = () => null;
+  panel.paintRows(null, [], 0);
+  assert.equal(panel.empty.hidden, false);
+});

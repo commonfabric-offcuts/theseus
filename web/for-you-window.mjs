@@ -610,6 +610,7 @@ export class ForYouWindow {
     this.sheet ??= this.makeSheet();
     this.mountRows(this.sheetBody);
     this.sheet.showModal();
+    this.chip.setAttribute('aria-controls', this.sheet.id);
     this.chip.setAttribute('aria-expanded', 'true');
     this.paint();
     (this.list.contains(focused) ? focused : this.sheetTitle).focus({ preventScroll: true });
@@ -645,6 +646,7 @@ export class ForYouWindow {
     this.sheet.close();
     this.chip.setAttribute('aria-expanded', 'false');
     this.menu?.close(false);
+    this.phoneAttention?.();
   }
 
   paintPhone(first, visible, count, shownCount) {
@@ -833,8 +835,10 @@ export class ForYouWindow {
       if (scope.everywhere) ordered = [this.topicHeading, ...rows.filter(here).map(row => row.element),
         this.elsewhereHeading, ...rows.filter(row => !here(row)).map(row => row.element)];
     }
-    this.empty.hidden = Boolean(first || ((scope || this.sheet?.open) && (!this.loaded || this.cursor != null)) ||
-      rows.some(row => row.result && this.showsRow(row)));
+    const sheetOpen = this.sheet?.open;
+    const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
+      row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
+    this.empty.hidden = Boolean(first || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
     if (this.outcomeScopeButton) {
       const emptyWords = desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
       if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
