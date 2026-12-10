@@ -698,8 +698,8 @@ The sheet's fixed header (887) shows the title, save dot and last confirmation
 time, Rename (✎), then a stateful Star (☆/★). Rename is absent for a reader who
 may not write. The actions follow in this order: New card (+, Cards only),
 Side by side where available, Pop out into a window on desktop, the page menu,
-and ✕. The title takes only its
-own width and truncates before the status and actions move; the header stays
+and ✕. In the dock, the save time gives way to a short title or roughly
+the first sixteen letters of a long one. The save dot stays. The header stays
 on one row on a phone. Every pressable retains its 44-point floor. The docked
 frame has no border; the shared `--stack-cover-inset` remains in both themes.
 

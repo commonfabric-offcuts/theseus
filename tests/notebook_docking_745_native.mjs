@@ -17,6 +17,7 @@ const railSelector = '#things .things-sec[data-key="notebook"]';
 const pop = 'Pop out into a window';
 const dock = 'Dock beside the feed';
 const close = 'Close, keeping your writing';
+const longTitle = 'Docking notes from the winter workshop';
 
 async function notebookRail(page) {
   const toggle = page.locator('#things-open');
@@ -47,7 +48,7 @@ try {
   const { origin, actor } = await control({ method: 'ready' });
   const seed = await control({ method: 'seed', memory_items: 3 });
   const [pageId, movedId, narrowId] = seed.item_ids;
-  for (const [id, title] of [[pageId, 'Docking notes'], [movedId, 'Move these notes'], [narrowId, 'Another notebook']]) {
+  for (const [id, title] of [[pageId, longTitle], [movedId, 'Move these notes'], [narrowId, 'Notes']]) {
     const cards = Array.from({ length: 16 }, (_, index) => `## Card ${index + 1}\n\nCard words ${index + 1}`).join('\n\n');
     const receipt = await control({ method: 'memory_revise', operation_id: '745-cards-' + id,
       item_id: id, expected_revision: 1, title, body: cards });
@@ -84,6 +85,13 @@ try {
     }));
     assert.deepEqual(mode, { docked: width === 1280, modal: width !== 1280, full: mobile });
     assert.equal(await windowFor(id).count(), 0);
+    if (width === 1280) {
+      await sheet.getByRole('button', { name: 'Edit page title: ' + longTitle }).waitFor();
+      await sheet.locator('.notebook-save-dot').waitFor();
+      await sheet.locator('.notebook-sheet-saved time[hidden]').waitFor({ state: 'attached' });
+      assert.ok(await sheet.locator('#notebook-sheet-title').evaluate(title =>
+        title.clientWidth >= 8 * parseFloat(getComputedStyle(title).fontSize)));
+    }
     await page.screenshot({ path: `${out}/${width}-sheet.png` });
 
     if (mobile) {
@@ -150,6 +158,7 @@ try {
       // brings up its exact revision without setting that other page aside.
       await (await rowFor(narrowId)).click();
       await sheet.getByText('Card words 1', { exact: true }).waitFor();
+      await sheet.locator('.notebook-sheet-saved time').waitFor();
       await floated.getByText('Card words 3', { exact: true }).click();
       const quoting = floated.locator('textarea.deck-editor');
       await quoting.evaluate(field => field.setSelectionRange(field.value.indexOf('Card words 3'), field.value.length));

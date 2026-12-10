@@ -129,6 +129,10 @@ export class NotebookSheet {
     this.root.append(this.head, this.body);
     this.paintDock();
     this.dialog.append(this.root);
+    if (typeof ResizeObserver === 'function') {
+      this.headingResize = new ResizeObserver(() => this.fitSaveTime());
+      this.headingResize.observe(this.heading);
+    }
     this.pane = { host: this.dialog, active: () => this.showing && this.docked,
       focus: () => {
         if (!this.showing || !this.docked || !this.current) return false;
@@ -177,6 +181,7 @@ export class NotebookSheet {
     this.dockButton.title = layout; this.dockButton.setAttribute('aria-label', layout);
     this.dialog.classList.toggle('notebook-docked', this.docked);
     this.doc.body.classList.toggle('notebook-docked', this.docked);
+    this.queueSaveTimeFit();
   }
   setDocked(wanted, remember = true) {
     if (remember) { this.beside = false; this.dockWanted = Boolean(wanted); keep(DOCKED, this.dockWanted); }
@@ -462,6 +467,7 @@ export class NotebookSheet {
     this.starButton.title = name; this.starButton.setAttribute('aria-label', name);
     this.starButton.setAttribute('aria-pressed', String(starred));
     this.starButton.replaceChildren(glyph(starred ? 'starred' : 'star', this.doc));
+    this.queueSaveTimeFit();
   }
   presentStatus(page, words, state, again) {
     // The timestamp is the confirmation observed this visit, as on the full page.
@@ -486,6 +492,24 @@ export class NotebookSheet {
       if (time) { time.classList.add('save-time'); nodes.push(time); }
     }
     this.saved.replaceChildren(...nodes);
+    this.queueSaveTimeFit();
+  }
+  queueSaveTimeFit() {
+    if (this.saveTimeFrame != null || this.listening.signal.aborted) return;
+    this.saveTimeFrame = globalThis.requestAnimationFrame?.(() => {
+      this.saveTimeFrame = null;
+      this.fitSaveTime();
+    });
+  }
+  fitSaveTime() {
+    const time = this.saved.querySelector('time');
+    if (!time) return;
+    time.hidden = false;
+    const words = this.current?.titleControl;
+    if (!this.showing || !this.docked || !words || !this.title.contains(words)) return;
+    // Reserve the whole short title, or about sixteen average-width letters.
+    const reserve = 8 * parseFloat(globalThis.getComputedStyle(this.title).fontSize);
+    time.hidden = words.clientWidth < Math.min(words.scrollWidth, reserve);
   }
   keep(page) { page.kept = { host: page.host.scrollTop, text: page.text.scrollTop }; }
   restoreScroll(page) {
@@ -667,6 +691,8 @@ export class NotebookSheet {
     if (panes.notebook === this.pane) panes.notebook = null;
     if (this.showing) panes.things?.setNotebookPage?.(null);
     this.listening.abort(); this.showing = false;
+    this.headingResize?.disconnect();
+    if (this.saveTimeFrame != null) globalThis.cancelAnimationFrame(this.saveTimeFrame);
     this.wide?.removeEventListener('change', this.resized); this.still?.abort();
     this.docked = false; this.paintDock();
     if (this.dialog.open) this.dialog.close();
