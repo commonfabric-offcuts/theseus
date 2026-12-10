@@ -1752,7 +1752,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
 .message-window-body>[data-floating-entry]{flex:none;margin:0;min-inline-size:0}
 .message-window[data-window-message]>.message-window-body>[data-floating-entry]:not([data-floating-root]){
-  margin-inline:.45rem
+  inline-size:auto;margin-inline:.45rem
 }
 .message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
 .message-window[data-window-cover] .message-window-body .message-card.own-message{border:1px solid #565b5c}
