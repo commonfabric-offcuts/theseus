@@ -181,6 +181,34 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "desktop-topic-header":
+                    case.sql("UPDATE topics SET title=? WHERE id='t1'", ("The desktop topic header has two quiet rows. " * 9,))
+                    for index in range(12):
+                        actor = f"header-helper-{index:02d}"
+                        case.member(actor, f"Review helper {index:02d}")
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                   {"topic_id": "t1"}))
+                    answer = {"owner": "owner", "first": "header-helper-00", "last": "header-helper-11"}
+                elif request["method"] == "desktop-header-ask":
+                    actor = request["actor"]
+                    words = request["words"]
+                    answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
+                                       addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
+                                       ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                           "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                           "default": "Later", "reason": None,
+                                       }]})
+                elif request["method"] == "desktop-header-unread":
+                    answer = case.post("There is an update from the folded agent.", ms=int(time.time() * 1000),
+                                       actor=request["actor"], intent="tell", addressees=["owner"],
+                                       divergence_reason="A separate desktop header fixture update.")
+                elif request["method"] == "desktop-header-review":
+                    target = {"topic_id": "t1"}
+                    version = case.store.view("owner", "topic", target)["topic"]["version"]
+                    answer = case.committed(case.command("topic.update", {"state": "review", "note": "Keep this note in settings."},
+                                                         target, {"topic_revision": version}))
+                elif request["method"] == "desktop-header-state":
+                    answer = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state"]
                 elif request["method"] == "name-pill-details":
                     now = int(time.time() * 1000)
                     for name in ("Landing comparison", "Browser check"):
