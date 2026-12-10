@@ -744,6 +744,22 @@ have waits or release notices. In Everywhere, it switches back to the current
 outcome. A scope change starts at the first page. The choice lasts for the
 visit, and the Outcomes home and left-rail waiting total stay global.
 
+On a phone, the top-row For you chip counts this outcome's waits, with
+the current topic's count as a floor while the outline loads. It opens
+the sheet on the topic when the topic has waits, on the outcome for
+waits in its other topics, or on Everywhere for a quiet chip that signals
+waits or release notices elsewhere. The sheet's footer reaches the
+other outcomes and returns to this one. If the sheet is unavailable, a
+press jumps to the oldest wait on the topic or in the outcome. Core's
+`outcome_light` read with `oldest_wait: true` returns that outcome's oldest
+visible wait source, including cover waits, only on this fallback press.
+The quiet chip uses a foreground For you read to open a question, waiting
+dossier, or release notice directly when the sheet is unavailable. For
+an elsewhere label, `exclude_workspace_id` filters out the current outcome
+before paging. `release_only: true` narrows a release-aware read to notices.
+If the advertised work has settled, the chip can still reach other
+outside work before falling back to the global list.
+
 With `window: true, releases: true`, For you also returns one row per item
 that went live with a verified deployment. Each person who wrote a filed
 message source gets their own row. When all filed message sources are by

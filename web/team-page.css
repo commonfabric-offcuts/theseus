@@ -1543,6 +1543,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header-bar[data-phone] .topic-header-actions::after,
 .topic-header-bar[data-phone] .topic-header-review-label { display: none; }
 .topic-header-bar[data-phone] :is(.topic-header-wait, .mark-done) { min-block-size: 40px; white-space: nowrap; }
+.topic-header:has(.phone-header-controls:not([hidden]) .for-you-chip:not([hidden])) ~ .topic-header-bar[data-phone] .topic-header-wait { display: none; }
 .topic-header-bar[data-phone] .topic-header-wait { min-inline-size: 40px; gap: 6px; padding-inline: 6px; }
 .topic-header-bar[data-phone] .topic-header-wait-mark { flex: none; }
 .topic-header-bar[data-phone] .topic-header-wait > :last-child {

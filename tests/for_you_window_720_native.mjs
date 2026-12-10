@@ -95,8 +95,12 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         assert.ok(fitsWithBadges, 'the top bar fits within the viewport with wide unread badges');
       }
 
-      await chip.tap();
       const sheet = page.locator('#for-you-sheet');
+      const openOutcomeSheet = async () => {
+        await page.locator('.for-you-chip[aria-haspopup=dialog]').tap();
+        await sheet.getByRole('button', { name: /more in this outcome|Show this outcome/ }).tap();
+      };
+      await openOutcomeSheet();
       await sheet.getByRole('heading', { name: 'For you · 5', exact: true }).waitFor();
       assert.equal(await chip.getAttribute('aria-expanded'), 'true');
       const sheetBox = await sheet.boundingBox();
@@ -159,7 +163,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         const destination = await context.newPage();
         try {
           await destination.goto(origin + '/?topic=t1');
-          await destination.locator('.for-you-chip').tap();
+          await destination.locator('.for-you-chip[aria-haspopup=dialog]').tap();
           const modal = destination.locator('#for-you-sheet');
           await modal.locator(`[data-dossier="${go}"] a.for-you-dossier`).tap();
           await modal.waitFor({ state: 'hidden' });
@@ -170,7 +174,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         }
         await page.bringToFront();
       }
-      await chip.tap();
+      await openOutcomeSheet();
 
       const row = root => sheet.locator(`[data-dossier="${root}"]`);
       const answer = async (root, name, count) => {
@@ -181,14 +185,14 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
         .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
       await answer(go, /Go ahead/, 'For you · 4');
-      assert.equal(await chip.getAttribute('aria-label'), 'For you · 4');
+      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
       await page.screenshot({ path: join(output, label + '-four.png') });
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');
       await answer(distant.root, /Accept/, 'For you · 1');
       await answer(other, /Hide this dossier/, 'For you');
-      await chip.waitFor({ state: 'hidden' });
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();
       await sheet.waitFor({ state: 'hidden' });
       assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
@@ -206,7 +210,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         await desktop.getByRole('button', { name: 'Close For you' }).click();
         await desktop.waitFor({ state: 'hidden' });
         await resize.setViewportSize({ width: 390, height: 880 });
-        await resize.locator('.for-you-chip').click();
+        await resize.locator('.for-you-chip[aria-haspopup=dialog]').click();
         await resize.locator('#for-you-sheet').getByRole('button', { name: 'Reply…', exact: true }).first().click();
         const phoneField = resize.locator('#for-you-sheet').getByRole('textbox', { name: 'Reply', exact: true });
         await phoneField.fill('Keep this draft through resize');

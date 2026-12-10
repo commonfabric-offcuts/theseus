@@ -70,6 +70,24 @@ class ForYouCase(ReaderCase):
                               "default": opts[0] if opts else None, "reason": None if opts else "Go ahead."}
                          ]})
 
+    def test_oldest_wait_fallback_includes_covers_and_stays_in_the_outcome(self):
+        outside = self.conversation("w2")
+        outside_ask = self.ask("Older question in another outcome", topic=outside)
+        preview, delivery = self.preview("First local wait", "Review this preview")
+        self.ask("A newer question in the same dossier", root=preview)
+        self.ask("A newer local question")
+
+        def oldest(workspace):
+            return self.store.view("owner", "outcome_light", {
+                "workspace_id": workspace, "oldest_wait": True,
+            })["oldest_wait"]
+
+        self.assertEqual(oldest("w1"), {
+            "topic_id": "t1", "title": "Topic", "message_id": delivery,
+        })
+        self.assertEqual(oldest("w2")["message_id"], outside_ask)
+        self.assertNotIn("oldest_wait", self.store.view("owner", "outcome_light", {"workspace_id": "w1"}))
+
     def test_three_waits_across_outcomes_share_question_cards_and_clear_when_settled(self):
         second_topic = self.conversation("w2")
         question = self.ask("Decide the order?")
@@ -191,6 +209,11 @@ class ForYouCase(ReaderCase):
         local = self.for_you(workspace_id="w1")
         self.assertEqual((local["count"], local["elsewhere"], local["next_cursor"]), (4, 78, None))
         self.assertEqual([row["root_id"] for row in local["items"]], here[::-1])
+        outside = self.for_you(exclude_workspace_id="w2")
+        self.assertEqual((outside["count"], outside["items"], outside["next_cursor"]), (4, local["items"], None))
+        self.assertNotIn("elsewhere", outside)
+        bad_exclusion = self.store.view("owner", "for_you", {"workspace_id": "w1", "exclude_workspace_id": "w2"})
+        self.assertEqual(bad_exclusion["error"]["code"], "INVALID_ARGUMENT")
         other = self.for_you(workspace_id="w2")
         self.assertEqual((other["count"], other["elsewhere"]), (78, 4))
         cursor = other["next_cursor"]
@@ -446,6 +469,13 @@ class ForYouCase(ReaderCase):
         empty = self.release_rows(workspace_id="empty-outcome")
         self.assertEqual((empty["count"], empty["elsewhere"], empty["items"]), (0, 0, []))
         self.assertEqual(empty["elsewhere_releases"], 8)
+        for index in range(6):
+            self.ask("A newer outside question %d" % index, topic=another_topic)
+        release_only = self.release_rows(exclude_workspace_id="w1", release_only=True)
+        self.assertEqual((release_only["count"], release_only["items"], release_only["next_cursor"]),
+                         (0, [elsewhere], None))
+        invalid = self.store.view("owner", "for_you", {"release_only": True})
+        self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
         without_outside = self.release_rows(workspace_id="empty-outcome", exclude_root=outside)
         self.assertEqual(without_outside["elsewhere_releases"], 7)
         self.assertNotIn("elsewhere_releases", self.for_you(workspace_id="empty-outcome"))
