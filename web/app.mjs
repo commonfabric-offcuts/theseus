@@ -196,10 +196,10 @@ let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null;
+let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -1167,7 +1167,7 @@ function changed(editor) {
 // person's own are never reported.
 function readingAllowed() {
   return !readingStopped && !retired && !registry?.disposed && !unreadLandingBusy && !$('main').inert && readThrough && topic && !topicUnavailable &&
-    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open &&
+    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open && !$('for-you-sheet')?.open &&
     document.visibilityState === 'visible' && document.hasFocus();
 }
 function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWindows : null) {
@@ -7816,10 +7816,19 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    captureSend: (_p, field) => captureDossierSend(null, field),
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      if (item.sourceRef?.kind === 'topic') {
+        const gesture = readingGesture;
+        dossierSends.set(item, (id, current) => {
+          if (!current() || readingGesture !== gesture) return;
+          const entry = messageEntries.get(id);
+          if (!entry || !$('messages').contains(entry)) return;
+          revealLanding(cardIn(entry));
+          rememberListAnchor(true);
+        });
+      }
       keepPendingReplySource(item);
       return true;
     },
@@ -8508,7 +8517,13 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (messageWindows || canUseForYouWindow()) {
+  const forYouMedia = forYouViewport();
+  if (forYouMedia) {
+    const activate = () => { if (!retired && forYouMedia.matches) void run(openForYouWindow); };
+    forYouMedia.addEventListener?.('change', activate);
+    stopForYouActivation = () => forYouMedia.removeEventListener?.('change', activate);
+  }
+  if (messageWindows || forYouMedia?.matches) {
     const restore = () => run(async () => {
       void run(openForYouWindow);
       if (!messageWindows) return;
@@ -10177,15 +10192,16 @@ function imageWindowsCurrent() {
     (!registry || !registry.disposed && !authorityReviewPending());
 }
 
-function canUseForYouWindow() {
-  return bootstrap.actor_kind === 'human' && window.matchMedia?.('(min-width: 761px) and (pointer: fine)').matches;
+function forYouViewport() {
+  return bootstrap.actor_kind === 'human'
+    ? window.matchMedia?.('(max-width: 760px), (pointer: coarse), (pointer: fine)') : null;
 }
 
 async function openForYouWindow() {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
-  if (!canUseForYouWindow() || !current()) return;
+  if (!forYouViewport()?.matches || !current() || forYouWindow) return;
   const { ForYouWindow } = await import('./for-you-window.mjs');
-  if (!current()) return;
+  if (!current() || forYouWindow) return;
   const layer = $('message-windows'), composer = $('new-message-sheet');
   // Dismissal is local to this document and reader, including in-place topic moves.
   const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
@@ -10196,7 +10212,8 @@ async function openForYouWindow() {
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, live, current, reader: bootstrap.actor, nameOf: displayActor, colorOf: colorShown, notice: status,
+    layer, phoneAnchor: $('workspace-name'), live, current, reader: bootstrap.actor,
+    nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
     boundary: () => {
@@ -10210,7 +10227,12 @@ async function openForYouWindow() {
     navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
     accept: (item, button) => acceptCoverPayload(sourceOf(item), item.topic_id, button,
       { topicId: topic.id, workspaceId: item.workspace_id, current }),
-    reply: async (item, host) => {
+    acknowledge: async ({ item, number }, operation) => {
+      const receipt = await pipelineSend('for_you.release_ack', { item, release: number }, {}, {}, operation);
+      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
+      return true;
+    },
+    reply: async (item, host, opener) => {
       const owns = () => current() && host.isConnected;
       const elsewhere = item.topic_id !== topic.id;
       const opened = elsewhere ? await read('topic', { topic_id: item.topic_id }, undefined, true, owns) : null;
@@ -10241,7 +10263,7 @@ async function openForYouWindow() {
           reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
         };
       }
-      await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope });
+      await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope, opener });
     },
     keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item)),
     changed: () => {
@@ -10252,6 +10274,8 @@ async function openForYouWindow() {
       });
     },
   });
+  stopForYouActivation?.();
+  stopForYouActivation = null;
   forYouWindow.setCurrent(openDossiers?.current);
   forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
