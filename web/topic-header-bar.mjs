@@ -61,7 +61,8 @@ export class TopicHeaderBar {
     Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, jump, done, sourceTime });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
-    this.query = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
+    this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
+    this.desktopQuery = this.win.matchMedia('(min-width: 761px) and (pointer: fine)');
     this.active = false;
     this.available = true;
     this.selected = false;
@@ -83,13 +84,19 @@ export class TopicHeaderBar {
     this.popupPeople = null;
     this.stopOutside = null;
     this.switchMedia = () => {
-      this.mount(true);
+      const enabled = this.phoneQuery.matches || this.desktopQuery.matches;
+      if (enabled === this.active && (!enabled || this.phone === this.phoneQuery.matches)) return;
+      if (enabled && !this.bar) this.build();
+      this.mount(enabled);
       this.refresh();
-      this.layoutSoon();
+      if (enabled) this.layoutSoon();
     };
-    this.query.addEventListener('change', this.switchMedia);
-    this.build();
-    this.mount(true);
+    this.phoneQuery.addEventListener('change', this.switchMedia);
+    this.desktopQuery.addEventListener('change', this.switchMedia);
+    if (this.phoneQuery.matches || this.desktopQuery.matches) {
+      this.build();
+      this.mount(true);
+    }
   }
 
   build() {
@@ -223,7 +230,7 @@ export class TopicHeaderBar {
     const focused = this.doc.activeElement;
     const rosterFocus = this.tray.contains(focused);
     const movingFocus = rosterFocus || this.tabs.contains(focused);
-    const phone = this.query.matches;
+    const phone = this.phoneQuery.matches;
     if (phone !== this.phone) this.moreWidths.clear();
     this.phone = phone;
     this.active = active;
@@ -671,7 +678,8 @@ export class TopicHeaderBar {
   }
 
   dispose() {
-    this.query.removeEventListener?.('change', this.switchMedia);
+    this.phoneQuery.removeEventListener?.('change', this.switchMedia);
+    this.desktopQuery.removeEventListener?.('change', this.switchMedia);
     if (!this.bar) return;
     this.win.cancelAnimationFrame(this.frame ?? 0);
     this.stopOutside?.();
