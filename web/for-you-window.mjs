@@ -488,12 +488,10 @@ export class ForYouWindow {
 
   dockPosition(width, height) {
     const { right, bottom, composerTop, composerBottom } = this.dock;
-    let top = bottom - height;
-    if (composerTop != null) {
-      top = Math.min(top, composerTop - composerGap - height);
-      // Below a high composer there may be room for the full window and the Send button.
-      if (top < dockMargin && composerBottom + composerGap + height <= bottom) top = composerBottom + composerGap;
-    }
+    const corner = bottom - height;
+    const above = composerTop == null ? corner : Math.min(corner, composerTop - composerGap - height);
+    // If the composer is too high to fit above it, stay in the corner when that clears Send.
+    const top = above < dockMargin && composerBottom + composerGap <= corner ? corner : above;
     return { x: right - width - dockMargin, y: top - dockMargin };
   }
 

@@ -112,16 +112,20 @@ try {
       const high = await measure();
       assert.ok(high.composer.top < 300);
       near(high.panel.height, 300, 'composer does not cap height');
-      near(high.panel.top, high.composer.bottom + 8, 'full height fits below a high composer');
+      near(high.panel.bottom, 868, 'full height fits in the corner below a high composer');
       assert.ok(await page.locator('#inline-send').evaluate(button => {
         const box = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       }), 'opening the window leaves the inline Send button clickable');
+      await showComposer(40);
+      const higher = await measure();
+      assert.ok(higher.composer.top < high.composer.top - 40);
+      near(higher.panel.bottom, high.panel.bottom, 'scrolling a high composer leaves the corner fixed');
       await page.evaluate(() => scrollTo(0, 0));
       await afterLayout(page);
       const offscreen = await measure();
       near(offscreen.panel.bottom, 868, 'narrow with composer out of view');
-      results.narrow = { folded, opened, high, offscreen };
+      results.narrow = { folded, opened, high, higher, offscreen };
     }
     assert.deepEqual(errors, []);
     await page.close();
