@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // Inviting an agent from an outcome's Team panel (item 324,
 // docs/agents.md "Inviting an agent"), in the real browser against the real
-// server: one name line and two chips, Return invites, Core registers the
+// server: one name line and harness chips, Return invites, Core registers the
 // agent and adds it to the team, the server writes its sign-in file (private,
 // in the fixture's own sign-in folder) and the page shows the prompt to paste
 // into the agent. Each state of the control has its own case, and every state
@@ -131,7 +131,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     assert.deepEqual(await p.evaluate(`(b=>[b.textContent,b.title,b.getAttribute('aria-expanded')])(document.querySelector('#invite-agent'))`),
       ['+ Invite agent', 'Invite an agent to this outcome', 'false'], 'one short line, with its tooltip, closed');
     await openLine(p);
-    assert.deepEqual(await pressed(p), ['Claude Code:true', 'Codex:false'], 'two chips, Claude Code to start with');
+    assert.deepEqual(await pressed(p), ['Claude Code:true', 'Codex:false', 'Carbon:false'], 'three chips, Claude Code to start with');
     assert.equal(await p.evaluate(`document.querySelector('#invite-agent').getAttribute('aria-expanded')`), 'true');
     // Escape puts the line away and gives the focus back; the opener opens it again.
     await p.key('Escape');
@@ -139,7 +139,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     await openLine(p);
     await type(p, 'Release scribe');
     await press(p, '#team-invite [data-harness=codex]');
-    assert.deepEqual(await pressed(p), ['Claude Code:false', 'Codex:true'], 'one tap chooses Codex');
+    assert.deepEqual(await pressed(p), ['Claude Code:false', 'Codex:true', 'Carbon:false'], 'one tap chooses Codex');
     assert.equal(await focused(p), 'invite-agent-name', 'the focus goes back to the name, so Return invites');
     const sent = p.calls.length;
     await p.key('Enter');
@@ -413,7 +413,7 @@ export async function teamInviteChecks({ check, page, until, control, view, fact
     await phone(p, 320, 568);
     await openLine(p, tap);
     await tap(p, '#team-invite [data-harness=codex]');
-    assert.deepEqual(await pressed(p), ['Claude Code:false', 'Codex:true'], 'a tap chooses Codex');
+    assert.deepEqual(await pressed(p), ['Claude Code:false', 'Codex:true', 'Carbon:false'], 'a tap chooses Codex');
     await p.send('Input.insertText', { text: 'Phone helper' });
     await fits(p, 'the line');
     await phone(p, 320, 568);

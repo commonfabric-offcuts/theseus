@@ -19,8 +19,15 @@ const receipt = (envelope, more) => ({ instance_id: envelope.instance_id, operat
 const invited = (envelope, prompt = 'You are Release scribe…') => receipt(envelope, { recorded: true, status: 'committed', result: result(envelope),
   sign_in: { written: true, path: '/i/release-scribe.profile.json', prompt } });
 
-test('the two programs an agent runs in are Claude Code and Codex, Claude Code first', () => {
-  assert.deepEqual(HARNESSES, [['claude-code', 'Claude Code'], ['codex', 'Codex']]);
+test('the programs an agent runs in are Claude Code, Codex and Carbon, Claude Code first', () => {
+  assert.deepEqual(HARNESSES, [['claude-code', 'Claude Code'], ['codex', 'Codex'], ['carbon', 'Carbon']]);
+});
+
+test('an invitation can select Carbon as its harness', async () => {
+  const api = core(envelope => invited(envelope));
+  const done = await new Invitation({ api, bootstrap }).send(workspace, 'Carbon scribe', 'carbon');
+  assert.deepEqual(done, { agent: { id: 'release-scribe', name: 'Carbon scribe', kind: 'agent' }, harness: 'carbon', prompt: 'You are Release scribe…' });
+  assert.deepEqual(api.sent[0].args, { name: 'Carbon scribe', harness: 'carbon' });
 });
 
 test('an invitation sends workspace.agent_invite with the name and program as typed, fenced on the outcome as read, and gives back the prompt', async () => {
