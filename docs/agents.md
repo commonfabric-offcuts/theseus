@@ -667,7 +667,12 @@ agent’s day from the outcome’s Conversation, where the message box starts
 its dossier. The “for you” chip opens the oldest public waiting dossier for
 that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
-agent. Topic Agents continues to read its local wait details.
+agent. Topic Agents and the floating agent card use the local wait details
+from `workspace_team` with `topic_id`. The first wait carries
+`dossier_title`, using the dossier name or the same opening line as Open
+dossiers, and `sent_ms` for the source. The row opens that source in the
+dossier. Its answer, Accept, reply, and thumbs-up controls act independently
+of the row.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team

@@ -419,6 +419,9 @@ def main():
                         "waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}],
                     }, {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"source": source}
+                elif request["method"] == "agent-card-name-wait":
+                    answer = case.committed(case.command("stack.name", {"name": request["title"]},
+                        {"message_id": request["root"]}, {"name_revision": 0}))
                 elif request["method"] == "agent-card-second-wait":
                     now = int(time.time() * 1000)
                     first = request["first"]
@@ -456,19 +459,18 @@ def main():
                     first = ask("agent-a", "When should this ship?", 0, ["Tonight", "Tomorrow"])
                     other = None if split else ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
                     go = ask("agent-a", "Go ahead with the follow-up?", 2, [], go_ahead=True)
-                    if split:
-                        preview = case.post("Review the mock", ms=now + 3)
-                        delivered = case.post("The revised mock", ms=now + 4, actor="agent-a", reply_to=preview,
-                                              reply_without_quote="This mock is the requested deliverable.")
-                    else:
-                        preview = delivered = case.post("The revised mock", ms=now + 3, actor="agent-a",
-                                                       divergence_reason="The preview is a separate dossier.")
+                    preview_title = "Review the mock"
+                    if not split:
+                        preview_title += " for " + ("the workshop notes and room list " * 10).strip()
+                    preview = case.post(preview_title, ms=now + 3)
+                    delivered = case.post("The revised mock", ms=now + 4, actor="agent-a", reply_to=preview,
+                                          reply_without_quote="This mock is the requested deliverable.")
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": preview})
                     case.committed(case.command("stack.cover",
                         {"nature": "Design", "payload": {"text": "Review the revised mock", "kind": "preview",
                                                         "message_id": delivered}},
                         {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
-                    answer = {"first": first, "other": other, "go": go, "preview": preview}
+                    answer = {"first": first, "other": other, "go": go, "preview": preview if split else delivered}
                     if split:
                         case.committed(case.on(ships_in_releases=True))
                         answer["item"] = case.add("Ship the revised mock", size="small",
@@ -532,7 +534,8 @@ def main():
                     for index, text in enumerate((
                             "The summary is ready for your reply. The comparison includes the release evidence, "
                             "the browser observations and the remaining review questions. Each section points "
-                            "to the relevant change and shows what happened in both themes.",
+                            "to the relevant change and shows what happened in both themes. We can use those observations "
+                            "to write a short note for everyone who is collecting feedback before the workshop this week.",
                             "The notes are ready for your review.")):
                         message = case.post(text, ms=now + index, actor="agent-a", intent="tell",
                                             addressees=["owner"], divergence_reason="A separate written follow-up.")

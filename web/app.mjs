@@ -9225,7 +9225,7 @@ function openWindowAgentCard(actor, anchor) {
   if (!valid() || !anchor()?.getClientRects().length) return;
   closeWindowAgentCard();
   windowAgentCard = new WindowAgentCard({
-    anchor, agent: actor, name: displayActor(actor), valid, shell, live,
+    anchor, agent: actor, name: displayActor(actor), color: colorShown(actor), valid, shell, live,
     read: async (foreground, signal) => {
       const answer = checkedView(await api.view('workspace_team', { workspace_id: workspace, topic_id: topicId, card_locations: true },
         { readClass: foreground ? 'foreground' : 'background', signal }), bootstrap.instance_id);
@@ -9242,9 +9242,9 @@ function openWindowAgentCard(actor, anchor) {
       reply: (id, control, host) => run(async () => {
         if (control.isConnected && coverWritingAvailable(topicId)) await cardReplies.open(id, host, { inlineHost: true });
       }),
-      openWaiting: id => {
+      openWaiting: (id, { dossier = true, question = false } = {}) => {
         closeWindowAgentCard();
-        run(() => landOnMessage(id, { dossier: true, highlight: true }));
+        run(() => landOnMessage(id, { dossier, question, exact: true, highlight: true }));
       },
       openAgent: (row, { waiting, opener }) => run(() => showTopicAgents({ member: row.actor_id,
         sourceName: displayActor(row.actor_id), waiting, opener })),
@@ -9425,9 +9425,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       }),
       nameOf: displayActor,
       reportRetirementReadFailure: () => showing.day?.inlineSetup?.reportRetirementReadFailure(),
-      openWaiting: id => {
+      openWaiting: (id, { dossier = true, question = false } = {}) => {
         if (!closeTopicAgents(false)) return;
-        run(() => landOnMessage(id, { dossier: true, highlight: true }));
+        run(() => landOnMessage(id, { dossier, question, exact: true, highlight: true }));
       },
       openAgent: (row, dayOptions) => {
         if (row.actor_id === member && !dayOptions.opener) {
