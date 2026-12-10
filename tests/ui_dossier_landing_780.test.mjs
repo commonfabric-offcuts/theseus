@@ -76,6 +76,7 @@ function app({loaded=false, readerOpen=false}={}) {
       await vm.runInContext(`(async () => {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
+        const pickTopicAgents = false;
         const linkedWriting = null;
         ${anchors}
         let arrivingMessage = openingMessageLink;
