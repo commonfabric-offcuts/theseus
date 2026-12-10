@@ -751,9 +751,11 @@ The row uses the first eligible source in filing order. Its `release` object
 has `item` and `number`, and its `root_id` names the source
 dossier. An Ask and a release can appear for the same dossier. The count
 includes only waits, as does `elsewhere`. A scoped release row follows its
-selected source topic's outcome. Release rows share the same paged list. With release
-rows enabled, pass the returned three-number cursor back as-is. Other reads
-keep their wait rows and integer cursors.
+selected source topic's outcome. Scoped reads with releases enabled report
+`elsewhere_releases` for visible notices from other outcomes, honoring
+`exclude_root`. Release rows share the same paged list. With release rows
+enabled, pass the returned three-number cursor back as-is. Other reads keep
+their wait rows and integer cursors.
 
 OK sends `for_you.release_ack` with target `{item, release}` and
 empty args. Core moves the notice from the reader’s pending rows to their

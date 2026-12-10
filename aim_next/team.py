@@ -624,11 +624,16 @@ class Team(TeamOutputs):
             rows.append({"root_id": root, "topic_id": dossier["topic_id"],
                          "source": source, "position": position})
         wait_count = len(rows)
+        elsewhere_releases = 0
         if releases:
             for notice in release_notices(db, actor):
-                if notice["root_id"] != excluded and (workspace is None or notice["workspace_id"] == workspace):
-                    rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
-                                 "position": (-notice["sent_ms"], 1, -notice["item"])})
+                if notice["root_id"] == excluded:
+                    continue
+                if workspace is not None and notice["workspace_id"] != workspace:
+                    elsewhere_releases += 1
+                    continue
+                rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
+                             "position": (-notice["sent_ms"], 1, -notice["item"])})
         rows.sort(key=lambda row: row["position"])
         cursor = args.get("cursor")
         if cursor is not None:
@@ -653,6 +658,8 @@ class Team(TeamOutputs):
             page["next_cursor"] = -page["next_cursor"][0]
         if workspace is not None:
             page["elsewhere"] = elsewhere
+            if releases:
+                page["elsewhere_releases"] = elsewhere_releases
         return dict(page, instance_id=self.instance_id)
 
     def _command_for_you_release_ack(self, db, actor, envelope):

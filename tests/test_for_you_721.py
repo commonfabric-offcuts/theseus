@@ -440,6 +440,17 @@ class ForYouCase(ReaderCase):
         elsewhere, = self.release_rows(workspace_id="w2")["items"]
         self.assertEqual((elsewhere["release"]["item"], elsewhere["root_id"]), (shared, outside))
 
+        # The caller can still offer Everywhere when the only newer activity
+        # is a release notice filed in another outcome.
+        self.conversation("empty-outcome")
+        empty = self.release_rows(workspace_id="empty-outcome")
+        self.assertEqual((empty["count"], empty["elsewhere"], empty["items"]), (0, 0, []))
+        self.assertEqual(empty["elsewhere_releases"], 8)
+        without_outside = self.release_rows(workspace_id="empty-outcome", exclude_root=outside)
+        self.assertEqual(without_outside["elsewhere_releases"], 7)
+        self.assertNotIn("elsewhere_releases", self.for_you(workspace_id="empty-outcome"))
+        self.assertNotIn("elsewhere_releases", self.release_rows())
+
     def test_release_notice_read_cost_does_not_follow_acknowledged_history(self):
         self.committed(self.on(ships_in_releases=True))
         root = self.post("Follow-ups to my report", actor="owner")
