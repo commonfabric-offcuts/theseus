@@ -1786,8 +1786,12 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
                          (piece_id, freeze["at_ms"])).fetchone()
         return {"at_ms": row["left_ms"], "seq": row["seq"]} if row else None
 
-    def _piece_view(self, db, actor, workspace, piece, stages, work, cache, titles):
+    def _piece_view(self, db, actor, workspace, piece, stages, work, cache, titles, *, include_build_freezes=False):
         entries = db.execute("SELECT * FROM pipeline_stage_entries WHERE piece_id=? ORDER BY seq", (piece["id"],)).fetchall()
+        build_freezes = None
+        if include_build_freezes and piece["kind"] == "piece":
+            build_freezes = [row[0] for row in db.execute(
+                "SELECT ms FROM pipeline_piece_freezes WHERE piece_id=? ORDER BY ms", (piece["id"],))]
         by_id = {stage["stage_id"]: stage for stage in self._stages(db, workspace["id"], current=False)}
         order = [stage["stage_id"] for stage in stages]
 
@@ -1795,10 +1799,17 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             stage = by_id.get(entry["stage_id"], {"name": entry["stage_id"], "rounds": "none", "gate": {}, "scope": "piece", "stage_id": entry["stage_id"]})
             # A piece set aside (183) is stored as dropped with the person's words; it is read as what it was.
             aside = entry["left_outcome"] == "dropped" and entry["left_note"].startswith(pipeline_state.SET_ASIDE)
+            timing = {}
+            if build_freezes is not None and entry["stage_id"] == "build" and entry["left_ms"] is not None:
+                # Distinct operations can have the same millisecond. A freeze on
+                # a stage boundary cannot be assigned to a round from time alone.
+                index = bisect_right(build_freezes, entry["entered_ms"])
+                timing["build_freeze_ms"] = (build_freezes[index] if index < len(build_freezes)
+                                             and build_freezes[index] < entry["left_ms"] else None)
             return {"stage_id": entry["stage_id"], "name": outcome_rules.stage_name(stage["name"], stage["rounds"], entry["round"]),
                     "round": entry["round"], "entered_ms": entry["entered_ms"], "entered_by": entry["entered_by"],
                     "left_ms": entry["left_ms"], "left_outcome": "set aside" if aside else entry["left_outcome"], "left_note": entry["left_note"],
-                    "note": entry["note"], "progress": _loads(entry["progress"], None),
+                    "note": entry["note"], "progress": _loads(entry["progress"], None), **timing,
                     **({"writer_id": entry["writer_id"]} if entry["writer_id"] is not None else {})}
         current = next((entry for entry in entries if entry["left_ms"] is None), None)
         members = self._members(db, piece["id"])
@@ -2041,7 +2052,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             # Every piece the item was in, in the order they took it.
             for other in db.execute("SELECT piece_id FROM pipeline_piece_members WHERE workspace_id=? AND number=? ORDER BY rowid", (workspace["id"], number)):
                 prow = db.execute("SELECT * FROM pipeline_pieces WHERE id=?", (other[0],)).fetchone()
-                item["pieces"].append(self._piece_view(db, actor, workspace, prow, self._stages(db, workspace["id"]), {}, cache, {}))
+                item["pieces"].append(self._piece_view(db, actor, workspace, prow, self._stages(db, workspace["id"]),
+                                                      {}, cache, {}, include_build_freezes=True))
             if piece:
                 item["piece"] = piece
         return item
