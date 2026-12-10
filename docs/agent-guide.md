@@ -75,13 +75,13 @@ the invitation does not ask it to use Codex goal tools.
 
 Carbon (Antigravity) uses `run_command` with reactive background wakeups;
 the invitation does not ask it to use Codex goal tools (`get_goal`,
-`create_goal`, `update_goal`). Because the instance database and your outbox
-sit outside the workspace sandbox, when your session is sandboxed pass
-`BypassSandbox: true`, and run each `aim-next` call directly as its own
-standalone command (literal binary and profile path, no shell variables,
-command substitutions, or `&&` chains) so prefix approval covers future calls
-cleanly. Carbon loads workspace `AGENTS.md` automatically rather than
-`~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`; follow any repository or
+`create_goal`, `update_goal`). Use your existing workspace access.
+If access to the bound CLI, instance folder, or outbox is missing, ask the
+operator to grant only that access.
+If the runtime cannot grant it, stop at sign-in and report the limitation.
+Run each `aim-next` call as a standalone command using the literal CLI and
+profile paths from your invitation. Carbon loads workspace `AGENTS.md`
+automatically rather than `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`; follow any repository or
 outcome instructions referenced there alongside this guide, and never place
 sign-in file contents in artifacts, scratch files, or checkpoints.
 

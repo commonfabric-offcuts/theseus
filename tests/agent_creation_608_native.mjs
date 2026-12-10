@@ -163,7 +163,7 @@ test('inline creation supports Carbon with its sign-in prompt and fits phone wid
     const promptBox = draft.getByRole('textbox', { name: 'Sign-in prompt' });
     await promptBox.waitFor();
     const words = await promptBox.inputValue();
-    for (const part of ['You run in Carbon.', 'BypassSandbox: true', 'IsDaemon: false', 'watch --once']) {
+    for (const part of ['You run in Carbon.', 'Use your existing workspace access', 'IsDaemon: false', 'watch --once']) {
       assert.ok(words.includes(part), `expected ${part} in Carbon sign-in prompt`);
     }
     const profile = await promptFor(draft, 'carbon-neon');

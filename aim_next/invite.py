@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import unicodedata
 
@@ -332,17 +333,16 @@ def assignment_text(harness):
 def prompt(result, path, database):
     """What to paste into the new agent: who it is, where its sign-in file is, and to read the agent guide first."""
     agent, harness, path = result["agent"], result["harness"], Path(path)
-    command = "/usr/bin/python3 -I %s --profile %s" % (CODE_ROOT / "bin" / "aim-next", path)
+    command = shlex.join(("/usr/bin/python3", "-I", str(CODE_ROOT / "bin" / "aim-next"), "--profile", str(path)))
     # The CLI writes the instance's database and keeps its outbox beside the sign-in file (docs/agent-cli.md).
     room = {
         "codex": "Your sandbox must let that command write in %s and %s; run with that access, or ask for it." % (
             Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
         "claude-code": "Allow Bash to run that command.",
         "carbon": (
-            "The instance database (%s) and your outbox (%s) sit outside the workspace sandbox: "
-            "when your session is sandboxed, pass `BypassSandbox: true`, and run each `aim-next` call directly "
-            "as its own standalone `run_command` (literal binary and profile path, no shell variables, substitutions, "
-            "or `&&` chains) so prefix approval covers future calls."
+            "Use your existing workspace access. If access to the bound CLI, instance folder (%s), or your outbox (%s) "
+            "is missing, ask the operator to grant only that access. If the runtime cannot grant it, stop at sign-in "
+            "and report the limitation. Run each call as a standalone command using the literal paths above."
         ) % (Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
     }[harness]
     setup = result.get('setup') or {}

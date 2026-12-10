@@ -4,11 +4,13 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shlex
 import sqlite3
 import stat
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from aim_next import Store
 from aim_next.invite import invite
@@ -308,22 +310,31 @@ class SignIn(InviteCase):
     def test_a_carbon_agent_is_told_its_sandbox_paths_and_reactive_watch_loop(self):
         request = self.envelope(name="Carbon helper", harness="carbon")
         request["args"]["setup"] = {"roles": ["build"], "prompt": "Ship the slice."}
-        receipt = invite(self.store, "owner", request, self.folder)
+        folder = self.folder / "Team Setup"
+        folder.mkdir(mode=0o700)
+        root = self.folder / "Theseus checkout"
+        with patch("aim_next.invite.CODE_ROOT", root):
+            receipt = invite(self.store, "owner", request, folder)
         self.assertEqual(receipt["status"], "committed", receipt)
         self.assertEqual(receipt["result"]["harness"], "carbon")
-        path = self.folder / "carbon-helper.profile.json"
+        path = folder / "carbon-helper.profile.json"
         self.assertEqual(self.sign_in(receipt)["path"], str(path))
         self.assertTrue(self.sign_in(receipt)["written"])
         words = self.sign_in(receipt)["prompt"]
-        root = Path(__file__).resolve().parents[1]
+        prefix = "Run Theseus as: "
+        command = next(line[len(prefix):] for line in words.splitlines() if line.startswith(prefix))
+        self.assertEqual(shlex.split(command), [
+            "/usr/bin/python3", "-I", str(root / "bin" / "aim-next"), "--profile", str(path),
+        ])
         for said in (
             "You are Carbon helper", "You run in Carbon.",
             "Your Theseus ID is carbon-helper; people address you as @carbon-helper.",
             "Your sign-in file is %s." % path,
-            "/usr/bin/python3 -I %s --profile %s" % (root / "bin" / "aim-next", path),
-            "The instance database (%s) and your outbox (%s) sit outside the workspace sandbox:" % (
-                self.path.resolve().parent, self.folder / "carbon-helper.outbox"),
-            "when your session is sandboxed, pass `BypassSandbox: true`",
+            "Use your existing workspace access",
+            "instance folder (%s), or your outbox (%s)" % (
+                self.path.resolve().parent, folder / "carbon-helper.outbox"),
+            "ask the operator to grant only that access",
+            "stop at sign-in and report the limitation",
             "Before anything else, read the agent guide: %s" % (root / "docs" / "agent-guide.md"),
             "with `sign-in` at the end",
             "Your roles on this outcome are build.",
@@ -333,7 +344,8 @@ class SignIn(InviteCase):
             "watch --once",
         ):
             self.assertIn(said, words)
-        for absent in ("Allow Bash", "persistent goal", "get_goal", "create_goal", "update_goal", "working-with-tony.md"):
+        for absent in ("Allow Bash", "persistent goal", "get_goal", "create_goal", "update_goal",
+                       "working-with-tony.md", "BypassSandbox", "prefix approval"):
             self.assertNotIn(absent, words)
         for secret in (self.binding["authority_id"], self.binding["authority_epoch"]):
             self.assertNotIn(secret, json.dumps(receipt))
