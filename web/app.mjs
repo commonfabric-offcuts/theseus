@@ -7948,6 +7948,7 @@ async function initialize() {
       const reached = keptToRead(light);
       if (outcomeReached !== reached) {
         outcomeReached = reached;
+        paintPhoneForYou();
         for (const [id, entry] of messageEntries) {
           const item = feedMessages().get(id);
           if (item?.question?.choice_rows?.length) paintCardChoiceRows(cardIn(entry), item);
