@@ -844,7 +844,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .agent-creation-card .agent-setup-chip:not([aria-pressed=true]) .agent-creation-check { display: none; }
 .agent-creation-segments {
   justify-self: start;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 1px;
   max-inline-size: 100%;
   padding: 1px;
