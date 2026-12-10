@@ -3202,6 +3202,11 @@ function feedOf() {
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
+    landStar: (id, starRoot, current) => landOnMessage(id, { exact: true, cardOnly: true, highlight: true, starRoot, current }),
+    starReadCurrent: () => {
+      const serial = ++windowReadSerial, access = listAccessEpoch;
+      return () => serial === windowReadSerial && access === listAccessEpoch;
+    },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
@@ -3403,7 +3408,7 @@ function revealLanding(target) {
 // A message the page shows, brought into view: its stack opened first when it
 // folds the message away, and its fold opened. A hidden structural question
 // lands on its first visible dossier card. Null when no visible card is loaded.
-function landOn(id, { full = false, waiting = false, question = false, windowOnly = false, open = false, windows = true } = {}) {
+function landOn(id, { full = false, waiting = false, question = false, windowOnly = false, open = false, windows = true, record = false } = {}) {
   const inWindow = windows ? messageWindows?.land(id, { waiting, question }) : null;
   if (inWindow || windowOnly) return inWindow ?? null;
   releaseTopArrivals();
@@ -3411,7 +3416,7 @@ function landOn(id, { full = false, waiting = false, question = false, windowOnl
   if (!entry || !windows && entry.closest?.('.message-window, [data-window-reference]')) return null;
   anchorHold = null;
   if (!open) {
-    const card = opened(reveal(entry, { full }));
+    const card = opened(reveal(entry, { full, ...(record && { record }) }));
     revealLanding(card);
     rememberListAnchor(true);
     return card;
@@ -3490,7 +3495,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false } = {}) {
+  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const stillLanding = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -3498,20 +3503,26 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     windowRequest === windowReadSerial && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
-  const openExact = () => {
-    if (cardOnly || windowOnly || !mine()) return null;
+  const openExact = (withdrawn = false) => {
+    if (windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
   };
   const local = exact ? feedMessages().get(id) : null;
-  if (local && ownWithdrawnQuestion(local, bootstrap.actor)) return Boolean(await openExact());
+  if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
+    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
+  }
   const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
   if ((dossier && !reuseDrawn) || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
     if (!await loadAnchoredMessagePage(id, { dossier, source, current: mine, windowReadStart })) return false;
   }
+  const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
+  if (!mine() || !inStarDossier()) return false;
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
   const restoring = messageWindows?.restoreForLanding(id);
   if (restoring) await restoring;
-  if (!mine()) return false;
+  if (!mine() || !inStarDossier()) return false;
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
   if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
   // before its bubbling click closes the drawer and removes main's inertness.
@@ -3521,15 +3532,18 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
   const inWindow = landOn(id, { waiting, question, windowOnly: true });
   if (inWindow) {
+    if (starRoot && (inWindow.dataset.id !== id || !inWindow.getClientRects().length)) return false;
     if (inWindow.dataset.questionSource) inWindow.tabIndex = -1;
     inWindow.focus({ preventScroll: true });
+    if (starRoot && document.activeElement !== inWindow) return false;
     if (waiting || question || highlight) lightWaitingCard(inWindow);
     return true;
   }
   if (windowOnly) return false;
   if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
-  const card = landOn(id, { full: true });
+  const card = landOn(id, { full: true, record: Boolean(starRoot) });
   if (!card || waiting && !card.getClientRects().length) return Boolean(await openExact());
+  if (starRoot && (card.dataset.id !== id || !card.getClientRects().length)) return false;
   if (question) {
     const stack = card.closest('.reply-stack') ?? card;
     const row = stack.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
@@ -3542,6 +3556,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   } else if (waiting) lightWaitingCard(card);
   else {
     card.focus({ preventScroll: true });
+    if (starRoot && document.activeElement !== card) return false;
     if (highlight) lightWaitingCard(card);
   }
   return true;

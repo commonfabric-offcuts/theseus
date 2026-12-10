@@ -130,7 +130,7 @@ test('1264 unchanged dossier title/count/marks/New/Star/hide keep every componen
 });
 test('1264 title changed facts refresh current visible/accessibility values and dropped components',t=>{
  const f=titleFixture(t),row=f.row(),root=f.messages.get('root');f.messages.set('root',{...root,fresh:false,author_id:'new writer',attachments:[],acts:{starred:true,name:{text:'New dossier',by:'other'}}});f.messages.set('reply',{...f.messages.get('reply'),fresh:false});f.draw();
- assert.equal(row.querySelector('.stack-name').textContent,'New dossier');assert.equal(row.querySelector('.stack-who').textContent,'Name new writer');assert.equal(row.querySelector('.stack-star').getAttribute('aria-label'),'Unstar');assert.equal(row.querySelector('.card-carries'),null);assert.equal(row.querySelector('.stack-named'),null);assert.equal(row.querySelector('.stack-new-action'),null);
+ assert.equal(row.querySelector('.stack-name').textContent,'New dossier');assert.equal(row.querySelector('.stack-who').textContent,'Name new writer');assert.equal(row.querySelector('.stack-star').getAttribute('aria-label'),'Go to starred message');assert.equal(row.querySelector('.card-carries'),null);assert.equal(row.querySelector('.stack-named'),null);assert.equal(row.querySelector('.stack-new-action'),null);
 });
 for(const key of ['Enter',' '])test('1264 current Star/New keyboard '+JSON.stringify(key)+' binding after an unchanged repaint',t=>{
  const f=titleFixture(t),row=f.row(),star=row.querySelector('.stack-star'),fresh=row.querySelector('.stack-new-action');const current={...f.messages.get('root'),body:'Exact opening\nUpdated source suffix',revision:2};f.messages.set('root',current);f.draw();

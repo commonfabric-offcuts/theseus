@@ -151,22 +151,24 @@ try {
     const sectionFor = (dossier, tab = page) => tab.locator(`#messages .reply-stack[data-stack="${dossier.message_id}"]`);
     const position = async dossier => (await control({ method: 'agent_view', actor, name: 'topic_messages',
       args: { topic_id, message_ids: [dossier.message_id] } })).items[0].stack_position;
-    const unstarHeader = async dossier => {
+    const unstarCard = async dossier => {
       const section = sectionFor(dossier);
       await section.waitFor();
       const saved = await position(dossier);
       const index = () => section.evaluate(el => [...el.parentElement.children].indexOf(el));
       const before = await index();
       const star = section.locator('.stack-star');
+      await press(star);
+      const cardStar = section.locator(`.message-card[data-id="${dossier.message_id}"] > .message-author .card-star`);
       const [response] = await Promise.all([page.waitForResponse(response => {
         if (new URL(response.url()).pathname !== '/api/command') return false;
         const command = response.request().postDataJSON();
         return command.kind === 'message.star' && command.target.message_id === dossier.message_id;
-      }), press(star.and(section.getByRole('button', { name: 'Unstar', exact: true })))]);
+      }), press(cardStar)]);
       const result = await response.json();
       assert.equal(result.status, 'committed', JSON.stringify(result));
       assert.equal(result.result.starred, false);
-      await star.and(section.getByRole('button', { name: 'Star for me', exact: true })).waitFor();
+      await star.and(section.getByRole('button', { name: 'Star this dossier', exact: true })).waitFor();
       await page.locator('#stack-said').filter({ hasText: 'Star taken off' }).waitFor({ state: 'attached' });
       assert.equal(await index(), before, 'the dossier stays at the same feed position');
       assert.equal(await toast.count(), 0, 'a dossier still in the feed does not announce Archive');
@@ -175,13 +177,13 @@ try {
       assert.equal(after.below, saved.below);
     };
     await page.keyboard.press('Escape');
-    await unstarHeader(ordinary);
+    await unstarCard(ordinary);
     await sectionFor(revealed).waitFor({ state: 'hidden' });
     if (phone) await press(page.locator('#rail-open'));
     const disclosure = page.getByRole('button', { name: 'Open topics in Isolated wiring', exact: true });
     if (await disclosure.isVisible()) await press(disclosure);
     await press(page.locator(`#outline .ol-dossier[data-dossier-id="${revealed.message_id}"]`));
-    await unstarHeader(revealed);
+    await unstarCard(revealed);
     await press(sectionFor(revealed).locator('.stack-star'));
     await page.locator('#stack-said').filter({ hasText: 'Starred, for you only' }).waitFor({ state: 'attached' });
     await press(page.locator('#open-dossiers-count'));
