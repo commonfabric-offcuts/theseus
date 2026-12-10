@@ -146,6 +146,9 @@ class HideQuietCase(StackCase):
         self.assertEqual({root for root, row in self.rail().items() if row.get("kept")}, wanted | {kept})
         self.assertEqual(self.committed(self.hide_quiet())["hidden"], 0)
         self.committed(self.undo(receipt))
+        # Undo restores the visible state and leaves the new placement fences.
+        for root in wanted:
+            before[root]["placement"]["aside_revision"] += 2
         self.assertEqual(self.rail(), before)
 
     def test_back_to_feed_clears_the_hide_with_the_existing_aside_command(self):
