@@ -7735,10 +7735,10 @@ async function initialize() {
     forYou: bootstrap.actor_kind === 'human' ? opener => run(async () => {
       const topicId = topic?.id;
       const panel = await openForYouWindow();
-      if (!panel || !topicId || topic?.id !== topicId || !opener.isConnected) return;
+      if (!panel || !topicId || topic?.id !== topicId || !opener.isConnected) return false;
       const shown = topicWithWaitCounts(topic);
       panel.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
-      panel.openTopic(opener);
+      return panel.openTopic(opener);
     }) : null,
     jump: id => run(() => closeTopicAgents(false) && landOnTopicWait(id, ++landingSerial, { fromHeader: true })),
     done: () => topicState?.markDone(),

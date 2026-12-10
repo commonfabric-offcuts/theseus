@@ -14,6 +14,8 @@ const cases = [
   ['phone-light', webkit, 390, 'light'],
   ['phone-dark', webkit, 390, 'dark'],
   ['partial-count', chromium, 1280, 'light'],
+  ['reached-desktop', chromium, 1280, 'light'],
+  ['reached-phone', webkit, 390, 'dark'],
 ];
 const results = [];
 
@@ -24,6 +26,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    const reached = label.startsWith('reached-');
     const partial = label === 'partial-count';
     const { here, elsewhere } = await fixture.control({ method: 'for-you-topic-header', recent: partial });
     const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
@@ -31,9 +34,19 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     page.setDefaultTimeout(12000);
     const errors = [], reads = [];
     page.on('pageerror', error => errors.push(error.message));
-    await page.route('**/api/view', route => {
+    const openedLight = Promise.withResolvers();
+    await page.route('**/api/view', async route => {
       const view = route.request().postDataJSON();
       if (view.name === 'for_you') reads.push(view.args);
+      // The reached response can arrive while the header still has the
+      // previous waiting snapshot. The fixture keeps that wait available to land.
+      if (reached && view.name === 'outcome_light' && view.args.workspace_id === 'w1') {
+        const response = await route.fetch();
+        const light = await response.json();
+        await route.fulfill({ response, json: { ...light, lead: { kind: 'reached' } } });
+        openedLight.resolve();
+        return;
+      }
       return route.continue();
     });
     await page.goto(origin + '/?topic=t1');
@@ -43,10 +56,22 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     const topic = (await page.locator('#topic-title').textContent()).trim();
     const surface = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
     const rows = () => surface.locator('.for-you-list-row:visible').evaluateAll(nodes => nodes.map(node => node.dataset.dossier));
+    const activate = control => phone ? control.tap() : control.click();
+    if (reached) {
+      await openedLight.promise;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await activate(trigger);
+      const oldest = here[0];
+      await page.locator(`[data-question-source="${oldest}"]:focus, #messages [data-id="${oldest}"]:focus`).waitFor();
+      assert.equal(await surface.isVisible(), false);
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      assert.deepEqual(errors, []);
+      results.push({ label, oldestWaitLanded: true, usedForYou: false });
+      continue;
+    }
     const global = phone ? page.locator('.for-you-chip') : surface.locator('.floating-window-name');
     await global.filter({ hasText: /^For you · 9$/ }).waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
-    const activate = control => phone ? control.tap() : control.click();
     await activate(trigger);
     const scope = surface.getByRole('group', { name: 'Show For you' });
     const only = scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true });

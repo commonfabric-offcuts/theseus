@@ -126,11 +126,7 @@ export class TopicHeaderBar {
     this.waitWords = this.make('span');
     this.waitCount = this.make('span');
     this.waitWords.append(this.waitCount, this.make('span', 'topic-header-wait-detail', ' for you'));
-    this.wait = this.button('', () => {
-      if (this.forYou) return this.forYou(this.wait);
-      const target = this.askTarget ?? oldestCoverWait(this.coverWaits, id => this.sourceTime(id, this.topic));
-      this.jump(target);
-    }, 'topic-header-wait');
+    this.wait = this.button('', () => this.openWait(), 'topic-header-wait');
     this.wait.hidden = true;
     if (this.forYou) {
       this.wait.setAttribute('aria-haspopup', 'dialog');
@@ -350,6 +346,14 @@ export class TopicHeaderBar {
     const teamTabIndex = selected ? 0 : -1;
     if (this.feedTab.tabIndex !== feedTabIndex) this.feedTab.tabIndex = feedTabIndex;
     if (this.team.tabIndex !== teamTabIndex) this.team.tabIndex = teamTabIndex;
+  }
+
+  async openWait() {
+    const topicId = this.topic?.id;
+    if (this.forYou && await this.forYou(this.wait) === true) return;
+    if (!this.wait.isConnected || this.wait.hidden || this.topic?.id !== topicId) return;
+    const target = this.askTarget ?? oldestCoverWait(this.coverWaits, id => this.sourceTime(id, this.topic));
+    return this.jump(target);
   }
 
   paintTopic(topic, canDone, attention) {

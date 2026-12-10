@@ -136,7 +136,7 @@ export class ForYouWindow {
   }
 
   openTopic(opener) {
-    if (!this.available() || !this.topic || this.fenced) return;
+    if (!this.available() || !this.topic || this.fenced) return false;
     this.finishScope();
     this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
     this.closed = null;
@@ -153,7 +153,10 @@ export class ForYouWindow {
         frame.title.focus({ preventScroll: true });
       }
     }
-    this.seekTopicPage();
+    const opened = this.phone.matches ? Boolean(this.sheet?.open) : !this.frame.panel.hidden;
+    if (opened) this.seekTopicPage();
+    else this.finishScope();
+    return opened;
   }
 
   finishScope(restoreFocus = false) {
