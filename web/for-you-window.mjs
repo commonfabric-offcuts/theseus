@@ -14,6 +14,9 @@ const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
+const rowId = item => item.release
+  ? `release:${item.release.item}`
+  : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
 function node(doc, tag, className, words = '') {
@@ -25,9 +28,9 @@ function node(doc, tag, className, words = '') {
 }
 
 export class ForYouWindow {
-  constructor({ layer, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
+  constructor({ layer, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, reply, keepReply,
     changed, dismissed, notice }) {
-    Object.assign(this, { layer, read, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
+    Object.assign(this, { layer, read, reader, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, reply, keepReply,
       changed, dismissed, notice });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -70,7 +73,7 @@ export class ForYouWindow {
   }
 
   readArgs(cursor) {
-    return { window: true, ...(this.root ? { exclude_root: this.root } : {}),
+    return { window: true, releases: true, ...(this.root ? { exclude_root: this.root } : {}),
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
   }
 
@@ -100,16 +103,17 @@ export class ForYouWindow {
     if (!Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
     const next = cursor === null ? new Map() : new Map(this.rows);
     for (const item of answer.items) {
-      const old = this.rows.get(item.root_id);
+      const id = rowId(item);
+      const old = this.rows.get(id);
       if (old?.result) {
-        next.set(item.root_id, old);
+        next.set(id, old);
         continue;
       }
       const unchanged = old && JSON.stringify(old.item) === JSON.stringify(item);
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(old, !unchanged);
-        next.set(item.root_id, old);
-      } else next.set(item.root_id, this.drawRow(item));
+        next.set(id, old);
+      } else next.set(id, this.drawRow(item));
     }
     for (const [id, row] of this.rows) {
       if (next.has(id)) continue;
@@ -222,7 +226,8 @@ export class ForYouWindow {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(this.count ? `For you · ${this.count}` : 'For you');
-      frame.byline.textContent = this.count ? ` — ${this.nameOf(first.wait.author_id)}: ${first.wait.text}` : '';
+      const peek = first.release ? first.wait.text : `${this.nameOf(first.wait.author_id)}: ${first.wait.text}`;
+      frame.byline.textContent = ` — ${peek}`;
     } else {
       frame.setName('For you');
       frame.byline.textContent = ' — Nothing needs you';
@@ -241,20 +246,22 @@ export class ForYouWindow {
     if (!this.empty.hidden && this.emptyTimer == null) {
       this.emptyTimer = this.win.setTimeout(() => {
         this.emptyTimer = null;
-        if (this.count > 0 || !this.frame) return;
+        if (this.empty.hidden || !this.frame) return;
         frame.state.folded = true;
         frame.place();
         if (this.motion.matches) this.hide();
         else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
-          .then(() => { if (this.count === 0) this.hide(); }, () => {});
+          .then(() => { if (!this.empty.hidden) this.hide(); }, () => {});
       }, emptyTime);
     }
   }
 
-  key(item) { return JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision]); }
+  key(item) {
+    return item.release ? rowId(item) : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision]);
+  }
 
   drawRow(item) {
-    const { doc, reader, nameOf } = this, { wait, topic_id: topic, title } = item;
+    const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
     const pill = node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
     const color = this.colorOf(wait.author_id);
@@ -266,9 +273,10 @@ export class ForYouWindow {
     const card = forYouRow(doc, { ...wait, dossier_title: title }, null, place);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
+    if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
     const entry = { item, element, result: false };
-    const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(item.root_id) === entry;
+    const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
       committing: () => receipt => this.settle(entry, receipt.result.choice.option),
@@ -286,14 +294,19 @@ export class ForYouWindow {
     };
     const actions = node(doc, 'div', 'agent-card-wait-actions');
     Object.assign(entry, { actions, status });
-    if (wait.kind === 'preview') {
-      const landing = wait.payload_kind === 'release';
+    if (release || wait.kind === 'preview') {
+      const landing = release || wait.payload_kind === 'release';
       const button = node(doc, 'button', 'cover-answer cover-accept', landing ? 'OK' : '👍 Accept');
       button.onclick = async () => {
         if (!context.current() || button.disabled) return;
         button.disabled = true;
         status.textContent = '';
-        try { if (await this.accept(item, button)) this.settle(entry, landing ? 'OK' : 'Accepted'); }
+        try {
+          const accepted = release
+            ? await this.acknowledge(release, entry.operation ??= crypto.randomUUID())
+            : await this.accept(item, button);
+          if (accepted) this.settle(entry, landing ? 'OK' : 'Accepted');
+        }
         catch (error) { status.textContent = error.message; }
         finally { button.disabled = false; }
       };
@@ -304,7 +317,7 @@ export class ForYouWindow {
         : choiceControls(doc, { ...wait, can_close_stale: false }, context);
       if (answers) actions.append(answers);
     }
-    if (!actions.querySelector('.ask-choice-other')) {
+    if (!release && !actions.querySelector('.ask-choice-other')) {
       const reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
       reply.onclick = () => openReply(reply);
       actions.append(reply);
@@ -322,16 +335,19 @@ export class ForYouWindow {
       event.preventDefault();
       if (context.current()) this.navigate(target, title, link);
     };
-    const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
-    dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
-    dismiss.onclick = () => {
-      if (context.current()) this.keepReply(item).then(kept => {
-        if (!kept || !context.current()) return;
-        this.dismissed.set(item.root_id, item.cover_revision);
-        this.settle(entry, '', false);
-      }).catch(error => { status.textContent = error.message; });
-    };
-    footer.append(link, dismiss);
+    footer.append(link);
+    if (!release) {
+      const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
+      dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
+      dismiss.onclick = () => {
+        if (context.current()) this.keepReply(item).then(kept => {
+          if (!kept || !context.current()) return;
+          this.dismissed.set(item.root_id, item.cover_revision);
+          this.settle(entry, '', false);
+        }).catch(error => { status.textContent = error.message; });
+      };
+      footer.append(dismiss);
+    }
     card.append(actions, status, host, footer);
     return entry;
   }
@@ -339,14 +355,14 @@ export class ForYouWindow {
   async settle(row, words, showReceipt = true) {
     if (!row.element.isConnected || row.result || this.fenced) return;
     try {
-      if (!await this.keepReply(row.item)) return;
+      if (!row.item.release && !await this.keepReply(row.item)) return;
     } catch (error) {
       this.notice(error);
       return;
     }
     if (!row.element.isConnected || row.result || this.fenced) return;
     row.result = true;
-    this.count = Math.max(0, this.count - 1);
+    if (!row.item.release) this.count = Math.max(0, this.count - 1);
     const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
     status.setAttribute('role', 'status');
     const focus = row.element.contains(this.doc.activeElement);
@@ -356,7 +372,8 @@ export class ForYouWindow {
     const collapse = () => {
       row.element.classList.add('for-you-settled');
       this.win.setTimeout(() => {
-        if (this.rows.get(row.item.root_id) === row) this.rows.delete(row.item.root_id);
+        const id = rowId(row.item);
+        if (this.rows.get(id) === row) this.rows.delete(id);
         row.element.remove();
         if (!this.listeners.signal.aborted) this.paint();
         this.refresh(0);
@@ -373,7 +390,7 @@ export class ForYouWindow {
 
   async close() {
     for (const row of this.rows.values()) {
-      if (!await this.keepReply(row.item)) return;
+      if (!row.item.release && !await this.keepReply(row.item)) return;
     }
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
     this.hide();
