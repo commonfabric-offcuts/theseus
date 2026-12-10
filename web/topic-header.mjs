@@ -88,7 +88,7 @@ export function paintSubtitle(subtitle, topic, reader, doc = document, done = nu
 // The title, the subtitle and whether the gear shows. settings is false where
 // no Topic settings apply (a conversation refuses every change they make).
 // done marks the topic Done from ✅ Done (paintSubtitle).
-export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf, revisionOfAsk, dossierForAsk } = {}) {
+export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf, revisionOfAsk, dossierForAsk, paintBar } = {}) {
   title.textContent = topic.title;
   const renamable = settings && managesTopic(topic, reader);
   title.classList.toggle('renamable', renamable); title.tabIndex = renamable ? 0 : -1;
@@ -99,6 +99,7 @@ export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reade
     if (shown && shown.length === asks.length && shown.every((ask, index) => ask === asks[index])) return;
     shown = asks;
     paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
+    paintBar?.(projected, Boolean(settings && done));
   });
   gear.hidden = !settings;
   if (pencil) pencil.hidden = !renamable || title.hidden;

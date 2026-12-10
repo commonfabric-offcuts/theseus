@@ -312,9 +312,9 @@ export class PeoplePanel {
   // is not confirmed, so the panel says what it found.
   constructor({ host, label, fixed = () => [] , add, remove, named = () => null, badge = () => null, light = () => null,
     pill = null, read = null, candidates = () => [], visiting = () => [], choiceName = distinctName,
-    opened = () => {}, dismissible = false, trailing = null, topicAdd = null }) {
+    opened = () => {}, dismissible = false, trailing = null, topicAdd = null, placement = null }) {
     Object.assign(this, { host, label, fixed, add, remove, named, badge, light, pill, read, candidates, visiting,
-      choiceName, opened, trailing, topicAdd });
+      choiceName, opened, trailing, topicAdd, placement });
     if (topicAdd) {
       this.topicChanges = new Map();
       this.topicArrivals = new Set();
@@ -471,7 +471,10 @@ export class PeoplePanel {
     }
     this.paintPeople();
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
-    if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
+    if (this.placement?.active) {
+      this.opener.remove();
+      if (!this.row.hidden) this.toggle(false, false);
+    } else if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
       if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
     }
     else { this.opener.remove(); this.toggle(false, false); }
@@ -512,10 +515,11 @@ export class PeoplePanel {
     const was = this.pills;
     this.pills = new Map(); this.removers = new Map(); this.namers = new Map();
     const pills = shown.map(({ id, label, named, badge, className, ended, light, removable, visiting }) => {
-      const key = JSON.stringify([className, light, removable]);
+      const key = JSON.stringify([className, this.placement?.active ? null : light, removable]);
       let pill = was.get(id);
       if (pill?.key !== key || pill.named !== named || pill.badge !== badge)
         pill = { key, named, badge, chip: this.drawPill(id, named, badge, className, light, removable) };
+      if (this.placement?.active) this.paintPillLight(pill.chip, light);
       if (!named || opaquePersonId(id)) paintActorChoice(pill.chip.nameNode, id, label);
       markSeatEnded(pill.chip, ended);
       if (visiting && !pill.visiting) pill.chip.setAttribute('data-visiting', '');
@@ -529,8 +533,10 @@ export class PeoplePanel {
     });
     // "+ Add", when shown, stays after the pills, the same node.
     if (this.opener.parentNode === this.chips) pills.push(this.opener);
-    if (this.trailing) pills.push(this.trailing);
-    placeChips(this.chips, pills);
+    if (!this.placement?.place(this.pills, this.chips, this.presentPeople())) {
+      if (this.trailing) pills.push(this.trailing);
+      placeChips(this.chips, pills);
+    }
     for (const id of this.topicArrivals ?? []) {
       this.pills.get(id)?.chip.classList.add('pill-arrive');
       this.topicArrivals.delete(id);
@@ -539,11 +545,21 @@ export class PeoplePanel {
     else if (heldName !== undefined) this.namers.get(heldName)?.focus();
   }
 
+  paintPillLight(chip, light) {
+    if (!light) { chip.lightNode?.remove(); chip.lightNode = null; return; }
+    const words = ` · ${light}`;
+    if (!chip.lightNode) {
+      chip.lightNode = element('span', { className: 'wake-light' });
+      chip.insertBefore(chip.lightNode, chip.nameNode.nextSibling ?? null);
+    }
+    if (chip.lightNode.textContent !== words) chip.lightNode.textContent = words;
+  }
+
   drawPill(id, named, badge, className, light, removable) {
     const nameNode = named ?? element('span', { ...(this.pill ? { className: 'pill-name' } : {}), textContent: id });
     const chip = element('span', { className }, nameNode);
     chip.nameNode = nameNode;
-    if (light) chip.append(element('span', { className: 'wake-light', textContent: ` · ${light}` }));
+    this.paintPillLight(chip, light);
     if (badge) chip.append(badge);
     if (removable) {
       const out = element('button', { type: 'button', textContent: '×', ...(this.pill ? { className: 'pill-remove' } : {}) });
