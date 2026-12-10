@@ -366,6 +366,52 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     };
     await cleared(row(go), /Go ahead/, '✓ Go ahead');
     await count(4);
+    const firstReply = panel.getByRole('button', { name: 'Reply…', exact: true }).first();
+    await firstReply.waitFor();
+    const compactHeight = await firstReply.evaluate(button => {
+      const body = button.closest('.floating-window-body');
+      body.scrollTop = 0;
+      return button.getBoundingClientRect().bottom - body.parentElement.getBoundingClientRect().top + 24;
+    });
+    const grip = await panel.locator('.floating-window-grip').boundingBox();
+    const height = (await panel.boundingBox()).height;
+    await page.mouse.move(grip.x + 8, grip.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 8, grip.y + 8 + compactHeight - height, { steps: 8 });
+    await page.mouse.up();
+    const replyReveals = [];
+    for (const press of [1, 2]) {
+      const before = await firstReply.evaluate(button => {
+        const body = button.closest('.floating-window-body');
+        body.scrollTop = 0;
+        const bounds = body.getBoundingClientRect();
+        return { page: scrollY, top: body.scrollTop,
+          clearance: bounds.bottom - button.getBoundingClientRect().bottom };
+      });
+      assert.ok(before.clearance >= 8 && before.clearance <= 32, JSON.stringify(before));
+      await firstReply.click();
+      const replyField = panel.getByRole('textbox', { name: 'Reply', exact: true });
+      await replyField.waitFor();
+      const shown = await replyField.evaluate(input => {
+        const body = input.closest('.floating-window-body');
+        const bounds = body.getBoundingClientRect();
+        const box = input.getBoundingClientRect();
+        const send = input.closest('.card-reply-composer').querySelector('.compose-send').getBoundingClientRect();
+        return { page: scrollY, top: body.scrollTop, bottom: bounds.bottom, field: [box.top, box.bottom],
+          send: [send.top, send.bottom], focused: document.activeElement === input,
+          fieldInside: box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1,
+          sendInside: send.height > 0 && send.top >= bounds.top - 1 && send.bottom <= bounds.bottom + 1 };
+      });
+      await page.screenshot({ path: join(output, `${label}-desktop-reply-${press}.png`) });
+      assert.ok(shown.focused && shown.fieldInside && shown.sendInside && shown.page === before.page && shown.top > before.top,
+        JSON.stringify({ before, shown }));
+      replyReveals.push({ before, shown });
+      await replyField.press('Escape');
+      await replyField.waitFor({ state: 'hidden' });
+    }
+    await panel.getByRole('button', { name: 'For you window actions' }).click();
+    await page.getByText('Snap back', { exact: true }).click();
+    await count(4);
     await cleared(row(first), /Tonight/, '✓ Tonight');
     await count(3);
     const payload = await panel.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
@@ -432,7 +478,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await row(fresh.go).waitFor({ state: 'detached' });
     assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
     assert.deepEqual(errors, []);
-    results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length, placement });
+    results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length, placement, replyReveals });
   } finally {
     await browser.close();
     child.stdin.end();
