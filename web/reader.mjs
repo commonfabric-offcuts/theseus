@@ -139,7 +139,7 @@ export class Reader {
     this.compose = new ComposeBar({ root: this.$('reader-composer'), field: this.field, notice: this.$('reader-notice'),
       panels: { who: this.$('who-panel'), plus: this.$('plus-panel') }, openers: { who: this.$('who-chip'), plus: this.$('plus-button') },
       // + asks the clipboard as it opens, so its first tile says Paste image when it can.
-      taller: this.$('taller-field'), draftKey: () => this.editor?.key, naming: this.naming, changed: (_state, panel) => { if (panel === 'plus') this.checkClipboard(); this.paintLine(); },
+      taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming, changed: (_state, panel) => { if (panel === 'plus') this.checkClipboard(); this.paintLine(); },
       // The reply measuring itself as it is typed in leaves the message where it was (ComposeBar.fit).
       holds: () => { const top = this.sourceBody.scrollTop; return () => this.moveTo(top); } });
     this.$('note-chip').onclick = () => this.switchMode('reply');

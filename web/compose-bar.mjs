@@ -18,6 +18,8 @@ const KEYBOARD_MIN = 120;
 const sendButton = root => root.querySelector(':scope > .compose-head')?.querySelector('.compose-send')
   ?? root.querySelector(':scope > .compose-send');
 const isNotebookChild = field => field?.hasAttribute?.('data-notebook-child-editor') === true;
+// The card and Reader can show the same live editor with different height caps.
+const manualHeight = new WeakMap();
 
 // A reply docked in the page needs the page to move, not the full Reader's
 // internal scroll box. Only an opening/focus or a shrinking keyboard viewport
@@ -161,21 +163,20 @@ export function retainTouchSendFocus(send, field) {
 export class ComposeBar {
   // root: the composer; field: its textarea; panels: { who, plus } with the
   // control that opens each (openers) and the Done inside each; taller: the
-  // taller-field toggle with a draftKey for its height choice; naming: the who panel's naming sheet and
+  // taller-field toggle and the editor that owns its height choice; naming: the who panel's naming sheet and
   // its name field ({ opener, sheet, field, back, add, names }, below);
   // notice: the line the surface says what last happened in. changed(state,
   // panel) is told after each change. holds(): takes where what the field
   // shares its room with is scrolled, and gives back what puts it there again
   // (fit).
-  constructor({ root, field, panels, openers, taller = null, draftKey = null, naming = null, notice = null, win = globalThis.window, changed = () => {}, holds = () => () => {} }) {
-    Object.assign(this, { root, field, panels, openers, taller, draftKey, naming, notice, win, changed, holds });
+  constructor({ root, field, panels, openers, taller = null, editor = null, naming = null, notice = null, win = globalThis.window, changed = () => {}, holds = () => () => {} }) {
+    Object.assign(this, { root, field, panels, openers, taller, editor, naming, notice, win, changed, holds });
     this.doc = root.ownerDocument;
     retainTouchSendFocus(sendButton(root), field);
     this.phone = win.matchMedia(PHONE);
     this.state = 'line'; this.panel = null;
     // What is typed in To for each writing not shown now (writes).
     this.typed = new Map(); this.writing = undefined;
-    this.heightByWriting = new Map();
     // Escape and a close request, heard while a panel is open (heard).
     this.hear = event => this.heard(event);
     // What Send last said while it waited on a name (holdSend), until it is no longer true.
@@ -189,7 +190,10 @@ export class ComposeBar {
       // composer on its focus would move it from under the press.
       if (event.target === field || Object.values(panels).some(panel => panel.contains(event.target))) this.expand();
     });
-    field.addEventListener('input', () => this.fit());
+    field.addEventListener('input', () => {
+      if (taller && !field.value) manualHeight.delete(this.editor?.());
+      this.fit();
+    });
     for (const [name, opener] of Object.entries(openers)) {
       opener.setAttribute('aria-controls', panels[name].id);
       opener.setAttribute('aria-expanded', 'false');
@@ -221,8 +225,8 @@ export class ComposeBar {
     };
     this.win.addEventListener('click', this.outsideClick, true);
     taller?.addEventListener('click', () => {
-      const tall = !this.root.hasAttribute('data-tall');
-      this.heightByWriting.set(this.draftKey(), tall);
+      const editor = this.editor?.();
+      if (editor && field.value) manualHeight.set(editor, !root.hasAttribute('data-tall'));
       this.fit(); this.field.focus({ preventScroll: true });
     });
     this.widthChanged = () => this.fit();
@@ -490,8 +494,8 @@ export class ComposeBar {
   // field under its caret. The existing hold still retains adjacent content.
   fit() {
     const field = this.field, style = this.win.getComputedStyle(field);
-    const draft = this.draftKey?.();
-    if (this.taller && !field.value) this.heightByWriting.delete(draft);
+    const editor = this.editor?.();
+    if (this.taller && !field.value && editor?.draft.body === '') manualHeight.delete(editor);
     if (style.getPropertyValue('--fit').trim() === 'none') {
       field.style.height = ''; this.root.toggleAttribute('data-full-field', false); return;
     }
@@ -512,7 +516,7 @@ export class ComposeBar {
     const full = Number.isFinite(normalMax) && wanted >= normalMax - 1;
     this.root.toggleAttribute('data-full-field', full);
     if (this.taller && this.state === 'writing') {
-      const tall = this.heightByWriting.get(draft) ?? Boolean(field.value && full && wanted > normalMax);
+      const tall = Boolean(field.value) && (manualHeight.get(editor) ?? (full && wanted > normalMax));
       if (tall !== wasTall || this.taller.getAttribute('aria-pressed') !== String(tall)) this.setTall(tall);
       if (tall !== wasTall) max = parseFloat(this.win.getComputedStyle(field).maxHeight);
     }

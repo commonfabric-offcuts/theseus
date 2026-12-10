@@ -109,10 +109,45 @@ try {
       await page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier');
       await page.locator('body[data-ready=true]').waitFor();
       const card = page.locator(`#messages .message-card[data-id="${parent}"]`);
-      await card.locator(':scope > .message-preview').click();
+      const cardWords = card.locator(':scope > .message-preview');
+      await cardWords.click();
       const cardComposer = page.locator(`[id="reply-${parent}-composer"]`);
       const cardField = cardComposer.locator(`[id="reply-${parent}-writing-body"]`);
       await grow(cardComposer, cardField, 'card');
+      if (width === 390) {
+        const cardToggle = cardComposer.locator('.taller-field');
+        const reader = page.locator('#reader[open][data-layout=stacked]');
+        const readerField = reader.locator('#writing-body');
+        const readerToggle = reader.locator('#taller-field');
+        const expandedCard = (await cardField.boundingBox()).height;
+
+        await cardToggle.tap();
+        assert.equal(await cardToggle.getAttribute('aria-pressed'), 'false');
+        const compactCard = (await cardField.boundingBox()).height;
+        await cardWords.tap();
+        await reader.waitFor();
+        assert.equal(await readerField.inputValue(), long, 'the same draft opens in the Reader');
+        await readerField.tap();
+        assert.equal(await readerToggle.getAttribute('aria-pressed'), 'false', 'the Reader keeps the card’s manual shrink');
+        const compactReader = (await readerField.boundingBox()).height;
+        await readerToggle.tap();
+        assert.ok((await readerField.boundingBox()).height > compactReader + 10, 'the Reader can expand to its own cap');
+        await readerToggle.tap();
+        await reader.locator('#reader-close').tap();
+        await cardField.waitFor();
+        assert.equal(await cardToggle.getAttribute('aria-pressed'), 'false', 'returning to the card keeps compact mode');
+        assert.equal((await cardField.boundingBox()).height, compactCard);
+
+        await cardWords.tap();
+        await reader.waitFor();
+        await readerField.fill('');
+        await readerField.fill(long);
+        assert.equal(await readerToggle.getAttribute('aria-pressed'), 'true', 'clearing in the Reader resets automatic growth');
+        await reader.locator('#reader-close').tap();
+        await cardField.waitFor();
+        assert.equal((await cardField.boundingBox()).height, expandedCard, 'the card grows again after the Reader clears the draft');
+        await page.screenshot({ path: join(output, name + '-returned-card.png') });
+      }
       await cardField.fill('');
       await cardComposer.getByRole('button', { name: 'Close reply, keeping the writing' }).press('Enter');
 
