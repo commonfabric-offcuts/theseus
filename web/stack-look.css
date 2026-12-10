@@ -2135,7 +2135,7 @@ dialog.for-you-sheet[data-topic-scope][open] {
 .for-you-window .floating-window-byline{color:var(--muted)}
 .for-you-window .floating-window-name{flex:none}
 .for-you-window>.floating-window-footer{display:none}
-.for-you-window>.floating-window-body{overflow:auto;scrollbar-gutter:stable}
+.for-you-window>.floating-window-body{overflow:auto;scrollbar-gutter:stable;container-type:size}
 .for-you-scope {
   display: flex;
   position: sticky;
@@ -2217,6 +2217,7 @@ dialog.for-you-sheet[data-topic-scope][open] {
 .for-you-reply .card-reply-composer>.who-panel{
   position:static;grid-area:panel;width:auto;max-width:none;box-shadow:none
 }
+.for-you-window .for-you-reply .card-reply-composer>.who-panel{max-height:calc(100cqh - 12px);overflow:auto}
 @media(prefers-reduced-motion:reduce){
   .for-you-list-row{transition:none}
 }

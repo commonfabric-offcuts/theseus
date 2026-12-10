@@ -1,5 +1,3 @@
-const margin = 8;
-const minimumWidth = 288;
 const order = panel => Number(panel.style.zIndex) || 0;
 export const clamp = (value, min, max) => Math.min(Math.max(min, value), Math.max(min, max));
 
@@ -54,8 +52,9 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 }
 
 export class FloatingWindow {
-  constructor({ layer, label, saved, onClose, onMore, changed, wholeHeader = false, escape = true, moveable = true }) {
-    Object.assign(this, { layer, changed, onClose });
+  constructor({ layer, label, saved, onClose, onMore, onResize, changed, wholeHeader = false, escape = true,
+    moveable = true, margin = 8, minimumWidth = 288 }) {
+    Object.assign(this, { layer, changed, onClose, margin, minimumWidth });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
@@ -136,9 +135,13 @@ export class FloatingWindow {
         const ratio = this.aspect;
         const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
         this.place({ width, height: initial.height + y, resize: true });
+        onResize?.(this.state.height);
         changed(false);
       },
-      end: changed,
+      end: () => {
+        onResize?.(this.state.height, true);
+        changed();
+      },
     });
   }
 
@@ -160,7 +163,7 @@ export class FloatingWindow {
   }
 
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
-    const { state, win } = this;
+    const { state, win, margin, minimumWidth } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
     const availableHeight = Math.max(0, win.innerHeight - 2 * margin);
     this.footerHeight = this.footer.offsetHeight || this.footerHeight || 0;

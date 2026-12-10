@@ -10495,16 +10495,17 @@ async function openForYouWindow() {
   let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, phoneAnchor: $('workspace-name'), live, current, reader: bootstrap.actor,
+    heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
     boundary: () => {
-      const box = composer.getBoundingClientRect();
-      const send = $('inline-send').getBoundingClientRect();
-      const top = [box, send].filter(rect => rect.height && rect.top > 0 && rect.top < innerHeight)
-        .reduce((edge, rect) => Math.min(edge, rect.top - 8), innerHeight - 12);
-      return { right: innerWidth - 12, bottom: top, observe: [composer, $('inline-send')],
-        below: newArrivalDockBounds() };
+      const inline = $('inline-composer'), column = $('messages');
+      const box = inline.getBoundingClientRect();
+      // The pencil sheet is wider than the inline composer but leaves its column in place.
+      const composerRight = (!composer.open && box.width ? box : column.getBoundingClientRect()).right;
+      const composerTop = box.height && box.bottom > 0 && box.top < innerHeight ? Math.max(0, box.top) : null;
+      return { composerRight, composerTop, composerBottom: box.bottom, observe: [inline, column], below: newArrivalDockBounds() };
     },
     navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
     accept: (item, button) => acceptCoverPayload(sourceOf(item), item.topic_id, button,
