@@ -4066,6 +4066,7 @@ function topicWithWaitCounts(current) {
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   const shown = topicWithWaitCounts(current);
+  forYouWindow?.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
@@ -7731,6 +7732,18 @@ async function initialize() {
     feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
     agents: openAgentsTab,
     refresh: () => { participantsPanel?.paint(); if (topic) paintHeader(topic); },
+    forYou: bootstrap.actor_kind === 'human' ? async opener => {
+      const topicId = topic?.id, landing = landingSerial;
+      const panel = await run(openForYouWindow);
+      // A newer landing owns the page even if this lazy open later refuses.
+      if (!topicId || topic?.id !== topicId || !opener.isConnected || landingSerial !== landing) return null;
+      if (!panel) return false;
+      return await run(() => {
+        const shown = topicWithWaitCounts(topic);
+        panel.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
+        return panel.openTopic(opener);
+      }) === true;
+    } : null,
     jump: id => run(() => closeTopicAgents(false) && landOnTopicWait(id, ++landingSerial, { fromHeader: true })),
     done: () => topicState?.markDone(),
     sourceTime: (id, record) => record?.asks?.find(ask => ask.message_id === id)?.since_ms ??
@@ -10199,9 +10212,11 @@ function forYouViewport() {
 
 async function openForYouWindow() {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
-  if (!forYouViewport()?.matches || !current() || forYouWindow) return;
+  if (!forYouViewport()?.matches || !current()) return;
+  if (forYouWindow) return forYouWindow;
   const { ForYouWindow } = await import('./for-you-window.mjs');
-  if (!current() || forYouWindow) return;
+  if (!current()) return;
+  if (forYouWindow) return forYouWindow;
   const layer = $('message-windows'), composer = $('new-message-sheet');
   // Dismissal is local to this document and reader, including in-place topic moves.
   const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
@@ -10279,6 +10294,7 @@ async function openForYouWindow() {
   forYouWindow.setCurrent(openDossiers?.current);
   forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
+  return forYouWindow;
 }
 
 function imageWindowsForPage() {

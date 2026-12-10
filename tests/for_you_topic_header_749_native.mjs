@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const [output, filter = ''] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const cases = [
+  ['bookends-light', chromium, 1280, 'light'],
+  ['paper-dark', chromium, 1280, 'dark'],
+  ['phone-light', webkit, 390, 'light'],
+  ['phone-dark', webkit, 390, 'dark'],
+  ['partial-count', chromium, 1280, 'light'],
+  ['reached-desktop', chromium, 1280, 'light'],
+  ['reached-phone', webkit, 390, 'dark'],
+];
+const results = [];
+
+for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => name.includes(filter))) {
+  const phone = launcher === webkit;
+  const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    const reached = label.startsWith('reached-');
+    const partial = label === 'partial-count';
+    const { here, elsewhere } = await fixture.control({ method: 'for-you-topic-header', recent: partial });
+    const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
+      hasTouch: phone, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    const errors = [], reads = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const openedLight = Promise.withResolvers();
+    await page.route('**/api/view', async route => {
+      const view = route.request().postDataJSON();
+      if (view.name === 'for_you') reads.push(view.args);
+      // The reached response can arrive while the header still has the
+      // previous waiting snapshot. The fixture keeps that wait available to land.
+      if (reached && view.name === 'outcome_light' && view.args.workspace_id === 'w1') {
+        const response = await route.fetch();
+        const light = await response.json();
+        await route.fulfill({ response, json: { ...light, lead: { kind: 'reached' } } });
+        openedLight.resolve();
+        return;
+      }
+      return route.continue();
+    });
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const trigger = page.locator('.topic-header-wait');
+    await trigger.getByText('2', { exact: true }).waitFor();
+    const topic = (await page.locator('#topic-title').textContent()).trim();
+    const surface = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+    const rows = () => surface.locator('.for-you-list-row:visible').evaluateAll(nodes => nodes.map(node => node.dataset.dossier));
+    const activate = control => phone ? control.tap() : control.click();
+    if (reached) {
+      await openedLight.promise;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await activate(trigger);
+      const oldest = here[0];
+      await page.locator(`[data-question-source="${oldest}"]:focus, #messages [data-id="${oldest}"]:focus`).waitFor();
+      assert.equal(await surface.isVisible(), false);
+      assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      assert.deepEqual(errors, []);
+      results.push({ label, oldestWaitLanded: true, usedForYou: false });
+      continue;
+    }
+    const global = phone ? page.locator('.for-you-chip') : surface.locator('.floating-window-name');
+    await global.filter({ hasText: /^For you · 9$/ }).waitFor();
+    assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
+    await activate(trigger);
+    const scope = surface.getByRole('group', { name: 'Show For you' });
+    const only = scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true });
+    const all = scope.getByRole('button', { name: 'Everywhere · 9', exact: true });
+    await only.waitFor();
+    if (partial) {
+      assert.equal(reads.filter(args => args.cursor != null).length, 0, 'a local first page needs no automatic continuation');
+      const hidden = surface.locator(`[data-dossier="${here[1]}"]`);
+      await hidden.getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
+      await hidden.waitFor({ state: 'detached' });
+      await scope.getByRole('button', { name: topic + ' · 1+', exact: true }).waitFor();
+      await scope.getByRole('button', { name: 'Everywhere · 8', exact: true }).click();
+      await surface.getByRole('heading', { name: 'Elsewhere · 5+', exact: true }).waitFor();
+      assert.deepEqual(await surface.getByRole('heading', { level: 3 }).allTextContents(), [topic + ' · 1+', 'Elsewhere · 5+']);
+      await surface.getByRole('button', { name: 'Show more' }).click();
+      await scope.getByRole('button', { name: topic + ' · 1', exact: true }).waitFor();
+      assert.deepEqual(await surface.getByRole('heading', { level: 3 }).allTextContents(), [topic + ' · 1', 'Elsewhere · 7']);
+      assert.deepEqual(await rows(), [here[0], ...[...elsewhere].reverse()]);
+      const retained = surface.locator(`[data-dossier="${here[0]}"]`);
+      await retained.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const draft = retained.getByRole('textbox', { name: 'Reply', exact: true });
+      await draft.fill('Keep this reply open');
+      await fixture.control({ method: 'outcome-team-answer', first: here[0] });
+      await retained.getByText('Close this reply to update the wait.').waitFor();
+      await scope.getByRole('button', { name: 'Everywhere · 7', exact: true }).waitFor();
+      await surface.getByRole('heading', { name: topic + ' · 0+', exact: true }).waitFor();
+      assert.equal(await draft.inputValue(), 'Keep this reply open');
+      await surface.getByRole('button', { name: 'Show more' }).click();
+      await surface.getByRole('heading', { name: topic + ' · 0', exact: true }).waitFor();
+      assert.equal(await draft.inputValue(), 'Keep this reply open');
+      assert.deepEqual(errors, []);
+      results.push({ label, dismissalReducedTotal: true, partialCountsHonest: true, completeCountsExact: true, retainedDraftExcluded: true });
+      continue;
+    }
+    for (const id of here) await surface.locator(`[data-dossier="${id}"]:visible`).waitFor();
+    assert.deepEqual(await rows(), [...here].reverse());
+    assert.equal(await only.getAttribute('aria-pressed'), 'true');
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.ok(reads.some(args => args.cursor != null), 'the scoped view can find rows after the first page');
+    await page.screenshot({ path: join(output, label + '-topic.png') });
+
+    const readsBeforeSwitch = reads.length;
+    await activate(all);
+    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    assert.deepEqual((await surface.getByRole('heading', { level: 3 }).allTextContents()),
+      [topic + ' · 2', 'Elsewhere · 7']);
+    assert.deepEqual(await rows(), [...here].reverse().concat([...elsewhere].reverse()));
+    assert.equal(reads.length, readsBeforeSwitch, 'the scope switch only reorders rows already read');
+    await page.screenshot({ path: join(output, label + '-everywhere.png') });
+
+    if (phone) {
+      const box = await surface.boundingBox();
+      assert.ok(Math.abs(box.height - 618) < 25 && box.y > 100, JSON.stringify(box));
+      await surface.getByRole('button', { name: 'For you sheet actions' }).tap();
+      await surface.getByRole('menuitem', { name: 'Show this topic' }).tap();
+      assert.deepEqual(await rows(), [...here].reverse());
+      await all.tap();
+      await page.touchscreen.tap(box.x + 2, box.y + box.height / 2);
+      assert.equal(await surface.isVisible(), true, 'a tap in the sheet padding stays inside');
+      await page.touchscreen.tap(width / 2, box.y / 2);
+    } else {
+      await page.keyboard.press('Escape');
+    }
+    await surface.waitFor({ state: 'hidden' });
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+    await page.locator('.topic-header-wait:focus').waitFor();
+
+    await activate(trigger);
+    await only.waitFor();
+    assert.equal(await only.getAttribute('aria-pressed'), 'true', 'a second press always starts on this topic');
+    assert.deepEqual(await rows(), [...here].reverse());
+    await activate(surface.locator(`[data-dossier="${here[1]}"]`).getByRole('button', { name: 'Yes', exact: true }));
+    await surface.getByRole('button', { name: topic + ' · 1', exact: true }).waitFor();
+    await scope.getByRole('button', { name: 'Everywhere · 8', exact: true }).waitFor();
+    assert.equal(await surface.locator(`[data-dossier="${here[0]}"]:visible`).count(), 1);
+
+    await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
+    await surface.waitFor({ state: 'hidden' });
+    if (phone) {
+      await activate(global);
+      assert.equal(await scope.isVisible(), false, 'the top-bar chip still opens the original global sheet');
+      assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), true);
+    }
+    assert.deepEqual(errors, []);
+    results.push({ label, topicCount: 2, everywhereCount: 9, scopeUsedExistingPages: true,
+      closed: phone ? 'scrim tap' : 'Escape', returnedFocus: true, reopeningResetScope: true, answeredInPlace: true });
+  } finally {
+    await browser.close();
+    child.stdin.end();
+    assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
+  }
+}
+await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));
