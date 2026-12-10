@@ -318,8 +318,8 @@ The sheet shows:
   them in place. Each row opens the link by its title and the source message
   by its credit. The payload's own address appears once. Whispered sources
   carry a Whisper tag and follow their source's access;
-- each thing waiting on the owner. The owner sees "Waits on you" and anyone
-  else sees "Waits on" the owner's name, with the default under it.
+- the reader’s asks and previews to accept, gathered under **Waits on you**.
+  Waits on someone else keep that person’s name.
 
 The feed and cover windows use the same reader-scoped `topic_links` data
 as the topic rail. This read follows the first card and serves every cover
@@ -463,6 +463,20 @@ Waiting counts now include a cover once when any wait names the reader; manual
 owner waits still follow the current outcome owner. Dossier moves relocate
 both the derived count index and the linked questions atomically.
 
+## The reader’s waits (736)
+
+The cover groups the reader’s active asks and any preview they can accept
+after its standing words. Waits use the visible source message’s author,
+send time, and sequence from the existing cover read. Source-free waits use
+the cover’s writer and time. The Now and Next strip contains only those
+authored rows. Waits for other readers keep their existing lines.
+
+After a choice, go-ahead answer, or acceptance commits from the block, a
+three-second receipt holds its place. A recorded choice then appears in
+Decided on that open cover. The existing rules govern when a decision passage
+can be quoted. The block uses the same commands and source revisions as the
+other answer surfaces.
+
 ## Automatic source-item rows
 
 By default a cover also has one generated row per readable source-linked item,
@@ -495,11 +509,11 @@ schema change.
 
 ## Decided choices
 
-Answered choices stay beside the waits until the first cover write at least
-ten minutes after the answer. The cover uses its recorded write time, so a
-refresh or an open reader's clock leaves the display in place. Older answers
-share a Decided disclosure, newest answer time first. It starts folded and
-uses the reader's saved disclosure preference. The folded row shows the
+A choice made on the open cover appears in Decided after its receipt. On a
+fresh visit, answered choices stay beside the waits until the first cover
+write at least ten minutes after the answer. Older answers share a Decided
+disclosure, newest answer time first. It starts folded and uses the reader's
+saved disclosure preference. The folded row shows the
 count, the latest choice and its time. The open rows show the question,
 chosen option, person and time on one line above 480 px. At 480 px or
 less the question has its own line, with the choice, person and time

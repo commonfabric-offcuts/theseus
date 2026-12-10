@@ -189,7 +189,7 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
         const strip = sheet.querySelector('[data-cover-shape=strip]');
         assert.equal(Boolean(strip), Boolean(example.shape));
         if (example.shape) {
-          const boxes = strip.children.slice(0, -1).map(box => ({
+          const boxes = strip.children.map(box => ({
             slot: box.querySelector('.cover-slot-label').text,
             text: box.querySelector('.cover-slot-detail').text,
           }));
@@ -200,10 +200,9 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
             return [sourcePosition(first, 0), sourcePosition(last, last.data.length, true)];
           });
           const originalRows = reference.at(-1).querySelector('tbody').children;
-          assert.deepEqual(rowBounds(strip.children.slice(0, -1)), rowBounds(originalRows));
-          assert.equal(strip.children.at(-1).querySelector('.cover-words').text, example.shape.last_box);
-          assert.equal(strip.children.at(-1).querySelector('.cover-slot-label').text, 'Waiting on you');
-          assert.equal(strip.children.at(-1).querySelector('.topic-state'), null);
+          assert.deepEqual(rowBounds(strip.children), rowBounds(originalRows));
+          assert.equal(sheet.querySelector('.cover-reader-waits')?.querySelector('.cover-wait-question')?.text, example.shape.last_box);
+          assert.equal(strip.querySelector('.cover-wait'), null);
           assert.equal(sheet.querySelector('.cover-structured-section').open, true);
         }
       }
@@ -239,7 +238,7 @@ for (const shape of ['checks', 'track', 'strip', 'bars']) {
   }
 }
 
-test('the strip refreshes its final wait box and leaves waits on other readers on the cover', () => {
+test('the wait block refreshes beside the authored strip and keeps other readers’ waits', () => {
   const { doc, paint } = fixture();
   const sections = [{ key: 'when', text: '| Slot | Work |\n| --- | --- |\n| Now | [Review](https://example.test/review) |' }];
   const mine = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
@@ -254,8 +253,9 @@ test('the strip refreshes its final wait box and leaves waits on other readers o
     assert.equal(retained, strip);
     assert.equal(retained.children[0], authoredBox);
     assert.equal(retained.querySelector('a'), authoredLink);
+    assert.equal(retained.children.length, 1);
   };
-  const waitWords = () => sheet.querySelector('.cover-slot-wait')?.querySelector('.cover-words').text;
+  const waitWords = () => sheet.querySelector('.cover-reader-waits')?.querySelector('.cover-wait-question')?.text;
   assert.equal(waitWords(), mine.text);
   assert.deepEqual(sheet.querySelectorAll(':scope > .cover-wait').map(row => row.querySelector('.cover-words').text), [other.text]);
   const changed = coverSheet(doc, { ...cover, sections, waiting: [{ ...mine, text: 'Choose a later date' }, other] }, context, sheet);
@@ -268,7 +268,7 @@ test('the strip refreshes its final wait box and leaves waits on other readers o
   assertRetainedWords();
 });
 
-test('a folded strip leaves the reader’s wait immediately after the opening paragraph', () => {
+test('opening and folding a strip leaves the same wait after the opening paragraph', () => {
   const { doc, paint } = fixture();
   const stands = 'Opening **words**.\n\nThe following paragraph.';
   const sections = [{ key: 'what', text: '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |' }];
@@ -277,65 +277,36 @@ test('a folded strip leaves the reader’s wait immediately after the opening pa
   const section = sheet.querySelector('.cover-structured-section');
   const strip = section.querySelector('.cover-slot-strip');
   const area = sheet.querySelector('.cover-reader-waits');
-  const row = sheet.querySelector('.cover-wait');
-  const link = row.children[0];
-  assert.equal(strip.children[2].children[0], row);
-  assert.equal(area.children.length, 0);
-  toggle(section, false);
-  section.ontoggle();
-  assert.equal(strip.children.length, 2);
-  assert.equal(area.children[0], row);
+  const row = area.querySelector('.cover-wait');
+  const reply = row.querySelector('.cover-wait-reply');
+  assert.match(reply.href, /message=source/);
   assert.equal(area.parentNode.children[0].text, 'Opening words.');
   assert.equal(area.parentNode.children[2].text, 'The following paragraph.');
-  assert.equal(section.querySelector('summary').querySelector('.cover-wait-peek').text, ' · waiting on you');
-  assert.equal(link.text, 'Waits on you');
-  assert.match(link.href, /message=source/);
-
-  const updated = coverSheet(doc, { ...cover, stands, sections, waiting: [mine] }, context, sheet);
-  assert.equal(updated.querySelector('.cover-wait'), row);
-  assert.equal(updated.querySelector('.cover-reader-waits'), area);
-  toggle(section, true);
-  section.ontoggle();
-  assert.equal(strip.children[2].children[0], row);
-  assert.equal(row.children[0], link);
-  assert.equal(link.text, 'Waiting on you');
+  for (const open of [false, true]) {
+    toggle(section, open);
+    assert.equal(strip.children.length, 2);
+    assert.equal(strip.querySelector('.cover-wait'), null);
+    const updated = coverSheet(doc, { ...cover, stands, sections, waiting: [mine] }, context, sheet);
+    assert.equal(updated.querySelector('.cover-reader-waits'), area);
+    assert.equal(area.querySelector('.cover-wait'), row);
+    assert.equal(row.querySelector('.cover-wait-reply'), reply);
+  }
 });
 
-for (const keepWait of [true, false]) {
-  test(`a retained fold cannot move a ${keepWait ? 'relocated' : 'cleared'} wait after repaint`, () => {
-    const { doc, paint } = fixture();
-    const stands = 'Opening **words**.';
-    const stripText = '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |';
-    const what = { key: 'what', text: stripText };
-    const why = { key: 'why', text: stripText };
-    const wait = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
-    const sheet = paint(stands, context, { sections: [what], waiting: [wait] });
-    const former = sheet.querySelector('.cover-structured-section');
-    const row = former.querySelector('.cover-wait');
-
-    coverSheet(doc, { ...cover, stands, sections: [why, what], waiting: keepWait ? [wait] : [] }, context, sheet);
-    const [current, retained] = sheet.querySelectorAll('.cover-structured-section');
-    assert.equal(retained, former, 'the unchanged section is retained');
-    const expected = keepWait ? row : null;
-    assert.equal(current.querySelector('.cover-wait'), expected);
-    for (const open of [false, true]) {
-      toggle(former, open);
-      former.ontoggle?.();
-      assert.equal(current.querySelector('.cover-wait'), expected, 'the former strip cannot move the current wait');
-      assert.equal(former.querySelector('.cover-wait'), null, 'the former strip cannot reattach the wait');
-    }
-    assert.equal(former.querySelector('.cover-wait-peek'), null);
-    assert.equal(current.querySelectorAll('.cover-wait-peek').length, keepWait ? 1 : 0);
-    if (keepWait) {
-      toggle(current, false);
-      current.ontoggle?.();
-      assert.equal(sheet.querySelector('.cover-reader-waits').querySelector('.cover-wait'), row);
-      toggle(current, true);
-      current.ontoggle?.();
-      assert.equal(current.querySelector('.cover-wait'), row);
-    }
-  });
-}
+test('a retained section cannot move or reattach a removed wait', () => {
+  const { doc, paint } = fixture();
+  const stands = 'Opening **words**.';
+  const strip = { key: 'what', text: '| Slot | Work |\n| --- | --- |\n| Now | Review |\n| Next | Ship |' };
+  const wait = { actor_id: context.viewer, text: 'Choose a date', default: 'Friday' };
+  const sheet = paint(stands, context, { sections: [strip], waiting: [wait] });
+  const section = sheet.querySelector('.cover-structured-section');
+  coverSheet(doc, { ...cover, stands, sections: [strip], waiting: [] }, context, sheet);
+  assert.equal(sheet.querySelector('.cover-structured-section'), section);
+  toggle(section, false);
+  toggle(section, true);
+  assert.equal(sheet.querySelector('.cover-reader-waits'), null);
+  assert.equal(section.querySelector('.cover-wait'), null);
+});
 
 test('a named-field progress badge preserves the complete authored heading quote', () => {
   const { doc, paint } = fixture();
@@ -615,9 +586,9 @@ test('459 the current Ask opens its Do section and a reader can keep it folded',
     const field = sheet.querySelector('.cover-structured-section');
     const summary = field.children[0];
     assert.equal(field.open, true, 'an unanswered linked Ask shows its choices without a tap');
-    assert.match(sheet.querySelector('.cover-wait').text, /Choose in What below/);
+    assert.match(sheet.querySelectorAll('.cover-wait')[1].text, /Choose in What below/);
     assert.ok(sheet.children.indexOf(sheet.querySelector('.cover-reader-waits')) < sheet.children.indexOf(field.parent));
-    assert.match(sheet.querySelectorAll('.cover-wait')[1].text, /Waiting for your answer/);
+    assert.equal(sheet.querySelectorAll('.cover-wait')[0].querySelector('.cover-wait-reply').text, 'Reply');
     field.open = false;
     assert.equal(coverSheet(doc, data, context, sheet), sheet);
     assert.equal(field.open, false, 'a repaint does not undo a native toggle before its event');
@@ -625,7 +596,7 @@ test('459 the current Ask opens its Do section and a reader can keep it folded',
     assert.equal(summary.querySelector('.cover-choice-count').textContent, '· 1 row to choose');
     const restored = fixture(storage).paint('', context, data);
     assert.equal(restored.querySelector('.cover-structured-section').open, false);
-    assert.match(restored.querySelector('.cover-wait').text, /Choose in What below/);
+    assert.match(restored.querySelectorAll('.cover-wait')[1].text, /Choose in What below/);
     assert.equal(coverSheet(doc, { ...data, waiting: [] }, context, sheet), sheet);
     assert.equal(field.open, false);
     assert.equal(summary.querySelector('.cover-choice-count'), null);

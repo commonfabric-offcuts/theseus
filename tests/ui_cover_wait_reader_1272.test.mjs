@@ -31,13 +31,15 @@ test('1272 generic note performs no identity lookup or mutation', () => {
 
 test('1272 actual sheet and hover tooltip use the current awaited reader', () => {
   const doc = miniDocument(), value = cover([wait]), before = JSON.stringify(value);
-  for (const [viewer, expected, label] of [['owner', mine, 'Waits on you'], ['other', generic, 'Waits on Casey']]) {
-    const ctx = context(viewer), sheet = coverSheet(doc, value, ctx);
-    assert.equal(sheet.querySelector('.cover-note').text, expected);
-    assert.equal(sheet.querySelector('.topic-state').text, label);
-    assert.match(sheet.querySelector('.topic-state').href, /message=ask/);
-    assert.equal(coverPills(doc, value, ctx).querySelector('.pill-waits').title, wait.text + ' ' + expected);
-  }
+  const reader = coverSheet(doc, value, context('owner'));
+  assert.equal(reader.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.match(reader.querySelector('.cover-wait-reply').href, /message=ask/);
+  const other = coverSheet(doc, value, context('other'));
+  assert.equal(other.querySelector('.cover-note').text, generic);
+  assert.equal(other.querySelector('.topic-state').text, 'Waits on Casey');
+  assert.match(other.querySelector('.topic-state').href, /message=ask/);
+  assert.equal(coverPills(doc, value, context('owner')).querySelector('.pill-waits').title, wait.text + ' ' + mine);
+  assert.equal(coverPills(doc, value, context('other')).querySelector('.pill-waits').title, wait.text + ' ' + generic);
   assert.equal(JSON.stringify(value), before);
 });
 
@@ -53,7 +55,7 @@ test('1272 choices, default and authored reason retain their exact words', () =>
 test('1272 changed viewer, legacy owner and actual awaited actor replace stale words', () => {
   const doc = miniDocument(), value = cover([{ text: 'Legacy wait', default: null }]);
   const ctx = context('owner'), first = coverSheet(doc, value, ctx);
-  assert.equal(first.querySelector('.cover-note').text, mine);
+  assert.equal(first.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
   const other = coverSheet(doc, value, context('other'), first);
   assert.notEqual(other, first);
   assert.equal(other.querySelector('.cover-note').text, generic);
@@ -62,8 +64,8 @@ test('1272 changed viewer, legacy owner and actual awaited actor replace stale w
   const next = coverSheet(doc, moved, ctx, first);
   assert.equal(next.querySelector('.cover-note').text, generic);
   const explicit = coverSheet(doc, { ...moved, waiting: [{ ...wait, actor_id: 'owner' }] }, ctx, next);
-  assert.equal(explicit.querySelector('.cover-note').text, mine);
-  assert.equal(explicit.querySelector('.topic-state').text, 'Waits on you');
+  assert.equal(explicit.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.match(explicit.querySelector('.cover-wait-reply').href, /message=ask/);
 });
 
 test('1272 unrelated cover revision retains the wait row and modeled focus', () => {
@@ -126,7 +128,7 @@ test('1272 actual Reader cover paint follows reader changes and keeps its opened
   } });
   const source = { source_ref: { kind: 'message', id: 'root' } };
   reader.paintCover(source); host.open = true;
-  assert.equal(host.querySelector('.cover-note').text, mine);
+  assert.equal(host.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
   viewer = 'other'; reader.paintCover(source);
   assert.equal(host.querySelector('.cover-note').text, generic);
   assert.equal(host.open, true);
