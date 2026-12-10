@@ -409,8 +409,10 @@ A dossier you are working has a cover: the first sheet of its folder, right
 under its tab, that the outcome's owner reads before any message in it. Write
 it when you take a dossier up and keep it current as the work moves. When a
 reply moves the work forward, update the cover in the same turn. Give where
-it stands in one line, what waits on the owner with its default, and the
-payload and its source message when the dossier produces something.
+it stands in one line and what waits on the owner with its default. Use a
+payload for a deliverable the owner needs to accept, such as a release,
+preview, file or page. Its acceptance waits on the owner until they accept
+it. To settle a dossier, use `--stands` or `--settled` with `--no-waits`.
 
 Put routine progress on the cover. Add a short note under Log when the
 change needs context. Use messages for new asks and changes the reader needs
@@ -435,7 +437,7 @@ Put current facts and numbers in a simple table in plain language: one row per t
 ```sh
 aim-next cover ROOT --stands "Answered: the second weekend, with the lake open"
 aim-next cover ROOT --waits "Book the cabin for that weekend?" --default "booked on Friday if nothing is said"
-aim-next cover ROOT --payload "The second weekend" --from MESSAGE --kind answer
+aim-next cover ROOT --payload "Cabin booking page" --from DELIVERY_MESSAGE --kind page
 aim-next cover ROOT
 ```
 

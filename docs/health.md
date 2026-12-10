@@ -433,6 +433,13 @@ reply still appears if it is open. If its notice threshold had already passed
 at rollout, Health leaves it in the list without posting a catch-up notice.
 Private messages stay outside this notice path.
 
+Once every 24 hours, Health sends a private notice to each outcome owner
+with open waits on them that are older than 24 hours. The notice lists one
+link per dossier across the outcomes that person owns. It uses the same
+current waits as For you, so answered questions, accepted payloads, and
+archived or trashed payload waits drop out. A status edit leaves the age of
+an existing wait intact. The notice itself creates no new wait.
+
 The disk row's `machine.disk_history` holds up to 120 successful samples from
 the last two hours, each `[sample_ms, free_bytes]`. The Health trend leaves a
 gap when the runner misses more than three minutes of samples.

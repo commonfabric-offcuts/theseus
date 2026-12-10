@@ -550,7 +550,7 @@ class Conversation:
         return intent
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
-                 decision_reply=False, fold_answered=True, *, mail=False):
+                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -571,7 +571,15 @@ class Conversation:
             if not parent or parent["topic_id"] != topic_id or not whispers.visible(parent, actor) or unsent(db, snapshot['reply_to']):
                 # A state check, not a shape error: it is recorded like the others.
                 raise Refusal("INVALID_REPLY", "Reply context must belong to the destination topic")
-        private = whispers.check_publish(db, actor, snapshot, parent)
+        if owner_wait_notice:
+            owner = self._cover_owner(db, topic_id)
+            if (actor != HEALTH_ACTOR or not internal_notice or not record_only
+                    or parent is not None or snapshot.get("intent") is not None or snapshot["addressees"] != [owner]
+                    or self._actor_kind(db, owner) != "human"):
+                raise Refusal("FORBIDDEN", "A private Health notice belongs to the outcome owner")
+            private = owner
+        else:
+            private = whispers.check_publish(db, actor, snapshot, parent)
         basis = reply_passages.validate(self, db, writer, snapshot)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
@@ -644,7 +652,10 @@ class Conversation:
                 db, writer, (private,) if private else audience, snapshot["body"], topic["workspace_id"],
                 protected=protected)
         # A person's whisper counts as their Tell; an agent's only answers one (whispers.py).
-        counts = private is None or self._actor(db, actor)["kind"] == "human"
+        if owner_wait_notice:
+            counts = False
+        else:
+            counts = private is None or self._actor(db, actor)["kind"] == "human"
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
         stored_op = delegation.storage_id(writer if writer != actor else None, operation_id)
         sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

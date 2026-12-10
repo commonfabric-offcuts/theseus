@@ -30,7 +30,8 @@ export async function coverRefreshChecks({ check, until, view, control, shot, fa
   const read = root => view('dossier_cover', { message_id: root });
   const setup = async (topic, single = false) => {
     const ids = await seed(topic, [
-      ['root', { sender: 'aim-core', join: true, addressees: [facts.actor], body: 'Cabin weekend: check the latest road report.' }],
+      ['root', { sender: single ? 'aim-ux' : 'aim-core', join: true, addressees: [facts.actor], body: 'Cabin weekend: check the latest road report.' }],
+      ...(single ? [['primer', { sender: 'aim-core', join: true, read: true, body: 'The reviewer is here.' }]] : []),
       ...(!single ? [['answer', { sender: 'aim-core', reply_to: 'root', addressees: [facts.actor], body: 'The lake opens in May; the road report is linked.' }]] : []),
     ]);
     await write(topic, ids.root, { stands: 'Road checked; waiting for the booking', waiting: [{ text: 'Book the cabin?', default: 'Friday if no answer' }],

@@ -128,6 +128,8 @@ class LiveFeed:
         self.thread.start()
 
     def _read_seq(self):
+        from .owner_wait_notices import DUE_KEY as owner_wait_due_key
+
         # A write event arrives while its writer still holds the lock; this
         # read waits for the commit to finish rather than see the old number.
         # The connection is the store's own (read-write, with its durability
@@ -143,17 +145,20 @@ class LiveFeed:
             outcome_key = 'outcome_list:' + (self.actor or '')
             read_key = 'browser_read_seq:' + (self.actor or '')
             values = dict(db.execute("SELECT key,value FROM metadata WHERE key IN "
-                                     "('commit_seq','health_due','health_light',?,?)", (outcome_key, read_key)))
+                                     "('commit_seq','health_due','health_light',?,?,?)",
+                                     (outcome_key, read_key, owner_wait_due_key)))
             runner = db.execute("SELECT runner_pid FROM runner_state WHERE id=1 AND state='running'").fetchone()
         finally:
             db.close()
-        row, due = values.get("commit_seq"), values.get("health_due")
+        row = values.get("commit_seq")
         if not isinstance(row, str) or not row.isascii() or not row.isdigit():
             raise ValueError("commit_seq is unreadable")
-        due = due if isinstance(due, str) and due.isascii() and due.isdigit() else None
+        moments = (values.get("health_due"), values.get(owner_wait_due_key))
+        due = min((int(moment) for moment in moments
+                   if isinstance(moment, str) and moment.isascii() and moment.isdigit()), default=None)
         seq = int(row)
         light, browser_versions = _light(values.get("health_light"), seq, values.get(read_key, '0'))
-        return (seq, runner[0] if runner else None, None if due is None else int(due),
+        return (seq, runner[0] if runner else None, due,
                 light, values.get(outcome_key, '0'), browser_versions)
 
     def _settled_seq(self):
