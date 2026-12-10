@@ -92,17 +92,26 @@ for (const width of [1280, 390, 320]) {
       }
       results.push({ width, count, ...fit, barHeight: preHeight, focused: true, added: count === 4 });
     }
+    assert.deepEqual(errors, []);
+    await page.close();
     const readonly = await reader.control({ method: 'ready' });
+    page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    page.on('pageerror', error => errors.push(error.message));
     await page.goto(readonly.origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
-    await roster.locator('.person-pill').first().waitFor();
-    assert.equal(await add.count(), 0, 'a topic participant without manage permission gets no Add');
+    const readonlyRoster = page.locator('.topic-header-roster');
+    await readonlyRoster.locator('.person-pill').first().waitFor();
+    assert.equal(await readonlyRoster.locator('.add-chip').count(), 0, 'a topic participant without manage permission gets no Add');
     results.push({ width, readonly: true });
     assert.deepEqual(errors, []);
   } catch (error) {
     if (page) {
       await page.screenshot({ path: join(output, `${width}-failure.png`) }).catch(() => {});
-      console.error(await page.locator('#app-status').textContent().catch(() => ''), errors);
+      console.error(await page.evaluate(() => ({
+        status: document.querySelector('#app-status')?.textContent,
+        focused: document.activeElement?.outerHTML.slice(0, 210),
+      })).catch(() => null), errors);
     }
     throw error;
   } finally {

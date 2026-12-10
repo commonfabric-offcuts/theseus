@@ -459,12 +459,16 @@ export class PeoplePanel {
         chip = element('button', { type: 'button', className: 'choice-chip' });
         chip.dataset.id = person.id; chip.setAttribute('aria-pressed', 'false');
         chip.onclick = () => {
+          if (this.placement?.active && this.topicAdd) {
+            // The selected button is disabled during the write and leaves when it succeeds.
+            this.topicFilter.focus({ preventScroll: true });
+            return this.changeTopic(person, true);
+          }
           const settled = () => {
-            const focused = document.activeElement;
-            if (this.topicAdd && (this.row.hidden || focused && focused !== document.body && focused !== this.opener &&
-                !this.row.contains(focused))) return;
+            if (this.topicAdd && (this.row.hidden || document.activeElement && document.activeElement !== document.body &&
+                !this.row.contains(document.activeElement))) return;
             const next = this.topicAdd ? [...this.choices.children].find(choice => choice.dataset.id) : this.choices.children[0];
-            (this.placement?.active ? field ?? next ?? this.directory : next ?? field ?? this.directory).focus({ preventScroll: true });
+            (next ?? this.input ?? this.directory).focus();
           };
           if (this.topicAdd) return this.changeTopic(person, true, { settled });
           return this.submit(() => this.add(person.id), () => this.paintChoices(), settled);
