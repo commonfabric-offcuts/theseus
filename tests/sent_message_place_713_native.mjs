@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 const [output, selected = '.*'] = process.argv.slice(2);
 const reportOnly = process.argv.includes('--report-only');
 const longTrial = process.argv.includes('--long');
+const keyboardTrial = process.argv.includes('--keyboard-layout');
 await mkdir(output, { recursive: true });
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const engine = process.env.AIM_ENGINE ?? 'chromium';
@@ -27,6 +28,29 @@ const measure = locator => locator.evaluate(node => {
     portTop: port?.top ?? 0, portBottom: port?.bottom ?? innerHeight };
 });
 const localTop = point => point.top - point.portTop;
+async function dismissKeyboard(page, target, writing, label, resizeFirst) {
+  const before = await measure(target);
+  const layout = await page.evaluate(async resizeFirst => {
+    const start = scrollY;
+    delete visualViewport.height;
+    const resize = () => visualViewport.dispatchEvent(new Event('resize'));
+    if (resizeFirst) resize();
+    const moved = new Promise(resolve => window.addEventListener('scroll', () => {
+      if (!resizeFirst) resize();
+      resolve();
+    }, { once: true }));
+    window.scrollBy(0, start > 180 ? -180 : 180);
+    const scrolled = scrollY;
+    await moved;
+    return { start, scrolled, height: visualViewport.height };
+  }, resizeFirst);
+  await nextPaint(page);
+  const after = await measure(target);
+  console.log(JSON.stringify({ label, action: 'keyboard layout', resizeFirst, ...layout, before, after }));
+  assert.ok(Math.abs(layout.scrolled - layout.start) > 10, 'the viewport change moved the page');
+  assert.ok(Math.abs(localTop(after) - localTop(writing)) <= 2, 'a keyboard layout scroll keeps the sent card in place');
+  await page.screenshot({ path: join(output, label + '-after-keyboard.png') });
+}
 const command = (request, kind) => request.url().endsWith('/api/command') &&
   request.method() === 'POST' && request.postDataJSON()?.kind === kind;
 let browser;
@@ -98,6 +122,15 @@ try {
             : 'Please keep my reply in place.');
           const send = page.locator(`#reply-${root}-send`);
           await send.locator('xpath=self::*[not(@disabled)]').waitFor();
+          if (keyboardTrial) {
+            assert.equal(width, 390, 'use a phone viewport for the keyboard layout check');
+            // Playwright has no system keyboard. Vary the visual viewport's
+            // height with the layout viewport unchanged, as on Safari.
+            await page.evaluate(() => {
+              Object.defineProperty(visualViewport, 'height', { configurable: true, value: innerHeight - 300 });
+              visualViewport.dispatchEvent(new Event('resize'));
+            });
+          }
           if (long) {
             await page.locator(`#reply-${root}-save-state[data-save=saved]`).waitFor({ state: 'attached' });
             await send.click({ trial: true });
@@ -130,6 +163,7 @@ try {
           if (order === 'arrivals-first') await pending.waitFor();
           const atHandoff = await pending.count() ? await measure(pending.first()) : null;
           const handoffInScope = await pendingHere.count() === 1;
+          if (keyboardTrial && order === 'arrivals-first') await dismissKeyboard(page, pendingHere, before, label, false);
           if (order === 'receipt-first') {
             await anywhere.waitFor({ timeout: 4500 }).catch(error => {
               if (!reportOnly) throw error;
@@ -203,21 +237,29 @@ try {
               await page.waitForTimeout(5000);
               assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'the hold survives ten seconds and a cover repaint');
             }
-            if (lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
+            if (keyboardTrial && order === 'receipt-first') await dismissKeyboard(page, target, before, label, true);
+            if (keyboardTrial || lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
               const scrollSurface = surface === 'feed' ? feed : panel.locator('.message-window-body');
-              await scrollSurface.evaluate((element, feed) => {
+              const offsets = await scrollSurface.evaluate((element, feed) => {
                 const port = feed ? element.ownerDocument.scrollingElement : element;
-                port.scrollBy(0, feed || port.scrollTop < 110 ? 180 : -110);
+                const before = port.scrollTop, end = port.scrollHeight - port.clientHeight;
+                port.scrollBy(0, end - before > 60 ? 120 : -60);
+                return { before, end, moved: port.scrollTop };
               }, surface === 'feed');
               await nextPaint(page);
               const moved = await measure(target);
+              if (keyboardTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll', offsets, moved }));
+              assert.ok(Math.abs(offsets.moved - offsets.before) > 10, 'the scroll port had room to move');
               assert.ok(Math.abs(localTop(moved) - localTop(before)) > 10, 'a scroll with no input event releases the hold');
               await page.screenshot({ path: join(output, label + '-after-scroll.png') });
               const changed = await post('An update after the reader scrolled.', { reply: predecessor, arrival: true });
               await page.locator(`[data-id="${changed}"]`).first().waitFor({ state: 'attached' });
               await nextPaint(page);
-              if (await target.count()) assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) > 10,
-                'a later repaint cannot take back the reader’s scroll');
+              if (await target.count()) {
+                const after = await measure(target);
+                if (keyboardTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll after keyboard', before, moved, after }));
+                assert.ok(Math.abs(localTop(after) - localTop(before)) > 10, 'a later repaint cannot take back the reader’s scroll');
+              }
             }
 
             if (width === 1280 && look === 'paper' && surface === 'feed' && order === 'arrivals-first') {

@@ -46,6 +46,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
@@ -649,6 +650,7 @@ function clearWritingPlace(afterPress = false) {
   if (!writingPlace) return;
   const place = writingPlace;
   writingPlace = null;
+  if (place.keyboard?.frame) cancelAnimationFrame(place.keyboard.frame);
   const release = () => {
     if (writingPlace?.room === place.room) return;
     releasedWritingRooms.set(place.room, place);
@@ -699,8 +701,9 @@ function captureWritingPlace(field) {
   const port = body ?? document.scrollingElement;
   const room = body ?? $('messages');
   const top = box.getBoundingClientRect().top - (body?.getBoundingClientRect().top ?? 0);
+  const keyboard = body ? null : reducedWritingViewport(window, port.clientHeight);
   const gesture = readingGesture, access = listAccessEpoch, source = views;
-  return { body, port, room, top, current: () => room.isConnected && !room.hidden && !retired &&
+  return { body, port, room, top, keyboard, current: () => room.isConnected && !room.hidden && !retired &&
     !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
     source === views && access === listAccessEpoch && gesture === readingGesture };
 }
@@ -740,11 +743,32 @@ function settleWritingPlace() {
   place.scrollEnd = port.scrollHeight - port.clientHeight;
 }
 
+function writingViewportResized() {
+  const place = activeWritingPlace();
+  const keyboard = place?.keyboard;
+  if (!keyboard) return false;
+  const viewport = window.visualViewport;
+  if (viewport.scale !== 1 || viewport.width !== keyboard.width) return false;
+  // Safari can scroll the page as the keyboard gives the visual viewport
+  // back its height. The page scroll and visual resize can arrive in either order.
+  if (viewport.height > keyboard.height) {
+    keyboard.height = viewport.height;
+    if (!keyboard.frame) keyboard.frame = requestAnimationFrame(() => {
+      keyboard.frame = 0;
+      if (writingPlace !== place) return;
+      if (keyboard.height >= place.port.clientHeight) place.keyboard = null;
+      settleWritingPlace();
+    });
+  }
+  return Boolean(keyboard.frame);
+}
+
 function writingPlaceScrolled(target) {
   const place = activeWritingPlace();
   if (!place || (place.body ? target !== place.port : target !== document && target !== window)) return;
   const { port, scrollTop, scrollEnd } = place;
   if (Math.abs(port.scrollTop - scrollTop) <= 1) return;
+  if (writingViewportResized()) return;
   const nowEnd = port.scrollHeight - port.clientHeight;
   // A layout can clamp the old scroll offset before its own painter settles.
   // Other changes belong to scrolling, even when no input reached the page.
@@ -2566,6 +2590,7 @@ function watchListAnchor() {
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
   window.addEventListener('resize', acted);
+  window.visualViewport?.addEventListener('resize', writingViewportResized);
   document.addEventListener('load', settleWritingPlace, true);
   anchorWatch = { mutations, observe, stop: () => {
     recordFoldEnd?.(); recordFoldEnd = null;
@@ -2578,6 +2603,7 @@ function watchListAnchor() {
     trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', acted);
+    window.visualViewport?.removeEventListener('resize', writingViewportResized);
     document.removeEventListener('load', settleWritingPlace, true);
     main.removeEventListener('scroll', scrolled, true);
   } };
