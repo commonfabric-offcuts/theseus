@@ -23,17 +23,38 @@ const isNotebookChild = field => field?.hasAttribute?.('data-notebook-child-edit
 const manualHeight = new WeakMap();
 const heightKey = editor => 'theseus-compose-height:' + editor.key;
 const heightIdentity = draft => draft.generation ?? draft.id ?? null;
+const matchesHeightIdentity = (saved, identity) => saved?.identity === identity || saved?.priorIdentity === identity;
 
-function rememberHeight(win, editor, tall) {
+function cacheHeight(win, editor, tall) {
+  const draft = editor.draft;
+  manualHeight.set(editor, { draft, identity: heightIdentity(draft), tall });
+  editor.refreshComposeHeight ??= () => {
+    const cached = manualHeight.get(editor);
+    if (cached?.draft === editor.draft && cached.identity !== heightIdentity(editor.draft)) {
+      rememberHeight(win, editor, cached.tall, cached.identity);
+    }
+  };
+}
+
+function rememberHeight(win, editor, tall, priorIdentity) {
   if (!editor?.draft) return;
-  const draft = editor.draft, identity = heightIdentity(draft);
+  const identity = heightIdentity(editor.draft);
   const previous = manualHeight.get(editor);
   if (tall === undefined) manualHeight.delete(editor);
-  else manualHeight.set(editor, { draft, identity, tall });
+  else cacheHeight(win, editor, tall);
   try {
     const key = heightKey(editor), storage = win.localStorage;
-    if (tall !== undefined) storage.setItem(key, JSON.stringify({ identity, tall }));
-    else if (JSON.parse(storage.getItem(key))?.identity === (previous?.identity ?? identity)) storage.removeItem(key);
+    if (tall !== undefined && priorIdentity === undefined) storage.setItem(key, JSON.stringify({ identity, tall }));
+    else {
+      const saved = JSON.parse(storage.getItem(key));
+      if (tall === undefined) {
+        if (matchesHeightIdentity(saved, previous ? previous.identity : identity)) storage.removeItem(key);
+      } else if (!saved || matchesHeightIdentity(saved, priorIdentity)) {
+        // A reload just before the journal keeps the receipt can still restore the prior binding.
+        const choice = typeof saved?.tall === 'boolean' ? saved.tall : tall;
+        storage.setItem(key, JSON.stringify({ identity, priorIdentity, tall: choice }));
+      }
+    }
   } catch { /* Keep the choice in this page when device storage is unavailable. */ }
 }
 
@@ -42,14 +63,13 @@ function chosenHeight(win, editor) {
   const draft = editor.draft, identity = heightIdentity(draft);
   const cached = manualHeight.get(editor);
   if (cached?.draft === draft) {
-    // A save may assign a generation while this same local draft is open.
-    if (cached.identity !== identity) rememberHeight(win, editor, cached.tall);
+    editor.refreshComposeHeight?.();
     return cached.tall;
   }
   try {
     const saved = JSON.parse(win.localStorage.getItem(heightKey(editor)));
-    if (saved?.identity === identity && typeof saved?.tall === 'boolean') {
-      manualHeight.set(editor, { draft, identity, tall: saved.tall });
+    if (matchesHeightIdentity(saved, identity) && typeof saved?.tall === 'boolean') {
+      cacheHeight(win, editor, saved.tall);
       return saved.tall;
     }
   } catch { /* Device storage is optional. */ }

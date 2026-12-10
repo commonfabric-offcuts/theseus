@@ -27,6 +27,7 @@ from .removal import value as removal_value
 
 
 EXACT_REPLY_START = "ask_reply_from_seq.62"
+QUESTION_BACK = "ask_question_back.v1:"
 
 
 def record_exact_reply_start(db, seq):
@@ -36,6 +37,17 @@ def record_exact_reply_start(db, seq):
 def exact_reply_start(db):
     row = db.execute("SELECT value FROM metadata WHERE key=?", (EXACT_REPLY_START,)).fetchone()
     return int(row[0]) if row else 9223372036854775807
+
+
+def record_question_back(db, message_id, parent, actor, private, intent, addressees):
+    if (parent is None or parent["intent"] != "ask" or parent["private_to"] is not None
+            or private is not None or intent != "ask" or actor == parent["author_id"]
+            or parent["author_id"] not in addressees or actor not in json.loads(parent["addressees"])):
+        return False
+    # Keep the decision made at publication so reads agree with the stored
+    # waits and replies sent under the previous rule keep their effect.
+    db.execute("INSERT INTO metadata VALUES (?, '1')", (QUESTION_BACK + message_id,))
+    return True
 
 
 class Questions:
