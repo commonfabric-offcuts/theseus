@@ -9,7 +9,7 @@ from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
 from .stacks import ARCHIVED_ASIDE, MEMBERS, StackRoots, _dossier_totals, dossier_starred, human_reader, topic_stars
-from .topic_reading import unread_groups
+from .topic_reading import unread_delivery, unread_groups
 from .whispers import VISIBLE
 
 
@@ -52,7 +52,8 @@ def dossier_unread(db, actor, root, groups):
         " WHERE m.author_id<>:actor AND ("
         " EXISTS(SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery"
         " WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL"
-        " AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups)))"
+        " AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))"
+        + unread_delivery(":actor", root=":root", creator="t.creator_id") + ")"
         " OR EXISTS(SELECT 1 FROM message_marks k WHERE k.actor_id=:actor AND k.message_id=m.id AND " + MARKED_BY_MESSAGE + "))",
         {"actor": actor, "root": root, "groups": groups}).fetchone()[0]
 

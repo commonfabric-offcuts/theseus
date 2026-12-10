@@ -21,6 +21,7 @@ the New line.
 from .whispers import visible
 from .removal import unsent
 from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
+from .topic_reading import unread_delivery
 
 
 MARK_SCHEMA = [
@@ -45,8 +46,9 @@ def _marked(*, indexed=False):
     return ("k.revision%2=1 AND " + READABLE.replace(":actor", "k.actor_id") + " AND NOT EXISTS ("
             "SELECT 1 FROM messages o WHERE o.id=k.message_id AND o.author_id=k.actor_id) AND NOT EXISTS ("
             "SELECT 1 FROM deliveries d" + index + " CROSS JOIN delivery_groups g ON g.id=d.group_id "
+            "CROSS JOIN messages marked_message ON marked_message.id=d.message_id "
             "WHERE d.message_id=k.message_id AND d.recipient_id=k.actor_id AND d.revision=1 AND d.state='pending' AND g.active=1" +
-            ordinary + ")")
+            ordinary + unread_delivery("k.actor_id", message="marked_message", creator="t.creator_id") + ")")
 
 
 MARKED = _marked()

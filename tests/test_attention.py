@@ -9,6 +9,7 @@ from unittest import mock
 from aim_next import store as store_module
 
 from test_agent_loop import AgentLoopCase
+from tests.historical_fixture import post_fields
 
 
 class AttentionCase(AgentLoopCase):
@@ -67,10 +68,93 @@ class AttentionCase(AgentLoopCase):
     def test_leaving_a_topic_drops_its_unread_count(self):
         # A topic participant outside the outcome sees only the totals.
         self.participation("other-reader", True)
-        self.committed(self.post(body="Waiting"))
+        own = self.committed(self.post(actor="other-reader", body="My dossier"))["message_id"]
+        self.committed(self.post(**post_fields(self, "agent-a", {"body": "Waiting", "reply_to": own})))
         self.assertEqual(self.store.view("other-reader", "attention", {})["unread"], 1)
         self.participation("other-reader", False)
         self.assertEqual(self.store.view("other-reader", "attention", {})["unread"], 0)
+
+    def test_people_count_only_messages_for_them_and_manual_marks(self):
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        def post(body, actor="agent-a", **args):
+            return self.committed(self.post(actor=actor, **post_fields(self, actor, dict(body=body, **args))))["message_id"]
+
+        quiet = post("Broadcast in the owner's topic")
+        named_elsewhere = post("For someone else", reply_to=quiet, addressees=["agent-b"])
+        mine = post("A dossier started by the reader", actor=reader)
+        reply = post("Reply to the reader", reply_to=mine, addressees=["agent-b"])
+        descendant = post("Broadcast in the reader's dossier", reply_to=reply, actor="agent-b")
+        named = post("For the reader", reply_to=quiet, addressees=[reader])
+        args = {"topic_id": "t1"}
+
+        def unread(actor):
+            page = self.store.view(actor, "topic_messages", args)
+            self.assertNotIn("error", page, page)
+            return {item["id"] for item in page["items"] if item["unread"]}
+
+        def oldest():
+            return self.store.view(reader, "topic_unread", args)["oldest_unread"]["id"]
+
+        self.assertEqual(unread(reader), {reply, descendant, named})
+        self.assertIn(quiet, unread("owner"))
+        self.assertIn(quiet, unread("agent-b"))
+        self.assertIn(named_elsewhere, unread("agent-b"))
+        self.assertNotIn(named_elsewhere, unread("owner"))
+        agent_count = self.counts("agent-b")[2]
+        self.committed(self.command("message.mark", {"marked": True}, actor="agent-b",
+                                    target={"message_id": quiet}, expected={"mark_revision": 0}))
+        self.assertEqual(self.counts("agent-b")[2], agent_count, "an agent's delivery and mark still count once")
+        topics, outcomes, total, _ = self.counts(reader)
+        self.assertEqual((topics["t1"], outcomes["w1"], total), ((3, 1), (3, 1), (3, 1)))
+        self.assertEqual(oldest(), reply)
+        rail = self.store.view(reader, "topic_open_dossiers", args)
+        counts = {row["root_id"]: row["unread"] for row in rail["items"]}
+        self.assertEqual((counts[quiet], counts[mine]), (1, 2))
+        self.assertEqual(self.store.view(reader, "dossier_oldest_unread", dict(args, root_id=quiet))["oldest_unread"]["id"], named)
+        unread_by_author = self.store.view(reader, "topic_unread", dict(args, agent_attention=True))["agent_attention"]["unread_by_author"]
+        self.assertEqual(unread_by_author, {"agent-a": 2, "agent-b": 1})
+
+        self.committed(self.command("message.mark", {"marked": True}, actor=reader,
+                                    target={"message_id": quiet}, expected={"mark_revision": 0}))
+        self.committed(self.command("message.mark", {"marked": True}, actor=reader,
+                                    target={"message_id": named}, expected={"mark_revision": 0}))
+        self.assertEqual(self.counts(reader)[2], (4, 1))
+        self.assertEqual(oldest(), quiet)
+        self.committed(self.through(self.seq(quiet), actor=reader))
+        self.assertEqual(oldest(), quiet, "reading through does not clear a personal mark")
+        self.committed(self.command("message.mark", {"marked": False}, actor=reader,
+                                    target={"message_id": quiet}, expected={"mark_revision": 1}))
+        self.assertEqual(self.counts(reader)[2], (3, 1))
+        self.assertEqual(oldest(), reply)
+
+        self.committed(self.command("stack.join", {"into": quiet}, target={"message_id": mine},
+                                    actor=reader, expected={"join_revision": 0}))
+        self.assertEqual(unread(reader), {reply, named})
+        self.assertEqual(self.counts(reader)[2], (2, 1))
+        positions = self.store.view(reader, "stack_positions", dict(args, message_ids=[reply, descendant], reading=True))
+        self.assertEqual([(row["message_id"], row["for_reader"], row["unread"], row["stack_position"]["root_id"])
+                          for row in positions["items"]],
+                         [(reply, True, True, quiet), (descendant, False, False, quiet)])
+
+    def test_quiet_pending_replies_share_their_ancestry(self):
+        reader = "other-reader"
+        self.participation(reader, True)
+        parent = self.opening["id"]
+        bounds = []
+        for end in (25, 100):
+            for _ in range(end - (25 if bounds else 0)):
+                fields = post_fields(self, "agent-a", {"body": "Another workshop detail", "reply_to": parent})
+                parent = self.committed(self.post(**fields))["message_id"]
+            answer, steps = self.measured(lambda: self.store.view(reader, "topic_unread", {"topic_id": "t1"}))
+            self.assertIsNone(answer["oldest_unread"])
+            bounds.append(steps)
+        self.assertLess(bounds[1], bounds[0] * 5, bounds)
 
     def test_latest_addressed_is_bounded_to_five(self):
         for n in range(7):
