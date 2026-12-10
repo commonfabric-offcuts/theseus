@@ -18,6 +18,7 @@ const initialTopicPages = 2;
 const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
+const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const rowId = item => item.release
   ? `release:${item.release.item}`
@@ -740,7 +741,16 @@ export class ForYouWindow {
   drawRow(item) {
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
-    const pill = node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
+    const asker = nameOf(wait.author_id) ?? '';
+    const pill = node(doc, 'span', 'for-you-agent');
+    // Keep the first fourteen visible characters independent of the ellipsized tail.
+    let length = 0;
+    for (const { index } of askerCharacters.segment(asker)) {
+      if (length++ < 14) continue;
+      pill.append(asker.slice(0, index), node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
+      break;
+    }
+    if (!pill.hasChildNodes()) pill.textContent = asker;
     const color = this.colorOf(wait.author_id);
     if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
     const dot = node(doc, 'span', 'for-you-dot');
