@@ -22,7 +22,7 @@ from unittest import mock
 from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
 from aim_next.profile import profile_bytes
-from tools import deploy, known_reds, release_check, releases
+from tools import ci_known_reds, deploy, known_reds, release_check, releases
 import test_agent_cli
 from test_pipeline_steering import PipelineCase
 import test_targets
@@ -798,6 +798,28 @@ class Restarting(DeployCase):
 
 
 class FullDeploy(Restarting):
+    def test_predeploy_uses_the_configured_directory_and_records_the_actual_path(self):
+        root = self.instance.parent.resolve() / 'ssd-backups'
+        self.config = self.config._replace(backup_root=str(root))
+        host = FakeHost(self.config)
+        self.run_deploy(host)
+        receipt = ci_known_reds.read_json(self.evidence / '04-backup-admission.json')
+        recorded = ci_known_reds.read_json(self.evidence / '04-backup.json')
+        self.assertEqual(receipt['backup_directory'], str(root))
+        self.assertEqual(Path(recorded['path']).parent, root)
+        self.assertIn(repr(recorded['path']), host.ran('-c')[0][-1])
+        self.assertFalse((self.instance / 'backups').exists())
+
+    def test_predeploy_missing_ssd_refuses_before_backup_or_stop(self):
+        self.config = self.config._replace(backup_root='/Volumes/theseus-unmounted-test-volume/backups')
+        host = FakeHost(self.config)
+        with mock.patch.object(deploy.landing_config.os.path, 'ismount', return_value=False):
+            with self.assertRaisesRegex(deploy.Refused, 'SSD not attached'):
+                self.run_deploy(host)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(host.ran('-c'), [])
+        self.assertEqual(host.ran('merge'), [])
+
     def test_predeploy_refuses_when_the_profile_database_exceeds_the_space_floor(self):
         database = self.instance / "workspace.sqlite3"
         with database.open("wb") as stream:
@@ -805,14 +827,14 @@ class FullDeploy(Restarting):
         self.assertFalse((self.instance / "data.sqlite3").exists())
         self.server_database(database)
         with mock.patch.object(deploy.backup_space.shutil, "disk_usage",
-                               return_value=SimpleNamespace(free=49_000_000_000)), \
+                               return_value=SimpleNamespace(free=42_000_000_000)), \
                 mock.patch.object(deploy.backup_space, "landing_settings", return_value=None), \
                 mock.patch.object(deploy.backup_space.host_work, "sweep_test_temp", return_value={}) as prune, \
                 mock.patch.object(deploy, "take_backup", side_effect=AssertionError("must refuse before the backup")):
             with self.assertRaisesRegex(deploy.Refused, "Backup disk guard"):
                 self.run_deploy(FakeHost(self.config))
         receipt = json.loads((self.evidence / "04-backup-admission.json").read_text())
-        self.assertEqual(receipt["projected_free"], 46_000_000_000)
+        self.assertEqual(receipt["projected_free"], 39_000_000_000)
         self.assertIn(str(database.resolve()), receipt["largest_folders_bytes"])
         self.assertEqual(self.kills, [])
         prune.assert_called_once_with(self.instance.resolve())
