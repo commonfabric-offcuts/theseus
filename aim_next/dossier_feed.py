@@ -444,7 +444,10 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
                 stage = "Waiting"
             elif payload:
                 done = payload.get("done")
-                if done and done["how"] == "release":
+                if payload.get("kind") == "release":
+                    shipment = payload.get("shipment")
+                    stage = "Live · Release %d" % shipment["release"] if shipment else "Release"
+                elif done and done["how"] == "release":
                     stage = "Live in Release %d" % done["release"]
                 else:
                     stage = "Accepted" if done else "Delivered"

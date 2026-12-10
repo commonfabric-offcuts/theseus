@@ -29,7 +29,9 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
 - **The payload**: a deliverable for the owner to accept, in at most 500
   characters, and the message of the dossier that delivered it. To close a
   dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
-  (http or https) and a kind: answer, decision, preview, page or release.
+  (http or https) and a kind: answer, decision, preview, page or release. A release
+  payload shows its release text and link without waiting for the owner. The
+  owner can still accept it on its message.
 
 A cover with every field clear is no cover, and the page shows none.
 
@@ -163,8 +165,7 @@ as soon as a verified release lists an item linked to that payload. The item
 must name the payload’s message as a source, or the message must name the item
 as a subject. If neither link exists, Core uses a source in the current dossier
 when its visible sources point to exactly one item. Core uses the earliest
-matching release deployed at or after the revision that first delivered that
-payload. The cover keeps the original preview or page link and uses the
+matching release deployed at or after the time the payload message was sent. The cover keeps the original preview or page link and uses the
 acceptance row for a link to the release.
 
 On the current cover, `payload.done` has `how: "release"`, the release number

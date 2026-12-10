@@ -27,7 +27,8 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
 
 export function paintDossierListRow(controls, row, current = false, { starInTitle = false, nameFeedState = false } = {}) {
   const { button, mark, title, detail, unread, folder } = controls;
-  const words = [dossierKind(row.kind), row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
+  const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
+  const words = [kind, row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`,
     row.starred && 'starred', words, waitWords(row.wait_counts), nameFeedState && !row.kept && 'in the feed'].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
