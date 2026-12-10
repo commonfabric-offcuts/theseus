@@ -463,6 +463,15 @@ def main():
                             "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(),
                             "source": "deploy"})
                         answer = {"other_topic": other_topic, "item": item}
+                        if request.get("pop_last_local"):
+                            answer["local"] = case.post("One local wait", ms=now, actor="agent-a", topic=other_topic,
+                                intent="ask", addressees=["owner"], divergence_reason="A separate local wait.",
+                                ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                    "actor_id": "owner", "text": "One local wait", "options": ["Ready", "Later"],
+                                    "default": "Later", "reason": None,
+                                }]})
+                            answer["note"] = case.post("An ordinary note", ms=now + 1, topic=other_topic,
+                                divergence_reason="A separate local note.")
                     else:
                         case.topic("for-you-design-topic", "Second Design topic")
                         for index in range(82):

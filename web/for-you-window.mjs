@@ -730,7 +730,7 @@ export class ForYouWindow {
       this.wantsMore = true;
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
     }
-    if (!this.scope && !first && !settling && poppedCount > 0 && !more && !keepWriting &&
+    if (!this.scope && !first && !elsewhere && !settling && poppedCount > 0 && !more && !keepWriting &&
         !activeRows.some(row => row.superseded && this.showsRow(row))) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
@@ -767,7 +767,7 @@ export class ForYouWindow {
       frame.byline.textContent = poppedCount ? '' : ' — Nothing needs you';
     }
     this.mountRows(frame.body);
-    this.paintRows(first || (!this.scope && (poppedCount || more)), visible, shownCount);
+    this.paintRows(first || (!this.scope && (more || (poppedCount && !elsewhere))), visible, shownCount);
     this.place();
     if (!this.scope && !elsewhere && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
       this.emptyTimer = this.win.setTimeout(() => {
