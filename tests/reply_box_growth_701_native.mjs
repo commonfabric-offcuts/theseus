@@ -223,7 +223,7 @@ try {
 
       if (width === 1280) {
         await card.hover();
-        await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
         const window = page.locator(`.message-window[data-window-message="${parent}"]`);
         await window.getByRole('button', { name: 'Reply', exact: true }).click();
         await grow(cardComposer, cardField, 'window');
