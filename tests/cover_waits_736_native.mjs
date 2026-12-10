@@ -38,13 +38,13 @@ try {
     const { message_id: root } = await post('root', actor, 'Workshop handout', { divergence_reason: 'An isolated workshop fixture.' });
     const coverAct = (key, args) => commit({ method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-' + key,
       sender: agent, message_id: root, args });
-    const read = () => control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id: root } });
+    const read = (message_id = root) => control({ method: 'agent_view', actor, name: 'dossier_cover', args: { message_id } });
     const reply = { reply_to: root, reply_without_quote: 'The message concerns the workshop handout.' };
-    const ask = async (key, sender, text, options, defaultOption, extra = {}) => {
-      const { cover_revision: revision } = await read();
-      return post(key, sender, text, { join: sender !== agent, whole_topic: true, post_args: {
-        ...reply, intent: 'ask', addressees: [actor],
-        ask_wait: { root_id: root, cover_revision: revision, questions: [{ actor_id: actor, text,
+    const ask = async (key, sender, text, options, defaultOption, extra = {}, source = root, destination = topic) => {
+      const { cover_revision: revision } = await read(source);
+      return post(key, sender, text, { topic_id: destination, join: sender !== agent, whole_topic: true, post_args: {
+        ...reply, reply_to: source, intent: 'ask', addressees: [actor],
+        ask_wait: { root_id: source, cover_revision: revision, questions: [{ actor_id: actor, text,
           options, default: defaultOption, reason: options.length ? null : 'The field team needs your words.' }] },
         ...extra,
       } });
@@ -226,6 +226,99 @@ try {
         shortPreviewHeight = geometry.height;
         await link.locator('..').screenshot({ path: join(output, id + '-short-preview.png') });
       }
+      const choiceQuestion = 'When should we decide on the carbon budget?';
+      const answerText = "i'm going to hold on this decision for now, ask me again tomorrow morning";
+      const reader = page.locator('#reader[open]');
+      const field = reader.locator('#writing-body');
+      const carbonTopic = 'carbon-' + colorScheme, carbonWorkspace = carbonTopic + '-outcome';
+      await commit({ method: 'team_outcome', workspace_id: carbonWorkspace, title: 'Carbon budget',
+        operation_id: carbonWorkspace, team: ['aim-core'] });
+      const [opened] = await control({ method: 'navigation_topics', topics: [{ id: carbonTopic,
+        title: 'Carbon decision', workspace_id: carbonWorkspace, participants: ['aim-core'] }] });
+      const carbon = opened.result.message_id;
+      await post('carbon-guide', 'aim-core', 'I will keep the carbon decision.',
+        { ...reply, topic_id: carbonTopic, reply_to: carbon });
+      await commit({ method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-carbon-cover',
+        sender: 'aim-core', message_id: carbon, args: { stands: 'The carbon decision is open.', nature: 'Decision' } });
+      const carbonCover = page.locator(`#messages .reply-stack[data-stack="${carbon}"] > .dossier-cover`);
+      const askWait = id => carbonCover.locator(`.cover-reader-wait[data-question-source="${id}"]`);
+      const from = (id, readerId = actor) => control({ method: 'agent_view', actor: readerId, name: 'source',
+        args: { source_ref: { kind: 'message', id } } });
+      const nextAsk = async (key, text) => (await ask(key, 'aim-core', text, ['Decide now', 'Decide later'], 'Decide now', {}, carbon, carbonTopic)).message_id;
+      const other = id => askWait(id).getByRole('button', { name: 'Other…', exact: true });
+      const openAnswer = async (id, text) => {
+        await press(other(id));
+        await field.waitFor();
+        await field.fill(await field.inputValue() + text);
+      };
+      const send = async () => {
+        const response = page.waitForResponse(res => res.url().endsWith('/api/command') &&
+          res.request().postDataJSON()?.kind === 'message.send');
+        await press(reader.locator('#send-reply'));
+        const receipt = await (await response).json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        return receipt.result;
+      };
+      const acknowledge = (key, message_id) => commit({ method: 'agent_read_and_ack',
+        sender: 'aim-core', operation_id: topic + '-' + key, message_id });
+      const toAnswer = await nextAsk('carbon', choiceQuestion);
+      const attention = async () => (await control({ method: 'agent_view', actor, name: 'topic_dossier_counts',
+        args: { topic_id: carbonTopic } })).counts;
+      const before = await attention();
+      assert.equal(before.waiting_by_author['aim-core']?.count, 1, JSON.stringify(before));
+      const beforeWaits = before.wait_counts.questions + before.wait_counts.to_accept;
+      assert.equal(beforeWaits, 1);
+      await page.goto(origin + '/?topic=' + carbonTopic);
+      await other(toAnswer).waitFor();
+      await page.locator(`.topic-header-wait[aria-label='${beforeWaits} for you']:visible`).waitFor();
+      await openAnswer(toAnswer, answerText);
+      assert.match(await reader.locator('#writing-to').textContent(), /^Answering .+'s question$/u);
+      assert.match(await reader.locator('#who-chip').textContent(), /^Tell /u);
+      await reader.screenshot({ path: join(output, id + '-answering.png') });
+      const answer = await send();
+      assert.equal(answer.answered_ask?.id, toAnswer);
+      const saved = await from(answer.message_id, 'aim-core');
+      assert.equal(saved.intent, 'tell');
+      assert.equal(saved.reply_to, toAnswer);
+      assert.ok(saved.body.includes(answerText));
+      assert.equal((await from(toAnswer)).question.state, 'answered');
+      await reader.waitFor({ state: 'hidden' });
+      const answered = carbonCover.locator('.cover-wait-receipt').filter({ hasText: '✓ You answered · ' });
+      await answered.waitFor();
+      assert.equal(await answered.locator('time').getAttribute('data-ms'), String(saved.sent_ms));
+      await carbonCover.screenshot({ path: join(output, id + '-written-answer.png') });
+      await answered.waitFor({ state: 'detached' });
+      await page.locator('.topic-header-wait:visible').waitFor({ state: 'hidden' });
+      assert.equal(await askWait(toAnswer).count(), 0);
+      assert.ok(!(await read(carbon)).cover.waiting.some(wait => wait.ask_id === toAnswer));
+      assert.equal((await attention()).waiting_by_author['aim-core'], undefined);
+      assert.equal(saved.question, null);
+      await acknowledge('read-words', answer.message_id);
+
+      const questionsBack = [];
+      for (const deliberate of [false, true]) {
+        const source = await nextAsk('check-' + deliberate, deliberate ? 'Which file should we read?' : 'Which date should we use?');
+        await openAnswer(source, deliberate ? answerText : 'could you check X first?');
+        if (deliberate) {
+          await press(reader.locator('#who-chip'));
+          await press(reader.getByRole('button', { name: /^Ask .+ back \(keeps the question open\)$/u }));
+          await press(reader.locator('#who-done'));
+        }
+        assert.match(await reader.locator('#who-chip').textContent(), /^Ask /u);
+        const result = await send();
+        const askedBack = await from(result.message_id, 'aim-core');
+        assert.equal(askedBack.intent, 'ask');
+        assert.deepEqual(askedBack.question.waiting_on, ['aim-core']);
+        assert.deepEqual((await from(source)).question.waiting_on, [actor]);
+        assert.equal(result.answered_ask, undefined);
+        await reader.waitFor({ state: 'hidden' });
+        await other(source).waitFor();
+        await commit({ method: 'agent_thumb', sender: 'aim-core', operation_id: topic + '-thumb-' + deliberate,
+          message_id: result.message_id });
+        assert.deepEqual((await from(source)).question.waiting_on, [actor]);
+        questionsBack.push(askedBack.source_ref.id);
+      }
+      report.push({ id, written: { ask: toAnswer, reply: answer.message_id, questionsBack, beforeWaits, afterWaits: beforeWaits - 1 } });
       assert.deepEqual(pageErrors, []);
       report.push({ id, authors, metrics, shortPreviewHeight, recorded: [first, goAhead, preview] });
       await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));

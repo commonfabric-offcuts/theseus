@@ -397,10 +397,11 @@ still go. For public replies to named agents in the same topic, the browser
 can freeze `intent: "reply_default"`. Core records a clear acknowledgement
 as a Tell with the reply and its addressed delivery. Inline emphasis on the
 authored words preserves their intent. Block quotes are left out of that
-decision. Clear requests and explicit Asks keep their waits. If the default
-reply's intent is unclear, Core records an Ask that a named agent can close for themselves with
-`message.thumb` or `delivery.ack`. Choosing Ask explicitly keeps a reply
-owed. The message read still carries `ask` or `tell`.
+decision. Clear requests and explicit Asks keep their waits. An unclear
+default reply addressed to the author of an open Ask waiting on the writer
+is a Tell that settles that Ask if a written answer is allowed. Other unclear
+default replies become Asks that a named agent can close for themselves with
+`message.thumb` or `delivery.ack`. The message read still carries `ask` or `tell`.
 
 ## Attachments
 

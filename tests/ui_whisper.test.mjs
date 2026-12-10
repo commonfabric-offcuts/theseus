@@ -36,6 +36,25 @@ test('the same-topic reply choice reads emphasis in authored words', () => {
   }
 });
 
+test('an ambiguous default reply to an open Ask is shown as an answer', t => {
+  const f = painted(t);
+  const names = ['fable'], reply = { replyDefault: true, answeringAsk: 'fable' };
+  const body = "> Could you choose a route?\n\nI'm holding this decision, ask me again tomorrow.";
+  const to = f.document.createElement('p');
+  f.paint({ body }, names, { ...reply, to });
+  assert.equal(to.textContent, "Answering fable's question");
+  assert.equal(f.radios().tell.checked, true);
+  const ask = f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'ask');
+  assert.equal(ask.textContent, 'Ask fable back (keeps the question open)');
+  for (const text of ['Could you check the first route?', '**Could you** check the first route', 'A later time?']) {
+    assert.equal(choiceOf({ body: text }, names, kindOf, reply).choice, 'ask');
+  }
+  assert.equal(choiceOf({ body, ...chosen('ask') }, names, kindOf, reply).choice, 'ask');
+  assert.equal(choiceOf({ body }, ['warp'], kindOf, reply).choice, 'ask');
+  assert.equal(choiceOf({ body }, names, kindOf, { replyDefault: true }).choice, 'ask');
+  assert.deepEqual(sending({ body }, names, kindOf, reply), { whisper: false, intent: 'reply_default' });
+});
+
 function painted(t) {
   const previous = globalThis.document, document = miniDocument();
   globalThis.document = document;

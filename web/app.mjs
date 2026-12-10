@@ -4669,13 +4669,17 @@ async function replyMessage(id, card, chosen = null, replyTopicId = null) {
   if (reader.dialog.contains(document.activeElement) && document.activeElement?.matches('textarea, [contenteditable=true]')) timingCall(timing, 'endpoint', 'reply_focused');
   timingCall(timing, 'finish', timingCall(timing, 'hasEndpoint', 'reply_focused') ? 'complete' : 'incomplete', null);
 }
-async function replyToChoice(row, opener) {
+const writtenCoverWaits = new WeakMap();
+async function replyToChoice(row, opener, onAnswer) {
   const ref = { kind: 'message', id: row.ask_id };
   if (!(reader.dialog.open && reader.source?.source_ref?.id === ref.id)) {
     const opened = await openSource(ref, opener, marks.capture(ref.id), 'reply', null, { land: true });
     if (!opened || !registry.isCurrent(opened)) return;
   }
-  if (reader.dialog.open && reader.source?.source_ref?.id === ref.id) reader.quoteChoiceQuestion(ref.id, row.text);
+  if (reader.dialog.open && reader.source?.source_ref?.id === ref.id) {
+    if (onAnswer) reader.presentation.onCoverWaitAnswer = onAnswer;
+    reader.quoteChoiceQuestion(ref.id, row.text);
+  }
 }
 // Reply and the first body click open a message's own composer. A second
 // click opens the Reader with that same registered writing.
@@ -5522,7 +5526,7 @@ function learnQuestionState({ message_id, question }) {
   if (item) item.question = known;
   const source = registry.current?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
-    source.question = known; reader.paintOrigin(source);
+    source.question = known; reader.paintOrigin(source); reader.paintChoice();
   }
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) {
@@ -7343,6 +7347,7 @@ async function initialize() {
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
     colorOf: id => colorShown(id), canReply: coverWritingAvailable,
     reply: (...args) => run(() => replyBelowCover(...args)),
+    replyToChoice: (...args) => run(() => replyToChoice(...args)),
     sharedLinks: (root, topicId) => topicSharedLinks?.topicId === topicId && topicSharedLinks.current()
       ? topicSharedLinks.dossiers.get(root) : null, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
@@ -7874,7 +7879,14 @@ async function initialize() {
     // A note that could not be saved says so in the Reader, beside its writing.
     saveNote: editor => registry.saveNote(editor).catch(error => { reader.notice(error); return null; }),
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, options) => registry.send(editor, { ...options, presentation: reader.presentation, timing: beginTiming('send') }),
+    send: (editor, options) => {
+      const presentation = reader.presentation;
+      const sending = registry.send(editor, { ...options, presentation, timing: beginTiming('send') });
+      const onAnswer = presentation?.onCoverWaitAnswer;
+      const item = onAnswer && editor.submissions.find(entry => entry.status === 'preparing' && !entry.detached);
+      if (item) writtenCoverWaits.set(item, onAnswer);
+      return sending;
+    },
     settled: (editor, item) => timingCall(item && registry.sessions.get(editor.key)?.timingFor?.(item), 'endpoint', 'composer_settled'),
     pending: handoffReaderSend,
     sent: (p, result, current) => cardReplies?.readerSent(p, result, current),
@@ -7946,10 +7958,18 @@ async function initialize() {
   reader.narrow.addEventListener('change', paintReaderMark);
   registry = new EditorRegistry({ api, bootstrap, journal, present, changed,
     observedReplyCommit: () => live?.state === 'live' ? live.seq : null,
-    published: (editor, item, timing) => { placeSubmittedWriting(editor, item).then(placed => {
-      if (placed) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
-      else timingCall(timing, 'finish', 'incomplete', 'retired');
-    }); if (inline.editor === editor) inline.published(item); cardReplies?.published(editor, item); mentionNotices?.published(editor, item); },
+    published: (editor, item, timing) => {
+      const answered = writtenCoverWaits.get(item);
+      writtenCoverWaits.delete(item);
+      answered?.(item.receipt?.result);
+      placeSubmittedWriting(editor, item).then(placed => {
+        if (placed) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
+        else timingCall(timing, 'finish', 'incomplete', 'retired');
+      });
+      if (inline.editor === editor) inline.published(item);
+      cardReplies?.published(editor, item);
+      mentionNotices?.published(editor, item);
+    },
     activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
