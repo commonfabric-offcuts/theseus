@@ -3112,7 +3112,24 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   // two rail buttons share the action row and the outcome name is below them.
   // The medium desktop width keeps the right rail button beside the name.
   await check('rail the header at 320, 375, 390, a narrow laptop and a laptop, light and dark, keeps both rails reachable and fits the viewport as unread counts and waits change', async () => {
-    const news = async (from, to) => { for (let n = from; n < to; n++) await control({ method: 'agent_message', operation_id: `rail-head-${n}`, body: `News ${n} for the header`, topic_id: 'rail-head-t' }); };
+    const send = (operation, words, options = {}) => control({ method: 'agent_message',
+      operation_id: operation, body: words, topic_id: 'rail-head-t',
+      divergence_reason: 'Separate fixture message for measuring the header.', ...options });
+    const news = async (from, to) => {
+      for (let n = from; n < to; n++) await send(`rail-head-${n}`, `News ${n} for the header`);
+    };
+    const ask = (operation, words, read = false) => send(operation, words, { whole_topic: true, read,
+      post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,
+        divergence_reason: 'Separate fixture question for measuring the header.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{
+          actor_id: facts.actor, text: words, options: [], default: null,
+          reason: 'The fixture measures a wait for a written reply.'
+        }] }
+      }
+    });
+    const answer = (operation, words, question) => control({ method: 'agent_message',
+      operation_id: operation, body: words, topic_id: 'rail-head-t', sender: 'person',
+      reply_to: question.result.message_id, reply_without_quote: 'Answers the fixture question.' });
     const SIZE_HEAD = { ...SIZE_464, 1024: { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false } };
     const openHead = (name, size, theme) => page(name, null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
       await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -3214,17 +3231,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await control({ method: 'light_outcome', outcome: 'rail-head-o', title: 'Header outcome', topic: { id: 'rail-head-t', title: 'Header topic' } });
     await news(0, 3);
     await measure({ state: 'a count', is: h => h.count >= 1 && h.count <= 9 && !h.light });
-    await control({ method: 'agent_message', operation_id: 'rail-head-ask', body: 'Which header do we keep?', topic_id: 'rail-head-t', addressees: [facts.actor], intent: 'ask' });
+    const question = await ask('rail-head-ask', 'Which header do we keep?');
     await measure({ state: 'a count and the light', is: h => h.count >= 1 && h.count <= 9 && h.light });
     await news(3, 10);
     await measure({ state: 'two digits and the light', is: h => h.count >= 10 && h.count <= 99 && h.light });
-    await control({ method: 'agent_message', operation_id: 'rail-head-answer', sender: 'person', topic_id: 'rail-head-t', whole_topic: true, body: 'This one.' });
+    await answer('rail-head-answer', 'This one.', question);
     await measure({ state: 'two digits without the light', is: h => h.count >= 10 && h.count <= 99 && !h.light });
     // A second question, which the person reads through and has not answered: the light with the count hidden.
-    await control({ method: 'agent_message', operation_id: 'rail-head-ask-read', body: 'And which footer?', topic_id: 'rail-head-t', addressees: [facts.actor], intent: 'ask', read: true });
+    const readQuestion = await ask('rail-head-ask-read', 'And which footer?', true);
     await measure({ state: 'the light alone', is: h => h.count === 0 && h.light });
     // It is answered, so the checks after this one start with nothing new and no light this one lit.
-    await control({ method: 'agent_message', operation_id: 'rail-head-answer-read', sender: 'person', topic_id: 'rail-head-t', whole_topic: true, body: 'The short one.' });
+    await answer('rail-head-answer-read', 'The short one.', readQuestion);
     assert.equal(failed.length, 0, `${failed.length} of 60 measurements failed:\n${failed.join('\n')}`);
   });
 

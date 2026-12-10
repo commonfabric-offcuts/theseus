@@ -254,7 +254,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
     await surface.waitFor({ state: 'hidden' });
     if (phone) {
-      await activate(global);
+      await activate(page.getByRole('button', { name: 'For you · 8', exact: true }));
       assert.equal(await scope.isVisible(), false, 'the top-bar chip still opens the original global sheet');
       assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), true);
     }

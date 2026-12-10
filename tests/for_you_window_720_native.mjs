@@ -181,7 +181,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
         .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
       await answer(go, /Go ahead/, 'For you · 4');
-      assert.equal(await chip.textContent(), 'For you · 4');
+      assert.equal(await chip.getAttribute('aria-label'), 'For you · 4');
       await page.screenshot({ path: join(output, label + '-four.png') });
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');
