@@ -9,6 +9,7 @@ import { openMessageMenu } from './message-menu.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
 const desktop = '(min-width: 761px) and (pointer: fine)';
+const phone = '(max-width: 760px), (pointer: coarse)';
 const refreshDelay = 180;
 const settleTime = 220;
 const emptyTime = 1500;
@@ -25,13 +26,14 @@ function node(doc, tag, className, words = '') {
 }
 
 export class ForYouWindow {
-  constructor({ layer, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
+  constructor({ layer, phoneAnchor, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
     changed, dismissed, notice }) {
-    Object.assign(this, { layer, read, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
+    Object.assign(this, { layer, phoneAnchor, read, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
       changed, dismissed, notice });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktop);
+    this.phone = this.win.matchMedia(phone);
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
@@ -43,7 +45,9 @@ export class ForYouWindow {
       if (!more || this.cursor != null) await this.load(more ? this.cursor : null, more);
     });
     const options = { signal: this.listeners.signal };
-    this.desktop.addEventListener('change', () => this.desktop.matches ? this.refresh() : this.hide(), options);
+    const switchSurface = () => this.switchSurface();
+    this.desktop.addEventListener('change', switchSurface, options);
+    this.phone.addEventListener('change', switchSurface, options);
     this.win.addEventListener('resize', () => this.place(), options);
     this.win.addEventListener('scroll', () => this.schedulePlace(), { ...options, passive: true });
     this.doc.addEventListener('visibilitychange', () => {
@@ -53,6 +57,29 @@ export class ForYouWindow {
       if (event.kind === 'refused') this.fence();
       else if (refreshesContent(event)) this.refresh();
     });
+  }
+
+  switchSurface() {
+    const focused = this.doc.activeElement;
+    const writing = Boolean(this.list?.querySelector('.card-reply-composer:not([hidden])'));
+    if (this.phone.matches) {
+      const keepWriting = writing && this.frame && !this.frame.panel.hidden && !this.frame.state.folded;
+      this.hideWindow();
+      this.paint();
+      if (keepWriting) this.openSheet(focused, true);
+    } else {
+      const keepWriting = writing && this.sheet?.open && this.desktop.matches;
+      this.hidePhone();
+      if (keepWriting) this.closed = null;
+      if (this.desktop.matches) this.paint(keepWriting);
+      else this.hideWindow();
+      if (keepWriting && this.frame && !this.frame.panel.hidden) {
+        this.frame.state.folded = false;
+        this.place();
+        if (this.list.contains(focused)) focused.focus({ preventScroll: true });
+      }
+    }
+    this.refresh();
   }
 
   refresh(delay = refreshDelay) {
@@ -66,7 +93,8 @@ export class ForYouWindow {
   }
 
   available() {
-    return !this.listeners.signal.aborted && this.desktop.matches && this.current() && this.doc.visibilityState === 'visible';
+    return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
+      this.current() && this.doc.visibilityState === 'visible';
   }
 
   readArgs(cursor) {
@@ -144,25 +172,7 @@ export class ForYouWindow {
     frame.undock = () => { this.docked = false; };
     frame.dockedPosition = (width, height) => this.docked ? this.position(width, height) : null;
     this.docked = true;
-    this.list = node(this.doc, 'div', 'for-you-list');
-    this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
-    this.empty.setAttribute('role', 'status');
-    this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
-    this.moreRows.onclick = async () => {
-      if (this.cursor == null || this.moreRows.disabled) return;
-      this.moreRows.disabled = true;
-      try {
-        if (this.refreshTimer != null) {
-          this.win.clearTimeout(this.refreshTimer);
-          this.refreshTimer = null;
-          await this.reload();
-        }
-        if (!this.available() || this.cursor == null) return;
-        this.wantsMore = true;
-        await this.reload();
-      } finally { this.moreRows.disabled = false; }
-    };
-    frame.body.append(this.list, this.empty, this.moreRows);
+    this.mountRows(frame.body);
     this.layer.append(frame.panel);
     if (this.win.ResizeObserver) {
       this.sizes = new this.win.ResizeObserver(() => this.schedulePlace());
@@ -170,6 +180,118 @@ export class ForYouWindow {
       this.sizes.observe(this.list);
     }
     return frame;
+  }
+
+  mountRows(body) {
+    if (!this.list) {
+      this.list = node(this.doc, 'div', 'for-you-list');
+      this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
+      this.empty.setAttribute('role', 'status');
+      this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
+      this.moreRows.onclick = async () => {
+        if (this.cursor == null || this.moreRows.disabled) return;
+        this.moreRows.disabled = true;
+        try {
+          if (this.refreshTimer != null) {
+            this.win.clearTimeout(this.refreshTimer);
+            this.refreshTimer = null;
+            await this.reload();
+          }
+          if (!this.available() || this.cursor == null) return;
+          this.wantsMore = true;
+          await this.reload();
+        } finally { this.moreRows.disabled = false; }
+      };
+    }
+    if (this.list.parentNode !== body) body.append(this.list, this.empty, this.moreRows);
+  }
+
+  makeChip() {
+    this.chip = node(this.doc, 'button', 'for-you-chip');
+    this.chip.hidden = true;
+    this.chip.setAttribute('aria-haspopup', 'dialog');
+    this.chip.setAttribute('aria-controls', 'for-you-sheet');
+    this.chip.setAttribute('aria-expanded', 'false');
+    this.chip.onclick = () => this.openSheet();
+    this.phoneAnchor.after(this.chip);
+  }
+
+  makeSheet() {
+    const sheet = node(this.doc, 'dialog', 'for-you-sheet');
+    sheet.id = 'for-you-sheet';
+    sheet.setAttribute('aria-labelledby', 'for-you-sheet-title');
+    const header = node(this.doc, 'header', 'for-you-sheet-head');
+    this.sheetTitle = node(this.doc, 'h2', '');
+    this.sheetTitle.id = 'for-you-sheet-title';
+    this.sheetTitle.tabIndex = -1;
+    const closer = node(this.doc, 'button', 'for-you-sheet-close', '✕');
+    closer.setAttribute('aria-label', 'Close For you');
+    const close = () => this.closeSheet().catch(this.notice);
+    closer.onclick = close;
+    sheet.addEventListener('cancel', event => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    });
+    header.append(this.sheetTitle, closer);
+    this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
+    sheet.append(header, this.sheetBody);
+    this.doc.body.append(sheet);
+    return sheet;
+  }
+
+  openSheet(focused = null, keepWriting = false) {
+    if (!this.available() || !this.phone.matches || (!keepWriting && this.chip?.hidden) || this.sheet?.open) return;
+    if (!this.chip) this.makeChip();
+    this.sheet ??= this.makeSheet();
+    this.mountRows(this.sheetBody);
+    this.sheet.showModal();
+    this.chip.setAttribute('aria-expanded', 'true');
+    this.paint();
+    (this.list.contains(focused) ? focused : this.sheetTitle).focus({ preventScroll: true });
+    this.changed();
+  }
+
+  async closeSheet() {
+    for (const row of this.rows.values()) {
+      if (!await this.keepReply(row.item)) return;
+    }
+    if (!this.sheet?.open) return false;
+    this.hideSheet();
+    if (!this.chip.hidden) this.chip.focus({ preventScroll: true });
+    else {
+      const title = this.phoneAnchor.closest('.topic-header')?.querySelector('#topic-title');
+      if (title) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
+    }
+    this.changed();
+    return true;
+  }
+
+  hideSheet() {
+    if (!this.sheet?.open) return;
+    this.sheet.close();
+    this.chip.setAttribute('aria-expanded', 'false');
+  }
+
+  hidePhone() {
+    if (this.chip) this.chip.hidden = true;
+    this.hideSheet();
+  }
+
+  paintPhone(first) {
+    const showChip = Boolean(first && this.count);
+    const label = showChip ? `For you · ${this.count}` : 'For you';
+    if (showChip && !this.chip) this.makeChip();
+    if (this.chip) {
+      this.chip.hidden = !showChip;
+      if (this.chip.textContent !== label) this.chip.textContent = label;
+    }
+    if (!this.sheet?.open) return;
+    this.sheetTitle.textContent = label;
+    this.paintRows(first);
   }
 
   dockEdge(width) {
@@ -204,13 +326,17 @@ export class ForYouWindow {
     });
   }
 
-  paint() {
+  paint(keepWriting = false) {
     if (this.fenced || !this.available()) return;
     const visible = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
     const first = visible[0]?.item;
+    if (this.phone.matches) {
+      this.paintPhone(first);
+      return;
+    }
     if (this.closed && (!first || visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
     if (first && this.closed) return;
-    if ((!this.frame || this.frame.panel.hidden) && !first) return;
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting) return;
     const frame = this.frame ?? this.create();
     const wasHidden = frame.panel.hidden;
     frame.panel.hidden = false;
@@ -227,6 +353,23 @@ export class ForYouWindow {
       frame.setName('For you');
       frame.byline.textContent = ' — Nothing needs you';
     }
+    this.mountRows(frame.body);
+    this.paintRows(first);
+    this.place();
+    if (!this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
+      this.emptyTimer = this.win.setTimeout(() => {
+        this.emptyTimer = null;
+        if (this.count > 0 || !this.frame) return;
+        frame.state.folded = true;
+        frame.place();
+        if (this.motion.matches) this.hideWindow();
+        else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
+          .then(() => { if (this.count === 0) this.hideWindow(); }, () => {});
+      }, emptyTime);
+    }
+  }
+
+  paintRows(first) {
     this.empty.hidden = Boolean(first || [...this.rows.values()].some(row => row.result));
     this.moreRows.hidden = this.cursor == null;
     const ordered = [...this.rows.values()];
@@ -236,18 +379,6 @@ export class ForYouWindow {
     }
     for (const element of [...this.list.children]) {
       if (!ordered.some(row => row.element === element)) element.remove();
-    }
-    this.place();
-    if (!this.empty.hidden && this.emptyTimer == null) {
-      this.emptyTimer = this.win.setTimeout(() => {
-        this.emptyTimer = null;
-        if (this.count > 0 || !this.frame) return;
-        frame.state.folded = true;
-        frame.place();
-        if (this.motion.matches) this.hide();
-        else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
-          .then(() => { if (this.count === 0) this.hide(); }, () => {});
-      }, emptyTime);
     }
   }
 
@@ -317,10 +448,16 @@ export class ForYouWindow {
     link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
     const target = { ...topicTarget(topic, wait.ask_id ?? item.root_id), land: wait.ask_id ? 'question' : 'dossier' };
     link.href = routeHref(target);
-    link.onclick = event => {
+    link.onclick = async event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      if (context.current()) this.navigate(target, title, link);
+      if (!context.current()) return;
+      try {
+        if (this.sheet?.open && !await this.closeSheet()) return;
+        if (context.current()) this.navigate(target, title, link);
+      } catch (error) {
+        this.notice(error);
+      }
     };
     const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
     dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
@@ -351,7 +488,7 @@ export class ForYouWindow {
     status.setAttribute('role', 'status');
     const focus = row.element.contains(this.doc.activeElement);
     row.element.replaceChildren(status);
-    if (focus) this.frame.title.focus({ preventScroll: true });
+    if (focus) (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
     this.paint();
     const collapse = () => {
       row.element.classList.add('for-you-settled');
@@ -376,10 +513,10 @@ export class ForYouWindow {
       if (!await this.keepReply(row.item)) return;
     }
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
-    this.hide();
+    this.hideWindow();
   }
 
-  hide() {
+  hideWindow() {
     this.menu?.close(false);
     if (this.frame) this.frame.panel.hidden = true;
     this.changed();
@@ -388,7 +525,8 @@ export class ForYouWindow {
   fence() {
     this.fenced = true;
     ++this.serial;
-    this.hide();
+    this.hidePhone();
+    this.hideWindow();
   }
 
   dispose() {
@@ -400,6 +538,8 @@ export class ForYouWindow {
     this.sizes?.disconnect();
     this.menu?.close(false);
     this.frame?.panel.remove();
+    this.sheet?.remove();
+    this.chip?.remove();
     this.rows.clear();
   }
 }

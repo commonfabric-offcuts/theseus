@@ -195,10 +195,10 @@ let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
-let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null;
+let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
@@ -1000,7 +1000,7 @@ function changed(editor) {
 // person's own are never reported.
 function readingAllowed() {
   return !readingStopped && !retired && !registry?.disposed && !unreadLandingBusy && !$('main').inert && readThrough && topic && !topicUnavailable &&
-    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open &&
+    !$('messages').hidden && !$('messages').inert && !authorityReviewPending() && !review.open && !forYouWindow?.sheet?.open &&
     document.visibilityState === 'visible' && document.hasFocus();
 }
 function floatingReadingPanels(windows = messageWindows?.hasWindows ? messageWindows : null) {
@@ -8298,7 +8298,13 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (messageWindows || canUseForYouWindow()) {
+  const forYouMedia = forYouViewport();
+  if (forYouMedia) {
+    const activate = () => { if (!retired && forYouMedia.matches) void run(openForYouWindow); };
+    forYouMedia.addEventListener?.('change', activate);
+    stopForYouActivation = () => forYouMedia.removeEventListener?.('change', activate);
+  }
+  if (messageWindows || forYouMedia?.matches) {
     const restore = () => run(async () => {
       void run(openForYouWindow);
       if (!messageWindows) return;
@@ -9965,15 +9971,16 @@ function imageWindowsCurrent() {
     (!registry || !registry.disposed && !authorityReviewPending());
 }
 
-function canUseForYouWindow() {
-  return bootstrap.actor_kind === 'human' && window.matchMedia?.('(min-width: 761px) and (pointer: fine)').matches;
+function forYouViewport() {
+  return bootstrap.actor_kind === 'human'
+    ? window.matchMedia?.('(max-width: 760px), (pointer: coarse), (pointer: fine)') : null;
 }
 
 async function openForYouWindow() {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
-  if (!canUseForYouWindow() || !current()) return;
+  if (!forYouViewport()?.matches || !current() || forYouWindow) return;
   const { ForYouWindow } = await import('./for-you-window.mjs');
-  if (!current()) return;
+  if (!current() || forYouWindow) return;
   const layer = $('message-windows'), composer = $('new-message-sheet');
   // Dismissal is local to this document and reader, including in-place topic moves.
   const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
@@ -9984,7 +9991,8 @@ async function openForYouWindow() {
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, live, current, reader: bootstrap.actor, nameOf: displayActor, colorOf: colorShown, notice: status,
+    layer, phoneAnchor: $('workspace-name'), live, current, reader: bootstrap.actor,
+    nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
     boundary: () => {
@@ -10040,6 +10048,8 @@ async function openForYouWindow() {
       });
     },
   });
+  stopForYouActivation?.();
+  stopForYouActivation = null;
   forYouWindow.setCurrent(openDossiers?.current);
   forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
