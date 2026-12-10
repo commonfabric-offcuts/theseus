@@ -85,3 +85,15 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   if (box) box.scrollBy({ top: by, behavior: 'instant' });
   else view.scrollBy({ top: by, behavior: 'instant' });
 }
+
+export function flashAttention(element, id, duration) {
+  const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
+  for (const animation of element.getAnimations()) {
+    if (animation.id === id) animation.cancel();
+  }
+  const flash = element.animate([
+    { backgroundColor: accent, boxShadow: 'inset 0 0 0 2px var(--accent)' },
+    { backgroundColor: getComputedStyle(element).backgroundColor, boxShadow: 'inset 0 0 0 2px transparent' },
+  ], { duration, easing: 'ease-out' });
+  flash.id = id;
+}

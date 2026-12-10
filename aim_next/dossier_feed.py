@@ -352,6 +352,13 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
          "through": return_after})
 
 
+def dossier_title(root, revision, name, body):
+    if name:
+        return name
+    line = next((text for part in body.splitlines() if (text := opening(part)[0])), "")
+    return mark(root, revision, line)
+
+
 def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
@@ -372,10 +379,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         source = first[root]
         cover = current.get("cover")
         hidden = withheld(root)
-        title = (current.get("name") or {}).get("text") if not hidden else None
-        if not title and not hidden:
-            line = next((text for part in source["first_line"].splitlines() if (text := opening(part)[0])), "")
-            title = mark(root, source["revision"], line)
+        name = (current.get("name") or {}).get("text")
+        title = None if hidden else dossier_title(root, source["revision"], name, source["first_line"])
         through = current.get("aside")
         return_after = through if human and not current.get("trashed") else None
         unread = newest_other = 0
