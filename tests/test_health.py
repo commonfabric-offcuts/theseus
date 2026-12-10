@@ -1441,6 +1441,82 @@ class CommandLineCase(HealthCase):
 
 @own_cases
 class WriteHoldHealthCase(PipelineCase):
+    def test_a_pause_as_sqlite_releases_cannot_reorder_holds(self):
+        self.committed(self.on(ships_in_releases=True))
+        start = int(time.time()) * 1000 - 602_000
+        now = start
+
+        def settle():
+            with mock.patch("aim_next.delivery._now_ms", return_value=now):
+                return self.store.settle_health_due(now)["status"]
+
+        def notices():
+            return self.sql("SELECT body FROM messages WHERE author_id='theseus' AND "
+                            "(body LIKE 'Health: %held the database%' OR body LIKE 'Health: Database write holds%') "
+                            "ORDER BY seq")
+
+        record_write(self.path, "command", 1500, clock=lambda: now / 1000)
+        self.assertEqual(settle(), "settled")
+        opened = notices()
+        self.assertEqual(len(opened), 1)
+
+        with sqlite3.connect(self.path) as first, sqlite3.connect(self.path) as second:
+            earlier, later = WriteHold(self.path), WriteHold(self.path)
+            self.addCleanup(earlier.publish, "runner")
+            self.addCleanup(later.publish, "read_exposure")
+
+            class PausedCommit:
+                def commit(self):
+                    nonlocal now
+                    first.commit()
+                    # The first SQLite call has released the writer, but
+                    # neither of its caller's post-release clocks has run.
+                    now = start + 600_200
+                    later.begin(second)
+                    now = start + 601_700
+                    later.commit(second)
+                    later.publish("read_exposure")
+                    check_pending()
+                    now = start + 602_000
+
+            def check_pending():
+                self.assertEqual(settle(), "writes_pending")
+                self.assertEqual(notices(), opened)
+
+            with mock.patch("aim_next.database_contention.time.time_ns", side_effect=lambda: now * 1_000_000), \
+                    mock.patch("aim_next.database_contention.time.time", side_effect=lambda: now / 1000), \
+                    mock.patch("aim_next.database_contention.time.monotonic_ns", side_effect=lambda: (now - start) * 1_000_000):
+                now = start + 599_500
+                earlier.begin(first)
+                now = start + 600_100
+                earlier.commit(PausedCommit())
+                earlier.publish("runner")
+
+        settle()
+        self.assertEqual(notices(), opened)
+        now = start + 1_201_950
+        settle()
+        self.assertEqual(len(notices()), 2)
+        self.assertIn("ten minutes no write held", notices()[-1][0])
+        now += 1000
+        settle()
+        self.assertEqual(len(notices()), 2)
+
+    def test_a_later_writer_bounds_the_reported_duration_of_an_overlapping_sample(self):
+        self.committed(self.on(ships_in_releases=True))
+        now = int(time.time()) * 1000
+        # The first caller observes completion at the same time as the second.
+        # Its true duration was at most 1,000 ms, when the second got the writer.
+        record_write(self.path, "runner", 2500, clock=lambda: now / 1000,
+                     started_at_ns=(now - 2500) * 1_000_000)
+        record_write(self.path, "read_exposure", 1500, clock=lambda: now / 1000,
+                     started_at_ns=(now - 1500) * 1_000_000)
+        with mock.patch("aim_next.delivery._now_ms", return_value=now):
+            self.assertEqual(self.store.settle_health_due(now)["status"], "settled")
+        incident = self.store.view("owner", "health", {})["database_write_incident"]
+        self.assertEqual((incident["category"], incident["hold_ms"], incident["at_ms"]),
+                         ("read_exposure", 1500, now))
+
     def test_pending_publication_keeps_an_incident_open_across_out_of_order_holds(self):
         self.committed(self.on(ships_in_releases=True))
         start = int(time.time()) * 1000 - 602_000
@@ -1457,10 +1533,10 @@ class WriteHoldHealthCase(PipelineCase):
         def released(at, duration):
             hold = WriteHold(self.path)
             with sqlite3.connect(self.path) as db:
-                with mock.patch("aim_next.database_contention.time.monotonic_ns", side_effect=(0, duration * 1_000_000)):
+                with mock.patch("aim_next.database_contention.time.monotonic_ns", side_effect=(0, duration * 1_000_000)), \
+                        mock.patch("aim_next.database_contention.time.time_ns", return_value=(at - duration) * 1_000_000):
                     hold.begin(db)
-                    with mock.patch("aim_next.database_contention.time.time", return_value=at / 1000):
-                        hold.commit(db)
+                    hold.commit(db)
             self.addCleanup(hold.publish, "runner")
             return hold
 

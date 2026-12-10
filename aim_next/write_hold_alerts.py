@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 import json
 
-from .database_contention import ALERT_HOLD_MS, QUIET_MS, RECOVERY_GRACE_MS, SLOW_HISTORY_MS, slow_writes
+from .database_contention import (
+    ALERT_HOLD_MS, NS_PER_MS, QUIET_MS, RECOVERY_GRACE_MS, RECOVERY_HOLD_MS, SLOW_HISTORY_MS, slow_writes,
+)
 from .query_links import query_link
 
 
@@ -69,13 +71,26 @@ def settle(db, path, workspace_id, now, tell):
         return False
     previous = _state(db)
     last_ms, incident = previous["last_ms"], previous["incident"]
+    cursor = previous.get("last_sample_ns")
     # After a long outage only the retained window proves a quiet gap.
     quiet_from = max(last_ms, now - SLOW_HISTORY_MS)
     posted = False
-    for at_ms, (category, hold_ms) in sorted(samples.items()):
-        if at_ms <= last_ms:
+    ordered = sorted(samples.items())
+    for index, (started_ns, (category, hold_ms, at_ms)) in enumerate(ordered):
+        if cursor is None:
+            if at_ms <= last_ms:
+                continue
+        elif started_ns <= cursor:
             continue
-        if incident and at_ms - hold_ms - quiet_from >= QUIET_MS:
+        if index + 1 < len(ordered):
+            # A later SQLite grant proves this write released before then,
+            # even if its caller was suspended before reading its clock.
+            next_started_ns = ordered[index + 1][0]
+            at_ms = min(at_ms, next_started_ns // NS_PER_MS)
+            hold_ms = min(hold_ms, round((next_started_ns - started_ns) / NS_PER_MS))
+        if hold_ms <= RECOVERY_HOLD_MS:
+            continue
+        if incident and started_ns // NS_PER_MS - quiet_from >= QUIET_MS:
             tell(RECOVERED)
             incident = None
             posted = True
@@ -88,6 +103,7 @@ def settle(db, path, workspace_id, now, tell):
             tell(_opening(incident, now))
             posted = True
         last_ms = at_ms
+        cursor = started_ns
         quiet_from = at_ms
     # A writer publishes its sample after releasing SQLite's lock.
     if incident and now - quiet_from >= QUIET_MS + RECOVERY_GRACE_MS:
@@ -95,6 +111,8 @@ def settle(db, path, workspace_id, now, tell):
         incident = None
         posted = True
     state = {"last_ms": last_ms, "incident": incident}
+    if cursor is not None:
+        state["last_sample_ns"] = cursor
     if state != previous:
         db.execute("INSERT INTO metadata VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                    (KEY, json.dumps(state, separators=(",", ":"))))

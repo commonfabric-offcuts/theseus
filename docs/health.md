@@ -148,8 +148,11 @@ Later holds over 500 ms keep the incident open. Ten quiet minutes clear the
 Health alert and send one recovery Tell. A writer marks its sample pending
 before releasing SQLite. Health leaves the incident and its sample
 position alone while an earlier writer still has a sample to publish, and
-rechecks when those samples are available. The recent one-minute contention
-line keeps its existing measurement window.
+rechecks when those samples are available. It reads samples in the order
+their SQLite writers started, even when a caller pauses at commit return.
+When a later sampled writer is available, its start bounds how late the
+earlier write could have released. The recent one-minute contention line keeps
+its existing measurement window.
 
 The Signal queue lists each configured person's counts for waiting, sending,
 retrying, and unconfirmed deliveries when they have work in the queue. The

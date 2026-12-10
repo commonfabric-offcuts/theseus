@@ -13,6 +13,7 @@ import time
 
 
 WINDOW_SECONDS = 60
+NS_PER_MS = 1_000_000
 WRITERS = ('command', 'read_exposure', 'runner')
 MAX_BYTES = 8192
 QUIET_MS = 10 * 60_000
@@ -21,9 +22,10 @@ SLOW_HISTORY_MS = QUIET_MS + 60_000
 RECOVERY_HOLD_MS = 500
 ALERT_HOLD_MS = 1000
 # SQLite grants only one writer at a time. Keep at most two qualifying holds
-# per second of retained history and allow room for their millisecond keys.
+# per second of retained history. Each JSON entry has a nanosecond key, a
+# writer name, and two millisecond values.
 MAX_SLOW_SAMPLES = SLOW_HISTORY_MS // RECOVERY_HOLD_MS
-MAX_SLOW_BYTES = 64 * 1024
+MAX_SLOW_BYTES = 128 * 1024
 
 
 def _recent(buckets, now):
@@ -189,23 +191,36 @@ def _slow_samples(path):
     except (OSError, ValueError, RecursionError):
         return None
     samples = {}
-    for at, sample in value.items():
-        if not (_second_key(at) and isinstance(sample, list) and len(sample) == 2
+    for key, sample in value.items():
+        if not (isinstance(sample, list) and len(sample) in (2, 3)
                 and sample[0] in WRITERS and type(sample[1]) is int and sample[1] > RECOVERY_HOLD_MS):
             return None
-        samples[int(at)] = sample
+        if (len(sample) == 3 and type(sample[2]) is int and key.startswith('s')
+                and len(key) <= 21 and key[1:].isascii() and key[1:].isdecimal()):
+            started_ns = int(key[1:])
+            at_ms = sample[2]
+        elif len(sample) == 2 and _second_key(key):
+            # Older samples used the observed completion in milliseconds.
+            at_ms = int(key)
+            started_ns = (at_ms - sample[1]) * NS_PER_MS
+        else:
+            return None
+        if started_ns < 0 or at_ms < started_ns // NS_PER_MS:
+            return None
+        samples[started_ns] = [sample[0], sample[1], at_ms]
     return samples
 
 
 def slow_writes(path, now_ms):
-    """Read the bounded history used for incident notices, outside the writer's lock."""
+    """Read the bounded history keyed by when SQLite granted each writer."""
     samples = _slow_samples(path)
     if samples is None:
         return None
-    return {at_ms: sample for at_ms, sample in samples.items() if now_ms - SLOW_HISTORY_MS < at_ms <= now_ms}
+    return {started: sample for started, sample in samples.items()
+            if now_ms - SLOW_HISTORY_MS < sample[2] <= now_ms}
 
 
-def _record_slow_write(path, category, hold_ms, at_ms, now_ms):
+def _record_slow_write(path, category, hold_ms, started_ns, at_ms, now_ms):
     filename = _slow_filename(path)
     flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
     # Only slow writers use this lock, after SQLite has released its own.
@@ -215,23 +230,30 @@ def _record_slow_write(path, category, hold_ms, at_ms, now_ms):
             fcntl.flock(stream, fcntl.LOCK_EX)
             # Another writer may have published a later sample before this
             # writer got the lock. Reading at this writer's clock would drop it.
-            recent = {at: sample for at, sample in (_slow_samples(path) or {}).items()
-                      if now_ms - SLOW_HISTORY_MS < at}
-            if now_ms - SLOW_HISTORY_MS < at_ms and (at_ms not in recent or recent[at_ms][1] < hold_ms):
-                recent[at_ms] = [category, hold_ms]
+            recent = {start: sample for start, sample in (_slow_samples(path) or {}).items()
+                      if now_ms - SLOW_HISTORY_MS < sample[2]}
+            if (now_ms - SLOW_HISTORY_MS < at_ms
+                    and (started_ns not in recent or recent[started_ns][1] < hold_ms)):
+                recent[started_ns] = [category, hold_ms, at_ms]
                 if len(recent) > MAX_SLOW_SAMPLES:
                     del recent[min(recent)]
-                _replace_json(filename, recent)
+                _replace_json(filename, {f's{start}': sample for start, sample in recent.items()})
     except OSError:
         pass
 
 
-def record_write(path, category, hold_ms, clock=time.time, *, released_at=None, sample_slow=True):
+def record_write(path, category, hold_ms, clock=time.time, *,
+                 released_at=None, started_at_ns=None, sample_slow=True):
     """Publish a completed hold after releasing the database lock."""
     if sample_slow and hold_ms > RECOVERY_HOLD_MS:
-        now = clock()
-        observed = now if released_at is None else released_at
-        _record_slow_write(path, category, hold_ms, int(observed * 1000), int(max(now, observed) * 1000))
+        now_ms = int(clock() * 1000)
+        if started_at_ns is None:
+            at_ms = now_ms if released_at is None else int(released_at * 1000)
+            started_at_ns = (at_ms - hold_ms) * NS_PER_MS
+        else:
+            at_ms = min(now_ms, started_at_ns // NS_PER_MS + hold_ms)
+        _record_slow_write(path, category, hold_ms, started_at_ns,
+                           at_ms, max(at_ms, now_ms))
     filename = _filename(path)
     lock = str(filename) + '.lock'
     try:
@@ -254,13 +276,16 @@ class WriteHold:
     def __init__(self, path):
         self.path = path
         self.started_ns = None
+        self.started_at_ns = None
         self.hold_ms = None
-        self.released_at = None
         self._pending = None
 
     def begin(self, db):
         db.execute("BEGIN IMMEDIATE")
         self.started_ns = time.monotonic_ns()
+        # SQLite still grants us the writer, so publication delays cannot
+        # reorder this stamp relative to the next admitted write.
+        self.started_at_ns = time.time_ns()
 
     def commit(self, db):
         self._release(db.commit)
@@ -276,10 +301,8 @@ class WriteHold:
             self._pending = _publication_gate(self.path, fcntl.LOCK_SH)
         finish()
         if measured:
-            self.hold_ms = round((time.monotonic_ns() - self.started_ns) / 1_000_000)
-            if self.hold_ms > RECOVERY_HOLD_MS:
-                self.released_at = time.time()
-            else:
+            self.hold_ms = round((time.monotonic_ns() - self.started_ns) / NS_PER_MS)
+            if self.hold_ms <= RECOVERY_HOLD_MS:
                 self._close_publication()
 
     def _close_publication(self):
@@ -290,7 +313,7 @@ class WriteHold:
     def publish(self, category):
         try:
             if self.hold_ms is not None:
-                record_write(self.path, category, self.hold_ms, released_at=self.released_at,
+                record_write(self.path, category, self.hold_ms, started_at_ns=self.started_at_ns,
                              sample_slow=self._pending is not None)
         finally:
             self._close_publication()
