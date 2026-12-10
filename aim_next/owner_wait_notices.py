@@ -30,7 +30,8 @@ def _cover_since(db, root, wait, payload):
         cover = stored_value(value)
         if payload is not None:
             saved = cover["payload"] or {}
-            present = saved.get("message_id") == payload["message_id"] and not saved.get("done")
+            present = (saved.get("message_id") == payload["message_id"]
+                       and saved.get("kind") == payload.get("kind") and not saved.get("done"))
         else:
             present = wait in cover["waiting"]
         if not present:

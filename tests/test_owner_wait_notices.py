@@ -73,3 +73,23 @@ class OwnerWaitNoticeCase(Fixture):
         self.assertEqual(self.notices(), [])
         self.assertEqual(self.settle_at(due + 1000)["status"], "settled")
         self.assertEqual(self.notices(), [])
+
+    def test_a_new_payload_kind_ages_from_its_own_cover_revision(self):
+        start = time.time_ns() // 1_000_000
+        day = owner_wait_notices.DAY_MS
+        root = self.post("An older deliverable")
+        source = self.post("The deliverable", actor="agent-a", reply_to=root)
+        payload = {"text": "Review the deliverable", "message_id": source}
+        self.cover_at(root, start, payload=dict(payload, kind="answer"))
+        self.cover_at(root, start + day - 1, payload=dict(payload, kind="decision"))
+
+        due = start + day + 1
+        self.schedule_at(due)
+        self.assertEqual(self.settle_at(due)["status"], "settled")
+        self.assertEqual(self.notices(), [])
+
+        next_due = due + day
+        self.assertEqual(self.settle_at(next_due)["status"], "settled")
+        [(_, body, recipient)] = self.notices()
+        self.assertEqual(recipient, "owner")
+        self.assertIn(source, body)
