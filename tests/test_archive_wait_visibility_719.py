@@ -132,13 +132,20 @@ class ArchiveWaitVisibilityCase(ReaderCase):
         self.assertEqual([row["ask"]["message_id"] for row in latest], [newest, middle])
 
     def test_join_and_split_change_wait_visibility_with_the_effective_dossier(self):
-        question = self.ask("Can you join the afternoon call?")
+        original = self.post("Workshop guests", actor="owner")
+        question = self.ask("Can you join the afternoon call?", original)
         root = self.post("Workshop schedule", actor="owner")
-        self.archive(root, self.sequence(root))
         self.projections(1, [question])
         self.committed(self.command("stack.join", {"into": root}, target={"message_id": question},
             expected={"join_revision": 0}))
+        self.projections(1, [question])
+        self.archive(root, self.sequence(root))
         self.projections(0, [])
+        counts = self.read("topic_dossier_counts", topic_id="t1")["counts"]
+        self.assertIsNone(counts["first_ask_id"])
+        topics = self.read("workspace_topics", workspace_id="w1")["items"]
+        self.assertEqual(next(row["cover_waiting"] for row in topics if row["id"] == "t1"), 0)
+        self.assertIn(question, [wait["ask_id"] for wait in self.read("dossier_cover", message_id=original)["cover"]["waiting"]])
         self.committed(self.command("stack.join", {"into": None}, target={"message_id": question},
             expected={"join_revision": 1}))
         self.projections(1, [question])

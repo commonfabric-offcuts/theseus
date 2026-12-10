@@ -275,11 +275,14 @@ class Covers:
         counts = {}
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
+            waits = [wait for wait in value["waiting"] if (wait.get("actor_id") or owner) == actor
+                     and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
+                     and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
+            if not waits:
+                continue
             payload = value["payload"]
             if (actor == owner and payload and not payload.get("done")
-                    and not any((wait.get("actor_id") or owner) == actor
-                                and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
-                                and not preview_wait(wait, payload, root, owner) for wait in value["waiting"])
+                    and all(preview_wait(wait, payload, root, owner) for wait in waits)
                     and root in live):
                 continue
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
@@ -355,7 +358,8 @@ class Covers:
         live = self._live_wait_previews(db, actor, current, ancestry)
         for row, cover in current:
             root = row["message_id"]
-            authors = self._waiting_cover_sources(db, actor, row, cover, live=root in live, public_only=public_only)
+            authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
+                                                  live=root in live, public_only=public_only)
             if authors:
                 groups[root] = (row, authors)
 
@@ -409,7 +413,7 @@ class Covers:
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
-    def _waiting_cover_sources(self, db, actor, row, value, *, live, public_only):
+    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, live, public_only):
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner else None
         authors = {}
@@ -418,6 +422,9 @@ class Covers:
                 continue
             ask_id, message_id = wait.get("ask_id"), wait.get("message_id")
             if not cover_wait_open(db, wait) or (row["met"] and not (ask_id or wait.get("actor_id"))):
+                continue
+            # A joined Ask is projected at its current dossier by the Ask loop.
+            if ask_id and ancestry.root(ask_id) != root:
                 continue
             source_id = ask_id or message_id or root
             source = self._waiting_source(db, actor, source_id)
