@@ -22,33 +22,36 @@ for (const width of [1280, 390, 320]) {
   const reader = fixtureControl(readerChild);
   let page;
   const errors = [];
-  try {
-    const { origin } = await fixture.control({ method: 'ready' });
-    await fixture.control({ method: 'topic-add-crowds' });
+  const open = async url => {
     page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => errors.push(error.message));
-    const roster = page.locator('.topic-header-roster');
-    const add = roster.getByRole('button', { name: '+ Add', exact: true });
-    const more = roster.locator('.topic-header-more');
-    const row = roster.locator('.topic-add-row');
-    const field = row.getByRole('textbox', { name: 'Find someone to add' });
-    const bar = page.locator('.topic-header-bar');
+    await page.goto(url);
+    await page.locator('body[data-ready=true]').waitFor();
+  };
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    await fixture.control({ method: 'topic-add-crowds' });
     const press = locator => phone ? locator.tap() : locator.click();
-    const measured = () => roster.evaluate(tray => {
-      const chips = tray.querySelector('.chips');
-      const button = chips.querySelector('.add-chip');
-      const bound = tray.getBoundingClientRect();
-      const box = button.getBoundingClientRect();
-      return {
-        tail: button === chips.lastElementChild,
-        previous: button.previousElementSibling?.classList.contains('topic-header-more') ?? false,
-        fits: box.left >= bound.left - 1 && box.right <= bound.right + 1 && document.documentElement.scrollWidth <= innerWidth,
-      };
-    });
     for (const count of [1, 4, 12]) {
-      await page.goto(origin + '/?topic=add-crowd-' + count);
-      await page.locator('body[data-ready=true]').waitFor();
+      await open(origin + '/?topic=add-crowd-' + count);
+      const roster = page.locator('.topic-header-roster');
+      const add = roster.getByRole('button', { name: '+ Add', exact: true });
+      const more = roster.locator('.topic-header-more');
+      const row = roster.locator('.topic-add-row');
+      const field = row.getByRole('textbox', { name: 'Find someone to add' });
+      const bar = page.locator('.topic-header-bar');
+      const measured = () => roster.evaluate(tray => {
+        const chips = tray.querySelector('.chips');
+        const button = chips.querySelector('.add-chip');
+        const bound = tray.getBoundingClientRect();
+        const box = button.getBoundingClientRect();
+        return {
+          tail: button === chips.lastElementChild,
+          previous: button.previousElementSibling?.classList.contains('topic-header-more') ?? false,
+          fits: box.left >= bound.left - 1 && box.right <= bound.right + 1 && document.documentElement.scrollWidth <= innerWidth,
+        };
+      });
       await add.waitFor();
       if (count === 12) await more.waitFor();
       const fit = await measured();
@@ -59,6 +62,7 @@ for (const width of [1280, 390, 320]) {
       await field.waitFor();
       assert.ok(await field.evaluate(input => input === document.activeElement));
       assert.equal((await bar.boundingBox()).height, preHeight);
+      assert.deepEqual(await measured(), fit, 'opening the picker leaves the roster layout intact');
       const barBox = await bar.boundingBox();
       assert.ok((await row.boundingBox()).y >= barBox.y + barBox.height - 1);
       assert.ok(await field.evaluate(input => {
@@ -86,20 +90,18 @@ for (const width of [1280, 390, 320]) {
         await roster.locator('.person-pill').getByText('Cynthia', { exact: true }).waitFor({ state: 'attached' });
         assert.ok((await measured()).tail);
         await page.waitForFunction(() => document.activeElement?.matches('.topic-add-row input'));
-        await page.keyboard.press('Escape');
+        await press(roster.getByRole('button', { name: 'Done', exact: true }));
         await row.waitFor({ state: 'hidden' });
         assert.ok(await add.evaluate(button => button === document.activeElement));
       }
       results.push({ width, count, ...fit, barHeight: preHeight, focused: true, added: count === 4 });
+      assert.deepEqual(errors, []);
+      page.removeAllListeners('pageerror');
+      await page.close();
+      page = null;
     }
-    assert.deepEqual(errors, []);
-    await page.close();
     const readonly = await reader.control({ method: 'ready' });
-    page = await context.newPage();
-    page.setDefaultTimeout(9000);
-    page.on('pageerror', error => errors.push(error.message));
-    await page.goto(readonly.origin + '/?topic=t1');
-    await page.locator('body[data-ready=true]').waitFor();
+    await open(readonly.origin + '/?topic=t1');
     const readonlyRoster = page.locator('.topic-header-roster');
     await readonlyRoster.locator('.person-pill').first().waitFor();
     assert.equal(await readonlyRoster.locator('.add-chip').count(), 0, 'a topic participant without manage permission gets no Add');

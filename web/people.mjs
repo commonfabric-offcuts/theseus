@@ -418,9 +418,8 @@ export class PeoplePanel {
     this.row.hidden = !open; this.opener.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) this.closed?.();
     if (this.openerWord) {
-      const done = open && !inBar;
-      this.openerWord.textContent = done ? 'Done' : '+ Add';
-      this.opener.title = done ? 'Done' : this.label;
+      this.openerWord.textContent = open ? 'Done' : '+ Add';
+      this.opener.title = open ? 'Done' : this.label;
     }
     if (this.topicAdd && changed && this.manage) this.paint();
     if (open) {
