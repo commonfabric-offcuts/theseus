@@ -121,6 +121,31 @@ class ShippedPreviewCase(Fixture):
         self.cover(root, waiting=[{"text": "Check the wording", "default": "Keep it", "message_id": other}])
         self.assertEqual(self.waiting(), (1, 1, 1))
 
+    def test_mention_of_an_unrelated_release_keeps_only_the_authored_delivery(self):
+        from aim_next.cli_covers import cover_lines
+
+        self.committed(self.on(ships_in_releases=True))
+        released = self.post("Desktop scope")
+        self.ship(9, self.file("Desktop scope", released))
+        root = self.post("Phone scope")
+        text = "Release 9 shipped the desktop scope. The phone work is still pending."
+        source = self.post(text, actor="agent-a", reply_to=root)
+        link = "https://example.test/phone-draft"
+        self.cover(root, payload={"text": text, "message_id": source, "link": link, "kind": "release"},
+                   waiting=[{"text": "Review the delivery", "default": "Keep working", "message_id": source}])
+
+        cover = self.shown(root)["cover"]
+        self.assertNotIn("shipment", cover["payload"])
+        self.assertEqual((cover["payload"]["text"], cover["payload"]["link"]), (text, link))
+        lines = "\n".join(cover_lines(root, 1, cover, "owner"))
+        self.assertIn(text, lines)
+        self.assertNotIn("Live in Release 9", lines)
+        entries = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(entry for entry in entries if entry["root_id"] == root)
+        self.assertEqual((row["waits"], row["stage"]), (False, "Release"))
+        self.assertEqual(self.waiting(), (0, 0, 0))
+        self.assertEqual(self.store.view("owner", "for_you", {"window": True})["count"], 0)
+
     def test_late_pinned_preview_uses_the_message_time(self):
         self.committed(self.on(ships_in_releases=True))
         root = self.post("A linked design")

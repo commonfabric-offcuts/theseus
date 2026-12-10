@@ -205,11 +205,8 @@ def preview_releases(db, actor, requested, roots):
     return shipped
 
 
-_PAYLOAD_RELEASE = re.compile(r"\bRelease ([1-9][0-9]{0,8})\b", re.IGNORECASE)
-
-
 def release_payload_shipment(db, actor, payload):
-    """Project the verified release of a published release payload, apart from acceptance."""
+    """Use the payload's release card or its explicit link to a verified release card."""
     from .release_cards import card_value
     from .releases import release_workspace_id
 
@@ -217,23 +214,18 @@ def release_payload_shipment(db, actor, payload):
     if workspace is None:
         return None
     link = payload.get("link") or ""
-    linked_message = dict(parse_qsl(link[1:])).get("message") if link.startswith("?topic=") else None
-    for message in dict.fromkeys((payload["message_id"], linked_message)):
+    route = dict(parse_qsl(link[1:].partition("#")[0])) if link.startswith("?") and _written_target(link) else {}
+    source = payload["message_id"]
+    for message in dict.fromkeys((source, route.get("message"))):
         if message is None:
             continue
         card = card_value(db, message)
         if card and card.get("deployed_ms") is not None:
             shipment = release_destination(db, actor, {"release": card["payload"]["release"], "workspace_id": workspace})
-            if shipment.get("message_id") == message:
+            if (shipment.get("message_id") == message
+                    and (message == source or shipment["topic_id"] == route.get("topic"))):
                 return shipment
-
-    numbers = set(_PAYLOAD_RELEASE.findall(payload["text"]))
-    if len(numbers) != 1:
-        return None
-    number = int(numbers.pop())
-    if not db.execute("SELECT 1 FROM releases WHERE number=?", (number,)).fetchone():
-        return None
-    return release_destination(db, actor, {"release": number, "workspace_id": workspace})
+    return None
 
 
 def release_destination(db, actor, done):

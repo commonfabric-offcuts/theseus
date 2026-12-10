@@ -31,7 +31,8 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
   (http or https) and a kind: answer, decision, preview, page or release. A release
   payload shows its release text and link without waiting for the owner. The
-  owner can still accept it on its message.
+  owner can still accept it on its message. A verified release card used as
+  the delivery or linked from the payload supplies its Live status.
 
 A cover with every field clear is no cover, and the page shows none.
 
