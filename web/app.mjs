@@ -6076,7 +6076,7 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
   const samePage = () => canReadOpenDossiers() && roster === openDossiers && stackFeed === feed && listAccessEpoch === epoch;
   return feed.onceKeptDossier(root, async () => {
     const returning = projection.kept === true;
-    const args = undo ?? (returning ? { through: null } :
+    const args = undo ?? (returning ? { through: null, key: before.order_key } :
       { through: feed.observedThrough(root, before.observed_through), keep: true });
     const local = { through: args.through, aside_keep: args.keep === true,
       aside_revision: before.aside_revision + 1, pending: true };
