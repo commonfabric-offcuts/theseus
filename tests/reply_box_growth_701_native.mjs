@@ -64,12 +64,16 @@ try {
               return [child.className, css.gridColumnStart, css.gridColumnEnd];
             }),
             sendAbove: send && send.bottom <= field.top + 1,
+            attachmentAligned: root.closest('#reader[data-layout=wide]')
+              ? Math.abs(plus.top - field.top) <= 4
+              : Math.abs(plus.bottom - field.bottom) <= 4,
             horizontalOverflow: node.scrollWidth > node.clientWidth + 1,
           };
         });
         assert.ok(geometry.widthLeft >= -0.5 && geometry.widthLeft <= 8.5, JSON.stringify(geometry));
         assert.ok(Math.abs(geometry.widthRight) <= 1, JSON.stringify(geometry));
         assert.equal(geometry.sendAbove, true, JSON.stringify(geometry));
+        assert.equal(geometry.attachmentAligned, true, JSON.stringify(geometry));
         assert.equal(geometry.horizontalOverflow, false, JSON.stringify(geometry));
         assert.equal(await composer.locator('.compose-head .taller-field').count(), 1);
         return geometry;

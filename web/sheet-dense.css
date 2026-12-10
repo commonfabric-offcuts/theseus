@@ -179,7 +179,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   #inline-composer textarea.noting{border:0;border-radius:.45rem;padding:.4rem .6rem}
 
   /* The attachment control stays beside the writing. */
-  .composer>.plus-button{grid-area:plus;align-self:center;width:1.75rem;min-width:1.75rem;height:1.75rem;border-radius:.4rem;font-size:1.1rem;color:var(--sheet-quiet)}
+  .composer>.plus-button{grid-area:plus;width:1.75rem;min-width:1.75rem;height:1.75rem;border-radius:.4rem;font-size:1.1rem;color:var(--sheet-quiet)}
   .composer>.plus-button:hover{color:var(--ink)}
   #inline-writing-hint{display:none}
   .compose-head .compose-send{align-self:center;justify-self:end;min-height:0;height:1.85rem;margin:0;padding:0 .7rem 0 .8rem;border-radius:.45rem;font-size:.8rem;font-weight:650;display:inline-flex;align-items:center;gap:.45rem}
