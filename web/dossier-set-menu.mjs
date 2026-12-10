@@ -3,7 +3,6 @@ import { pageLink, placeLink } from './links.mjs';
 import { copyText, openMessageMenu } from './message-menu.mjs';
 import { imageAddress } from './image-rail-menu.mjs';
 import { dossierNoticeWords } from './dossier-undo-notice.mjs';
-import { readNamedMessagePages } from './named-message-reads.mjs';
 
 const dossierCount = count => `${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
 const pageCount = count => `${count} ${count === 1 ? 'page' : 'pages'}`;
@@ -190,11 +189,22 @@ export class DossierSetMenu {
 
   async readFileSources(session, sources) {
     const { handles } = session, topic_id = handles.topic.id;
-    const pages = await readNamedMessagePages(sources,
-      ids => handles.view('topic_messages', { topic_id, message_ids: ids }, 'foreground'), session.current);
-    if (!pages) return null;
-    const messages = new Map();
-    for (const { batch: ids, page: answer } of pages) {
+    const pending = [sources], messages = new Map();
+    while (pending.length) {
+      if (!session.current()) return null;
+      const ids = pending.pop();
+      let answer;
+      try {
+        answer = await handles.view('topic_messages', { topic_id, message_ids: ids }, 'foreground');
+      } catch (error) {
+        if (!session.current()) return null;
+        if ((error?.details?.error?.code ?? error?.code) !== 'VIEW_TOO_LARGE' || ids.length < 2) throw error;
+        // A named read is complete or refused. Keep both halves in selection order.
+        const middle = Math.floor(ids.length / 2);
+        pending.push(ids.slice(middle), ids.slice(0, middle));
+        continue;
+      }
+      if (!session.current()) return null;
       const requested = new Set(ids);
       if (answer?.instance_id !== handles.bootstrap.instance_id || answer.next_cursor !== null ||
           !Array.isArray(answer.items) || answer.items.length !== ids.length) {
