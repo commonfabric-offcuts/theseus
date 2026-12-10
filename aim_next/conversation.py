@@ -19,7 +19,7 @@ from .standing_conversation import open_items_clause
 from .topic_state import derived_conversation
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
-from .questions import record_exact_reply_start
+from .questions import record_exact_reply_start, record_question_back
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import (
     MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts,
@@ -584,6 +584,14 @@ class Conversation:
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
+        # Check the exact wait before the new reply can affect it.
+        answers_wait = ((ambiguous or intent == "tell") and not record_only and private is None
+                        and parent is not None and parent["intent"] == "ask"
+                        and parent["author_id"] in snapshot["addressees"] and self._actor_kind(db, actor) == "human"
+                        and self._reply_settles_ask(db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
+                        and self._ask_waits(db, topic, parent, actor))
+        if ambiguous and answers_wait:
+            intent, ambiguous = "tell", False
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
@@ -736,7 +744,9 @@ class Conversation:
             # A whisper never moves these: they point at the message, which nobody else can open.
             db.execute("UPDATE topic_summaries SET message_count=message_count+1," + OTHER_MESSAGE + ",latest_message_id=?2 WHERE topic_id=?3",
                        (actor, message_id, topic_id))
-        settles = not record_only and self._reply_settles_ask(
+        question_back = not record_only and record_question_back(
+            db, message_id, parent, actor, private, intent, snapshot["addressees"])
+        settles = not record_only and not question_back and self._reply_settles_ask(
             db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
         if not record_only:
             if settles:
@@ -774,13 +784,15 @@ class Conversation:
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},
                   "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}}
+        if answers_wait and settles:
+            result["answered_ask"] = {"id": parent["id"], "at_ms": sent_ms}
         if basis is not None:
             result["reply_basis"] = basis
         if private is not None:
             result["whisper"] = True
         # A person's reply folds the message it answers for them (Stacks._fold_answered).
         folded = []
-        if fold_answered:
+        if fold_answered and not question_back:
             folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
             if not record_only and snapshot.get("reply_to"):
                 folded += self._fold_author_answered(db, actor, snapshot["reply_to"])

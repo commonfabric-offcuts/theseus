@@ -138,6 +138,10 @@
         <div class="compose-head">
           <button id="inline-who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this message"></button>
           <div class="save-status"><span id="inline-save-state" role="status" tabindex="-1"></span></div>
+          <div class="compose-actions">
+            <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
+            <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>
+          </div>
           <div class="review-chips"><div id="inline-pending" class="pending-submissions" aria-label="Submitted writing"></div><button id="inline-review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
           <p id="inline-writing-to" class="muted to-note" aria-live="polite" hidden></p>
           <div id="inline-visitor-addresses" class="visitor-addresses chips" hidden></div>
@@ -196,7 +200,6 @@
           </section>
           <label class="sr-only" for="inline-writing-body">New message</label>
           <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
-          <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
         </div>
         <div id="inline-search-panel" class="pencil-search" role="tabpanel" aria-labelledby="inline-kind-search" hidden>
           <input id="inline-search-query" type="text" role="combobox" aria-label="Search this outcome" aria-autocomplete="list" aria-controls="inline-search-results" aria-expanded="false" placeholder="Search this outcome…" autocomplete="off" enterkeyhint="search">
@@ -205,7 +208,6 @@
           <div id="inline-search-results" role="listbox" aria-label="Search results" hidden></div>
         </div>
         <span id="inline-writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
-        <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>
       </section>
       </dialog>
       </section>
@@ -252,6 +254,10 @@
           <button id="who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this reply"><span class="who-chip-label"><span class="who-chip-action"></span><span class="who-chip-name"></span><span class="who-chip-audience"></span></span></button>
           <button id="note-chip" type="button" class="note-chip" title="Back to your reply" hidden>Private note · only you<span aria-hidden="true"> ✕</span></button>
           <div class="save-status"><span id="save-state" role="status" tabindex="-1">Saved</span></div>
+          <div class="compose-actions">
+            <button id="taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
+            <button id="send-reply" type="button" class="primary compose-send">Send <span aria-hidden="true">⌘↵</span></button>
+          </div>
           <div class="review-chips"><div id="pending-submissions" class="pending-submissions" aria-label="Submitted writing"></div><button id="review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
           <p id="destination-note" class="muted destination-note" hidden></p>
           <p id="writing-to" class="muted to-note" aria-live="polite" hidden></p>
@@ -282,11 +288,9 @@
           <span id="draft-tag" class="draft-tag" aria-hidden="true">Draft</span>
           <label class="sr-only" id="writing-label" for="writing-body">Reply</label>
           <textarea id="writing-body" rows="1" spellcheck="true" aria-describedby="reply-target save-state writing-hint" placeholder="Write a reply…"></textarea>
-          <button id="taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
         </div>
-        <span id="writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
         <button id="thumb-source" type="button" aria-pressed="false" hidden>👍</button>
-        <button id="send-reply" type="button" class="primary compose-send">Send <span aria-hidden="true">⌘↵</span></button>
+        <span id="writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
       </section>
     </div>
   </dialog>

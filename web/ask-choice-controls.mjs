@@ -20,7 +20,8 @@ export const hasChoiceOptions = row => Boolean(row?.ask_id && Array.isArray(row.
   (row.can_close_stale || row.answer?.kind === 'stale' || row.options.length &&
     (typeof row.can_choose === 'boolean' || row.answer?.kind === 'choice')));
 
-const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits', '#reader'];
+const choiceSurfaces = ['.dossier-cover', '.cover-pills', '.message-card', '.sheet-dossier-ask', '.agent-card-waits',
+  '.for-you-window', '#reader'];
 const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 
 // One press and one saved operation belong to the Ask and addressed person,
@@ -297,7 +298,7 @@ function watchChoiceShape(group, chips) {
     for (const chip of chips) chip.removeAttribute('data-wrapped');
     const wrapped = chips.map(chip => {
       const fragments = [...chip.children].flatMap(words => [...words.getClientRects()]).filter(rect => rect.width > 0);
-      return fragments.some(rect => rect.top - fragments[0].top > 1);
+      return fragments.some(rect => rect.top >= fragments[0].bottom - 1);
     });
     for (const [index, chip] of chips.entries()) chip.toggleAttribute('data-wrapped', wrapped[index]);
   };
@@ -364,7 +365,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing } = {}) {
+  current = () => true, replyAfterEdit = false, answering, committing, defaultFirst = false, otherReply, otherLabel = otherReply ? 'Reply…' : 'Other…' } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -403,15 +404,24 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   });
   if (otherActionable) {
     other = doc.createElement('button');
-    other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other'; other.textContent = 'Other…';
+    other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
+    other.textContent = otherLabel;
     other.onclick = event => {
       event.stopPropagation();
       if (!current()) return;
       const state = owner.state(row);
       if (edited && state?.request) return owner.checkEditedChoice(row, () => showUpdate(doc, key), group);
-      if (!state?.request && !state?.reply && !owner.staleState(row)?.request) owner.other(row, other);
+      if (!state?.request && !state?.reply && !owner.staleState(row)?.request) {
+        if (otherReply) otherReply(row, other);
+        else owner.other(row, other);
+      }
     };
     controls.push(other); lines.append(other);
+  }
+  if (defaultFirst && defaultOrdinal >= 0) {
+    const primary = buttons[defaultOrdinal].chip;
+    lines.prepend(primary);
+    if (actionable) controls.splice(0, controls.length, ...Array.from(lines.children));
   }
   for (const button of controls) {
     button.onkeydown = event => {
@@ -496,7 +506,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const check = edited && Boolean(state?.request);
       if (other) {
         if (chosen) other.dataset.result = 'other'; else delete other.dataset.result;
-        other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : 'Other…';
+        other.textContent = check ? (state.busy ? 'Checking answer…' : 'Check answer') : otherLabel;
         other.disabled = Boolean(stalePending || busy || saved || unresolved && !check);
       }
       retry.hidden = !active || !actionable || state?.revision !== row.revision || !state?.canRetry;

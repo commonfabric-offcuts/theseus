@@ -24,7 +24,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { drawPassages, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
-import { paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
 import { addressedTo } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
@@ -139,7 +139,7 @@ export class Reader {
     this.compose = new ComposeBar({ root: this.$('reader-composer'), field: this.field, notice: this.$('reader-notice'),
       panels: { who: this.$('who-panel'), plus: this.$('plus-panel') }, openers: { who: this.$('who-chip'), plus: this.$('plus-button') },
       // + asks the clipboard as it opens, so its first tile says Paste image when it can.
-      taller: this.$('taller-field'), naming: this.naming, changed: (_state, panel) => { if (panel === 'plus') this.checkClipboard(); this.paintLine(); },
+      taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming, changed: (_state, panel) => { if (panel === 'plus') this.checkClipboard(); this.paintLine(); },
       // The reply measuring itself as it is typed in leaves the message where it was (ComposeBar.fit).
       holds: () => { const top = this.sourceBody.scrollTop; return () => this.moveTo(top); } });
     this.$('note-chip').onclick = () => this.switchMode('reply');
@@ -1141,9 +1141,7 @@ export class Reader {
   members(editor = this.sessions?.reply) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
   answering() {
-    const sameTopic = this.sessions?.reply?.context?.topicId === this.source?.topic_id;
-    return { answeringWhisper: Boolean(this.source?.whisper),
-      replyDefault: sameTopic && this.source?.source_ref?.kind === 'message' };
+    return replyChoiceContext(this.source, this.sessions?.reply?.context?.topicId);
   }
   // Where the reply is posted when that is not the message's own topic, or
   // null: { name: "the conversation", note: what going there means }. The who

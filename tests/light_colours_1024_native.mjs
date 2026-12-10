@@ -23,7 +23,7 @@ const observe=()=>{const rows=ps();for(const p of rows)if(p.command.includes(pro
 const groups={look:'look',intensity:'agentColors',light:'pointerLight',colour:'lightColour'};
 const selector=(group,value)=>`.look-switch[data-switch="${groups[group]}"] button[data-value="${value}"]`;
 const lighter={bookends:{quiet:['#d5dbd9','#3b4442'],vivid:['#c9e3d8','#2e4c42']},paper:{quiet:['#e3dccf','#4a4237'],vivid:['#d9e0c2','#41482c']}};
-const darker={bookends:{quiet:['#050606','#1a1c1d'],vivid:['#00321f','#00321f']},paper:{quiet:['#100d0a','#2b2723'],vivid:['#123908','#123908']}};
+const darker={bookends:{quiet:['#050606','#1a1c1d'],vivid:['#00321f','#1a1c1d']},paper:{quiet:['#100d0a','#2b2723'],vivid:['#123908','#2b2723']}};
 const deepPeach={light:'#531900',dark:'#441c00'};
 const rgb=hex=>'rgb('+hex.slice(1).match(/../g).map(x=>parseInt(x,16)).join(', ')+')';
 const withoutReaderField=({reader:{background,shadow,...reader},...paints})=>({...paints,reader});
@@ -51,8 +51,13 @@ try{
   const choose=async(group,value)=>{await openRail();await press(page.locator(selector(group,value)));await closeRail();};
   const hover=async locator=>{await locator.scrollIntoViewIfNeeded();const at=await locator.evaluate(el=>{const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let t;while(t=walk.nextNode())if(t.data.trim()){const r=document.createRange();r.setStart(t,0);r.setEnd(t,Math.min(2,t.length));const b=r.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};}throw Error('no visible words');});await page.mouse.move(at.x-8,at.y);await page.mouse.move(at.x,at.y);};
   const paint=async(locator,pseudo,highlight=true)=>{await hover(locator);if(highlight)await page.waitForFunction(name=>Boolean(CSS.highlights.get(name)?.size),pseudo==='notebook-lit-passage'?'notebook-lit-passage':'lit-passage');return locator.evaluate((el,pseudo)=>{const s=getComputedStyle(el),h=getComputedStyle(el,`::highlight(${pseudo})`),n=getComputedStyle(el,'::selection'),host=el.closest('.message-card,.notebook-reading-words')??el;const layers=[el,...el.querySelectorAll('*')];for(let n=el.parentElement;n;n=n.parentElement){layers.push(n);if(n===host)break;}const images=[...new Set(layers.map(n=>getComputedStyle(n).backgroundImage).filter(v=>v!=='none'))];return{image:images.join(';'),background:h.backgroundColor,ink:h.color,field:getComputedStyle(host).getPropertyValue('--pointer-lit-field')||getComputedStyle(host).getPropertyValue('--lit-field'),selection:{background:n.backgroundColor,ink:n.color},font:s.fontSize,lineHeight:s.lineHeight};},pseudo);};
-  const capture=async()=>{
-   const paints={};row.captureInFlight=paints;for(const [name,id]of Object.entries(ids))paints[name]=await paint(page.locator(`#messages .message-card[data-id="${id}"] > .message-preview`),'lit-passage');
+  const capture=async(preview=false)=>{
+   const paints={};row.captureInFlight=paints;
+   for(const [name,id] of Object.entries(ids)){
+    const card=page.locator(`#messages .message-card[data-id="${id}"]`);
+    paints[name]=await paint(card.locator(':scope > .message-preview'),'lit-passage');
+    if(preview)await card.screenshot({path:out+'/'+key+'-darker-'+name+'.png'});
+   }
    {
     await hover(page.locator(`#messages .message-card[data-id="${ids.other}"] > .message-preview`));await page.keyboard.press('Enter');await page.locator('#reader[open]').waitFor();await page.locator('#source-body [data-start]').first().click();await hover(page.locator('#source-body [data-start]').first());
     await page.locator('#source-body .hover-quote').first().waitFor();paints.reader=await page.locator('#source-body .hover-quote').first().evaluate(el=>{const s=getComputedStyle(el);return{background:s.backgroundColor,ink:s.color,shadow:s.boxShadow,font:s.fontSize,lineHeight:s.lineHeight};});await page.locator('#reader-close').click();
@@ -72,7 +77,7 @@ try{
    assert.ok(Math.max(...row.geometry.buttons.map(b=>b.y))-Math.min(...row.geometry.buttons.map(b=>b.y))<2,'Light and colours share one row');await page.screenshot({path:out+'/'+key+'-controls.png'});await closeRail();
    if(baseline)throw Error('baseline unexpectedly has colour controls');
    for(const choice of ['lighter','darker','']){
-    await choose('colour',choice);await ready(facts.origin+'/?topic='+topic);row.paints[choice||'returnedMiddle']=await capture();
+    await choose('colour',choice);await ready(facts.origin+'/?topic='+topic);row.paints[choice||'returnedMiddle']=await capture(choice==='darker'&&intensity==='vivid');
     if(!choice){assert.deepEqual(row.paints.returnedMiddle,row.paints.Middle,'returning Middle restores exact paint');continue;}
     await page.screenshot({path:out+'/'+key+'-'+choice+'-notebook.png'});
     const expected=choice==='lighter'?lighter[look][intensity]:darker[look][intensity];

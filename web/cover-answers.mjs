@@ -57,13 +57,16 @@ export function coverAnswers(doc, wait, context) {
         if (focused && button.isConnected && (doc.activeElement === doc.body || doc.activeElement === button) &&
             answerFeedback(doc, wait.ask_id, context.viewer, wait.revision)?.phase === 'refused') button.focus({ preventScroll: true });
       };
+      const recorded = context.answering?.();
       if (answerWait) {
-        try { return await answerWait(wait, answer); }
-        finally { restoreFocus(); }
+        try {
+          const receipt = await answerWait(wait, answer);
+          await recorded?.(receipt, answer);
+          return receipt;
+        } finally { restoreFocus(); }
       }
       const current = runtime?.();
       if (!current?.reactions) return;
-      const recorded = context.answering?.();
       for (const choice of buttons) choice.disabled = true;
       status.textContent = '';
       try {

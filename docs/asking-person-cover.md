@@ -90,8 +90,10 @@ an answer has since changed the cover. A changed request needs its own identity.
 
 An eligible exact reply by the addressed human (public, or whispered to the
 asker), their qualifying thumb and its Undo, or the existing record-owned
-settlement rules update the linked wait and attention together. Unrelated
-public writing retains broad clearing for legacy asks only. Multiple linked
+settlement rules update the linked wait and attention together. When the
+person replies with an Ask to the original asker, their question waits on
+the asker and the original choice stays on the cover. Unrelated public
+writing retains broad clearing for legacy asks only. Multiple linked
 questions remain independent; attention's oldest ask points at an open one.
 Leaving a topic releases that person's waits by the existing reach rule.
 Private answer ids/words never enter public cover history.
@@ -107,8 +109,11 @@ against an earlier revision is refused. A refreshed Ask uses the advanced
 choice revision. For older edits whose choice revision is still stale, the
 card and cover show the options as muted text and offer Other… to write an
 answer.
-An explicit go-ahead or a record-owned decision keeps its existing settlement
-path.
+Other… opens a reply headed “Answering [asker]'s question.” A default reply
+to the asker whose words leave intent unclear goes as a Tell and settles the
+writer's wait. The cover briefly shows “✓ You answered” with the time.
+A clear request or an explicit “Ask [asker] back” leaves the original
+question open. A go-ahead or a record-owned decision keeps its settlement path.
 
 Core publishes the stored option verbatim as the person's public reply to the
 Ask, using ordinary reply delivery and exact settlement. The result names the

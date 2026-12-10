@@ -195,13 +195,11 @@ dialog.agent-calendar-dialog {
 }
 .agent-card-waits {
   display: grid;
-  justify-items: start;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   gap: .35rem;
-  padding: .55rem .7rem;
-  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
-  border-radius: .55rem;
-  background: color-mix(in srgb, var(--warn) 8%, transparent);
+  padding-block-start: .55rem;
+  border-block-start: 1px solid var(--agent-tag, var(--line));
 }
 .agent-card-waits[hidden] { display: none; }
 .agent-card-waits-head {
@@ -212,13 +210,57 @@ dialog.agent-calendar-dialog {
   inline-size: 100%;
 }
 .agent-card-waits-title {
+  display: inline-flex;
+  align-items: center;
+  gap: .32rem;
   margin: 0;
-  font-size: .82rem;
-  font-weight: 650;
-  color: var(--ink);
+  color: var(--warn);
+  font-size: .6rem;
+  font-weight: 800;
+  letter-spacing: .13em;
 }
-.agent-card-wait-receipt { margin: 0; }
-.agent-card-wait-message { inline-size: 100%; min-inline-size: 0; }
+.agent-card-waits-title::before {
+  content: '';
+  inline-size: .4rem;
+  block-size: .4rem;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.agent-card-wait-row, .agent-card-wait-receipt {
+  min-inline-size: 0;
+  border-inline-start: 2px solid var(--warn);
+  border-radius: 0 .35rem .35rem 0;
+  padding: .38rem .2rem .38rem .6rem;
+}
+.agent-card-wait-receipt {
+  margin: 0;
+  border-inline-start-color: var(--accent);
+  font-size: .82rem;
+  overflow-wrap: anywhere;
+}
+.agent-card-wait-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .28rem .5rem;
+}
+.agent-card-wait-question { grid-template-columns: minmax(0, 1fr); }
+.agent-card-wait-open {
+  display: grid;
+  gap: .12rem;
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.agent-card-wait-open::before { content: ''; position: absolute; inset: 0; }
+.agent-card-wait-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-card-wait-source {
   margin: 0;
   display: -webkit-box;
@@ -227,26 +269,73 @@ dialog.agent-calendar-dialog {
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: normal;
-  max-inline-size: 100%;
+  font-size: .82rem;
+  font-weight: 600;
 }
-.agent-card-wait-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.agent-card-wait-meta {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: .7rem;
+}
+.agent-card-wait-kind { color: var(--warn); font-weight: 650; }
+.agent-card-wait-actions {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-inline-size: 0;
+  gap: .26rem;
+  pointer-events: none;
+}
+.agent-card-wait-actions :is(button, a) { pointer-events: auto; }
+.agent-card-wait-actions .ask-choice-group { margin: 0; }
+.agent-card-wait-actions :is(.ask-choice-chip, .cover-answer) {
+  box-sizing: border-box;
+  max-inline-size: 100%;
+  min-block-size: 26px;
+  border: 1px solid var(--agent-tag, var(--line));
+  border-radius: .45rem;
+  padding: .15rem .45rem;
+  font-size: .74rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.agent-card-wait-actions :is(.agent-card-wait-primary, .ask-choice-chip:has(.ask-choice-suffix:not(:empty)),
+    .cover-answer[data-answer="yes"]):not([data-result="other"]) {
+  background: var(--agent-tag, var(--soft));
+  color: var(--ink);
+}
+.agent-card-wait-actions .ask-choice-suffix { color: var(--muted); }
+@media (hover: hover) {
+  .agent-card-wait-row:hover { background: var(--soft); }
+  .agent-card-wait-link:hover { color: var(--ink); text-decoration: underline; }
+}
 .agent-card-wait-reply { inline-size: 100%; min-inline-size: 0; }
 .agent-card-wait-reply:empty { display: none; }
 .agent-card-wait-link {
   border: 0;
   padding: 0;
   background: none;
-  color: inherit;
-  font: inherit;
+  color: var(--muted);
+  font-size: .73rem;
   text-align: start;
-  text-decoration: underline;
   cursor: pointer;
   flex: 0 0 auto;
+  justify-self: start;
 }
 .agent-card-waits .ask-choice-group,
 .agent-card-waits .cover-answers { max-inline-size: 100%; }
-@media (pointer: coarse), (max-width: 680px) {
-  .agent-card-waits button { min-block-size: 44px; }
+@media (max-width: 520px) {
+  .agent-card-wait-row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (any-pointer: coarse), (max-width: 520px) {
+  .agent-card-waits :is(.agent-card-wait-open, .agent-card-wait-link, .ask-choice-chip, .cover-answer) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
 }
 .agent-card-duration {
   display: block;
@@ -561,7 +650,8 @@ dialog.agent-calendar-dialog {
 [data-card-look="agent"] .agent-output-body { min-block-size: 0; }
 [data-card-look="agent"] .agent-output-body:has(.agent-output-empty:not([hidden])) .agent-output-grid { display: none; }
 [data-card-look="agent"] .agent-output-empty { position: static; margin: 0; }
-[data-card-look="agent"] .agent-output-opening {
+[data-card-look="agent"] .agent-output-opening,
+.team-agent-day .agent-output-opening {
   display: block;
   margin-block-start: .15rem;
   color: var(--muted);

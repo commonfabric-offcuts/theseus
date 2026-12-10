@@ -57,6 +57,8 @@ try {
       openingAttention.resolve();
       await page.locator('body[data-ready=true]').waitFor();
       await waiting.getByText('3 for you', { exact: true }).waitFor();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await page.locator('.topic-header-bar[data-pinned]').waitFor({ state: 'detached' });
       await page.waitForFunction(() => document.querySelector('.topic-header-bar [data-topic-agent]')?.dataset.topicAgent === 'header-helper-00');
       assert.deepEqual(await page.evaluate(() => window.headerArrivals), []);
       await more.waitFor();
@@ -84,7 +86,10 @@ try {
       assert.equal(await page.locator('#participants .add-chip').isVisible(), false);
 
       await waiting.click();
+      const forYou = page.locator('.for-you-window');
+      await forYou.locator(`[data-dossier="${first}"] a.for-you-dossier`).click();
       await page.locator(`[data-question-source="${first}"]:focus, [data-id="${first}"]:focus`).waitFor();
+      if (await forYou.isVisible()) await forYou.getByRole('button', { name: 'Close For you' }).click();
       await page.evaluate(() => window.scrollTo(0, 0));
       await more.click();
       await popover.locator(`[data-topic-agent="${last}"]`).waitFor();
@@ -159,32 +164,32 @@ try {
       await done.waitFor({ state: 'hidden' });
       assert.equal(await fixture.control({ method: 'desktop-header-state' }), 'done');
 
-      await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
-      await bar.waitFor({ state: 'hidden' });
-      await title.evaluate(node => {
-        if (node.hasAttribute('title')) throw Error('Compact header still has the desktop title tooltip');
-      });
-      const compactAgents = page.locator('#topic-people #topic-team-link');
-      await compactAgents.waitFor();
-      assert.equal(await compactAgents.getAttribute('role'), null);
+      await bar.waitFor();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('.topic-header-bar[data-phone]').waitFor();
+      await page.locator('.topic-header .topic-header-roster').waitFor();
+      assert.equal(await title.getAttribute('title'), await title.textContent());
+      const compactAgents = tabs.getByRole('tab', { name: /^Agents/ });
       await compactAgents.click();
       await page.locator('.topic-agent-roster').waitFor();
       const crossed = await fixture.control({ method: 'desktop-header-crossed-waits' });
       await page.setViewportSize({ width: 1280, height: 930 });
+      await page.locator('.topic-header-bar:not([data-phone]) .topic-header-roster').waitFor({ state: 'attached' });
       await page.goto(`${origin}/?topic=${crossed.topic}`);
       await page.locator('body[data-ready=true]').waitFor();
       const sourceCard = id => page.locator(`#messages [data-id="${id}"]`).first();
       await sourceCard(crossed.oldest).waitFor({ state: 'attached' });
       await sourceCard(crossed.newer).waitFor({ state: 'attached' });
       await waiting.getByText('2 for you', { exact: true }).click();
-      const focused = page.locator('#messages [data-id]:focus');
-      await focused.waitFor();
-      const focusedWait = await focused.getAttribute('data-id');
-      assert.equal(focusedWait, crossed.oldest, 'The aggregate jumps to the older source in the newer dossier.');
+      const scoped = forYou.getByRole('button', { name: 'Crossed cover waits · 1' });
+      await scoped.waitFor();
+      assert.equal(await scoped.getAttribute('aria-pressed'), 'true');
+      const roots = await forYou.locator('.for-you-list-row:visible').evaluateAll(rows => rows.map(row => row.dataset.dossier));
+      assert.deepEqual(roots, [crossed.second], 'For you omits the dossier already open in the feed.');
       assert.deepEqual(errors, []);
-      results.push({ colorScheme, layout, before, after, crossedWait: { expected: crossed.oldest, focused: focusedWait } });
+      results.push({ colorScheme, layout, before, after, crossedWait: { roots } });
     } catch (error) {
       await screenshot('failure').catch(() => {});
       if (errors.length) console.error(errors);

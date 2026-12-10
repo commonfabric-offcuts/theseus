@@ -78,15 +78,16 @@ function appFixture(t) {
   const elements={main,messages:f.host,'new-message-sheet':home};
   const registry={sessions:new Map([[f.editor.key,{editor:f.editor}]]),runtime:{current:pin},disposed:false,
     sessionFor:()=>({underWay:()=>f.item.status==='preparing',uploads:{previewSubmission:async()=>null}})};
-  const c=vm.createContext({...pending,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
+  const c=vm.createContext({...pending,desktopTopicBar:null,timingCall,document:f.doc,window:win,innerHeight:900,innerWidth:1512,Node:{DOCUMENT_POSITION_FOLLOWING:4},
     getComputedStyle:()=>({getPropertyValue:()=>0}),$:id=>elements[id],registry,views,topic:{id:'t'},bootstrap:{actor_kind:'human'},
     retired:false,topicUnavailable:false,authorityReviewPending:()=>false,inline:null,anchorActing:false,listActAnchor:null,
     roomy:null,anchorHold:null,listEndHold:null,savedDossierHold:null,restoredSendViews:new WeakSet(),messageEntries:map,displayActor:id=>id,displayRules:()=>[],
     feedMessages:()=>views.messages,pendingSendTarget:()=>null,drawn:()=>true,entries:()=>[canonical],
     typingField:n=>/^(INPUT|TEXTAREA|SELECT)$/.test(n?.tagName),cardIn:n=>n,stackState:()=>({stacks:[]}),
     actedListCard:()=>null,loadedAfter:()=>null,retainArrivalAnchor:()=>{},releaseTopArrivals:()=>{},
-    newAbove:new Set(),recordListArrivals:s=>{s.arrivals=new Map();},rememberListAnchor:()=>{},anchorDepth:0,listAccessEpoch:0});
-  const names=['pendingSendCard','restorePendingSendPlace','paintSubmittedWriting','inView','firstInView',
+    newAbove:new Set(),recordListArrivals:s=>{s.arrivals=new Map();},rememberListAnchor:()=>{},anchorDepth:0,listAccessEpoch:0,
+    settleWritingPlace(){},writingPlaceScrolled(){},sendWindows:new WeakMap()});
+  const names=['pendingSendCard','restorePendingSendPlace','drawnSubmitted','paintSubmittedWriting','inView','firstInView',
     'captureListAnchor','restoreListAnchor','holdRoom','keepListAnchor'];
   for(const n of names)vm.runInContext(appFunction(n),c,{filename:'app.mjs:'+n});
   const call=(name,...args)=>c[name](...args);

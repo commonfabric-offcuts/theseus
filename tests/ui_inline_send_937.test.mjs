@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { InlineComposer } from '../web/inline-composer.mjs';
 import { noWriting } from '../web/editor.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
+import { ComposeBar } from '../web/compose-bar.mjs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 
 function sending() {
@@ -93,7 +94,9 @@ function cardReply() {
   root.ownerDocument = doc; root.contains = el => el === root || [...root.descendants()].includes(el);
   root.append(field, taller); root.setAttribute('data-tall', ''); field.focus();
   const p = { hidden: false, editors: { reply: { draft: noWriting() } } }, landed = [];
-  const row = { p, card: doc.createElement('article'), ui: { root, opening: Symbol(), $: () => taller, bar: { close() {} } } };
+  taller.firstElementChild = doc.createElement('span');
+  const row = { p, card: doc.createElement('article'), ui: { root, opening: Symbol(), $: () => taller,
+    bar: { root, taller, setTall: ComposeBar.prototype.setTall, close() {} } } };
   const owner = Object.assign(Object.create(CardReplies.prototype), { rows: new Map([['parent', row]]), closed: new Set(), registry: {},
     callbacks: { sent: (result, current) => landed.push({ result, current }) }, changed() {} });
   return { owner, row, p, root, field, doc, landed };

@@ -76,6 +76,8 @@ def require_free_group_gate(observed):
 
 def before_merge(attempt):
     global pair_offer_message, group_offer
+    if backup_root is not None:
+        config.backup_directory(INSTANCE, backup_root)
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
@@ -257,6 +259,7 @@ try:
         land_detached.require_detached(OUT)
     # Export and verify source before the outer wait; legacy/runtime/schema changes still wait.
     deploy_config=deployment.load_config(str(CO/'deploy-trains.json'))
+    backup_root = config.backup_setting(SETTINGS)
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
@@ -305,6 +308,8 @@ try:
     if KIND == 'judged-first' and WT == WT.resolve() and Path(SETTINGS['worktrees']).resolve() in WT.parents:
         run([sys.executable, '-I', '-B', str(KIT / 'cleanup_released_work.py'),
              '--record-judged-carry', str(OUT), str(WT)])
+    if backup_root is not None:
+        config.backup_directory(INSTANCE, backup_root)
     if not (OUT/'BACKUP-VERIFIED.json').exists():
         # The backup copies the live database page by page and gives up when a writer keeps it busy (DATABASE_BUSY,
         # retryable); with six seats writing, three tries a few seconds apart are what a quiet moment costs.
