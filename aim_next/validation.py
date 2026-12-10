@@ -339,7 +339,7 @@ VIEWS = {
     "check_readings": {"workspace_id", "check_id", "cursor", "limit"},
     "outcome_live": {"workspace_id", "commit"},
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
-    "stack_positions": {"topic_id", "message_ids", "position_format"},
+    "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
     "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
@@ -433,6 +433,8 @@ def _view_arguments(name, args):
     if name == "topic_messages" and (args.get("audience", "all") not in ("all", "reader")
                                       or args.get("direction", "after") not in ("before", "after")):
         raise Refusal("INVALID_ARGUMENT", "Invalid message audience or direction")
+    if name == "stack_positions" and type(args.get("reading", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "reading is true or false")
     if name == "topic_messages" and args.get("items") not in (None, "open"):
         raise Refusal("INVALID_ARGUMENT", "items is \"open\" or absent")
     if name == "stack_namer" and type(args.get("include_examples", False)) is not bool:
