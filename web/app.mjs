@@ -7812,10 +7812,19 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    captureSend: (_p, field) => captureDossierSend(null, field),
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
+      if (item.sourceRef?.kind === 'topic') {
+        const gesture = readingGesture;
+        dossierSends.set(item, (id, current) => {
+          if (!current() || readingGesture !== gesture) return;
+          const entry = messageEntries.get(id);
+          if (!entry || !$('messages').contains(entry)) return;
+          revealLanding(cardIn(entry));
+          rememberListAnchor(true);
+        });
+      }
       keepPendingReplySource(item);
       return true;
     },
