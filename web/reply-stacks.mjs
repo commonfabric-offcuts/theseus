@@ -385,7 +385,7 @@ function sentRow(state, stack, level) {
 }
 
 function readingReply(state, sent, kept) {
-  return item => state.reading.has(item.id) || Boolean(sent && (item.id === sent || kept(item)));
+  return item => item.id === state.heldReply || state.reading.has(item.id) || Boolean(sent && (item.id === sent || kept(item)));
 }
 
 function archiveRows(state) {
@@ -2021,7 +2021,7 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
     ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
   const held = item => {
     const entry = byId.get(item.id);
-    return state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
+    return item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
   };
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
@@ -2273,7 +2273,8 @@ function paintStack(section, stack, byId, context) {
     ? [{ kind: 'join', item: row.item, join: stack.joins.get(row.item.id) }, row] : [row];
   const exchangeRows = grouped?.rows.flatMap(row => {
     if (row.kind === 'reply') return withJoin(row);
-    const displayed = row.items.some(item => state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true);
+    const displayed = row.items.some(item => item.id === state.heldReply ||
+      state.writing.has(item.id) || item.yours?.note === true || item.yours?.reply === true);
     if (displayed) { grouped.view.open.add(row.id); row.open = true; }
     const members = row.items.map(item => ({ kind: 'reply', item, exchange: row.id, exchangeHidden: !row.open }));
     return [{ kind: 'exchange', row }, ...(row.open ? editMarkerRows(members.flatMap(withJoin), { ...stack, replies: row.items }, null) : members)];
@@ -2355,7 +2356,8 @@ function paintStack(section, stack, byId, context) {
     if (row.kind === 'reply') {
       const item = row.item;
       const extraClosed = !arrival && item.dossier_layout_extra && !drawnOpen && !state.only &&
-        item.id !== sent && !state.peeked.has(item.id) && !state.writing.has(item.id) && !item.yours?.note && !item.yours?.reply;
+        item.id !== sent && item.id !== state.heldReply &&
+        !state.peeked.has(item.id) && !state.writing.has(item.id) && !item.yours?.note && !item.yours?.reply;
       const hidden = !byId.get(item.id)?.dataset.windowReference && Boolean(row.arrivalHidden || row.exchangeHidden || extraClosed);
       const entry = exchangeEntryOf(byId, item, !hidden, context);
       entry.hidden = hidden;
@@ -2663,6 +2665,7 @@ export function arrangeStacks(list, messages, options = {}) {
     headerUnread: options.headerUnread,
     again: on?.arrange ?? (() => arrangeStacks(list, messages, options)) });
   if (on) state.on = on;
+  state.heldReply = state.on?.heldReply?.();
   const active = list.contains(doc.activeElement) ? doc.activeElement : null;
   const restoreFocus = keepArrangementFocus(doc, active);
   try {

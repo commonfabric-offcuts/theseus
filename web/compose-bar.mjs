@@ -15,6 +15,13 @@ const TYPING = 'textarea, input:not([type]), input[type=text], input[type=search
 // The keyboard is taken as up when the visible height falls by more than this
 // while a text field has focus: smaller changes are the browser's own bars.
 const KEYBOARD_MIN = 120;
+
+export function reducedWritingViewport(win, layoutHeight) {
+  const viewport = win.visualViewport;
+  if (viewport?.scale !== 1 || !win.matchMedia(PHONE).matches || layoutHeight - viewport.height <= KEYBOARD_MIN) return null;
+  return { height: viewport.height, width: viewport.width, frame: 0 };
+}
+
 const sendButton = root => root.querySelector(':scope > .compose-head')?.querySelector('.compose-send')
   ?? root.querySelector(':scope > .compose-send');
 const isNotebookChild = field => field?.hasAttribute?.('data-notebook-child-editor') === true;
