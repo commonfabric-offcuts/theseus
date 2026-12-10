@@ -548,7 +548,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             envelope = {}
         db = None
         fence = None
-        hold = WriteHold(self.path)
+        hold = WriteHold()
         try:
             if envelope.get("instance_id") != self.instance_id:
                 raise Refusal("INSTANCE_MISMATCH", "Command belongs to another instance")
@@ -591,7 +591,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             if previous is not None:
                 if previous["fingerprint"] != fingerprint or previous["writer_id"] != writer:
                     raise Refusal("OPERATION_PAYLOAD_MISMATCH", "This operation already names different content")
-                hold.rollback(db)
+                db.rollback()
+                hold.released()
                 return json.loads(previous["outcome"])
             self._check_send_reservation(db, actor, envelope, delegated=act)
             if writer is None:
@@ -641,7 +642,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                               and writer is None and identity["kind"] == "human"
                               and all(row["kind"] == "topic_open" for row in envelope["args"]["records"]))
             self._health_commit(db, now, content_unchanged=opening_sample, read_through=reading)
-            hold.commit(db)
+            db.commit()
+            hold.released()
             return receipt
         except Refusal as exc:
             return self._refusal(envelope, exc)
@@ -657,19 +659,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     "code": "DATABASE_BUSY", "message": "This attempt is busy; reconcile the original operation before retrying", "retryable": True})
             raise StoreError("Storage operation could not be completed") from exc
         finally:
-            try:
-                if db is not None:
-                    try:
-                        if db.in_transaction:
-                            hold.rollback(db)
-                    finally:
-                        db.close()
-            finally:
-                try:
-                    if fence is not None:
-                        fence.close()
-                finally:
-                    hold.publish('command')
+            if db is not None:
+                if db.in_transaction:
+                    db.rollback()
+                    hold.released()
+                db.close()
+            if fence is not None:
+                fence.close()
+            hold.publish(self.path, 'command')
 
     def view(self, actor, view_name, args, *, probe_passkey_helper=True):
         answer = self._view(actor, view_name, args)
@@ -791,7 +788,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         if between is not None:
             between()
         _write_wait(db)
-        hold = WriteHold(self.path)
+        hold = WriteHold()
         hold.begin(db)
         fence.verify()
         self._check_instance(db)
@@ -799,22 +796,21 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks)
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' else []
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args))
-        try:
-            if grows or first:
-                db.executemany("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
-                               "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
-                               [(actor, message_id, number) for message_id, number in grows])
-                db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
-                # Every commit keeps what is red with it (health.py), at the clock this run read.
-                self._health_commit(db, now, content_unchanged=True)
-                hold.commit(db)
+        if not grows and not first:
+            db.rollback()
+            hold.released()
+            hold.publish(self.path, 'read_exposure')
             return answer
-        finally:
-            try:
-                if db.in_transaction:
-                    hold.rollback(db)
-            finally:
-                hold.publish('read_exposure')
+        db.executemany("INSERT INTO message_exposures(actor_id,message_id,revision) VALUES (?,?,?) "
+                       "ON CONFLICT(actor_id,message_id) DO UPDATE SET revision=max(revision,excluded.revision)",
+                       [(actor, message_id, number) for message_id, number in grows])
+        db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
+        # Every commit keeps what is red with it (health.py), at the clock this run read.
+        self._health_commit(db, now, content_unchanged=True)
+        db.commit()
+        hold.released()
+        hold.publish(self.path, 'read_exposure')
+        return answer
 
     def _workspace(self, db, actor, workspace_id, organise=False):
         """The workspace actor may read (its owner and members), or with organise=True

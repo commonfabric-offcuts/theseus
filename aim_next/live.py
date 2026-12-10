@@ -4,10 +4,8 @@ import os
 from pathlib import Path
 import sqlite3
 import threading
-import time
 
 from .contract import StoreError
-from .database_contention import slow_write_revision
 from .effects_watch import NativeWatch, WatchError
 from .health import committed_health_light
 from . import delivery
@@ -18,7 +16,6 @@ from .store import StoreOpenError, _connect
 # The longest busy wait SQLite takes (milliseconds): the feed's read waits out
 # a writer's lock for as long as the writer holds it.
 LOCK_WAIT_MS = 2 ** 31 - 1
-WRITE_NOTICE_POLL_SECONDS = 5
 
 
 def person_snapshot(store, person):
@@ -187,7 +184,6 @@ class LiveFeed:
         try:
             # The watch is open before this first read, so no commit falls between them.
             dirty, due = True, None
-            write_check_at, write_revision, write_retry = time.monotonic(), None, False
             while True:
                 if dirty:
                     read = self._settled_seq()
@@ -202,27 +198,7 @@ class LiveFeed:
                         break
                     if self.health_due is None or due == self.due_told:
                         due = None
-                wait = self._until(due)
-                if self.health_due is not None:
-                    now = time.monotonic()
-                    if now >= write_check_at:
-                        write_check_at = now + WRITE_NOTICE_POLL_SECONDS
-                        revision = slow_write_revision(self.db_path)
-                        if write_retry or (revision is not None and revision != write_revision):
-                            told = self._due_came(delivery._now_ms())
-                            if told is False:
-                                break
-                            if told == "writes_pending":
-                                write_retry = True
-                            elif told not in ("early", "untold"):
-                                write_revision = revision
-                                write_retry = False
-                            if told == "settled":
-                                dirty = True
-                                continue
-                    write_wait = max(0, write_check_at - time.monotonic())
-                    wait = write_wait if wait is None else min(wait, write_wait)
-                result = self.watch.wait(wait)
+                result = self.watch.wait(self._until(due))
                 if self.stop_read in result["readable"]:
                     break
                 if self.watch.companion_moved:
@@ -236,8 +212,6 @@ class LiveFeed:
                     told = self._due_came(due)
                     if told is False:
                         break
-                    if told == "writes_pending":
-                        write_retry = True
                     # Told, or Core could not be told: either way the read after
                     # the next commit decides (an act moves the moment on).
                     if told != "early":
@@ -296,7 +270,7 @@ class LiveFeed:
                 stopped = self.stopped
         if stopped:
             return False
-        if status not in (None, "early", "writes_pending"):
+        if status not in (None, "early"):
             self.due_told = due
         return status if status is not None else "untold"
 
