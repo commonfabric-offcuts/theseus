@@ -1,6 +1,8 @@
 # Topic settings: fields set in place
 
-Topic settings (the gear beside a topic's title) has no form and no Save.
+Topic settings opens from the topic header’s ⋯ menu or the topic’s menu in the
+rail. It has no form and no Save. Closing returns focus to the menu’s control
+when it is still visible, or to the topic header’s ⋯ menu.
 A topic Ready for review also offers ✅ Done at its top, outside Topic
 settings (below).
 Four chips say where the topic stands, and Waiting adds a chip for each of

@@ -56,7 +56,8 @@ try {
         return controls.bottom <= outcome.top && outcome.bottom <= title.top;
       });
       assert.ok(eyebrow, 'the outcome name sits between the controls and the title');
-      for (const selector of ['#new-message', '#settings-open', '#topic-menu']) {
+      assert.equal(await header.locator('#settings-open').count(), 0);
+      for (const selector of ['#new-message', '#topic-menu']) {
         const box = await header.locator(selector).boundingBox();
         assert.ok(box?.width >= 44 && box.height >= 44, selector);
       }

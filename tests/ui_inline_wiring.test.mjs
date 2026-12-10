@@ -322,7 +322,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
-  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor,
+  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
     inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
     useLive(value) { live = value; },
     inline(callbacks, options) { return new InlineComposer(callbacks, options); },
@@ -4390,9 +4390,8 @@ test('the outcomes page an owner lands on says so too, and reads the wakes again
   assert.equal(f.get('wakes-status').hidden, true);
 });
 
-// The top of a topic (r21 item 8): its note is the subtitle, the old hint is
-// never written there, the gear opens Topic settings, and a topic the reader
-// can no longer see shows neither gear nor open settings.
+// The topic subtitle shows its note. Topic settings follows the topic's access.
+// Keep the case name used by the release comparison.
 test('a topic page shows its note under the title, never the old hint, and its gear goes with the topic', async () => {
   const HINT = 'Open a message to read, quote, reply, or keep a private note.';
   const f = fixture();
@@ -4402,10 +4401,10 @@ test('a topic page shows its note under the title, never the old hint, and its g
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   await f.initialize();
-  const subtitle = f.get('topic-description'), gear = f.get('settings-open');
+  const subtitle = f.get('topic-description'), menu = f.get('topic-menu');
   const words = () => subtitle.children.map(node => typeof node === 'string' ? node : node.textContent).join('');
   assert.equal(f.get('topic-title').textContent, 'Fixture');
-  assert.deepEqual([words(), subtitle.hidden, gear.hidden], ['Each release and what comes next', false, false]);
+  assert.deepEqual([words(), subtitle.hidden, menu.hidden], ['Each release and what comes next', false, false]);
   assert.notEqual(subtitle.textContent, HINT, 'the hint is not written when the topic opens');
   // A fresh view of the topic repaints the subtitle, and never writes the hint.
   Object.assign(f.views, { topic: { ...f.topic, version: 2, state: 'done' }, participants: [] });
@@ -4416,15 +4415,14 @@ test('a topic page shows its note under the title, never the old hint, and its g
   Object.assign(f.views, { topic: { ...f.topic, version: 1, state: 'active' }, participants: [] });
   f.paintViews('topic');
   assert.equal(words(), 'Done Ongoing: each release and what comes next', 'the subtitle keeps the newest topic seen');
-  // The gear opens Topic settings; a topic that becomes unavailable closes it and hides the gear.
-  gear.handlers.click();
+  assert.equal(f.runTopicMenuAction(f.topic, 'settings', menu), true);
   assert.equal(dialog.open, true);
   await f.checkAvailability(async name => name === 'topic' ? { instance_id: 'fixture', topic: f.topic } : f.state(), () => true);
-  assert.deepEqual([gear.hidden, dialog.open, f.get('topic-title').textContent], [true, false, 'Topic unavailable']);
-  // On a conversation, which refuses every change Topic settings makes, there is no gear.
+  assert.deepEqual([menu.hidden, dialog.open, f.get('topic-title').textContent], [true, false, 'Topic unavailable']);
+  // Conversations don't have the topic overflow.
   Object.assign(f.views, { topic: { ...f.topic, version: 3, kind: 'conversation' }, participants: [] });
   f.paintViews('topic');
-  assert.equal(gear.hidden, true);
+  assert.equal(menu.hidden, true);
 });
 
 // A start that fails was recovered by the Refresh button; now it says why with
@@ -5487,7 +5485,7 @@ test('835 legacy conversation links resolve to the ordinary topic with its actua
   assert.equal(f.owners().registry.inline.topic.id,'t1');
   assert.equal(f.owners().registry.inline.editors.reply.context.topicId,'t1');
   assert.equal(f.owners().registry.inline.editors.reply.draft.body,'kept');
-  assert.equal(f.get('settings-open').hidden,true,'Core still refuses conversation settings');
+  assert.equal(f.get('topic-menu').hidden,true,'Core still refuses conversation settings');
   assert.equal(f.get('topic-title').textContent,'Fixture');
   assert.equal(f.get('conversation-show').children.length,0);
   assert.equal(f.get('conversation-row').children.length,0);
