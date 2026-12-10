@@ -5332,6 +5332,9 @@ test('item 655 B2 freshness follows unloaded rename clear join split and loaded 
 
 test('item 932 remote question state invalidates acts without painting an unloaded dossier', async () => {
   const { f, p, source } = await starred655();
+  source.question = { state: 'waiting', waiting_on: ['fixture-person'], can_answer_by_reply: true };
+  const repaints = [];
+  f.reader.paintChoice = () => repaints.push(source.question.state);
   await f.present(p);
   f.enableFreshness({});
   const invalidations = [];
@@ -5340,6 +5343,7 @@ test('item 932 remote question state invalidates acts without painting an unload
   await assert.doesNotReject(f.fresh.options.refresh('question:' + source.source_ref.id, 1,
     async name => { assert.equal(name, 'source'); return { ...source, question }; }, () => true));
   assert.equal(source.question.state, 'resolved', 'the open Reader learns its exact source');
+  assert.deepEqual(repaints, ['resolved'], 'the composer updates when the question can no longer be answered');
   assert.deepEqual(invalidations, [['acts', 0, true]], 'the view redraw follows ordinary freshness instead of a direct paint');
 });
 

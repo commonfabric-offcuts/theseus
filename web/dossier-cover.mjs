@@ -744,12 +744,18 @@ function paintReaderWaits(doc, sheet, area, readerWaits, receipts) {
 function commitWait(doc, state, source, focusWithin) {
   const active = doc.activeElement;
   const focused = focusWithin.contains?.(active);
-  return (words, replyId = null) => {
+  return (words, replyId = null, atMs = null) => {
     if (!state.sheet?.isConnected) return;
     const returnFocus = focused && (doc.activeElement === active ||
       (doc.activeElement === doc.body && (active.disabled || !active.isConnected)));
     if (state.receipts.has(source.sourceId)) return;
-    const node = element(doc, 'span', 'cover-reader-wait cover-wait-receipt', `✓ ${words} · You · just now`);
+    const node = element(doc, 'span', 'cover-reader-wait cover-wait-receipt');
+    if (atMs === null) node.textContent = `✓ ${words} · You · just now`;
+    else {
+      const label = element(doc, 'span', '', `✓ ${words} · `);
+      label.append(timeNode(atMs, doc));
+      node.append(label);
+    }
     node.setAttribute('role', 'status');
     state.receipts.set(source.sourceId, { ...source, node });
     state.settled.set(source.sourceId, source.revision);
@@ -1125,6 +1131,16 @@ export function coverSheet(doc, cover, context, previous = null) {
     const afterAnswer = waitContext.answering;
     if (inBlock) {
       waitContext.defaultFirst = true;
+      if (coverActions?.replyToChoice) {
+        waitContext.otherLabel = 'Other…';
+        waitContext.otherReply = (ask, opener) => {
+          const recorded = commitWait(doc, waitState, order, row);
+          return coverActions.replyToChoice(ask, opener, result => {
+            const answer = result?.answered_ask;
+            if (answer?.id === ask.ask_id && Number.isSafeInteger(answer.at_ms)) recorded('You answered', null, answer.at_ms);
+          });
+        };
+      }
       waitContext.committing = () => {
         const recorded = commitWait(doc, waitState, order, row);
         return ({ result: { choice } }) => recorded(choice.option, choice.reply_id);
