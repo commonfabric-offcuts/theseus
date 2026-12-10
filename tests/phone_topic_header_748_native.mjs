@@ -73,13 +73,19 @@ try {
       assert.equal((await wait.boundingBox()).height, 40);
       assert.equal(await bar.getByText('Ready for review', { exact: true }).isVisible(), false);
       assert.match(await wait.innerText(), /for you/);
-      assert.ok(await bar.evaluate(node => {
+      const controlsFit = () => bar.evaluate(node => {
         const bounds = node.getBoundingClientRect();
-        const buttons = Array.from(node.querySelectorAll('[role="tab"], .topic-header-wait, .mark-done'))
-          .map(item => item.getBoundingClientRect()).sort((a, b) => a.left - b.left);
-        return buttons.every((box, index) => box.left >= bounds.left &&
-          box.right <= bounds.right && (!index || buttons[index - 1].right <= box.left));
-      }), 'the tabs, wait count and Done all fit without overlapping');
+        const style = getComputedStyle(node);
+        const left = bounds.left + parseFloat(style.paddingLeft);
+        const right = bounds.right - parseFloat(style.paddingRight);
+        const buttons = Array.from(node.querySelectorAll(
+          '[role="tab"], .topic-header-wait, .mark-done, .topic-header-compact'))
+          .map(item => item.getBoundingClientRect()).filter(box => box.width > 0).sort((a, b) => a.left - b.left);
+        const words = node.querySelector('.topic-header-wait').lastElementChild;
+        return words.clientWidth >= words.scrollWidth && buttons.every((box, index) => box.left >= left - 0.5 &&
+          box.right <= right + 0.5 && (!index || buttons[index - 1].right <= box.left));
+      });
+      assert.ok(await controlsFit(), 'the tabs, wait count and Done all fit without overlapping');
       await page.screenshot({ path: join(output, label + '-rest.png') });
 
       await topics.tap();
@@ -142,6 +148,7 @@ try {
       assert.equal(await bar.getByRole('tab', { name: 'Feed' }).locator('svg').isVisible(), false);
       assert.equal(await wait.locator('.topic-header-wait-detail').isVisible(), false);
       assert.ok(await done.isVisible());
+      assert.ok(await controlsFit(), 'the pinned title yields room to the full wait count and Done');
       const barBox = await pinned.boundingBox();
       const clearance = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop));
       assert.equal(barBox.height + barBox.y, clearance);

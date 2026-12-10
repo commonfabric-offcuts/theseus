@@ -1481,6 +1481,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   text-overflow: ellipsis;
 }
 .topic-header-bar[data-phone] .topic-header-compact { max-inline-size: 112px; min-block-size: 44px; font-size: 14.5px; }
+.topic-header-bar[data-phone][data-pinned] .topic-header-actions { flex: none; }
 .topic-header-bar[data-phone][data-pinned] :is(.topic-header-tabs svg, .topic-header-wait-detail) { display: none; }
 @container (max-width: 350px) {
   .topic-header-bar[data-phone]:has(.topic-header-wait:not([hidden]) + .topic-header-review:not([hidden])) .topic-header-tabs svg {
