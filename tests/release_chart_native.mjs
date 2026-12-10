@@ -8,7 +8,8 @@ import { once } from 'node:events';
 const [output, engine = 'chromium', scale = 'small', chartMode = 'legacy'] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine) && ['small', 'large'].includes(scale) &&
   ['legacy', 'schema', 'audit', 'audit-partial', 'forecast', 'forecast-short', 'forecast-sparse', 'forecast-sparse-short',
-    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises', 'lead-split'].includes(chartMode));
+    'forecast-waits', 'forecast-person', 'forecast-terminal', 'calendar-day', 'day-waiting', 'day-promises', 'lead-split',
+    'rollback'].includes(chartMode));
 const terminal = chartMode === 'forecast-terminal' || process.env.AIM_RELEASE_CHART_TYPE === 'terminal';
 await mkdir(output, { recursive: true });
 const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
@@ -135,6 +136,19 @@ try {
       const cards = cover.locator('figure');
       assert.equal(await cards.count(), 2);
       const gap = cards.first(), lead = cards.nth(1);
+      if (chartMode === 'rollback') {
+        for (const card of [gap, lead]) {
+          const mark = card.getByRole('button', { name: /Rollback of Release \d+ to Release \d+/ });
+          assert.match(await mark.locator('.chart-label').first().textContent(), /^↶ \d+$/);
+          if (phone) await mark.tap();
+          else await mark.hover();
+          await card.locator('.chart-readout').filter({ hasText: 'Rollback of Release' }).waitFor();
+        }
+        await cover.screenshot({ path: join(output, `${width}-${colorScheme}-rollback.png`) });
+        assert.deepEqual(pageErrors, []);
+        report.cases.push({ width, colorScheme, firstCardMs, requests });
+        continue;
+      }
       if (terminal && chartMode !== 'day-waiting') {
         if (phone) await page.locator('#rail-open').tap();
         await page.getByRole('group', { name: 'Type', exact: true }).getByRole('button', { name: 'Terminal' }).click();

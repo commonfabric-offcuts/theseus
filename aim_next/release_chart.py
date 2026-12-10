@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .cover_values import STANDS_CHARS
 from .delivery import _now_ms
+from .releases import rollback_words
 
 VISIBLE_RELEASES = 40
 DAY_RELEASES = 12
@@ -289,6 +290,8 @@ def _audit_words(items):
 
 def _release_passage(row, predicted):
     fields = [f"Release {row['release']}"]
+    if 'rollback' in row:
+        fields.append(row['rollback'])
     if predicted is not None:
         difference = (row['deployed_ms'] - predicted) / MINUTE_MS
         result = 'on time' if difference == 0 else f'{_minutes(abs(difference))} {"late" if difference > 0 else "early"}'
@@ -318,6 +321,8 @@ def _whole_time(elapsed_ms):
 
 def _lead_passage(row):
     fields = [f"Release {row['release']}"]
+    if 'rollback' in row:
+        fields.append(row['rollback'])
     if row['lead_minutes'] is not None:
         fields.append(f"Lead time {_whole_time(round(row['lead_minutes'] * MINUTE_MS))}")
     for item in row['items']:
@@ -354,7 +359,10 @@ def _projected_passage(row):
 
 
 def _chart_fence(data):
-    words = _chart_json(data)
+    # Rollback words use the existing saved passages. Readers that predate
+    # this marker can still parse its chart and display the literal labels.
+    rows = [{key: value for key, value in row.items() if key != 'rollback'} for row in data['releases']]
+    words = _chart_json(dict(data, releases=rows))
     day = data.get('day') if data['version'] == 6 else None
     window = data.get('range')
     day_visible = day and day.get('time_zone') and (
@@ -524,6 +532,9 @@ def snapshot(view, workspace, *, version=4, previous_stands='', release_day=None
         releases.append({'release': record['release'], 'deployed_ms': deployed, 'gap_minutes': gaps[index],
                          'median_10_minutes': median(recent_gaps) if recent_gaps else None,
                          'lead_minutes': max(known_leads, default=None), 'items': shipped})
+        rollback = rollback_words(record)
+        if rollback:
+            releases[-1]['rollback'] = rollback
         step = schema_step(record)
         if step is not None:
             releases[-1]['schema_step'] = step

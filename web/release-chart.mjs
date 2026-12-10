@@ -490,6 +490,8 @@ function trackMark(doc, chart, readout, { passages, button, times, quoteTimes, t
   });
 }
 
+const isRollbackLabel = words => /^Release \d+ · Rollback of Release \d+ to Release \d+ · /.test(words);
+
 function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, forecast, lead) {
   const boundary = rows.length * SLOT;
   const right = boundary + (forecast?.rows.length ?? 0) * SLOT;
@@ -541,7 +543,8 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
       point.append(svg(doc, 'rect', { class: 'release-chart-prediction-tick', x: x - PREDICTION_WIDTH / 2,
         y: y(Math.max(0, gap)) - 2, width: PREDICTION_WIDTH, height: 4, 'aria-hidden': 'true' }));
     }
-    point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' }, String(row.release)),
+    const tick = isRollbackLabel(labels[index]) ? `↶ ${row.release}` : String(row.release);
+    point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' }, tick),
       svg(doc, 'text', { class: 'chart-label muted', x, y: BOTTOM + 26, 'text-anchor': 'middle' }, axisTime(row.deployed_ms)));
     if (held) {
       const center = BOTTOM + 38;
@@ -1121,7 +1124,10 @@ export function releaseChart(source, doc, offset = null, askRefs = []) {
     const lead = !rolling && data.lead_split ? leadPlot(rows) : null;
     const cap = lead?.cap ?? defaultCap;
     const plotPassages = lead ? leadPassages : passages;
-    const plotLabels = lead ? rows.map(leadLabel) : labels;
+    const plotLabels = lead ? rows.map(row => {
+      const saved = leadPassages.get(String(row.release))?.text;
+      return isRollbackLabel(saved) ? saved : leadLabel(row);
+    }) : labels;
     const card = doc.createElement('figure');
     card.className = 'chart-card';
     const heading = doc.createElement('figcaption');

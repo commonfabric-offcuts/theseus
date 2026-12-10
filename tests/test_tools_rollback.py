@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+from unittest import mock
+
+from aim_next import admin
+from aim_next.contract import Refusal
+from aim_next.profile import write_profile
+from aim_next.store import SCHEMA_VERSION
+from deploy_test_fixtures import FakeHost, page, release, summary
+from reader_fixture import ReaderCase
+from test_pipeline_steering import PipelineCase
+from tools import deploy
+
+
+class RollbackCase(ReaderCase):
+    """The release ledger and Git repository are real, with a fixture-only runtime."""
+
+    on, add, stages, build_topic = PipelineCase.on, PipelineCase.add, PipelineCase.stages, PipelineCase.build_topic
+
+    def setUp(self):
+        super().setUp()
+        self.root = Path(self.temp.name).resolve()
+        self.live = self.root / "live"
+        self.live.mkdir()
+        self.env = dict(os.environ, GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0")
+        self.git("init", "-q")
+        self.git("config", "user.name", "Rollback fixture")
+        self.git("config", "user.email", "rollback@example.invalid")
+        (self.live / "aim_next").mkdir()
+        (self.live / "aim_next" / "store.py").write_text(f'SCHEMA_VERSION = "{SCHEMA_VERSION}"\n')
+        (self.live / "aim_next" / "releases.py").touch()
+        (self.live / "web").mkdir()
+        self.before = self.commit("Known good", "before")
+        self.after = self.commit("Problem release", "after")
+        remote = self.root / "remote.git"
+        self.git("clone", "--bare", "-q", str(self.live), str(remote))
+        self.git("push", str(remote), "HEAD:refs/heads/release/fixture")
+        self.git("remote", "add", "origin", str(remote))
+
+        self.profile = self.root / "operator.json"
+        write_profile(self.profile, str(self.path.resolve()), "test-instance", "owner", binding=self.binding)
+        self.settings = self.root / "deploy.json"
+        self.settings.write_text(json.dumps({
+            "live": str(self.live), "instance": str(self.root), "server_profile": self.profile.name, "port": 5192,
+            "runner_id": "fixture", "runner_profile": self.profile.name, "routes": "routes.json",
+            "release_branch": "release/fixture", "repository": "example/fixture", "pipeline_outcome": "w1",
+            "pipeline_instance": "test-instance", "pipeline_profile": str(self.profile),
+        }))
+        self.config = deploy.load_config(self.settings)
+        self.summary = self.root / "summary.json"
+        self.evidence = self.root / "rollback-evidence"
+        self.output = io.StringIO()
+        self.host = FakeHost(self.config, spelled_as_deployed=True)
+        self.started = []
+        self.killed = []
+        self.fail_record = False
+        for kind, pid in [("server", 111), ("runner", 222)]:
+            self.run_record(self.root / ("run-%s-01" % kind), pid, self.after)
+        self.store.record_release(release(19, self.before))
+        self.store.record_release(release(20, self.after, [10], previous=self.before))
+        self.summary.write_text(json.dumps(summary(commit=self.before)))
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.live), *args], capture_output=True, text=True,
+                              env=self.env, check=True).stdout.strip()
+
+    def commit(self, title, words):
+        (self.live / "web" / "fixture.txt").write_text(words)
+        self.git("add", ".")
+        self.git("commit", "-qm", title)
+        return self.git("rev-parse", "HEAD")
+
+    def rows(self):
+        return self.store.view("owner", "releases", {})["items"]
+
+    def run_record(self, folder, pid, revision):
+        folder.mkdir()
+        (folder / "pid.json").write_text(json.dumps({
+            "pid": pid, "identity": "Thu Nov  5 15:02:31 2026     process %s" % pid,
+        }))
+        (folder / "launch.json").write_text(json.dumps({"revision": revision, "at": deploy.now()}))
+        (folder / "stdout.log").write_text('{"status":"stopped"}\n')
+
+    def run_host(self, argv, **kw):
+        if argv[0] == "git":
+            env = dict(kw.pop("env", self.env), GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0")
+            return subprocess.run(argv, capture_output=True, text=True, env=env, **kw)
+        if "releases" in argv:
+            return subprocess.CompletedProcess(argv, 0, page(*self.rows()), "")
+        if "record-release" in argv:
+            out, err = io.StringIO(), io.StringIO()
+            code = admin.main(argv[4:], stdout=out, stderr=err)
+            return subprocess.CompletedProcess(argv, code, out.getvalue(), err.getvalue())
+        return self.host(argv, **kw)
+
+    def start(self, config, revision, argv, run_dir, previous):
+        pid = 400 + len(self.started)
+        self.started.append(pid)
+        self.run_record(run_dir, pid, revision)
+        if run_dir.name.startswith("run-server"):
+            self.host.servers = [pid]
+        else:
+            self.host.runners = []
+            self.host.supervisors, self.host.children = [pid], [(pid + 100, pid)]
+        return mock.Mock(pid=pid, poll=lambda: None)
+
+    def invoke(self, argv):
+        standby = mock.Mock(status=200, read=lambda: b'{}')
+        writer = (mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", "fixture write interruption"))
+                  if self.fail_record else deploy.write_rollback_record)
+        with mock.patch.object(deploy, "run", self.run_host), \
+                mock.patch.object(deploy, "write_rollback_record", writer), \
+                mock.patch.object(deploy.os, "kill", lambda pid, sig: self.killed.append(pid)), \
+                mock.patch.object(deploy, "wait_exit", return_value="exited"), \
+                mock.patch.object(deploy, "start", self.start), \
+                mock.patch.object(deploy, "wait_line", side_effect=['{"status":"ready"}', '{"event":"acquired"}']), \
+                mock.patch.object(deploy.urllib.request, "urlopen", return_value=standby), \
+                mock.patch.object(deploy, "runner_policy", return_value={"kind": "restart", "prepared_source": None}), \
+                redirect_stdout(self.output), redirect_stderr(self.output):
+            checked = [] if "--prepare" in argv else ["--release-check", str(self.summary)]
+            return deploy.main([*argv, "--config", str(self.settings), *checked])
+
+    def rollback(self, *flags):
+        return self.invoke(["rollback", "20", "19", str(self.evidence), *flags])
+
+    def test_an_emergency_restored_tree_gets_a_rollback_record_and_the_next_release(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.git("checkout", "-q", "--detach", self.before)
+        (self.root / "run-server-01" / "launch.json").write_text(json.dumps({
+            "revision": self.before, "at": deploy.now(),
+        }))
+        self.assertEqual(self.rollback("--prepare"), 0, self.output.getvalue())
+        expected = json.loads((self.evidence / "00-rollback.json").read_text())["commit"]
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.before)
+        self.assertEqual(self.started, [])
+        self.summary.write_text(json.dumps(summary(commit=expected)))
+        self.assertEqual(self.rollback("--chart", self.opening["id"], str(self.profile)), 0, self.output.getvalue())
+        restored, bad, old = self.rows()
+        sha = restored["commit"]
+        self.assertEqual(restored["release"], 21)
+        self.assertEqual((bad["commit"], old["commit"]), (self.after, self.before))
+        self.assertEqual(self.git("rev-parse", "HEAD"), sha)
+        self.assertEqual(self.git("rev-parse", sha + "^"), self.after)
+        self.assertEqual(self.git("rev-parse", sha + "^{tree}"), self.git("rev-parse", self.before + "^{tree}"))
+        self.assertEqual(self.git("ls-remote", "origin", "refs/heads/release/fixture").split()[0], sha)
+        self.assertEqual(restored["measurements"]["rollback"], {
+            "from_release": 20, "to_release": 19, "target_commit": self.before,
+        })
+
+        words = self.store.view("owner", "dossier_cover", {"message_id": self.opening["id"]})["cover"]["stands"]
+        self.assertIn("Release 21 · Rollback of Release 20 to Release 19 ·", words)
+        self.assertNotIn('"rollback":', words, "existing chart readers retain their payload shape")
+
+        started = self.started[:]
+        self.assertEqual(self.rollback(), 0, self.output.getvalue())
+        self.assertEqual(self.started, started)
+        self.assertEqual(self.rows(), [restored, bad, old])
+
+        next_sha = self.git("commit-tree", self.git("rev-parse", self.after + "^{tree}"), "-p", sha, "-m", "Follow-up")
+        self.summary.write_text(json.dumps(summary(commit=next_sha)))
+        self.assertEqual(self.invoke([next_sha, str(self.root / "next-evidence"), "--no-items"]), 0, self.output.getvalue())
+        self.assertEqual((self.rows()[0]["release"], self.rows()[0]["commit"], self.rows()[0]["previous"]),
+                         (22, next_sha, sha))
+
+    def test_a_record_write_failure_reuses_the_verified_time_and_commit(self):
+        self.fail_record = True
+        self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.assertIn("the record of release 21 was not written", self.output.getvalue())
+        self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+        candidate = self.git("rev-parse", "HEAD")
+        verified = json.loads((self.evidence / "10-verify.json").read_text())
+        started = self.started[:]
+        self.fail_record = False
+        later = self.git("commit-tree", self.git("rev-parse", candidate + "^{tree}"), "-p", candidate, "-m", "Later")
+        self.summary.write_text(json.dumps(summary(commit=later)))
+        self.assertEqual(self.invoke([later, str(self.root / "ordinary"), "--no-items", "--dry-run"]), 1, self.output.getvalue())
+        self.assertIn("a forward rollback is live without its ledger entry", self.output.getvalue())
+        self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+        self.assertEqual(self.rollback(), 0, self.output.getvalue())
+        self.assertEqual((self.rows()[0]["commit"], self.rows()[0]["deployed_at"]),
+                         (candidate, verified["deployed_at"]))
+        self.assertEqual(self.started, started)
+
+    def test_a_missing_verdict_keeps_the_existing_release(self):
+        self.summary.write_text(json.dumps(summary(commit=self.before, failed=["python-units"])))
+        self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.assertIn("the release check has not passed", self.output.getvalue())
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.after)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.killed, [])
+        self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+
+    def test_the_deploy_and_rollback_commands_share_the_same_instance_lock(self):
+        with deploy.release_operation(self.config):
+            self.assertEqual(self.rollback(), 1, self.output.getvalue())
+            self.assertEqual(self.invoke([self.after, str(self.root / "restart")]), 1, self.output.getvalue())
+        self.assertIn("another release operation is running", self.output.getvalue())
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.killed, [])
+
+    def test_an_open_pipeline_release_blocks_the_ledger_write(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "wait", "name": "Wait"},
+                    {"stage_id": "combine", "name": "Combine", "scope": "release"})
+        self.build_topic("t-work")
+        item = self.add("Unrelated queued work", section="now", size="small")
+        piece = self.committed(self.command("pipeline.piece_start", {"numbers": [item], "topic_id": "t-work", "stage_id": "build"},
+                                            {"workspace_id": "w1"}))["piece_id"]
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"},
+                                    {"piece_id": piece}))
+        self.committed(self.command("pipeline.combine", {"release_number": 21, "piece_ids": [piece], "topic_id": "t-work"},
+                                    {"workspace_id": "w1"}))
+        with self.assertRaises(Refusal) as stopped:
+            self.store.record_release(release(21, "c" * 40, previous=self.after, source="deploy", measurements={
+                "rollback": {"from_release": 20, "to_release": 19, "target_commit": self.before},
+            }))
+        self.assertEqual(stopped.exception.code, "RELEASE_OPEN")
+        self.assertEqual([row["release"] for row in self.rows()], [20, 19])

@@ -148,6 +148,18 @@ def release_item(row):
             "hosted_judgment": None if row["hosted_judgment"] is None else json.loads(row["hosted_judgment"])}
 
 
+def rollback_words(record):
+    measurements = record.get("measurements")
+    mark = measurements.get("rollback") if isinstance(measurements, dict) else None
+    if not isinstance(mark, dict):
+        return None
+    source, target, commit = mark.get("from_release"), mark.get("to_release"), mark.get("target_commit")
+    if (type(source) is int and type(target) is int and 0 < target < source < 2 ** 31
+            and record.get("release") == source + 1 and isinstance(commit, str) and COMMIT.fullmatch(commit)):
+        return f"Rollback of Release {source} to Release {target}"
+    return None
+
+
 SAME = ("commit_sha", "previous_sha", "deployed_at", "deployed_ms", "items", "measurements", "source", "evidence")
 
 
@@ -162,6 +174,20 @@ def write_release(db, record, now_ms):
             return release_item(existing), False
         raise Refusal("RELEASE_EXISTS", "Release %d already records commit %s differently; a record never changes"
                       % (existing["number"], row["commit_sha"]))
+    measurement = record.get("measurements") or {}
+    if "rollback" in measurement:
+        if not rollback_words(record) or record["items"] or record["source"] != "deploy":
+            _refuse("A rollback must name its source, earlier target, and new release number, with no shipped items")
+        mark = measurement["rollback"]
+        latest = db.execute("SELECT max(number) FROM releases").fetchone()[0]
+        target = db.execute("SELECT commit_sha FROM releases WHERE number=?", (mark["to_release"],)).fetchone()
+        if latest != mark["from_release"] or not target or target["commit_sha"] != mark["target_commit"]:
+            raise Refusal("RELEASE_CHANGED", "The rollback source or target has changed")
+        workspace = release_workspace_id(db)
+        if workspace:
+            from .pipeline import open_release
+            if open_release(db, workspace):
+                raise Refusal("RELEASE_OPEN", "Resolve the open release before recording a rollback")
     number = row["number"]
     if number is None:
         latest = db.execute("SELECT max(number) FROM releases").fetchone()[0]

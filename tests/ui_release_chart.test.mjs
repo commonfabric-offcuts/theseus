@@ -96,6 +96,26 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   assert.equal(oldCover.querySelectorAll('.release-chart-stop').length, 80);
 });
 
+test('both chart stops mark a recorded rollback and preserve its literal passage', () => {
+  const rolledBack = row(21);
+  const data = { ...snapshot([rolledBack]), version: 6, lead_split: true, day_predictions: [],
+    day: { at_ms: rolledBack.deployed_ms, items_left: 0, shipped_items: 0, pace_per_hour: 0,
+      recent_releases: [], up_next: [], expected_ms: null, slow_ms: null } };
+  const passage = 'Release 21 · Rollback of Release 20 to Release 19 · No pipeline items';
+  const original = fence(data);
+  const stands = original.slice(0, -3) + 'Release passages\n' + passage +
+    '\nLead time passages\n' + passage + '\n' + original.slice(-3);
+  const cover = coverSheet(chartDocument(), { stands, revision: 4, root_id: 'root', waiting: [] }, { nameOf: id => id });
+  const points = cover.querySelectorAll('.release-chart-stop');
+  assert.equal(points.length, 2);
+  for (const point of points) {
+    assert.equal(point.getAttribute('aria-label'), passage);
+    assert.ok(point.querySelectorAll('.chart-label').some(label => label.text === '↶ 21'));
+    const { start, end } = releaseChartQuoteSpan(point).span;
+    assert.equal(stands.slice(start, end), passage);
+  }
+});
+
 test('split lead chart keeps the gap passage, breaks an outlier and shows unknown records without guessing', () => {
   const unit = 60000;
   const measured = (release, elapsed, built) => {
