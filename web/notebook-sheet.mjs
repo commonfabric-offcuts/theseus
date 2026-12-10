@@ -265,6 +265,7 @@ export class NotebookSheet {
     page.surfaceChanged = () => this.paintHeader(page);
     page.presentStatus = (...args) => this.presentStatus(page, ...args);
     page.revisionShown = () => this.revised(page);
+    page.retryPageRead = () => this.readPage(page, this.serial);
     page.keyScope = target => !this.docked || this.dialog.contains(target);
     page.leavePane = way => this.showing && this.docked && panes.step('notebook', way, this.doc);
     page.sheetTitle = page.header.title;

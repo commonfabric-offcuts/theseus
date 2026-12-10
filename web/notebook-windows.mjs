@@ -226,6 +226,10 @@ class NotebookWindow {
     page.leavePane = null;
     page.closeDeleted = () => owner.close(this, { deleted: true });
     page.revisionShown = () => owner.saw(this);
+    page.retryPageRead = () => {
+      page.readAt = undefined;
+      return owner.saw(this);
+    };
     page.menuCurrent = () => this.current();
     page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
     page.surfaceChanged = () => this.paint();
@@ -567,7 +571,7 @@ export class NotebookWindows {
     const live = () => page.menuCurrent() && page.readAt === revision;
     const say = words => {
       if (!live()) return;
-      entry.page.say(words, 'attention', () => { page.readAt = undefined; return this.saw(entry); });
+      page.say(words, 'attention', () => page.retryPageRead());
     };
     let since;
     try { since = await this.readPage(source); }
