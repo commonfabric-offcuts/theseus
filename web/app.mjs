@@ -5174,7 +5174,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
 }
 
 const rowChoiceSends = new Set();
-async function sendCoverChoices({ wait, topicId }, body, opener, current) {
+async function sendCoverChoices({ wait, topicId }, body, opener, current, submission) {
   const id = wait.ask_id;
   if (!current() || !coverActionAvailable(topicId) || rowChoiceSends.has(id)) return;
   rowChoiceSends.add(id);
@@ -5191,7 +5191,7 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current) {
       reader.notice('This Ask changed. Return to the cover for the current choices.');
       return;
     }
-    await reader.sendCoverChoices(ref, body);
+    return await reader.sendCoverChoices(ref, body, submission);
   } finally {
     rowChoiceSends.delete(id);
   }

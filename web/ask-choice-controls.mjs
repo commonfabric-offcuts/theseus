@@ -1,7 +1,8 @@
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
-import { answerFeedback, startAnswerFeedback, finishAnswerFeedback, answerRefusal } from './answer-feedback.mjs';
+import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
+  answerRefusal, paintAnswerMark, paintAnswerStatus } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 const exactOperation = (receipt, request) => receipt?.instance_id === request.instance_id &&
@@ -51,6 +52,9 @@ export class AskChoices {
       this.staleStates.delete(keyOf(row));
     }
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
+      if (state.feedback?.showingSaved && state.reply === row.answer?.reply_id) return;
+      if (confirmed && state.busy && state.feedback?.origin &&
+          row.revision === state.request.expected.message_revision && row.answer.ordinal === state.feedback.selection) return;
       if (confirmed && state.busy) state.confirmedReply = row.answer.reply_id;
       if (!confirmed && row.can_reply_after_edit && state.busy) state.edited = true;
       finishAnswerFeedback(state.feedback, 'clear');
@@ -94,15 +98,16 @@ export class AskChoices {
     const anchor = group ? new WeakRef(group) : previous?.anchor;
     const focus = doc?.activeElement;
     const pressed = group?.contains?.(focus) ? focus : null;
-    const pending = { request, busy: true, notice: uncertain ? 'Answer unconfirmed. Press the same option again to check.' : '', anchor };
+    const pending = { request, busy: true, notice: uncertain ? ANSWER_UNCONFIRMED : '', anchor };
     this.states.set(key, pending);
-    pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, changed);
+    pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, changed, group);
     if (pending.feedback) pending.feedback.request = request;
     changed();
     let receipt, failure;
     try { receipt = await this.api.command(request); }
     catch (error) { failure = error; receipt = attemptOf(error)?.details; }
-    if (!this.current() || !samePin(request.expected.authority, this.authority())) {
+    const current = () => this.current() && samePin(request.expected.authority, this.authority());
+    if (!current()) {
       if (this.state(row) === pending) this.states.delete(key);
       finishAnswerFeedback(pending.feedback, 'clear');
       return;
@@ -117,8 +122,13 @@ export class AskChoices {
       // A fresh read can paint this same answer before its command returns.
       if (pending.confirmedReply && pending.confirmedReply === reply) {
         finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
-        if (accepted && this.current()) committed?.(receipt);
-        return afterPaint?.();
+        changed();
+        await pending.feedback?.shown;
+        if (accepted && current() && !this.removed(reply)) {
+          committed?.(receipt);
+          return afterPaint?.();
+        }
+        return;
       }
       if (!pending.confirmedReply) finishAnswerFeedback(pending.feedback, 'clear');
       if (pending.edited && !this.state(row) && exact && receipt.status === 'rejected' && receipt.error?.message) {
@@ -142,11 +152,15 @@ export class AskChoices {
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
       // may already have committed, so keep its exact command for the retry.
-      this.states.set(key, { request, notice: 'Answer unconfirmed. Press the same option again to check.', anchor, feedback: pending.feedback });
+      this.states.set(key, { request, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback });
       finishAnswerFeedback(pending.feedback, 'uncertain');
     }
-    if (this.current()) {
-      if (accepted) committed?.(receipt);
+    if (accepted) {
+      changed();
+      await pending.feedback?.shown;
+    }
+    if (current()) {
+      if (accepted && !this.removed(reply)) committed?.(receipt);
       changed();
       if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
           (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
@@ -480,6 +494,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const state = owner.state(row);
       const visible = feedback();
       if (visible?.phase === 'sending' && visible.slow) return 'Saving…';
+      if (visible?.showingSaved) return 'Answer saved.';
       const staleAct = owner.staleState(row);
       if (staleAct?.notice) return staleAct.notice;
       if (!edited || !state?.request) return state?.notice ?? '';
@@ -494,12 +509,14 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const busy = local?.phase === 'sending' || state?.busy;
       const saved = local?.phase === 'saved' || state?.reply;
       const unresolved = local?.phase === 'uncertain' || state?.request;
+      const mark = busy ? 'sending' : saved ? 'saved' : null;
       for (const [index, { chip, label, suffix }] of (actionable ? buttons.entries() : [])) {
         if (chosen) chip.dataset.result = index === selected ? 'chosen' : 'other';
         else delete chip.dataset.result;
         chip.disabled = Boolean(stalePending || busy || saved || unresolved && index !== selected);
-        const title = (chosen && index === selected ? '✓ ' : '') + row.options[index];
+        const title = row.options[index];
         if (label.textContent !== title) label.textContent = title;
+        paintAnswerMark(chip, chosen && index === selected ? mark : null);
         const tail = !chosen && index === defaultOrdinal ? defaultWords : '';
         if (suffix.textContent !== tail) suffix.textContent = tail;
       }
@@ -513,7 +530,9 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       if (close) close.disabled = Boolean(staleAct?.busy || staleAct?.done || busy || saved || unresolved);
       if (reopen) reopen.disabled = Boolean(staleAct?.busy || staleAct?.done);
       const notice = active ? words() : '';
-      if (status.textContent !== notice) status.textContent = notice;
+      const phase = local?.phase ?? (state?.refused !== undefined ? 'refused' : null);
+      group.toggleAttribute('data-answer-sending', Boolean(busy));
+      paintAnswerStatus(status, phase, notice);
       layout();
     };
     group.dataset.choiceKey = key;

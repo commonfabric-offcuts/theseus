@@ -2350,3 +2350,37 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 .cover-answer[data-result=other],.reaction-choice[data-result=other] { color:var(--muted); border-color:transparent; }
 .ask-choice-retry,.cover-answer-retry { font:inherit; cursor:pointer; }
 .ask-choice-chip[data-result=chosen]:disabled,.cover-answer[data-result=chosen]:disabled,.reaction-choice[data-result=chosen]:disabled { opacity:1; }
+
+.answer-mark {
+  display:inline-block; box-sizing:border-box; inline-size:14px; block-size:14px;
+  margin-inline-end:.35em; vertical-align:-2px; text-align:center;
+}
+.answer-mark[data-answer-mark=sending] {
+  inline-size:13px; block-size:13px; border-radius:50%;
+  border:2px solid color-mix(in srgb,currentColor 30%,transparent); border-block-start-color:currentColor;
+  animation:answer-mark-show 0s 150ms both;
+}
+.answer-mark[data-answer-mark=saved] { font-size:14px; line-height:14px; font-weight:700; }
+@keyframes answer-mark-show { from { visibility:hidden; } to { visibility:visible; } }
+@keyframes answer-mark-spin { to { transform:rotate(1turn); } }
+@keyframes answer-mark-pop { from { transform:scale(.6); opacity:0; } to { transform:scale(1); opacity:1; } }
+@media (prefers-reduced-motion:no-preference) {
+  .answer-mark[data-answer-mark=sending] { animation:answer-mark-show 0s 150ms both,answer-mark-spin .8s linear 150ms infinite; }
+  .answer-mark[data-answer-mark=saved] { animation:answer-mark-pop 160ms cubic-bezier(.3,.7,.2,1) both; }
+  [data-answer-status=sending]:has(.answer-saving-short) {
+    position:absolute; inline-size:1px; block-size:1px; padding:0; margin:-1px;
+    overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+  }
+}
+[data-answer-sending], [data-answer-sending] button:disabled,
+:is(.message-reactions,#reader-reactions):has(.reaction-choice[data-answer-sending]) { cursor:progress; }
+.answer-saving-short { display:none; }
+[data-answer-status=saved] {
+  position:absolute; inline-size:1px; block-size:1px; padding:0; margin:-1px;
+  overflow:hidden; clip-path:inset(50%); white-space:nowrap;
+}
+@media (prefers-reduced-motion:reduce) {
+  .answer-saving-short { display:inline; }
+}
+[data-answer-status=refused] { color:var(--alert); }
+[data-answer-status=uncertain] { color:var(--warn); }
