@@ -81,18 +81,21 @@ export class CardReplies {
       this.open(id, card, { focus: false }).catch(error => this.say(error)).finally(() => { --this.loading; this.drain(); });
     }
   }
-  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false } = {}) {
+  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false,
+    destination = null, recipientScope = null } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
     if (!row) {
       let load = this.loads.get(id);
       if (!load) {
-        load = this.registry.initializeCard({ kind: 'message', id }, this.topic(), timing).then(async p => {
+        load = this.registry.initializeCard({ kind: 'message', id }, destination ?? this.topic(), timing).then(async p => {
           if (!p || !card.isConnected || this.disposed || this.registry.disposed || this.loads.get(id) !== load) {
             if (p && this.registry.cards.get(id) === p && this.registry.current !== p) this.registry.cards.delete(id);
             return null;
           }
-          this.offer(p);
+          if (destination && (p.source.topic_id !== destination.id || p.topic.id !== destination.id))
+            throw Error('This message changed topics. Open its reply again.');
+          this.offer(p, recipientScope?.reach);
           const root = this.template.cloneNode(true), prefix = `reply-${id}-`;
           const ids = new Map([...root.querySelectorAll('[id]')].map(el => [el.id, el.id.replace(/^inline-/, prefix)]));
           root.id = `${prefix}composer`; root.classList.remove('inline-composer'); root.classList.add('card-reply-composer');
@@ -103,7 +106,7 @@ export class CardReplies {
             }
           }
           root.querySelector('.sheet-close')?.remove();
-          const ui = new InlineComposer({ ...this.callbacks,
+          const ui = new InlineComposer({ ...this.callbacks, ...recipientScope,
             captureSend: p => {
               const current = this.rows.get(id);
               if (current?.p === p && !current.coverOnly && !current.inlineHost && this.shown(id))
@@ -130,13 +133,12 @@ export class CardReplies {
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
           close.textContent = '×'; close.title = 'Close, keeping the writing'; close.setAttribute('aria-label', 'Close reply, keeping the writing');
           close.onclick = () => this.close(id).catch(error => ui.notice(error)); root.append(close);
-          const taller = ui.$('taller-field'); root.insertBefore(taller, ui.$('plus-button'));
-          taller.classList.add('reply-height'); taller.setAttribute('aria-label', 'Double reply height'); taller.title = 'Double reply height';
-          const paintHeight = () => { const tall = root.hasAttribute('data-tall'); taller.firstElementChild.textContent = tall ? '⌄' : '⌃'; taller.title = tall ? 'Restore reply height' : 'Double reply height'; taller.setAttribute('aria-label', taller.title); };
-          row.paintHeight = paintHeight; taller.addEventListener('click', paintHeight); paintHeight();
+          ui.$('taller-field').classList.add('reply-height');
+          ui.bar.setTall(false);
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
           this.mount(() => {
             this.place(id, row);
+            if (recipientScope) ui.$('recipient-input').removeAttribute('list');
             ui.show(p); root.hidden = coverOnly;
             if (!coverOnly) ui.bar.expand();
           });
@@ -158,6 +160,8 @@ export class CardReplies {
       try { row = await load; } finally { waited?.(); }
     }
     if (!row || this.disposed || this.registry.disposed) return null;
+    if (destination && row.p.topic.id !== destination.id) throw Error('This reply belongs to another topic.');
+    if (recipientScope) Object.assign(row.ui.callbacks, recipientScope);
     if (row.card !== card && (inlineHost || (row.inlineHost && focus))) {
       row.card.removeAttribute('data-card-reply');
       row.card = card;
@@ -195,7 +199,7 @@ export class CardReplies {
   hide(id, row, { focus = true } = {}) {
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
-    row.ui.root.removeAttribute('data-tall'); row.ui.$('taller-field').setAttribute('aria-pressed', 'false'); row.paintHeight?.();
+    row.ui.bar.setTall(false);
     if (focus) row.card.focus({ preventScroll: true }); this.changed(id); return true;
   }
   // Capture only the visible empty reply on which the action began. A later
@@ -303,8 +307,10 @@ export class CardReplies {
       if (!hidden && !row.card.hasAttribute('data-card-reply')) {
         row.card.style.setProperty('--reply-message-height', `${row.sourceHeight}px`);
       }
+      const shownAgain = !hidden && row.ui.root.hidden;
       row.ui.root.hidden = hidden; row.card.toggleAttribute('data-card-reply', !hidden);
-      if (!hidden && row.ui.field.value !== row.p.editors.reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
+      if (!hidden && row.ui.field.value !== reply.draft.body && row.ui.root.ownerDocument.activeElement !== row.ui.field) row.ui.drawEditor();
+      else if (shownAgain && row.ui.bar.state === 'writing') row.ui.bar.fit();
       row.ui.paintStatus(); if (!hidden) row.ui.bar.expand();
     }
   }

@@ -724,8 +724,13 @@ and payloads to accept across readable topics in open outcomes. It returns
 dossier appears once, ordered by its newest outstanding message. Archived
 and replaced topics stay out. The caller can pass `next_cursor` as `cursor`
 to continue; both the wait and its visibility are checked on every page.
-The window decides whether to hide the dossier already open in the feed.
-This view runs separately from topic opening.
+The window can pass `exclude_root` for the dossier already open in the feed,
+and a `dismissed` object mapping dismissed roots to their cover revisions.
+These are display choices for this read. They change the count and page together
+without settling any wait. A revised cover appears again.
+With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
+`outcome_color`. The wait supplies its author and time even for a payload.
+The window reads separately after topic opening and refreshes on live changes.
 
 ## Prompt versions
 
