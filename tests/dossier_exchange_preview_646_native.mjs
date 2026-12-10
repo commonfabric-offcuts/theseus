@@ -110,8 +110,11 @@ try {
         await exchange.click();
         assert.equal(await exchange.getAttribute('aria-expanded'), 'true');
         assert.equal(await exchange.locator('.stack-exchange-preview').isVisible(), false);
-        const opened = dossier.locator('[data-dossier-exchange]:visible').first();
-        assert.equal(await opened.evaluate(node => getComputedStyle(node).borderInlineStartWidth), '2px');
+        const opened = dossier.locator('[data-dossier-exchange]:visible');
+        assert.equal(await opened.first().evaluate(node => getComputedStyle(node).borderInlineStartWidth), '2px');
+        const rootEdge = await dossier.locator('.stack-head-card').evaluate(node => node.getBoundingClientRect().right);
+        const replyEdges = await opened.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().right));
+        assert.ok(replyEdges.every(edge => Math.abs(edge - rootEdge) < 1), `Exchange replies align with the root card at ${width}px`);
         await page.screenshot({ path: join(output, `${look}-${width}-${route}.png`) });
         assert.deepEqual(errors, []);
       }

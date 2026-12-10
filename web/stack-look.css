@@ -533,7 +533,7 @@
 .stack-exchange-continues[hidden]{display:none}
 .stack-exchange-toggle:focus-visible,.stack-exchanges-all:focus-visible,.stack-exchange-continues:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .reply-stack:not(.only-new *) .stack-replies>[data-dossier-exchange]{
-  margin-inline-start:1.05rem;padding-inline-start:.7rem;border-inline-start:2px solid var(--stack-cover-accent)
+  inline-size:auto;margin-inline-start:1.05rem;padding-inline-start:.7rem;border-inline-start:2px solid var(--stack-cover-accent)
 }
 @media(hover:hover){
   .stack-exchanges-all:hover{color:var(--ink);text-decoration:underline}
