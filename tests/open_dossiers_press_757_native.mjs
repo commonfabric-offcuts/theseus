@@ -12,7 +12,7 @@ const { control, exit } = fixtureControl(fixture);
 const timings = [];
 let browser;
 try {
-  const { origin, actor } = await control({ method: 'ready' });
+  const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const width of [1280, 390]) {
     const phone = width === 390, topic_id = `dossier-press-${width}`;
@@ -29,7 +29,7 @@ try {
         return animate.call(this, frames, options);
       };
     });
-    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes' }] });
+    await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Field notes', participants: [agent] }] });
     let counter = 0;
     const commit = async request => {
       const receipt = await control({ ...request, operation_id: `${topic_id}-${++counter}` });
@@ -194,12 +194,22 @@ try {
       await row(rail).locator('..').and(rail.locator('[data-swipe-band]')).waitFor({ state: 'detached' });
       assert.deepEqual(writes(before), []);
       assert.equal((await placement()).kept, undefined);
+      // The feed hears a reply before the Open dossiers list reload lands.
+      const heldRoster = Promise.withResolvers();
+      await page.route('**/api/view', async route => {
+        if (route.request().postDataJSON().name === 'topic_open_dossiers') await heldRoster.promise;
+        await route.continue();
+      });
+      const reply = await post('The creek path is clear.', { sender: agent, reply_to: id,
+        addressees: [actor], reply_without_quote: 'A current observation about the crossing.' });
+      await page.locator(`[data-id="${reply.message_id}"]`).first().waitFor({ state: 'attached' });
       const quietFailure = pause(true);
       await row(rail).press('Enter');
-      await quietFailure.arrived.promise;
+      assert.equal((await quietFailure.arrived.promise).args.through, reply.seq);
       await section(id).waitFor({ state: 'hidden' });
       await row(rail).and(rail.locator('[data-kept]')).waitFor();
       quietFailure.release.resolve();
+      heldRoster.resolve();
       await section(id).waitFor();
       await row(rail).and(rail.locator(':not([data-kept])')).waitFor();
       assert.equal(await row(rail).evaluate(button => document.activeElement === button), true);

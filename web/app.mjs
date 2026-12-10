@@ -6034,8 +6034,9 @@ function trashOpenDossier(root, row) {
   if (projection?.root_id !== root || !projection.kept || !projection.placement || openDossiers.placements.get(root)?.pending) return;
   const { placement, title } = projection;
   const item = { id: root, topic_id: topic.id, body: title, acts: { trash_revision: placement.trash_revision } };
-  return feedOf().setTrash(item, true, {
-    through: placement.observed_through, undoKind: 'kept-dossier', dossierTitle: title, projected: true,
+  const feed = feedOf();
+  return feed.setTrash(item, true, {
+    through: feed.observedThrough(root, placement.observed_through), undoKind: 'kept-dossier', dossierTitle: title, projected: true,
   });
 }
 
@@ -6054,12 +6055,14 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
   const samePage = () => canReadOpenDossiers() && roster === openDossiers && stackFeed === feed && listAccessEpoch === epoch;
   return feed.onceKeptDossier(root, async () => {
     const returning = projection.kept === true;
-    const args = undo ?? (returning ? { through: null } : { through: before.observed_through, keep: true });
+    const args = undo ?? (returning ? { through: null } :
+      { through: feed.observedThrough(root, before.observed_through), keep: true });
     const local = { through: args.through, aside_keep: args.keep === true,
       aside_revision: before.aside_revision + 1, pending: true };
     const previous = roster.placements.get(root);
     const item = { id: root, topic_id: topic.id, body: title, acts: { aside_revision: before.aside_revision }, stack_position: before };
     const shelf = feed.archiveShelf();
+    if (!undo) shelf?.land(root);
     const departure = !undo && !returning && shelf?.departing(dossierSection(root));
     const from = !undo && returning && row.getBoundingClientRect();
     const gesture = readingGesture;
@@ -6071,19 +6074,19 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
     const done = feed.placeRailDossier(item, args);
     if (departure) shelf.fly(departure, root, row);
     if (!undo && !returning) {
-      roster.setCurrent(root);
       row.focus({ preventScroll: true });
+      roster.markRailFocus();
       roster.announce(`${title} is not in the feed`);
     }
     if (!undo && returning) {
       roster.close(false);
-      shelf?.land(root);
       const still = () => !refused && samePage() && readingGesture === gesture;
       const jump = unread ? jumpOpenDossierUnread : jumpOpenDossier;
       run(async () => {
         const landing = jump(root, still);
         returnLanding = landingSerial;
         const jumped = await landing;
+        if (jumped) returnLanding = landingSerial;
         const section = jumped && still() && dossierSection(root);
         if (section && from.width && from.height) cancelFlight = shelf?.back(from, section, { scroll: false });
       });
