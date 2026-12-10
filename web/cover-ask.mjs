@@ -132,6 +132,8 @@ export class CoverAsks {
     }
     entry.controls.add(controls);
     controls.target = { keeper, quote };
+    controls.writingInput ??= new WritingInput({ field: controls.field });
+    controls.writingInput.admits = () => controls.row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
     controls.field.oninput = () => {
       const target = this.target(entry, controls);
       if (!this.canWrite(entry) || !controls.row.isConnected || !target) {
@@ -149,6 +151,7 @@ export class CoverAsks {
     };
     controls.field.onkeydown = event => {
       event.stopPropagation();
+      if (controls.writingInput.writingKey(event)) return;
       if (event.key === 'Enter' && event.metaKey && !event.isComposing && event.keyCode !== 229 && !event.repeat) submit(event, true);
     };
     controls.ask.onclick = event => submit(event, true);
@@ -203,7 +206,7 @@ export class CoverAsks {
 
   mountExtras(entry, controls) {
     controls.attachmentsMounted = true;
-    const { row, field, plus, panel, close, choose, paste, picker, hint } = controls;
+    const { row, field, plus, panel, close, choose, paste, picker, hint, writingInput } = controls;
     showFilePickerHint(hint);
     retainTouchSendFocus(plus, field);
     retainTouchSendFocus(controls.ask, field);
@@ -211,11 +214,10 @@ export class CoverAsks {
     plus.addEventListener('mousedown', event => {
       if (event.button === 0 && field.ownerDocument.activeElement === field) event.preventDefault();
     });
-    const admits = () => row.isConnected && this.canWrite(entry) && Boolean(this.target(entry, controls));
+    const admits = () => writingInput.admits();
     const closePanel = () => { panel.hidden = true; plus.setAttribute('aria-expanded', 'false'); };
-    const input = new WritingInput({ field, admits });
     controls.mention = new MentionPick({ field, admits, members: () => this.members(entry.topicId),
-      insert: text => input.insertText(text) });
+      insert: text => writingInput.insertText(text) });
     field.addEventListener('focusin', () => { closePanel(); this.paint(entry); });
     row.addEventListener('focusout', event => {
       if (!row.contains(event.relatedTarget)) { closePanel(); controls.mention.close(); }

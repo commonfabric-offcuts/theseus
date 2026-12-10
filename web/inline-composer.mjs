@@ -3,7 +3,7 @@ import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
-import { paintChoice, choiceOf, chosen, unnamed, sending, naming } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, choiceOf, chosen, unnamed, sending, naming } from './whisper-choice.mjs';
 import { addressedTo, leadingNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
@@ -31,13 +31,6 @@ const imageSendFields = WRITING_FIELDS.filter(field => field !== 'attachments' &
 // A first-message draft with an explicit Tell can intentionally name nobody.
 // An untouched draft starts out addressing every agent in the topic.
 const hasFirstMessageChoices = draft => draft.addressees.length > 0 || draft.intent === 'tell' && draft.whisper === false;
-
-function replyChoiceContext(cardReply, editor, source) {
-  return {
-    answeringWhisper: Boolean(cardReply && source?.whisper),
-    replyDefault: cardReply && editor?.context?.topicId === source?.topic_id,
-  };
-}
 
 function addressedToAgentDay(draft, id) {
   return draft.addressees.length === 1 && draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
@@ -779,7 +772,7 @@ export class InlineComposer {
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
-      ...replyChoiceContext(this.cardReply, editor, this.presentation?.source),
+      ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
   }
   choose(choice) {
@@ -1137,7 +1130,7 @@ export class InlineComposer {
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       editor.edit(first ? { addressees: firstRecipients, intent: 'tell', whisper: false } :
-        sending(editor.draft, this.names(editor), this.kindOf, replyChoiceContext(this.cardReply, editor, p?.source)));
+        sending(editor.draft, this.names(editor), this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId)));
       const draft = editor.draft, sent = this.callbacks.send(editor, p, archive);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
