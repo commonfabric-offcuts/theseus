@@ -168,7 +168,7 @@ export class FloatingWindow {
     const { state, win, margin, minimumWidth } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
     const availableHeight = Math.max(0, win.innerHeight - 2 * margin);
-    this.footerHeight = this.footer.offsetHeight || this.footerHeight || 0;
+    this.footerHeight = this.footer.hidden ? 0 : this.footer.offsetHeight || this.footerHeight || 0;
     const chrome = this.header.offsetHeight + this.footerHeight + 2;
     const maxWidth = resize ? availableWidth - state.x : availableWidth;
     const maxHeight = resize ? availableHeight - state.y : availableHeight;

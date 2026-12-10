@@ -737,6 +737,12 @@ formats stay the same.
 With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
 `outcome_color`. The wait supplies its author and time even for a payload.
 The window reads separately after topic opening and refreshes on live changes.
+On desktop it opens on the current outcome from a topic or outcome page.
+The topic header still opens the topic's waits. The line below the list
+widens the topic to its outcome, then offers Everywhere when other outcomes
+have waits or release notices. In Everywhere, it switches back to the current
+outcome. A scope change starts at the first page. The choice lasts for the
+visit, and the Outcomes home and left-rail waiting total stay global.
 
 With `window: true, releases: true`, For you also returns one row per item
 that went live with a verified deployment. Each person who wrote a filed
