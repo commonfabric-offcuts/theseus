@@ -40,6 +40,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
   let pillClones = 0;
   let moreClones = 0;
   let probeReplacements = 0;
+  let domMutations = 0;
   let currentMoreWidth = moreWidth;
   let computedFont = '650 13px system-ui';
   const frames = [];
@@ -68,11 +69,12 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
         contains: name => this.classes.has(name),
       };
     }
-    setAttribute(name, value) { this.attributes.set(name, String(value)); }
+    setAttribute(name, value) { domMutations++; this.attributes.set(name, String(value)); }
     getAttribute(name) { return this.attributes.get(name) ?? null; }
     hasAttribute(name) { return this.attributes.has(name); }
-    removeAttribute(name) { this.attributes.delete(name); }
+    removeAttribute(name) { domMutations++; this.attributes.delete(name); }
     toggleAttribute(name, force) {
+      domMutations++;
       const on = force === undefined ? !this.attributes.has(name) : Boolean(force);
       if (on) this.attributes.set(name, '');
       else this.attributes.delete(name);
@@ -114,8 +116,10 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
       }
       this.children = [];
       this.append(...nodes);
+      domMutations++;
     }
     insertBefore(node, before) {
+      domMutations++;
       if (node instanceof Node) node.detach();
       const index = before ? this.children.indexOf(before) : -1;
       if (node instanceof Node) node.parentNode = this;
@@ -250,6 +254,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
       if (nextFont) computedFont = nextFont;
     },
     counts: () => ({ pillClones, moreClones, probeReplacements }),
+    mutations: () => domMutations,
   };
 }
 
@@ -266,9 +271,10 @@ test('initial topic open mounts fitting pills without scheduling rAF or cloning 
   assert.equal(h.frames.length, 0, 'initial ResizeObserver does not queue a Frame #2 rAF');
   assert.deepEqual(h.counts(), { pillClones: 0, moreClones: 0, probeReplacements: 0 });
 
+  const beforeSecondResize = h.mutations();
   h.fireResize(400);
   assert.equal(h.frames.length, 0, 'unchanged ResizeObserver width is a no-op');
-  assert.deepEqual(h.counts(), { pillClones: 0, moreClones: 0, probeReplacements: 0 });
+  assert.equal(h.mutations(), beforeSecondResize);
   h.bar.dispose();
 });
 
@@ -359,7 +365,6 @@ test('moreWidths cache invalidates on Terminal type switches without a devicePix
   const h = makeHeaderHarness({ trayWidth: 195, pillWidth: 60, moreWidth: 64 });
   const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'agent-c', 'tony']);
   h.bar.place(pills, h.chips, rows, {});
-  // 2 * 60 + 2 * 6 + 64 = 196 > 195 -> 1 pill + More; wait: at trayWidth 196, 2 pills + 64px More = 196 fits!
   h.fireResize(196);
   assert.equal(h.chips.children.length, 3, '2 pills + 64px More fit in 196px under System type');
 
@@ -398,6 +403,9 @@ test('pinning defers hidden roster measurements and unpinning restores the live 
 
   h.firePin(-1);
   h.fireResize(0);
+  const framesWhilePinned = h.frames.length;
+  h.bar.place(pills, h.chips, rows, { unread_by_author: { 'agent-b': 1 } });
+  assert.equal(h.frames.length, framesWhilePinned, 'roster updates while pinned skip scheduling rAF measurements');
   assert.equal(h.bar.bar.hasAttribute('data-pinned'), true);
   assert.deepEqual(h.counts(), opened);
   assert.equal(h.chips.children.length, 3);
@@ -439,5 +447,84 @@ test('the pinned waiting button uses the first Ask in the visible-wait projectio
   h.firePin(-1);
   h.bar.wait.onclick();
   assert.deepEqual(h.jumps, ['visible-ask']);
+  h.bar.dispose();
+});
+
+test('fitting opens skip overflow popover creation, make zero ResizeObserver DOM mutations, and skip no-op attention rAFs', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'tony']);
+  h.bar.paintTopic({ id: 't1', title: 'Today', state: 'active', wait_counts: null, asks: [] }, false, null);
+  assert.equal(h.bar.actions.hidden, true, 'actions container hides directly when neither waits nor review show');
+  assert.equal(h.bar.feedTab.classList.contains('topic-header-tab'), true);
+  assert.equal(h.bar.team.classList.contains('topic-header-tab'), true);
+
+  h.bar.place(pills, h.chips, rows, null);
+  assert.equal(h.bar.popup, null, 'non-overflowing open does not build the hidden overflow popover');
+
+  const beforeResize = h.mutations();
+  h.fireResize(400);
+  assert.equal(h.mutations(), beforeResize, 'ResizeObserver pass on fitting pills performs zero DOM/attribute mutations');
+  assert.equal(h.bar.popup, null);
+
+  // Background topic_dossier_counts arrival with zero waits/unreads locks opening order without scheduling rAF.
+  const framesBefore = h.frames.length;
+  h.bar.place(pills, h.chips, rows, { waiting_by_author: {}, unread_by_author: {} });
+  assert.equal(h.frames.length, framesBefore, 'unchanged background attention snapshot does not queue a forced-reflow rAF');
+  assert.deepEqual(h.bar.order, ['agent-a', 'agent-b', 'tony'], 'first attention snapshot still locks opening order');
+
+  // When pill content changes in place (e.g., wake light added), signature invalidates and queues rAF layout.
+  pills.get('agent-b').chip.textContent = 'agent-b · delayed';
+  h.bar.place(pills, h.chips, rows, { waiting_by_author: {}, unread_by_author: {} });
+  assert.equal(h.frames.length, framesBefore + 1, 'changed pill text invalidates layout signature and schedules rAF');
+  h.flushFrames();
+  h.bar.dispose();
+});
+
+test('actions container tracks wait and review visibility and detached retirement clears document bar marker without unmount churn', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  const { pills, rows } = h.makeRoster(['agent-a', 'tony']);
+  h.bar.paintTopic({ id: 't1', title: 'Review topic', state: 'review', wait_counts: null, asks: [] }, true, null);
+  assert.equal(h.bar.actions.hidden, false);
+  assert.equal(h.bar.review.hidden, false);
+  assert.equal(h.bar.wait.hidden, true);
+
+  h.bar.paintTopic({ id: 't1', title: 'Review topic', state: 'done', wait_counts: null, asks: [] }, true, null);
+  assert.equal(h.bar.actions.hidden, true);
+  assert.equal(h.bar.review.hidden, true);
+
+  h.bar.paintTopic({
+    id: 't1', title: 'Waiting topic', state: 'active',
+    wait_counts: { questions: 1, to_accept: 0 },
+    asks: [{ actor_id: 'tony', message_id: 'm-archived', since_ms: 10, withheld: false }],
+  }, false, { first_ask_id: 'm-visible', waiting_by_author: {} });
+  assert.equal(h.bar.askTarget, 'm-visible', 'attention first_ask_id overrides archived topic.asks entries');
+  assert.equal(h.bar.actions.hidden, false);
+  assert.equal(h.bar.wait.hidden, false);
+
+  h.bar.place(pills, h.chips, rows, {});
+  h.fireResize(400);
+  assert.equal(h.doc.documentElement.hasAttribute('data-topic-header-bar'), true);
+
+  // Simulate in-place navigation retirement where the old header is already detached.
+  const detachedHeader = h.doc.createElement('header');
+  h.bar.header = detachedHeader;
+  const beforeDispose = h.mutations();
+  h.bar.dispose();
+  assert.equal(h.doc.documentElement.hasAttribute('data-topic-header-bar'), false, 'clears root bar attribute on detached retirement');
+  assert.equal(h.mutations(), beforeDispose + 1, 'only clears documentElement bar attribute without detached header unmount churn');
+  assert.equal(h.bar.active, false);
+});
+
+test('the question button stays clickable when a Conversation wait has no initial Ask payload', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  h.bar.paintTopic({
+    id: 't-conv', kind: 'conversation', title: 'Today', state: 'active',
+    wait_counts: { questions: 0, to_accept: 1 }, asks: [],
+  }, false, null);
+  assert.equal(h.bar.actions.hidden, false);
+  assert.equal(h.bar.wait.hidden, false);
+  assert.equal(Boolean(h.bar.wait.disabled), false, 'stays clickable so jump can fetch the bounded wait summary on demand');
+  h.bar.wait.onclick();
+  assert.deepEqual(h.jumps, [undefined]);
   h.bar.dispose();
 });

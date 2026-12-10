@@ -500,7 +500,7 @@ export class PeoplePanel {
         ended: person.seat_ended, light: this.light(person),
         removable: manage && here.has(id) && (!this.topicAdd || !this.row.hidden) && !fixed.has(id) };
     });
-    this.paintChips(shown);
+    this.paintChips(shown, present);
   }
 
   // A person whose chip would look the same keeps it, as after a commit that
@@ -508,7 +508,7 @@ export class PeoplePanel {
   // between its down and up would click nothing. Busy only disables the
   // remove buttons. A chip drawn afresh whose remove button held focus hands it
   // to the same person's new button, or to "+ Add" when they have gone.
-  paintChips(shown) {
+  paintChips(shown, present = null) {
     const at = document.activeElement;
     const held = [...this.removers].find(([, out]) => out === at)?.[0];
     const heldName = [...this.namers].find(([, name]) => name === at)?.[0];
@@ -517,9 +517,12 @@ export class PeoplePanel {
     const pills = shown.map(({ id, label, named, badge, className, ended, light, removable, visiting }) => {
       const key = JSON.stringify([className, this.placement?.active ? null : light, removable]);
       let pill = was.get(id);
-      if (pill?.key !== key || pill.named !== named || pill.badge !== badge)
+      let reused = true;
+      if (pill?.key !== key || pill.named !== named || pill.badge !== badge) {
         pill = { key, named, badge, chip: this.drawPill(id, named, badge, className, light, removable) };
-      if (this.placement?.active) this.paintPillLight(pill.chip, light);
+        reused = false;
+      }
+      if (reused && this.placement?.active) this.paintPillLight(pill.chip, light);
       if (!named || opaquePersonId(id)) paintActorChoice(pill.chip.nameNode, id, label);
       markSeatEnded(pill.chip, ended);
       if (visiting && !pill.visiting) pill.chip.setAttribute('data-visiting', '');
@@ -533,7 +536,7 @@ export class PeoplePanel {
     });
     // "+ Add", when shown, stays after the pills, the same node.
     if (this.opener.parentNode === this.chips) pills.push(this.opener);
-    if (!this.placement?.place(this.pills, this.chips, this.presentPeople())) {
+    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople())) {
       if (this.trailing) pills.push(this.trailing);
       placeChips(this.chips, pills);
     }
