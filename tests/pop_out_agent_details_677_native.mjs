@@ -57,7 +57,7 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const pop = async source => {
         await source.locator(':scope > .message-author').hover();
-        await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
       };
       const source = page.locator(`.message-card[data-id="${id}"]`);
       await pop(source);

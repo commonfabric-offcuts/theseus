@@ -6861,7 +6861,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await away(p);
         await p.point(lone, 'move');
         await until(async () => (await lit(p)).includes(ids.lone) && Boolean(await bar(p)), 'a folded message on its own still has a message bar');
-        assert.equal(await p.evaluate("document.querySelector('.message-bar [data-act=fold]').title"), 'Unfold');
+        await press(p, device, '.message-bar [data-act=more]');
+        await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-label="Unfold"]'))`),
+          'the folded message offers Unfold');
         assert.deepEqual(p.errors, []);
       } finally { await p.close(); }
     });
@@ -7591,10 +7593,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await until(() => p.evaluate(`!document.querySelector('.fold-ghost')&&document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')`), '1101 capture is at the actual animation endpoint');
         await shot(p, name);
       };
-      const shape = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(ids.root))}),s=c.closest('.reply-stack'),b=document.querySelector('.message-bar'),f=b?.querySelector('[data-act=fold]');
+      const shape = () => p.evaluate(`(()=>{const c=document.querySelector(${JSON.stringify(card(ids.root))}),s=c.closest('.reply-stack');
         const visible=e=>Boolean(e&&e.getClientRects().length&&getComputedStyle(e).display!=='none');
         return {level:s.dataset.fold,head:s.dataset.headOpen,folded:c.dataset.folded==='true',earlier:c.dataset.earlier==='true',whole:visible(c.querySelector(':scope > .message-preview')),
-          row:visible(c.querySelector(':scope > .message-folded')),label:b&&!b.hidden&&f&&!f.hidden?f.getAttribute('aria-label'):null,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
+          row:visible(c.querySelector(':scope > .message-folded')),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
       const showHead = async () => {
         const toggle = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
         if (await p.evaluate(`document.querySelector(${JSON.stringify(toggle)}).dataset.state!=='open'`)) await press(p, device, toggle);
@@ -7614,11 +7616,14 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await capture(`item-1101-${device}-${theme}-revealed`);
       await until(async () => (await shape()).whole, '1101 first message shows whole after earlier messages open');
       await light(p, device, ids.root);
-      const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,label:on?null:'Fold',sideways:false });
-      await becomes(shape, expected(false), '1101 drawn whole head and Fold glyph agree');
+      const expected = on => ({ level:'open',head:'true',folded:on,earlier:false,whole:!on,row:on,sideways:false });
+      await becomes(shape, expected(false), '1101 drawn head shows its whole message');
       const before = (await actsOf(topic, ids.root))?.fold_revision ?? 0;
       await capture(`item-1101-${device}-${theme}-whole`);
-      await press(p, device, '.message-bar [data-act=fold]');
+      await press(p, device, '.message-bar [data-act=more]');
+      await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-label="Fold"]'))`),
+        '1101 the menu offers Fold while the head is shown');
+      await press(p, device, '.message-menu-list [data-menu-key=fold]');
       await until(async () => (await actsOf(topic, ids.root))?.folded === true, '1101 native Fold is kept in Core');
       await becomes(shape, expected(true), '1101 saved fold is a row without the message bar');
       await capture(`item-1101-${device}-${theme}-folded`);
@@ -9839,27 +9844,30 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     }
   });
 
-  // Item 473: the message bar's Reply is a glyph, and the bar gains Show full message, only on a message its card
-  // cuts off, and Fold (Unfold once folded; none on a starred message).
+  // Reply remains in the bar. Show all is on the card and Fold is in its menu.
   const barFacts = p => p.evaluate(`(()=>{const b=document.querySelector('.message-bar');if(!b||b.hidden)return null;return [...b.querySelectorAll('button')].filter(x=>!x.hidden).map(x=>{const r=x.getBoundingClientRect();
     return {act:x.dataset.act,label:x.getAttribute('aria-label'),title:x.title,glyph:Boolean(x.querySelector(':scope > svg.glyph')),words:x.textContent,width:r.width,height:r.height}})})()`);
-  await check('reading stacks the message bar\'s Reply is a glyph, Show full message shows only on a message its card cuts off and shows it whole, and Fold folds it for the reader and Unfold unfolds it, none on a starred message; each named with its tooltip, reached by Tab, 44px by touch', async () => {
+  await check('reading stacks the message bar\'s Reply is a glyph, Show all opens a clipped middle card, and the menu folds an unstarred message', async () => {
     const long = Array.from({ length: 70 }, (_, i) => `Paragraph ${i}. Words that need the full height of the message to be read.`).join('\n\n');
     for (const device of Object.keys(DEVICES)) {
       const topic = `message-bar-${device}`;
-      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'A dossier for the bar.', read: true }],
-        ['short', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'A short reply.', read: true }],
-        ['starred', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'A starred reply.', read: true }],
-        ['long', { sender: other, reply_to: 'root', addressees: [facts.actor], body: long, read: true }]]);
+      const reply = { reply_to: 'root', reply_without_quote: 'The fixture checks the entire card.', addressees: [facts.actor] };
+      const ids = await seed(topic, [['root', { sender: other, join: true, addressees: [facts.actor],
+        body: 'A dossier for the bar.', read: true, divergence_reason: 'Independent card tools fixture.' }],
+        ['short', { ...reply, sender: 'aim-ux', join: true, body: 'A short reply.' }],
+        ['starred', { ...reply, sender: other, body: 'A starred reply.' }],
+        ['long', { ...reply, sender: other, body: long }],
+        ['last', { ...reply, sender: other, body: 'The latest reply.' }]]);
       await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.starred, operation_id: topic + '-star', args: { starred: true } });
-      const p = await open(topic, device, topic, ids.root, 'window.holdReads = true;');
-      await dossierOpen(p, device, ids.root);
+      const p = await open(topic, device, topic, ids.root, 'window.holdReads = true;',
+        `/?topic=${topic}&message=${ids.root}&land=dossier`);
+      await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card(ids.short))})?.getClientRects().length)`),
+        `${device}: the open dossier has drawn its short reply`);
       await light(p, device, ids.short);
-      let f = await barFacts(p);
+      const f = await barFacts(p);
       const named = act => f.find(b => b.act === act);
-      assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'fold', 'more'], `${device}: a short message's bar: 👍, Reply, Fold and ⋯, no Show full message`);
+      assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'more'], `${device}: a short message's bar has 👍, Reply and ⋯`);
       assert.deepEqual([named('reply').glyph, named('reply').words, named('reply').label, named('reply').title], [true, '', 'Reply', 'Reply'], `${device}: Reply is a named glyph, not the word`);
-      assert.deepEqual([named('fold').glyph, named('fold').label, named('fold').title], [true, 'Fold', 'Fold'], `${device}: Fold is a named glyph`);
       if (device === 'phone') for (const b of f) assert.ok(b.width >= 44 && b.height >= 44, `phone: ${b.act} is 44px to touch: ${JSON.stringify(b)}`);
       await shot(p, `message-bar-${device}-short`);
       if (device === 'phone') {
@@ -9870,7 +9878,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden&&b.getBoundingClientRect().right<=innerWidth))(document.querySelector('.message-bar'))`), `${width}: the lit message's bar is in the window`);
           assert.ok((await lit(p)).includes(ids.short), `${width}: the short message is still lit`);
           const at = await p.evaluate(`(()=>{const b=document.querySelector('.message-bar');return {buttons:[...b.querySelectorAll('button')].filter(x=>!x.hidden).map(x=>{const r=x.getBoundingClientRect();return [x.dataset.act,r.width,r.height,r.left>=0&&r.right<=innerWidth]}),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-          assert.deepEqual(at.buttons.map(([act]) => act), ['thumb', 'reply', 'fold', 'more'], `${width}: the same bar`);
+          assert.deepEqual(at.buttons.map(([act]) => act), ['thumb', 'reply', 'more'], `${width}: the same bar`);
           for (const [act, w, h, inside] of at.buttons) assert.ok(w >= 44 && h >= 44 && inside, `${width}: ${act} is 44px and in the window (${w}×${h})`);
           assert.equal(at.sideways, false, `${width}: nothing scrolls sideways`);
           await shot(p, `message-bar-phone-${width}`);
@@ -9879,7 +9887,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden))(document.querySelector('.message-bar'))`), '390: the bar is back');
       }
       // Fold, then Unfold, in Core for the reader.
-      await press(p, device, '.message-bar [data-act=fold]');
+      await press(p, device, '.message-bar [data-act=more]');
+      await press(p, device, '.message-menu-list [data-menu-key="fold"]');
       await until(async () => (await actsOf(topic, ids.short))?.folded === true, `${device}: Fold folds the message in Core`);
       await until(() => foldedRow(p, ids.short), `${device}: the message shows as its folded row`);
       await until(async () => await barFacts(p) === null, `${device}: a dossier row has no message bar`);
@@ -9890,39 +9899,43 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(async () => !await foldedRow(p, ids.short), `${device}: the message reads whole again`);
       assert.equal(await readerOn(p), null, `${device}: no Reader opened`);
       assert.equal((await actsOf(topic, ids.short, other))?.folded ?? false, false, `${device}: nobody else's view changed`);
-      // A starred message offers no Fold. A phone taps the middle of its words, clear of the bar over the message above.
+      // The menu explains why a starred message stays open.
       const lightMiddle = async id => {
         if (device !== 'phone') return light(p, device, id);
         await centre(p, card(id)); await tap(p, words(id), 'centre');
         await until(async () => (await lit(p)).includes(id) && await bar(p) !== null, `phone: ${id} lights, with its bar`);
       };
       await lightMiddle(ids.starred);
-      assert.deepEqual((await barFacts(p)).map(b => b.act), ['thumb', 'reply', 'more'], `${device}: a starred message's bar has no Fold`);
-      // Show full message, on the long message its card cuts off, and gone once it shows whole.
+      await press(p, device, '.message-bar [data-act=more]');
+      await until(() => p.evaluate("Boolean(document.querySelector('.message-menu-list'))"), 'the starred card opens its menu');
+      assert.match(await p.evaluate("document.querySelector('.message-menu-list [data-menu-key=fold]')?.dataset.menuLabel ?? ''"),
+        /^Fold — Starred messages stay in view/);
+      await p.key('Escape');
       await lightMiddle(ids.long);
-      await until(async () => (await barFacts(p))?.some(b => b.act === 'full'), `${device}: a cut-off message's bar offers Show full message`);
-      f = await barFacts(p);
-      assert.deepEqual([named('full').glyph, named('full').label, named('full').title], [true, 'Show full message', 'Show full message'], `${device}: Show full message is a named glyph`);
-      if (device === 'phone') assert.ok(named('full').width >= 44 && named('full').height >= 44, 'phone: Show full message is 44px to touch');
+      const full = card(ids.long) + ' .message-reactions [data-card-tool=full]';
+      const hasFull = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(full)})?.getClientRects().length)`);
+      await until(hasFull, `${device}: the clipped middle card offers Show all`);
+      assert.deepEqual(await p.evaluate(`(button=>[button.getAttribute('aria-label'), button.title, Boolean(button.querySelector('svg'))])(document.querySelector(${JSON.stringify(full)}))`),
+        ['Show all', 'Show all', true]);
       if (device === 'laptop') {
-        // The keys reach it: Tab from the lit message goes through the bar.
+        // Tab goes through the bar before reaching the card's Show all.
         await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.long))}).focus({preventScroll:true})`);
         const reached = [];
         // The card's own star comes first, then the bar, then out of it.
         for (let n = 0; n < 10; n++) {
           await p.key('Tab');
-          const act = await p.evaluate(`document.activeElement?.closest?.('.message-bar')?document.activeElement.dataset.act:document.activeElement?.matches?.('.card-star')?'star':null`);
-          if (!act) break;
-          reached.push(act);
+          const act = await p.evaluate(`document.activeElement.dataset.act || document.activeElement.dataset.cardTool || null`);
+          if (act) reached.push(act);
+          if (act === 'full') break;
         }
-        for (const act of ['reply', 'full', 'fold', 'more']) assert.ok(reached.includes(act), `laptop: Tab reaches ${act} (${JSON.stringify(reached)})`);
+        assert.deepEqual(reached.filter(act => ['reply', 'more', 'full'].includes(act)), ['reply', 'more', 'full']);
         await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.long))}).focus({preventScroll:true})`);
       }
       await shot(p, `message-bar-${device}-long`);
       const height = await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.long))}).getBoundingClientRect().height`);
-      await press(p, device, '.message-bar [data-act=full]');
+      await press(p, device, full);
       await until(() => p.evaluate(`(c=>c.dataset.full==='shown'&&c.scrollHeight-c.clientHeight<=1&&c.getBoundingClientRect().height>${height}+100)(document.querySelector(${JSON.stringify(card(ids.long))}))`), `${device}: the card shows the whole message`);
-      await until(async () => !(await barFacts(p))?.some(b => b.act === 'full'), `${device}: shown whole, it offers Show full message no more`);
+      await until(async () => !await hasFull(), `${device}: the whole card hides Show all`);
       assert.equal(await readerOn(p), null, `${device}: no Reader opened`);
       assert.deepEqual(p.errors, []); await p.close();
     }

@@ -1678,7 +1678,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   .dossier-cover:is(:hover,:focus-within) .cover-window-tools{opacity:1;pointer-events:auto}
 }
 @media(max-width:760px),(hover:none),(pointer:coarse){
-  .message-bar>.message-pop-out,.stack-tools>.message-pop-out{display:none}
+  .stack-tools>.message-pop-out{display:none}
 }
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* Contain at the surface edge. Clipped text inside a window must pass the
@@ -1873,6 +1873,37 @@ a.cover-wait-source:hover{text-decoration:underline}
   .message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]){--window-action-size:44px}
 }
 .message-reactions>.message-card-reply{display:none;flex:none;margin-inline-start:auto;border-color:var(--muted)}
+.message-card-tools {
+  display:inline-flex; flex:none; align-items:stretch; block-size:32px; margin-inline-start:auto;
+  border:1px solid color-mix(in srgb,var(--muted) 30%,transparent); border-radius:16px; color:var(--muted);
+}
+.message-card-tools>button {
+  display:inline-flex; align-items:center; justify-content:center; min-block-size:0; gap:.3rem; padding:0 .7rem;
+  font:inherit; font-size:.8rem; line-height:1; white-space:nowrap; border:0; border-radius:0; color:inherit; background:none;
+}
+.message-card-tools>[data-card-tool=pop]{font-size:1rem}
+.message-card-tools>button:first-child,.message-card-tools>[hidden]+button{border-start-start-radius:inherit;border-end-start-radius:inherit}
+.message-card-tools>button:last-child,.message-card-tools>button:has(+[hidden]){border-start-end-radius:inherit;border-end-end-radius:inherit}
+.message-card-tools>button:not([hidden])+button{border-inline-start:1px solid color-mix(in srgb,var(--muted) 30%,transparent)}
+.message-card-tools>button:hover{background:var(--row-hover);color:var(--ink)}
+.message-card-tools>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;z-index:1}
+.message-card-tools+.message-card-reply{margin-inline-start:0}
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools){
+  position:sticky;inset-block-end:0;background:inherit
+}
+[data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
+[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
+[data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
+[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+@media(max-width:760px),(hover:none),(pointer:coarse){
+  .message-card-tools>[data-card-tool=pop]{display:none}
+  .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
+  .message-card-tools>[data-card-tool=full]{border-radius:inherit}
+  .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+  .message-reactions:has(>.message-card-tools>[data-card-tool=full]:not([hidden]))>.reaction-count[data-thumb-few]{
+    max-inline-size:32%;
+  }
+}
 .message-card-reply:hover{background:var(--row-hover)}
 .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.reaction-count)>.message-card-reply,
 .message-card:is(.lit,:focus-within):not([data-floating-entry],[data-floating-entry] *)>.message-reactions>.message-card-reply{display:inline-grid}
