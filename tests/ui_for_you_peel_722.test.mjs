@@ -1,0 +1,460 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { startAnswerFeedback, finishAnswerFeedback } from '../web/answer-feedback.mjs';
+import { ForYouWindow } from '../web/for-you-window.mjs';
+import { MessageWindows } from '../web/message-windows.mjs';
+import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
+
+function makeEnv(items) {
+  const doc = escapeDocument();
+  doc.visibilityState = 'visible';
+  let timerId = 1;
+  const timers = new Map();
+  const win = doc.defaultView;
+  Object.assign(win, {
+    innerWidth: 1280,
+    innerHeight: 880,
+    Element: doc.body.constructor,
+    CSS: { escape: value => String(value) },
+    getSelection: () => ({ rangeCount: 0, isCollapsed: true, removeAllRanges() {} }),
+    matchMedia: query => ({
+      matches: query.includes('pointer: fine') || query.includes('reduce'),
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+    setTimeout: (fn, ms) => { const id = timerId++; timers.set(id, { fn, ms }); return id; },
+    clearTimeout: id => { timers.delete(id); },
+    requestAnimationFrame: fn => { fn(0); return 1; },
+    cancelAnimationFrame() {},
+  });
+  const layer = doc.createElement('div');
+  layer.id = 'message-windows';
+  layer.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1280, bottom: 880, width: 1280, height: 880 });
+  doc.body.append(layer);
+
+  const popped = new Set();
+  const answered = new Set();
+  const cachedThumb = new Set();
+  const calls = [];
+  let readImpl = async () => answer;
+  let answer = { count: items.length, next_cursor: null, items };
+  const fy = new ForYouWindow({
+    layer,
+    read: (...args) => readImpl(...args),
+    reader: 'tony',
+    nameOf: id => id,
+    colorOf: () => 'blue',
+    current: () => true,
+    boundary: () => ({ right: 1268, bottom: 868, observe: [], below: null }),
+    navigate: (target, title) => calls.push({ kind: 'navigate', target, title }),
+    accept: async () => true,
+    reply: async () => {},
+    keepReply: async () => true,
+    popOut: async (item, detail) => {
+      calls.push({ kind: 'popOut', item, detail });
+      if (item.topic_id === 't1') {
+        popped.add(item.wait.ask_id ?? item.wait.message_id);
+        fy.syncPoppedOut();
+        return true;
+      }
+      return true;
+    },
+    isPoppedOut: item => item.topic_id === 't1' && popped.has(item.wait.ask_id ?? item.wait.message_id),
+    isAnswered: (item, { ignoreThumb = false } = {}) => {
+      const id = item.wait.ask_id ?? item.wait.message_id;
+      return item.topic_id === 't1' && (answered.has(id) || (!ignoreThumb && cachedThumb.has(id)));
+    },
+    changed: () => {},
+    dismissed: new Map(),
+    notice: error => { throw error; },
+  });
+  return { doc, win, layer, fy, popped, answered, cachedThumb, calls, timers, setAnswer: next => { answer = next; }, setRead: fn => { readImpl = fn; } };
+}
+
+function dispatch(target, type, props = {}) {
+  let defaultPrevented = false, stopped = false;
+  const event = {
+    type,
+    target,
+    button: 0,
+    pointerId: 1,
+    pointerType: 'mouse',
+    ...props,
+    preventDefault() { defaultPrevented = true; },
+    stopPropagation() { stopped = true; },
+    stopImmediatePropagation() { stopped = true; },
+    get defaultPrevented() { return defaultPrevented; },
+  };
+  for (let current = target; current && !stopped; current = current.parent ?? (current !== target.ownerDocument ? target.ownerDocument : null)) {
+    event.currentTarget = current;
+    for (const entry of current.events?.get(type) ?? []) {
+      if (entry.signal?.aborted) continue;
+      entry.fn(event);
+      if (stopped) break;
+    }
+  }
+  return event;
+}
+
+const sampleItems = () => [
+  {
+    root_id: 'r1', topic_id: 't1', topic_title: 'Here', workspace_id: 'w1', outcome_color: 'blue',
+    title: 'Same-topic wait', cover_revision: 1,
+    wait: { kind: 'ask', message_id: 'm1', ask_id: 'm1', revision: 1, author_id: 'agent-a', sent_ms: 1000,
+      text: 'Ship tonight?', options: ['Tonight', 'Tomorrow'], default: 'Tonight' },
+  },
+  {
+    root_id: 'r2', topic_id: 't2', topic_title: 'Elsewhere', workspace_id: 'w1', outcome_color: 'violet',
+    title: 'Other-topic wait', cover_revision: 1,
+    wait: { kind: 'preview', message_id: 'm2-reply', revision: 1, author_id: 'agent-b', sent_ms: 900,
+      text: 'Review the preview' },
+  },
+];
+
+test('pressing ⧉ pops out a same-topic row, removes it while popped out, and restores it when brought back unanswered', async () => {
+  const env = makeEnv(sampleItems());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+
+  const row1 = env.fy.rows.get('r1').element;
+  const pop = row1.querySelector('.for-you-pop');
+  assert.ok(pop, 'renders the ⧉ pop-out button');
+  assert.equal(pop.textContent, '⧉');
+  assert.equal(pop.title, 'Pop out (drag the header too)');
+  assert.equal(pop.getAttribute('aria-label'), 'Pop out message');
+
+  pop.onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].kind, 'popOut');
+  assert.equal(env.calls[0].item.root_id, 'r1');
+  assert.equal(row1.hidden, true, 'popped-out row leaves the visible For you list');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Bringing the window back unanswered restores the row and count.
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, false, 'unanswered row returns when its message window closes');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  env.fy.dispose();
+});
+
+test('popping out the only row hides For you without claiming Nothing needs you, and bringing it back restores its unfolded state', async () => {
+  const env = makeEnv([sampleItems()[0]]);
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  assert.equal(env.fy.frame.panel.hidden, false);
+  assert.equal(env.fy.empty.hidden, true);
+
+  const row1 = env.fy.rows.get('r1').element;
+  row1.querySelector('.for-you-pop').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(env.fy.frame.panel.hidden, true, 'window steps aside while its only wait is popped out');
+  assert.equal(env.fy.frame.state.folded, false, 'preserves unfolded state for Bring back');
+
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, false, 'window reappears when the unanswered wait is brought back');
+  assert.equal(env.fy.frame.state.folded, false);
+  assert.equal(row1.hidden, false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.dispose();
+});
+
+test('dragging a row header inside For you does nothing, while dragging it outside pops out at the drop point', async () => {
+  const env = makeEnv(sampleItems());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  env.fy.frame.panel.getBoundingClientRect = () => ({ left: 916, top: 500, right: 1260, bottom: 860, width: 344, height: 360 });
+  const row2 = env.fy.rows.get('r2').element;
+  row2.getBoundingClientRect = () => ({ left: 924, top: 640, right: 1252, bottom: 740, width: 328, height: 100 });
+  const meta = row2.querySelector('.agent-card-wait-meta');
+
+  // Drag ending inside the For you panel does nothing.
+  dispatch(meta, 'pointerdown', { clientX: 980, clientY: 652 });
+  dispatch(env.doc, 'pointermove', { clientX: 960, clientY: 670 });
+  assert.ok(env.layer.querySelector('.for-you-drag-ghost'), 'creates drag ghost after >6px movement');
+  assert.equal(env.layer.querySelector('.for-you-drag-ghost').hasAttribute('data-out'), false);
+  dispatch(env.doc, 'pointerup', { clientX: 960, clientY: 670 });
+  assert.equal(env.layer.querySelector('.for-you-drag-ghost'), null, 'removes ghost on release');
+  assert.equal(env.calls.length, 0, 'release inside For you triggers no pop-out');
+
+  // Drag ending outside the For you panel calls popOut with the drop coordinates.
+  dispatch(meta, 'pointerdown', { clientX: 980, clientY: 652 });
+  dispatch(env.doc, 'pointermove', { clientX: 540, clientY: 680 });
+  const ghost = env.layer.querySelector('.for-you-drag-ghost');
+  assert.ok(ghost?.hasAttribute('data-out'), 'marks ghost data-out once outside For you');
+  dispatch(env.doc, 'pointerup', { clientX: 540, clientY: 680 });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(env.layer.querySelector('.for-you-drag-ghost'), null);
+  assert.equal(env.calls.length, 1);
+  assert.equal(env.calls[0].item.root_id, 'r2');
+  assert.deepEqual(env.calls[0].detail.point, { x: 540, y: 680, grabX: 56, grabY: 12 });
+  env.fy.dispose();
+});
+
+test('MessageWindows.beside places For you pop-outs beside the For you panel and at least 12px above the composer, shifting left when needed', () => {
+  const host = {
+    list: { getBoundingClientRect: () => ({ left: 264, right: 980, top: 80, bottom: 800 }) },
+    win: { innerWidth: 1280, innerHeight: 880 },
+    windows: new Map(),
+  };
+  const placed = MessageWindows.prototype.beside.call(
+    host,
+    { top: 560 },
+    { width: 400, height: 220 },
+    {},
+    { left: 916, right: 1260, top: 500, bottom: 860 },
+    { left: 315, right: 940, top: 468, height: 140 }
+  );
+  assert.equal(placed.x, 504, 'places 400px window 12px to the left of For you (916 - 400 - 12)');
+  assert.equal(placed.y, 236, 'lifts window so bottom edge sits 12px above composer top (468 - 220 - 12)');
+
+  // When there is no vertical room above the composer, shifts left of the composer first if room exists.
+  const shifted = MessageWindows.prototype.beside.call(
+    host,
+    { top: 300 },
+    { width: 320, height: 260 },
+    {},
+    { left: 916, right: 1260, top: 500, bottom: 860 },
+    { left: 480, right: 900, top: 200, height: 140 }
+  );
+  assert.equal(shifted.x, 148, 'shifts 12px left of the composer (480 - 320 - 12) when vertical room above composer is insufficient');
+});
+
+test('explicit Close For you stays closed across feed pop-out/return and settling never says Nothing needs you while a wait is popped out', async () => {
+  const env = makeEnv([
+    sampleItems()[0],
+    {
+      root_id: 'r3', topic_id: 't1', topic_title: 'Here', workspace_id: 'w1', outcome_color: 'blue',
+      title: 'Second same-topic wait', cover_revision: 1,
+      wait: { kind: 'ask', message_id: 'm3', ask_id: 'm3', revision: 1, author_id: 'agent-b', sent_ms: 950,
+        text: 'Keep second?', options: ['Keep', 'Drop'], default: 'Keep' },
+    },
+  ]);
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+
+  // Pop out r1, then settle r3: header byline must not claim Nothing needs you while r1 is popped out.
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  await env.fy.settle(env.fy.rows.get('r3'), 'Keep');
+  assert.notEqual(env.fy.frame.byline.textContent, ' — Nothing needs you');
+  assert.equal(env.fy.empty.hidden, true);
+
+  // Now with only r1 remaining and unpopped, explicitly close For you, then pop/return r1 from the feed: For you stays closed.
+  env.fy.rows.delete('r3');
+  env.setAnswer({ count: 1, next_cursor: null, items: [sampleItems()[0]] });
+  env.popped.delete('m1');
+  await env.fy.load();
+  assert.equal(env.fy.frame.panel.hidden, false);
+  await env.fy.close();
+  assert.equal(env.fy.frame.panel.hidden, true);
+
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, true);
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, true, 'explicitly closed For you does not reopen on unchanged feed Bring back');
+  env.fy.closed = null;
+  env.fy.paint();
+  const second = { ...sampleItems()[1], topic_id: 't1' };
+  env.setAnswer({ count: 2, next_cursor: null, items: [sampleItems()[0], second] });
+  await env.fy.load();
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  await env.fy.close();
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.panel.hidden, true, 'closing while a row is peeled remembers that row too');
+  env.fy.dispose();
+});
+
+test('closing a popped-out window after a confirmed answer while the for_you view read is held keeps the row hidden and the count down, while unconfirmed answers return immediately', async () => {
+  const env = makeEnv(sampleItems());
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row1 = env.fy.rows.get('r1').element;
+
+  // Peel r1 (m1): count drops 2 -> 1 and row1 hides.
+  row1.querySelector('.for-you-pop').onclick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(row1.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Unconfirmed ('sending') or refused ('refused') attempt returns immediately when the window closes.
+  const sending = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, false, 'unconfirmed in-flight choice still returns if the window closes early');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  finishAnswerFeedback(sending, 'refused', null, 'Refused');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  finishAnswerFeedback(sending, 'clear');
+
+  // Peel r1 again, hold the next for_you read, confirm the choice, and close the window while the read is pending.
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  let releaseRead;
+  const heldRead = new Promise(resolve => { releaseRead = resolve; });
+  env.setRead(() => heldRead);
+  const loadPending = env.fy.load();
+
+  const confirmed = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
+  finishAnswerFeedback(confirmed, 'saved', 'reply-m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'count is not double-decremented while still popped out');
+
+  // Close the window while the for_you read is still pending: row stays hidden and count stays at 1.
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true, 'confirmed answer stays out of For you on window close while read is pending');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'count stays at 1 while read is pending');
+
+  // Even after acts clears answerFeedback into feed state while for_you is still held, isAnswered keeps it out.
+  env.answered.add('m1');
+  finishAnswerFeedback(confirmed, 'clear');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true, 'confirmed answer stays out after acts clears feedback while for_you is still held');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Release the held for_you read: count remains 1 and r1 is removed cleanly.
+  releaseRead({ count: 1, next_cursor: null, items: [sampleItems()[1]] });
+  await loadPending;
+  assert.equal(env.fy.rows.has('r1'), false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.dispose();
+});
+
+test('committed thumb with answered:true keeps a popped-out Ask out of For you while for_you is pending, and clears on undo or a newer wait', async () => {
+  const items = [
+    { ...sampleItems()[0], wait: { ...sampleItems()[0].wait, stale_generation: 0 } },
+    {
+      root_id: 'r-go', topic_id: 't1', topic_title: 'Here', workspace_id: 'w1', outcome_color: 'blue',
+      title: 'Go-ahead wait', cover_revision: 1,
+      wait: { kind: 'ask', message_id: 'm-go', ask_id: 'm-go', revision: 1, author_id: 'agent-a', sent_ms: 990,
+        text: 'Proceed?', go_ahead: true, answer_revision: 0 },
+    },
+  ];
+  const env = makeEnv(items);
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row1 = env.fy.rows.get('r1').element;
+  const rowGo = env.fy.rows.get('r-go').element;
+
+  // A plain thumb on a go-ahead Ask (answered: false) does not answer the wait: closing returns it immediately.
+  env.popped.add('m-go');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.noteThumb({ message_id: 'm-go', thumbed: true, thumb_revision: 1, answered: false, settled: true }, 1);
+  env.popped.delete('m-go');
+  env.fy.syncPoppedOut();
+  assert.equal(rowGo.hidden, false, 'non-answering thumb on a go-ahead Ask returns when window closes');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+
+  // Peel r1 (m1), hold for_you read, commit thumb with answered: true, and close the window before read completes.
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 1, answered: true, settled: true }, 1);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'no double decrement while still popped out');
+
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true, 'confirmed answering thumb keeps row hidden on close while for_you read is pending');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // The feed still carries the older thumb answer while the receipt takes it back.
+  env.cachedThumb.add('m1');
+  env.fy.noteThumb({ message_id: 'm1', thumbed: false, thumb_revision: 2, answered: false, settled: false }, 1);
+  assert.equal(row1.hidden, false, 'undoing the thumb restores the Ask immediately');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  env.cachedThumb.clear();
+
+  // Re-thumb with answered: true while a pre-thumb read is already in flight, then verify a newer wait revision clears suppression immediately.
+  let releaseRead;
+  env.setRead(() => new Promise(resolve => { releaseRead = resolve; }));
+  const preThumbLoad = env.fy.load();
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 3, answered: true, settled: true }, 1);
+  assert.equal(row1.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  const editedWait = { ...items[0], cover_revision: 2, wait: { ...items[0].wait, revision: 2, text: 'Edited question?' } };
+  releaseRead({ count: 2, next_cursor: null, items: [editedWait, items[1]] });
+  await preThumbLoad;
+  assert.equal(env.fy.rows.get('r1').element.hidden, false, 'newer wait revision clears prior thumb suppression');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.thumbAnswers.has('m1'), false);
+  env.fy.dispose();
+});
+
+test('undoing a thumb preserves a confirmed written answer while For you is held', async () => {
+  const items = sampleItems();
+  const env = makeEnv(items);
+  await env.fy.load();
+  const row = env.fy.rows.get('r1').element;
+  env.popped.add('m1');
+  let releaseRead;
+  env.setRead(() => new Promise(resolve => { releaseRead = resolve; }));
+  const pending = env.fy.load();
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 1, answered: true }, 1);
+  env.cachedThumb.add('m1');
+  env.answered.add('m1');
+  env.fy.noteThumb({ message_id: 'm1', thumbed: false, thumb_revision: 2, answered: false }, 1);
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row.hidden, true, 'the written answer keeps the returned row out while the list read is held');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  releaseRead({ count: 1, next_cursor: null, items: [items[1]] });
+  await pending;
+  assert.equal(env.fy.rows.has('r1'), false);
+  env.fy.dispose();
+});
+
+test('a refreshed list can restore the wait after Undo even when the topic still shows the old thumb answer', async () => {
+  const items = sampleItems();
+  const env = makeEnv(items);
+  await env.fy.load();
+  env.popped.add('m1');
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 1, answered: true }, 1);
+  env.cachedThumb.add('m1');
+  env.setAnswer({ count: 1, next_cursor: null, items: [items[1]] });
+  await env.fy.load();
+  assert.equal(env.fy.thumbAnswers.has('m1'), false);
+
+  env.fy.noteThumb({ message_id: 'm1', thumbed: false, thumb_revision: 2, answered: false }, 1);
+  env.popped.delete('m1');
+  env.setAnswer({ count: 2, next_cursor: null, items });
+  await env.fy.load();
+  assert.equal(env.fy.rows.get('r1').element.hidden, false);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  env.fy.dispose();
+});
+
+test('opening a dossier adjusts the count while its excluding read is held', async () => {
+  const items = sampleItems();
+  const env = makeEnv(items);
+  await env.fy.load();
+  env.fy.setCurrent('r1');
+  assert.equal(env.fy.rows.get('r1').element.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.setAnswer({ count: 1, next_cursor: null, items: [items[1]] });
+  await env.fy.load();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.dispose();
+});
