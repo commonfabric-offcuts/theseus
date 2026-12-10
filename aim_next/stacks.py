@@ -1089,6 +1089,7 @@ class Stacks:
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
         version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
+        self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
                   "through": through, "aside_revision": revision, "acts_version": version}
         return result, [{"kind": "acts", "id": topic["id"], "version": version}]
@@ -1228,6 +1229,8 @@ class Stacks:
             return version
         for reader in [actor] if owner else self._message_readers(db, message, actor):
             self._change(db, "actor", reader, "acts", message["topic_id"], version)
+            if kind in ("aside", "trash", "join"):
+                self._change(db, "actor", reader, "waiting", message["topic_id"], version)
         return version
 
     def _command_message_fold_through(self, db, actor, envelope):
