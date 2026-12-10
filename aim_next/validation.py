@@ -307,6 +307,7 @@ VIEWS = {
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
+    "for_you": {"cursor"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},

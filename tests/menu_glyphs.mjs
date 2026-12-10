@@ -46,6 +46,8 @@ export const APPROVED = Object.freeze({
   // Item 605, four rounded 5×5 squares on the topic Agents control.
   agents: { vb: '0 0 16 16', sw: '1.5',
     d: 'M3 2h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z M10 2h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1Z M3 9h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z M10 9h3a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1Z' },
+  // Item 746 uses two stacked rounded rectangles on the Feed tab.
+  feed: { d: 'M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M5 14h14a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2z' },
   // Item 399, People mock v1: the 16px passkey-row key shown in the laptop
   // and phone previews. Designer verified those previews in #6040 and approved
   // their final page in #6045.

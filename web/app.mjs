@@ -85,6 +85,7 @@ import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
+import { TopicHeaderBar } from './topic-header-bar.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
@@ -196,7 +197,7 @@ let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
@@ -221,6 +222,7 @@ let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
 let topicUnavailable = false, listAccessEpoch = 0;
 let topicSharedLinks = null;
+let desktopTopicBar = null;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
 let outcomePencil = null;
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
@@ -2668,6 +2670,7 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => {
       const restoringAccess = topicUnavailable;
       topicUnavailable = false;
+      desktopTopicBar?.setAvailable(true);
       topic = views.topic;
       // Restore the reader's pick before the rail reads again, including in
       // Conversation, where there is no Open dossiers section.
@@ -3725,7 +3728,8 @@ function paintHeader(current) {
   const shown = topicWithWaitCounts(current);
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
-      revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
+      revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
+      paintBar: (record, canDone) => desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention) });
   const menu = $('topic-menu');
   menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
   menu.onclick = () => {
@@ -5623,11 +5627,14 @@ function paintAgentAttention(counts, paging, commit) {
   const headingChanged = JSON.stringify(paging.agentAttention?.wait_counts) !== JSON.stringify(counts.wait_counts);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
-  if (headingChanged && topic) paintHeader(topic);
+  if (topic && (headingChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
   for (const name of topicTeamNames.values()) {
     if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
   }
   if (waitsChanged) { participantsPanel?.paintPeople(); paintVisitorRecipients(); }
+  else if (desktopTopicBar?.active && participantsPanel) {
+    desktopTopicBar.place(participantsPanel.pills, participantsPanel.chips, participantsPanel.presentPeople(), counts);
+  }
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
   if (waitsChanged) windowAgentCard?.paint();
 }
@@ -6273,6 +6280,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   if (topicDenied) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
+    desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
     imageWindows?.clear(); notebookWindows?.clear();
     topicSharedLinks?.refresh({ clear: true });
@@ -7229,8 +7237,31 @@ async function initialize() {
     readKept().catch(() => {});
   };
   paintWorkspace(workspace);
+  teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
+  const openAgentsTab = opener => {
+    if (topicAgents) {
+      if (!desktopTopicBar?.active) return closeTopicAgents();
+      if (!topicAgents.day && !topicAgents.directMember) return;
+      if (!closeTopicAgents(false)) return;
+    }
+    participantsPanel.toggle(false, false);
+    return run(() => showTopicAgents({ opener }));
+  };
+  desktopTopicBar = new TopicHeaderBar({
+    header: $('topic-title').closest('.topic-header'), title: $('topic-title'), people: $('topic-people'), team: teamLink,
+    reader: bootstrap.actor,
+    feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
+    agents: openAgentsTab,
+    refresh: () => { participantsPanel?.paint(); if (topic) paintHeader(topic); },
+    jump: id => run(() => id && closeTopicAgents(false) && landOnMessage(id, { question: true, exact: true })),
+    done: () => topicState?.markDone(),
+    sourceTime: (id, record) => record?.asks?.find(ask => ask.message_id === id)?.since_ms ??
+      (views?.messages.get(id) ?? (views && feedMessages().get(id)))?.sent_ms,
+  });
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
-    trailing: teamLink,
+    trailing: teamLink, placement: { get active() { return desktopTopicBar?.active; },
+      place: (pills, chips, people) => desktopTopicBar?.place(pills, chips, people,
+        dossierPaging ? dossierPaging.agentAttention ?? null : {}) },
     visiting: topicVisitingAgents,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: {
@@ -7253,12 +7284,7 @@ async function initialize() {
     remove: (id, revision) => setParticipation(id, false, revision),
     named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
-  teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
-  teamLink.onclick = () => {
-    if (topicAgents) return closeTopicAgents();
-    participantsPanel.toggle(false, false);
-    return run(() => showTopicAgents({ opener: teamLink }));
-  };
+  teamLink.onclick = () => openAgentsTab(teamLink);
   $('new-message').addEventListener('click', event => {
     if (closeTopicAgents(false)) return;
     event.preventDefault();
@@ -9104,6 +9130,7 @@ function closeTopicAgents(restore = true, force = false) {
   if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
+  desktopTopicBar?.setAgents(false);
   if (!restore) return true;
   paintNewAbove();
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
@@ -9307,6 +9334,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   host.hidden = false;
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
+  desktopTopicBar?.setAgents(true);
   window.scrollTo({ top: 0, behavior: 'instant' });
   const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
   return loadTopicAgents(showing, options, current, undoCurrent);
