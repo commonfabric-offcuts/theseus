@@ -82,8 +82,19 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}
 .new-above:hover{background:var(--accent)}
 @media(pointer:coarse){.new-above{min-height:44px}}
-.new-below{position:fixed;bottom:max(calc(env(safe-area-inset-bottom) + 3.25rem),var(--composer-clearance,0px));z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
+.new-below{position:fixed;bottom:var(--arrival-dock-bottom);z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
 .new-below:hover{background:var(--accent);color:var(--on-accent)}
+#main{--arrival-dock-bottom:var(--arrival-inset,calc(env(safe-area-inset-bottom) + 3.25rem))}
+#main[data-arrivals-docked]>.new-above{
+  top:auto;bottom:var(--arrival-dock-bottom);
+  left:var(--arrival-above-left)!important;transform:translateX(-50%);z-index:61
+}
+#main[data-arrivals-merged]>.new-above{display:none}
+#main[style*="--arrival-tail"]::after{content:"";display:block;height:var(--arrival-tail)}
+#main[style*="--arrival-room"]:not(:has(.composer-home:not([open]) #inline-composer:not([hidden])))::after{
+  content:"";display:block;height:calc(var(--arrival-room) + var(--arrival-tail,0px))
+}
+
 @media(pointer:coarse){.new-below{min-height:44px}}
 .record-fold-space{display:flow-root;flex:none;overflow:hidden;pointer-events:none}
 
@@ -1442,6 +1453,7 @@ main:has(#inline-composer[hidden]) #new-message:not([data-outcome-pencil]){displ
 /* What keeps the sheet's place among the dossiers while it is up (sheet-holder.mjs): drawn only while the sheet just after it is open, so the place comes back the moment it closes. This rule alone decides it: no script takes the holder away. */
 .sheet-holder{display:none}.sheet-holder:has(+dialog[open]){display:block}
 dialog.composer-home:not([open]){display:block;position:static;width:auto;height:auto;max-height:none;margin:2rem 0 0;padding:var(--hold-room,0px) 0 0;border:0;border-radius:0;background:none;box-shadow:none;overflow:visible;animation:none}
+#main[style*="--arrival-room"] dialog.composer-home:not([open]){margin-top:calc(2rem + var(--arrival-room))}
 .composer-home:not([open]) .inline-composer{border:1px solid var(--line);border-radius:.9rem;background:var(--paper)}
 dialog.composer-home[open]{top:auto;bottom:1.5rem;height:calc(var(--vv-height,100dvh) - 3rem);max-height:calc(var(--vv-height,100dvh) - 3rem);overflow:visible}
 dialog.composer-home[open] .inline-composer{border:0;border-radius:1rem}

@@ -35,7 +35,7 @@ function fixture(count = 3) {
     $: () => list, entries: () => { walks++; return { *[Symbol.iterator]() { for (const entry of nodes) { visits++; yield entry; } } }; },
     messageEntries: entries, views: { messages: records, runOf: id => records.get(id)?.run ?? 'run',
       opened: seq => opened.push(seq), sighted: (...args) => sighted.push(args), windowRoots: new Set(), windowHints: new Map() },
-    newAbove: new Set(), paintNewAbove() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
+    newAbove: new Set(), paintNewAbove() {}, paintNewBelow() {}, sightNewArrivals() {}, openedHere: id => opened.push(id), seenRanges, ReadThrough, sightingArgs, revisionOf,
     crypto: { randomUUID: () => 'operation-' + ++operations }, api: { command: async envelope => {
       envelopes.push(envelope);
       const answer = await receipt;
