@@ -3,7 +3,7 @@ import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
-import { paintChoice, chosen, unnamed, sending, naming } from './whisper-choice.mjs';
+import { paintChoice, choiceOf, chosen, unnamed, sending, naming } from './whisper-choice.mjs';
 import { addressedTo, leadingNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
@@ -313,7 +313,8 @@ export class InlineComposer {
       || this.callbacks.reach?.(day.id)?.reachable !== true || !this.agentDayDraftFits(this.editor, day.id))) {
       state.readOnly = state.addDisabled = state.sendDisabled = true;
     }
-    if (this.firstMessage && (this.firstMessage.editor !== this.editor || !this.firstMessage.current())) {
+    if (this.firstMessage && (this.firstMessage.editor !== this.editor || !this.firstMessage.current() ||
+        this.editor.draft.intent === 'ask')) {
       state.readOnly = state.addDisabled = state.sendDisabled = true;
     }
     return state;
@@ -959,7 +960,11 @@ export class InlineComposer {
   }
 
   showFirstMessage(host, { people, title, current, leave, openSent }) {
-    const editor = this.editor;
+    const editor = this.editor, draft = editor?.draft;
+    if (draft?.intent === 'ask') {
+      this.hideFirstMessage(host);
+      return;
+    }
     const first = this.firstMessage, hint = this.$('writing-hint');
     const fullTitle = title.trim();
     if (first?.host === host && first.editor === editor) {
@@ -982,8 +987,10 @@ export class InlineComposer {
     }
     if (first || this.agentDay || this.sheet?.open || this.naming.sheet.open || this.bar.typedName ||
         !this.admits() || this.pageBusy() || this.root.hidden) return;
-    const draft = editor.draft;
-    if (draft.reply_to || draft.opening || draft.exchange_id || draft.whisper) return;
+    // The first-message box sends Tells. The pencil keeps drafts that
+    // already ask, including its default Ask when the writer names someone.
+    if (draft.reply_to || draft.opening || draft.exchange_id || draft.whisper ||
+        choiceOf(draft, this.names(editor), this.kindOf).choice === 'ask') return;
     const doc = this.root.ownerDocument;
     const recipients = new FirstTopicRecipients(doc, id => {
       const names = this.firstMessageNames();
