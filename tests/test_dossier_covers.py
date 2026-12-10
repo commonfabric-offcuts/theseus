@@ -74,6 +74,26 @@ class WritingCase(CoverCase):
     choice_context = {"body": "The second weekend: the lake is open and the road is clear.",
                       "revision": 1, "truncated": False}
 
+    def test_the_root_author_cannot_pass_off_the_root_as_a_payload(self):
+        root = self.post("The decision is recorded elsewhere.", actor="agent-a")
+        revision = self.store.view("agent-a", "dossier_cover", {"message_id": root})["cover_revision"]
+        before = self.rows()
+        result = self.cover(root, {"payload": self.payload(root, kind="answer")}, revision)
+        self.rejected(result, "PAYLOAD_SELF")
+        self.assertIn("--settled", result["error"]["message"])
+        self.assertEqual(self.rows(), before)
+
+        self.committed(self.cover(root, {"sections": {"settled": "The decision is recorded elsewhere."},
+                                         "waiting": []}, revision))
+        self.assertIsNone(self.shown(root)["payload"])
+
+        # Another writer can point to the message that actually delivered a result.
+        self.committed(self.cover(root, {"payload": self.payload(root)}, revision + 1, actor="agent-b"))
+        self.committed(self.cover(root, {"stands": "The decision still stands"}, revision + 2))
+        self.assertEqual(self.shown(root)["payload"]["message_id"], root)
+        self.committed(self.cover(root, {"payload": None}, revision + 3))
+        self.assertIsNone(self.shown(root)["payload"])
+
     def test_item_769_three_lines_survive_command_storage_and_every_cover_view(self):
         root, answer, _ = self.dossier()
         stands = "Discussed: cabin\nDecisions: second weekend\nNext: book it"
@@ -316,7 +336,8 @@ class DoneCase(CoverCase):
         proposed = self.committed(self.cover(design, {"stands": "Approved by the owner's 👍; agent-a owes the build", "payload": self.payload(missed)}, revision=1))
         self.assertIsNone(proposed["cover"]["payload"]["done"], "a question in reply is not the owner's word")
         self.assertIsNone(self.shown(design)["payload"]["done"])
-        approved = self.committed(self.cover(design, {"payload": dict(self.payload(design), link="https://example.test/design")}, revision=2))
+        approved = self.committed(self.cover(design, {"payload": self.payload(design, link="https://example.test/design")},
+                                             revision=2, actor="agent-b"))
         self.assertEqual(approved["cover"]["payload"]["done"], {"how": "thumb", "by": "owner", "at_ms": thumbed}, "Done from the 👍, at its time")
         self.assertEqual(self.shown(design, "agent-b")["payload"]["done"], {"how": "thumb", "by": "owner", "at_ms": thumbed})
 

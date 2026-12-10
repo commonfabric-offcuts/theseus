@@ -40,9 +40,11 @@ export function notebookFixture(t, {feed=true, wide=true, storage=new Map()}={})
   const emit=(type,event)=>{for(const {fn,options} of listeners.get(type)??[])if(!options.signal?.aborted)fn(event);};
   const page={host:doc.createElement('section'),text:doc.createElement('textarea'),mode:'cards',item:'p',sheetTitle:doc.createElement('span'),
     views:doc.createElement('div'),draft:doc.createElement('span'),more:doc.createElement('button'),pageNotice:doc.createElement('div'),status:doc.createElement('span'),addImage:doc.createElement('button'),
+    keys:doc.createElement('p'),list:doc.createElement('ol'),listening:new AbortController(),
     load:async()=>true,paint(){},show(){},close(){calls.push('page-close');},writing:{journalPending:false}};
+  page.header={title:page.sheetTitle};
   const feedOptions={topicId:'t',read:async()=>({items:[],next_cursor:null}),open:async(...args)=>calls.push(['feed',...args])};
-  const sheet=new NotebookSheet({doc,make:(_id,host)=>{page.host=host;const tools=doc.createElement('div');tools.className='notebook-tools';tools.append(page.views,page.draft,page.more);host.append(tools,page.pageNotice,page.status,page.addImage);return page;},fullHref:()=>'/p',openStack:async(...args)=>{calls.push(['reader',...args]);return true;},goBack(){},feed:feed?feedOptions:null});
+  const sheet=new NotebookSheet({doc,make:(_id,host)=>{page.host=host;const tools=doc.createElement('div');tools.className='notebook-tools';tools.append(page.views,page.draft,page.more);host.append(tools,page.pageNotice,page.status,page.addImage,page.keys,page.list);return page;},fullHref:()=>'/p',openStack:async(...args)=>{calls.push(['reader',...args]);return true;},goBack(){},feed:feed?feedOptions:null});
   t.after(()=>{sheet.retire();for(const [name,descriptor] of saved)descriptor?Object.defineProperty(globalThis,name,descriptor):delete globalThis[name];});
   return {sheet,page,doc,dialog,calls,media,storage,emit,feedOptions,set};
 }

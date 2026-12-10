@@ -903,6 +903,7 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 :root .message-menu-list button[aria-disabled=true],:root .message-menu-list.menu-sheet button[aria-disabled=true]:is(:hover,:focus,:active){background:transparent;color:var(--muted)}
 .notebook-drop-target{outline:2px solid var(--ink);outline-offset:2px;background:var(--soft)}
 .notebook-drop-preview{padding:.5rem;font-size:.85rem;color:var(--muted)}
+.notebook-float-outline{position:fixed;z-index:1000;pointer-events:none;box-sizing:border-box;border:1px dashed var(--accent);border-radius:var(--stack-r-sheet);background:color-mix(in srgb,var(--accent) 9%,transparent)}
 /* A menu item's glyph (glyphs.mjs, items 602 and 601): it follows the item's words in the document, so the row reads as
    its words, and is drawn before them, 18px, in the words' own colour. The quote glyph is a character drawn here. */
 .message-menu-list .glyph,.pl-menu .glyph{order:-1;flex:none;align-self:center;width:18px;height:18px;margin-right:10px;opacity:.85}
@@ -1590,10 +1591,10 @@ dialog.notebook-sheet-dialog[data-notebook-swipe=returning]::backdrop{transition
 /* The same sheet becomes nonmodal; the existing topic feed keeps scrolling.
    The outline stays at left and the Notebook takes the things rail's space. */
 @media(min-width:1280px){
-  body.notebook-docked .workspace-layout{grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
-  body.notebook-docked #things{display:none}
+  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) .workspace-layout{grid-template-columns:18rem minmax(0,1fr) minmax(0,1fr)}
+  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) #things{display:none}
   dialog.notebook-sheet-dialog.notebook-docked[open]{border:0;position:fixed;inset:1rem 1rem 1rem auto;margin:0;width:calc((100vw - 18rem)/2 - 1.5rem);max-width:none;height:calc(100dvh - 2rem);max-height:calc(100dvh - 2rem);z-index:21;animation:none}
-  body.notebook-docked main{min-width:0;padding-inline:1rem}
+  body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) main{min-width:0;padding-inline:1rem}
 }
 .notebook-dossier-picker{flex:none;max-height:35vh;overflow:auto;padding:.5rem 1rem;border-bottom:1px solid var(--line);overscroll-behavior:contain}
 .notebook-dossier-choices{display:flex;flex-direction:column;gap:.2rem}

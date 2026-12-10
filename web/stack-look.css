@@ -2011,6 +2011,14 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .notebook-draft-notice,.notebook-draft-discard{min-width:0;font-size:.8rem}
 .notebook-draft-discard{display:flex;align-items:center;gap:.35rem}
 .notebook-draft-discard button{min-height:28px;padding:0 .4rem;font-size:inherit;white-space:nowrap}
+dialog.notebook-draft-sheet[open]{padding:0}
+dialog.notebook-draft-sheet[open]:not(.notebook-docked){width:min(42rem,calc(100vw - 2rem));height:min(33rem,calc(100dvh - 2rem));margin:auto}
+.notebook-draft-sheet>.floating-window{
+  position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;
+  width:100%!important;height:100%!important;transform:none!important;border:0;border-radius:0;box-shadow:none
+}
+.notebook-draft-sheet .floating-window-header{cursor:auto;min-height:2.5rem}
+.notebook-draft-sheet .floating-window-grip{display:none}
 dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-mobile[open]{
   position:fixed;inset:0;margin:0;padding:0;width:100vw;height:100dvh;max-width:none;max-height:none;
   box-sizing:border-box;border:0;border-radius:0;box-shadow:none;animation:none

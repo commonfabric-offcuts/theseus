@@ -519,7 +519,7 @@ class Team(TeamOutputs):
             + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
-            "FROM messages m WHERE m.id IN (SELECT value FROM json_each(:roots)) AND " + VISIBLE,
+            "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value WHERE " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
 
     def _team_agent_title(self, source):
@@ -584,6 +584,20 @@ class Team(TeamOutputs):
         return {"items": items, "count": len({row["root_id"] for row in rows}),
                 "next_cursor": list(candidates[len(items) - 1]["position"])
                 if items and len(items) < len(candidates) else None}
+
+    def _view_for_you(self, db, actor, args):
+        rows = []
+        for dossier, authors, _ in self._waiting_dossiers(db, actor):
+            source = max((entry for waits in authors.values() for entry in waits.values()),
+                         key=lambda entry: (entry[0]["seq"], bool(entry[1].get("ask_id")), entry[2] is not None))
+            rows.append({"root_id": dossier["message_id"], "topic_id": dossier["topic_id"],
+                         "source": source, "position": (-source[0]["seq"],)})
+        rows.sort(key=lambda row: row["position"])
+        cursor = (-args["cursor"],) if "cursor" in args else None
+        page = self._team_agent_wait_page(db, actor, rows, cursor)
+        if page["next_cursor"] is not None:
+            page["next_cursor"] = -page["next_cursor"][0]
+        return dict(page, instance_id=self.instance_id)
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")

@@ -227,9 +227,19 @@ class SharedStoreHTTPTests(unittest.TestCase):
         }, {"topic_id": "t-cover"}, {"draft_revision": 1}))
         root = self.committed(self.command("topic.create_and_send", "cover-send", {
             "submission_id": "cover-submission"}, {"topic_id": "t-cover"}))["result"]["message_id"]
+        self.committed(self.command("draft.save", "cover-delivery-save", {
+            "source_ref": {"kind": "message", "id": root}, "topic_id": "t-cover",
+            "generation": "delivery-generation", "body": "The cabin plan is ready.",
+            "attachments": [], "quotes": [], "addressees": [],
+        }, {"draft_id": "delivery-draft"}, {"draft_revision": 0}))
+        self.committed(self.command("submission.prepare", "cover-delivery-prepare", {
+            "draft_id": "delivery-draft", "submission_id": "delivery-submission", "send_operation_id": "cover-delivery"
+        }, {"topic_id": "t-cover"}, {"draft_revision": 1}))
+        delivery = self.committed(self.command("message.send", "cover-delivery", {
+            "submission_id": "delivery-submission"}, {"topic_id": "t-cover"}))["result"]["message_id"]
         stands = "Discussed: cabin\nDecisions: none\nNext: choose"
         args = {"nature": "Question", "stands": stands, "waiting": [{"text": "Choose?", "default": "wait"}],
-                "payload": {"text": "Cabin plan", "message_id": root, "kind": "page", "link": "https://example.test/cabin"}}
+                "payload": {"text": "Cabin plan", "message_id": delivery, "kind": "page", "link": "https://example.test/cabin"}}
         written = self.committed(self.command("stack.cover", "cover-write", args, {"message_id": root}, {"cover_revision": 0}))
         cover = written["result"]["cover"]
         self.assertEqual(cover["stands"], stands)
