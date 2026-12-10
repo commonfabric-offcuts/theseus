@@ -304,6 +304,11 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 @media(prefers-reduced-motion:reduce){.open-dossiers-hide-answer{transition:none}}
 .open-dossiers-popup::backdrop{background:color-mix(in srgb,var(--ink) 32%,transparent)}
 .open-dossiers-list{max-height:min(40rem,62dvh);overflow:auto;overscroll-behavior:contain;padding:.16rem}
+.open-dossiers-list[data-rows-below]{mask-image:linear-gradient(#000 calc(100% - 2.5rem),transparent)}
+.open-dossiers-below{width:100%;min-height:1.75rem;border:0;border-radius:.35rem;background:transparent;
+  color:var(--muted);font-size:.78rem;text-align:center}
+.open-dossiers-below:hover{background:var(--row-hover);color:var(--ink)}
+.open-dossiers-below:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossiers-list .open-dossier-row{touch-action:pan-y pinch-zoom}
 .kept-dossier-toast span{overflow-wrap:anywhere}
@@ -367,7 +372,7 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   .open-dossiers-popup{inset:auto 0 0;width:100%;max-width:100%;border-radius:.9rem .9rem 0 0;padding:.8rem .9rem max(.8rem,env(safe-area-inset-bottom))}
 }
 @media(max-width:760px),(pointer:coarse){
-  .open-dossiers-count,.open-dossier-row,.open-dossiers-more{min-height:44px}
+  .open-dossiers-count,.open-dossier-row,.open-dossiers-more,.open-dossiers-below{min-height:44px}
   .open-dossiers-count{min-width:44px;justify-content:center}
 }
 

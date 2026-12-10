@@ -43,21 +43,21 @@ export function messageEditPoint(words, x, y) {
   return { text: drawnText(words), offset: sourcePosition(node, offset, false, false) };
 }
 
-export function selectMessageParagraph(words, x, y) {
-  const caret = messageCaret(words, x, y);
-  const selection = words.ownerDocument.getSelection();
-  if (!caret || !selection) return;
-  selection.collapse(caret.node, caret.offset);
-  selection.modify('move', 'backward', 'paragraphboundary');
-  selection.modify('extend', 'forward', 'paragraphboundary');
-}
-
 export function focusMessageEdit(field, point = null) {
   const normalized = text => text.replace(/\r\n?/g, '\n');
   const text = typeof point?.text === 'string' ? normalized(point.text) : null;
   const at = text !== null && Number.isSafeInteger(point.offset) && field.value.startsWith(text)
     ? normalized(point.text.slice(0, point.offset)).length : field.value.length;
   field.focus({ preventScroll: true });
+  if (point?.selectWord && text !== null && field.value.startsWith(text)) {
+    const words = new Intl.Segmenter(undefined, { granularity: 'word' }).segment(field.value);
+    const atCaret = words.containing(at);
+    const word = atCaret?.isWordLike ? atCaret : words.containing(at - 1);
+    if (word?.isWordLike) {
+      field.setSelectionRange(word.index, word.index + word.segment.length);
+      return;
+    }
+  }
   field.setSelectionRange(at, at);
 }
 

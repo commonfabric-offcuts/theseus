@@ -61,9 +61,9 @@ function padding(style, side) {
 
 // Scrolls el's nearest scrolling box, at once, by revealBy. The area is what
 // of that box shows in the window, less its scroll-padding.
-export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false } = {}) {
+export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false, scroller } = {}) {
   if (!el?.getBoundingClientRect || !el.isConnected) return;
-  const doc = el.ownerDocument, view = doc.defaultView, box = scrollerOf(el);
+  const doc = el.ownerDocument, view = doc.defaultView, box = scroller ?? scrollerOf(el);
   const shown = box ? box.getBoundingClientRect() : { top: 0, bottom: view.innerHeight };
   const style = view.getComputedStyle(box ?? doc.documentElement);
   const top = viewport?.offsetTop ?? 0;

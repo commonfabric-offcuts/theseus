@@ -96,6 +96,57 @@ test('the day snapshot draws both past plots and keeps the saved release quote',
   assert.equal(oldCover.querySelectorAll('.release-chart-stop').length, 80);
 });
 
+test('split lead chart keeps the gap passage, breaks an outlier and shows unknown records without guessing', () => {
+  const unit = 60000;
+  const measured = (release, elapsed, built) => {
+    const { deployed_ms } = row(release);
+    return row(release, { lead_minutes: elapsed, items: [{ number: release, title: 'Working',
+      first_build_ms: deployed_ms - elapsed * unit, review_rounds: release === 2 ? 3 : 1,
+      building_ms: built === null ? null : built * unit, filed_to_build_ms: 224 * unit }] });
+  };
+  const data = { ...snapshot([measured(1, 279, 48), measured(2, 861, null), measured(3, 253, 25)]),
+    version: 6, lead_split: true, day_predictions: [], day: { at_ms: deployed + 3 * unit, items_left: 0,
+      shipped_items: 3, pace_per_hour: 1, recent_releases: [], up_next: [], expected_ms: null, slow_ms: null } };
+  const gapPassages = data.releases.map(({ release }) => `Release ${release} · Since previous release 25 min`);
+  const leadPassages = [
+    'Release 1 · Lead time 4 h 39 · #1 Working · Building 48 min · Waiting 3 h 51 · Filed 3 h 44 before Build',
+    'Release 2 · Lead time 14 h 21 · #2 Working · Split unknown',
+    'Release 3 · Lead time 4 h 13 · #3 Working · Building 25 min · Waiting 3 h 48 · Filed 3 h 44 before Build',
+  ];
+  const delimiter = fence(data).slice(-3);
+  const stands = fence(data).slice(0, -3) + 'Release passages\n' + gapPassages.join('\n') +
+    '\nLead time passages\n' + leadPassages.join('\n') + '\n' + delimiter;
+  assert.deepEqual(parseReleaseChart(JSON.stringify(data)), data);
+  const invalid = structuredClone(data);
+  invalid.releases[0].items[0].building_ms = 280 * unit;
+  assert.equal(parseReleaseChart(JSON.stringify(invalid)), null);
+  const cover = coverSheet(chartDocument(), { stands, revision: 4, root_id: 'root', waiting: [] }, { nameOf: id => id });
+  const [gap, lead] = cover.querySelectorAll('.chart');
+  assert.equal(gap.querySelectorAll('.release-lead-bar').length, 0);
+  assert.equal(lead.querySelectorAll('.release-lead-building').length, 2);
+  assert.equal(lead.querySelector('.release-lead-break').text, '⫽');
+  assert.equal(lead.querySelector('.release-lead-unknown').text, '?');
+  assert.equal(lead.querySelector('.release-chart-round-count').text, '3');
+  assert.equal(lead.querySelectorAll('.release-chart-hatching').length, 1);
+  assert.match(lead.querySelectorAll('.release-chart-stop')[1].getAttribute('aria-label'), /Audit: 3 rounds$/);
+  assert.equal(cover.querySelector('.release-lead-audit-solid').text, 'Solid: passed first time');
+  const long = structuredClone(data);
+  long.releases[0].items[0].title = 'A'.repeat(450);
+  long.releases[0].items.push({ ...long.releases[0].items[0], number: 4, title: 'Another item', filed_to_build_ms: 0 });
+  const longStands = stands.replace(JSON.stringify(data), JSON.stringify(long))
+    .replace(leadPassages[0], `Release 1 · Lead time 4 h 39 · #1 ${'A'.repeat(360)}…`);
+  const longCover = coverSheet(chartDocument(), { stands: longStands, revision: 4, root_id: 'root', waiting: [] },
+    { nameOf: id => id });
+  const firstLong = longCover.querySelector('.release-lead-plot').querySelector('.release-chart-stop');
+  assert.match(firstLong.getAttribute('aria-label'), /#4 Another item · Building 48 min · Waiting 3 h 51 · Audit: passed first time$/);
+  assert.ok(releaseChartQuoteSpan(firstLong).span.text.length <= 400);
+  for (const [chart, passages] of [[gap, gapPassages], [lead, leadPassages]]) {
+    const [point] = chart.querySelectorAll('.release-chart-stop');
+    const { start, end } = releaseChartQuoteSpan(point).span;
+    assert.equal(stands.slice(start, end), passages[0]);
+  }
+});
+
 test('day forecast separates blocked work and shows saved release grades', () => {
   const at = deployed + 60000;
   const item = { number: 9, title: 'Earlier work', first_build_ms: null, review_rounds: null,

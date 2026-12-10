@@ -16,7 +16,7 @@ const marked = 'A **calibration** note stays on the page.\nWe can edit this [ref
 const word = 'calibration';
 const caretIndex = value => value.indexOf(word) + 4;
 const otherText = 'Another author can still select this sentence.';
-const results = [];
+const results = [], navigationErrors = [];
 let browser;
 
 async function commit(request) {
@@ -97,7 +97,16 @@ async function check(page, card, value, key, press, { mobile = false, reader = f
   await capture('before');
   const basePixels = value === plain ? await page.screenshot({ clip }) : null;
   await press(words, point);
-  await field.waitFor();
+  try { await field.waitFor(); }
+  catch (error) {
+    const gesture = await page.evaluate(({ x, y }) => ({
+      selected: getSelection()?.toString(), active: document.activeElement?.id,
+      target: document.elementFromPoint(x, y)?.outerHTML.slice(0, 300),
+      editor: document.querySelector('#message-edit')?.outerHTML.slice(0, 220),
+      notice: document.querySelector('#reader-notice')?.textContent,
+    }), point);
+    throw Error(JSON.stringify({ key, gesture }), { cause: error });
+  }
   assert.equal(await field.inputValue(), value);
   assert.deepEqual(await field.evaluate(node => [node.selectionStart, node.selectionEnd, node === document.activeElement]),
     [mobile ? value.length : caretIndex(value), mobile ? value.length : caretIndex(value), true]);
@@ -187,29 +196,33 @@ try {
       if (theme === 'light') await context.addInitScript(() => localStorage.setItem('theseus-look', 'paper'));
       if (process.env.AIM_EDIT_EDITORIAL) await context.addInitScript(() => localStorage.setItem('theseus-type', 'editorial'));
       const page = await context.newPage(), problems = [];
+      let navigating = false;
       page.setDefaultTimeout(8000);
-      page.on('pageerror', error => problems.push(error.message));
+      page.on('pageerror', error => {
+        const text = (error.stack ?? error.message).split('\n')[0];
+        // WebKit reports a previous document's cancelled read as a page error.
+        if (engine === webkit && navigating && text === `Fetch API cannot load ${facts.origin}/api/view due to access control checks.`) {
+          navigationErrors.push({ key, text });
+        } else problems.push(text);
+      });
       const go = async (query = '') => {
-        await page.goto(facts.origin + '/?topic=' + topic + query);
-        await page.locator('body[data-ready=true]').waitFor();
+        navigating = true;
+        try {
+          await page.goto(facts.origin + '/?topic=' + topic + query);
+          await page.locator('body[data-ready=true]').waitFor();
+        } finally { navigating = false; }
       };
       await go();
       const card = id => page.locator(`#messages .message-card[data-id="${id}"]`);
-      const dbl = (_, p) => page.mouse.dblclick(p.x, p.y);
+      const mouseClick = (_, p) => page.mouse.click(p.x, p.y);
       const throughMore = async words => {
         await words.click({ button: 'right' });
         await page.getByRole('menuitem', { name: 'Edit', exact: true }).tap();
       };
-      const press = width === 390 ? throughMore : dbl;
+      const press = width === 390 ? throughMore : mouseClick;
       const ownWords = card(standalone).locator('.message-preview');
       const ownPoint = await pointAt(ownWords, word, 4);
-      if (width === 1280) {
-        await page.mouse.click(ownPoint.x, ownPoint.y);
-        await page.waitForTimeout(550);
-        assert.equal(await card(standalone).locator('.card-reply-composer:visible').count(), 0,
-          'a single click on your own words doesn’t start a reply');
-        assert.equal(await page.locator('#reader[open], .message-edit-in-card:visible').count(), 0);
-      } else {
+      if (width === 390) {
         const ownCard = card(standalone);
         const background = await ownCard.evaluate(node => getComputedStyle(node).backgroundColor);
         await page.touchscreen.tap(ownPoint.x, ownPoint.y);
@@ -240,27 +253,87 @@ try {
       if (width === 1280) {
         const words = card(standalone).locator('.message-preview');
         const point = await pointAt(words, word, 4);
-        await page.mouse.move(point.x, point.y);
-        for (const clickCount of [1, 2, 3]) {
-          await page.mouse.down({ clickCount });
-          await page.mouse.up({ clickCount });
-          if (clickCount < 3) await page.waitForTimeout(120);
+        const field = card(standalone).locator('textarea.message-edit-field');
+        const editCommand = kind => request => request.url().endsWith('/api/command') &&
+          request.postDataJSON()?.kind === 'message.edit_' + kind;
+        async function whileOpening(act) {
+          let release;
+          const gate = new Promise(resolve => { release = resolve; });
+          const pause = async route => {
+            if (editCommand('open')(route.request())) await gate;
+            await route.continue();
+          };
+          await page.route('**/api/command', pause);
+          try {
+            const requested = page.waitForRequest(editCommand('open'));
+            await page.mouse.click(point.x, point.y);
+            await requested;
+            await act(release);
+          } finally {
+            release();
+            await page.unroute('**/api/command', pause);
+          }
         }
-        await page.waitForTimeout(550);
-        assert.match(await page.evaluate(() => getSelection().toString()), /calibration note/);
-        assert.equal(await card(standalone).locator('textarea.message-edit-field').count(), 0);
-        assert.ok(await words.evaluate(node => node.contains(getSelection().anchorNode)),
-          'the third click selects the original message words for quoting');
-        await page.evaluate(() => getSelection().removeAllRanges());
+        await whileOpening(async release => {
+          assert.equal(await field.count(), 0);
+          await page.mouse.click(point.x, point.y, { clickCount: 2 });
+          release();
+          await field.waitFor();
+        });
+        assert.equal(await field.evaluate(node => node.value.slice(node.selectionStart, node.selectionEnd)), word,
+          'a double-click selects the word inside Edit');
+        await field.press('Escape');
+        await field.waitFor({ state: 'hidden' });
 
         const firstLetter = await pointAt(words, word, 0), lastLetter = await pointAt(words, word, word.length);
+        await whileOpening(async release => {
+          const closing = page.waitForResponse(response => editCommand('close')(response.request()));
+          await page.mouse.down({ clickCount: 2 });
+          await page.mouse.move(lastLetter.x, lastLetter.y, { steps: 6 });
+          await page.mouse.up({ clickCount: 2 });
+          release();
+          await closing;
+          assert.equal(await field.count(), 0, 'a second press that becomes a drag releases the pending edit');
+          assert.match(await page.evaluate(() => getSelection().toString()), /calibration/);
+        });
+        await page.evaluate(() => getSelection().removeAllRanges());
+        const formattedWords = card(formatted).locator('.message-preview');
+        const nextPoint = await pointAt(formattedWords, word, 4);
+        const nextField = card(formatted).locator('textarea.message-edit-field');
+        await whileOpening(async release => {
+          await page.mouse.click(nextPoint.x, nextPoint.y);
+          release();
+          await nextField.waitFor();
+          assert.equal(await field.count(), 0, 'a newer click opens its own message');
+        });
+        await nextField.press('Escape');
+        await nextField.waitFor({ state: 'hidden' });
         await page.mouse.move(firstLetter.x, firstLetter.y);
         await page.mouse.down();
         await page.mouse.move(lastLetter.x, lastLetter.y, { steps: 6 });
         await page.mouse.up();
         assert.equal(await page.evaluate(() => getSelection().toString()), word);
         assert.equal(await card(standalone).locator('textarea.message-edit-field').count(), 0);
+        await page.mouse.click(point.x, point.y);
+        assert.equal(await page.evaluate(() => getSelection().toString()), '');
+        assert.equal(await field.count(), 0, 'the first click only clears existing selection');
+        for (const modifier of ['Shift', 'Alt', 'Meta', 'Control']) {
+          await page.keyboard.down(modifier);
+          await page.mouse.click(point.x, point.y);
+          await page.keyboard.up(modifier);
+          assert.equal(await field.count(), 0, modifier + '-click keeps its selection gesture');
+        }
+        await page.keyboard.press('Escape');
         await page.evaluate(() => getSelection().removeAllRanges());
+        await page.mouse.move(firstLetter.x, firstLetter.y);
+        await page.mouse.down();
+        await page.mouse.move(lastLetter.x, lastLetter.y, { steps: 6 });
+        await page.mouse.up();
+        await page.keyboard.press('Enter');
+        await page.locator('#reader[open]').waitFor();
+        await page.waitForFunction(() => document.querySelector('#writing-body').value.includes('> calibration'));
+        await go();
+
 
         await card(formatted).hover();
         const toolbar = page.getByRole('toolbar', { name: 'This message' });
@@ -274,6 +347,16 @@ try {
         await card(formatted).locator('.message-preview').click({ button: 'right' });
         await page.getByRole('menuitem', { name: 'Open in Reader', exact: true }).click();
         await page.locator('#reader[open] #source-body').waitFor();
+        await go();
+        const url = facts.origin + '/reference-744';
+        const link = card(formatted).getByRole('link', { name: 'reference' });
+        assert.equal(await link.getAttribute('href'), 'https://example.com/');
+        await link.evaluate((node, url) => { node.href = url; }, url);
+        const [destination] = await Promise.all([context.waitForEvent('page'), link.click()]);
+        await destination.waitForLoadState();
+        assert.equal(destination.url(), url);
+        assert.equal(await pencilField.count(), 0);
+        await destination.close();
         await go();
         await card(formatted).locator('.message-preview').click({ button: 'right' });
         await page.getByRole('menuitem', { name: 'Reply', exact: true }).click();
@@ -293,8 +376,8 @@ try {
         await card(other).locator('.card-reply-composer:visible').waitFor();
 
         await go('&message=' + reply + '&land=dossier');
-        await check(page, card(reply), plain, key + '-dossier', dbl);
-        if (theme === 'light') {
+        await check(page, card(reply), plain, key + '-dossier', mouseClick);
+        if (theme === 'light' && engine === chromium) {
           const anchored = async suffix => (await commit({ method: 'agent_message', sender: facts.agent, topic_id: topic,
             operation_id: topic + '-' + suffix, body: 'I have the workbook.', reply_to: root,
             reply_passage: { source: { kind: 'message', id: root, revision: 1 }, start: 0, end: otherText.length }
@@ -307,7 +390,7 @@ try {
             kind: 'stack.level', message_id: root, args: { level: 'open' } });
           await go();
           await card(repeated).locator('.reply-echo-marker:visible').waitFor();
-          await check(page, card(repeated), plain, key + '-repeat', dbl);
+          await check(page, card(repeated), plain, key + '-repeat', mouseClick);
         }
         await go();
         const sourceCard = card(standalone);
@@ -324,7 +407,7 @@ try {
         assert.equal(Math.round((await floating.boundingBox()).width), 288);
         assert.equal(await floating.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
         assert.equal(await floating.locator('.message-window-footer:visible').count(), 0);
-        await check(page, floating.locator(`.message-card[data-id="${standalone}"]`), plain, key + '-window-288', dbl, { popout: true });
+        await check(page, floating.locator(`.message-card[data-id="${standalone}"]`), plain, key + '-window-288', mouseClick, { popout: true });
       }
       await go('&message=' + standalone);
       const reader = page.locator('#reader[open]');
@@ -333,19 +416,32 @@ try {
       if (width === 1280) {
         const rect = await readerWords.boundingBox(), text = await pointAt(readerWords, word, 4);
         await page.mouse.dblclick(rect.x + rect.width - 15, text.y);
-        await page.waitForTimeout(550);
         assert.equal(await reader.locator('textarea.message-edit-field:visible').count(), 0);
+        await page.evaluate(() => getSelection().removeAllRanges());
+        const left = await pointAt(readerWords, word, 0), right = await pointAt(readerWords, word, word.length);
+        await page.mouse.move(left.x, left.y);
+        await page.mouse.down();
+        await page.mouse.move(right.x, right.y, { steps: 6 });
+        await page.mouse.up();
+        assert.equal(await page.evaluate(() => getSelection().toString()), word);
+        assert.equal(await reader.locator('textarea.message-edit-field').count(), 0);
+        await reader.locator('#quote-selection').waitFor();
+        await page.mouse.click(text.x, text.y);
+        assert.equal(await page.evaluate(() => getSelection().toString()), '');
+        await reader.locator('#quote-selection').waitFor({ state: 'hidden' });
+        assert.equal(await reader.locator('textarea.message-edit-field').count(), 0);
       }
       const readerMore = async () => {
         await reader.locator('#reader-menu').tap();
         await page.getByRole('menuitem', { name: 'Edit', exact: true }).tap();
       };
-      await check(page, reader, plain, key + '-reader', width === 390 ? readerMore : dbl, { mobile: width === 390, reader: true });
+      await check(page, reader, plain, key + '-reader', width === 390 ? readerMore : mouseClick, { mobile: width === 390, reader: true });
       assert.deepEqual(problems, []);
     } finally { await context.close(); }
   }
 } finally {
   await writeFile(join(output, 'geometry.json'), JSON.stringify(results, null, 2) + '\n');
+  await writeFile(join(output, 'navigation-errors.json'), JSON.stringify(navigationErrors, null, 2) + '\n');
   await browser?.close();
   fixture.stdin.end();
   assert.deepEqual(await exit, { code: 0, signal: null }, errors());

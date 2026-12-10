@@ -511,6 +511,7 @@ export class ArchiveShelf {
     flying.flight.cancel();
     flying.ghost.remove();
     flying.replica.classList.remove('shelf-landing');
+    flying.arrived?.(false);
   }
   cancelFlights() { for (const id of this.flights.keys()) this.land(id); }
   visibleReplica(replica) {
@@ -572,7 +573,7 @@ export class ArchiveShelf {
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica
   // still be out of the window), and the replica settles in as it lands.
-  fly({ rect, ghost, tabShift }, id, railRow = null) {
+  fly({ rect, ghost, tabShift }, id, railRow = null, arrived = null) {
     const view = this.doc.defaultView;
     if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches || typeof ghost.animate !== 'function') return false;
     const replica = railRow ?? this.replicas.get(id);
@@ -587,17 +588,19 @@ export class ArchiveShelf {
     ghost.classList.add('shelf-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
     this.doc.body.append(ghost);
     const flight = ghost.animate(path(rect, end, tabShift), { duration: 440, easing: 'cubic-bezier(.45,0,.25,1)', fill: 'forwards' });
-    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at) };
+    const flying = { flight, rect, ghost, replica, tabShift, shown: Boolean(at), arrived };
     this.flights.set(id, flying);
-    flight.finished.catch(() => {}).finally(() => {
+    flight.finished.then(() => {
       if (this.flights.get(id) !== flying) return;
       this.flights.delete(id);
       ghost.remove();
-      if (!flying.shown || !replica.isConnected) return;
-      replica.classList.remove('shelf-landing');
-      replica.animate([{ transform: 'scale(.6)', opacity: .4 }, { transform: 'scale(1.08)', opacity: 1, offset: .6 }, { transform: 'scale(1)', opacity: 1 }],
-        { duration: 220, easing: 'ease-out' });
-    });
+      if (flying.shown && replica.isConnected) {
+        replica.classList.remove('shelf-landing');
+        replica.animate([{ transform: 'scale(.6)', opacity: .4 }, { transform: 'scale(1.08)', opacity: 1, offset: .6 }, { transform: 'scale(1)', opacity: 1 }],
+          { duration: 220, easing: 'ease-out' });
+      }
+      arrived?.(true);
+    }, () => { if (this.flights.get(id) === flying) this.land(id); });
     return true;
   }
 }
