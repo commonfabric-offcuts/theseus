@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { configureCoverActions, coverSheet } from '../web/dossier-cover.mjs';
+import { configureCoverActions, coverPeekSpan, coverQuoteSource, coverSheet } from '../web/dossier-cover.mjs';
 import { coverRowChoiceText } from '../web/cover-row-choices.mjs';
+import { clock } from '../web/times.mjs';
 import { formatNodes, parseBlocks, sourcePosition } from '../web/message-format.mjs';
 
 const context={viewer:'viewer-1006',topicId:'topic-1006',rootId:'message-1006',nameOf:x=>x};
@@ -712,4 +713,47 @@ test('cover choices keep the current selection and use the newest Ask once per c
   } finally {
     configureCoverActions(null);
   }
+});
+
+
+test('736 an open receipt decision becomes quotable on the first eligible cover write', t => {
+  const { doc, paint } = fixture();
+  doc.getSelection = () => null;
+  const now = 1_700_000_000_000;
+  const question = { actor_id: context.viewer, ask_id: 'ask-736', revision: 1,
+    text: 'Where do the notes go?', options: ['In the notebook'], default: 'In the notebook', can_choose: true };
+  const answer = { kind: 'choice', actor_id: context.viewer, reply_id: 'reply-736',
+    ordinal: 0, option: question.options[0], at_ms: now };
+  const choices = {
+    learn() {},
+    state() {},
+    staleState() {},
+    choose(_row, _ordinal, _changed, _group, _afterPaint, committed) {
+      committed({ result: { choice: answer } });
+    },
+  };
+  const ctx = { ...context, waitActions: () => ({ choices }) };
+  const originalTimer = clock.setTimeout;
+  let expire;
+  clock.setTimeout = callback => { expire = callback; };
+  t.after(() => { clock.setTimeout = originalTimer; });
+
+  const stands = 'The notebook is ready.';
+  const sheet = paint(stands, ctx, { at_ms: now, waiting: [question] });
+  sheet.querySelector('button.ask-choice-chip').onclick({ stopPropagation() {} });
+  assert.match(sheet.querySelector('.cover-wait-receipt').text, /In the notebook/);
+  const answered = { ...cover, stands, revision: 2, at_ms: now, answered_choices: [{ ...question, answer }] };
+  assert.equal(coverSheet(doc, answered, ctx, sheet), sheet);
+  expire();
+  const decided = sheet.querySelector('.cover-decided');
+  const words = decided.querySelector('.cover-decision-words');
+  assert.equal(decided.open, true);
+  assert.equal(coverQuoteSource(words), null);
+
+  assert.equal(coverSheet(doc, { ...answered, revision: 3, at_ms: now + 600_000 }, ctx, sheet), sheet);
+  assert.equal(sheet.querySelector('.cover-decided'), decided);
+  assert.equal(decided.open, true);
+  assert.deepEqual(coverQuoteSource(words), { kind: 'cover', id: context.rootId, revision: 3,
+    part: 'decision.reply-736' });
+  assert.deepEqual(coverPeekSpan(words), { start: 0, end: question.text.length + 3 + answer.option.length });
 });

@@ -771,7 +771,7 @@ function commitWait(doc, state, source, focusWithin) {
   };
 }
 
-function drawDecided(doc, row, decisions, ctx, quotable, canQuote) {
+function drawDecided(doc, row, decisions, ctx) {
   const title = element(doc, 'span', 'cover-section-label', 'Decided');
   const { section, summary, body } = coverDisclosure(title, {
     ...ctx, doc, sectionId: JSON.stringify(['decided']), initiallyOpen: false,
@@ -795,12 +795,7 @@ function drawDecided(doc, row, decisions, ctx, quotable, canQuote) {
     arrow.append(literalTextAt(doc, ' → ', text.length));
     chosen.append(literalTextAt(doc, answer.option, text.length + 3));
     words.append(question, arrow, chosen);
-    const passage = decisionWords(choice);
-    words.title = passage;
-    if (canQuote(choice)) {
-      quotable(words, `decision.${answer.reply_id}`, passage);
-      peekQuotes.set(words, { start: 0, end: passage.length });
-    }
+    words.title = decisionWords(choice);
     const credit = element(doc, 'span', 'cover-decision-credit');
     credit.append(element(doc, 'span', 'cover-decision-clip', whom(answer.actor_id, ctx)),
       timeNode(answer.at_ms, doc));
@@ -1203,7 +1198,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   if (decided.length) {
     decided.sort((a, b) => b.answer.at_ms - a.answer.at_ms);
     const row = line('cover-decided-field', decided.map(wait => [wait, whom(wait.answer.actor_id, ctx)]));
-    drawDecided(doc, row, decided, ctx, quotable, canQuoteDecision);
+    drawDecided(doc, row, decided, ctx);
   }
   let footer = null, askField = null;
   if (!ctx.readOnly) {
@@ -1295,6 +1290,18 @@ export function coverSheet(doc, cover, context, previous = null) {
 
   function finishWaits(host, keptRows) {
     const decision = host.querySelector('.cover-decided');
+    // A later cover write can make retained decision words quotable.
+    decision?.querySelectorAll('.cover-decision-words').forEach((words, index) => {
+      const choice = decided[index];
+      if (quote && canQuoteDecision(choice)) {
+        const passage = decisionWords(choice);
+        quotable(words, `decision.${choice.answer.reply_id}`, passage);
+        peekQuotes.set(words, { start: 0, end: passage.length });
+      } else {
+        delete words.dataset.coverQuotePart;
+        peekQuotes.delete(words);
+      }
+    });
     if (decision && arriving.length) {
       decision.open = true;
       for (const id of arriving) waitState.decisionsToOpen.delete(id);
