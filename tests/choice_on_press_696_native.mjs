@@ -128,8 +128,11 @@ try {
       feed = card.locator(goAhead ? '.message-reactions' : '.message-ask-choices');
       if (!await feed.isVisible()) await card.locator('.stack-head .stack-who').click();
       await feed.waitFor();
-      await card.press('Enter');
-      reader = page.locator('#reader:modal').locator(goAhead ? '#reader-reactions' : '#reader-ask-choices');
+      const words = card.locator(':scope > .message-preview');
+      await words.click();
+      await card.locator('.card-reply-composer').waitFor();
+      await words.click();
+      reader = page.locator('#reader[open]').locator(goAhead ? '#reader-reactions' : '#reader-ask-choices');
       trigger = reader.getByRole('button', { name: label, exact: true });
       await trigger.waitFor();
     }
@@ -380,7 +383,7 @@ try {
         ['command-sent', 'receipt', 'refused', 'first-frame', 'chosen'].includes(event.name))));
       throw error;
     } finally { releaseReads(); }
-    if (mode === 'surfaces') await page.locator('#reader:modal').waitFor({ state: 'hidden' });
+    if (mode === 'surfaces') await page.locator('#reader[open]').waitFor({ state: 'hidden' });
     if (mode === 'candidate') await page.waitForFunction(() => window.choiceTiming.some(event =>
       event.name === 'read-finish' && ['message_acts', 'reactions', 'topic_messages'].includes(event.detail) &&
       event.ms - window.choiceTiming.find(item => item.name === 'receipt').ms >= 1900));

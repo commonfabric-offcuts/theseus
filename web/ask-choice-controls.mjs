@@ -52,7 +52,10 @@ export class AskChoices {
       this.staleStates.delete(keyOf(row));
     }
     if (state && (confirmed || state.request && row.revision > state.request.expected.message_revision)) {
-      if (state.feedback?.showingSaved && state.reply === row.answer?.reply_id) return;
+      if (confirmed && state.feedback?.showingSaved && state.reply === row.answer.reply_id) {
+        state.confirmedDuringHold = true;
+        return;
+      }
       if (confirmed && state.busy) {
         state.confirmedReply = row.answer.reply_id;
         if (state.feedback?.origin && row.revision === state.request.expected.message_revision &&
@@ -156,11 +159,13 @@ export class AskChoices {
       if (current()) { changed(); this.refresh(row.ask_id); }
       return;
     }
+    let saved;
     if (reply) {
       // An unsend can reach this page before the old choice receipt does.
-      if (accepted) this.states.set(key, { reply, ordinal, changed, anchor,
-        afterPaint: confirmedReply === reply ? null : afterPaint, feedback: pending.feedback });
-      else this.states.delete(key);
+      if (accepted) {
+        saved = { reply, ordinal, changed, anchor, afterPaint: confirmedReply === reply ? null : afterPaint, feedback: pending.feedback };
+        this.states.set(key, saved);
+      } else this.states.delete(key);
       finishAnswerFeedback(pending.feedback, accepted ? 'saved' : 'clear', reply);
     } else if (refused && recorded || !uncertain && missed && ['busy', 'restarted', 'conflict', 'refused'].includes(missed.kind)) {
       const { words: notice, canRetry } = answerRefusal(receipt?.error, missed?.kind);
@@ -177,12 +182,19 @@ export class AskChoices {
       await pending.feedback?.shown;
     }
     if (current()) {
+      // The confirming read may already have drawn the result during the
+      // hold. Retire the local choice and complete that paint just once.
+      const settledDuringHold = this.state(row) === saved && saved?.confirmedDuringHold;
+      if (settledDuringHold) {
+        this.states.delete(key);
+        finishAnswerFeedback(pending.feedback, 'clear');
+      }
       if (accepted && !this.removed(reply)) committed?.(receipt);
       changed();
       if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
           (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
       this.refresh(row.ask_id);
-      if (accepted && confirmedReply === reply) return afterPaint?.();
+      if (accepted && (confirmedReply === reply || settledDuringHold)) return afterPaint?.();
     }
   }
 

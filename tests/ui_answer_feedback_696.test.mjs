@@ -188,6 +188,33 @@ test('a confirming read retires the local choice so a later wait can show', asyn
   assert.equal(waitingAnswered(f.doc, row), false, 'a later wait displays from the authoritative projection');
 });
 
+test('a read during the saved hold still completes the Reader answer exactly once', async () => {
+  const f = fixture(), finished = [], committed = [];
+  let finishHold;
+  f.doc.defaultView.setTimeout = callback => { finishHold = callback; return 1; };
+  f.doc.defaultView.clearTimeout = () => {};
+  const pending = f.choices.choose(row, 0, () => {}, f.group,
+    answer => finished.push(answer), answer => committed.push(answer));
+  const first = f.commands[0], choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
+  const answer = receipt(first.request, { message_id: 'ask', choice });
+  first.resolve(answer);
+  await Promise.resolve();
+  assert.equal(f.state().showingSaved, true);
+  f.choices.learn({ ...row, answer: choice });
+  f.choices.learn({ ...row, answer: choice });
+  assert.deepEqual(finished, []);
+  assert.deepEqual(committed, []);
+  assert.equal(f.state().showingSaved, true);
+  finishHold();
+  await pending;
+  assert.deepEqual(finished, [answer]);
+  assert.deepEqual(committed, [answer]);
+  assert.equal(f.state(), null);
+  f.choices.learn({ ...row, answer: choice });
+  await Promise.resolve();
+  assert.deepEqual(finished, [answer]);
+});
+
 test('a lost choice response cannot override a read that confirmed the same answer', async () => {
   const f = fixture(), phases = [];
   const pending = f.choices.choose(row, 0, () => phases.push(f.state()?.phase), f.group);
