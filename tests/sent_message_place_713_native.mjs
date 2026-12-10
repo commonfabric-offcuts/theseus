@@ -240,12 +240,14 @@ try {
             if (keyboardTrial && order === 'receipt-first') await dismissKeyboard(page, target, before, label, true);
             if (keyboardTrial || lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
               const scrollSurface = surface === 'feed' ? feed : panel.locator('.message-window-body');
-              const offsets = await scrollSurface.evaluate((element, feed) => {
+              const offsets = await scrollSurface.evaluate((element, { feed, layout }) => {
                 const port = feed ? element.ownerDocument.scrollingElement : element;
                 const before = port.scrollTop, end = port.scrollHeight - port.clientHeight;
                 port.scrollBy(0, end - before > 60 ? 120 : -60);
+                // Run the repaint observer before the browser delivers scroll.
+                if (layout) element.setAttribute('data-test-scroll', '');
                 return { before, end, moved: port.scrollTop };
-              }, surface === 'feed');
+              }, { feed: surface === 'feed', layout: keyboardTrial });
               await nextPaint(page);
               const moved = await measure(target);
               if (keyboardTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll', offsets, moved }));
