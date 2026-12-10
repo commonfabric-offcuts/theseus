@@ -3369,15 +3369,15 @@ function landOn(id, { full = false, waiting = false, question = false, windowOnl
   const entry = open ? messageEntries.get(id) : stackFeed.landingEntry(id);
   if (!entry || !windows && entry.closest?.('.message-window, [data-window-reference]')) return null;
   anchorHold = null;
-  if (open) {
-    const placed = reveal(entry, { full: true, open: true });
-    const card = opened(placed);
-    revealSelection(card);
+  if (!open) {
+    const card = opened(reveal(entry, { full }));
+    card.scrollIntoView({ block: 'nearest' });
+    rememberListAnchor(true);
     return card;
   }
-  const card = opened(reveal(entry, { full }));
-  card.scrollIntoView({ block: 'nearest' });
-  rememberListAnchor(true);
+  reveal(entry, { full: true, open: true });
+  const card = opened(messageEntries.get(id) ?? entry);
+  revealSelection(card);
   return card;
 }
 // A rail landing can name a card outside the loaded page. Read only its
