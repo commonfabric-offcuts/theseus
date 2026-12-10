@@ -299,6 +299,50 @@ class ReleaseChartTest(unittest.TestCase):
         ])
         self.assertEqual(item_reads, [1, 2, 3])
 
+    def test_day_lead_split_sums_build_rounds_and_preserves_unknowns(self):
+        live = 1_800_000_000_000
+
+        def before(minutes):
+            return live - minutes * MINUTE_MS
+
+        def build(start, left, freeze=None):
+            return {'stage_id': 'build', 'entered_ms': before(start), 'left_ms': before(left),
+                    'build_freeze_ms': before(freeze) if freeze is not None else None}
+
+        def item(title, stages, *, filed=None):
+            return {'title': title, 'pieces': [{'kind': 'piece', 'started': {'ms': stages[0]['entered_ms']},
+                                               'stages_so_far': stages}],
+                    'events': [{'kind': 'added', 'ms': before(filed)}] if filed is not None else []}
+
+        items = {
+            1: item('Measured work', [build(279, 200, 245), build(115, 101)], filed=503),
+            2: item('No freeze recorded', [build(230, 220)]),
+            3: item('Build closes after Live is recorded', [build(90, -1, 89)], filed=90),
+        }
+
+        def view(name, args):
+            if name == 'releases':
+                return {'items': [{'release': 575, 'deployed_ms': live, 'items': [1, 2, 3]}]}
+            if name == 'pipeline_item':
+                return {'item': items[args['number']]}
+            self.assertEqual(name, 'pipeline')
+            return {'items': []}
+
+        with patch('aim_next.release_chart._now_ms', return_value=live):
+            chart = snapshot(view, 'w1', version=6)
+        self.assertTrue(chart['lead_split'])
+        row, = chart['releases']
+        self.assertEqual(row['lead_minutes'], 279)
+        self.assertEqual([(i['building_ms'], i['filed_to_build_ms']) for i in row['items']],
+                         [(48 * MINUTE_MS, 224 * MINUTE_MS), (None, None), (MINUTE_MS, 0)])
+        standings = update_stands('', chart)
+        base_passages, lead_passages = standings.split(release_chart.LEAD_PASSAGES)
+        self.assertNotIn('Building 48 min', base_passages)
+        self.assertIn('Lead time 4 h 39 · #1 Measured work · Building 48 min · Waiting 3 h 51', lead_passages)
+        self.assertIn('Filed 3 h 44 before Build · #2 No freeze recorded · Split unknown', lead_passages)
+        self.assertIn('Building 1 min · Waiting 1 h 29 · Audit: history unavailable', lead_passages)
+        self.assertNotIn('Filed 0 min before Build', lead_passages)
+
     def test_forecast_follows_pipeline_order_and_estimates_from_the_visible_history(self):
         records = []
         at = 1_800_000_000_000
@@ -823,7 +867,8 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertEqual([row['release'] for row in scoped['releases']], list(range(11, 57)))
         self.assertEqual(scoped['releases'][0]['median_10_minutes'], 9)
         self.assertEqual(scoped['releases'][0]['items'], [
-            {'number': 777, 'title': 'Title unavailable', 'first_build_ms': None, 'review_rounds': None},
+            {'number': 777, 'title': 'Title unavailable', 'first_build_ms': None, 'review_rounds': None,
+             'building_ms': None, 'filed_to_build_ms': None},
         ])
         self.assertTrue(all(scoped['range']['start_ms'] <= row[1] < scoped['range']['end_ms']
                             for row in scoped['day']['recent_releases']))
@@ -835,8 +880,10 @@ class ReleaseChartCLITest(ReaderCase):
         self.assertLessEqual(len(trimmed), 2600)
         self.assertEqual(saved['range'], scoped['range'])
         self.assertLess(len(saved['releases']), len(scoped['releases']))
-        quoted = trimmed.split('\nRelease passages\n', 1)[1].splitlines()[:-1]
-        self.assertEqual([int(line.split()[1]) for line in quoted], [row['release'] for row in saved['releases']])
+        gap, lead = trimmed.split(release_chart.PASSAGES, 1)[1].split(release_chart.LEAD_PASSAGES)
+        releases = [row['release'] for row in saved['releases']]
+        self.assertEqual([int(line.split()[1]) for line in gap.splitlines()], releases)
+        self.assertEqual([int(line.split()[1]) for line in lead.splitlines()[:-1]], releases)
         active = refresh('UTC', now=int(start.timestamp() * 1000) + 30 * MINUTE_MS)
         self.assertEqual([row['release'] for row in active['releases']], [11, 12, 13])
         self.assertEqual(active['day']['pace_per_hour'], 2)

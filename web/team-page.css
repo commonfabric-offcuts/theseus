@@ -101,7 +101,8 @@
   inline-size: .38rem;
   block-size: .38rem;
   border-radius: 50%;
-  background: var(--danger, #bb2736);
+  background: currentColor;
+  opacity: .85;
   margin-inline-start: .32rem;
   flex: none;
 }
@@ -384,18 +385,34 @@
 @media (max-width: 30rem) { .team-prompt-compare:not(:empty) { grid-template-columns: minmax(0, 1fr); } }
 
 #messages [data-question-source]:is(.waiting-landing,:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
-.pill-wait-count {
-  min-inline-size: 1.65rem;
-  min-block-size: 1.65rem;
-  padding: 0 .3rem;
+#topic-people .person-pill > .pill-wait-count {
+  flex: none;
+  min-inline-size: 18px;
+  min-block-size: 18px;
+  block-size: 18px;
+  margin-inline-end: .3rem;
+  padding: 0 .23rem;
   border: 0;
-  border-radius: .35rem;
-  color: var(--accent);
-  background: var(--soft);
-  font-size: .72rem;
+  border-radius: 999px;
+  color: #1b1404;
+  background: var(--warn) padding-box;
+  font-size: .66rem;
+  font-weight: 800;
+  line-height: 1;
 }
-@media (pointer: coarse) {
-  .pill-wait-count { min-inline-size: 44px; min-block-size: 44px; }
+@media (prefers-color-scheme: light) {
+  #topic-people .person-pill > .pill-wait-count {
+    background-color: color-mix(in srgb, var(--warn) 60%, var(--warn-bg));
+  }
+}
+@media (any-pointer: coarse) {
+  #topic-people .person-pill > .pill-wait-count {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    block-size: 44px;
+    margin-inline-end: 0;
+    border: 13px solid transparent;
+  }
 }
 [data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above) {
   display: none;
@@ -941,11 +958,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border: 1px solid transparent;
   border-radius: .45rem;
 }
-.topic-roster-choice[data-outside] {
+.topic-roster-choice[data-outside], #topic-people .person-pill[data-visiting] {
   background: transparent;
   border-color: color-mix(in srgb, var(--agent-tag, var(--line)) 62%, var(--ink));
   border-style: dashed;
 }
+#topic-people .person-pill[data-visiting] { border-width: 1px; }
 .topic-roster-choice:is(:hover, :focus-visible) { border-color: var(--focus); }
 .topic-roster-choice[aria-disabled=true] { opacity: .65; cursor: progress; }
 .topic-roster-other, .topic-roster-create, .topic-only-wait {

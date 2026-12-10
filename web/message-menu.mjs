@@ -1,3 +1,4 @@
+import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
 import { inlineStops, focusStop } from './message-controls.mjs';
 // The topic page's light and message bar (docs/interaction.md).
@@ -92,6 +93,7 @@ export class MessageMenu {
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
     this.bar = this.buildBar();
+    keepWindowOverlayScroll(this.bar, true);
     this.passages = new FeedPassages({ host, cardLayer, doc, lights: () => this.returns(), entryOf: target => this.entryOf(target) });
     // Scrolling or a repaint can put another card under a stationary pointer
     // and fire pointerover. Only actual pointer movement takes the light from
@@ -739,7 +741,9 @@ const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), 
 // Place a surface at the message's menu anchor or point. Use the bottom sheet
 // on a narrow window when the caller offers one.
 export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet = false, win = globalThis } = {}) {
-  root.toggleAttribute('data-window-controls', Boolean(anchor?.closest('#message-windows, [data-window-controls]')));
+  const atWindow = Boolean(anchor?.closest('#message-windows, [data-window-controls]'));
+  root.toggleAttribute('data-window-controls', atWindow);
+  if (atWindow) keepWindowOverlayScroll(root, true);
   if (sheet && win.matchMedia?.('(max-width: 760px)').matches) {
     root.classList.add('menu-sheet');
     return;

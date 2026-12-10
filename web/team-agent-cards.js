@@ -231,8 +231,14 @@ export class TeamCardViews {
       if (color) card.classList.add(`agent-${color}`);
       const openAgent = page.topicAgents?.openAgent ?? page.openAgentDay;
       const title = element(doc, 'h2', 'person-pill');
-      title.append(page.button(row, 'agent', name,
-        event => openAgent ? openAgent(row, { opener: event.currentTarget }) : page.menu(row), 'pill-name'));
+      title.append(page.button(row, 'agent', name, event => {
+        if (page.topicRoster && (event.metaKey || event.ctrlKey)) {
+          const href = routeHref({ kind: 'conversation', id: page.workspace, member: row.actor_id });
+          this.win.open(href, '_blank', 'noopener,noreferrer');
+          return;
+        }
+        return openAgent ? openAgent(row, { opener: event.currentTarget }) : page.menu(row);
+      }, 'pill-name'));
       const waiting = page.waitSummary?.(row.actor_id);
       header.append(title);
       if (!page.topicAgents?.topicId && waiting?.count && waiting.first?.root_id)

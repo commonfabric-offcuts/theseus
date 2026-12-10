@@ -254,6 +254,14 @@ closed by ⌘⇧Return, the topic page giving way to another view) puts the
 panel away, naming no one, and a composer no one sees hears no keys, so
 Escape is always what is shown now's (`unseen`).
 
+Wheel and trackpad gestures over the Reader or a floating window stay in
+that surface (item 725). Its content scrolls while there is room. A gesture
+over the header, footer, fit image, short content or the end of a scroller
+leaves the feed in place. At actual size, a wheel or trackpad pans the image
+within its edges. The Reader's fold swipe still acts on its own message.
+The pencil sheet and scrolling messages in the feed keep their existing
+scroll behavior.
+
 ## Size
 
 The Reader and New message sheet start at their existing widths. Dragging
@@ -398,6 +406,13 @@ Choose in To when people share a name or their names cannot be entered as
 one @word. The To picker uses the directory’s colors for people with the
 same name. If a selected suggestion changes during a roster refresh, choose
 the intended person again.
+A waiting agent who is outside the topic's roster has a dashed title pill.
+The numbered button still opens the agent's oldest wait. When the writer
+explicitly names that visitor, the composer shows the Add action to a person
+who manages the topic. Add uses the topic roster's participation command and
+Undo. The draft stays as written and can send after the add. Answering a
+visitor's question directly still uses the usual reply route.
+
 Agents’ readable handles remain available in the @ picker.
 If a choice changes while the picker is open, choosing it refreshes the
 menu before it can change the writing.

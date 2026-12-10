@@ -4,7 +4,7 @@ import { spokenTime } from './times.mjs';
 import { AGENT_PALETTE, defaultColor } from './author-colors.mjs';
 import { TeamAdditions } from './team-additions.mjs';
 import { retiredName } from './retired-actors.mjs';
-import { TopicAgentRoster } from './topic-agent-roster.mjs';
+import { TopicAgentRoster, lightRosterTarget } from './topic-agent-roster.mjs';
 import { TeamManagement } from './team-management.mjs';
 import { TeamAgentEditor } from './team-agent-editor.mjs';
 import { roleChips } from './role-chips.mjs';
@@ -501,9 +501,7 @@ export class TeamPage {
     }
     const destination = card ?? this.visitingAuthor;
     destination.tabIndex = -1;
-    destination.classList.add('team-card-arrival');
-    destination.focus({ preventScroll: true });
-    destination.scrollIntoView({ block: 'center' });
+    lightRosterTarget(destination);
     const gear = this.buttons.get(member)?.get('more');
     if (setup && gear && gear.getAttribute('aria-expanded') !== 'true') gear.click();
     return true;
