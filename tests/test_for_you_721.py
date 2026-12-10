@@ -450,6 +450,8 @@ class ForYouCase(ReaderCase):
         self.assertEqual(without_outside["elsewhere_releases"], 7)
         self.assertNotIn("elsewhere_releases", self.for_you(workspace_id="empty-outcome"))
         self.assertNotIn("elsewhere_releases", self.release_rows())
+        self.assertTrue(self.committed(self.acknowledge(shared, 43))["changed"])
+        self.assertEqual(self.release_rows(workspace_id="empty-outcome")["elsewhere_releases"], 7)
 
     def test_release_notice_read_cost_does_not_follow_acknowledged_history(self):
         self.committed(self.on(ships_in_releases=True))
