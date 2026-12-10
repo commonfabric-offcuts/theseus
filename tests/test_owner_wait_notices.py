@@ -93,3 +93,25 @@ class OwnerWaitNoticeCase(Fixture):
         [(_, body, recipient)] = self.notices()
         self.assertEqual(recipient, "owner")
         self.assertIn(source, body)
+
+    def test_an_old_preview_keeps_its_label_when_a_new_question_arrives(self):
+        start = time.time_ns() // 1_000_000
+        root = self.post("A mixed dossier")
+        preview = self.post("The preview", actor="agent-a", reply_to=root)
+        self.cover_at(root, start, payload={"text": "Review the preview", "message_id": preview,
+                                           "kind": "preview"})
+        question = "Can you also check the title?"
+        ask_wait = {"root_id": root, "cover_revision": self.shown(root)["cover_revision"],
+                    "questions": [{"actor_id": "owner", "text": question, "options": [], "default": None,
+                                   "reason": "The title needs a free-text answer"}]}
+        with mock.patch("aim_next.conversation._now_ms", return_value=start + owner_wait_notices.DAY_MS):
+            ask = self.post(question, actor="agent-a", reply_to=root, intent="ask",
+                            addressees=["owner"], ask_wait=ask_wait)
+
+        due = start + 25 * 60 * 60_000
+        self.schedule_at(due)
+        self.assertEqual(self.settle_at(due)["status"], "settled")
+        [(_, body, recipient)] = self.notices()
+        self.assertEqual(recipient, "owner")
+        self.assertIn(f"[Open item to accept](?topic=t1&message={preview}) · 25 hours", body)
+        self.assertNotIn(ask, body)

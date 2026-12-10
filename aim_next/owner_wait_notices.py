@@ -41,16 +41,17 @@ def _cover_since(db, root, wait, payload):
 
 
 def _old_waits(store, db, owner, workspace_id, cutoff):
-    for row, authors, kind in store._waiting_dossiers(db, owner, workspace_id=workspace_id):
+    for row, authors, _ in store._waiting_dossiers(db, owner, workspace_id=workspace_id):
         root = row["message_id"]
         older = []
         for sources in authors.values():
             for source, wait, payload in sources.values():
                 since = source["sent_ms"] if wait.get("ask_id") else _cover_since(db, root, wait, payload)
                 if since is not None and since < cutoff:
-                    older.append((since, source["id"]))
+                    kind = "to_accept" if payload is not None else "questions"
+                    older.append((since, source["id"], kind))
         if older:
-            since, message_id = min(older)
+            since, message_id, kind = min(older)
             yield since, row["topic_id"], message_id, kind
 
 
