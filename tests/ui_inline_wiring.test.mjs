@@ -548,6 +548,21 @@ test('a confirmed ordinary topic starts with a dossier page and retains its olde
   assert.deepEqual(f.views.dossierPaging.cursor, cursor);
   assert.equal(deferredRestores.length, 1, 'optional window restore is deferred past the opening');
 });
+test('For you keeps the conversation card beneath it unread', () => {
+  const f = fixture();
+  const covered = f.runObservation(`
+    topic.kind = 'conversation';
+    messageWindows = null;
+    const cardBox = { left: 450, right: 750, top: 350, bottom: 450, height: 100 };
+    const card = { getBoundingClientRect: () => cardBox };
+    const popup = { hidden: false, style: { zIndex: '1' }, getBoundingClientRect: () => cardBox };
+    $('message-windows').querySelector = () => popup.hidden ? null : popup;
+    const coveredByForYou = onScreen(card);
+    popup.hidden = true;
+    [coveredByForYou, onScreen(card)]
+  `);
+  assert.deepEqual(Array.from(covered), [false, true]);
+});
 test('inline startup failure disables ownerless input but paints lists, enables freshness and keeps one registry on a commit', async () => {
   const f = fixture(), live = stream(); f.registry.inline = null; f.useLive(live);
   f.registry.initializeInline = async () => { throw Object.assign(Error('Read deadline expired'), { code: 'READ_TIMEOUT' }); };

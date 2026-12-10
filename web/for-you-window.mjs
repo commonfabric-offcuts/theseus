@@ -1,0 +1,405 @@
+import { choiceControls } from './ask-choice-controls.mjs';
+import { AGENT_PALETTE } from './author-colors.mjs';
+import { coverAnswers } from './cover-answers.mjs';
+import { FloatingWindow } from './floating-window.mjs';
+import { forYouRow } from './for-you-row.mjs';
+import { readFailure } from './freshness.mjs';
+import { refreshesContent, reloader } from './live.mjs';
+import { openMessageMenu } from './message-menu.mjs';
+import { routeHref, topicTarget } from './topic-navigation.mjs';
+
+const desktop = '(min-width: 761px) and (pointer: fine)';
+const refreshDelay = 180;
+const settleTime = 220;
+const emptyTime = 1500;
+const entranceDistance = 12;
+const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
+const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+function node(doc, tag, className, words = '') {
+  const element = doc.createElement(tag);
+  element.className = className;
+  element.textContent = words;
+  if (tag === 'button') element.type = 'button';
+  return element;
+}
+
+export class ForYouWindow {
+  constructor({ layer, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
+    changed, dismissed, notice }) {
+    Object.assign(this, { layer, read, reader, nameOf, colorOf, current, boundary, navigate, accept, reply, keepReply,
+      changed, dismissed, notice });
+    this.doc = layer.ownerDocument;
+    this.win = this.doc.defaultView;
+    this.desktop = this.win.matchMedia(desktop);
+    this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
+    this.listeners = new AbortController();
+    this.rows = new Map();
+    this.count = 0;
+    this.serial = 0;
+    this.reload = reloader(async () => {
+      const more = this.wantsMore;
+      this.wantsMore = false;
+      if (!more || this.cursor != null) await this.load(more ? this.cursor : null, more);
+    });
+    const options = { signal: this.listeners.signal };
+    this.desktop.addEventListener('change', () => this.desktop.matches ? this.refresh() : this.hide(), options);
+    this.win.addEventListener('resize', () => this.place(), options);
+    this.win.addEventListener('scroll', () => this.schedulePlace(), { ...options, passive: true });
+    this.doc.addEventListener('visibilitychange', () => {
+      if (this.doc.visibilityState === 'visible') this.refresh();
+    }, options);
+    this.stop = live?.listen(event => {
+      if (event.kind === 'refused') this.fence();
+      else if (refreshesContent(event)) this.refresh();
+    });
+  }
+
+  refresh(delay = refreshDelay) {
+    if (!this.available()) return;
+    this.wantsMore = false;
+    this.win.clearTimeout(this.refreshTimer);
+    this.refreshTimer = this.win.setTimeout(() => {
+      this.refreshTimer = null;
+      this.reload().catch(() => {});
+    }, delay);
+  }
+
+  available() {
+    return !this.listeners.signal.aborted && this.desktop.matches && this.current() && this.doc.visibilityState === 'visible';
+  }
+
+  readArgs(cursor) {
+    return { window: true, ...(this.root ? { exclude_root: this.root } : {}),
+      ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
+  }
+
+  setCurrent(root) {
+    if (root === this.root) return;
+    this.root = root;
+    ++this.serial;
+    for (const row of this.rows.values()) row.element.hidden = row.item.root_id === root;
+    this.refresh();
+  }
+
+  replyChanged(id) {
+    if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
+  }
+
+  async load(cursor = null, foreground = false) {
+    if (!this.available()) return;
+    const serial = ++this.serial, root = this.root;
+    const same = () => serial === this.serial && this.available() && root === this.root;
+    let answer;
+    try { answer = await this.read(this.readArgs(cursor), this.listeners.signal, foreground, same); }
+    catch (error) {
+      if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
+      return;
+    }
+    if (!same()) return;
+    if (!Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
+    const next = cursor === null ? new Map() : new Map(this.rows);
+    for (const item of answer.items) {
+      const old = this.rows.get(item.root_id);
+      if (old?.result) {
+        next.set(item.root_id, old);
+        continue;
+      }
+      const unchanged = old && JSON.stringify(old.item) === JSON.stringify(item);
+      if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
+        this.keepRow(old, !unchanged);
+        next.set(item.root_id, old);
+      } else next.set(item.root_id, this.drawRow(item));
+    }
+    for (const [id, row] of this.rows) {
+      if (next.has(id)) continue;
+      if (row.result) next.set(id, row);
+      else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
+        this.keepRow(row, true);
+        next.set(id, row);
+      }
+    }
+    this.count = answer.count;
+    this.cursor = answer.next_cursor;
+    this.rows = next;
+    this.fenced = false;
+    this.paint();
+  }
+
+  keepRow(row, superseded) {
+    if (Boolean(row.superseded) === superseded) return;
+    row.superseded = superseded;
+    row.actions.inert = superseded;
+    row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
+  }
+
+  create() {
+    const frame = this.frame = new FloatingWindow({
+      layer: this.layer, label: 'For you', saved: { width: 344, height: 300, folded: true },
+      wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor), changed: () => this.place(),
+    });
+    frame.panel.classList.add('for-you-window');
+    frame.closeButton.setAttribute('aria-label', 'Close For you');
+    frame.more.setAttribute('aria-label', 'For you window actions');
+    frame.undock = () => { this.docked = false; };
+    frame.dockedPosition = (width, height) => this.docked ? this.position(width, height) : null;
+    this.docked = true;
+    this.list = node(this.doc, 'div', 'for-you-list');
+    this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
+    this.empty.setAttribute('role', 'status');
+    this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
+    this.moreRows.onclick = async () => {
+      if (this.cursor == null || this.moreRows.disabled) return;
+      this.moreRows.disabled = true;
+      try {
+        if (this.refreshTimer != null) {
+          this.win.clearTimeout(this.refreshTimer);
+          this.refreshTimer = null;
+          await this.reload();
+        }
+        if (!this.available() || this.cursor == null) return;
+        this.wantsMore = true;
+        await this.reload();
+      } finally { this.moreRows.disabled = false; }
+    };
+    frame.body.append(this.list, this.empty, this.moreRows);
+    this.layer.append(frame.panel);
+    if (this.win.ResizeObserver) {
+      this.sizes = new this.win.ResizeObserver(() => this.schedulePlace());
+      for (const element of this.boundary().observe) this.sizes.observe(element);
+      this.sizes.observe(this.list);
+    }
+    return frame;
+  }
+
+  dockEdge(width) {
+    const { right, bottom, below } = this.boundary();
+    // Keep both the Send area and the below-feed jump clickable.
+    const overlaps = below && right > below.left && right - width < below.right;
+    return { right, foot: overlaps ? Math.min(bottom, below.top - entranceDistance) : bottom };
+  }
+
+  position(width, height) {
+    const { right, foot } = this.dockEdge(width);
+    return { x: right - width - 8, y: foot - height - 8 };
+  }
+
+  place() {
+    const frame = this.frame;
+    if (!frame?.panel.isConnected || frame.panel.hidden) return;
+    if (this.docked) {
+      const { foot } = this.dockEdge(frame.state.width);
+      const height = Math.min(Math.max(44, foot - 40), 460,
+        frame.header.offsetHeight + this.list.offsetHeight + this.empty.offsetHeight + this.moreRows.offsetHeight + 2);
+      frame.place({ height });
+    } else frame.place();
+    this.changed();
+  }
+
+  schedulePlace() {
+    if (this.placement) return;
+    this.placement = this.win.requestAnimationFrame(() => {
+      this.placement = 0;
+      this.place();
+    });
+  }
+
+  paint() {
+    if (this.fenced || !this.available()) return;
+    const visible = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
+    const first = visible[0]?.item;
+    if (this.closed && (!first || visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
+    if (first && this.closed) return;
+    if ((!this.frame || this.frame.panel.hidden) && !first) return;
+    const frame = this.frame ?? this.create();
+    const wasHidden = frame.panel.hidden;
+    frame.panel.hidden = false;
+    if (wasHidden || !this.shown) {
+      this.shown = true;
+      if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
+    }
+    if (first) {
+      this.win.clearTimeout(this.emptyTimer);
+      this.emptyTimer = null;
+      frame.setName(this.count ? `For you · ${this.count}` : 'For you');
+      frame.byline.textContent = this.count ? ` — ${this.nameOf(first.wait.author_id)}: ${first.wait.text}` : '';
+    } else {
+      frame.setName('For you');
+      frame.byline.textContent = ' — Nothing needs you';
+    }
+    this.empty.hidden = Boolean(first || [...this.rows.values()].some(row => row.result));
+    this.moreRows.hidden = this.cursor == null;
+    const ordered = [...this.rows.values()];
+    for (const [index, row] of ordered.entries()) {
+      row.element.hidden = row.item.root_id === this.root;
+      if (row.element !== this.list.children[index]) this.list.insertBefore(row.element, this.list.children[index] ?? null);
+    }
+    for (const element of [...this.list.children]) {
+      if (!ordered.some(row => row.element === element)) element.remove();
+    }
+    this.place();
+    if (!this.empty.hidden && this.emptyTimer == null) {
+      this.emptyTimer = this.win.setTimeout(() => {
+        this.emptyTimer = null;
+        if (this.count > 0 || !this.frame) return;
+        frame.state.folded = true;
+        frame.place();
+        if (this.motion.matches) this.hide();
+        else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
+          .then(() => { if (this.count === 0) this.hide(); }, () => {});
+      }, emptyTime);
+    }
+  }
+
+  key(item) { return JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision]); }
+
+  drawRow(item) {
+    const { doc, reader, nameOf } = this, { wait, topic_id: topic, title } = item;
+    const place = node(doc, 'span', 'for-you-place');
+    const pill = node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
+    const color = this.colorOf(wait.author_id);
+    if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
+    const dot = node(doc, 'span', 'for-you-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    if (AGENT_PALETTE.includes(item.outcome_color)) dot.classList.add('agent-' + item.outcome_color);
+    place.append(pill, dot, node(doc, 'span', 'for-you-topic', item.topic_title));
+    const card = forYouRow(doc, { ...wait, dossier_title: title }, null, place);
+    const element = node(doc, 'div', 'for-you-list-row');
+    element.dataset.dossier = item.root_id;
+    element.append(card);
+    const entry = { item, element, result: false };
+    const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(item.root_id) === entry;
+    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
+      current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
+      committing: () => receipt => this.settle(entry, receipt.result.choice.option),
+      answering: () => (receipt, answer) => {
+        if (receipt?.status === 'committed') this.settle(entry, answer === 'yes' ? 'Go ahead' : 'Don’t');
+      },
+    };
+    const body = wait.ask_context?.body?.trim();
+    if (body && body !== wait.text) card.append(node(doc, 'p', 'for-you-context', body));
+    const status = node(doc, 'span', 'cover-answer-status');
+    status.setAttribute('role', 'status');
+    const host = node(doc, 'div', 'for-you-reply');
+    const openReply = opener => {
+      if (context.current()) this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
+    };
+    const actions = node(doc, 'div', 'agent-card-wait-actions');
+    Object.assign(entry, { actions, status });
+    if (wait.kind === 'preview') {
+      const landing = wait.payload_kind === 'release';
+      const button = node(doc, 'button', 'cover-answer cover-accept', landing ? 'OK' : '👍 Accept');
+      button.onclick = async () => {
+        if (!context.current() || button.disabled) return;
+        button.disabled = true;
+        status.textContent = '';
+        try { if (await this.accept(item, button)) this.settle(entry, landing ? 'OK' : 'Accepted'); }
+        catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      };
+      actions.append(button);
+    } else {
+      const answers = wait.go_ahead && !wait.go_ahead_changed
+        ? coverAnswers(doc, wait, context)
+        : choiceControls(doc, { ...wait, can_close_stale: false }, context);
+      if (answers) actions.append(answers);
+    }
+    if (!actions.querySelector('.ask-choice-other')) {
+      const reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
+      reply.onclick = () => openReply(reply);
+      actions.append(reply);
+    }
+    const footer = node(doc, 'footer', 'for-you-footer');
+    const link = node(doc, 'a', 'for-you-dossier');
+    link.title = title;
+    const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
+    cue.setAttribute('aria-hidden', 'true');
+    link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
+    const target = { ...topicTarget(topic, wait.ask_id ?? item.root_id), land: wait.ask_id ? 'question' : 'dossier' };
+    link.href = routeHref(target);
+    link.onclick = event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      if (context.current()) this.navigate(target, title, link);
+    };
+    const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
+    dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
+    dismiss.onclick = () => {
+      if (context.current()) this.keepReply(item).then(kept => {
+        if (!kept || !context.current()) return;
+        this.dismissed.set(item.root_id, item.cover_revision);
+        this.settle(entry, '', false);
+      }).catch(error => { status.textContent = error.message; });
+    };
+    footer.append(link, dismiss);
+    card.append(actions, status, host, footer);
+    return entry;
+  }
+
+  async settle(row, words, showReceipt = true) {
+    if (!row.element.isConnected || row.result || this.fenced) return;
+    try {
+      if (!await this.keepReply(row.item)) return;
+    } catch (error) {
+      this.notice(error);
+      return;
+    }
+    if (!row.element.isConnected || row.result || this.fenced) return;
+    row.result = true;
+    this.count = Math.max(0, this.count - 1);
+    const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
+    status.setAttribute('role', 'status');
+    const focus = row.element.contains(this.doc.activeElement);
+    row.element.replaceChildren(status);
+    if (focus) this.frame.title.focus({ preventScroll: true });
+    this.paint();
+    const collapse = () => {
+      row.element.classList.add('for-you-settled');
+      this.win.setTimeout(() => {
+        if (this.rows.get(row.item.root_id) === row) this.rows.delete(row.item.root_id);
+        row.element.remove();
+        if (!this.listeners.signal.aborted) this.paint();
+        this.refresh(0);
+      }, this.motion.matches ? 0 : settleTime);
+    };
+    this.win.setTimeout(collapse, showReceipt ? 650 : 0);
+  }
+
+  more(anchor) {
+    this.menu = openMessageMenu({ anchor, label: 'For you', selectRow: false,
+      items: [{ label: 'Snap back', glyph: 'down', disabled: this.docked,
+        act: () => { this.docked = true; this.place(); } }] });
+  }
+
+  async close() {
+    for (const row of this.rows.values()) {
+      if (!await this.keepReply(row.item)) return;
+    }
+    this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
+    this.hide();
+  }
+
+  hide() {
+    this.menu?.close(false);
+    if (this.frame) this.frame.panel.hidden = true;
+    this.changed();
+  }
+
+  fence() {
+    this.fenced = true;
+    ++this.serial;
+    this.hide();
+  }
+
+  dispose() {
+    this.listeners.abort();
+    this.stop?.();
+    this.win.clearTimeout(this.refreshTimer);
+    this.win.clearTimeout(this.emptyTimer);
+    if (this.placement) this.win.cancelAnimationFrame(this.placement);
+    this.sizes?.disconnect();
+    this.menu?.close(false);
+    this.frame?.panel.remove();
+    this.rows.clear();
+  }
+}

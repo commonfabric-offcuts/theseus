@@ -165,12 +165,14 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
   }
 
   let pinCallback;
+  let phone = false;
   const jumps = [];
   const win = {
     innerWidth: 1280,
     devicePixelRatio: 2,
     getComputedStyle: () => ({ font: computedFont }),
-    matchMedia: query => ({ matches: query.includes('prefers-reduced-motion'), addEventListener() {}, removeEventListener() {} }),
+    matchMedia: query => ({ get matches() { return query.startsWith('(max-width:') ? phone : true; },
+      addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: id => { if (frames[id - 1]) frames[id - 1] = null; },
     IntersectionObserver: class {
@@ -230,6 +232,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
 
   return {
     bar, doc, win, people, chips, frames, jumps, makeRoster,
+    setPhone: value => { phone = value; bar.switchMedia(); },
     firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
     flushFrames: () => {
@@ -403,6 +406,28 @@ test('pinning defers hidden roster measurements and unpinning restores the live 
   h.fireResize(150);
   assert.equal(h.bar.bar.hasAttribute('data-pinned'), false);
   assert.ok(h.bar.popupPeople.children.length > 0);
+  h.bar.dispose();
+});
+
+test('changing the header layout measures the new More chip and keeps focus out of a hidden roster', () => {
+  const h = makeHeaderHarness({ trayWidth: 150, pillWidth: 60 });
+  const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'agent-c', 'tony']);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireResize();
+  assert.ok(h.bar.moreWidths.size > 0);
+
+  h.setPhone(true);
+  assert.equal(h.bar.tray.parentNode, h.bar.header, 'the phone roster is above the sticky bar');
+  assert.equal(h.bar.moreWidths.size, 0);
+  h.fireResize();
+  assert.ok(h.bar.moreWidths.size > 0);
+
+  h.firePin(-1);
+  h.bar.more.focus();
+  h.setPhone(false);
+  assert.equal(h.bar.tray.parentNode, h.bar.bar);
+  assert.equal(h.bar.moreWidths.size, 0);
+  assert.equal(h.doc.activeElement, h.bar.compact);
   h.bar.dispose();
 });
 

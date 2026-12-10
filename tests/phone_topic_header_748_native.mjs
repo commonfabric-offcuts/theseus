@@ -11,17 +11,18 @@ const results = [];
 const browser = await webkit.launch();
 
 try {
-  for (const [width, colorScheme] of [[390, 'light'], [390, 'dark'], [834, 'light']]) {
+  for (const [width, colorScheme] of [[390, 'light'], [390, 'dark'], [360, 'dark'], [834, 'light']]) {
     const label = `${width}-${colorScheme}`;
     if (!label.includes(filter)) continue;
     const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme,
-      hasTouch: true, isMobile: width === 390, reducedMotion: 'reduce' });
+      hasTouch: true, isMobile: width <= 760, reducedMotion: 'reduce' });
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
     const fixture = fixtureControl(child);
     try {
       const { origin } = await fixture.control({ method: 'ready' });
-      await fixture.control({ method: 'desktop-topic-header' });
+      const { last } = await fixture.control({ method: 'desktop-topic-header' });
       const { title, target } = await fixture.control({ method: 'pinned-topic-header' });
+      await fixture.control({ method: 'desktop-header-ask', actor: last, words: 'Which notes should we include next?' });
       await fixture.control({ method: 'desktop-header-review' });
       const page = await context.newPage(), errors = [];
       page.setDefaultTimeout(8000);
@@ -67,9 +68,18 @@ try {
       const done = bar.getByRole('button', { name: 'Mark done' });
       await wait.waitFor();
       await done.waitFor();
+      await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await pinned.waitFor({ state: 'detached' });
       assert.equal((await wait.boundingBox()).height, 40);
       assert.equal(await bar.getByText('Ready for review', { exact: true }).isVisible(), false);
       assert.match(await wait.innerText(), /for you/);
+      assert.ok(await bar.evaluate(node => {
+        const bounds = node.getBoundingClientRect();
+        const buttons = Array.from(node.querySelectorAll('[role="tab"], .topic-header-wait, .mark-done'))
+          .map(item => item.getBoundingClientRect()).sort((a, b) => a.left - b.left);
+        return buttons.every((box, index) => box.left >= bounds.left &&
+          box.right <= bounds.right && (!index || buttons[index - 1].right <= box.left));
+      }), 'the tabs, wait count and Done all fit without overlapping');
       await page.screenshot({ path: join(output, label + '-rest.png') });
 
       await topics.tap();
@@ -81,15 +91,19 @@ try {
       assert.equal((await pill.boundingBox()).height, 34);
       assert.deepEqual(await pill.evaluate(node => [getComputedStyle(node).borderRadius, getComputedStyle(node).fontSize]),
         ['8px', '13.5px']);
-      assert.equal((await more.boundingBox()).height, 34);
+      assert.equal((await more.boundingBox()).height, 44);
+      assert.deepEqual(await more.evaluate(node => {
+        const outline = getComputedStyle(node, '::before');
+        return [outline.top, outline.bottom];
+      }), ['5px', '5px']);
       const edgeOf = control => control.evaluate(button => {
         const box = button.getBoundingClientRect(), row = button.closest('.topic-header-roster').getBoundingClientRect();
         const x = box.left + box.width / 2, y = row.bottom - 1;
         const hit = document.elementFromPoint(x, y);
-        return { x, y, hit: button.contains(hit), belowPaint: y > box.bottom };
+        return { x, y, hit: button.contains(hit), belowPaint: y > box.bottom - 5, height: box.height };
       });
       const moreEdge = await edgeOf(more);
-      assert.ok(moreEdge.hit && moreEdge.belowPaint, 'the More chip catches a tap below its painted edge');
+      assert.ok(moreEdge.hit && moreEdge.belowPaint, JSON.stringify(moreEdge));
       await page.touchscreen.tap(moreEdge.x, moreEdge.y);
       const popup = tray.getByRole('dialog');
       await popup.waitFor();
@@ -99,9 +113,21 @@ try {
       await page.keyboard.press('Escape');
       await popup.waitFor({ state: 'hidden' });
 
+      const gap = await people.evaluate(chips => {
+        const [one, two] = Array.from(chips.children).map(node => node.getBoundingClientRect());
+        const row = chips.closest('.topic-header-roster').getBoundingClientRect();
+        const x = (one.right + two.left) / 2, y = row.bottom - 1;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, clear: !!hit?.closest('.topic-header-roster') && !hit?.closest('button, #messages') };
+      });
+      assert.ok(gap.clear, 'the space between two touch targets belongs to the roster');
+      await page.touchscreen.tap(gap.x, gap.y);
+      assert.ok(await bar.getByRole('tab', { name: 'Feed', selected: true }).isVisible());
+      assert.equal(await popup.isVisible(), false);
+
       const name = people.locator('button.pill-name[data-topic-agent]').first();
       const nameEdge = await edgeOf(name);
-      assert.ok(nameEdge.hit && nameEdge.belowPaint, 'the pill name takes a tap in its own lower touch area');
+      assert.ok(nameEdge.hit && nameEdge.belowPaint && nameEdge.height === 44, JSON.stringify(nameEdge));
       await page.touchscreen.tap(nameEdge.x, nameEdge.y);
       await bar.getByRole('tab', { name: /Agents/, selected: true }).waitFor();
       await bar.getByRole('tab', { name: 'Feed' }).tap();

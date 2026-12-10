@@ -197,8 +197,11 @@ export class TopicHeaderBar {
 
   mount(active) {
     const focused = this.doc.activeElement;
-    const movingFocus = this.tray.contains(focused) || this.tabs.contains(focused);
-    this.phone = this.query.matches;
+    const rosterFocus = this.tray.contains(focused);
+    const movingFocus = rosterFocus || this.tabs.contains(focused);
+    const phone = this.query.matches;
+    if (phone !== this.phone) this.moreWidths.clear();
+    this.phone = phone;
     this.active = active;
     this.observedWidth = null;
     this.needsLayout = active;
@@ -219,9 +222,11 @@ export class TopicHeaderBar {
       }
       this.team.setAttribute('role', 'tab');
       this.setAgents(this.selected);
-      if (movingFocus && this.doc.activeElement !== focused) {
-        const target = this.popup.contains(focused) ? this.more : focused;
-        (target.isConnected ? target : this.feedTab).focus({ preventScroll: true });
+      if (movingFocus) {
+        const obscured = rosterFocus && !phone && this.bar.hasAttribute('data-pinned');
+        const previous = this.popup.contains(focused) ? this.more : focused;
+        const target = obscured ? this.compact : previous;
+        if (this.doc.activeElement !== target) (target.isConnected ? target : this.feedTab).focus({ preventScroll: true });
       }
     } else {
       this.closeMore(false);
@@ -531,6 +536,7 @@ export class TopicHeaderBar {
   openMore() {
     this.popup.hidden = false;
     this.more.setAttribute('aria-expanded', 'true');
+    this.more.focus({ preventScroll: true });
   }
 
   closeMore(focus) {
