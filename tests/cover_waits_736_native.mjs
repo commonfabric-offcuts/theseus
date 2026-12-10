@@ -146,7 +146,11 @@ try {
         const routePattern = '**/api/view';
         const handler = async route => {
           if (!['source', 'operation'].includes(route.request().postDataJSON()?.name)) await held;
-          await route.continue();
+          try { await route.continue(); }
+          catch (error) {
+            // App navigation can cancel a deferred view before release.
+            if (!page.isClosed() && !error.message.includes('Route is already handled')) throw error;
+          }
         };
         await page.route(routePattern, handler);
         try { return await operation(); }

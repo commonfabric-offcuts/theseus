@@ -1610,8 +1610,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   border-radius:.35rem;background:var(--cover-wait-tag);
   color:var(--cover-wait-tag-ink);font-size:.72rem;font-weight:650
 }
-.cover-wait-byline .cover-src{text-decoration:none}
-.cover-wait-byline .cover-src:hover{text-decoration:underline}
+.cover-wait-source{color:inherit;text-decoration:none}
+a.cover-wait-source:hover{text-decoration:underline}
 .cover-wait-byline time{font:.68rem ui-monospace,SFMono-Regular,Consolas,monospace}
 .cover-reader-wait :is(.cover-wait-question,.cover-payload-text){
   font-size:.9rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line

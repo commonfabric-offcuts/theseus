@@ -681,19 +681,14 @@ function waitByline(doc, row, source, verb, cover, ctx) {
   const tag = author && coverActions?.colorOf?.(author);
   if (tag) row.classList.add('cover-wait-tagged', 'agent-' + tag);
   if (author) bar.append(element(doc, 'span', 'cover-wait-author', whom(author, ctx)));
-  bar.append(element(doc, 'span', '', verb));
+  const target = source.message_id ?? source.ask_id ?? ctx.rootId;
+  const lead = ctx.readOnly || !target ? element(doc, 'span', '', verb)
+    : waitLink(doc, verb, source, ctx);
+  lead.classList.add('cover-wait-source');
+  bar.append(lead);
   const sent = source.sent_ms ?? cover.at_ms;
-  if (Number.isSafeInteger(sent)) {
-    const time = timeNode(sent, doc);
-    const message = source.ask_id ?? source.message_id;
-    if (message) {
-      const link = waitLink(doc, '', { message_id: message }, ctx);
-      link.classList.add('cover-src');
-      link.title = 'Open source message';
-      link.append(time);
-      bar.append(link);
-    } else bar.append(time);
-  }
+  if (Number.isSafeInteger(sent)) bar.append(timeNode(sent, doc));
+  bar.dataset.credit = JSON.stringify([author, tag, verb, target, sent]);
   return markSourceDecoration(bar);
 }
 
@@ -1085,9 +1080,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const inBlock = !met && isReaderWait(wait);
     const order = sourceOrder(wait, waitSource(wait, index));
     if (inBlock && waitState.settled.has(order.sourceId)) continue;
-    const author = cover.writer ?? cover.by;
-    const fallbackCredit = inBlock && !wait.author_id ? [author, cover.at_ms] : null;
-    const key = [written, cover.owner, quote ? index : null, destination, fallbackCredit];
+    const key = [written, cover.owner, quote ? index : null, destination];
     const row = inBlock ? element(doc, 'span', 'cover-wait cover-reader-wait') : line('cover-wait', key);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
     if (!met && wait.ask_id && wait.actor_id === ctx.viewer) row.dataset.questionSource = wait.ask_id;
@@ -1130,6 +1123,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     const actions = ctx.waitActions?.(wait);
     const waitContext = { ...ctx, replyAfterEdit: !ctx.readOnly, ...actions };
+    const afterAnswer = waitContext.answering;
     if (inBlock) {
       waitContext.defaultFirst = true;
       waitContext.committing = () => {
@@ -1138,12 +1132,14 @@ export function coverSheet(doc, cover, context, previous = null) {
       };
       waitContext.answering = () => {
         const recorded = commitWait(doc, waitState, order, row);
+        const complete = afterAnswer?.();
         return (receipt, answer) => {
           if (receipt?.status === 'committed') recorded(answer === 'yes' ? 'Go ahead' : 'Don’t');
+          return complete?.(receipt, answer);
         };
       };
     }
-    const choices = choiceControls(doc, wait, inBlock ? { ...waitContext, answering: undefined } : waitContext);
+    const choices = choiceControls(doc, wait, { ...waitContext, answering: afterAnswer });
     if (link) {
       const group = choices ?? element(doc, 'div', 'ask-choice-group');
       group.prepend(link);
@@ -1270,6 +1266,12 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (index < 0) continue;
       const [retained] = availableWaits.splice(index, 1);
       refreshWaitState(retained.node, wait.node);
+      const byline = retained.node.children[0], nextByline = wait.node.children[0];
+      if (byline.dataset.credit !== nextByline.dataset.credit) {
+        retained.node.className = wait.node.className;
+        retained.node.insertBefore(nextByline, byline);
+        byline.remove();
+      }
       wait.node = retained.node;
     }
     previous.dataset.done = sheet.dataset.done;
