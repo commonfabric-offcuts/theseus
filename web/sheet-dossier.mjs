@@ -1,6 +1,7 @@
 import { nameForId } from './actor-names.mjs';
 import { paintByline } from './message-attribution.mjs';
 import { checkedView, readFailure, scopedChangesPage } from './freshness.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 import { cardWordOptions, paintCardWords } from './message-card-content.mjs';
 import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -294,17 +295,21 @@ export class SheetDossier {
     const { topicId, rootId } = this.posted, updated = [];
     const size = 24;
     try {
+      const current = () => this.flight === flight && this.current();
       for (let start = 0; start < ids.length; start += size) {
-        const batch = ids.slice(start, start + size);
-        const page = checkedView(await this.api.view('topic_messages', { topic_id: topicId, message_ids: batch },
-          { signal: flight.signal, readClass: 'background' }), this.bootstrap.instance_id);
-        if (this.flight !== flight || !this.current() || !Array.isArray(page.items)) return null;
-        const missing = new Set(batch);
-        for (const item of page.items) {
-          if (item.topic_id !== topicId || item.stack_position?.root_id !== rootId || !missing.delete(item.id)) return null;
-          updated.push(item);
+        const pages = await readNamedMessagePages(ids.slice(start, start + size), async batch =>
+          checkedView(await this.api.view('topic_messages', { topic_id: topicId, message_ids: batch },
+            { signal: flight.signal, readClass: 'background' }), this.bootstrap.instance_id), current);
+        if (!pages) return null;
+        for (const { batch, page } of pages) {
+          if (!Array.isArray(page.items)) return null;
+          const missing = new Set(batch);
+          for (const item of page.items) {
+            if (item.topic_id !== topicId || item.stack_position?.root_id !== rootId || !missing.delete(item.id)) return null;
+            updated.push(item);
+          }
+          if (missing.size) return null;
         }
-        if (missing.size) return null;
       }
     } catch { return null; }
     return updated;
