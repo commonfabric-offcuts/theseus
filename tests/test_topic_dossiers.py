@@ -242,7 +242,7 @@ class TopicDossiersCase(StackCase):
         self.assertEqual([row["root_id"] for row in self.page()["dossiers"]], [destination, opening])
         self.post("A reply by this reader leaves it in Archive", actor="owner", reply_to=old)
         self.assertEqual(placement_counts(self.counts()), {"open": 2, "archived": 1})
-        self.post("Someone else brings it back", reply_to=old)
+        self.post("An agent asks the reader", reply_to=old, intent="ask", addressees=["owner"])
         self.assertEqual(placement_counts(self.counts()), {"open": 3, "archived": 0})
 
     def test_counts_and_pages_respect_access_and_bad_cursors(self):
@@ -308,7 +308,7 @@ class TopicDossiersCase(StackCase):
         self.assertTrue(older_row["waits"])
         self.assertGreater(older_row["unread"], 0)
         self.assertEqual(set(older_row), {"root_id", "title", "unread", "waits", "starred", "kind", "stage", "wait_counts"})
-        self.post("Another reader brings it back", reply_to=archived)
+        self.post("An agent asks the reader", reply_to=archived, intent="ask", addressees=["owner"])
         self.assertIn(archived, [row["root_id"] for row in view()["items"]])
         self.assertIn("error", view(cursor=[True, 1, 2]))
         self.assertIn("error", self.store.view("outsider", "topic_open_dossiers", {"topic_id": "t1"}))

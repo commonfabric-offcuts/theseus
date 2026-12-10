@@ -512,6 +512,8 @@ def main():
             """The real server, with a session of its own: a restart (server_stop,
             then server_start) brings it back at the same address with a new one.
             web: the page's files to serve, as a deploy brings another build; the checkout's own by default."""
+            if "--archive-rollout" in sys.argv:
+                store().start_archive_returns()
             server = create_server(store, instance, as_actor or actor, Path(web) if web else Path(__file__).resolve().parents[2] / "web",
                                    max_reads=max_reads, port=port, sign_in_folder=sign_in,
                                    live=(path, (root / "control" / "authority.json",)) if "--live" in sys.argv else None)

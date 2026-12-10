@@ -420,7 +420,7 @@
 .reply-stack[data-single=true]:not(.only-new *) :is(.agent-card,.person-card) .folded-author:not(:has(>.delegated-for)){margin-left:calc(-1 * var(--stack-name-inset));padding-inline:var(--stack-name-inset);border-radius:.3rem;background:var(--agent-tag)}
 .reply-stack[data-single=true]:not(.only-new *) :is(.agent-card,.person-card) .folded-author>.delegated-for{background:var(--agent-tag);border-color:transparent}
 /* A joined stack's first message, and a stack the reader placed: one quiet line says so. */
-.stack-join-line,.stack-placed-line{display:flex;flex-wrap:wrap;align-items:center;gap:0 .4rem;margin:0;padding:.15rem .5rem 0;color:var(--stack-meta-ink);font-size:.76rem}
+.stack-join-line,.stack-placed-line,.stack-archive-release{display:flex;flex-wrap:wrap;align-items:center;gap:0 .4rem;margin:0;padding:.15rem .5rem 0;color:var(--stack-meta-ink);font-size:.76rem}
 /* The line's gap from the cards is margin, outside its box: what a join's
    reveal brings into view with the line is the line, never blank space. */
 .stack-join-line{margin-block:var(--stack-sheet-gap)}

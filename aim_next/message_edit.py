@@ -899,6 +899,8 @@ class MessageEdit:
         row = db.execute("SELECT m.seq,m.addressees,p.author_id AS answers FROM messages m LEFT JOIN messages p ON p.id=m.reply_to WHERE m.id=?",
                          (message["id"],)).fetchone()
         addressees = json.loads(row["addressees"])
+        from .dossier_archive import archive_start
+        quiet_archives = archive_start(db, {}) is not None
         count = 0
         for reader in readers:
             if self._actor_kind(db, reader) != "human":
@@ -921,15 +923,12 @@ class MessageEdit:
             # Clear the saved boundary and admit the dossier at the top;
             # reading the message later must not hide its dossier again.
             from .dossier_order import raise_to_top
-            from .stacks import stack_positions
-            position = stack_positions(db, reader, [message])[message["id"]]
-            if position["below"]:
-                back = self._brought_back(db, reader, message)
-                trashed = position.get("trashed", False)
-                if not trashed:
+            back = self._brought_back(db, reader, message, quiet_archives=quiet_archives)
+            if back:
+                if not back["trashed"]:
                     raise_to_top(db, reader, message["topic_id"], back["root"]["id"], row["seq"])
                 self._record_act(db, "aside", back["root"], reader, reader,
-                                 {"through": None}, back["aside_revision"], order=trashed)
+                                 {"through": None}, back["aside_revision"], order=back["trashed"])
             count += 1
         return count
 
