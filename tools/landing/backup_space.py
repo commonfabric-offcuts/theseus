@@ -18,7 +18,8 @@ from aim_next import host_work, recovery_io
 from tools.landing import config
 
 TARGET = 50_000_000_000
-MINIMUM = 47_000_000_000
+WARNING = 47_000_000_000
+MINIMUM = 40_000_000_000
 
 
 class InsufficientSpace(ValueError):
@@ -37,8 +38,8 @@ def allocated(path):
         return None
 
 
-def largest_folders(instance, settings, volume, database):
-    paths = [instance / 'backups', database.with_name(database.name + '.media'), database,
+def largest_folders(instance, settings, volume, database, folder):
+    paths = [folder, database.with_name(database.name + '.media'), database,
              host_work.temp_scope(instance)[0], Path('/private/tmp')]
     if settings:
         paths.append(Path(settings.get('cleanup_root') or settings['work']))
@@ -94,17 +95,29 @@ def landing_settings(instance):
     return settings if Path(settings['instance']).resolve() == instance else None
 
 
-def guard(instance, *, settings=None, database=None):
+def same_volume(first, second):
+    return first.stat().st_dev == second.stat().st_dev
+
+
+def guard(instance, *, settings=None, database=None, backup_root=None, create=False):
     instance = Path(instance).resolve(strict=True)
-    folder = instance / 'backups'
-    if folder.is_symlink():
-        raise ValueError('The backup directory must not be a symlink')
-    volume = folder if folder.is_dir() else instance
+    folder = config.backup_directory(instance, backup_root, create=create)
+    destination_volume = folder if folder.is_dir() else folder.parent
     database = database or instance / 'data.sqlite3'
-    cost = expected_bytes(database, volume)
-    first = shutil.disk_usage(volume).free
-    result = {'free_before': first, 'estimated_backup_bytes': cost, 'projected_free': first - cost}
-    if result['projected_free'] >= TARGET:
+    database_volume = database.parent
+    shared = same_volume(database_volume, destination_volume)
+    cost = expected_bytes(database, destination_volume)
+    system_cost = cost if shared else 0
+    first = shutil.disk_usage(database_volume).free
+    backup_free = first if shared else shutil.disk_usage(destination_volume).free
+    result = {
+        'backup_directory': str(folder), 'free_before': first, 'estimated_backup_bytes': cost,
+        'projected_free': first - system_cost, 'backup_free_before': backup_free,
+        'backup_projected_free': backup_free - cost,
+    }
+    if create:
+        result['backup_device'] = folder.stat().st_dev
+    if result['projected_free'] >= TARGET and result['backup_projected_free'] >= 0:
         return result
     try:
         if settings is None:
@@ -116,10 +129,15 @@ def guard(instance, *, settings=None, database=None):
             result['cleanup'] = {'test_temp': host_work.sweep_test_temp(instance)}
     except (OSError, ValueError, RuntimeError, SystemExit, subprocess.SubprocessError) as error:
         result['cleanup_error'] = str(error)
-    free = shutil.disk_usage(volume).free
-    result.update(free_after=free, projected_free=free - cost)
-    if result['projected_free'] < MINIMUM:
-        result['largest_folders_bytes'] = largest_folders(instance, settings, volume, database)
+    config.backup_directory(instance, backup_root)
+    free = shutil.disk_usage(database_volume).free
+    backup_free = free if shared else shutil.disk_usage(destination_volume).free
+    result.update(free_after=free, projected_free=free - system_cost, backup_free_after=backup_free,
+                  backup_projected_free=backup_free - cost)
+    if result['projected_free'] < WARNING:
+        result['warning'] = 'System disk is projected to have less than 47 GB free'
+    if result['projected_free'] < MINIMUM or result['backup_projected_free'] < 0:
+        result['largest_folders_bytes'] = largest_folders(instance, settings, database_volume, database, folder)
         raise InsufficientSpace(result)
     return result
 
@@ -129,11 +147,15 @@ def main():
     parser.add_argument('instance', type=Path)
     parser.add_argument('database', type=Path)
     parser.add_argument('receipt', type=Path)
+    parser.add_argument('--backup-root')
+    parser.add_argument('--make-directory', action='store_true')
     args = parser.parse_args()
     try:
-        reading = guard(args.instance, database=args.database)
+        reading = guard(args.instance, database=args.database, backup_root=args.backup_root, create=args.make_directory)
     except InsufficientSpace as error:
         args.receipt.write_text(json.dumps(error.reading, indent=2) + '\n')
+        parser.exit(2, str(error) + '\n')
+    except (OSError, ValueError) as error:
         parser.exit(2, str(error) + '\n')
     args.receipt.write_text(json.dumps(reading, indent=2) + '\n')
 
