@@ -382,8 +382,8 @@ it, only its path, in the prompt to paste into the agent: who it is (its name,
 ID and outcome), the program it runs in, where its sign-in file is and the
 command that uses it, what that program must allow (a Codex sandbox must let
 the CLI write in the instance's folder and the agent's outbox; Carbon runs
-each `aim-next` call with `BypassSandbox: true` as a standalone command for
-those same paths), and to read
+each `aim-next` call as a standalone command and passes `BypassSandbox: true`
+when sandboxed for those same paths), and to read
 the agent guide ([agent-guide.md](agent-guide.md)) before waiting for work
 with `watch --once`. A copy glyph puts the prompt on the clipboard; where the
 browser refuses, the page says so and selects the prompt.

@@ -146,7 +146,15 @@ test('inline creation supports Carbon with its sign-in prompt and fits phone wid
     assert.equal(await carbon.getAttribute('aria-pressed'), 'true');
     assert.equal(await draft.getByText('You start a Carbon session; it signs in with a profile Theseus writes. Core records it as a Mac agent.').count(), 1);
     const overflow = await draft.locator('.agent-creation-segments').evaluate(node => node.scrollWidth - node.clientWidth);
-    assert.equal(overflow, 0, 'harness segments fit phone width without horizontal overflow');
+    assert.equal(overflow, 0, 'harness segments fit 390px phone width without horizontal overflow');
+    for (const seg of await draft.locator('.agent-creation-segment').all()) {
+      const box = await seg.boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44, `segment touch target ${box.width}x${box.height} < 44px`);
+    }
+    await page.setViewportSize({ width: 320, height: 640 });
+    const narrowOverflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.equal(narrowOverflow, 0, '320px phone width has no horizontal overflow with 4 harness segments');
+    await page.setViewportSize({ width: 390, height: 950 });
     await draft.getByRole('textbox', { name: 'Agent name' }).fill('Carbon Neon');
     const submitted = page.waitForRequest(request => request.method() === 'POST' &&
       request.url().endsWith('/api/command') && request.postDataJSON().kind === 'workspace.agent_invite');

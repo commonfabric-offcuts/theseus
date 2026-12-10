@@ -340,15 +340,13 @@ def prompt(result, path, database):
         "claude-code": "Allow Bash to run that command.",
         "carbon": (
             "The instance database (%s) and your outbox (%s) sit outside the workspace sandbox: "
-            "run each `aim-next` call directly with `BypassSandbox: true` as its own standalone `run_command` "
-            "(literal binary and profile path, no shell variables, substitutions, or `&&` chains) so prefix approval covers future calls."
+            "when your session is sandboxed, pass `BypassSandbox: true`, and run each `aim-next` call directly "
+            "as its own standalone `run_command` (literal binary and profile path, no shell variables, substitutions, "
+            "or `&&` chains) so prefix approval covers future calls."
         ) % (Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
     }[harness]
     setup = result.get('setup') or {}
     instructions = []
-    if harness == "carbon":
-        instructions.append("Also read %s and %s." % (
-            CODE_ROOT / "docs" / "VISION.md", CODE_ROOT / "docs" / "seats" / "working-with-tony.md"))
     if setup:
         instructions.append("First confirm your sign-in by running the command above with `sign-in` at the end.")
     if setup.get('roles'):

@@ -323,9 +323,8 @@ class SignIn(InviteCase):
             "/usr/bin/python3 -I %s --profile %s" % (root / "bin" / "aim-next", path),
             "The instance database (%s) and your outbox (%s) sit outside the workspace sandbox:" % (
                 self.path.resolve().parent, self.folder / "carbon-helper.outbox"),
-            "BypassSandbox: true",
+            "when your session is sandboxed, pass `BypassSandbox: true`",
             "Before anything else, read the agent guide: %s" % (root / "docs" / "agent-guide.md"),
-            "Also read %s and %s." % (root / "docs" / "VISION.md", root / "docs" / "seats" / "working-with-tony.md"),
             "with `sign-in` at the end",
             "Your roles on this outcome are build.",
             "Ship the slice.",
@@ -334,7 +333,7 @@ class SignIn(InviteCase):
             "watch --once",
         ):
             self.assertIn(said, words)
-        for absent in ("Allow Bash", "persistent goal", "get_goal", "create_goal", "update_goal"):
+        for absent in ("Allow Bash", "persistent goal", "get_goal", "create_goal", "update_goal", "working-with-tony.md"):
             self.assertNotIn(absent, words)
         for secret in (self.binding["authority_id"], self.binding["authority_epoch"]):
             self.assertNotIn(secret, json.dumps(receipt))

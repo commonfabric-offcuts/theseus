@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 // Inviting an agent from an outcome's Team panel (item 324,
 // docs/agents.md "Inviting an agent"), in the real browser against the real
-// server: one name line and two chips, Return invites, Core registers the
+// server: one name line and harness chips, Return invites, Core registers the
 // agent and adds it to the team, the server writes its sign-in file (private,
 // in the fixture's own sign-in folder) and the page shows the prompt to paste
 // into the agent. Each state of the control has its own case, and every state
