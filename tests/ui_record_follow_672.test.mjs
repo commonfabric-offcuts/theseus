@@ -32,7 +32,6 @@ function nearBottom() {
     window, document, desktopTopicBar: null, innerHeight: 900, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
-    activeWritingPlace: () => null,
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
     stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
@@ -79,14 +78,6 @@ test('672 interrupted following does not count a card now exposed in the feed', 
   page.frame();
   assert.deepEqual(page.scrolls, []);
   assert.equal(page.pill(), undefined);
-});
-
-test('713 a sent card takes priority over a queued near-bottom glide', () => {
-  const page = nearBottom();
-  page.context.activeWritingPlace = () => ({});
-  page.frame();
-  assert.deepEqual(page.scrolls, []);
-  assert.equal(page.pill(), '↓ 1 new');
 });
 
 for (const retire of ['new data source', 'retired page']) {

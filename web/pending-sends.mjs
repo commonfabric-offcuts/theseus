@@ -11,7 +11,6 @@ const retained = new WeakMap(), adopted = new WeakSet();
 const cardsOf = host => { if (!retained.has(host)) retained.set(host, new Map()); return retained.get(host); };
 
 export const hasPendingSendCards = host => Boolean(retained.get(host)?.size);
-export const pendingSendOf = (host, id) => retained.get(host)?.get(id) ?? null;
 
 // Existing list holds protect reading/writing elsewhere. When focus is on
 // this local card, hold that one card through its canonical stack placement.
@@ -106,7 +105,6 @@ export function clearPendingSends(host) {
 }
 
 export function paintPendingSends(host, editors, { topicId, placed = () => false, target = () => null,
-  windowTarget = () => null,
   check = () => {}, underway = () => false, checking = () => false, restored = () => {}, current = () => true,
   visual = (editor, item) => pendingSendVisual(editor, item), nameOf = id => id,
   author = (node, item) => paintAuthor(node, nameOf(item.author_id), null, false),
@@ -157,8 +155,7 @@ export function paintPendingSends(host, editors, { topicId, placed = () => false
     // The frozen reply destination resolves a dossier container, never the
     // immediate parent card. Canonical records and local submissions stay apart.
     const offered = target(message.reply_to ? { kind: 'message', id: message.reply_to } : null, item);
-    const floating = windowTarget(item);
-    const container = floating?.isConnected ? floating : offered && host.contains(offered) ? offered : host;
+    const container = offered && host.contains(offered) ? offered : host;
     if (!groups.has(container)) groups.set(container, []);
     groups.get(container).push(card);
   }
@@ -191,7 +188,7 @@ export function adoptPendingSend(host, editors, message, { topicId, authority = 
         result?.message_id !== message.id || message.author_id !== editor.context.actor ||
         Number.isSafeInteger(result.seq) && result.seq !== message.seq) continue;
     const card = cards.get(item.id);
-    if (!card?.isConnected) return null;
+    if (!card || !host.contains(card)) return null;
     const active = host.ownerDocument.activeElement;
     const refocus = card === active || card.contains(active);
     for (const node of card.querySelectorAll('.pending-send-state, .pending-send-check')) node.remove();
@@ -205,7 +202,7 @@ export function adoptPendingSend(host, editors, message, { topicId, authority = 
 // A Live page can beat the send receipt. The canonical card already has a
 // position in the stack. Retire the duplicate without moving that card.
 export function reconcilePlacedSend(host, editors, message, canonical, options) {
-  if (!canonical?.isConnected || canonical.dataset.id !== message?.id) return null;
+  if (!canonical || !host.contains(canonical) || canonical.dataset.id !== message?.id) return null;
   const adopted = adoptPendingSend(host, editors, message, options);
   if (!adopted || canonical === adopted.card) return null;
   const { card, refocus, active } = adopted;

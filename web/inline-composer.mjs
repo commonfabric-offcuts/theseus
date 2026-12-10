@@ -1129,7 +1129,7 @@ export class InlineComposer {
       this.clearAgentSendReceipt?.();
       this.addressAgentDay(editor);
     }
-    const captureSend = !this.agentDay && this.callbacks.captureSend?.(p, this.field);
+    const dossierSend = this.cardReply && this.callbacks.captureSend?.(p);
     // The writing goes as the choice shows: a whisper, or a tell or ask that says so, to
     // whom the line said; Core records a leading @name's members itself (addressing.py).
     try {
@@ -1144,7 +1144,7 @@ export class InlineComposer {
       const completion = { p, editor, opening, version, cycle, noticeVersion, first,
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
-      if (captureSend && completion.item) captureSend(completion.item);
+      if (dossierSend && completion.item) dossierSend(completion.item);
       if (!first && completion.item && this.callbacks.pending?.(p, editor, completion.item) === true) {
         completion.leftPending = true;
         this.bar.fold();

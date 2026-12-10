@@ -15,13 +15,6 @@ const TYPING = 'textarea, input:not([type]), input[type=text], input[type=search
 // The keyboard is taken as up when the visible height falls by more than this
 // while a text field has focus: smaller changes are the browser's own bars.
 const KEYBOARD_MIN = 120;
-
-export function reducedWritingViewport(win, layoutHeight) {
-  const viewport = win.visualViewport;
-  if (viewport?.scale !== 1 || !win.matchMedia(PHONE).matches || layoutHeight - viewport.height <= KEYBOARD_MIN) return null;
-  return { height: viewport.height, width: viewport.width, frame: 0 };
-}
-
 const sendButton = root => root.querySelector(':scope > .compose-head')?.querySelector('.compose-send')
   ?? root.querySelector(':scope > .compose-send');
 const isNotebookChild = field => field?.hasAttribute?.('data-notebook-child-editor') === true;
@@ -88,18 +81,13 @@ function chosenHeight(win, editor) {
   return undefined;
 }
 
-// Reveal replies on open or focus. The phone For you sheet owns its scroll,
-// while a reply docked in the feed moves with the page.
+// A reply docked in the page needs the page to move, not the full Reader's
+// internal scroll box. Only an opening/focus or a shrinking keyboard viewport
+// asks for this; scrolling the page away never pulls the person back.
 export function revealCardReply(field, win = globalThis.window) {
   if (!field?.closest?.('#reader[data-card-reply], .card-reply-composer')) return;
   const box = field.closest('.field-box');
   if (!box?.getClientRects().length) return;
-  const sheetBody = box.closest?.('.for-you-sheet-body');
-  if (sheetBody) {
-    const composer = box.closest('.composer');
-    revealWithin(sheetBody, box, composer && sendButton(composer));
-    return;
-  }
   const rect = box.getBoundingClientRect(), vv = win.visualViewport;
   const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? win.innerHeight);
   if (rect.top < top || rect.bottom > bottom) win.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
@@ -107,17 +95,10 @@ export function revealCardReply(field, win = globalThis.window) {
 
 function revealForYouReply(element) {
   const body = element.closest?.('.for-you-window > .floating-window-body');
-  if (body) revealWithin(body, element);
-}
-
-function revealWithin(body, element, control) {
+  if (!body) return;
   const top = body.getBoundingClientRect().top + body.clientTop;
   const box = element.getBoundingClientRect();
-  const other = control?.getClientRects().length ? control.getBoundingClientRect() : box;
-  const start = Math.min(box.top, other.top), end = Math.max(box.bottom, other.bottom);
-  // If they cannot fit together, keep the writing field's first line in view.
-  const revealTop = end - start <= body.clientHeight ? start : box.top;
-  const delta = Math.min(revealTop - top, Math.max(0, end - top - body.clientHeight));
+  const delta = Math.min(box.top - top, Math.max(0, box.bottom - top - body.clientHeight));
   if (delta) body.scrollBy({ top: delta, behavior: 'instant' });
 }
 

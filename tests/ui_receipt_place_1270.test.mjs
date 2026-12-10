@@ -85,9 +85,8 @@ function appFixture(t) {
     feedMessages:()=>views.messages,pendingSendTarget:()=>null,drawn:()=>true,entries:()=>[canonical],
     typingField:n=>/^(INPUT|TEXTAREA|SELECT)$/.test(n?.tagName),cardIn:n=>n,stackState:()=>({stacks:[]}),
     actedListCard:()=>null,loadedAfter:()=>null,retainArrivalAnchor:()=>{},releaseTopArrivals:()=>{},
-    newAbove:new Set(),recordListArrivals:s=>{s.arrivals=new Map();},rememberListAnchor:()=>{},anchorDepth:0,listAccessEpoch:0,
-    settleWritingPlace(){},writingPlaceScrolled(){},sendWindows:new WeakMap()});
-  const names=['pendingSendCard','restorePendingSendPlace','drawnSubmitted','paintSubmittedWriting','inView','firstInView',
+    newAbove:new Set(),recordListArrivals:s=>{s.arrivals=new Map();},rememberListAnchor:()=>{},anchorDepth:0,listAccessEpoch:0});
+  const names=['pendingSendCard','restorePendingSendPlace','paintSubmittedWriting','inView','firstInView',
     'captureListAnchor','restoreListAnchor','holdRoom','keepListAnchor'];
   for(const n of names)vm.runInContext(appFunction(n),c,{filename:'app.mjs:'+n});
   const call=(name,...args)=>c[name](...args);

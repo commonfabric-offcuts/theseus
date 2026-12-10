@@ -75,7 +75,7 @@ export const SAY = {
 export class MessageEdit {
   // host: the element the mode is drawn in. done(state): it ended, as saved,
   // unchanged, cancelled or discarded.
-  constructor({ host, writing, words, cancel = () => writing.cancel(), beforeSave = () => {}, done = () => {}, doc = globalThis.document }) {
+  constructor({ host, writing, words, cancel = () => writing.cancel(), done = () => {}, doc = globalThis.document }) {
     Object.assign(this, { host, writing, done, doc });
     const node = (tag, className, text) => { const el = doc.createElement(tag); if (className) el.className = className; if (text !== undefined) el.textContent = text; return el; };
     const control = (text, act, className = '') => { const el = node('button', className, text); el.type = 'button'; el.dataset.act = act; return el; };
@@ -100,14 +100,14 @@ export class MessageEdit {
     this.savedWords = node('pre', 'message-edit-saved');
     this.mine = control('Save mine', 'mine'); this.useSaved = control('Use saved', 'saved');
     this.mine.title = 'Save your words over the newer revision'; this.useSaved.title = 'Let your words go and keep the saved message';
-    this.mine.onclick = () => { beforeSave(this.field); return writing.resolve(true); };
+    this.mine.onclick = () => writing.resolve(true);
     this.useSaved.onclick = () => writing.resolve(false);
     this.conflictBox.append(this.savedWords, this.mine, this.useSaved);
     this.status = node('span', 'message-edit-status');
     this.status.setAttribute('role', 'status');
     this.draftDetail = node('span', 'message-edit-draft-detail', '· kept as a draft');
     this.retry = control('Try again', 'retry');
-    this.retry.onclick = () => { beforeSave(this.field); return writing.retry(); };
+    this.retry.onclick = () => writing.retry();
     this.here = control('Edit here', 'here', 'quiet');
     this.here.title = 'Take the edit back to this device';
     this.here.onclick = () => writing.retake();
@@ -118,7 +118,7 @@ export class MessageEdit {
     this.save = control('⌘↵ Save', 'save');
     this.save.setAttribute('aria-label', 'Save the edit');
     this.save.title = 'Save the edit (⌘ Return)';
-    this.save.onclick = () => { beforeSave(this.field); return writing.save(); };
+    this.save.onclick = () => writing.save();
     const feedback = node('div', 'message-edit-feedback');
     feedback.append(this.status, this.here, this.retry);
     const actions = node('div', 'message-edit-actions');

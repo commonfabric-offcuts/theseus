@@ -7,7 +7,7 @@ const { revealCardReply } = compose;
 import {viewport991} from './fixtures/reply_viewport_991.mjs';
 
 function viewport(top, bottom, vv = null, docked = true) {
-  const moves = [], box = { getBoundingClientRect: () => ({ top, bottom }), getClientRects: () => [{}], closest: () => null };
+  const moves = [], box = { getBoundingClientRect: () => ({ top, bottom }), getClientRects: () => [{}], closest: () => docked };
   const field = { closest: selector => selector === '#reader[data-card-reply], .card-reply-composer' ? docked : box };
   const win = { innerHeight: 800, visualViewport: vv, scrollBy: move => moves.push(move) };
   return { field, win, moves };

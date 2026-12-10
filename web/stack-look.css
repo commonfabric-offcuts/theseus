@@ -1808,20 +1808,10 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
   grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
-  --message-window-gap:.45rem;
-  display:flex;flex-direction:column;gap:var(--message-window-gap);overflow-wrap:anywhere;background:#080909
+  display:flex;flex-direction:column;gap:.45rem;overflow-wrap:anywhere;background:#080909
 }
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
-:is(#messages,.message-window-body)[style*="--sent-room-start"]::before{
-  content:"";display:block;flex:none;height:var(--sent-room-start)
-}
-:is(#messages,.message-window-body)[style*="--sent-room-end"]::after{
-  content:"";display:block;flex:none;height:var(--sent-room-end)
-}
-.message-window-body[style*="--sent-room-start"]::before{margin-block-end:calc(-1 * var(--message-window-gap))}
-.message-window-body[style*="--sent-room-end"]::after{margin-block-start:calc(-1 * var(--message-window-gap))}
 .message-window-body>[data-floating-entry]{flex:none;margin:0;min-inline-size:0}
-.message-window-body>.pending-send{flex:none;margin-inline:.45rem}
 .message-window[data-window-message]>.message-window-body>[data-floating-entry]:not([data-floating-root]){
   inline-size:auto;margin-inline:.45rem
 }
@@ -2051,86 +2041,24 @@ a.cover-wait-source:hover{text-decoration:underline}
   background:var(--panel);color:var(--ink);border-color:var(--line);
   font-size:.82rem
 }
-.for-you-chip {
-  flex: none;
-  min-block-size: 44px;
-  padding-inline: .75rem;
-  border-radius: 1.4rem;
-  background: var(--soft);
-  color: var(--accent);
-  font-size: .85rem;
-  font-weight: 650;
-}
-@media (max-width: 760px) {
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) { column-gap: .3rem; }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > #workspace-name {
-    min-inline-size: 0;
-    margin-inline-start: -.3rem;
-    text-indent: .3rem;
-  }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > :is(#rail-open, #things-open, .for-you-chip) {
-    min-block-size: 44px;
-    padding-inline: .4rem;
-    font-size: clamp(.75rem, 3.25vw, .85rem);
-  }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) .unread-count {
-    min-inline-size: 1.1rem;
-    margin-inline-start: .25rem;
-    padding-inline: .2rem;
-  }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) #rail-open .outcome-light {
-    inline-size: .5rem;
-    block-size: .5rem;
-    margin-inline-start: .25rem;
-  }
-}
-dialog.for-you-sheet[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  max-block-size: min(80dvh, calc(var(--vv-height, 100dvh) - 1rem));
-  margin: 0;
-  border: solid var(--line);
-  border-width: 1px 0 0;
-  background: var(--panel);
-  color: var(--ink);
-}
-.for-you-sheet::backdrop { background: rgb(0 0 0 / .38); }
-.for-you-sheet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .5rem;
-  padding-inline: .65rem;
-  border-block-end: 1px solid var(--line);
-}
-.for-you-sheet-head h2 { font: inherit; font-weight: 700; }
-.for-you-sheet-head h2:focus { outline: none; }
-.for-you-sheet-close {
-  min-inline-size: 44px;
-  border: 0;
-  background: transparent;
-}
-.for-you-sheet-body { min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
-.for-you-sheet-body :is(button, .for-you-dossier) { min-block-size: 44px; min-inline-size: 44px; }
-.for-you-sheet-body .for-you-dossier { align-items: center; }
 .for-you-window .floating-window-byline{color:var(--muted)}
 .for-you-window .floating-window-name{flex:none}
 .for-you-window>.floating-window-footer{display:none}
 .for-you-window>.floating-window-body{overflow:auto;scrollbar-gutter:stable}
-:is(.for-you-window,.for-you-sheet) .agent-card-wait-row{display:grid;grid-template-columns:minmax(0,1fr);gap:.42rem;min-width:0;padding:.65rem .7rem}
-:is(.for-you-window,.for-you-sheet) .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
+.for-you-window .agent-card-wait-row{display:grid;grid-template-columns:minmax(0,1fr);gap:.42rem;min-width:0;padding:.65rem .7rem}
+.for-you-window .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
   white-space:nowrap;color:var(--muted);font-size:.72rem}
-:is(.for-you-window,.for-you-sheet) .agent-card-wait-meta time{margin-inline-start:auto;flex:none}
+.for-you-window .agent-card-wait-meta time{margin-inline-start:auto;flex:none}
 .for-you-place{display:inline-flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden}
-.for-you-topic,:is(.for-you-window,.for-you-sheet) .agent-card-wait-dossier,.for-you-dossier-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-:is(.for-you-window,.for-you-sheet) .agent-card-wait-dossier{flex:1 1 0}
+.for-you-topic,.for-you-window .agent-card-wait-dossier,.for-you-dossier-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.for-you-window .agent-card-wait-dossier{flex:1 1 0}
 .for-you-agent{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;border-radius:1rem;padding:.12rem .35rem;
   background:var(--agent-tag,var(--row-hover));color:var(--ink);font-weight:600}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
-:is(.for-you-window,.for-you-sheet) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
+.for-you-window .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
-.for-you-footer,:is(.for-you-window,.for-you-sheet) .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
+.for-you-footer,.for-you-window .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .for-you-footer{flex-wrap:nowrap}
 .for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}
 .for-you-dossier-cue,.for-you-dismiss{flex:none}
