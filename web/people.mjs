@@ -460,10 +460,11 @@ export class PeoplePanel {
         chip.dataset.id = person.id; chip.setAttribute('aria-pressed', 'false');
         chip.onclick = () => {
           const settled = () => {
-            if (this.topicAdd && (this.row.hidden || document.activeElement && document.activeElement !== document.body &&
-                !this.row.contains(document.activeElement))) return;
+            const focused = document.activeElement;
+            if (this.topicAdd && (this.row.hidden || focused && focused !== document.body && focused !== this.opener &&
+                !this.row.contains(focused))) return;
             const next = this.topicAdd ? [...this.choices.children].find(choice => choice.dataset.id) : this.choices.children[0];
-            (next ?? field ?? this.directory).focus();
+            (this.placement?.active ? field ?? next ?? this.directory : next ?? field ?? this.directory).focus({ preventScroll: true });
           };
           if (this.topicAdd) return this.changeTopic(person, true, { settled });
           return this.submit(() => this.add(person.id), () => this.paintChoices(), settled);

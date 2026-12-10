@@ -59,8 +59,12 @@ for (const width of [1280, 390, 320]) {
       await field.waitFor();
       assert.ok(await field.evaluate(input => input === document.activeElement));
       assert.equal((await bar.boundingBox()).height, preHeight);
-      const tray = await roster.boundingBox();
-      assert.ok((await row.boundingBox()).y >= tray.y + tray.height - 1);
+      const barBox = await bar.boundingBox();
+      assert.ok((await row.boundingBox()).y >= barBox.y + barBox.height - 1);
+      assert.ok(await field.evaluate(input => {
+        const { x, y, width, height } = input.getBoundingClientRect();
+        return document.elementFromPoint(x + width / 2, y + height / 2) === input;
+      }));
       await page.screenshot({ path: join(output, `${width}-${count}-picker.png`) });
       await page.keyboard.press('Escape');
       await row.waitFor({ state: 'hidden' });
@@ -81,6 +85,7 @@ for (const width of [1280, 390, 320]) {
         await choice.waitFor({ state: 'hidden' });
         await roster.locator('.person-pill').getByText('Cynthia', { exact: true }).waitFor({ state: 'attached' });
         assert.ok((await measured()).tail);
+        await page.waitForFunction(() => document.activeElement?.matches('.topic-add-row input'));
         await page.keyboard.press('Escape');
         await row.waitFor({ state: 'hidden' });
         assert.ok(await add.evaluate(button => button === document.activeElement));

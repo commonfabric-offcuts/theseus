@@ -1305,6 +1305,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   inset: calc(100% + 1px) 0 auto auto;
   width: min(22rem, calc(100vw - 2rem));
   max-height: min(24rem, 60dvh);
+  z-index: 8;
   overflow-y: auto;
   box-shadow: 0 8px 24px #0003;
 }
@@ -1532,9 +1533,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   margin-inline-end: 0;
   border: 13px solid transparent;
 }
-.topic-header[data-topic-header-layout="phone"] .topic-header-people-popover,
-.topic-header[data-topic-header-layout="phone"] .topic-header-roster #topic-people .participants > .topic-add-row:not([hidden]) {
+.topic-header[data-topic-header-layout="phone"] .topic-header-people-popover {
   inset: calc(100% + 1px) 0 auto;
+  inline-size: auto;
+}
+.topic-header[data-topic-header-layout="phone"] .topic-header-roster #topic-people .participants > .topic-add-row:not([hidden]) {
+  inset: calc(100% + var(--topic-bar-height) + 9px) 0 auto;
   inline-size: auto;
 }
 .topic-header[data-topic-header-layout="phone"] .topic-header-folded-pills { row-gap: 10px; }

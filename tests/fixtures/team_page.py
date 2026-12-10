@@ -237,7 +237,7 @@ def main():
                     case.sql("UPDATE topics SET title=? WHERE id='t1'", ("The desktop topic header has two quiet rows. " * 9,))
                     for index in range(12):
                         actor = f"header-helper-{index:02d}"
-                        case.member(actor, f"Review helper {index:02d}")
+                        case.member(actor, f"Helper {index:02d}")
                         case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
                                                    {"topic_id": "t1"}))
                     answer = {"owner": "owner", "first": "header-helper-00", "last": "header-helper-11"}
