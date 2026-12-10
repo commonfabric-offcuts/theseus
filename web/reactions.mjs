@@ -292,8 +292,8 @@ export function learnReactions(messages, answer) {
 // reading(id): a read of the message's reactions begins; the function it
 // returns is called once it has landed (stack-feed.mjs reading).
 export class Reactions {
-  constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
-    Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, cleared, reading, changed, current });
+  constructor({ api, instanceId, viewer, authority, doc = null, learned = () => {}, committed = () => {}, recorded = () => {}, resolved = () => {}, cleared = () => {}, reading = () => () => {}, changed = () => {}, current = () => true }) {
+    Object.assign(this, { api, instanceId, viewer, authority, doc, learned, committed, recorded, resolved, cleared, reading, changed, current });
     this.busy = new Set(); this.pending = new Map();
   }
   async read(id, timing) {
@@ -409,14 +409,26 @@ export class Reactions {
         receipt.kind === request.kind;
       const result = exact && receipt.recorded === true && receipt.status === 'committed' ? receipt.result : null;
       const reconcile = () => {
-        this.read(item.id).then(value => {
+        this.read(item.id).then(async value => {
           if (!current()) return;
           const known = answerOf(value, this.viewer) === answer;
           const revision = value.reactions.answer_revision;
-          const confirmed = known && (feedback.phase === 'saved' && revision >= feedback.answerRevision ||
-            feedback.phase === 'uncertain' && revision > request.expected.answer_revision);
+          const ownsFeedback = () => answerFeedback(this.doc, item.id, this.viewer, expected.message_revision) === feedback;
+          const confirmedByRead = ownsFeedback() && known && feedback.phase === 'uncertain' &&
+            revision > request.expected.answer_revision;
+          if (confirmedByRead) {
+            feedback.answerRevision = revision;
+            finishAnswerFeedback(feedback, 'saved');
+          }
           this.learned(value, request.kind);
-          if (confirmed) finishAnswerFeedback(feedback, 'clear');
+          if (confirmedByRead) {
+            await feedback.shown;
+            if (!current() || !ownsFeedback()) return;
+            finishAnswerFeedback(feedback, 'clear');
+            this.resolved(item.id, origin);
+          } else if (known && feedback.phase === 'saved' && revision >= feedback.answerRevision) {
+            finishAnswerFeedback(feedback, 'clear');
+          }
         }, () => { /* Freshness retries an unavailable read. */ });
       };
       if (result?.message_id === item.id && result.answer === answer &&

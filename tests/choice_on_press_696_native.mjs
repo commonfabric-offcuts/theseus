@@ -7,6 +7,7 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const browsers = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, mode = 'candidate', engine = 'chromium', cell] = process.argv.slice(2);
+const lostGoAhead = mode === 'lost-go-ahead';
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 let browser;
@@ -15,10 +16,10 @@ try {
   const facts = await control({ method: 'ready' });
   await mkdir(output, { recursive: true });
   browser = await browsers[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  const cases = ['baseline', 'immediate', 'surfaces', 'windows', 'read-first'].includes(mode) ? [[1280, 'light']]
+  const cases = lostGoAhead || ['baseline', 'immediate', 'surfaces', 'windows', 'read-first'].includes(mode) ? [[1280, 'light']]
     : mode === 'edit' ? [[390, 'light']] : mode === 'waits' ? [[390, 'dark'], [1280, 'light']]
     : [[390, 'light'], [390, 'dark'], [1280, 'light'], [1280, 'dark']];
-  for (const [width, theme] of cases) for (const goAhead of ['edit', 'read-first'].includes(mode) ? [false] : [false, true]) {
+  for (const [width, theme] of cases) for (const goAhead of lostGoAhead ? [true] : ['edit', 'read-first'].includes(mode) ? [false] : [false, true]) {
     if (cell && cell !== `${width}-${theme}-${goAhead ? 'go-ahead' : 'option'}`) continue;
     const phone = width === 390, form = goAhead ? 'go-ahead' : 'option';
     const topic = `choice-press-${width}-${theme}-${form}`;
@@ -159,7 +160,10 @@ try {
     const interrupted = "That didn't save. Try again.";
     const diagnostic = 'Internal fixture diagnostic';
     await page.route('**/api/view', async route => {
-      if (mode === 'candidate' && commandCount && ['message_acts', 'reactions', 'topic_messages'].includes(route.request().postDataJSON()?.name)) {
+      const view = route.request().postDataJSON();
+      if (lostGoAhead && commandCount && view?.name === 'reactions' && view.args?.message_id === id) {
+        await heldReads;
+      } else if (mode === 'candidate' && commandCount && ['message_acts', 'reactions', 'topic_messages'].includes(view?.name)) {
         pendingRead = true;
         await Promise.all([heldReads, new Promise(resolve => setTimeout(resolve, 2000))]);
       }
@@ -188,6 +192,12 @@ try {
       }
       if (mode === 'uncertain' && commandCount === 1) {
         await held;
+        return route.abort();
+      }
+      if (lostGoAhead) {
+        await held;
+        const receipt = await (await route.fetch()).json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
         return route.abort();
       }
       if (mode === 'read-first') {
@@ -225,7 +235,7 @@ try {
       if (!['baseline', 'edit', 'fast', 'for-you'].includes(mode)) {
         const first = await page.evaluate(() => window.choiceTiming.find(event => event.name === 'first-frame'));
         assert.equal(first.detail.chosen, chosenWords);
-        if (!['feedback', 'uncertain', 'reduced', 'refusal', 'surfaces', 'read-first'].includes(mode)) {
+        if (!lostGoAhead && !['feedback', 'uncertain', 'reduced', 'refusal', 'surfaces', 'read-first'].includes(mode)) {
           assert.equal(first.detail.met, true);
         }
         assert.equal(first.detail.saving, false);
@@ -270,7 +280,7 @@ try {
         assert.ok(ms >= 995, `Saving appeared early at ${ms} ms`);
         await page.screenshot({ path: join(output, `${width}-${theme}-${form}-saving.png`) });
       }
-      if (['feedback', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
+      if (lostGoAhead || ['feedback', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
         assert.equal(await selected.locator('[data-answer-mark=saved]').count(), 0);
         await mark.filter({ visible: true }).waitFor();
         const ring = await mark.evaluate(element => {
@@ -278,7 +288,7 @@ try {
           return { width: box.width, height: box.height, animation: style.animationName,
             label: element.parentElement.textContent, top: style.borderTopColor, side: style.borderRightColor };
         });
-        if (mode === 'reduced' || mode === 'read-first') assert.equal(ring.animation, 'answer-mark-show');
+        if (lostGoAhead || mode === 'reduced' || mode === 'read-first') assert.equal(ring.animation, 'answer-mark-show');
         else assert.match(ring.animation, /answer-mark-spin/);
         assert.equal(ring.label, chosenWords);
         assert.notEqual(ring.top, ring.side);
@@ -293,15 +303,16 @@ try {
       }
     } finally { release(); }
     try {
-      if (mode === 'uncertain') {
+      if (lostGoAhead || mode === 'uncertain') {
         await group.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true }).waitFor();
         assert.equal(await mark.count(), 0);
         assert.equal(await selected.isEnabled(), true);
         assert.ok(await group.locator('[data-result=other]:disabled').count());
         assert.equal(await selected.textContent(), chosenWords);
-        await press(selected);
+        if (lostGoAhead) releaseReads();
+        else await press(selected);
       }
-      if (['feedback', 'fast', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
+      if (lostGoAhead || ['feedback', 'fast', 'uncertain', 'for-you', 'reduced', 'read-first'].includes(mode)) {
         const saved = selected.locator('[data-answer-mark=saved]');
         if (mode === 'read-first') {
           const uncertain = cover.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true });
@@ -330,6 +341,13 @@ try {
         assert.equal(readFirst, true);
         await mark.waitFor({ state: 'detached' });
         assert.equal(await cover.getByText('Answer unconfirmed. Press the same option again to check.', { exact: true }).count(), 0);
+      } else if (lostGoAhead) {
+        await group.waitFor({ state: 'detached' });
+        assert.equal(await cover.locator('.cover-wait-receipt').count(), 0);
+        await page.locator('#messages .message-preview').getByText('✅ Go ahead', { exact: true }).waitFor();
+        const events = await page.evaluate(() => window.choiceTiming);
+        assert.ok(events.some(event => event.name === 'check'));
+        assert.ok(events.every(event => event.name !== 'receipt'));
       } else await page.waitForFunction(() => window.choiceTiming.some(event => event.name === 'receipt'));
       assert.equal(commandCount, mode === 'uncertain' ? 2 : 1);
       if (mode === 'uncertain') assert.equal(operations[0], operations[1]);

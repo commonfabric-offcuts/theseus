@@ -82,6 +82,34 @@ test('losing a go-ahead receipt keeps the selection and replays only the same op
   for (const read of f.reads) read.reject(Error('Fixture held this read'));
 });
 
+test('a matching read after a lost go-ahead receipt holds the saved feedback without publishing a receipt', async () => {
+  const f = fixture(), resolved = [];
+  let finishHold;
+  f.doc.defaultView.setTimeout = (callback, delay) => {
+    assert.equal(delay, 650);
+    finishHold = callback;
+    return 1;
+  };
+  f.doc.defaultView.clearTimeout = () => {};
+  f.reactions.resolved = id => resolved.push(id);
+  const pending = f.reactions.answer(ask, 'yes');
+  f.commands[0].reject(new AttemptError('The response was lost after Core saved the answer'));
+  assert.equal(await pending, null);
+  assert.equal(f.state().phase, 'uncertain');
+  f.reads[0].resolve({ instance_id: 'fixture', message_id: 'ask', go_ahead: true,
+    reactions: { ...ask.reactions, version: 1, answer_revision: 1, answers: [{ actor_id: 'tony', answer: 'yes' }] } });
+  await new Promise(setImmediate);
+  assert.equal(f.state()?.phase, 'saved');
+  assert.equal(f.state().showingSaved, true);
+  assert.deepEqual(resolved, []);
+  finishHold();
+  await new Promise(setImmediate);
+  assert.equal(f.state(), null);
+  assert.equal(f.commands.length, 1);
+  assert.deepEqual(f.notices, []);
+  assert.deepEqual(resolved, ['ask']);
+});
+
 test('an exact refusal restores the wait and keeps the reason on the same revision', async () => {
   const f = fixture();
   const pending = f.reactions.answer(ask, 'no');

@@ -363,6 +363,13 @@ function coverFooter(doc, cover, context, previous) {
 }
 
 const sheetRows = new WeakMap();
+
+// A cover may already know the wait is met while its pressed control is held
+// for the saved mark. Repaint that cover when the hold ends.
+export function refreshAnswerCover(origin) {
+  const sheet = origin?.closest('.dossier-cover');
+  sheetRows.get(sheet)?.waitState.refresh();
+}
 const peekQuotes = new WeakMap();
 const coverWaitPositions = new WeakMap();
 const coverFoldParts = new WeakMap();
