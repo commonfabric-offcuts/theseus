@@ -226,8 +226,9 @@ export class ForYouWindow {
     return Boolean(this.isAnswered(item, { ignoreThumb, listReadPending }));
   }
 
-  showingAnswer(item, feedback = answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision)) {
-    if (item.release) return false;
+  showingAnswer(item, feedback) {
+    if (item.release || !item.wait) return false;
+    feedback ??= answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision);
     const origin = feedback?.origin?.deref();
     return Boolean(origin && (feedback.phase === 'sending' || feedback.showingSaved) &&
       this.rows.get(rowId(item))?.element.contains(origin));
