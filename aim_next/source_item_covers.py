@@ -154,14 +154,18 @@ def payload_releases(db, actor, requested, roots):
     members = {}
     rows = db.execute(
         "SELECT p.topic_id,p.id,m.number FROM pipeline_pieces p "
-        "JOIN pipeline_piece_members m ON m.piece_id=p.id "
-        "WHERE p.workspace_id=:workspace AND p.kind='piece' "
-        "AND p.topic_id IN (SELECT value FROM json_each(:topics)) "
+        "LEFT JOIN pipeline_piece_members m ON m.piece_id=p.id "
         "AND (m.left_ms IS NULL OR m.left_reason='combined' OR (m.left_reason='returned' "
-        "AND EXISTS(SELECT 1 FROM source_cover_releases s WHERE s.item=m.number)))",
+        "AND EXISTS(SELECT 1 FROM source_cover_releases s WHERE s.item=m.number))) "
+        "WHERE p.workspace_id=:workspace AND p.kind='piece' "
+        "AND p.topic_id IN (SELECT value FROM json_each(:topics))",
         params)
     for row in rows:
-        members.setdefault(row["topic_id"], {}).setdefault(row["id"], []).append(row["number"])
+        # An empty piece still prevents matching the old topic as an outside
+        # item subject after the work moves elsewhere.
+        groups = members.setdefault(row["topic_id"], {})
+        if row["number"] is not None:
+            groups.setdefault(row["id"], []).append(row["number"])
 
     # Include unshipped items when deciding whether a dossier has a unique
     # source. Looking only at shipped rows would make the first shipment win.

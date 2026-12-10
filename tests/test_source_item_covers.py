@@ -157,6 +157,24 @@ class ShippedPreviewCase(Fixture):
         row = next(entry for entry in entries if entry["root_id"] == root)
         self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 1"))
 
+    def test_abandoned_piece_topic_does_not_settle_from_its_old_item_subject(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.topic("old-work")
+        number = self.file("The repair")
+        self.start(number, topic="old-work")
+        root = self.post("A decision about the old work", topic="old-work")
+        source = self.post("Keep this decision open", actor="agent-a", topic="old-work", reply_to=root,
+                           subjects=[{"kind": "item", "ref": number}])
+        self.deliver(root, source, kind="decision")
+        self.committed(self.move(number, section="dropped", underway_confirmed=True))
+        self.committed(self.move(number, section="now"))
+        self.start(number)
+        self.ship(1, number)
+
+        self.assertIsNone(self.shown(root)["cover"]["payload"]["done"])
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": "old-work"})["counts"]["wait_counts"]
+        self.assertEqual(counts, {"questions": 0, "to_accept": 1})
+
     def test_release_payload_has_a_live_line_without_an_owner_wait(self):
         from aim_next.cli_covers import cover_lines
         from test_release_cards_1288 import payload as release_card
