@@ -147,6 +147,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         await page.screenshot({ path: join(output, label + '-reply-visible.png') });
         await field.press('Escape');
         await field.waitFor({ state: 'hidden' });
+        await replies.nth(setup.index).and(page.locator(':focus')).waitFor();
       }
 
       await page.keyboard.press('Escape');

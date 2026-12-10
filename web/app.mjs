@@ -10211,7 +10211,7 @@ async function openForYouWindow() {
     navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
     accept: (item, button) => acceptCoverPayload(sourceOf(item), item.topic_id, button,
       { topicId: topic.id, workspaceId: item.workspace_id, current }),
-    reply: async (item, host) => {
+    reply: async (item, host, opener) => {
       const owns = () => current() && host.isConnected;
       const elsewhere = item.topic_id !== topic.id;
       const opened = elsewhere ? await read('topic', { topic_id: item.topic_id }, undefined, true, owns) : null;
@@ -10242,7 +10242,7 @@ async function openForYouWindow() {
           reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
         };
       }
-      await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope });
+      await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope, opener });
     },
     keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item)),
     changed: () => {

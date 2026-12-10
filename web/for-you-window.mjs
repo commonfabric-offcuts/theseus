@@ -412,6 +412,7 @@ export class ForYouWindow {
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     const host = node(doc, 'div', 'for-you-reply');
+    host.tabIndex = -1;
     const openReply = opener => {
       if (context.current()) this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
     };
