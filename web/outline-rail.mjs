@@ -1232,7 +1232,10 @@ export class OutlineRail {
     if (!lamp) return;
     lamp.hidden = !waiting;
     const { fresh } = totals(items);
-    control.setAttribute('aria-label', ['Outcomes', fresh ? `${fresh} new` : '', waiting ? `${waiting} waiting on you` : ''].filter(Boolean).join(', '));
+    const phone = control.parentElement?.classList.contains('phone-header-controls');
+    const label = phone ? 'Outcomes and topics' : 'Outcomes';
+    const wait = waiting ? phone ? 'waiting on you' : `${waiting} waiting on you` : '';
+    control.setAttribute('aria-label', [label, fresh ? `${fresh} new` : '', wait].filter(Boolean).join(', '));
   }
 
   // On a phone: "☰ Outcomes" carries the total and the lit light, and a line
@@ -1246,7 +1249,8 @@ export class OutlineRail {
       if (!badge) {
         badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true');
         lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true');
-        control.replaceChildren(element(doc, 'span', { textContent: '☰' }), ' Outcomes', badge, lamp);
+        control.replaceChildren(element(doc, 'span', { className: 'rail-open-glyph', textContent: '☰' }),
+          element(doc, 'span', { className: 'rail-open-label', textContent: ' Outcomes' }), badge, lamp);
         control.firstChild.setAttribute('aria-hidden', 'true');
       }
       badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh;
@@ -1260,7 +1264,7 @@ export class OutlineRail {
       let badge = things.querySelector('.unread-count');
       if (!badge) { badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true'); things.append(badge); }
       badge.textContent = String(fresh); badge.hidden = !fresh;
-      if (fresh) things.setAttribute('aria-label', `Pipeline & pages, ${fresh} new in Build topics`); else things.removeAttribute('aria-label');
+      things.setAttribute('aria-label', fresh ? `Pipeline & pages, ${fresh} new in Build topics` : 'Pipeline & pages');
     }
     const line = doc.getElementById('outline-elsewhere');
     if (line) {

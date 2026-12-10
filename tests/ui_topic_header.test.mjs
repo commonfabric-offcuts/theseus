@@ -97,7 +97,7 @@ test('a topic Ready for review shows ✅ Done after its state to a reader who ma
   for (const state of ['active', 'waiting', 'done']) assert.equal(button(paint(topic({ state, state_note: 'A note' }))), undefined, `${state} shows no ✅`);
   assert.equal(button(paint(topic({ state: 'review', state_note: 'A note' }), null)), undefined, 'a reader who may not say where it stands sees none');
   // On a conversation, where no Topic settings apply, there is none either.
-  const parts = { title: new Element('h1'), subtitle: new Element('p'), gear: new Element('button') };
+  const parts = { title: new Element('h1'), subtitle: new Element('p') };
   paintTopicHeader(parts, topic({ state: 'review' }), 'tony', { settings: false, done });
   assert.equal(button(parts.subtitle), undefined);
   paintTopicHeader(parts, topic({ state: 'review' }), 'tony', { done });
@@ -122,13 +122,14 @@ test('a repaint keeps the focus on ✅ Done while it shows, and gives it to the 
   assert.equal(document.activeElement, other);
 });
 
+// Keep the case name used by the release comparison.
 test('the header paints the title and the subtitle, and shows the gear only where Topic settings apply', t => {
   dom(t);
-  const parts = { title: new Element('h1'), subtitle: new Element('p'), gear: new Element('button', { hidden: true }) };
+  const parts = { title: new Element('h1'), subtitle: new Element('p') };
   paintTopicHeader(parts, topic({ state_note: ONGOING }), 'tony');
-  assert.deepEqual([parts.title.textContent, parts.subtitle.text, parts.gear.hidden], ['What\'s live and what\'s next', 'Each release and what comes next', false]);
+  assert.deepEqual([parts.title.textContent, parts.subtitle.text], ['What\'s live and what\'s next', 'Each release and what comes next']);
   paintTopicHeader(parts, topic({ title: 'Conversation' }), 'tony', { settings: false });
-  assert.deepEqual([parts.title.textContent, parts.subtitle.hidden, parts.gear.hidden], ['Conversation', true, true]);
+  assert.deepEqual([parts.title.textContent, parts.subtitle.hidden], ['Conversation', true]);
 });
 
 // A dialog with a box, as the browser lays it out, and its Tab stops.
@@ -140,9 +141,9 @@ function settings(t, { box = { left: 448, right: 992, top: 200, bottom: 600 }, s
     getBoundingClientRect: () => box, querySelectorAll: () => dialog.stops, querySelector: () => null });
   const control = name => Object.assign(new Element('button', { id: name, disabled: false, shown: true }), { getClientRects() { return this.shown ? [1] : []; } });
   dialog.stops = stops.map(control);
-  const gear = new Element('button'), heading = new Element('h2'), close = dialog.stops[0];
+  const menu = control('topic-menu'), rail = control('rail-topic'), heading = new Element('h2'), close = dialog.stops[0];
   const win = { handlers: {}, addEventListener(name, fn, capture) { this.handlers[name] = [fn, capture]; } };
-  const panel = new TopicSettings({ dialog, gear, heading, close, win, opened });
+  const panel = new TopicSettings({ dialog, menu, heading, close, win, opened });
   // A press that starts at down and ends at up (on the same spot unless
   // given), as the browser sends it: pointerdown on the window on its way
   // down, then the click to what holds both ends.
@@ -151,47 +152,51 @@ function settings(t, { box = { left: 448, right: 992, top: 200, bottom: 600 }, s
     win.handlers.pointerdown[0](at(down)); dialog.handlers.click(at(up));
   };
   const key = (shiftKey = false) => { const event = { key: 'Tab', shiftKey, prevented: false, preventDefault() { this.prevented = true; } }; dialog.handlers.keydown(event); return event; };
-  const at = () => document.activeElement?.id ?? (document.activeElement === heading ? 'heading' : document.activeElement === gear ? 'gear' : null);
-  return { dialog, gear, heading, close, panel, key, at, press, win, stop: name => dialog.stops.find(node => node.id === name) };
+  const at = () => document.activeElement?.id ?? (document.activeElement === heading ? 'heading' : null);
+  return { dialog, menu, rail, heading, close, panel, key, at, press, win, stop: name => dialog.stops.find(node => node.id === name) };
 }
 
 test('the gear opens Topic settings as a modal dialog with the focus on its title', t => {
   const s = settings(t);
-  s.gear.handlers.click();
+  s.panel.open();
   assert.deepEqual([s.dialog.open, s.dialog.modal, s.at()], [true, true, 'heading']);
 });
 
 test('each time Topic settings opens, a line in it is told, so it can read again (docs/skills-and-tools.md); closing tells nothing', t => {
   const told = [];
   const s = settings(t, { opened: () => told.push('opened') });
-  s.gear.handlers.click();
+  s.panel.open();
   s.close.handlers.click();
   assert.deepEqual(told, ['opened']);
-  s.gear.handlers.click();
+  s.panel.open();
   assert.deepEqual(told, ['opened', 'opened'], 'and again on the next opening');
 });
 
 test('Escape, ✕ and a press on the backdrop each close Topic settings and give the focus back to the gear', t => {
   const s = settings(t);
-  s.gear.handlers.click();
+  s.panel.open();
   const escape = { prevented: false, preventDefault() { this.prevented = true; } };
   s.dialog.handlers.cancel(escape);
-  assert.deepEqual([escape.prevented, s.dialog.open, s.at()], [true, false, 'gear'], 'Escape');
-  s.gear.handlers.click();
+  assert.deepEqual([escape.prevented, s.dialog.open, s.at()], [true, false, 'topic-menu'], 'Escape');
+  s.panel.open();
   s.close.handlers.click();
-  assert.deepEqual([s.dialog.open, s.at()], [false, 'gear'], '✕');
-  s.gear.handlers.click();
+  assert.deepEqual([s.dialog.open, s.at()], [false, 'topic-menu'], '✕');
+  s.panel.open();
   s.press([100, 400]);
-  assert.deepEqual([s.dialog.open, s.at()], [false, 'gear'], 'a press on the backdrop');
-  // Closed with the gear hidden (the topic became unavailable), the focus stays off it.
-  s.gear.handlers.click(); s.gear.hidden = true; s.panel.close();
+  assert.deepEqual([s.dialog.open, s.at()], [false, 'topic-menu'], 'a press on the backdrop');
+  s.panel.open(s.rail);
+  s.panel.close();
+  assert.equal(s.at(), 'rail-topic', 'the rail topic menu regains focus');
+  s.panel.open(s.rail); s.rail.shown = false; s.panel.close();
+  assert.equal(s.at(), 'topic-menu', 'the header menu takes focus if the rail closes');
+  s.panel.open(); s.menu.hidden = true; s.panel.close(false);
   assert.deepEqual([s.dialog.open, s.at()], [false, 'heading']);
 });
 
 test('only a press that starts and ends on the backdrop closes Topic settings, as it does every pop-up', t => {
   const s = settings(t);
   assert.equal(s.win.handlers.pointerdown[1], true, 'the press is seen on the window, on its way down');
-  s.gear.handlers.click();
+  s.panel.open();
   // On the dialog's own empty space: the dialog is the target, the point inside its box.
   s.press([980, 590]);
   assert.equal(s.dialog.open, true, 'a press inside the box keeps it open');
@@ -207,13 +212,13 @@ test('only a press that starts and ends on the backdrop closes Topic settings, a
   for (const [x, y] of [[447, 400], [992, 400], [700, 199], [700, 600]]) {
     s.press([x, y]);
     assert.equal(s.dialog.open, false, `${x},${y} is outside`);
-    s.gear.handlers.click();
+    s.panel.open();
   }
 });
 
 test('on a phone the dialog fills the screen, so no tap closes it but ✕ and Escape', t => {
   const s = settings(t, { box: { left: 0, right: 390, top: 0, bottom: 844 } });
-  s.gear.handlers.click();
+  s.panel.open();
   s.press([195, 832]);
   assert.equal(s.dialog.open, true);
 });
@@ -221,7 +226,7 @@ test('on a phone the dialog fills the screen, so no tap closes it but ✕ and Es
 test('Tab stays inside Topic settings: the last stop goes to the first, and Shift+Tab from the first or the title goes to the last', t => {
   const s = settings(t, { stops: ['close', 'state', 'note', 'waiting', 'save', 'title', 'rename', 'archive'] });
   s.stop('waiting').shown = false;
-  s.gear.handlers.click();
+  s.panel.open();
   s.stop('archive').focus();
   assert.deepEqual([s.key().prevented, s.at()], [true, 'close'], 'Tab from the last stop wraps to ✕');
   assert.deepEqual([s.key(true).prevented, s.at()], [true, 'archive'], 'Shift+Tab from ✕ goes to the last stop');
@@ -234,13 +239,13 @@ test('Tab stays inside Topic settings: the last stop goes to the first, and Shif
   // The last stop is the last one shown: without the owner's row, Save.
   const reader = settings(t, { stops: ['close', 'state', 'note', 'waiting', 'save', 'archive'] });
   reader.stop('waiting').shown = false; reader.stop('archive').shown = false;
-  reader.gear.handlers.click();
+  reader.panel.open();
   reader.stop('save').focus();
   assert.deepEqual([reader.key().prevented, reader.at()], [true, 'close']);
   // With nothing to stop on, Tab goes nowhere outside.
   const none = settings(t, { stops: ['close'] });
   none.stop('close').disabled = true;
-  none.gear.handlers.click();
+  none.panel.open();
   assert.equal(none.key().prevented, true);
 });
 
@@ -304,13 +309,10 @@ test('the top of a topic is the eyebrow, the title row with the gear, the subtit
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
   const header = main.slice(main.indexOf('<header class="topic-header">'), main.indexOf('</header>'));
   const order = ids => ids.map(id => header.indexOf(`id="${id}"`));
-  const [eyebrow, title, gear, subtitle] = order(['workspace-name', 'topic-title', 'settings-open', 'topic-description']);
-  assert.ok(eyebrow >= 0 && eyebrow < title && title < gear && gear < subtitle, 'eyebrow, title, gear, subtitle');
+  const [eyebrow, title, write, menu, subtitle] = order(['workspace-name', 'topic-title', 'new-message', 'topic-menu', 'topic-description']);
+  assert.ok(eyebrow >= 0 && eyebrow < title && title < write && write < menu && menu < subtitle);
   assert.match(header, /<div class="title-row"><div class="topic-title-area"><h1 id="topic-title"><\/h1>/);
-  assert.match(header, /<button id="settings-open" type="button" class="settings-gear" aria-label="Topic settings" aria-haspopup="dialog" title="Topic settings" hidden>/);
-  // 862 added the overflow; 893 puts it after New message and settings.
-  const [write, settings, menu] = order(['new-message', 'settings-open', 'topic-menu']);
-  assert.ok(title < write && write < settings && settings < menu && menu < subtitle);
+  assert.doesNotMatch(header, /id="settings-open"/);
   assert.match(header, /id="topic-menu"[^>]*aria-label="This topic"/);
   assert.equal(main.includes('id="topic-state"'), false, 'where it stands is not on the page');
   // Item 465: the people are the Team, in the header after the subtitle, which aim.css sets on the title row's right.

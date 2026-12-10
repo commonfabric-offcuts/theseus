@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { teamBarChecks } from './team_bar_native.mjs';
 import { pngPixels } from './png-bands.mjs';
 
 // The top of a topic, Topic settings and its Team, in the real browser against
-// the real server: the title with its gear and the note under it, the dialog's
+// the real server: the title with its overflow and the note under it, the dialog's
 // keyboard, pointer and phone behaviour, and one pill per person in the Team on
 // the title row's right (item 465). Every press and key is a native input event.
 export async function headerChecks({ check, page, until, control, view, facts, shot }) {
@@ -44,7 +45,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   };
   const openByPointer = async p => {
     await p.evaluate(`scrollTo(0,0)`);
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(async () => await isOpen(p) && await focused(p) === 'settings-title', 'Topic settings open, its title focused');
   };
   // Tab presses from where the focus is, naming each stop and requiring it in the dialog.
@@ -59,28 +60,26 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   };
   const noSideways = p => p.evaluate(`document.documentElement.scrollWidth <= innerWidth`);
 
+  // Keep the existing case names for release comparisons.
   await check('header the top of a topic is its title, the gear and its note; the hint and the state rows are gone', async () => {
     await setState('header-top-ongoing', { state: 'active', note: NOTE });
     const p = await page('header-top', null, true);
     await until(async () => (await subtitle(p)).text === 'Each release and what comes next', 'the subtitle shows the note without its "Ongoing:"');
     const top = await p.evaluate(`(()=>{const h=document.querySelector('main > header.topic-header > div'),row=document.querySelector('.title-row');
-      const t=document.querySelector('#topic-title'),g=document.querySelector('#settings-open'),tb=t.getBoundingClientRect(),gb=g.getBoundingClientRect(),ts=getComputedStyle(t);
+      const menu=document.querySelector('#topic-menu');
       const leaves=[...document.querySelectorAll('body *')];
       return {parts:[...h.children].filter(e=>!e.hidden).map(e=>e.id||e.className),row:[...row.children].map(e=>e.id),
         eyebrow:[...document.querySelector('.eyebrow-row').children].map(e=>[e.id,e.getClientRects().length>0]),
-        gear:{name:g.getAttribute('aria-label'),title:g.title,popup:g.getAttribute('aria-haspopup'),hidden:g.hidden,size:[gb.width,gb.height],middle:gb.top+gb.height/2,left:gb.left},
-        line:{top:tb.top+parseFloat(ts.paddingTop),height:parseFloat(ts.lineHeight),right:tb.right},
+        gear:Boolean(document.querySelector('#settings-open')), topicMenu:[menu.getAttribute('aria-label'),menu.getAttribute('aria-haspopup'),menu.hidden],
         hint:leaves.some(e=>e.textContent.trim()===${JSON.stringify(HINT)}),
         thisTopic:leaves.some(e=>e.textContent.trim()==='This topic'||e.getAttribute('aria-label')==='This topic'),
         stateInMain:Boolean(document.querySelector('main #topic-state')),stateInDialog:Boolean(document.querySelector('dialog#topic-settings #topic-state'))}})()`);
     assert.deepEqual(top.parts, ['eyebrow-row', 'title-row', 'topic-description', 'topic-people'], 'the outcome\'s name, the title row, then the subtitle and the Team (item 465)');
     assert.deepEqual(top.eyebrow, [['rail-open', false], ['workspace-name', true], ['things-open', false]], 'the outcome\'s name, with "☰ Outcomes" before it shown only on a phone, and "Pipeline & pages" after it only below laptop width');
-    // New message, a quiet ✎, ends the row (docs/reader.md).
-    assert.deepEqual(top.row, ['topic-title', 'settings-open', 'new-message'], 'the gear shares the title\'s row, after it, and New message ends it');
-    assert.deepEqual([top.gear.name, top.gear.title, top.gear.popup, top.gear.hidden, top.gear.size], ['Topic settings', 'Topic settings', 'dialog', false, [44, 44]]);
-    assert.ok(top.gear.middle >= top.line.top && top.gear.middle <= top.line.top + top.line.height, 'the gear\'s middle is level with the title\'s first line: ' + JSON.stringify(top));
-    assert.ok(top.gear.left >= top.line.right, 'the gear is at the upper right, beside the title');
-    assert.deepEqual([top.hint, top.thisTopic, top.stateInMain, top.stateInDialog], [false, false, false, true], 'no hint, no "This topic" row, and where it stands only inside Topic settings');
+    assert.deepEqual(top.row.filter(id => ['new-message', 'topic-menu'].includes(id)), ['new-message', 'topic-menu']);
+    assert.equal(top.gear, false, 'the topic gear is absent');
+    assert.deepEqual(top.topicMenu, ['This topic', 'menu', false]);
+    assert.deepEqual([top.hint, top.thisTopic, top.stateInMain, top.stateInDialog], [false, true, false, true], 'the title offers the topic menu and settings holds the state fields');
     assert.deepEqual((await subtitle(p)).states, [], 'a plainly Active topic shows no state word');
     await shot(p, 'header-top');
     // A remote Done update changes the subtitle without taking over reading.
@@ -158,11 +157,11 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       await setState('header-done-keys-' + name, { state: 'review', note: LIVE });
       const p = await page('header-done-keys-' + name, null, true);
       await until(async () => (await doneButton(p))?.visible, `✅ Done shows for ${name}`);
-      await p.evaluate(`document.querySelector('#settings-open').focus()`);
+      await p.evaluate(`document.querySelector('#topic-menu').focus()`);
       let stops = 0;
       const onIt = () => p.evaluate(`document.activeElement?.classList.contains('mark-done')`);
       while (!await onIt() && stops < 4) { await p.key('Tab'); stops += 1; }
-      assert.equal(await p.evaluate(`document.activeElement?.classList.contains('mark-done')`), true, `Tab from the gear reaches ✅ Done (${name})`);
+      assert.equal(await p.evaluate(`document.activeElement?.classList.contains('mark-done')`), true, `Tab from the topic menu reaches ✅ Done (${name})`);
       assert.equal(await p.evaluate(`document.activeElement.matches(':focus-visible')`), true, 'its focus shows');
       const before = p.calls.length;
       await press(p);
@@ -189,8 +188,13 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     const p = await page('header-gear', null, true);
     await until(async () => (await subtitle(p)).text === 'Each release and what comes next', 'page painted');
     await p.evaluate(`document.querySelector('#main').focus()`);
-    await p.key('Tab');
-    assert.equal(await focused(p), 'settings-open', 'Tab from the top of the page reaches the gear');
+    for (let n = 0; n < 12 && await focused(p) !== 'topic-menu'; n++) await p.key('Tab');
+    assert.equal(await focused(p), 'topic-menu', 'Tab from the top of the page reaches the topic menu');
+    await p.key('Enter');
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topicSettingsChoice)}))`), 'Return opens the topic menu');
+    const onSettings = () => p.evaluate(`document.activeElement.matches(${JSON.stringify(topicSettingsChoice)})`);
+    for (let n = 0; n < 10 && !await onSettings(); n++) await p.key('ArrowDown');
+    assert.equal(await onSettings(), true, 'the menu arrows reach Topic settings');
     await p.key('Enter');
     await until(() => isOpen(p), 'Return opens Topic settings');
     assert.equal(await p.evaluate(`document.querySelector('#topic-settings').matches(':modal')`), true, 'opened as a modal dialog');
@@ -213,7 +217,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     await shot(p, 'header-settings-open');
     await p.key('Escape');
     await until(async () => !await isOpen(p), 'a real Escape closes it');
-    assert.equal(await focused(p), 'settings-open', 'the focus is back on the gear');
+    assert.equal(await focused(p), 'topic-menu', 'the focus returns to the topic menu');
     assert.deepEqual(p.errors, []);
   });
 
@@ -240,7 +244,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
   await check('header Tab stays inside Topic settings for a participant who is neither the owner nor the creator', async () => {
     const made = await control({ method: 'agent_topic', operation_id: 'header-participant', title: 'Started by the agent', body: 'Over to you.' });
     const p = await page('header-tab-participant', null, true, { url: `${facts.origin}/?topic=${made.topic_id}` });
-    await until(() => p.evaluate(`document.querySelector('#topic-title').textContent === 'Started by the agent' && !document.querySelector('#settings-open').hidden`), 'the agent\'s topic open');
+    await until(() => p.evaluate(`document.querySelector('#topic-title').textContent === 'Started by the agent' && !document.querySelector('#topic-menu').hidden`), 'the agent\'s topic open');
     await openByPointer(p);
     assert.equal(await p.evaluate(`Boolean(document.querySelector('#topic-rename'))`), false, 'no Rename or Archive for a participant');
     assert.deepEqual(await tabs(p, 1), ['settings-close']);
@@ -260,7 +264,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       removes:[...document.querySelectorAll('#participants [aria-label^="Remove "]')].map(b=>b.getAttribute('aria-label'))}})()`);
   const openTopic = async (suffix, made, title) => {
     const p = await page(suffix, null, true, { url: `${facts.origin}/?topic=${made.topic_id}` });
-    await until(() => p.evaluate(`document.querySelector('#topic-title').textContent === ${JSON.stringify(title)} && !document.querySelector('#settings-open').hidden`), 'the agent\'s topic open');
+    await until(() => p.evaluate(`document.querySelector('#topic-title').textContent === ${JSON.stringify(title)} && !document.querySelector('#topic-menu').hidden`), 'the agent\'s topic open');
     return p;
   };
 
@@ -453,7 +457,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     assert.equal(await isOpen(p), true, 'Escape in the unchanged note finishes only the field');
     await p.key('Escape');
     await until(async () => !await isOpen(p), 'the next Escape closes Topic settings');
-    assert.equal(await focused(p), 'settings-open');
+    assert.equal(await focused(p), 'topic-menu');
     // Typed, then a chip tapped straight away: leaving the line saves the note as the tap saves the state, side by side
     // (fields are independent, docs/topic-settings.md), so either may reach Core first.
     await openByPointer(p);
@@ -925,11 +929,11 @@ export async function headerChecks({ check, page, until, control, view, facts, s
     assert.equal(await p.evaluate(`new Promise(r=>requestAnimationFrame(()=>r(document.querySelector('#topic-settings').open)))`), true, 'a press inside the dialog keeps it open');
     await press(p, b.x / 2, b.y + b.height / 2);
     await until(async () => !await isOpen(p), 'a press on the backdrop closes it');
-    assert.equal(await focused(p), 'settings-open', 'the focus is back on the gear');
+    assert.equal(await focused(p), 'topic-menu', 'the focus returns to the topic menu');
     await openByPointer(p);
     await p.point('#settings-close');
     await until(async () => !await isOpen(p), '✕ closes it');
-    assert.equal(await focused(p), 'settings-open');
+    assert.equal(await focused(p), 'topic-menu');
     assert.deepEqual(p.errors, []);
   });
 
@@ -938,11 +942,11 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       await setState('header-phone-' + theme, { state: 'done', note: 'Shipped: the server owns topic openings, and every reader sees the same place' });
       const p = await page('header-phone-' + theme, null, true, { beforeNavigate: both(phone, scheme(theme)) });
       await until(async () => (await subtitle(p)).states[0] === 'Done', 'phone page painted');
-      const shut = await p.evaluate(`(()=>{const g=document.querySelector('#settings-open').getBoundingClientRect(),t=document.querySelector('#topic-title').getBoundingClientRect();return {gear:[g.width,g.height],row:g.top<t.bottom&&g.bottom>t.top,right:g.right<=innerWidth}})()`);
-      assert.deepEqual(shut, { gear: [44, 44], row: true, right: true }, 'the gear stays on the title\'s row, 44 px square');
+      const menu = await p.box('#topic-menu');
+      assert.ok(menu?.width >= 44 && menu.height >= 44, 'the topic menu is a tap target');
       assert.equal(await noSideways(p), true, 'no sideways scroll with the dialog shut');
-      await tapOn(p, '#settings-open');
-      await until(() => isOpen(p), 'a tap on the gear opens it');
+      await pointTopicSettings(p, until, selector => tapOn(p, selector));
+      await until(() => isOpen(p), 'the topic menu opens settings on a tap');
       // Measured once its opening animation has run, as the person sees it.
       await until(() => p.evaluate(`document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')`), 'the dialog settled');
       const full = await p.evaluate(`(()=>{const b=document.querySelector('#topic-settings').getBoundingClientRect();return {box:[b.x,b.y,b.width,b.height],viewport:[innerWidth,innerHeight],font:getComputedStyle(document.querySelector('#topic-state-note')).fontSize}})()`);
@@ -954,7 +958,7 @@ export async function headerChecks({ check, page, until, control, view, facts, s
       await shot(p, 'header-phone-open-' + theme);
       await tapOn(p, '#settings-close');
       await until(async () => !await isOpen(p), '✕ closes it');
-      assert.equal(await focused(p), 'settings-open', 'the focus is back on the gear');
+      assert.equal(await focused(p), 'topic-menu', 'the focus returns to the topic menu');
       await shot(p, 'header-phone-shut-' + theme);
       assert.deepEqual(p.errors, []);
     });

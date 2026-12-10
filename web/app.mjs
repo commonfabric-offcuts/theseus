@@ -4260,8 +4260,6 @@ function participantPill(person) {
   const color = colorShown(person.actor_id, person.kind);
   return color ? `agent-${color}` : '';
 }
-// The top of the open topic: its title, its note as the subtitle, and the
-// gear, except on a conversation, which refuses every change Topic settings makes.
 function askRevision(id) {
   const loaded = views?.messages.get(id) ?? (views && feedMessages().get(id));
   return loaded?.revision;
@@ -4285,7 +4283,7 @@ function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   const shown = topicWithWaitCounts(current);
   forYouWindow?.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
-  paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
+  paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
       paintBar: (record, canDone) => desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention) });
@@ -6992,7 +6990,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     clearPendingSends($('messages')); dropCardDocuments(); dropCardImages($('messages'));
     $('topic-title').textContent = 'Topic unavailable'; $('topic-description').textContent = '';
     // No settings for a topic the reader cannot see.
-    $('settings-open').hidden = true; $('topic-menu').hidden = true; settings?.close();
+    $('topic-menu').hidden = true; settings?.close(false);
     paintMarks();
     // The rails hide what they show of it too.
     shell.topicChanged();
@@ -7855,7 +7853,7 @@ async function initialize() {
   });
   // "Tools this topic improves" is read when Topic settings opens.
   // One for the topic being read: a topic reached in place replaces the one before, so its chips never paint here.
-  settings ??= new TopicSettings({ dialog: $('topic-settings'), gear: $('settings-open'), heading: $('settings-title'), close: $('settings-close'),
+  settings ??= new TopicSettings({ dialog: $('topic-settings'), menu: $('topic-menu'), heading: $('settings-title'), close: $('settings-close'),
     opened: () => { topicState?.restoreTitleSurface(); const tools = topicTools; if (tools) run(() => tools.load()); } });
   $('topic-tools').hidden = true; $('topic-tools').replaceChildren();
   topicTools = here.conversation ? null : new TopicTools({ host: $('topic-tools'), topicId: topic.id, instanceId: bootstrap.instance_id, read: pipelineView, send: pipelineSend });
@@ -7975,7 +7973,7 @@ async function initialize() {
     reader: bootstrap.actor,
     feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
     agents: openAgentsTab,
-    refresh: () => { participantsPanel?.paint(); if (topic) paintHeader(topic); },
+    refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
       const topicId = topic?.id, landing = landingSerial;
       const panel = await run(openForYouWindow);
@@ -8020,11 +8018,14 @@ async function initialize() {
     named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   teamLink.onclick = () => openAgentsTab(teamLink);
-  $('new-message').addEventListener('click', event => {
-    if (closeTopicAgents(false)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true });
+  const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
+  for (const button of [$('new-message'), headerNote]) {
+    button?.addEventListener('click', event => {
+      if (closeTopicAgents(false)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true });
+  }
   // The joined wake/member reads inform the topic's participants and who can receive a message.
   paintParticipants(topic, result.participants);
   // The topic as the topic view gives it, read once after a change that was not confirmed.
@@ -8052,7 +8053,7 @@ async function initialize() {
   const topicImages = async editor => checkedView(await registry.cleanup.list(options => api.view('topic_images', { topic_id: editor.context.topicId }, options)), bootstrap.instance_id);
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
-    instanceId: bootstrap.instance_id,
+    instanceId: bootstrap.instance_id, headerNote,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -8923,7 +8924,7 @@ async function initialize() {
 }
 // One handoff to the shell-owned outline, things rail and phone drawers for
 // both topic and outcome pages. The shell owns their lifetime and read queue.
-function runTopicMenuAction(current, key) {
+function runTopicMenuAction(current, key, opener) {
   if (retired || topicUnavailable || topicState?.topic?.id !== current.id) return false;
   if (key === 'state') {
     if (!topicState.says) throw Error('You can no longer change this topic.');
@@ -8935,7 +8936,7 @@ function runTopicMenuAction(current, key) {
   }
   if (key === 'settings' || key === 'rename') {
     if (key === 'rename' && !topicState.controls?.managed) throw Error('You can no longer rename this topic.');
-    settings.open(); if (key === 'rename') topicState.renaming(true); return true;
+    settings.open(opener); if (key === 'rename') topicState.renaming(true); return true;
   }
   return false;
 }
@@ -10494,7 +10495,7 @@ async function openForYouWindow() {
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, phoneAnchor: $('workspace-name'), live, current, reader: bootstrap.actor,
+    layer, phoneAnchor: $('phone-for-you-anchor'), live, current, reader: bootstrap.actor,
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),

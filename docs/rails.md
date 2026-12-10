@@ -28,6 +28,15 @@ and writing keeps Return. Hidden, clipped or unringed focus cannot take it.
 The row-activation rules below apply when the row shows its focus ring.
 (`web/pane-keys.mjs`, `web/message-menu.mjs`, item 784)
 
+On a phone, a topic or Conversation starts with one row of round controls.
+Outcomes and topics opens the outline and carries the unread total and waiting
+light. The pencil opens the existing writing sheet. Note opens that sheet on
+Note and appears where the topic Notebook is writable. Conversation omits Note.
+The right rail keeps its Build unread badge. For you sits between the outline
+and the right-hand controls, shows only when there is something for the reader,
+and abbreviates to its question mark and count below 300 px of row width.
+The outcome name sits above the title.
+
 ## The outline
 
 Each outcome has a row with a disclosure chevron, its light, its name and the

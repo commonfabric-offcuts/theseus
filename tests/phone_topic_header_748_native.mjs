@@ -49,13 +49,15 @@ try {
       });
       assert.deepEqual(heading, { content: title, tooltip: title, clamp: '2', size: '24px', weight: '800', clipped: true });
       assert.ok(await topics.isVisible());
-      const eyebrow = await header.locator('.eyebrow-row').evaluate(row => {
-        const topics = row.querySelector('#rail-open').getBoundingClientRect();
-        const outcome = row.querySelector('#workspace-name').getBoundingClientRect();
-        return topics.right <= outcome.left && outcome.top < topics.bottom;
+      const eyebrow = await header.evaluate(node => {
+        const controls = node.querySelector('.phone-header-controls').getBoundingClientRect();
+        const outcome = node.querySelector('#workspace-name').getBoundingClientRect();
+        const title = node.querySelector('#topic-title').getBoundingClientRect();
+        return controls.bottom <= outcome.top && outcome.bottom <= title.top;
       });
-      assert.ok(eyebrow, 'Topics comes before the outcome on one line');
-      for (const selector of ['#new-message', '#settings-open', '#topic-menu']) {
+      assert.ok(eyebrow, 'the outcome name sits between the controls and the title');
+      assert.equal(await header.locator('#settings-open').count(), 0);
+      for (const selector of ['#new-message', '#topic-menu']) {
         const box = await header.locator(selector).boundingBox();
         assert.ok(box?.width >= 44 && box.height >= 44, selector);
       }

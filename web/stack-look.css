@@ -2051,38 +2051,48 @@ a.cover-wait-source:hover{text-decoration:underline}
   background:var(--panel);color:var(--ink);border-color:var(--line);
   font-size:.82rem
 }
-.for-you-chip {
-  flex: none;
-  min-block-size: 44px;
-  padding-inline: .75rem;
-  border-radius: 1.4rem;
-  background: var(--soft);
-  color: var(--accent);
-  font-size: .85rem;
-  font-weight: 650;
+.phone-header-center {
+  display: flex;
+  justify-content: center;
+  flex: 1 1 0;
+  min-inline-size: 0;
 }
-@media (max-width: 760px) {
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) { column-gap: .3rem; }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > #workspace-name {
-    min-inline-size: 0;
-    margin-inline-start: -.3rem;
-    text-indent: .3rem;
-  }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > :is(#rail-open, #things-open, .for-you-chip) {
-    min-block-size: 44px;
-    padding-inline: .4rem;
-    font-size: clamp(.75rem, 3.25vw, .85rem);
-  }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) .unread-count {
-    min-inline-size: 1.1rem;
-    margin-inline-start: .25rem;
-    padding-inline: .2rem;
-  }
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) #rail-open .outcome-light {
-    inline-size: .5rem;
-    block-size: .5rem;
-    margin-inline-start: .25rem;
-  }
+.for-you-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: 100%;
+  block-size: 44px;
+  padding-inline: 7px;
+  border: 0;
+  border-radius: 22px;
+  background: #e2b45f1a;
+  color: #76551b;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) {
+  .for-you-chip { color: #f0cf8e; }
+}
+.for-you-chip:is(:active, [aria-expanded="true"]) { background: #e2b45f33; }
+.for-you-chip:not([data-waits]) { background: var(--phone-control-fill); color: var(--ink); }
+.for-you-chip:not([data-waits]):is(:active, [aria-expanded="true"]) { background: var(--phone-control-pressed); }
+.for-you-chip:active { scale: .94; }
+.for-you-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.for-you-chip-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  background: #e2b45f;
+  color: #1b1404;
+}
+.for-you-chip-label { overflow: hidden; text-overflow: ellipsis; }
+@container (width < 300px) {
+  .for-you-chip[data-waits] .for-you-chip-label { display: none; }
 }
 dialog.for-you-sheet[open] {
   display: grid;

@@ -1,7 +1,6 @@
 import { waitTotal } from './dossier-waits.mjs';
-// The top of a topic: the outcome's name, the title
-// with a gear that opens Topic settings, and under the title only the topic's
-// note, as a subtitle. Where the topic stands in full, and the form that
+// The top of a topic shows the outcome's name and the title, with the topic's
+// note underneath as a subtitle. Where the topic stands in full, and the form that
 // changes it, are in Topic settings (topic-settings.mjs); the topic's people
 // are its Team, on the title row's right, under the title (item 465).
 import { topicWaitFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
@@ -85,10 +84,10 @@ export function paintSubtitle(subtitle, topic, reader, doc = document, done = nu
   subtitle.focus();
 }
 
-// The title, the subtitle and whether the gear shows. settings is false where
+// The title and the subtitle. settings is false where
 // no Topic settings apply (a conversation refuses every change they make).
 // done marks the topic Done from ✅ Done (paintSubtitle).
-export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf, revisionOfAsk, dossierForAsk, paintBar } = {}) {
+export function paintTopicHeader({ title, subtitle, pencil }, topic, reader, { settings = true, doc = document, done = null, question = null, nameOf, revisionOfAsk, dossierForAsk, paintBar } = {}) {
   title.textContent = topic.title;
   const renamable = settings && managesTopic(topic, reader);
   title.classList.toggle('renamable', renamable); title.tabIndex = renamable ? 0 : -1;
@@ -101,6 +100,5 @@ export function paintTopicHeader({ title, subtitle, gear, pencil }, topic, reade
     paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
     paintBar?.(projected, Boolean(settings && done));
   });
-  gear.hidden = !settings;
   if (pencil) pencil.hidden = !renamable || title.hidden;
 }

@@ -75,19 +75,20 @@ test('862 a starred Notebook row opens the existing list from one named read', a
   assert.equal(f.shown[0].items, choices); assert.deepEqual(f.sent, []);
 });
 
+// Keep the case name used by the release comparison.
 test('893 title buttons use New message, settings, overflow order for Topic Tab and arrow reach; outcomes keep their order', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /id="topic-menu"[^>]*aria-label="This topic"[^>]*aria-haspopup="menu"/);
   const row = html.match(/<div class="title-row">([\s\S]*?)<\/div><p id="topic-description"/)[1];
   // These original893 cases are readers without Rename and outcome pages.
   const tags = [...row.matchAll(/<button\b[^>]*>/g)].map(match => match[0]).filter(tag => !tag.includes('id="topic-title-rename"'));
-  assert.equal(tags.length, 4);
+  assert.equal(tags.length, 3);
   for (const tag of tags) {
     assert.match(tag, /type="button"/);
     assert.doesNotMatch(tag, /tabindex|style=/, 'ordinary buttons follow DOM Tab order');
   }
   for (const [route, expected] of [
-    ['topic', ['new-message', 'settings-open', 'topic-menu']],
+    ['topic', ['new-message', 'topic-menu']],
     ['outcome', ['outcome-menu', 'new-message']],
   ]) {
     // Only the route's visibility is supplied here. Order comes from the real
@@ -96,7 +97,7 @@ test('893 title buttons use New message, settings, overflow order for Topic Tab 
     const buttons = tags.map(tag => {
       const id = tag.match(/id="([^"]+)"/)[1];
       return { id, ownerDocument: doc, isConnected: true, closest: () => null,
-        checkVisibility: () => route === 'topic' ? id !== 'outcome-menu' : !['settings-open', 'topic-menu'].includes(id),
+        checkVisibility: () => route === 'topic' ? id !== 'outcome-menu' : id !== 'topic-menu',
         focus() { doc.activeElement = this; } };
     });
     const header = { querySelectorAll: () => buttons };
@@ -130,10 +131,9 @@ test('893/805 a renaming reader reaches title, pencil, New message, settings, ov
   // Header buttons are selected in DOM order; title is its own semantic h1
   // Tab stop, before the pencil, rather than an extra arrow-row button.
   header.querySelectorAll = () => controls.filter(node => node.tag === 'button');
-  paintTopicHeader({ title: named('topic-title'), pencil: named('topic-title-rename'),
-    gear: named('settings-open'), subtitle: doc.createElement('p') },
+  paintTopicHeader({ title: named('topic-title'), pencil: named('topic-title-rename'), subtitle: doc.createElement('p') },
     { title: 'Topic', owner_id: 'reader', creator_id: 'reader', state: 'active', waiting_on: [] }, 'reader', { doc });
-  const expected = ['topic-title', 'topic-title-rename', 'new-message', 'settings-open', 'topic-menu'];
+  const expected = ['topic-title', 'topic-title-rename', 'new-message', 'topic-menu'];
   assert.deepEqual(controls.filter(node => !node.hidden && node.tabIndex >= 0).map(node => node.id), expected,
     'the actual permission paint makes the title and its pencil available before893 actions');
   assert.deepEqual(headerRows(doc)[0].buttons.map(node => node.id), expected.slice(1));
