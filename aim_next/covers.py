@@ -400,7 +400,8 @@ class Covers:
                 if withheld(root) or not visibility.includes_root(topic["id"], root):
                     continue
                 if root not in groups:
-                    row = db.execute("SELECT id AS message_id,topic_id,seq,private_to FROM messages WHERE id=?",
+                    row = db.execute("SELECT m.id AS message_id,m.topic_id,t.workspace_id,m.seq,m.private_to "
+                                     "FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
                                      (root,)).fetchone()
                     if public_only and row["private_to"] is not None:
                         continue
