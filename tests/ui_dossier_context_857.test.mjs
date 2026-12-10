@@ -2,7 +2,7 @@ import { withReaderArchive } from './fixtures/reader_archive.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
-import { arrangeStacks, stackState, setLevel, levelOf, foldedClick, drawn, headClick, firstCoverReading } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, setLevel, levelOf, foldedClick, drawn, headClick, firstCoverReading, reveal } from '../web/reply-stacks.mjs';
 const query = Element.prototype.querySelectorAll;
 Element.prototype.querySelectorAll = function(selector) {
   if (selector === '*') return [...this.descendants()];
@@ -325,4 +325,30 @@ for (const expanded of [true, false]) test(`429 audit an unstar keeps the earlie
  record.onclick();
  assert.equal(reading.dataset.folded, 'true');
  assert.equal(f.messages.get('m2').acts.folded, true, 'the personal fold stayed saved throughout');
+});
+
+test('716 landing on a loaded reply opens its Record and leaves cover history available on request', async () => {
+  const items = sample();
+  items[0].acts = { cover: { stands: 'Field notes are ready to check.' } };
+  for (const item of items) item.sent_ms = 1796400000000 + item.seq;
+  const reads = [];
+  const f = fixture(items, [], { readCoverRevisions: async args => {
+    reads.push(args);
+    return { root_id: 'm1', topic_id: 't', items: [], next_cursor: null };
+  } });
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1'), record = section.querySelector('.stack-record-toggle');
+  const target = f.cards.get('m3');
+  assert.equal(target.hidden, true);
+  assert.equal(reveal(target, { full: true, record: true, loadCoverHistory: false }), target);
+  assert.equal(record.getAttribute('aria-expanded'), 'true');
+  assert.equal(target.hidden, false);
+  assert.notEqual(target.dataset.folded, 'true');
+  assert.deepEqual(reads, []);
+  const history = section.querySelector('.stack-cover-history-control');
+  assert.equal(history.textContent, 'Show cover changes');
+  history.onclick();
+  assert.deepEqual(reads, [{ message_id: 'm1' }]);
+  await Promise.resolve();
 });

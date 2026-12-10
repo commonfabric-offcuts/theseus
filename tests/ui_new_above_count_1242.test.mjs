@@ -6,7 +6,7 @@ import { seenRanges } from '../web/card-reading.mjs';
 
 const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const start = source.indexOf('function paintNewAbove() {');
-const end = source.indexOf('function watchListAnchor()', start);
+const end = source.indexOf('const newBelow =', start);
 assert.ok(start >= 0 && end > start, 'actual New above painter boundaries');
 const code = source.slice(start, end);
 const observerStart = source.indexOf('const cardsSeen =');
@@ -39,7 +39,7 @@ function fixture() {
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
     stackState: () => ({ waiting: new Set() }), drawn: (_, id) => entries.get(id)?.drawn !== false };
-  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(); let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
+  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
     '\nreturn { paintNewAbove, cardsSeen, offers: newAbove, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; } };')(...Object.values(ports));
   const add = (id, extra = {}) => {
     const entry = doc.createElement('article'); entry.dataset.id = id; entry.dataset.seq = String(records.size + 1); entry.drawn = true; entry.top = -100;
@@ -163,7 +163,7 @@ test('1242 observer and actual read owner share refusal eligibility', () => {
     const notePorts = { retired: false, readingStopped: false, unreadLandingBusy: fault === 'landing', $: id => ({main:f.main,messages:f.list})[id],
       readThrough: fault === 'no-read-owner' ? null : {}, topic: {id:'topic'}, topicUnavailable: false,
       authorityReviewPending: () => false, review: {open:fault === 'review'}, document:f.doc,
-      registry:{}, laidOut:false };
+      registry:{}, laidOut:false, sightNewArrivals() {} };
     const read = new Function(...Object.keys(notePorts), eligibilityCode + readCode + ';return noteRead;')(...Object.values(notePorts));
     assert.doesNotThrow(read, 'actual read owner refuses this context before reading');
     const shown = new Set();
