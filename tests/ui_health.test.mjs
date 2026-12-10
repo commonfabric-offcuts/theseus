@@ -14,6 +14,26 @@ const agent = (id, extra = {}) => ({ actor_id: id, name: id, route: 'codex_queue
 const failing = (reason, why, extra = {}) => ({ count: 5, since_ms: NOW - 60 * MIN, outcome: 'error', reason, why, ...extra });
 const answer = (extra = {}) => ({ red: [], runner: runner('running', { started_ms: NOW - 120 * MIN }), agents: [], machine: { load: [1, 1, 1], cpus: 8 }, release: null, read_ms: NOW, ...extra });
 
+test('Health shows the current database write incident and clears it on recovery', async () => {
+  const doc = miniDocument();
+  const host = doc.createElement('div');
+  let report = answer({ red: ['database_writes'],
+    database_write_incident: { category: 'runner', hold_ms: 1500, at_ms: NOW - MIN, release: 603,
+      release_link: { topic: 'release-topic', message: 'release-card' } } });
+  const page = new HealthPage({ host, doc, read: async () => report, now: () => NOW });
+  await page.load();
+  const line = host.querySelector('[data-key=database-write-incident]');
+  assert.match(line.querySelector('summary').text, /Runner state update held the database for 1,500 ms/);
+  assert.equal(line.querySelector('a').text, 'Release 603');
+  assert.equal(line.querySelector('a').href, '/?topic=release-topic&message=release-card');
+  assert.ok(line.querySelectorAll('p').some(p => p.text === 'It clears after ten minutes with no write over 500 ms.'));
+  assert.equal(healthLines(report, { now: NOW }).find(row => row.key === 'database-write-incident').bad, true);
+  assert.match(healthProblems(report, { now: NOW })[0], /1,500 ms/);
+  report = answer();
+  await page.load();
+  assert.equal(host.querySelector('[data-key=database-write-incident]'), null);
+});
+
 test('Health links to current refresh work and clears it on the next read', async () => {
   const doc = miniDocument();
   const host = doc.createElement('div');
