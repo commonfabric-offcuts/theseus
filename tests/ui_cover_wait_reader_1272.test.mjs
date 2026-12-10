@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { miniDocument } from './fixtures/mini_dom.mjs';
-import { waitWords, coverSheet, coverPills, coverKey } from '../web/dossier-cover.mjs';
+import { configureCoverActions, waitWords, coverSheet, coverPills, coverKey } from '../web/dossier-cover.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { configureQuestionStates, QuestionStates } from '../web/question-state.mjs';
 import { Reader } from '../web/reader.mjs';
+import { clock } from '../web/times.mjs';
 
 const mine = 'Waiting for your answer.', generic = 'Waiting for an answer.';
 const context = viewer => ({ viewer, owner: 'owner', nameOf: id => id === 'owner' ? 'Casey' : 'Another reader', topicId: 'topic', rootId: 'root' });
@@ -134,3 +135,52 @@ test('1272 actual Reader cover paint follows reader changes and keeps its opened
   assert.equal(host.open, true);
   assert.equal(line.querySelector('.reader-cover-words').text, 'Something waits on owner');
 });
+
+
+for (const kind of ['go-ahead', 'preview']) {
+  test(`736 a committed ${kind} stays out of a stale cover after its receipt`, async t => {
+    const doc = miniDocument(), ctx = context('owner');
+    const originalTimer = clock.setTimeout;
+    let expire;
+    clock.setTimeout = (callback, ms) => {
+      assert.equal(ms, 3000);
+      expire = callback;
+    };
+    const ask = { ...wait, revision: 1, go_ahead: true, answer_revision: 0 };
+    const payload = { kind: 'preview', text: 'Workshop handout', message_id: 'preview' };
+    configureCoverAnswers(() => ({ reactions: { answer: async () => ({ status: 'committed' }) }, changed() {} }));
+    configureCoverActions({ accept: async () => true });
+    t.after(() => {
+      clock.setTimeout = originalTimer;
+      configureCoverActions(null);
+      configureCoverAnswers(null);
+    });
+
+    const initial = kind === 'preview' ? { ...cover([]), payload } : cover([ask]);
+    const sheet = coverSheet(doc, initial, ctx);
+    doc.byId('root').append(sheet);
+    const button = sheet.querySelector('.cover-answer');
+    await button.onclick({ stopPropagation() {} });
+    assert.match(sheet.querySelector('.cover-wait-receipt').text, /✓ (Go ahead|Accepted) · You · just now/);
+    assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+
+    // No cover read has returned yet. Another paint with the old projection
+    // must not offer the same action again between receipt expiry and refresh.
+    expire();
+    assert.equal(sheet.querySelector('.cover-reader-waits'), null);
+    assert.equal(sheet.querySelector('.cover-answer'), null);
+    coverSheet(doc, { ...initial, stands: 'The same wait came back on a cover read.' }, ctx, sheet);
+    assert.equal(sheet.querySelector('.cover-reader-waits'), null);
+
+    const recorded = kind === 'preview'
+      ? { ...initial, payload: { ...payload, done: { how: 'thumb', by: 'owner', at_ms: 12 } } }
+      : cover([]);
+    coverSheet(doc, recorded, ctx, sheet);
+    assert.equal(sheet.querySelector('.cover-reader-waits'), null);
+
+    // Core can show new work on the same source after the answer is removed.
+    coverSheet(doc, initial, ctx, sheet);
+    assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+    assert.ok(sheet.querySelector('.cover-answer'));
+  });
+}

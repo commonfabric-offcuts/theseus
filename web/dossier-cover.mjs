@@ -757,6 +757,7 @@ function commitWait(doc, state, source, focusWithin) {
     const node = element(doc, 'span', 'cover-reader-wait cover-wait-receipt', `✓ ${words} · You · just now`);
     node.setAttribute('role', 'status');
     state.receipts.set(source.sourceId, { ...source, node });
+    state.settled.set(source.sourceId, source.revision);
     state.refresh();
     if (returnFocus) state.area?.children[0].children[0].focus?.({ preventScroll: true });
     clock.setTimeout(() => {
@@ -862,9 +863,10 @@ export function coverSheet(doc, cover, context, previous = null) {
   const kept = sheetRows.get(previous), sameScope = kept?.scope === scope;
   const preferred = new Map();
   const waitState = sameScope ? kept.waitState
-    : { receipts: new Map(), decisionsToOpen: new Set(), moved: new Set() };
+    : { receipts: new Map(), settled: new Map(), decisionsToOpen: new Set(), moved: new Set() };
   const readerWaits = [];
-  const sourceOrder = (source, sourceId) => ({ sourceId,
+  const sourceRevision = source => source.ask_context?.revision ?? source.choice_context?.revision ?? source.revision ?? 0;
+  const sourceOrder = (source, sourceId) => ({ sourceId, revision: sourceRevision(source),
     sent: source.sent_ms ?? cover.at_ms ?? Infinity, seq: source.source_seq ?? source.ask_seq ?? Infinity });
   const remember = (node, key) => { rows.set(node, JSON.stringify(key)); return node; };
   const line = (className, value) => {
@@ -875,7 +877,21 @@ export function coverSheet(doc, cover, context, previous = null) {
   const canAccept = payload && !payload.done && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
     payload.message_id && coverActions;
   const payloadOrder = payload && sourceOrder(payload, `payload:${payload.message_id}`);
-  const payloadReceipt = payloadOrder && waitState.receipts.has(payloadOrder.sourceId);
+  const waits = cover.waiting ?? [];
+  const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
+  const waitSource = (wait, index) => wait.ask_id ?? wait.message_id ?? `wait:${index}`;
+  if (waitState.settled.size) {
+    // A commit can outrun its cover read. Retire this local suppression only
+    // when the projection catches up, so a subsequent reopen can show again.
+    const pending = new Map();
+    for (const [index, wait] of waits.entries()) {
+      if (!wait.met && isReaderWait(wait)) pending.set(waitSource(wait, index), sourceRevision(wait));
+    }
+    if (canAccept) pending.set(payloadOrder.sourceId, payloadOrder.revision);
+    for (const [id, revision] of waitState.settled) if (pending.get(id) !== revision) waitState.settled.delete(id);
+  }
+  const payloadReceipt = payloadOrder && (waitState.receipts.has(payloadOrder.sourceId) ||
+    waitState.settled.has(payloadOrder.sourceId));
   const drawPayload = () => {
     if (payloadReceipt) return;
     const key = [payload, cover.owner, ctx.ownerName, ctx.acceptedByName];
@@ -969,9 +985,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (payload) drawPayload();
     drawLinks();
   }
-  const waits = cover.waiting ?? [];
-  const isReaderWait = wait => ctx.viewer && (wait.actor_id ?? cover.owner) === ctx.viewer;
-  const readerWait = Boolean(canAccept || waitState.receipts.size || waits.some(wait => !wait.met && isReaderWait(wait)));
+  const readerWait = Boolean(canAccept && !payloadReceipt || waitState.receipts.size ||
+    waits.some((wait, index) => !wait.met && isReaderWait(wait) && !waitState.settled.has(waitSource(wait, index))));
   const choiceCard = readerWait;
   sheet.toggleAttribute('data-cover-choice-card', choiceCard);
   const stands = cover.stands ? coverStands(doc, cover.stands, cover, ctx, quote, readerWait) : null;
@@ -1068,7 +1083,8 @@ export function coverSheet(doc, cover, context, previous = null) {
     const destination = wait === newest && choiceLabels?.length
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const inBlock = !met && isReaderWait(wait);
-    const order = sourceOrder(wait, wait.ask_id ?? wait.message_id ?? `wait:${index}`);
+    const order = sourceOrder(wait, waitSource(wait, index));
+    if (inBlock && waitState.settled.has(order.sourceId)) continue;
     const author = cover.writer ?? cover.by;
     const fallbackCredit = inBlock && !wait.author_id ? [author, cover.at_ms] : null;
     const key = [written, cover.owner, quote ? index : null, destination, fallbackCredit];

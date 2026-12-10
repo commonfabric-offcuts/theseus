@@ -138,13 +138,34 @@ try {
         await firstRow.scrollIntoViewIfNeeded();
       }
 
-      await press(firstRow.getByRole('button', { name: 'River path', exact: true }));
-      await receipts.getByText('✓ River path · You · just now', { exact: true }).waitFor();
-      assert.equal(await title.textContent(), 'Waits on you · 5');
-      const result = (await read()).answered_choices.find(wait => wait.ask_id === first);
-      assert.equal(result.answer.option, 'River path');
-      await cover.screenshot({ path: join(output, id + '-receipt.png') });
-      await receipts.waitFor({ state: 'detached' });
+      // Hold browser reads while allowing Core to record the command. A
+      // stale projection must never resurrect the row after its receipt.
+      const withReadsHeld = async operation => {
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        const routePattern = '**/api/view';
+        const handler = async route => {
+          if (!['source', 'operation'].includes(route.request().postDataJSON()?.name)) await held;
+          await route.continue();
+        };
+        await page.route(routePattern, handler);
+        try { return await operation(); }
+        finally {
+          release();
+          await page.unroute(routePattern, handler);
+        }
+      };
+      await withReadsHeld(async () => {
+        await press(firstRow.getByRole('button', { name: 'River path', exact: true }));
+        await receipts.getByText('✓ River path · You · just now', { exact: true }).waitFor();
+        assert.equal(await title.textContent(), 'Waits on you · 5');
+        const result = (await read()).answered_choices.find(wait => wait.ask_id === first);
+        assert.equal(result.answer.option, 'River path');
+        await cover.screenshot({ path: join(output, id + '-receipt.png') });
+        await receipts.waitFor({ state: 'detached' });
+        assert.equal(await firstRow.count(), 0);
+        assert.equal(await title.textContent(), 'Waits on you · 4');
+      });
       const decided = cover.locator('.cover-decided[open]');
       await decided.locator('.cover-decision-option').getByText('River path', { exact: true }).waitFor();
       assert.equal(await title.textContent(), 'Waits on you · 4');
@@ -154,9 +175,15 @@ try {
       await receipts.getByText('✓ Go ahead · You · just now', { exact: true }).waitFor();
       await receipts.waitFor({ state: 'detached' });
       assert.ok(!(await read()).cover.waiting.some(wait => wait.ask_id === goAhead));
-      await press(previewRow.getByRole('button', { name: 'Accept', exact: true }));
-      await receipts.getByText('✓ Accepted · You · just now', { exact: true }).waitFor();
-      await receipts.waitFor({ state: 'detached' });
+      await withReadsHeld(async () => {
+        await press(previewRow.getByRole('button', { name: 'Accept', exact: true }));
+        await receipts.getByText('✓ Accepted · You · just now', { exact: true }).waitFor();
+        await receipts.waitFor({ state: 'detached' });
+        assert.equal(await previewRow.count(), 0);
+        assert.equal(await block.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
+        assert.equal(await title.textContent(), 'Waits on you · 2');
+      });
+      await cover.locator('.cover-payload-acceptance[data-state="done"]').waitFor();
       assert.ok((await read()).cover.payload.done);
       assert.equal(await title.textContent(), 'Waits on you · 2');
       assert.match(await rows.filter({ hasText: written }).getByRole('link', { name: 'Reply', exact: true }).getAttribute('href'),
