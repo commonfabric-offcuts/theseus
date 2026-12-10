@@ -5849,7 +5849,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   }
   const section = dossierSection(root);
   if (!section) return false;
-  const list = $('messages'), top = offset ?? 16;
+  const list = $('messages'), top = offset ?? feedViewportTop() + 16;
   if (wanted && !views.dossierPaging?.replies.get(root) &&
       views.messages.get(wanted)?.dossier_exchange?.labelled) {
     const entry = messageEntries.get(wanted);
@@ -5862,6 +5862,25 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   rememberListAnchor(true);
   return true;
 }
+function feedViewportTop() {
+  const top = window.visualViewport?.offsetTop ?? 0;
+  const header = document.querySelector('.topic-header');
+  const rect = header?.getBoundingClientRect();
+  const pinned = rect && ['sticky', 'fixed'].includes(getComputedStyle(header).position);
+  return pinned && rect.top <= top + 1 ? Math.max(top, rect.bottom) : top;
+}
+
+function dossierHeaderVisible(root) {
+  if (!stackFeed?.dossierInFeed(root) || (panes.things?.isOpen() && !panes.things.wide?.matches)) return false;
+  if (openDossiers?.popup.open && !panes.things?.wide?.matches) return false;
+  const header = dossierSection(root)?.querySelector('.stack-head');
+  const rect = header?.getBoundingClientRect(), viewport = window.visualViewport;
+  const bottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  if (!rect?.height || rect.top < feedViewportTop() || rect.bottom > bottom) return false;
+  const popup = openDossiers?.popup.open && openDossiers.popup.getBoundingClientRect();
+  return !popup || rect.right <= popup.left || rect.left >= popup.right || rect.bottom <= popup.top || rect.top >= popup.bottom;
+}
+
 async function jumpOpenDossier(root, still = () => true) {
   const serial = ++landingSerial;
   const current = () => canReadOpenDossiers() && landingSerial === serial && still();
@@ -5986,7 +6005,7 @@ async function readKeptDossierRoot(root, current) {
   return item;
 }
 
-function keptDossierAct(root, row, action) {
+function unstarOpenDossier(root, row) {
   if (holdCardReplyRestores) return;
   return run(async () => {
     const feed = feedOf(), topicId = topic.id, epoch = listAccessEpoch;
@@ -5995,17 +6014,23 @@ function keptDossierAct(root, row, action) {
       const item = await readKeptDossierRoot(root, current);
       if (!item || !row.isConnected) return;
       const position = item.stack_position;
-      if (action === 'back') return feed.bringBackKeptDossier(item);
-      if (action === 'trash') return feed.setTrash(item, true, {
-        through: feed.observedThrough(root, position.at.messages), undoKind: 'kept-dossier',
-        dossierTitle: position.name?.text,
-      });
       if (!position.below || !position.starred?.length) return;
       const undo = await feed.unstarKeptDossier(item, current);
       if (!undo || !current()) return;
       const latest = await readKeptDossierRoot(root, current);
       if (latest?.stack_position.below && !latest.stack_position.starred?.length) return undo;
     });
+  });
+}
+
+function trashOpenDossier(root, row) {
+  if (holdCardReplyRestores || !canReadOpenDossiers()) return;
+  const projection = openDossiers?.rowProjection(row);
+  if (projection?.root_id !== root || !projection.kept || !projection.placement || openDossiers.placements.get(root)?.pending) return;
+  const { placement, title } = projection;
+  const item = { id: root, topic_id: topic.id, body: title, acts: { trash_revision: placement.trash_revision } };
+  return feedOf().setTrash(item, true, {
+    through: placement.observed_through, undoKind: 'kept-dossier', dossierTitle: title, projected: true,
   });
 }
 
@@ -6016,22 +6041,74 @@ function showOpenDossierUndo(words, undo, dossierTitle) {
   return () => { if (roster.toast === notice) roster.dismissUndo(); };
 }
 
-async function landKeptDossier(projection, row, unread = false) {
-  const root = projection.root_id, roster = openDossiers, openedTopic = topic, epoch = listAccessEpoch;
-  const gesture = readingGesture, landing = landingSerial, focus = document.activeElement;
-  const from = row.getBoundingClientRect();
-  const samePage = () => canReadOpenDossiers() && roster === openDossiers && topic === openedTopic && listAccessEpoch === epoch;
-  const still = () => samePage() && readingGesture === gesture;
-  const result = await keptDossierAct(root, row, 'back');
-  if (!result || !samePage()) return;
-  if (still() && landingSerial === landing && document.activeElement === focus) {
-    roster.close(false);
-    roster.announce(`${projection.title} is in the feed`);
-    const jumped = await (unread ? jumpOpenDossierUnread(root, still) : jumpOpenDossier(root, still));
-    const section = jumped && still() && dossierSection(root);
-    if (result.hidden && section) stackFeed?.fadeLandedQuietDossier(section, result.asideRevision);
-    else if (result.undo && section && from.width && from.height) stackFeed?.archiveShelf()?.back(from, section);
-  }
+function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
+  if (holdCardReplyRestores || !canReadOpenDossiers()) return;
+  const { root_id: root, placement: before, title } = projection;
+  if (!before) return openDossiers.announce('This dossier is unavailable or has moved.');
+  const roster = openDossiers, feed = feedOf(), epoch = listAccessEpoch;
+  const samePage = () => canReadOpenDossiers() && roster === openDossiers && stackFeed === feed && listAccessEpoch === epoch;
+  return feed.onceKeptDossier(root, async () => {
+    const returning = projection.kept === true;
+    const args = undo ?? (returning ? { through: null } : { through: before.observed_through, keep: true });
+    const local = { through: args.through, aside_keep: args.keep === true,
+      aside_revision: before.aside_revision + 1, pending: true };
+    const previous = roster.placements.get(root);
+    const item = { id: root, topic_id: topic.id, body: title, acts: { aside_revision: before.aside_revision }, stack_position: before };
+    const shelf = feed.archiveShelf();
+    const departure = !undo && !returning && shelf?.departing(dossierSection(root));
+    const from = !undo && returning && row.getBoundingClientRect();
+    const gesture = readingGesture;
+    let refused = false, cancelFlight;
+    roster.placements.set(root, local);
+    roster.paint();
+    const done = feed.placeRailDossier(item, args);
+    if (departure) shelf.fly(departure, root, row);
+    if (!undo && !returning) {
+      roster.setCurrent(root);
+      row.focus({ preventScroll: true });
+      roster.announce(`${title} is not in the feed`);
+    }
+    if (!undo && returning) {
+      roster.close(false);
+      shelf?.land(root);
+      const still = () => !refused && samePage() && readingGesture === gesture;
+      const jump = unread ? jumpOpenDossierUnread : jumpOpenDossier;
+      run(async () => {
+        const jumped = await jump(root, still);
+        const section = jumped && still() && dossierSection(root);
+        if (section && from.width && from.height) cancelFlight = shelf?.back(from, section, { scroll: false });
+      });
+    }
+    const result = await done;
+    if (!samePage()) return;
+    if (result.refused) {
+      refused = true;
+      cancelFlight?.();
+      shelf?.land(root);
+      if (previous) roster.placements.set(root, previous);
+      else roster.placements.delete(root);
+      roster.paint();
+      roster.showUndo(result.refused);
+      return;
+    }
+    local.aside_revision = result.aside_revision;
+    local.pending = false;
+    if (!undo && result.changed) {
+      const saved = { ...projection, kept: local.through !== null,
+        placement: { ...before, aside_revision: result.aside_revision } };
+      const reverse = { through: before.through, key: before.order_key, ...(before.aside_keep && { keep: true }) };
+      const restore = feed.remember(() => {
+        dismiss?.();
+        run(() => placeOpenDossier(saved, row, { undo: reverse }));
+        return false;
+      }, { kind: 'kept-dossier' });
+      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Quieted “${title}”`, restore, title);
+    }
+  });
+}
+
+function landKeptDossier(projection, row, unread = false) {
+  return placeOpenDossier(projection, row, { unread });
 }
 
 function openKeptDossierMenu(item, projection, row, at) {
@@ -6042,13 +6119,13 @@ function openKeptDossierMenu(item, projection, row, at) {
   const items = [
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
-      const undo = await keptDossierAct(id, row, 'unstar');
+      const undo = await unstarOpenDossier(id, row);
       const action = item.stack_position.aside_keep || stackFeed?.dossierInFeed(id) ? 'Unstarred' : 'Unstarred and archived';
       showUndo(`${action} “${title}”`, undo);
     } }] : []),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
-    { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => keptDossierAct(id, row, 'trash') },
+    { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => trashOpenDossier(id, row) },
   ];
   return openMessageMenu({ anchor: row, at, items, label: 'Kept dossier', sheet: true, selectRow: false });
 }
@@ -7105,7 +7182,8 @@ async function initialize() {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
-      trash: (root, row) => keptDossierAct(root, row, 'trash'),
+      headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
+      trash: trashOpenDossier,
       focusKept: root => {
         const focus = feedOf().focusAfterDossier(root, undefined, false);
         return () => { panes.things?.leave(); focus(); };

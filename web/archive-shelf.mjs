@@ -551,11 +551,11 @@ export class ArchiveShelf {
   departing(section) { const rect = box(section); return this.beside() && rect && rect.height ? { rect, ghost: copyOf(section) } : null; }
   // The flight back, quicker than the one down: the dossier, in its place in
   // the feed again, grows out of where its replica sat.
-  back(from, section) {
+  back(from, section, { scroll = true } = {}) {
     const view = this.doc.defaultView;
     // Where the page cannot animate (reduced motion, or no Web Animations), it is simply back.
     if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches || typeof section.animate !== 'function' || !box(section)) return;
-    section.scrollIntoView({ block: 'nearest' });
+    if (scroll) section.scrollIntoView({ block: 'nearest' });
     const rect = box(section); if (!rect?.height || !rect.width) return;
     const ghost = copyOf(section);
     Object.assign(ghost.style, { position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`,
@@ -564,11 +564,14 @@ export class ArchiveShelf {
     // Unseen while its copy grows, but still the focus's place: hidden by opacity, not visibility, which drops focus.
     this.doc.body.append(ghost); section.style.opacity = '0';
     const dx = from.left - rect.left, dy = from.top - rect.top, sx = from.width / rect.width, sy = from.height / rect.height;
-    ghost.animate([
+    const flight = ghost.animate([
       { transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.35, borderRadius: '24px' },
       { transform: `translate(${dx * 0.18}px,${dy * 0.35}px) scale(${0.62 + sx * 0.2},${0.62 + sy * 0.2})`, opacity: 0.95, offset: 0.65 },
       { transform: 'translate(0,0) scale(1,1)', opacity: 1, borderRadius: '10px' },
-    ], { duration: 300, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' }).finished.catch(() => {}).finally(() => { ghost.remove(); section.style.opacity = ''; });
+    ], { duration: 300, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+    const clear = () => { ghost.remove(); section.style.opacity = ''; };
+    flight.finished.then(clear, clear);
+    return () => flight.cancel();
   }
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica

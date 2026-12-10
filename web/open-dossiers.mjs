@@ -75,11 +75,12 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
-    focusKept, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, doc, win });
+    focusKept, headerVisible, quietDossier, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, doc, win });
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
+    this.placements = new Map();
     this.swipeSerial = 0;
     this.popupEpoch = 0;
     this.sections = new Map();
@@ -479,7 +480,14 @@ export class OpenDossiers {
   }
 
   rowProjection(row) {
-    return this.pageFor(row).items.get(row?.dataset.openDossier);
+    return this.projectPlacement(this.pageFor(row).items.get(row?.dataset.openDossier));
+  }
+
+  projectPlacement(row) {
+    const local = this.placements.get(row?.root_id);
+    if (!local || !row.placement || row.placement.aside_revision >= local.aside_revision) return row;
+    return { ...row, kept: local.through !== null && row.placement.observed_through <= local.through ? true : undefined,
+      placement: { ...row.placement, ...local } };
   }
 
   setTag(tag) {
@@ -866,16 +874,9 @@ export class OpenDossiers {
 
   async land(row, unread = false) {
     const id = row.dataset.openDossier, projection = this.rowProjection(row);
-    if (!projection || !this.readCurrent()) return;
+    if (!projection || !this.readCurrent() || this.placements.get(id)?.pending) return;
     if (projection.kept === true) return this.restore(projection, row, unread);
-    if (!unread && this.hideDossiers) {
-      return this.hideDossiers({ root_ids: [id] }, {
-        committed: result => {
-          if (result.hidden) this.announce(`${projection.title} is not in the feed`);
-        },
-        failed: words => this.announce(words),
-      });
-    }
+    if (!unread && this.headerVisible?.(id)) return this.quietDossier(projection, row);
     this.close(false);
     await (unread ? this.jumpUnread(id) : this.jump(id));
   }
@@ -950,7 +951,8 @@ export class OpenDossiers {
     let restoreFocus = focused;
     const ring = focused?.matches(':focus-visible');
     let next = list.firstElementChild;
-    for (const row of page.items.values()) {
+    for (const saved of page.items.values()) {
+      const row = this.projectPlacement(saved);
       const id = row.root_id;
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
@@ -1106,6 +1108,7 @@ export class OpenDossiers {
     this.ringRailDossier(null);
     this.archivedFromRail.clear();
     this.archiveFolds.clear();
+    this.placements.clear();
     this.count = undefined;
     this.countAt = -1;
     this.button.hidden = true;

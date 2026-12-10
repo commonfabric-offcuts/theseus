@@ -77,7 +77,7 @@ const swipeFolds = across => across < 0;
 // The acts a commit's result says, as the message's acts read.
 function learned(kind, result, viewer, now) {
   const field = FIELD[kind], revision = { [`${field}_revision`]: result[`${field}_revision`] };
-  if (kind === 'stack.aside') return { aside: result.through, ...revision };
+  if (kind === 'stack.aside') return { aside: result.through, ...(result.keep && { aside_keep: true }), ...revision };
   if (kind === 'stack.trash') return { trashed: result.trashed, ...revision };
   if (kind === 'message.star') return { starred: result.starred, ...revision };
   if (kind === 'message.deal') return { dealt: result.dealt, ...revision };
@@ -309,6 +309,7 @@ export class StackFeed {
         if ('placed' in pending) stack_position = { ...stack_position, placed: pending.placed,
           ...('order_key' in stack_position ? { order_key: pending.placed ?? stack_position.order_entry_key } : {}) };
       }
+      stack_position = this.railPosition(stack_position);
       const places = stack_position?.places && this.shownPlaces(stack_position, messages);
       if (places && places !== stack_position.places) stack_position = { ...stack_position, places };
       // A join or split not yet answered: the positions Core sent name the dossier it left (stack-order.mjs, positionOf).
@@ -366,10 +367,11 @@ export class StackFeed {
     }
     const hidden = this.hiddenDossiers = new Set();
     const leaving = [], returning = [];
-    for (const [root, position] of positions) {
+    for (const [root, saved] of positions) {
+      const position = this.railPosition(saved);
       const kept = position.aside_keep === true && position.below;
       if (kept) hidden.add(root);
-      if (!previous) continue;
+      if (!previous || position !== saved) continue;
       if (kept && !previous.has(root)) leaving.push(root);
       // A newer visible reply can bring back a dossier the feed never loaded.
       // Core keeps its previous hide on the position after the reply lifts it.
@@ -647,10 +649,10 @@ export class StackFeed {
     try { return await action(); }
     finally { this.keptActs.delete(root); }
   }
-  confirmedAct(kind, item, args, recorded = () => {}) {
+  confirmedAct(kind, item, args, recorded = () => {}, projected = false) {
     const envelope = stackActEnvelope({ instanceId: this.instanceId, authority: this.authority(), kind, item, args });
     return new Promise((committed, refused) => {
-      this.act(kind, item, args, [], { quiet: true, committed, refused, envelope, recorded }).catch(error => {
+      this.act(kind, item, args, [], { quiet: true, committed, refused, envelope, recorded, projected }).catch(error => {
         if (!(error instanceof ActFailure)) refused(error);
       });
     });
@@ -681,13 +683,13 @@ export class StackFeed {
   // Answered, refused or not settled, it is no longer drawn over what Core
   // holds: one not settled shows once Core says it is recorded. also: what
   // else it shows at once, as [message id, acts] (Option's fold, on several).
-  act(kind, item, args, also = [], { quiet = false, committed = null, refused = null, envelope = null, recorded = null } = {}) {
+  act(kind, item, args, also = [], { quiet = false, committed = null, refused = null, envelope = null, recorded = null, projected = false } = {}) {
     const shown = shownAct(kind, args, this.viewer, this.clock());
     const shows = [[item.id, shown], ...also];
     if (!quiet && !QUIET.has(kind)) for (const [id] of shows) this.acted(id);
     for (const [id, mark] of shows) this.pending.set(id, [...this.pending.get(id) ?? [], mark]);
     this.made.set(shown, ++this.makes);
-    const sent = this.chain.then(() => this.send(kind, item, args, envelope, recorded)).finally(() => {
+    const sent = this.chain.then(() => this.send(kind, item, args, envelope, recorded, projected)).finally(() => {
       for (const [id, mark] of shows) {
         const left = (this.pending.get(id) ?? []).filter(each => each !== mark);
         if (left.length) this.pending.set(id, left); else this.pending.delete(id);
@@ -696,7 +698,7 @@ export class StackFeed {
       this.settled(item.id);
     });
     this.chain = sent.catch(() => {});
-    sent.then(result => committed?.(result), error => this.failed({ kind, item, args, committed, refused, recorded }, error, true));
+    sent.then(result => committed?.(result), error => this.failed({ kind, item, args, committed, refused, recorded, projected }, error, true));
     return sent;
   }
   tagDossier(item, tag, applied, { committed, refused, pending }) {
@@ -732,7 +734,7 @@ export class StackFeed {
       if (!QUIET.has(act.kind)) this.answered(op, notSaved(what, notTaken(error)), 'acts');
       act.refused?.(error);
     }
-    if (first || !why || why === 'unreached') this.reread();
+    if ((!act.projected || why) && (first || !why || why === 'unreached')) this.reread();
   }
   // Each act not settled goes again, as it was made, once Theseus has answered
   // anything since it failed: at the next answer, never on a timer, so an act
@@ -743,7 +745,7 @@ export class StackFeed {
     for (const [op, doubt] of this.doubts) {
       if (doubt.out || !(contact.answered > doubt.after)) continue;
       doubt.out = true;
-      const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded));
+      const sent = this.chain.then(() => this.send(doubt.kind, doubt.item, doubt.args, doubt.envelope, doubt.recorded, doubt.projected));
       this.chain = sent.catch(() => {});
       const over = () => { this.doubts.delete(op); this.notices.delete(op); };
       sent.then(result => { over(); this.paintNotice(); doubt.committed?.(result); }, error => { over(); this.failed(doubt, error, false); })
@@ -815,7 +817,7 @@ export class StackFeed {
     if (changed) this.press.after('stacks', () => this.arrange());
   }
   // Sends an act, or sends again the exact request of one not settled (made).
-  async send(kind, item, args, made = null, recorded = null) {
+  async send(kind, item, args, made = null, recorded = null, projected = false) {
     const current = this.messages().get(item.id) ?? item;
     // Trash uses the revision of the choice, including the receipt an Undo
     // reverses. An intervening remote change must reach Core as a conflict.
@@ -867,7 +869,7 @@ export class StackFeed {
     // read can fail after the action is already durable on Core.
     recorded?.(receipt.result);
     const unloadedStar = kind === 'message.star' && !this.messages().has(item.id);
-    if (back || unloadedStar || ['stack.aside', 'stack.name', 'stack.join', 'stack.place', 'stack.level'].includes(kind)) {
+    if (back || unloadedStar || !projected && ['stack.aside', 'stack.name', 'stack.join', 'stack.place', 'stack.level'].includes(kind)) {
       try { await this.refreshPositions(); }
       catch (error) {
         if (!recorded) throw error;
@@ -1031,6 +1033,37 @@ export class StackFeed {
       restar().then(() => this.say('Put back')).catch(error => { if (!this.gone && !(error instanceof ActFailure)) this.status(error); });
       return false;
     };
+  }
+
+  railPosition(position) {
+    const local = this.railPlacements?.get(position?.root_id);
+    if (!local || position.aside_revision >= local.aside_revision) return position;
+    return { ...position, through: local.through, aside_keep: local.aside_keep,
+      aside_revision: local.aside_revision,
+      below: local.through !== null && position.at.messages <= local.through,
+      order_key: local.order_key ?? position.order_key };
+  }
+
+  async placeRailDossier(item, args) {
+    const id = item.id, before = item.stack_position;
+    const placements = this.railPlacements ??= new Map();
+    const previous = placements.get(id);
+    const local = { through: args.through, aside_keep: args.keep === true,
+      aside_revision: before.aside_revision + 1,
+      order_key: args.key ?? (args.through === null ? Math.min(0, ...this.state.stacks.map(keyOf)) - 1 : before.order_key) };
+    placements.set(id, local);
+    const settle = this.confirmedAct('stack.aside', item, args, result => {
+      local.aside_revision = result.aside_revision;
+    }, true);
+    this.arrange();
+    try {
+      return await settle;
+    } catch (error) {
+      if (previous) placements.set(id, previous);
+      else placements.delete(id);
+      if (!this.gone) this.arrange();
+      return { refused: error instanceof ActFailure ? notSaved(doing('stack.aside', item, args, item.body), notTaken(error)) : error.message };
+    }
   }
 
   async bringBackKeptDossier(item) {
@@ -1715,7 +1748,7 @@ export class StackFeed {
       this.setTrash(item, true, { through: this.observedThrough(id, position.at.messages), dossierTitle });
     } catch (error) { if (!this.gone) this.status(error); }
   }
-  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle } = {}) {
+  setTrash(item, trashed, { undoable = true, through, undoKind, restored, dossierTitle, projected = false } = {}) {
     if (this.gone || this.trashPending(item.id, 'stack.trash', 'trashed')) return false;
     if (!this.messages().has(item.id) && !this.standIns.has(item.id)) {
       this.standIns.set(item.id, { id: item.id, acts: {} });
@@ -1724,13 +1757,13 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(item.id) || item.stack_position?.name?.text || messagePreview(item) || 'Dossier');
     const undo = undoable ? this.remember((_at, report) => {
       dismiss?.();
-      this.setTrash(saved, !saved.acts.trashed, { undoable: false, restored: report && (result => {
+      this.setTrash(saved, !saved.acts.trashed, { undoable: false, projected, restored: report && (result => {
         report(result.trashed ? `Moved “${title}” to Trash` : `Took “${title}” out of Trash`, title);
       }) });
       return false; // Trash announces the reversal on confirmation.
     }, { kind: undoKind, ready: () => Boolean(saved) }) : null;
     this.act('stack.trash', item, { trashed, ...(through !== undefined && { through }) }, [], {
-      quiet: true,
+      quiet: true, projected,
       recorded: undo ? result => {
         if (result.changed && Number.isSafeInteger(result.trash_revision) && !this.gone)
           saved = { ...item, acts: { trashed: result.trashed, trash_revision: result.trash_revision } };
@@ -1747,7 +1780,7 @@ export class StackFeed {
           restored?.(result);
         }
       },
-    }).catch(() => { if (!this.gone) this.shelf?.trash?.reload(); });
+    }).catch(() => { if (!projected && !this.gone) this.shelf?.trash?.reload(); });
     return true;
   }
   trashPending(id, kind, field) {
