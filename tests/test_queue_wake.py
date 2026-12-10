@@ -133,7 +133,7 @@ class RecordedQueueFixture(QueueWakeFixture):
 
 
 class MissingBuildRoleCase(RecordedQueueFixture):
-    def test_health_names_missing_or_ambiguous_review_roles(self):
+    def test_health_warns_for_missing_review_roles_and_shows_shared_audit(self):
         def health():
             return self.store.view("owner", "health", {})
         missing = [
@@ -149,9 +149,10 @@ class MissingBuildRoleCase(RecordedQueueFixture):
         self.assign(self.previewer, ["preview"])
         self.assertNotIn("queue_review_warnings", health())
         self.assign(self.builder, ["audit"])
-        self.assertEqual(health()["queue_review_warnings"], [
-            "Isolated queue has 2 eligible Audit agents (Audit fixture, Workshop builder). Keep the role on one in Team.",
-        ])
+        answer = health()
+        self.assertNotIn("queue_review_warnings", answer)
+        self.assertEqual(answer["queue_audit"], "Audit fixture (primary), Workshop builder")
+        self.assertIn("Audit: Audit fixture (primary), Workshop builder", health_report.report_lines(answer, str))
 
     def test_retained_pin_without_an_active_hosted_route_leaves_queue_unassigned(self):
         self.assign("quality-reader", ["build"])
