@@ -890,15 +890,17 @@ falls through to the reserved owner. `before_version` and
 each agent member's current `roles`, `role_revision` and `can_edit_roles`
 in the result.
 
-Core resolves a role to its single eligible holder on the outcome's team.
-Eligible agents are enabled. A hosted agent must also have a ready seat
-with no ending or ended state. Its configured roles remain visible in Team
-while it is ineligible. A role with zero eligible holders is unassigned.
-Two or more eligible holders make it
-ambiguous. Both states leave the target empty. Consumers can show the
-state and wait for the owner to configure one holder when work needs a
-specific agent. Saved roles stay in history when an agent is disabled
-or its seat ends.
+Eligible role holders are enabled agents on the outcome’s team. A hosted
+agent must also have a ready seat with no ending or ended state. Configured
+roles and their history remain available in Team while the agent is ineligible.
+
+Audit routes to the eligible holder whose current continuous Audit assignment
+started first. Actor ID breaks ties. If the primary is the freezer or the
+Build recipient for the piece, the next independent holder receives the
+request. Any current independent Audit holder can record a verdict. The
+latest posted verdict per item on the exact Review round and source wins.
+A newer Hold blocks a Ship. Ordinary landing also checks verdicts on the
+exact carry. Build routing still prefers its coordinator.
 
 The enabled pipeline that ships in releases identifies the build outcome.
 The queue wake considers its Build holders on the active runner's hosted
@@ -907,16 +909,17 @@ when it acquires the lease and when it adopts or removes hosted routes.
 Scheduling, the host's claim recheck, and Health use the same list.
 The wake prefers a coordinator with Build, then the only eligible Build
 holder. With no eligible holder or several without a Build coordinator,
-Health warns and the queue waits. Audit needs a single eligible Audit
-holder. Audit and Preview identify the reviewers whose work a builder
-waits for. Existing Asks stay tied to the people they addressed. Before
+Health warns and the queue waits. Audit and Preview identify the reviewers
+whose work a builder waits for. Existing Asks stay tied to the people they
+addressed. Before
 starting a claimed queue wake, the host checks the release outcome and
 selected holder again. The quiet period uses the selected agent's latest
 hosted turn even across a coordinator change.
 
 The owner records Build, Audit and Design in the Team editor before relying
-on these routes. Health warns about missing or ambiguous Audit and missing
-Design. A queue wake uses Health's `work_pipeline_id` to direct the builder
+on these routes. Health warns about missing Audit or Design.
+When several agents hold Audit, Health reports them in `queue_audit`, with
+the primary first. A queue wake uses Health's `work_pipeline_id` to direct the builder
 to the current release pipeline. Clear an eligible agent's release roles
 before retiring it. The Team editor gets its choices from
 `agent_roles.catalog`.

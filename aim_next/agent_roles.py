@@ -87,10 +87,28 @@ def role_holders(db, workspace, role, limit=LIMITS['workspace_members']):
         "ORDER BY m.actor_id LIMIT ?", (workspace, ROLE_BITS[role], limit))]
 
 
+def audit_holders(db, workspace):
+    """Eligible Audit holders, oldest uninterrupted assignment first."""
+    holders = role_holders(db, workspace, 'audit')
+    if len(holders) < 2:
+        return holders
+
+    def started(agent):
+        # Locate the last revision without Audit, then the revision that added it.
+        row = db.execute(
+            "SELECT recorded_ms FROM agent_role_versions WHERE actor_id=? AND version>coalesce(("
+            "SELECT version FROM agent_role_versions WHERE actor_id=? AND (role_mask & ?)=0 "
+            "ORDER BY version DESC LIMIT 1),0) ORDER BY version LIMIT 1",
+            (agent, agent, ROLE_BITS['audit'])).fetchone()
+        return row[0], agent
+
+    return sorted(holders, key=started)
+
+
 def resolve_role(db, workspace, role):
     """Resolve a role to one agent for work that needs one target."""
-    holders = role_holders(db, workspace, role, 2)
-    if len(holders) == 1:
+    holders = audit_holders(db, workspace) if role == 'audit' else role_holders(db, workspace, role, 2)
+    if holders and (role == 'audit' or len(holders) == 1):
         return {'status': 'assigned', 'actor_id': holders[0]}
     return {'status': 'ambiguous' if holders else 'unassigned', 'actor_id': None}
 
