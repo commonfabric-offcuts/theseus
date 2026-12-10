@@ -81,7 +81,7 @@ export class CardReplies {
       this.open(id, card, { focus: false }).catch(error => this.say(error)).finally(() => { --this.loading; this.drain(); });
     }
   }
-  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false,
+  async open(id, card, { focus = true, timing = null, coverOnly = false, inlineHost = false, opener = null,
     destination = null, recipientScope = null } = {}) {
     if (!card?.isConnected || this.disposed || this.registry.disposed) return null;
     let row = this.rows.get(id);
@@ -127,7 +127,8 @@ export class CardReplies {
           this.rows.set(id, row);
           root.addEventListener('click', event => event.stopPropagation());
           root.addEventListener('keydown', event => {
-            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
+            if (root.hidden || event.key !== 'Escape' || event.defaultPrevented ||
+                event.isComposing || ui.bar.panel || ui.naming.sheet.open) return;
             event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
@@ -174,6 +175,7 @@ export class CardReplies {
       this.closed.delete(id);
     }
     if (focus) {
+      row.opener = opener;
       for (const [otherId, other] of this.rows) {
         const editor = other.p.editors.reply;
         if (other !== row && other.clickOpened && !other.p.hidden && !keepsReply(editor)) await this.close(otherId, { focus: false });
@@ -200,7 +202,12 @@ export class CardReplies {
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
     row.ui.bar.setTall(false);
-    if (focus) row.card.focus({ preventScroll: true }); this.changed(id); return true;
+    if (focus) {
+      row.opener?.focus({ preventScroll: true });
+      if (!row.opener || row.card.ownerDocument.activeElement !== row.opener) row.card.focus({ preventScroll: true });
+    }
+    this.changed(id);
+    return true;
   }
   // Capture only the visible empty reply on which the action began. A later
   // receipt cannot close writing, a different card, or a new opening.
