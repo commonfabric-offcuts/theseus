@@ -43,7 +43,7 @@ export class ForYouWindow {
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
-    this.readRows = new Set();
+    this.readRows = new Map();
     this.count = 0;
     this.serial = 0;
     this.reload = reloader(async () => {
@@ -176,7 +176,8 @@ export class ForYouWindow {
 
   needsTopicPage() {
     return Boolean(this.scope?.searchPages && !this.scope.everywhere && this.cursor != null && this.topic.count &&
-      ![...this.rows.values()].some(row => this.readRows.has(rowId(row.item)) && !row.result && this.showsRow(row) && !row.item.release));
+      ![...this.rows.values()].some(row => !row.result && !row.item.release && row.item.root_id !== this.root &&
+        this.readRows.get(rowId(row.item)) === this.topic.id));
   }
 
   seekTopicPage() {
@@ -186,13 +187,14 @@ export class ForYouWindow {
   }
 
   scopeCounts(visible) {
-    const waits = visible.filter(row => !row.item.release && this.readRows.has(rowId(row.item)));
-    const here = waits.filter(row => row.item.topic_id === this.topic.id).length;
-    const complete = this.loaded && (this.cursor == null || waits.length >= this.count);
+    const topics = visible.filter(row => !row.item.release).map(row => this.readRows.get(rowId(row.item)))
+      .filter(topic => topic !== undefined);
+    const here = topics.filter(topic => topic === this.topic.id).length;
+    const complete = this.loaded && (this.cursor == null || topics.length >= this.count);
     // A dismissed, open or peeled dossier can still count in the header.
     // A partial list shows how many rows it knows about until it can place the rest.
     return { here: complete ? String(here) : `${here}+`,
-      elsewhere: complete ? String(Math.max(0, this.count - here)) : `${waits.length - here}+` };
+      elsewhere: complete ? String(Math.max(0, this.count - here)) : `${topics.length - here}+` };
   }
 
   replyChanged(id) {
@@ -212,10 +214,10 @@ export class ForYouWindow {
     if (!same()) return;
     if (!Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
     const next = cursor === null ? new Map() : new Map(this.rows);
-    const readRows = cursor === null ? new Set() : this.readRows;
+    const readRows = cursor === null ? new Map() : this.readRows;
     for (const item of answer.items) {
       const id = rowId(item);
-      readRows.add(id);
+      readRows.set(id, item.topic_id);
       const old = this.rows.get(id);
       if (old?.result) {
         next.set(id, old);
