@@ -1,19 +1,25 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from aim_next import store as storage
 from aim_next.contract import LIMITS
 from reader_fixture import ReaderCase
+from test_pipeline_steering import PipelineCase
 
 
 class ForYouCase(ReaderCase):
+    on = PipelineCase.on
+    add = PipelineCase.add
+    item = PipelineCase.item
+
     def for_you(self, reader="owner", **args):
         result = self.store.view(reader, "for_you", args)
         self.assertNotIn("error", result, result)
         return result
 
-    def measured_read(self, reader="owner"):
+    def measured_read(self, reader="owner", **args):
         ticks = []
         connect = storage._connect
 
@@ -23,7 +29,7 @@ class ForYouCase(ReaderCase):
             return db, facts
 
         with patch.object(storage, "_connect", side_effect=measure):
-            page = self.for_you(reader)
+            page = self.for_you(reader, **args)
         return page, len(ticks)
 
     def conversation(self, workspace, owner="owner"):
@@ -230,3 +236,149 @@ class ForYouCase(ReaderCase):
                 after, large = self.measured_read(reader)
                 self.assertEqual(after, before)
                 self.assertLessEqual(large, small + 8, (small, large))
+
+    def ship(self, release, *items, source="deploy", deployed_at=None):
+        record = {"release": release, "commit": "%040x" % release, "items": list(items),
+                  "deployed_at": (deployed_at or datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(),
+                  "source": source}
+        result = self.store.record_release(record)
+        self.assertTrue(result["recorded"])
+        return result["release"]
+
+    def file(self, title, *sources, actor="owner"):
+        return self.add(title, size="small", sources=[{"message_id": source} for source in sources], actor=actor)
+
+    def release_rows(self, reader="owner", **args):
+        return self.for_you(reader, window=True, releases=True, **args)
+
+    def acknowledge(self, item, release, **args):
+        return self.command("for_you.release_ack", {}, target={"item": item, "release": release},
+                            **args)
+
+    def test_verified_releases_are_named_once_and_acknowledged_per_reader_and_item(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("My initial idea", actor="owner")
+        ask = self.ask("One more question about the idea", root=root)
+        delivered = self.post("Implement the idea", reply_to=root)
+        first = self.file("Implement it", delivered, root)
+        second = self.file("Follow through", delivered)
+        deployment = self.ship(42, first, second)
+
+        page = self.release_rows()
+        self.assertEqual(page["count"], 1)
+        released = {row["release"]["item"]: row for row in page["items"] if "release" in row}
+        self.assertEqual(set(released), {first, second})
+        first_row = released[first]
+        self.assertEqual(first_row["release"], {"item": first, "number": 42})
+        self.assertEqual(first_row["root_id"], root)
+        self.assertEqual(first_row["wait"]["message_id"], root)
+        self.assertEqual(first_row["wait"]["text"], "%d is live in Release 42" % first)
+        self.assertEqual(released[second]["wait"]["message_id"], delivered)
+        wait, = [row for row in page["items"] if "release" not in row]
+        self.assertEqual(wait["wait"]["message_id"], ask)
+        self.assertEqual(self.for_you(window=True)["items"], [wait])
+        self.assertEqual(self.release_rows(exclude_root=root)["items"], [])
+        self.assertEqual(self.release_rows("other-reader")["items"], [])
+
+        self.rejected(self.acknowledge(first, 43), "FOR_YOU_RELEASE_STALE")
+        self.rejected(self.acknowledge(first, 42, actor="other-reader"), "FOR_YOU_RELEASE_STALE")
+        self.assertTrue(self.committed(self.acknowledge(first, 42))["changed"])
+        self.assertFalse(self.committed(self.acknowledge(first, 42))["changed"])
+        # The current operator refuses a second deployment of the same
+        # item. Exercise a repeated item at the notice boundary in this DB.
+        from aim_next.for_you_releases import queue_notices
+
+        def replay(db):
+            db.execute(
+                "INSERT INTO releases(number,commit_sha,previous_sha,deployed_at,deployed_ms,items,"
+                " measurements,source,evidence,recorded_ms) "
+                "SELECT 43,?,commit_sha,deployed_at,deployed_ms,json_array(?),"
+                " measurements,source,evidence,recorded_ms+1 FROM releases WHERE number=42",
+                ("%040x" % 43, first))
+            queue_notices(db, dict(deployment, release=43, items=[first]))
+            return True
+
+        self.store._operator_write(replay, "recorded", "fixture release notification replay")
+        self.assertFalse(self.committed(self.acknowledge(first, 43))["changed"])
+        self.assertEqual(self.release_rows()["items"], [released[second], wait])
+
+    def test_release_notices_start_with_verified_deploy_and_require_an_existing_visible_source(self):
+        self.committed(self.on(ships_in_releases=True))
+        foreign_topic = self.conversation("personal", owner="other-reader")
+        self.participation("other-reader", True)
+        foreign = self.post("Written outside the release workspace", topic=foreign_topic, actor="other-reader")
+        own = self.post("My idea", actor="owner")
+        private = self.post("Private source", actor="other-reader", whisper=True, addressees=["agent-a"])
+        before = self.file("Before rollout", own)
+        backfilled = self.file("Backfill only", own)
+        late = self.add("Filed after deployment", size="small")
+        unrelated = self.add("Another outcome’s dossier", size="small", sources=[{"message_id": foreign}], actor="agent-a")
+        # An indexed source from the filing agent's private message.
+        hidden = self.add("Privately filed", size="small", sources=[{"message_id": private}], actor="agent-a")
+        included = self.file("Verified", own)
+        sequence = self.sql("SELECT seq FROM messages WHERE id=?", (own,))[0][0]
+        self.committed(self.command("stack.aside", {"through": sequence}, target={"message_id": own},
+                                    expected={"aside_revision": 0}))
+        historical = datetime.now(timezone.utc) - timedelta(days=1)
+
+        with patch("aim_next.for_you_releases.queue_notices"):
+            self.ship(40, before)
+        self.ship(41, backfilled, source="backfill")
+        self.ship(42, late, deployed_at=historical)
+        current = self.item(late)["version"]
+        self.committed(self.command("pipeline.source_add", {"sources": [{"message_id": own}]},
+                                    target={"workspace_id": "w1", "number": late},
+                                    expected={"item_revision": current}))
+        agent_root = self.post("Started and written by an agent")
+        agent_only = self.file("No human source or opener", agent_root)
+        agent_reply = self.post("A follow-up", reply_to=own)
+        together = self.file("From both contributors", agent_reply, own, foreign, actor="agent-a")
+        from_member = self.file("A member contributes to another person's dossier", agent_reply, foreign, actor="agent-a")
+        self.ship(43, unrelated, hidden, included, agent_only, together, from_member)
+        mine = {row["release"]["item"]: row for row in self.release_rows()["items"]}
+        self.assertEqual(set(mine), {included, together})
+        self.assertEqual(mine[together]["wait"]["message_id"], own)
+        other = self.release_rows("other-reader")
+        self.assertEqual({row["release"]["item"] for row in other["items"]}, {unrelated, hidden, together, from_member})
+        self.rejected(self.acknowledge(unrelated, 43), "FOR_YOU_RELEASE_STALE")
+        self.assertEqual(self.store.view("other-reader", "pipeline",
+                                         {"workspace_id": "w1"})["error"]["code"], "FORBIDDEN")
+        outside = next(row for row in other["items"] if row["release"]["item"] == unrelated)
+        self.assertEqual((outside["workspace_id"], outside["topic_id"], outside["root_id"]),
+                         ("personal", foreign_topic, foreign))
+        self.assertEqual(outside["release"], {"item": unrelated, "number": 43})
+        self.assertNotIn("w1", str(outside))
+        self.assertNotIn("Another outcome’s dossier", str(outside))
+        self.committed(self.acknowledge(unrelated, 43, actor="other-reader"))
+        self.assertEqual({row["release"]["item"] for row in self.release_rows("other-reader")["items"]},
+                         {hidden, together, from_member})
+        self.assertIn(together, {row["release"]["item"] for row in self.release_rows()["items"]})
+        self.participation("other-reader", False)
+        self.assertEqual({row["release"]["item"] for row in self.release_rows("other-reader")["items"]},
+                         {together, from_member})
+        self.rejected(self.acknowledge(hidden, 43, actor="other-reader"), "FOR_YOU_RELEASE_STALE")
+
+    def test_release_cursor_pages_through_rows_sharing_a_dossier_and_deploy_time(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Items with a common dossier", actor="owner")
+        items = [self.file("Follow-up %d" % i, root) for i in range(7)]
+        self.ship(42, *items)
+        page = self.release_rows()
+        self.assertEqual(page["count"], 0)
+        tail = self.release_rows(cursor=page["next_cursor"])
+        self.assertIsNone(tail["next_cursor"])
+        self.assertEqual([row["release"]["item"] for row in page["items"] + tail["items"]], items[::-1])
+
+    def test_release_notice_read_cost_does_not_follow_acknowledged_history(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Follow-ups to my report", actor="owner")
+        active = self.file("Leave this release visible", root)
+        self.ship(40, active)
+        before, small = self.measured_read(window=True, releases=True)
+        for release in range(41, 77):
+            item = self.file("Another completed follow-up", root)
+            self.ship(release, item)
+            self.committed(self.acknowledge(item, release))
+        after, large = self.measured_read(window=True, releases=True)
+        self.assertEqual(after, before)
+        self.assertLessEqual(large, small + 20, (small, large))

@@ -329,6 +329,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         def write(db):
             found["release"], written = write_release(db, record, _now_ms())
             if written:
+                from .for_you_releases import queue_notices
+                queue_notices(db, found["release"])
                 backfill_fence = self._met_wait_backfill_fence(db)
                 self._ship_release(db, found["release"])
                 if backfill_fence is not None:

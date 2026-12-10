@@ -732,6 +732,28 @@ With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id
 `outcome_color`. The wait supplies its author and time even for a payload.
 The window reads separately after topic opening and refreshes on live changes.
 
+With `window: true, releases: true`, For you also returns one row per item
+that went live with a verified deployment. Each person who wrote a filed
+message source gets their own row. When all filed message sources are by
+agents, the row goes to the person who opened each source dossier. The
+reader must be able to open the source dossier. The notice only exposes
+release and item numbers, and its link opens the source dossier. Archived
+dossiers still qualify. Links filed after deployment and backfilled
+releases do not count. A deployment queues only its own release notices.
+
+The row uses the first eligible source in filing order. Its `release` object
+has `item` and `number`, and its `root_id` names the source
+dossier. An Ask and a release can appear for the same dossier. The count
+includes only waits. Release rows share the same paged list. With release
+rows enabled, pass the returned three-number cursor back as-is. Other reads
+keep their wait rows and integer cursors.
+
+OK sends `for_you.release_ack` with target `{item, release}` and
+empty args. Core moves the notice from the reader’s pending rows to their
+acknowledgments. Its dismissal survives refresh and reload. Retrying the same
+OK is safe. The action does not mark the dossier read or settle its Ask or
+payload.
+
 ## Prompt versions
 
 Schema 81 gives each agent a separate prompt history. Its migration copies
