@@ -665,14 +665,16 @@ function trimWritingRooms(retiring = false) {
   for (const [room, place] of releasedWritingRooms) {
     const { port, startRoom, endRoom } = place;
     const discard = retiring || !room.isConnected;
-    const start = discard ? startRoom : Math.min(startRoom, Math.floor(port.scrollTop));
-    const endOutside = port.scrollHeight - port.clientHeight - port.scrollTop >= endRoom;
+    const offset = port.scrollTop;
+    const start = discard ? startRoom : Math.min(startRoom, Math.floor(offset));
+    const endOutside = port.scrollHeight - port.clientHeight - offset >= endRoom;
     const end = discard || endOutside ? endRoom : 0;
     place.startRoom -= Math.max(0, start);
     place.endRoom -= Math.max(0, end);
     if (start > 0 || discard) setWritingRoom(room, 'start', place.startRoom);
     if (end > 0 || discard) setWritingRoom(room, 'end', place.endRoom);
-    if (!discard && start > 0) port.scrollBy({ top: -start, behavior: 'instant' });
+    // A window can already anchor when the room above it shrinks.
+    if (!discard && start > 0) port.scrollTo({ top: offset - start, behavior: 'instant' });
     if (!place.startRoom && !place.endRoom) releasedWritingRooms.delete(room);
   }
 }
@@ -718,10 +720,19 @@ function writtenMessageId(place = activeWritingPlace()) {
   return place?.id ?? (place?.item?.status === 'confirmed' ? place.item.receipt?.result?.message_id : null);
 }
 
+function windowWritingPosition(body, target) {
+  const box = target.getBoundingClientRect();
+  return { target, top: box.top - body.getBoundingClientRect().top + body.scrollTop, height: box.height };
+}
+
 function settleWritingPlace() {
   if (anchorDepth) return;
   const place = activeWritingPlace();
   if (!place) return;
+  if (place.body) {
+    writingPlaceScrolled(place.port);
+    if (writingPlace !== place) return;
+  }
   const id = writtenMessageId(place);
   const entry = id && messageEntries.get(id);
   const card = entry && cardIn(entry);
@@ -741,6 +752,7 @@ function settleWritingPlace() {
   if (Math.abs(moved) > 1) port.scrollBy({ top: moved, behavior: 'instant' });
   place.scrollTop = port.scrollTop;
   place.scrollEnd = port.scrollHeight - port.clientHeight;
+  if (body) place.windowPosition = windowWritingPosition(body, target);
 }
 
 function writingViewportResized() {
@@ -765,7 +777,7 @@ function writingViewportResized() {
 
 function writingPlaceScrolled(target) {
   const place = activeWritingPlace();
-  if (!place || (place.body ? target !== place.port : target !== document && target !== window)) return;
+  if (!place || (target && (place.body ? target !== place.port : target !== document && target !== window))) return;
   const { port, scrollTop, scrollEnd } = place;
   if (Math.abs(port.scrollTop - scrollTop) <= 1) return;
   if (writingViewportResized()) return;
@@ -773,7 +785,17 @@ function writingPlaceScrolled(target) {
   // A layout can clamp the old scroll offset before its own painter settles.
   // Other changes belong to scrolling, even when no input reached the page.
   const clamped = scrollTop > nowEnd && nowEnd < scrollEnd && Math.abs(port.scrollTop - nowEnd) <= 1;
-  if (!clamped) clearWritingPlace();
+  if (clamped) return;
+  const before = place.windowPosition;
+  if (before) {
+    // A mutation can move both the card and the browser's window anchor.
+    // An independent scroll changes the viewport, with the card still at
+    // the same position in the window's content.
+    if (!place.body.contains(before.target)) return;
+    const after = windowWritingPosition(place.body, before.target);
+    if (Math.abs(after.top - before.top) > 1 || Math.abs(after.height - before.height) > 1) return;
+  }
+  clearWritingPlace();
 }
 
 function restorePendingSendPlace(card, top) {
@@ -2252,7 +2274,7 @@ function releaseTopArrivals(absorb = false) {
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
-  if (!anchorDepth) writingPlaceScrolled(document);
+  if (!anchorDepth) writingPlaceScrolled();
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const paintHeld = () => {
@@ -2549,7 +2571,7 @@ function watchListAnchor() {
   const list = $('messages'), main = $('main'), observed = new Set();
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
-    writingPlaceScrolled(document);
+    writingPlaceScrolled();
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
     if (changed) restoreListAnchor(saved);

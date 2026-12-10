@@ -269,9 +269,12 @@ try {
               assert.ok(layout.after - layout.before > 80, 'Chromium anchored the window during layout');
               assert.ok(Math.abs(localTop(after) - localTop(before)) <= 2, 'window layout keeps the sent card in place');
               await page.screenshot({ path: join(output, label + '-after-layout.png') });
+              await body.evaluate(port => { port.style.removeProperty('overflow-anchor'); });
+              await nextPaint(page);
             }
-            if (keyboardTrial || lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
+            if (keyboardTrial || windowLayoutTrial || lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
               const scrollSurface = surface === 'feed' ? feed : panel.locator('.message-window-body');
+              const beforeScroll = await measure(target);
               const offsets = await scrollSurface.evaluate((element, { feed, layout }) => {
                 const port = feed ? element.ownerDocument.scrollingElement : element;
                 const before = port.scrollTop, end = port.scrollHeight - port.clientHeight;
@@ -279,20 +282,25 @@ try {
                 // Run the repaint observer before the browser delivers scroll.
                 if (layout) element.setAttribute('data-test-scroll', '');
                 return { before, end, moved: port.scrollTop };
-              }, { feed: surface === 'feed', layout: keyboardTrial });
+              }, { feed: surface === 'feed', layout: keyboardTrial || windowLayoutTrial });
               await nextPaint(page);
               const moved = await measure(target);
-              if (keyboardTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll', offsets, moved }));
+              if (keyboardTrial || windowLayoutTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll', offsets, moved }));
               assert.ok(Math.abs(offsets.moved - offsets.before) > 10, 'the scroll port had room to move');
               assert.ok(Math.abs(localTop(moved) - localTop(before)) > 10, 'a scroll with no input event releases the hold');
+              if (windowLayoutTrial) {
+                assert.ok(Math.abs(localTop(moved) - localTop(beforeScroll) + offsets.moved - offsets.before) <= 2,
+                  'removing temporary room preserves the reader’s scroll distance');
+              }
               await page.screenshot({ path: join(output, label + '-after-scroll.png') });
               const changed = await post('An update after the reader scrolled.', { reply: predecessor, arrival: true });
               await page.locator(`[data-id="${changed}"]`).first().waitFor({ state: 'attached' });
               await nextPaint(page);
               if (await target.count()) {
                 const after = await measure(target);
-                if (keyboardTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll after keyboard', before, moved, after }));
+                if (keyboardTrial || windowLayoutTrial) console.log(JSON.stringify({ label, action: 'ordinary scroll after arrival', before, moved, after }));
                 assert.ok(Math.abs(localTop(after) - localTop(before)) > 10, 'a later repaint cannot take back the reader’s scroll');
+                if (windowLayoutTrial) assert.equal(after.scrollTop, moved.scrollTop, 'the next arrival keeps the window’s scroll offset');
               }
             }
 
