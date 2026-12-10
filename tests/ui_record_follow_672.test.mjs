@@ -10,7 +10,7 @@ assert.ok(start >= 0 && end > start);
 
 function nearBottom() {
   const id = 'arrival';
-  const item = { author_id: 'agent', stack_position: { root_id: 'dossier' } };
+  const item = { topic_id: 'topic', author_id: 'agent', stack_position: { root_id: 'dossier' } };
   const frames = [], scrolls = [];
   let placements = 0;
   const window = { scrollY: 1022, scrollTo: request => scrolls.push(request) };
@@ -27,23 +27,26 @@ function nearBottom() {
   const document = {
     visibilityState: 'visible', scrollingElement: { scrollHeight: 2000 }, querySelector: () => null,
   };
-  const style = new Map();
+  const style = () => {
+    const values = new Map();
+    return { getPropertyValue: key => values.get(key) ?? '', setProperty: (key, value) => values.set(key, value) };
+  };
+  const main = { append() {}, hasAttribute: () => false, style: style() };
   const context = vm.createContext({
-    window, document, desktopTopicBar: null, innerHeight: 900, views: { messages: new Map([[id, item]]) },
+    window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
     activeWritingPlace: () => null,
+    readingFeedTop: () => 0, cardRead: () => false, revisionOf: item => item?.revision ?? 1, newAbove: new Set(), newAboveButton: null, getComputedStyle: () => ({ fontSize: '16px' }),
     readingGesture: 1, messageWindows: null, forYouWindow: { place: () => { placements++; } }, anchorHold: null, listEndHold: null, roomy: null,
     stackState: () => ({ arrivalFolds: new Map() }), entries: () => [], captureRecordFolds: () => null,
     drawn: () => true, requestAnimationFrame: callback => frames.push(callback),
-    $: name => ({ messages: list, main: { append() {} },
-      'new-message-sheet': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
+    $: name => ({ messages: list, main,
+      'inline-composer': { getBoundingClientRect: () => ({ top: 1100 }) } })[name],
     button: () => ({
       hidden: false, setAttribute() {},
-      style: {
-        getPropertyValue: key => style.get(key) ?? '',
-        setProperty: (key, value) => style.set(key, value),
-      },
+      style: style(),
+      getBoundingClientRect: () => ({ height: 36 }),
     }),
   });
   vm.runInContext(source.slice(start, end), context, { filename: 'actual-app:record-arrivals' });
@@ -108,4 +111,37 @@ test('672 a glide that times out while its arrival grows leaves a catch-up count
   page.growCard(200);
   page.frame(1000);
   assert.equal(page.pill(), '↓ 1 new');
+});
+
+test('716 a counted revision clears only after one sustained second of qualified sight', () => {
+  const { context } = nearBottom(), visible = new Set(['arrival']);
+  let now = 0, delay = null;
+  context.performance = { now: () => now };
+  context.setTimeout = (_callback, ms) => { delay = ms; return 1; };
+  context.clearTimeout = () => { delay = null; };
+  context.noteRead = () => {};
+  context.revisionOf = item => item.revision ?? 1;
+  vm.runInContext("newBelow.set('arrival', null); newBelow.set('another', null);", context);
+  // Isolate the real dwell logic from the unrelated paint fixture.
+  context.paintNewBelow = () => {};
+  const retained = id => vm.runInContext('newBelow.has(' + JSON.stringify(id) + ')', context);
+  context.sightNewArrivals(visible);
+  assert.equal(delay, 1000);
+  now = 700;
+  context.sightNewArrivals();
+  assert.equal(delay, null, 'leaving the reading viewport cancels the dwell');
+  now = 1000;
+  context.sightNewArrivals(visible);
+  now = 1700;
+  context.views.messages.get('arrival').revision = 2;
+  context.sightNewArrivals(visible);
+  assert.equal(delay, 1000, 'new published words start a new dwell');
+  now = 2699;
+  context.sightNewArrivals(visible);
+  assert.ok(retained('arrival'));
+  assert.equal(delay, 1);
+  now = 2700;
+  context.sightNewArrivals(visible);
+  assert.equal(retained('arrival'), false);
+  assert.ok(retained('another'), 'the unobserved identity stays counted');
 });
