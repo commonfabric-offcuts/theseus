@@ -13,6 +13,7 @@ const cases = [
   ['paper-dark', chromium, 1280, 'dark'],
   ['phone-light', webkit, 390, 'light'],
   ['phone-dark', webkit, 390, 'dark'],
+  ['short-dock', chromium, 1280, 'light'],
   ['partial-count', chromium, 1280, 'light'],
   ['moved-reply', chromium, 1280, 'light'],
   ['global-draft', chromium, 1280, 'light'],
@@ -95,6 +96,39 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     const global = phone ? page.locator('.for-you-chip') : surface.locator('.floating-window-name');
     await global.filter({ hasText: new RegExp(`^For you · ${total}$`) }).waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
+    if (label === 'short-dock') {
+      const title = surface.locator('.floating-window-title');
+      await title.click();
+      const grip = await surface.locator('.floating-window-grip').boundingBox();
+      await page.mouse.move(grip.x + 8, grip.y + 8);
+      await page.mouse.down();
+      await page.mouse.move(grip.x + 8, grip.y - 280, { steps: 8 });
+      await page.mouse.up();
+      const savedHeight = (await surface.boundingBox()).height;
+      assert.ok(savedHeight < 75, `expected a short saved dock, got ${savedHeight} px`);
+      await page.reload();
+      await title.click();
+      assert.equal((await surface.boundingBox()).height, savedHeight);
+      await activate(trigger);
+      const body = surface.locator('.floating-window-body');
+      const controls = surface.getByRole('group', { name: 'Show For you' });
+      await controls.waitFor();
+      const bodyHeight = (await body.boundingBox()).height;
+      const controlsHeight = (await controls.boundingBox()).height;
+      assert.ok(bodyHeight > controlsHeight + 60,
+        `scope controls take ${controlsHeight} px of a ${bodyHeight} px body`);
+      const oldest = surface.locator(`[data-dossier="${here[0]}"]`);
+      await oldest.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const editor = oldest.getByRole('textbox', { name: 'Reply', exact: true });
+      await editor.fill('Still reachable with a short saved dock');
+      assert.equal(await editor.inputValue(), 'Still reachable with a short saved dock');
+      await page.reload();
+      await title.click();
+      assert.equal((await surface.boundingBox()).height, savedHeight, 'the global dock keeps the user’s saved height');
+      assert.deepEqual(errors, []);
+      results.push({ label, savedHeight, bodyHeight, controlsHeight, replyReachable: true });
+      continue;
+    }
     await activate(trigger);
     const scope = surface.getByRole('group', { name: 'Show For you' });
     const only = scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true });

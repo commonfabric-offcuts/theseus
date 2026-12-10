@@ -22,6 +22,7 @@ const dockMargin = 12;
 const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
+const scopedMinimumHeight = 220;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const rowId = item => item.release
   ? `release:${item.release.item}`
@@ -606,7 +607,9 @@ export class ForYouWindow {
     const frame = this.frame;
     if (!frame?.panel.isConnected || frame.panel.hidden) return;
     if (this.docked) this.dock = this.dockBounds();
-    frame.place({ width: this.docked ? this.dock.width : frame.state.width, height: this.windowHeight });
+    // Leave room to use the list below the sticky scope controls without changing the saved height.
+    const height = this.scope ? Math.max(this.windowHeight, scopedMinimumHeight) : this.windowHeight;
+    frame.place({ width: this.docked ? this.dock.width : frame.state.width, height });
     this.changed();
   }
 
