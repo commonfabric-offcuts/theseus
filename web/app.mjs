@@ -3522,6 +3522,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   const restoring = messageWindows?.restoreForLanding(id);
   if (restoring) await restoring;
   if (!mine() || !inStarDossier()) return false;
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
   if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
   // before its bubbling click closes the drawer and removes main's inertness.
