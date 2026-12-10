@@ -60,7 +60,7 @@ from .outcome_rules import KIND_BEFORE_R21
 from .reactions import Reactions, REACTION_SCHEMA
 from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
-from .stacks import Stacks, ACT_TRASH
+from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
@@ -155,6 +155,7 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        register_dossier_author(db)
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
@@ -695,7 +696,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
-                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"], "outline_star_pages": ["outline-star-pages-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
+                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
+                                         "outline_star_pages": ["outline-star-pages-v1"], "dossier_reading": ["dossier-reading-v1"]},
+                        "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,

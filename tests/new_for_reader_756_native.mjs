@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const topic_id = 'new-for-reader';
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const other = 'fixture-outside-agent';
+  const [created] = await control({ method: 'navigation_topics', topics: [
+    { id: topic_id, title: 'Workshop planning', participants: [agent, other] },
+  ] });
+  assert.equal(created.status, 'committed');
+  let serial = 0;
+  const post = async (sender, words, { parent, addressees = [], read = false } = {}) => {
+    const receipt = await control({ method: 'agent_message', operation_id: 'new-' + ++serial, topic_id,
+      sender, whole_topic: true, read, body: words,
+      post_args: { ...(parent ? { reply_to: parent, reply_without_quote: 'Workshop follow-up.' } :
+        { divergence_reason: 'Separate workshop plans.' }),
+        ...(addressees.length && { intent: 'tell', addressees }) },
+    });
+    assert.equal(receipt.status, 'committed');
+    return receipt.result.message_id;
+  };
+  const opening = await post('person', 'Workshop supplies');
+  const parent = await post(agent, 'Draft workshop plan', { parent: opening, read: true });
+  const view = (name, args = {}) => control({ method: 'agent_view', actor, name, args: { topic_id, ...args } });
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  page.setDefaultTimeout(12000);
+  const failures = [];
+  page.on('pageerror', error => failures.push(error.message));
+  await page.route('**/api/command', route => route.request().postDataJSON()?.kind === 'topic.read_through'
+    ? route.abort() : route.continue());
+  await page.goto(origin + '/?topic=' + topic_id);
+  await page.locator('body[data-ready=true]').waitFor();
+  const entry = id => page.locator(`#messages .reply-stack > [data-id="${id}"], #messages .stack-replies > [data-id="${id}"]`);
+  const row = page.locator(`#things button[data-open-dossier="${opening}"]`);
+  const badge = page.locator(`#things li:has(> button[data-open-dossier="${opening}"]) .unread-count`);
+  await entry(parent).waitFor();
+  const quiet = await post(other, 'Please check supplies', { parent, addressees: [agent] });
+  await entry(quiet).locator('.fold-line').waitFor();
+  assert.equal(await entry(quiet).locator('.message-visit-new').count(), 0, 'quiet live reply has no visit badge');
+  assert.equal(await page.locator('#messages [data-line=new]').count(), 0, 'quiet live reply places no New line');
+  if (!await row.isVisible()) await page.locator('#open-dossiers-count').click();
+  await row.waitFor();
+  assert.equal(await badge.isVisible(), false);
+  const quietState = await view('topic_unread', { agent_attention: true });
+  assert.equal(quietState.oldest_unread, null);
+  assert.deepEqual(quietState.agent_attention.unread_by_author, {});
+
+  const named = await post(other, 'The room is ready for you', { parent, addressees: [actor] });
+  await entry(named).locator('.message-visit-new').waitFor();
+  const open = await view('topic_open_dossiers');
+  assert.equal(open.items.find(item => item.root_id === opening)?.unread, 1);
+  await badge.waitFor();
+  assert.equal((await badge.textContent()).trim(), '1');
+  assert.equal((await view('topic_unread', { agent_attention: true })).oldest_unread.id, named);
+  await page.unroute('**/api/command');
+  await badge.click();
+  await page.waitForFunction(id => document.activeElement?.matches(`.message-card[data-id="${id}"]`), named);
+  assert.deepEqual(failures, []);
+  console.log('quiet reply, human live badge, dossier count, and oldest-unread landing verified');
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+}

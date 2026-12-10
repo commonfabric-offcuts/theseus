@@ -2,7 +2,8 @@
 
 Unread counts come from the deliveries Core already keeps, plus the messages
 a person has marked unread to come back to (below). A message is unread for a
-reader while its delivery to them is pending, or while they have it marked.
+reader while an eligible delivery to them is pending, or while they have it
+marked.
 Reading through it on screen, replying to it, thumbing it up (docs/thumbs.md),
 or acknowledging it settles the delivery. Opening the message to read it
 clears a mark, and so does the person's 👍 given on it, or their ✅ or 🚫 on
@@ -13,34 +14,27 @@ Reader about it) settles their own delivery of that message, in the same act,
 when it is pending in an active group; it settles nothing else and clears no
 mark. An agent's deliveries are the work it is woken for, which it acknowledges
 itself with `delivery.ack` ([agent-cli.md](agent-cli.md)), so an agent's reply
-settles nothing. A message between others is never unread for a person
-(below).
+settles nothing.
 
 Signal also alerts a person named by another person if their sender is configured and the message is still unread in an open outcome.
 
 ## Messages between others
 
-A person sees every message in a topic, sorted by whom it is for:
+A person's pending delivery counts when the message names them, replies to
+one of their messages, or names nobody and belongs to a topic or dossier
+they started. Their own messages are always read. Core applies the same rule
+to existing deliveries, including any still pending for a broadcast in
+someone else's topic and dossier. An agent's pending deliveries continue
+to be its work.
 
-- **For them**: a message sent to them by name, a message to everyone in the
-  topic (it names nobody), a reply to a message of theirs, and their own
-  messages. These are shown and counted as before.
-- **Between others**: a message sent by name to others, which neither names
-  the person nor answers a message of theirs. It is shown, folded (below), and
-  it is never unread for them. Core records the person's delivery of it
-  already settled, in the act that sends it, so it adds to no count
-  (`workspace_topics`, `workspaces`, `attention`), raises no notification, and
-  never holds the New line; the counts and the line agree because both read
-  the same deliveries. Schema version 25 settles, once, what earlier versions
-  left pending for a person in such messages, and works each person's group
-  and schedule counters out again from their pending rows.
+Quiet messages remain on the record without a New badge, number, dot, or
+notification. An unaddressed message remains a full card. A message sent by
+name to others, which neither names the reader nor replies to their message,
+keeps its folded line (below). Core records the person's delivery of that
+message already settled at send. Schema version 25 settled older deliveries
+of that form.
 
-The rule uses the message's own addressees and the author of the message it
-answers; nothing new is stored. It applies to people only: an agent's
-deliveries are the work it is woken for, so an agent in the topic still gets a
-message between others queued as before, and its wakes are unchanged.
-
-A person who marks a message between others unread has it counted, like any
+A person who marks a quiet message unread has it counted, like any
 mark: one more unread, holding the New line, until they open it to read it or
 clear the mark. Reading through the topic leaves the mark, as it does
 anywhere.
@@ -437,7 +431,7 @@ anything. Messages are listed newest first, so everything the line sits under
 is either newer than that message or that message itself.
 
 Read is exactly what the counts above hold. A message is unread while its
-delivery to the reader is pending in an active group or while they have it
+eligible delivery to the reader is pending in an active group or while they have it
 marked unread; reading it on screen, opening it in the Reader, replying to it
 or Mark read settles its delivery, and opening it, or a 👍 or go-ahead
 answer given on it, clears a mark. The

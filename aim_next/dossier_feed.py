@@ -19,7 +19,7 @@ from .stacks import (
     dossier_unread_for_roots, human_reader, topic_stars,
 )
 from .topic_preview import opening
-from .topic_reading import unread_groups
+from .topic_reading import unread_delivery, unread_groups
 from .whispers import VISIBLE
 
 
@@ -327,6 +327,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
     # The recursive arms seek the dossier's visible replies and joins. Each
     # fact then probes that member's own delivery, mark, star or addressee key.
     returns = ARCHIVE_RETURN if return_after is not None else "m.author_id<>:actor"
+    delivery = unread_delivery(":actor", root=":root")
     return db.execute(MEMBERS + """
         SELECT m.seq,
           (""" + returns + """) AS returns,
@@ -334,6 +335,7 @@ def _row_members(db, actor, topic, root, groups, *, read_stars, return_after=Non
             SELECT count(*) FROM deliveries d INDEXED BY ordinary_message_delivery
             WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL
               AND d.topic_id=:topic AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))
+              """ + delivery + """
           ) ELSE 0 END AS pending,
           EXISTS (
             SELECT 1 FROM message_marks k INDEXED BY sqlite_autoindex_message_marks_1

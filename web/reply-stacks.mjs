@@ -2020,7 +2020,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
       item.yours?.note === true || item.acts?.starred === true;
   };
   const ids = arrivals && foldReadOnArrival(stack, arrivals, {
-    viewer: state.viewer, unread: state.headerUnread,
+    viewer: state.viewer, unread: item => state.headerUnread(item) ||
+      arrivals.has(item.id) && !item.addressees?.length,
     inUse: item => {
       const entry = byId.get(item.id);
       return held(item) || Boolean(entry && (entry.contains(doc.activeElement) || ranges.some(range => range.intersectsNode(entry))));
