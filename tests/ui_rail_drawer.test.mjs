@@ -62,7 +62,7 @@ function page({ current = 't2', place = null } = {}) {
   main.add(elsewhereLine);
   doc.getElementById = id => byId[id] ?? null;
   const phone = { matches: true, listeners: [], addEventListener(name, fn) { assert.equal(name, 'change'); this.listeners.push(fn); } };
-  const win = { matchMedia: query => { assert.equal(query, '(max-width: 760px)'); return phone; } };
+  const win = { matchMedia: query => { assert.equal(query, '(max-width: 760px), (pointer: coarse)'); return phone; } };
   const drawer = place ? railDrawer(doc, win, undefined, () => place({ topics })) : railDrawer(doc, win);
   const state = () => ({ open: rail.classList.contains('open'), backdrop: !backdrop.hidden, inert: main.inert, expanded: control.attrs['aria-expanded'] });
   // A tap bubbles from what was tapped to the rail and then to the document.
