@@ -277,7 +277,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     cleanup: { read: op => op({ readClass: 'background' }), foregroundListeners: new Set() },
     parkAuthority: async () => { parked++; } };
   const clock = { jobs: new Map(), next: 0, setTimeout(fn, ms) { const id = ++this.next; this.jobs.set(id, { fn, ms }); return id; }, clearTimeout(id) { this.jobs.delete(id); } };
-  const states = [], calls = []; let f, parked = 0, fileGaps = 0, agentsClosed = 0;
+  const states = [], calls = []; let f, parked = 0, fileGaps = 0, agentsClosed = 0, headerAvailable = true;
   const cursor = () => ({ v: 1, kind: 'checkpoint', ...bindingOf(identity), scope: { kind: 'topic', id: 'topic' }, after_seq: 0 });
   const api = { view: async (name, args) => {
     calls.push([name, structuredClone(args)]); assert.ok(calls.length < 25, 'SETUP: finite in-memory view budget');
@@ -297,6 +297,7 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
     document: Object.assign(doc, { visibilityState: 'hidden', addEventListener() {} }), window: { addEventListener() {} },
     listAccessEpoch: 1, shell: { topicChanged() {}, fileChangesGap() { fileGaps++; } }, drawFeed() {}, dropCardImages() {}, settings: null,
     closeTopicAgents(restore) { assert.equal(restore, false); agentsClosed++; }, closeWindowAgentCard() {},
+    desktopTopicBar: { setAvailable(available) { headerAvailable = available; } },
     paintMarks() {}, changed() {}, $: id => doc.byId(id),
     checkInlineAvailability: async read => checkedView(await read('topic', { topic_id: 'topic' }), identity.instance_id),
     checkSourceAvailability: async () => {},
@@ -308,7 +309,8 @@ function freshnessFixture(t, sourceRead, { denyTopic = false } = {}) {
   f.dirty.clear(); // Ignore unrelated initial Starred discovery; these reads own only the named invalidations.
   f.visible = true;
   t.after(() => f.dispose());
-  return { f, owner, states, calls, views, writing, registry, clock, parked: () => parked, fileGaps: () => fileGaps, agentsClosed: () => agentsClosed };
+  return { f, owner, states, calls, views, writing, registry, clock, parked: () => parked, fileGaps: () => fileGaps,
+    agentsClosed: () => agentsClosed, headerAvailable: () => headerAvailable };
 }
 async function withdrawnDenied(t, thrown) {
   const answer = { instance_id: identity.instance_id, error: { code: 'FORBIDDEN', message: 'Source gone' } };
@@ -344,6 +346,7 @@ test('151 page freshness: source failures keep retry authority and real-topic-de
   assert.equal(denied.f.stopped, true, 'F3_TOPIC: actual topic denial still stops freshness');
   assert.equal(denied.owner.isUnavailable(), true, 'F3_TOPIC: actual topic denial still hides the topic');
   assert.equal(denied.agentsClosed(), 1, 'topic denial also closes Agents');
+  assert.equal(denied.headerAvailable(), false, 'topic denial also hides the desktop topic bar');
   const authority = freshnessFixture(t, async () => { throw Object.assign(Error('Authority changed'), { details: { error: { code: 'AUTHORITY_CHANGED' } } }); });
   authority.f.invalidate('withdrawal:ask', 1); await authority.f.request();
   assert.equal(authority.f.stopped, true, 'F3_AUTHORITY: authority loss still stops'); assert.equal(authority.parked(), 1);

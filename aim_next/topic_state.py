@@ -22,7 +22,7 @@ from .contract import LIMITS, READABLE, Refusal, organises, _body, _identifier, 
 from .delivery import _now_ms
 from .whispers import VISIBLE, redact_topic
 from .message_edit import mark, revision, words, withheld
-from .standing_conversation import excerpt
+from .standing_conversation import excerpt, is_conversation
 from . import owner_signal
 
 
@@ -379,19 +379,31 @@ class TopicState:
                 newly.append(member)
         return newly
 
-    def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None):
+    def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
+                           skip_settled=False):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
         owns all answer/held-record rules, including conversation_waits. Explicit
         archived topic reads retain metadata; outcome lights use the default.
         """
+        settled = ""
+        if skip_settled:
+            # For a cross-outcome list, discard retained terminal rows before
+            # doing the per-Ask eligibility checks.
+            settled = (
+                " AND NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id)"
+                " AND NOT EXISTS (SELECT 1 FROM message_withdrawals x WHERE x.message_id=m.id)"
+                " AND NOT EXISTS (SELECT 1 FROM ask_cover_links q WHERE q.ask_id=m.id AND q.actor_id=:actor AND q.active=0)")
+            if is_conversation(topic):
+                settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
+                            "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
         rows = db.execute(
             "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead "
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
             "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE
-            + (" AND m.author_id=:author" if author is not None else "")
+            + (" AND m.author_id=:author" if author is not None else "") + settled
             + " ORDER BY a.seq", {"topic": topic["id"], "actor": actor, "after": after, "author": author})
         for row in rows:
             if self._ask_waits(db, topic, row, actor, include_archived=include_archived):
