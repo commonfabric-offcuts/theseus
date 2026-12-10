@@ -315,7 +315,7 @@ returns the same identifiers and `signed_in_ms` (null until the agent
 signs in).
 
 - `target`: `{workspace_id}`. `expected`: `{workspace_revision}` (required).
-  `args`: `{name, harness}`, where `harness` is `codex` or `claude-code`.
+  `args`: `{name, harness}`, where `harness` is `codex`, `claude-code`, or `carbon`.
 - Only the outcome's owner or its coordinator may take it, whatever a page
   shows: anyone else, a member too, is refused `FORBIDDEN` ("Only the
   outcome's owner or its coordinator can invite an agent to it.").
@@ -381,7 +381,9 @@ file could not be written. The page shows neither the file nor anything in
 it, only its path, in the prompt to paste into the agent: who it is (its name,
 ID and outcome), the program it runs in, where its sign-in file is and the
 command that uses it, what that program must allow (a Codex sandbox must let
-the CLI write in the instance's folder and the agent's outbox), and to read
+the CLI write in the instance's folder and the agent's outbox; Carbon uses
+existing workspace access and asks the operator to grant only any missing
+access to the bound CLI and those paths), and to read
 the agent guide ([agent-guide.md](agent-guide.md)) before waiting for work
 with `watch --once`. A copy glyph puts the prompt on the clipboard; where the
 browser refuses, the page says so and selects the prompt.
@@ -414,8 +416,9 @@ browser refuses, the page says so and selects the prompt.
   someone else changed the team at the same moment.
 
 The agent still needs a way to be woken: a Claude Code agent runs
-`watch --once` as its loop, and a Codex agent can be given a route by the
-operator ([codex-hosting.md](codex-hosting.md)).
+`watch --once` as its loop, a Carbon agent runs `watch --once` as a non-daemon
+background `run_command` with reactive wakeup, and a Codex agent can be given a
+route by the operator ([codex-hosting.md](codex-hosting.md)).
 ## Agents in a topic
 
 A topic’s Agents view shows the agents who participate in that topic. A
@@ -651,9 +654,14 @@ Command-click on the card’s name opens the agent’s page in a separate tab
 through the outcome’s Conversation.
 
 The agent page reuses the Team status, queue, recent outputs and calendar.
-The message box sends a new
-dossier in the current topic with the selected agent addressed. A confirmed
-send names the agent and topic and says the reply comes back in that dossier.
+On wide desktops it keeps the same rails as the feed. A docked Notebook
+takes the right rail's place. The day stacks its activity below the main
+column when there is less than 760px of room. The Outputs panel uses one
+column below 310px, two from 310px, and three from 480px, measured within
+that panel. Each output preview starts on its own line.
+The message box sends a new dossier in the current topic with the selected
+agent addressed. A confirmed send names the agent and topic and says the
+reply comes back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
 same destination separately. The notice clears when the reader writes again
 or leaves. It fades after ten seconds (instantly with reduced motion),
@@ -667,7 +675,12 @@ agent’s day from the outcome’s Conversation, where the message box starts
 its dossier. The “for you” chip opens the oldest public waiting dossier for
 that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
-agent. Topic Agents continues to read its local wait details.
+agent. Topic Agents and the floating agent card use the local wait details
+from `workspace_team` with `topic_id`. The first wait carries
+`dossier_title`, using the dossier name or the same opening line as Open
+dossiers, and `sent_ms` for the source. The row opens that source in the
+dossier. Its answer, Accept, reply, and thumbs-up controls act independently
+of the row.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
@@ -890,15 +903,17 @@ falls through to the reserved owner. `before_version` and
 each agent member's current `roles`, `role_revision` and `can_edit_roles`
 in the result.
 
-Core resolves a role to its single eligible holder on the outcome's team.
-Eligible agents are enabled. A hosted agent must also have a ready seat
-with no ending or ended state. Its configured roles remain visible in Team
-while it is ineligible. A role with zero eligible holders is unassigned.
-Two or more eligible holders make it
-ambiguous. Both states leave the target empty. Consumers can show the
-state and wait for the owner to configure one holder when work needs a
-specific agent. Saved roles stay in history when an agent is disabled
-or its seat ends.
+Eligible role holders are enabled agents on the outcome’s team. A hosted
+agent must also have a ready seat with no ending or ended state. Configured
+roles and their history remain available in Team while the agent is ineligible.
+
+Audit routes to the eligible holder whose current continuous Audit assignment
+started first. Actor ID breaks ties. If the primary is the freezer or the
+Build recipient for the piece, the next independent holder receives the
+request. Any current independent Audit holder can record a verdict. The
+latest posted verdict per item on the exact Review round and source wins.
+A newer Hold blocks a Ship. Ordinary landing also checks verdicts on the
+exact carry. Build routing still prefers its coordinator.
 
 The enabled pipeline that ships in releases identifies the build outcome.
 The queue wake considers its Build holders on the active runner's hosted
@@ -907,16 +922,17 @@ when it acquires the lease and when it adopts or removes hosted routes.
 Scheduling, the host's claim recheck, and Health use the same list.
 The wake prefers a coordinator with Build, then the only eligible Build
 holder. With no eligible holder or several without a Build coordinator,
-Health warns and the queue waits. Audit needs a single eligible Audit
-holder. Audit and Preview identify the reviewers whose work a builder
-waits for. Existing Asks stay tied to the people they addressed. Before
+Health warns and the queue waits. Audit and Preview identify the reviewers
+whose work a builder waits for. Existing Asks stay tied to the people they
+addressed. Before
 starting a claimed queue wake, the host checks the release outcome and
 selected holder again. The quiet period uses the selected agent's latest
 hosted turn even across a coordinator change.
 
 The owner records Build, Audit and Design in the Team editor before relying
-on these routes. Health warns about missing or ambiguous Audit and missing
-Design. A queue wake uses Health's `work_pipeline_id` to direct the builder
+on these routes. Health warns about missing Audit or Design.
+When several agents hold Audit, Health reports them in `queue_audit`, with
+the primary first. A queue wake uses Health's `work_pipeline_id` to direct the builder
 to the current release pipeline. Clear an eligible agent's release roles
 before retiring it. The Team editor gets its choices from
 `agent_roles.catalog`.

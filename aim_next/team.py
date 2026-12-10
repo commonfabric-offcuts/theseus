@@ -17,7 +17,7 @@ from .choice_context import choice_context
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
-from .dossier_feed import public_open_roots
+from .dossier_feed import dossier_title, public_open_roots
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import mark, plain, revision, withheld, words
 from .outcome_end import ENDED
@@ -515,11 +515,12 @@ class Team(TeamOutputs):
 
     def _team_agent_titles(self, db, actor, roots):
         return {row["id"]: row for row in db.execute(
-            "SELECT m.id," + revision("m") + " AS revision,"
+            "SELECT m.id,r.kind AS removal," + revision("m") + " AS revision,"
             + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
-            "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value WHERE " + VISIBLE,
+            "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value "
+            "LEFT JOIN message_removals r ON r.message_id=m.id WHERE " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
 
     def _team_agent_title(self, source):
@@ -956,13 +957,21 @@ class Team(TeamOutputs):
                 if author not in waiting:
                     source, wait, preview = min(sources.values(), key=lambda entry: entry[0]["seq"])
                     first = self._team_wait_row(db, actor, source, wait, preview)
-                    first.update(root_id=dossier["message_id"], order=[dossier["seq"], 0],
+                    first.update(root_id=dossier["message_id"], order=[dossier["seq"], 0], sent_ms=source["sent_ms"],
                                  more_here=count_here - 1, more_from_author=len(sources) - 1)
                     if len(sources) > 1 and source["id"] == only_question:
                         first["accept_after_answer"] = True
                     waiting[author] = {"count": 0, "first": first, "wait_counts": {"questions": 0, "to_accept": 0}}
                 waiting[author]["count"] += 1
                 waiting[author]["wait_counts"][kind] += 1
+        if waiting:
+            roots = list(dict.fromkeys(summary["first"]["root_id"] for summary in waiting.values()))
+            titles = {root: (dossier_title(root, row["revision"], row["name"],
+                                           "" if row["removal"] == "retracted" else row["body"]) or "Untitled dossier")
+                      for root, row in self._team_agent_titles(db, actor, roots).items()}
+            for summary in waiting.values():
+                first = summary["first"]
+                first["dossier_title"] = titles.get(first["root_id"], "")
         return waiting
 
     def _team_wait_row(self, db, actor, source, wait, preview):

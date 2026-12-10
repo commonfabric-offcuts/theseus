@@ -118,6 +118,32 @@ class LandingPathCase(PipelineCase):
         return self.command("pipeline.landing_path_offer", args, {"piece_id": self.piece},
                             {"piece_revision": self.observation()["piece_revision"]}, actor=actor)
 
+    def test_shared_audit_uses_the_newest_verdict_for_the_review_round(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.committed(self.compare(self.shown()))
+        self.committed(self.command("agent_roles.set", {"roles": ["build", "audit"]},
+                                    {"actor_id": "agent-a"}, {"role_revision": 1}, actor="tony"))
+        self.verdict("ship", actor="agent-a")
+        self.assertIsNone(self.view_reading()["offer"])
+        self.store.register_actor("carbon", "agent", "Second Auditor")
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "carbon", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))
+        self.committed(self.command("agent_roles.set", {"roles": ["audit", "build"]},
+                                    {"actor_id": "carbon"}, {"role_revision": 0}, actor="tony"))
+        self.verdict("ship")
+        self.verdict("hold", actor="carbon")
+        self.assertEqual(self.view_reading()["offer"], {"status": "held", "reason": "an Audit hold"})
+        ship = self.verdict("ship", actor="carbon")
+        self.post(f"(codex) hold item {self.number}, round 2 at {'b' * 40}", actor="agent-b",
+                  topic="landing-piece", divergence_reason="A different review round")
+        self.post(f"(codex) hold item {'9' * 5000}, round 1 at {'b' * 40}", actor="agent-b",
+                  topic="landing-piece", divergence_reason="An unrelated number")
+        self.verdict("hold", actor="agent-a")
+        self.assertEqual(self.view_reading()["offer"]["audit"], {"message_id": ship, "revision": 1})
+        self.committed(self.offer(ship))
+
     def test_dev_251_style_ordinary_landing_tells_build_once_and_hold_and_base_withdraw(self):
         self.offer_fixture()
         self.committed(self.record(carry_commit="b" * 40))

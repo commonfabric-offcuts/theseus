@@ -12,9 +12,11 @@ title is already fully visible below the pinned header, the press quiets the
 dossier for you, keeping its row in Open dossiers. A press on the kept row
 brings the dossier back and lands at its title. A popup covering the feed
 closes for the jump or return. The unread count still lands at the oldest
-unread message. Quiet and Bring back move the card and row before the write
-answers, offer Undo after confirmation, and restore both on refusal. The
-card flies to its row in 440 ms and returns in 300 ms. With reduced motion
+unread message. Quiet and Bring back update the feed and row before the
+write answers. The row stays in place, and Bring back returns the card at
+its saved position in the feed. The notice offers Undo after confirmation.
+A refused write restores the previous state. The card flies to its row in
+440 ms and returns in 300 ms. With reduced motion
 the move happens at once.
 Swiping a message itself uses the personal fold. The menu offers Archive
 and Bring back. In a topic, the Archive action for a starred dossier is

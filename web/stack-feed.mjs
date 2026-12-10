@@ -1052,7 +1052,7 @@ export class StackFeed {
     const previous = placements.get(id);
     const local = { through: args.through, aside_keep: args.keep === true,
       aside_revision: before.aside_revision + 1,
-      order_key: args.key ?? (args.through === null ? Math.min(0, ...this.state.stacks.map(keyOf)) - 1 : before.order_key) };
+      order_key: args.key ?? before.order_key };
     placements.set(id, local);
     const settle = this.confirmedAct('stack.aside', item, args, result => {
       local.aside_revision = result.aside_revision;
