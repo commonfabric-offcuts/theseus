@@ -1001,15 +1001,72 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   overflow: hidden;
   vertical-align: bottom;
 }
-.topic-header-bar {
+:root {
+  --topic-bar-height: 48px;
+  --topic-bar-top: env(safe-area-inset-top, 0px);
+}
+:root[data-topic-header-bar] {
+  --topic-bar-clearance: calc(var(--topic-bar-top) + var(--topic-bar-height));
+  scroll-padding-top: var(--topic-bar-clearance);
+}
+.topic-header:has(+ .topic-header-pin-edge:not([hidden])) { margin-block-end: 0; }
+.topic-header-pin-edge {
+  display: block;
   position: relative;
+  inset-block-start: calc(-1 * var(--topic-bar-top));
+  block-size: 1px;
+  margin-block: 12px -1px;
+  pointer-events: none;
+}
+.topic-header-bar {
+  position: sticky;
+  inset-block-start: var(--topic-bar-top);
+  z-index: 6;
   display: flex;
   align-items: center;
   gap: .75rem;
   min-inline-size: 0;
-  height: 48px;
-  margin-block-start: 12px;
-  border-block-end: 1px solid var(--line);
+  height: var(--topic-bar-height);
+  margin: 0 calc(-1 * var(--main-inline-padding)) 1rem;
+  padding-inline: var(--main-inline-padding);
+}
+:is(.topic-header-bar, .topic-header-pin-edge)[hidden] { display: none; }
+.topic-header-bar::after {
+  position: absolute;
+  inset: auto var(--main-inline-padding) 0;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
+  content: '';
+}
+.topic-header-bar[data-pinned] {
+  background: var(--panel);
+  box-shadow: 0 10px 22px rgb(0 0 0 / .32);
+}
+.topic-header-bar[data-pinned]::after { inset-inline: 0; }
+.topic-header-bar[data-pinned] .topic-header-roster,
+.topic-header-bar[data-pinned] .topic-header-actions::after { display: none; }
+.topic-header-bar[data-pinned] ~ .new-above { top: calc(var(--topic-bar-clearance) + 12px); }
+.topic-header-compact {
+  display: none;
+  min-inline-size: 0;
+  max-inline-size: 230px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 750;
+  text-align: start;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.topic-header-compact:hover { background: transparent; text-decoration: underline; }
+.topic-header-bar[data-pinned] .topic-header-compact { display: block; animation: topic-header-compact-in 140ms ease-out; }
+@keyframes topic-header-compact-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .topic-header-bar[data-pinned] .topic-header-compact { animation: none; }
 }
 .topic-header-tabs {
   display: flex;
@@ -1036,7 +1093,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header-tabs > button[aria-selected="true"] { color: var(--ink); }
 .topic-header-tabs > button[aria-selected="true"]::after {
   position: absolute;
-  inset: auto 0 -1px;
+  inset: auto 0 0;
+  z-index: 1;
   height: 2px;
   border-radius: 2px;
   background: var(--accent);

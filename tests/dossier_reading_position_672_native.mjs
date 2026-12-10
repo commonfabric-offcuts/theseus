@@ -187,8 +187,9 @@ try {
         let landed;
         const check = now => {
           const last = scrollY, box = node.getBoundingClientRect();
-          const visible = box.top >= -1 && (!expectTall || box.height >= innerHeight * 1.5) &&
-            (box.height > innerHeight ? box.top <= 13 : box.bottom <= innerHeight + 1);
+          const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+          const visible = box.top >= top - 1 && (!expectTall || box.height >= innerHeight * 1.5) &&
+            (box.height > innerHeight - top ? box.top <= top + 13 : box.bottom <= innerHeight + 1);
           if (visible) landed ??= now;
           else landed = undefined;
           if (landed !== undefined && now - landed >= 180) resolve();
