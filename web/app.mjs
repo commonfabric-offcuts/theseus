@@ -7936,6 +7936,7 @@ async function initialize() {
     published: (editor, item, timing) => { placeSubmittedWriting(editor, item).then(placed => {
       if (placed) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
       else timingCall(timing, 'finish', 'incomplete', 'retired');
+      forYouWindow?.syncPoppedOut();
     }); if (inline.editor === editor) inline.published(item); cardReplies?.published(editor, item); mentionNotices?.published(editor, item); forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); },
     activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
     closed: presentation => {
@@ -10288,7 +10289,7 @@ async function openForYouWindow() {
     isPoppedOut: item => Boolean(
       messageWindows && item.topic_id === topic?.id && messageWindows.isPoppedOut(sourceOf(item))
     ),
-    isAnswered: (item, { ignoreThumb = false } = {}) => {
+    isAnswered: (item, { ignoreThumb = false, listReadPending = false } = {}) => {
       if (item.topic_id !== topic?.id) return false;
       const id = sourceOf(item);
       if (questionStates?.closed.has(id) || questionStates?.removed.has(id)) return true;
@@ -10298,12 +10299,16 @@ async function openForYouWindow() {
               (sub.sourceRef?.revision != null && sub.sourceRef.revision < item.wait.revision) ||
               questionStates?.removed.has(sub.receipt?.result?.message_id)) continue;
           const writing = sub.snapshot, sent = feedMessages().get(sub.receipt?.result?.message_id);
-          // The server classifies a default reply. Its intent is known after the message is read back.
-          if (writing?.intent === 'reply_default' && !sent) continue;
+          if (writing?.part || (item.wait.ask_id && item.wait.go_ahead)) continue;
+          // The server classifies a default reply. Keep the existing row hidden after Undo
+          // until its canonical intent or a list read begun after Undo resolves the ambiguity.
+          if (writing?.intent === 'reply_default' && !sent) {
+            if (listReadPending) return true;
+            continue;
+          }
           const intent = sent ? sent.intent : writing?.intent;
           const recipients = sent?.addressees ?? writing?.addressees;
-          if (writing?.part || (item.wait.ask_id && (item.wait.go_ahead ||
-              (intent === 'ask' && recipients?.includes(item.wait.author_id))))) continue;
+          if (item.wait.ask_id && intent === 'ask' && recipients?.includes(item.wait.author_id)) continue;
           if (sub.receipt?.result?.whisper && !recipients?.includes(item.wait.author_id)) continue;
           return true;
         }

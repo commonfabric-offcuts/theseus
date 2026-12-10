@@ -19,6 +19,11 @@ const cases = [
 ];
 
 const results = [];
+
+async function waitForHeld(page, routes, description) {
+  for (let attempt = 0; attempt < 150 && !routes.length; attempt++) await page.waitForTimeout(50);
+  assert.ok(routes.length, 'Did not intercept ' + description);
+}
 for (const { label, scheme } of cases.filter(item => item.label.includes(filter))) {
   const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
@@ -164,12 +169,9 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     // before the for_you read completes: the answered row must stay hidden and the count must not jump back up.
     const heldForYou = [];
     let holdingForYou = true;
-    let markForYouHeld;
-    const forYouReadHeld = new Promise(resolve => { markForYouHeld = resolve; });
     const holdForYou = async route => {
       if (holdingForYou && route.request().postDataJSON()?.name === 'for_you') {
         heldForYou.push(route);
-        markForYouHeld();
         return;
       }
       await route.continue();
@@ -182,7 +184,8 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
       return body?.status === 'committed';
     });
     await targetWindow.getByRole('button', { name: /^First\b/ }).click();
-    await Promise.all([choiceCommitted, forYouReadHeld]);
+    await choiceCommitted;
+    await waitForHeld(page, heldForYou, 'the choice refresh');
     await targetWindow.locator('.message-window-close').click();
     await targetWindow.waitFor({ state: 'detached' });
 
@@ -254,11 +257,9 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
 
     const heldThumbForYou = [];
     let holdingThumbForYou = true;
-    let notifyThumbForYouHeld = null;
     const holdThumbForYou = async route => {
       if (holdingThumbForYou && route.request().postDataJSON()?.name === 'for_you') {
         heldThumbForYou.push(route);
-        notifyThumbForYouHeld?.();
         return;
       }
       await route.continue();
@@ -299,10 +300,10 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await firstRow.locator('button.for-you-pop').click();
     await firstWindow.waitFor();
     await count(afterChoiceNum - 1);
-    const nextForYouHeld = new Promise(resolve => { notifyThumbForYouHeld = resolve; });
     const finalThumbCommitted = waitThumbCommit(true);
     await firstWindow.locator('.message-window-thumbs button[data-react="thumb"]').click();
-    const [thumbRes] = await Promise.all([finalThumbCommitted, nextForYouHeld]);
+    const thumbRes = await finalThumbCommitted;
+    await waitForHeld(page, heldThumbForYou, 'the thumb refresh');
     const thumbJson = await thumbRes.json();
     assert.equal(thumbJson.result.answered, true, 'thumb on non-go-ahead Ask commits with answered: true');
     await firstWindow.locator('.message-window-close').click();
@@ -335,13 +336,12 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
 
     holdingThumbForYou = true;
     await page.route('**/api/view', holdThumbForYou);
-    const writtenForYouHeld = new Promise(resolve => { notifyThumbForYouHeld = resolve; });
     const writtenThumb = waitThumbCommit(true);
     const thumbButton = writtenWindow.locator('.message-window-thumbs button[data-react="thumb"]');
     await thumbButton.click();
     const writtenThumbReceipt = await (await writtenThumb).json();
     assert.equal(writtenThumbReceipt.result.answered, true);
-    await writtenForYouHeld;
+    await waitForHeld(page, heldThumbForYou, 'the refresh before the written reply');
     await thumbButton.and(writtenWindow.locator('[aria-pressed="true"]:not(:disabled)')).waitFor();
 
     await writtenWindow.getByRole('button', { name: 'Reply', exact: true }).click();
@@ -349,6 +349,17 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     const words = 'Thanks.';
     await editor.getByRole('textbox', { name: 'Reply', exact: true }).fill(words);
     await editor.locator('[data-save="saved"]').waitFor();
+    const heldCanonical = [];
+    let holdingCanonical = true;
+    const holdCanonical = async route => {
+      const request = route.request().postDataJSON();
+      if (holdingCanonical && request?.name === 'topic_messages' && request.args?.topic_id === 't1') {
+        heldCanonical.push(route);
+        return;
+      }
+      await route.fallback();
+    };
+    await page.route('**/api/view', holdCanonical);
     const replyCommands = [];
     const watchReply = response => {
       const command = response.url().endsWith('/api/command');
@@ -378,7 +389,9 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await editor.waitFor({ state: 'hidden' });
     const [published] = await fixture.control({ method: 'agent-day-composed', body: words });
     assert.equal(published.reply_to, writtenAsk);
-    assert.equal(published.intent, 'tell', 'Core classified the reply as an answer rather than an Ask-back');
+    assert.equal(published.intent, 'tell', 'Core classified the reply as a Tell');
+    await waitForHeld(page, heldCanonical, 'the confirmed reply’s canonical message read');
+    assert.equal(await page.locator(`#messages [data-id="${replyReceipt.result.message_id}"]`).count(), 0);
 
     await thumbButton.and(writtenWindow.locator('[aria-pressed="true"]')).waitFor();
     const writtenUndo = waitThumbCommit(false);
@@ -395,6 +408,9 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
       rows: [...window.querySelectorAll('.for-you-list-row')].map(row => ({ id: row.dataset.dossier, hidden: row.hidden })),
     }));
     assert.equal(heldState.label, `For you · ${afterChoiceNum - 1}`, JSON.stringify({ writtenAsk, heldState, heldRoots }));
+    holdingCanonical = false;
+    for (const route of heldCanonical.splice(0)) await route.continue();
+    await page.unroute('**/api/view', holdCanonical);
     holdingThumbForYou = false;
     const writtenListRefreshed = page.waitForResponse(res => res.url().endsWith('/api/view')
       && res.request().postDataJSON()?.name === 'for_you');

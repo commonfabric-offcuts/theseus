@@ -43,6 +43,8 @@ export class ForYouWindow {
     this.rows = new Map();
     this.thumbAnswers = new Map();
     this.actionEpoch = 0;
+    this.readEpoch = 0;
+    this.readRows = new Set();
     this.count = 0;
     this.serial = 0;
     this.reload = reloader(async () => {
@@ -160,7 +162,9 @@ export class ForYouWindow {
     const thumb = this.thumbState(item);
     if (thumb?.thumbed && (item.wait.ask_id ? thumb.answered : true)) return true;
     // Undo invalidates the cached thumb, while a separate answer still stands.
-    return Boolean(this.isAnswered(item, { ignoreThumb: thumb?.thumbed === false }));
+    const ignoreThumb = thumb?.thumbed === false;
+    const listReadPending = ignoreThumb && thumb.epoch > this.readEpoch;
+    return Boolean(this.isAnswered(item, { ignoreThumb, listReadPending }));
   }
 
   excludedRow(item) {
@@ -204,8 +208,10 @@ export class ForYouWindow {
     if (!same()) return;
     if (!Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
     const next = cursor === null ? new Map() : new Map(this.rows);
+    const readRows = cursor === null ? new Set() : this.readRows;
     for (const item of answer.items) {
       const id = rowId(item);
+      readRows.add(id);
       const old = this.rows.get(id);
       if (old?.result) {
         next.set(id, old);
@@ -226,6 +232,7 @@ export class ForYouWindow {
       }
     }
     if (cursor === null) {
+      this.readEpoch = startedEpoch;
       for (const [id, thumb] of this.thumbAnswers) {
         if (thumb.epoch > startedEpoch) continue;
         if (thumb.thumbed || ![...next.values()].some(row => waitSource(row.item) === id && this.isAnswered(row.item))) {
@@ -235,6 +242,7 @@ export class ForYouWindow {
     }
     this.count = answer.count;
     this.readRoot = root;
+    this.readRows = readRows;
     this.cursor = answer.next_cursor;
     this.rows = next;
     this.fenced = false;
@@ -421,7 +429,7 @@ export class ForYouWindow {
     const visible = unansweredRows.filter(row => row.item.release || !this.isPoppedOut(row.item));
     // The total still includes a just-opened dossier until its excluded read lands.
     const currentRow = this.rows.get(this.root);
-    const newlyExcluded = this.root !== this.readRoot && currentRow && !currentRow.result && !currentRow.superseded ? 1 : 0;
+    const newlyExcluded = this.root !== this.readRoot && currentRow && !currentRow.result && this.readRows.has(this.root) ? 1 : 0;
     const excludedCount = activeRows.length - visible.length + newlyExcluded;
     const poppedCount = unansweredRows.length - visible.length;
     const settling = [...this.rows.values()].some(row => row.result);

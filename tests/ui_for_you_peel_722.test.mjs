@@ -35,6 +35,7 @@ function makeEnv(items) {
   const popped = new Set();
   const answered = new Set();
   const cachedThumb = new Set();
+  const unclassified = new Set();
   const calls = [];
   let readImpl = async () => answer;
   let answer = { count: items.length, next_cursor: null, items };
@@ -60,15 +61,16 @@ function makeEnv(items) {
       return true;
     },
     isPoppedOut: item => item.topic_id === 't1' && popped.has(item.wait.ask_id ?? item.wait.message_id),
-    isAnswered: (item, { ignoreThumb = false } = {}) => {
+    isAnswered: (item, { ignoreThumb = false, listReadPending = false } = {}) => {
       const id = item.wait.ask_id ?? item.wait.message_id;
-      return item.topic_id === 't1' && (answered.has(id) || (!ignoreThumb && cachedThumb.has(id)));
+      return item.topic_id === 't1' && (answered.has(id) || (!ignoreThumb && cachedThumb.has(id)) ||
+        (listReadPending && unclassified.has(id)));
     },
     changed: () => {},
     dismissed: new Map(),
     notice: error => { throw error; },
   });
-  return { doc, win, layer, fy, popped, answered, cachedThumb, calls, timers, setAnswer: next => { answer = next; }, setRead: fn => { readImpl = fn; } };
+  return { doc, win, layer, fy, popped, answered, cachedThumb, unclassified, calls, timers, setAnswer: next => { answer = next; }, setRead: fn => { readImpl = fn; } };
 }
 
 function dispatch(target, type, props = {}) {
@@ -456,5 +458,24 @@ test('opening a dossier adjusts the count while its excluding read is held', asy
   env.setAnswer({ count: 1, next_cursor: null, items: [items[1]] });
   await env.fy.load();
   assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.dispose();
+});
+
+test('a read issued after Undo can confirm that an unclassified reply left the wait open', async () => {
+  const items = sampleItems();
+  const env = makeEnv(items);
+  await env.fy.load();
+  env.popped.add('m1');
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 1, answered: true }, 1);
+  env.unclassified.add('m1');
+  env.fy.noteThumb({ message_id: 'm1', thumbed: false, thumb_revision: 2, answered: false }, 1);
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.rows.get('r1').element.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  await env.fy.load();
+  assert.equal(env.fy.rows.get('r1').element.hidden, false, 'the fresh list can confirm the Ask still waits');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
   env.fy.dispose();
 });
