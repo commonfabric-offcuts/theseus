@@ -91,19 +91,25 @@ for (const [width, engine] of quietFilter ? [] : phoneSizes) {
 for (const [width, engine] of phoneSizes) {
   const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
   try {
-    for (const kind of ['quiet-wait', 'quiet-release']) {
+    for (const kind of ['quiet-wait', 'quiet-paged', 'quiet-release']) {
       if (quietFilter && kind !== quietFilter) continue;
       const release = kind === 'quiet-release';
+      const paged = kind === 'quiet-paged';
       const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
       const fixture = fixtureControl(child);
       try {
         const { origin } = await fixture.control({ method: 'ready' });
         const seed = await fixture.control(release ? { method: 'for-you-outcome', release_only: true }
-          : { method: 'for-you-quiet-wait' });
+          : { method: 'for-you-quiet-wait', sibling_waits: paged });
         const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true,
           reducedMotion: 'reduce' });
         page.setDefaultTimeout(8000);
         await page.addInitScript(() => { HTMLDialogElement.prototype.showModal = undefined; });
+        let heldOutline = false;
+        if (paged) await page.route('**/api/view', route => {
+          if (route.request().postDataJSON()?.name !== 'workspaces') return route.continue();
+          heldOutline = true;
+        });
         await page.goto(origin + '/?topic=' + (release ? seed.other_topic : 't1'));
         const name = release ? 'For you: 1 release notice elsewhere' : 'For you: 1 elsewhere';
         const chip = page.getByRole('button', { name, exact: true });
@@ -120,8 +126,13 @@ for (const [width, engine] of phoneSizes) {
         assert.equal(response.request().headers()['x-aim-read-class'], 'foreground');
         const { items } = await response.json();
         const destination = release ? items.find(row => row.release?.item === seed.item) : items[0];
-        assert.ok(destination, 'the Everywhere read returns the advertised work');
-        if (!release) assert.equal(destination.wait.ask_id, seed.source);
+        assert.ok(destination, 'the foreground read returns the advertised work');
+        if (!release) assert.equal(destination.wait.ask_id, seed.source,
+          'the outside question is chosen even when newer sibling waits fill an unfiltered page');
+        if (paged) assert.equal(heldOutline, true);
+        const { args } = response.request().postDataJSON();
+        assert.equal(args.exclude_workspace_id, release ? 'for-you-build' : 'w1');
+        if (release) assert.equal(args.release_only, true);
         const message = release ? destination.root_id : seed.source;
         await page.waitForURL(url => url.searchParams.get('topic') === destination.topic_id &&
           url.searchParams.get('message') === message && url.searchParams.get('land') === (release ? 'dossier' : 'question'));

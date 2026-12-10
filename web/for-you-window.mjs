@@ -557,15 +557,19 @@ export class ForYouWindow {
   }
 
   async openQuietWork(opener, { elsewhere = 0, releases: localReleases = 0 }, current) {
-    const read = releases => this.read(this.readArgs(null, { workspace: null, releases }), this.listeners.signal, true, current);
-    let { items } = await read(!elsewhere);
+    const outside = Boolean(elsewhere || !localReleases);
+    const read = async ({ outsideOnly = false, releases = true, releaseOnly = false } = {}) => {
+      const args = this.readArgs(null, { workspace: null, releases });
+      if (outsideOnly) args.exclude_workspace_id = this.workspace;
+      if (releaseOnly) args.release_only = true;
+      const { items } = await this.read(args, this.listeners.signal, true, current);
+      return items[0];
+    };
+    let item = await read({ outsideOnly: outside, releases: !elsewhere, releaseOnly: !elsewhere });
+    // The advertised kind may settle before the press. Still try other outside work first.
+    if (!item && outside && current()) item = await read({ outsideOnly: true });
+    if (!item && current()) item = await read();
     if (!current()) return;
-    // An advertised Ask may settle before the press while a release notice remains.
-    if (elsewhere && !items.length) ({ items } = await read(true));
-    if (!current()) return;
-    const preferred = elsewhere ? items : items.filter(item => item.release);
-    const outside = (elsewhere || !localReleases) && preferred.find(item => item.workspace_id !== this.workspace);
-    const item = outside || preferred[0] || items[0];
     if (!item) return this.notice('Nothing needs you now.');
     return this.navigate(dossierTarget(item), item.title, opener);
   }

@@ -130,6 +130,7 @@ test('the quiet phone fallback still reaches an outside release when the adverti
     title: 'Released work', wait: { message_id: root }, release: { item: 2, number: 7 },
   });
   const local = release('local', 'local-root'), outside = release('elsewhere', 'outside-root');
+  let outsideAvailable = true;
   const panel = Object.assign(Object.create(ForYouWindow.prototype), {
     workspace: 'local',
     dismissed: new Map([['dismissed-root', 2]]),
@@ -138,7 +139,8 @@ test('the quiet phone fallback still reaches an outside release when the adverti
       reads.push(args);
       assert.equal(foreground, true);
       assert.equal(signal, this.listeners.signal);
-      return { items: args.releases ? [local, outside] : [] };
+      const rows = args.releases ? [local, ...(outsideAvailable ? [outside] : [])] : [];
+      return { items: rows.filter(row => row.workspace_id !== args.exclude_workspace_id) };
     },
     navigate: (...args) => destinations.push(args),
     notice: text => assert.fail(text),
@@ -148,12 +150,16 @@ test('the quiet phone fallback still reaches an outside release when the adverti
   const current = () => true;
   await panel.openQuietWork(opener, { elsewhere: 1 }, current);
   await panel.openQuietWork(opener, { elsewhereReleases: 1 }, current);
-  assert.deepEqual(reads.map(args => [args.workspace_id, args.releases, args.dismissed]), [
-    [undefined, false, { 'dismissed-root': 2 }],
-    [undefined, true, { 'dismissed-root': 2 }],
-    [undefined, true, { 'dismissed-root': 2 }],
+  outsideAvailable = false;
+  await panel.openQuietWork(opener, { elsewhere: 1 }, current);
+  const saved = { window: true, exclude_workspace_id: 'local', dismissed: { 'dismissed-root': 2 } };
+  assert.deepEqual(reads, [
+    { ...saved, releases: false }, { ...saved, releases: true }, { ...saved, releases: true, release_only: true },
+    { ...saved, releases: false }, { ...saved, releases: true },
+    { window: true, releases: true, dismissed: { 'dismissed-root': 2 } },
   ]);
-  assert.deepEqual(destinations, Array.from({ length: 2 }, () => [
-    { kind: 'topic', id: 'elsewhere-topic', message: 'outside-root', land: 'dossier' }, 'Released work', opener,
-  ]));
+  const reached = (topic, message) => [{ kind: 'topic', id: topic, message, land: 'dossier' }, 'Released work', opener];
+  assert.deepEqual(destinations, [
+    reached('elsewhere-topic', 'outside-root'), reached('elsewhere-topic', 'outside-root'), reached('local-topic', 'local-root'),
+  ]);
 });
