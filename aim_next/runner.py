@@ -897,17 +897,32 @@ class Runner:
         due_ms has not yet come by Core's clock."""
         _bounded(due_ms, 0, 9223372036854775807, "due_ms")
         from .store import _connect
+        from . import owner_wait_notices
         try:
             with self._authority.shared() as fence:
                 db, _ = _connect(self.path, write=True)
                 try:
+                    now = delivery._now_ms()
+                    notice = self._read_owner_wait_notices(db, fence, now) if due_ms <= now else None
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
                     self._check_instance(db)
                     now = delivery._now_ms()
+                    advanced_notice = posted_notice = False
+                    if notice is not None and due_ms <= now:
+                        snapshot, owner_due, drafts = notice
+                        if owner_due <= now and owner_wait_notices.deadline(db) == owner_due:
+                            # A change to a wait or its audience invalidates the whole draft.
+                            # Retry through the same Health clock without projecting under this lock.
+                            if self._commit_seq(db) == snapshot:
+                                posted_notice = self._publish_owner_wait_notices(db, drafts)
+                                owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
+                            else:
+                                owner_wait_notices.schedule(db, now + 1000)
+                            advanced_notice = True
                     if due_ms > now:
                         status = "early"
-                    elif self._health_commit(db, now, always=False):
+                    elif self._health_commit(db, now, always=advanced_notice, owner_notice_posted=posted_notice):
                         db.commit()
                         status = "settled"
                     else:
