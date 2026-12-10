@@ -1808,10 +1808,20 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
   grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
-  display:flex;flex-direction:column;gap:.45rem;overflow-wrap:anywhere;background:#080909
+  --message-window-gap:.45rem;
+  display:flex;flex-direction:column;gap:var(--message-window-gap);overflow-wrap:anywhere;background:#080909
 }
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
+:is(#messages,.message-window-body)[style*="--sent-room-start"]::before{
+  content:"";display:block;flex:none;height:var(--sent-room-start)
+}
+:is(#messages,.message-window-body)[style*="--sent-room-end"]::after{
+  content:"";display:block;flex:none;height:var(--sent-room-end)
+}
+.message-window-body[style*="--sent-room-start"]::before{margin-block-end:calc(-1 * var(--message-window-gap))}
+.message-window-body[style*="--sent-room-end"]::after{margin-block-start:calc(-1 * var(--message-window-gap))}
 .message-window-body>[data-floating-entry]{flex:none;margin:0;min-inline-size:0}
+.message-window-body>.pending-send{flex:none;margin-inline:.45rem}
 .message-window[data-window-message]>.message-window-body>[data-floating-entry]:not([data-floating-root]){
   inline-size:auto;margin-inline:.45rem
 }

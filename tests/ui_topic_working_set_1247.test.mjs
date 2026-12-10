@@ -6,7 +6,7 @@ import { DossierHeads } from '../web/stack-order.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
 import { stackState, forgetStackMessages, drawn, arrangeStacks, fillFrom } from '../web/reply-stacks.mjs';
-import { paintPendingSends, adoptPendingSend } from '../web/pending-sends.mjs';
+import { paintPendingSends, adoptPendingSend, pendingSendReplyTo } from '../web/pending-sends.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -222,7 +222,7 @@ test('1247 focus, edit, Reader, held press and exact placing receipt consume pro
     reader: { source: { source_ref: { kind: 'message', id: 'reader' } } }, registry: { current: null, sessions: new Map([['reply', { editor: { submissions: [
       { id: 'placing', status: 'confirmed', receipt: { result: { message_id: 'placed' } } }, { id: 'old', status: 'confirmed', receipt: { result: { message_id: 'old-sent' } } }, { id: 'unknown', status: 'unknown' }] } }]]) },
     messageEdit: { id: 'edit' }, menu: null, views: { messages: new Map([['m1', item(1)]]) }, listActAnchor: null, anchorHold: null,
-    pendingSendCard: id => id === 'placing' };
+    pendingSendCard: id => id === 'placing', pendingSendReplyTo, writtenMessageId: () => null };
   const getOptions = appFunctions('function topicWindowOptions', 'function queueWindowEvictions', env, 'topicWindowOptions');
   const options = getOptions();
   assert.deepEqual([...options.pins], ['target', 'm1', 'reader', 'edit', 'placed']); assert.equal(options.budget, 298);
@@ -251,7 +251,8 @@ test('1247 pending reply placement survives window pressure; actual adoption han
     const entries = new Map([['m1', r.list.querySelector('[data-id=m1]')], ['m2', parent]]);
     const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries, halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
       reader: null, registry: { cards: new Map(), current: null, sessions: new Map([['writing', { editor }]]) }, messageEdit: null, menu: null,
-      views: null, listActAnchor: null, anchorHold: null, pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
+      views: null, listActAnchor: null, anchorHold: null, pendingSendReplyTo, writtenMessageId: () => null,
+      pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
     Object.assign(env, { windowEvictions: new Set(), newAbove: new Set(), coldArrivals: null, halfShown: new Set(), atMiddle: new Set(), openedIds: new Set(),
       dropCardDocuments: entry => assert.notEqual(entry, local), dropCardImages: entry => assert.notEqual(entry, local), cardScroll: null, cardIn: entry => entry,
       cardObserver: null, middleObserver: null, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null, forgetStackMessages, $: () => r.list, stackFeed: null });
