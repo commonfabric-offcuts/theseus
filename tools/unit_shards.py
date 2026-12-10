@@ -286,6 +286,7 @@ def jobs(root, weights):
     for name in ('node-units', 'deploy-refusals'):
         timeout = math.ceil((config['minutes'][name] + config['setup_minutes']) * 1.5)
         if name == 'deploy-refusals':
+            # Give slow deploy-refusals runs at least ten minutes on the runner.
             timeout = max(10, timeout)
         result.append({'name': name, 'steps': name, 'timeout': timeout})
     return result
