@@ -38,11 +38,6 @@ dialog#reader[open]:not([data-card-reply]){
   .reading-pane{padding:.8rem 1.25rem 0}
   .reading-pane article{font-size:.95rem;line-height:1.6}
 
-  /* The stacked reading line uses the action slot for the source thumb.
-     Reveal Send when the line expands to writing, including with a mouse. */
-  &[data-layout=stacked] #reader-composer[data-compose=line]>.compose-send{display:none}
-
-
 }
 /* The writing, wherever a reply is written: the Reader's reply and the inline reply on a message card share one
    grammar, the pencil sheet's (the card reply is the same composer, cloned per card in card-replies.mjs). */
@@ -62,9 +57,9 @@ dialog#reader[open]:not([data-card-reply]){
     & .draft-tag{display:none}
     &>.plus-button{align-self:center;width:1.75rem;min-width:1.75rem;height:1.75rem;min-height:0;padding:0;border:0;border-radius:.4rem;background:transparent;font-size:1.1rem;color:var(--sheet-quiet)}
     &>.plus-button:hover{background:var(--soft);color:var(--ink)}
-    &>.compose-send{align-self:center;min-height:0;height:1.85rem;margin:0;padding:0 .7rem 0 .8rem;border-radius:.45rem;font-size:.8rem;font-weight:650;display:inline-flex;align-items:center;gap:.45rem}
-    &>.compose-send>[aria-hidden=true]{font-size:.72rem;font-weight:500;opacity:.7}
-    &>.taller-field,& .taller-field{color:var(--sheet-quiet)}
+    & .compose-actions>.compose-send{align-self:center;min-height:0;height:1.85rem;margin:0;padding:0 .7rem 0 .8rem;border-radius:.45rem;font-size:.8rem;font-weight:650;display:inline-flex;align-items:center;gap:.45rem}
+    & .compose-actions>.compose-send>[aria-hidden=true]{font-size:.72rem;font-weight:500;opacity:.7}
+    & .taller-field{color:var(--sheet-quiet)}
 
     /* Its head: who sees it as the sheet's chip, the line it makes in quiet words, the save a dot. */
     &>.compose-head{gap:.5rem;margin-bottom:.2rem}
@@ -116,14 +111,13 @@ dialog#reader[open]:not([data-card-reply]){
   /* Return and ⌘ Return are on the Send button's face; the hint line goes, as in the sheet. */
   &>[id$=writing-hint]{display:none!important}
   /* On a message card: the same card, inside the message, with its × and its height toggle as quiet square controls. */
-  &.card-reply-composer{margin:.6rem 0 0;padding:.4rem .55rem .45rem .45rem;grid-template-columns:1.75rem 1.75rem minmax(0,1fr) auto;column-gap:.3rem;
+  &.card-reply-composer{margin:.6rem 0 0;padding:.4rem .55rem .45rem .45rem;column-gap:.3rem;
     background:color-mix(in srgb,var(--ink) 4%,var(--panel))}
   &.card-reply-composer>.compose-head{padding:0 2rem 0 .3rem;margin-bottom:.15rem}
   &.card-reply-composer>.card-reply-close{top:.4rem;right:.45rem;width:var(--sheet-chip-h);height:var(--sheet-chip-h);min-height:0;padding:0;border-radius:.4rem;font-size:.95rem;line-height:1;color:var(--sheet-quiet)}
   &.card-reply-composer>.card-reply-close:hover{background:var(--soft);color:var(--ink)}
-  &.card-reply-composer>.reply-height{align-self:center;width:1.75rem;height:1.75rem;min-height:0;border:0;border-radius:.4rem;background:transparent;font-size:.9rem;color:var(--sheet-quiet)}
-  &.card-reply-composer>.reply-height:hover{background:var(--soft);color:var(--ink)}
-  &.card-reply-composer>.compose-send{margin-left:.35rem}
+  &.card-reply-composer .reply-height{align-self:center;width:1.75rem;height:1.75rem;min-height:0;border:0;border-radius:.4rem;background:transparent;font-size:.9rem;color:var(--sheet-quiet)}
+  &.card-reply-composer .reply-height:hover{background:var(--soft);color:var(--ink)}
 }
 /* The wide layout's writing column is its own card already; the reply card fills it. */
 /* Its card sits inside the column with a margin all round, so it is that much shorter than the column; the Send button

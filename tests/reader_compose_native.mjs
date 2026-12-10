@@ -497,22 +497,19 @@ async function run() {
       measured.push({ engine, shape: 'phone', scheme, state: 'writing a long reply, keyboard up', ...long });
       assert.ok(long.lines >= 7, `phone writing a long reply with the keyboard up shows ${long.lines} lines`);
       await shot(p, 'writing-long');
-      // The taller-field toggle: one press gives the writing more room, the
-      // writing keeps the focus (and the keyboard), and a second press puts
-      // the field back as it was.
+      // A long draft expands itself. The toggle brings it back to the compact
+      // cap with the keyboard still on the writing, then expands it again.
       const field = () => p.evaluate(() => ({ height: Math.round(document.querySelector('#writing-body').getBoundingClientRect().height),
         pressed: document.querySelector('#taller-field').getAttribute('aria-pressed'), focus: document.activeElement?.id }));
-      const short = await field();
-      assert.equal(short.pressed, 'false', 'the field starts at its own height');
+      const tall = await field();
+      assert.equal(tall.pressed, 'true', 'long writing expands the field automatically');
       await press(p, '#taller-field');
-      await until(p, h => document.querySelector('#writing-body').getBoundingClientRect().height > h * 2, 'the field taller', short.height)
-        .catch(async error => assert.fail(`${error.message}: ${JSON.stringify([short, await field()])}`));
-      assert.deepEqual({ ...await field(), height: undefined }, { height: undefined, pressed: 'true', focus: 'writing-body' }, 'taller, and still writing');
-      await shot(p, 'writing-tall');
+      await until(p, h => document.querySelector('#writing-body').getBoundingClientRect().height < h, 'the field compact', tall.height);
+      assert.deepEqual({ ...await field(), height: undefined }, { height: undefined, pressed: 'false', focus: 'writing-body' }, 'compact, and still writing');
+      await shot(p, 'writing-compact');
       await press(p, '#taller-field');
-      await until(p, h => Math.round(document.querySelector('#writing-body').getBoundingClientRect().height) === h, 'the field back to its height', short.height)
-        .catch(async error => assert.fail(`${error.message}: ${JSON.stringify([short, await field()])}`));
-      assert.deepEqual(await field(), short, 'a second press puts the field back');
+      await until(p, h => Math.round(document.querySelector('#writing-body').getBoundingClientRect().height) === h, 'the expanded height', tall.height);
+      assert.deepEqual(await field(), tall, 'a second press puts the field back');
       // The who panel takes the keyboard's place at its height.
       await press(p, '#who-chip');
       await keyboardDown(p);
@@ -621,9 +618,8 @@ async function run() {
       await shot(p, 'reading');
       // 👍 is on the quiet line; with nothing written Send is dimmed and 👍 stands beside it, until a word is typed.
       const thumb = () => p.evaluate(() => document.querySelector('#thumb-source').getClientRects().length > 0);
-      // Where the field is across, and where 👍 starts while it shows.
-      const across = () => p.evaluate(() => { const f = document.querySelector('#reader-composer>.field-box').getBoundingClientRect(), t = document.querySelector('#thumb-source');
-        return { x: Math.round(f.left), width: Math.round(f.width), thumb: t.getClientRects().length ? Math.round(t.getBoundingClientRect().left) : null }; });
+      const across = () => p.evaluate(() => { const f = document.querySelector('#reader-composer>.field-box').getBoundingClientRect();
+        return { x: Math.round(f.left), width: Math.round(f.width) }; });
       assert.equal(await thumb(), true, '👍 on the quiet line');
       const line = await across();
       await press(p, '#writing-body');
@@ -631,18 +627,16 @@ async function run() {
       const empty = await p.evaluate(() => { const send = document.querySelector('#send-reply'); return { dim: send.disabled || send.getAttribute('aria-disabled') === 'true', opacity: Number(getComputedStyle(send).opacity) }; });
       assert.ok(empty.dim && empty.opacity < 1, `with nothing written Send is dimmed (${JSON.stringify(empty)})`);
       assert.equal(await thumb(), true, 'with nothing written 👍 is beside Send');
+      assert.equal(await p.evaluate(() => {
+        const thumb = document.querySelector('#thumb-source'), field = document.querySelector('#writing-body');
+        return thumb.getBoundingClientRect().bottom <= field.getBoundingClientRect().top + 1;
+      }), true, '👍 sits above the field while writing');
       const unwritten = await across();
       await type(p, 'Thanks, reading it now.');
       assert.equal(await thumb(), false, '👍 goes once words are typed');
-      // The field makes room for 👍 only where 👍 shares its row, so the first word never moves it in Wide.
       const typed = await across();
-      if (shape === 'wide') {
-        assert.deepEqual([line, unwritten].map(({ x, width }) => ({ x, width })), [typed, typed].map(({ x, width }) => ({ x, width })),
-          `side by side, the field is the column's width on the line, writing with nothing written, and with words (${JSON.stringify([line, unwritten, typed])})`);
-      } else {
-        assert.ok(unwritten.x + unwritten.width <= unwritten.thumb, `stacked, with nothing written the field ends before 👍 (${JSON.stringify(unwritten)})`);
-        assert.ok(typed.x === unwritten.x && typed.x + typed.width > unwritten.thumb, `stacked, with words the field takes 👍's place (${JSON.stringify([unwritten, typed])})`);
-      }
+      assert.deepEqual(typed, unwritten, '👍 leaves the writing width unchanged');
+      if (shape === 'wide') assert.deepEqual(line, typed, 'the field keeps the column width while reading');
       assert.equal(await p.evaluate(() => document.querySelector('#send-reply').disabled), false, 'with words written Send can be pressed');
       const writing = await messageLines(p);
       measured.push({ engine, shape, scheme, state: 'writing', ...writing });
@@ -2289,8 +2283,8 @@ async function runSizes() {
           assert.equal(m.choices, 1, `the refused image's choices are open: ${said}`);
           if (which === 'reader') assert.equal(m.notice, `Finish or remove the image ${HEIC.name} before sending.`, `the notice says why Send was refused: ${said}`);
         }
-        // Narrow, writing: the stacked Reader has ⤢; the floating sheet grows with its writing and needs none.
-        if (narrow && m.compose === 'writing') assert.equal(m.taller, which === 'reader', `⤢ ${which === 'reader' ? 'makes the Reader\'s field taller' : 'is not in the sheet, whose field grows with its writing'}: ${said}`);
+        // Long writing shows the height choice in either stacked composer.
+        if (narrow && m.compose === 'writing') assert.equal(m.taller, draft === 'a long draft', `the height toggle appears for long writing: ${said}`);
         return m;
       };
       const fill = async (which, field, plus, tile) => {

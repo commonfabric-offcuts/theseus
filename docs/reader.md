@@ -189,8 +189,9 @@ A press or Tab into the field makes it the composer:
   👍 and the line's Draft tag read one rule, whether anything is written
   (words or an image, `web/editor.mjs` `written`): who the reply goes to,
   how it asks and where it is posted are not writing, so choosing them, or
-  moving the reply to the conversation, never hides 👍. In Wide, 👍 is on
-  the row under the field, so the field keeps the column's width either way.
+  moving the reply to the conversation, never hides 👍. While writing, 👍
+  and Send sit in the recipient row, and the field keeps its width as 👍
+  comes and goes.
   A 👍 given here or on the quiet line is a reply of one thumb: once Core
   holds it the Reader closes, as after Send, keeping what the reply holds
   (who it goes to and how) for the next time the message opens. A 👍 Core
@@ -198,10 +199,12 @@ A press or Tab into the field makes it the composer:
   leaves the Reader as it is.
   Send stands clear of the field, so a touch between them never sends.
 
-The field grows with its writing, then scrolls: up to four lines on a laptop
-and three on a phone, where a toggle makes it taller, so the message keeps
-its room however long the reply. Wide gives the reply a whole column, and
-the New message sheet the whole sheet ("Size", below).
+The reply field takes the width beside +. Send and the height toggle sit
+to the right of the save status, and attachments sit above the text. The
+field grows as needed up to its expanded height, then scrolls. Use the
+height toggle to shrink it to its compact height. That choice stays with
+the draft until its text is cleared or sent. Wide gives the reply a whole
+column with its own scrolling field.
 Escape, a press outside, or opening another message folds the composer back
 to its line; the writing is kept. Showing the same message again (choosing
 In, adopting a saved version, its access checked) is no move: the composer,
@@ -283,8 +286,9 @@ unblurred page (items 673, 670, 671). Its field starts at one line and grows
 with the text up to twelve lines or 40% of the window, then scrolls. It
 shrinks again as text is removed. The sheet fits its contents and never
 exceeds the visible window, keeping .75rem above on a phone and 1.5rem
-around it on a laptop. Its who and + panels open inside it. It needs no
-taller toggle. The inline who panel uses small gaps and padding, and takes
+around it on a laptop. Its who and + panels open inside it. The height
+toggle in the recipient row can keep the text field compact. The inline
+who panel uses small gaps and padding, and takes
 only its content height on a phone (item 672); touch targets remain 44px.
 The Reader's own who panel and the separate phone naming sheet keep their
 existing layout. A Notebook page sharing the dialog keeps its full-height
@@ -299,7 +303,7 @@ composer inside the sheet. Every row above the field keeps its whole height,
 so no row is drawn over another, and the field keeps one line. What has
 focus shows: a press brings it into view as any focus does, and as the
 keyboard comes up the composer the field is typed in scrolls itself, and
-only itself, to bring the field, with Send on its row, back into view
+only itself, to bring the field back into view
 (`web/compose-bar.mjs`, which reads the keyboard). A composer that does not
 scroll (side by side, or in a wider window, a phone turned sideways among
 them) is not moved, and the Reader, which clips what is past it, is never

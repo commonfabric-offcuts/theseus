@@ -137,7 +137,7 @@ export class InlineComposer {
       back: [this.$('recipient-back'), this.$('recipient-done')], named: this.$('recipient-named'), add: name => this.addName(name),
       names: () => this.editor?.draft.addressees ?? [] };
     this.bar = new ComposeBar({ root: this.root, field: this.field, notice: this.$('notice'), panels: { who: this.$('who-panel'), plus: this.$('plus-panel') },
-      openers: { who: this.$('who-chip'), plus: this.$('plus-button') }, taller: this.$('taller-field'), naming: this.naming });
+      openers: { who: this.$('who-chip'), plus: this.$('plus-button') }, taller: this.$('taller-field'), draftKey: () => this.editor?.key, naming: this.naming });
     // New message at the top of a topic page pops this composer up on its
     // own, ready to type; Escape, ✕ or a press outside puts it back in its
     // place in the feed, just above More (reply-stacks.mjs), its writing kept. Shown only where the composer is
@@ -672,7 +672,7 @@ export class InlineComposer {
       this.addressAgentDay(editor);
     }
     this.callbacks.edit(editor, p);
-    this.drawEditor(); this.bar.fit();
+    this.drawEditor();
     this.field.focus({ preventScroll: true });
     this.field.scrollTop = body ? this.field.scrollHeight : 0;
     this.paintStatus(); this.paintChoice();
@@ -690,6 +690,7 @@ export class InlineComposer {
       this.coverQuoteLabel.textContent = section ? `From the cover · ${section}` : '';
     }
     const caret = this.editor.draft.caret; this.field.setSelectionRange(caret.start, caret.end);
+    this.bar.fit();
   }
   // A failure goes to the notice as the error itself (lines.mjs).
   notice(what, p = this.presentation, editor = this.editor) {

@@ -130,10 +130,8 @@ export class CardReplies {
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
           close.textContent = '×'; close.title = 'Close, keeping the writing'; close.setAttribute('aria-label', 'Close reply, keeping the writing');
           close.onclick = () => this.close(id).catch(error => ui.notice(error)); root.append(close);
-          const taller = ui.$('taller-field'); root.insertBefore(taller, ui.$('plus-button'));
-          taller.classList.add('reply-height'); taller.setAttribute('aria-label', 'Double reply height'); taller.title = 'Double reply height';
-          const paintHeight = () => { const tall = root.hasAttribute('data-tall'); taller.firstElementChild.textContent = tall ? '⌄' : '⌃'; taller.title = tall ? 'Restore reply height' : 'Double reply height'; taller.setAttribute('aria-label', taller.title); };
-          row.paintHeight = paintHeight; taller.addEventListener('click', paintHeight); paintHeight();
+          ui.$('taller-field').classList.add('reply-height');
+          ui.bar.setTall(false);
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
           this.mount(() => {
             this.place(id, row);
@@ -195,7 +193,6 @@ export class CardReplies {
   hide(id, row, { focus = true } = {}) {
     row.p.hidden = true;
     this.closed.add(id); row.ui.bar.close(); row.ui.root.hidden = true; row.card.removeAttribute('data-card-reply');
-    row.ui.root.removeAttribute('data-tall'); row.ui.$('taller-field').setAttribute('aria-pressed', 'false'); row.paintHeight?.();
     if (focus) row.card.focus({ preventScroll: true }); this.changed(id); return true;
   }
   // Capture only the visible empty reply on which the action began. A later
