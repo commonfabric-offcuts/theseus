@@ -247,7 +247,8 @@ export class Editor {
   }
 
   bindDraftIdentity({ id, revision, generation }) {
-    Object.assign(this.draft, { id, revision, generation });
+    Object.assign(this.draft, { id, revision });
+    if (generation !== undefined) this.draft.generation = generation;
     this.refreshComposeHeight?.();
   }
 

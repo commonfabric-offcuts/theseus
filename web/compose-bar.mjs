@@ -66,6 +66,11 @@ function chosenHeight(win, editor) {
     editor.refreshComposeHeight?.();
     return cached.tall;
   }
+  // Moving the same saved writing off a cover can install a copy of its draft.
+  if (cached?.identity === identity) {
+    cacheHeight(win, editor, cached.tall);
+    return cached.tall;
+  }
   try {
     const saved = JSON.parse(win.localStorage.getItem(heightKey(editor)));
     if (matchesHeightIdentity(saved, identity) && typeof saved?.tall === 'boolean') {
