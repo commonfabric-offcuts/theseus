@@ -11,7 +11,12 @@ export async function readNamedMessagePages(ids, read, current = () => true) {
       pages.push({ batch, page });
     } catch (error) {
       if (!current()) return null;
-      if ((error?.details?.error?.code ?? error?.code) !== 'VIEW_TOO_LARGE' || batch.length < 2) throw error;
+      const code = error?.details?.error?.code ?? error?.code;
+      if (code !== 'VIEW_TOO_LARGE') throw error;
+      if (batch.length === 1) {
+        console.warn(code);
+        throw Object.assign(Error('This message is too large to open here.', { cause: error }), { code });
+      }
       const middle = Math.floor(batch.length / 2);
       pending.push(batch.slice(middle), batch.slice(0, middle));
     }

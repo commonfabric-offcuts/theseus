@@ -32,7 +32,9 @@ test('an expired or non-size read never sends another batch', async () => {
   assert.equal(cancelled, null);
   assert.equal(reads, 1);
   await assert.rejects(readNamedMessagePages(['a', 'b'], async () => { throw refused; }), error => error === refused);
-  await assert.rejects(readNamedMessagePages(['a'], async () => { throw sizeError; }), error => error === sizeError);
+  await assert.rejects(readNamedMessagePages(['a'], async () => { throw sizeError; }), {
+    message: 'This message is too large to open here.', code: 'VIEW_TOO_LARGE',
+  });
 });
 
 test('oversized retained reaction reads keep all the replies and the window read fence', async () => {
