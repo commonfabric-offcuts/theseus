@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicPages, TopicNavigation, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+import { TopicPages, TopicNavigation, TopicRail, readTopicList, topicPosition, routeHref, parseRoute, topicTarget } from '../web/topic-navigation.mjs';
+
+test('the question badge opens its cover wait even beside an unread count', () => {
+  const item = { id: 'topic', unread: 3, wait_counts: { questions: 0, to_accept: 1 } };
+  const link = {}, landings = [];
+  const rail = { reader: 'reader', links: new Map([[item.id, link]]), rowItems: new Map([[link, item]]),
+    question: () => null, title: () => 'Topic', open: (...args) => landings.push(args) };
+  const press = selector => TopicRail.prototype.activate.call(rail, item.id, {
+    button: 0, target: { closest: query => query === selector ? {} : null }, preventDefault() {},
+  });
+  press('.topic-state.mine');
+  press('.unread-count[data-lands]');
+  assert.deepEqual(landings, [[item.id, 'Topic', null, 'waiting'], [item.id, 'Topic', null, 'unread']]);
+  const target = topicTarget(item.id, null, 'waiting');
+  assert.deepEqual(parseRoute(new URL(routeHref(target), 'https://example.test/')), target);
+  assert.equal(target.at, 'waiting');
+});
 
 test('Team links can name one member while retaining the plain Team route', () => {
   const main = { kind: 'team', id: 'w1' };

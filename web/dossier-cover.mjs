@@ -864,6 +864,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (Number.isSafeInteger(done.at_ms)) accepted.append(' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);
     } else if (canAccept) {
+      row.dataset.coverWaitSource = payload.message_id;
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
@@ -1010,7 +1011,10 @@ export function coverSheet(doc, cover, context, previous = null) {
       ? new Intl.ListFormat('en', { type: 'conjunction' }).format(choiceLabels) : null;
     const row = line('cover-wait', [written, cover.owner, quote ? index : null, destination]);
     row.dataset.waitMet = row.dataset.waitRecorded = String(met === true);
-    if (!met && wait.ask_id && wait.actor_id === ctx.viewer) row.dataset.questionSource = wait.ask_id;
+    if (!met && isReaderWait(wait)) {
+      if (wait.ask_id) row.dataset.questionSource = wait.ask_id;
+      else row.dataset.coverWaitSource = wait.message_id ?? cover.root_id ?? ctx.rootId;
+    }
     // The cover keeps the author's original question when the linked message is edited.
     if (!met && !ctx.readOnly && wait.actor_id === ctx.viewer && (wait.go_ahead || wait.options?.length) &&
         wait.ask_id && Number.isSafeInteger(wait.ask_seq) && wait.revision === 1 && !wait.go_ahead_changed) {

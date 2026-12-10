@@ -254,7 +254,6 @@ export class TopicHeaderBar {
       (!waitHidden && this.waitWords.textContent !== waitWordsText) ||
       this.review.hidden !== reviewHidden;
     this.wait.hidden = waitHidden;
-    this.wait.disabled = !this.askTarget && !this.coverWaits.length;
     this.waitWords.textContent = waitWordsText;
     this.wait.title = waitWords(topic.wait_counts);
     this.review.hidden = reviewHidden;
