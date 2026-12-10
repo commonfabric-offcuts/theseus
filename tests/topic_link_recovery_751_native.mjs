@@ -54,7 +54,7 @@ function holdDiscovery() {
 }
 
 try {
-  const { origin, token, instance_id } = await control({ method: 'ready' });
+  const { origin, token, instance_id, actor } = await control({ method: 'ready' });
   const call = async (route, envelope) => {
     const response = await fetch(origin + '/api/' + route, {
       method: envelope ? 'POST' : 'GET',
@@ -66,9 +66,25 @@ try {
   };
   const { authority: { authority_id, authority_epoch } } = await call('bootstrap');
   const topic = 't-' + '1'.repeat(32);
-  const [opening] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Cold link and saved writing' }] });
-  assert.equal(opening.status, 'committed', JSON.stringify(opening));
-  const linked = opening.result.message_id, draft = 'The existing unsent topic draft.';
+  const other = 't-' + '2'.repeat(32);
+  const openings = await control({ method: 'navigation_topics', topics: [
+    { id: topic, title: 'Cold link and saved writing' },
+    { id: other, title: 'Waiting elsewhere' },
+  ] });
+  for (const opening of openings) assert.equal(opening.status, 'committed', JSON.stringify(opening));
+  const linkedWords = 'Fixture conversation Cold link and saved writing';
+  // The reader authored this opening message, so it is already read.
+  const linked = openings[0].result.message_id;
+  const question = 'Can you check the launch note?';
+  const unread = await control({ method: 'agent_message', operation_id: randomUUID(), topic_id: other,
+    join: true, whole_topic: true, body: question,
+    post_args: { intent: 'ask', addressees: [actor], go_ahead: false, divergence_reason: 'A separate open question for this test.',
+      ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor, text: question, options: [],
+        default: null, reason: 'This fixture asks a question without choices.' }] } } });
+  assert.equal(unread.status, 'committed', JSON.stringify(unread));
+  const expectedAttention = await call('view', { name: 'attention', args: { workspace_id: 'w1' } });
+  assert.ok(expectedAttention.unread > 0 && expectedAttention.addressed > 0);
+  const draft = 'The existing unsent topic draft.';
   const saved = await call('command', { v: 1, instance_id, operation_id: randomUUID(), kind: 'draft.save',
     target: { draft_id: randomUUID() }, expected: { authority: { authority_id, authority_epoch }, draft_revision: 0 },
     args: { topic_id: topic, source_ref: { kind: 'topic', id: topic }, generation: randomUUID(),
@@ -83,7 +99,7 @@ try {
   await page.goto(origin + '/?topic=' + topic + '&message=' + linked, { waitUntil: 'commit' });
   await page.waitForFunction(() => Boolean(window.releaseDraftDiscovery));
   report.discoveryStart = await page.evaluate(() => window.discoveryHeldAt);
-  const reader = page.locator('#reader[open] #source-body').filter({ hasText: 'Fixture conversation Cold link and saved writing' });
+  const reader = page.locator('#reader[open] #source-body').filter({ hasText: linkedWords });
   const ready = page.locator('body[data-ready=true]');
   if (expectation === 'baseline') {
     assert.equal(await ready.count(), 0);
@@ -97,6 +113,14 @@ try {
     assert.equal(report.linkWhileHeld.released, false);
     assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
     assert.equal(await page.locator('#inline-review-versions').isDisabled(), true);
+    await page.waitForFunction(unread => document.title.startsWith('(' + unread + ') '), expectedAttention.unread);
+    await page.waitForFunction(() => {
+      const fresh = document.querySelector('#outline-only-new'), waiting = document.querySelector('#outline-only-waiting');
+      return fresh && !fresh.disabled && waiting && !waiting.disabled;
+    });
+    const quietArrival = await page.evaluate(() => window.openingReads);
+    assert.equal(quietArrival.filter(read => read.name === 'attention').length, 1);
+    assert.ok(!quietArrival.some(read => read.name === 'topic.read_through'), 'an already-read link needs no reading write to paint the counts');
   }
   if (process.env.AIM_751_HOLD_MS) await page.waitForTimeout(Number(process.env.AIM_751_HOLD_MS));
   await page.evaluate(() => window.releaseDraftDiscovery());

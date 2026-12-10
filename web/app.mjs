@@ -7785,7 +7785,7 @@ async function initialize() {
   // follows the Pipeline row's read.
   const pipeline = pipelineSection(topic.workspace_id, false, paintReaderMark); pipelineRow = pipeline.row;
   outcomeScope = new OutcomeScope({ workspaceId: topic.workspace_id, kind: 'topic', rail: document.querySelector('.rail'), home: $('outcomes-home'),
-    attention, open: openDestination, sections: [pipeline,
+    attention, deferAttention: openingMessageLink, open: openDestination, sections: [pipeline,
       { name: 'topics', node: $('topic-navigation'), load: openingTrigger => {
         const topics = topicRail.load(false, false, openingTrigger);
         // The outline delegates its current outcome's topic list to this owner.
@@ -7854,6 +7854,7 @@ async function initialize() {
     delete linkedFeed.dataset.openingLink;
     if (linkedNotice) linkedNotice.hidden = true;
     recordOpening();
+    if (!retired && !shell.peopleFenced) attention.refresh('linked_reader');
     noteRead();
   };
   if (linkedFeed) linkedFeed.dataset.openingLink = 'true';

@@ -58,7 +58,7 @@ export function placeBrand(host, doc = host.ownerDocument) {
 // this is so its answer says whether that outcome is one of those waiting;
 // only answers read about this outcome are painted.
 export class OutcomeScope {
-  constructor({ workspaceId, kind, rail, home, attention = null, sections = [], open, homeReadable = true, doc = rail.ownerDocument }) {
+  constructor({ workspaceId, kind, rail, home, attention = null, deferAttention = false, sections = [], open, homeReadable = true, doc = rail.ownerDocument }) {
     Object.assign(this, { workspaceId, kind, rail, home, attention, sections, open, doc, count: 0, named: null });
     this.shown = railShown(kind, homeReadable);
     const navigation = doc.getElementById('outcome-navigation');
@@ -84,7 +84,7 @@ export class OutcomeScope {
       attention.here = workspaceId;
       attention.listen(paint);
       paint();
-      attention.refresh();
+      if (!deferAttention) attention.refresh();
     }
   }
 
