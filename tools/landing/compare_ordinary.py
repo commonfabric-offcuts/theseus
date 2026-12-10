@@ -11,7 +11,7 @@ import time
 KIT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KIT))
 import config  # noqa: E402
-from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
+from landing_path_reading import BindingMismatch, Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
 
 
 def _head(repo):
@@ -62,9 +62,19 @@ def compare(folder, receipts, early):
                      != (spec["base"], spec["source"], proposal["candidate"])):
         raise Refused("Read the current ordinary landing path for the approved carry before comparing Node")
 
+    argv = ["/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live), str(receipts), str(spec_path)]
+    if recorder is not None and spec.get("ordinary_ahead"):
+        from ordinary_ahead import cache_for
+        try:
+            cache = cache_for(settings, spec, recorder=recorder)
+        except BindingMismatch:
+            raise
+        except (Refused, OSError, ValueError, KeyError, subprocess.SubprocessError):
+            cache = None
+        if cache:
+            argv.extend(("--prepared-cache", str(cache)))
     started_ms = time.time_ns() // 1_000_000
-    output = subprocess.run(("/bin/bash", str(KIT / "node_suite_check.sh"), str(carry), str(live),
-                             str(receipts), str(spec_path)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    output = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     finished_ms = time.time_ns() // 1_000_000
     text = output.stdout.decode("utf-8", errors="replace")
     print(text, end="", flush=True)
