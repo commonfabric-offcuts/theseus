@@ -22,7 +22,7 @@ import { nameForId } from './actor-names.mjs';
 // read for a topic left behind draws nothing.
 import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
-import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
+import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, landsOnWaiting, hasReaderWait, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
 import { bindImageTile } from './image-window-links.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
@@ -717,7 +717,11 @@ export class ThingsRail {
     if (!shown) { this.control()?.remove(); return; }
     const row = this.doc.querySelector('#main .eyebrow-row');
     if (row && !this.control()) {
-      const button = element(this.doc, 'button', { type: 'button', id: 'things-open', className: 'things-open', textContent: 'Pipeline & pages' });
+      const icon = glyph('right-rail', this.doc, 22);
+      icon.classList.add('things-open-glyph');
+      const label = element(this.doc, 'span', { className: 'things-open-label', textContent: 'Pipeline & pages' });
+      const button = element(this.doc, 'button', { type: 'button', id: 'things-open', className: 'things-open' }, icon, label);
+      button.setAttribute('aria-label', label.textContent);
       button.setAttribute('aria-controls', 'things'); button.setAttribute('aria-expanded', 'false');
       button.onclick = () => (this.isOpen() ? this.close(true) : this.open());
       row.append(button);
@@ -1193,7 +1197,7 @@ export class ThingsRail {
     if (!items) return null;
     const { now, review, other } = items.rows;
     if (!now.length && !review.length && !other.length) return null;
-    const marks = row => row.item ? [row.item.title, row.item.unread, row.item.addressed, row.item.state, row.item.waiting_on, row.item.asks, row.item.state_note, row.item.work] : null;
+    const marks = row => row.item ? [row.item.title, row.item.unread, row.item.addressed, row.item.state, row.item.waiting_on, row.item.asks, row.item.state_note, row.item.work, row.item.wait_counts] : null;
     const said = rows => rows.map(row => [row.title, row.topic, row.stage ?? null, row.since ?? null, marks(row), row.topic === here]);
     const key = JSON.stringify(['pipe', said(now), said(review), said(other), items.more]);
     // Folded, the section still says what is new in its Build topics, which no other list shows.
@@ -1201,13 +1205,15 @@ export class ThingsRail {
     // A Build topic's row: its title and what the outline's row would carry after it, then the line under it.
     const topicRow = (row, sub = null) => {
       if (!row.topic) return element(doc, 'span', { className: 'row' }, row.title, sub);
-      const link = this.placeLink(topicTarget(row.topic, questionOf(row.item, reader), 'waiting'), row.title);
+      const question = questionOf(row.item, reader), waiting = hasReaderWait(row.item, reader);
+      const link = this.placeLink(topicTarget(row.topic, question, waiting || question ? 'waiting' : null), row.title);
       link.onclick = event => {
         if (!plainClick(event) || !this.handles) return;
         event.preventDefault();
-        const unread = landsOnUnread(event.target, event);
+        const badge = landsOnWaiting(event.target), unread = !badge && landsOnUnread(event.target, event);
         const message = !unread && row.item ? nextQuestionOf(row.item, reader) : null;
-        const target = topicTarget(row.topic, message, unread ? 'unread' : 'waiting');
+        const at = unread ? 'unread' : badge || message || waiting ? 'waiting' : null;
+        const target = topicTarget(row.topic, message, at);
         if (!this.wide?.matches) this.close(false);
         this.handles.open(target, row.title, link);
       };

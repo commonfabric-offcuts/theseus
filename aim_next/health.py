@@ -60,7 +60,7 @@ from .route_pins import KEY_PREFIX as _PIN_PREFIX, _key as _pin_key
 from .whispers import READ_BY
 from .releases import DEPLOYMENT_ORDER, RECORDS as _RELEASE_RECORDS, release_workspace_id
 from . import codex_quota, health_watchers, machine_health, mail_watcher_health, owner_signal, owner_wait_notices, runner_faults
-from .agent_roles import ROLE_MASK_SQL, role_holders, roles_in_mask
+from .agent_roles import ROLE_MASK_SQL, audit_holders, role_holders, roles_in_mask
 
 
 # Attempts that got through: a notice in the agent's chat, an earlier one leading there, the agent
@@ -81,20 +81,14 @@ DUE_KEY = "health_due"
 LIGHT_KEY = "health_light"
 
 
-def _review_role_warnings(db, workspace_id):
-    auditors = role_holders(db, workspace_id, 'audit')
+def _review_role_warnings(db, workspace_id, auditors):
     preview = role_holders(db, workspace_id, 'preview', 1)
-    if len(auditors) == 1 and preview:
+    if auditors and preview:
         return []
     title = db.execute('SELECT title FROM workspaces WHERE id=?', (workspace_id,)).fetchone()[0]
     warnings = []
     if not auditors:
         warnings.append(f'{title} has no eligible Audit agent. Give one agent the Audit role in Team.')
-    elif len(auditors) > 1:
-        names = ', '.join(row[0] for row in db.execute(
-            'SELECT a.name FROM actors a JOIN json_each(?) ids ON a.id=ids.value ORDER BY a.id',
-            (json.dumps(auditors),)))
-        warnings.append(f'{title} has {len(auditors)} eligible Audit agents ({names}). Keep the role on one in Team.')
     if not preview:
         warnings.append(f'{title} has no eligible Design agent. Give one agent the Design role in Team.')
     return warnings
@@ -1237,7 +1231,13 @@ class Health:
             _, warning = queue_wake.build_target(self, db, now, workspace_id)
             if warning is not None:
                 answer['queue_build_warning'] = warning
-            review = _review_role_warnings(db, workspace_id)
+            auditors = audit_holders(db, workspace_id)
+            if len(auditors) > 1:
+                names = dict(db.execute('SELECT a.id,a.name FROM actors a JOIN json_each(?) ids ON a.id=ids.value',
+                                        (json.dumps(auditors),)))
+                primary, *others = auditors
+                answer['queue_audit'] = ', '.join([f'{names[primary]} (primary)', *(names[actor] for actor in others)])
+            review = _review_role_warnings(db, workspace_id, auditors)
             if review:
                 answer['queue_review_warnings'] = review
         signal_recipients = owner_signal.signal_recipients(self.path, self.instance_id)
@@ -1361,6 +1361,8 @@ def report_lines(answer, at):
     lines = ["Needs attention:"] + ["  - " + line for line in problems] if problems else [
         "Everything is working: the agent runner is sending wakes and they are getting through."]
     lines.append("Agent runner: " + runner_words)
+    if answer.get("queue_audit"):
+        lines.append("Audit: " + answer["queue_audit"])
     lines.extend(quotas)
     if watcher_words is not None:
         lines.append("Mail watcher: " + watcher_words)

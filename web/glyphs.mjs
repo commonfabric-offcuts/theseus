@@ -84,6 +84,7 @@ const DRAWN = {
   pipeline: { d: 'M4 6h10 M4 11h10 M4 16h6 M17 13v7 M13.5 16.5h7' },
   // Wide layout and Stacked layout: two panes.
   layout: { d: 'M3.5 5h17v14h-17z M12 5v14' },
+  'right-rail': { d: 'M3.5 5h17v14h-17z M14.5 5v14' },
   // Move to a section, and Set aside to Later…: an arrow into a box.
   moveto: { d: 'M3 12h11 M10 8l4 4-4 4 M14 4h6v16h-6' },
   // Move a dossier to another topic.

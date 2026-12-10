@@ -91,7 +91,7 @@ def reaction_row(db, actor, message_id, kind):
 
 def answered_since(db, topic, actor, message, *, excluding=None):
     """Read exact reply evidence and preserve the answer effect of older writing."""
-    from .questions import exact_reply_start
+    from .questions import QUESTION_BACK, exact_reply_start
     start = exact_reply_start(db)
     decision = False
     if message["go_ahead"]:
@@ -109,11 +109,12 @@ def answered_since(db, topic, actor, message, *, excluding=None):
                   "AND seq<? AND (private_to IS NULL OR private_to=?) "
                   + excluded +
                   "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) "
+                  "AND (m.intent IS NOT 'ask' OR NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||m.id)) "
                   "AND (m.seq<? OR NOT EXISTS (SELECT 1 FROM conversation_takes k WHERE k.item_id=m.reply_to "
                   "AND k.kind='answer' AND k.ref=m.id AND k.part=1)) "
                   "UNION ALL SELECT 1 FROM metadata WHERE key=? LIMIT 1",
                   (message["id"], actor, start if decision else 9223372036854775807, message["author_id"]) +
-                  excluded_arg + (start, receipt_key(message["id"], actor))).fetchone():
+                  excluded_arg + (QUESTION_BACK, start, receipt_key(message["id"], actor))).fetchone():
         return True
     if is_conversation(topic) or message["seq"] >= start:
         return False

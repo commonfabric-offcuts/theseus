@@ -73,7 +73,7 @@ class TeamPreview(TeamCase):
         authors = counts["waiting_by_author"]
         assert list(authors) == ["agent-a", "agent-b"], authors
         assert [wait["first_message_id"] for wait in authors.values()] == [newer, oldest], authors
-        return {"topic": topic, "oldest": oldest, "newer": newer}
+        return {"topic": topic, "first": first, "second": second, "oldest": oldest, "newer": newer}
 
     def prepare_team(self):
         now = int(time.time() * 1000)
@@ -181,6 +181,12 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--agent-day-notebook" in sys.argv:
+                case.committed(case.command("memory.create",
+                    {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
+                     "attachments": [], "references": []},
+                    {"item_id": "agent-day-notebook", "owner_scope": {"kind": "topic", "id": "t1"}},
+                    {"item_revision": 0}))
             if "--topic-agents-730" in sys.argv:
                 case.sql("UPDATE topics SET title=? WHERE id='t1'", ("A long topic title about the workshop. " * 9,))
                 now = int(time.time() * 1000)
@@ -203,6 +209,26 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "pinned-topic-header":
+                    title = "Workshop schedule and room assignments " * 9
+                    case.sql("UPDATE topics SET title=? WHERE id='t1'", (title.strip(),))
+                    now = int(time.time() * 1000)
+                    def filler(index):
+                        case.post(f"Workshop update {index}\n\n" + "Keep these notes visible while reading the feed. " * 12,
+                                  ms=now + index, divergence_reason="A separate fixture update.")
+                    for index in range(7):
+                        filler(index)
+                    words = "Which workshop time should we keep?"
+                    target = case.post(words, ms=now + 7, actor="agent-a", addressees=["owner"], intent="ask",
+                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                            "actor_id": "owner", "text": words, "options": ["Morning", "Afternoon"],
+                            "default": "Morning", "reason": None,
+                        }]})
+                    tall = case.post("\n\n".join(f"Workshop note {index} stays visible below the pinned bar."
+                        for index in range(36)), ms=now + 8, divergence_reason="A separate fixture update.")
+                    for index in range(9, 21):
+                        filler(index)
+                    answer = {"title": title.strip(), "target": target, "words": words, "tall": tall}
                 elif request["method"] == "desktop-topic-header":
                     case.sql("UPDATE topics SET title=? WHERE id='t1'", ("The desktop topic header has two quiet rows. " * 9,))
                     for index in range(12):
@@ -397,17 +423,45 @@ def main():
                         second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
                         third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
                         answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "for-you-topic-header":
+                    elsewhere = "t-for-you-elsewhere"
+                    case.topic(elsewhere, "Other work")
+                    now = int(time.time() * 1000)
+                    roots = []
+                    for index in range(3 if request.get("moved_reply") else 9):
+                        topic = "t1" if index < 2 else elsewhere
+                        words = ("Here" if topic == "t1" else "Elsewhere") + " question " + str(index + 1)
+                        sent = now + index + (10 if request.get("recent") and index < 2 else 0)
+                        roots.append(case.post(words, ms=sent, actor="agent-a", topic=topic,
+                                               addressees=["owner"], intent="ask",
+                                               divergence_reason="A separate fixture question.", ask_wait={
+                                                   "root_id": None, "cover_revision": 0, "questions": [{
+                                                       "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                                       "default": "Later", "reason": None,
+                                                   }]}))
+                    answer = {"here": roots[:2], "elsewhere": roots[2:]}
+                elif request["method"] == "for-you-move-wait":
+                    source = "t-for-you-elsewhere"
+                    case.committed(case.command("participation.set", {"actor_id": "visitor", "present": True},
+                        {"topic_id": source}))
+                    answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
+                        {"message_id": request["root"]},
+                        {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
                 elif request["method"] == "agent-question-distant-preview":
                     now = int(time.time() * 1000)
                     topic = "t-agent-preview"
                     case.topic(topic, "Preview review")
                     source = case.post("A revised preview", ms=now, topic=topic, actor="agent-a",
                                        divergence_reason="A separate review.")
-                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                    root = source
+                    if request.get("delivered_in_reply"):
+                        source = case.post("The revised preview is ready.", ms=now + 1, topic=topic, actor="agent-a",
+                                           reply_to=root, reply_without_quote="This is the preview for the review.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
                     case.committed(case.command("stack.cover",
                         {"payload": {"text": "Review the revised preview", "kind": "preview", "message_id": source}},
                         {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
-                    answer = {"source": source, "topic": topic}
+                    answer = {"source": source, "root": root, "topic": topic}
                 elif request["method"] == "agent-question-private-wait":
                     now = int(time.time() * 1000)
                     root = case.post("Private planning", ms=now, addressees=["agent-a"], whisper=True)
@@ -419,6 +473,9 @@ def main():
                         "waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}],
                     }, {"message_id": root}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"source": source}
+                elif request["method"] == "agent-card-name-wait":
+                    answer = case.committed(case.command("stack.name", {"name": request["title"]},
+                        {"message_id": request["root"]}, {"name_revision": 0}))
                 elif request["method"] == "agent-card-second-wait":
                     now = int(time.time() * 1000)
                     first = request["first"]
@@ -456,19 +513,18 @@ def main():
                     first = ask("agent-a", "When should this ship?", 0, ["Tonight", "Tomorrow"])
                     other = None if split else ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
                     go = ask("agent-a", "Go ahead with the follow-up?", 2, [], go_ahead=True)
-                    if split:
-                        preview = case.post("Review the mock", ms=now + 3)
-                        delivered = case.post("The revised mock", ms=now + 4, actor="agent-a", reply_to=preview,
-                                              reply_without_quote="This mock is the requested deliverable.")
-                    else:
-                        preview = delivered = case.post("The revised mock", ms=now + 3, actor="agent-a",
-                                                       divergence_reason="The preview is a separate dossier.")
+                    preview_title = "Review the mock"
+                    if not split:
+                        preview_title += " for " + ("the workshop notes and room list " * 10).strip()
+                    preview = case.post(preview_title, ms=now + 3)
+                    delivered = case.post("The revised mock", ms=now + 4, actor="agent-a", reply_to=preview,
+                                          reply_without_quote="This mock is the requested deliverable.")
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": preview})
                     case.committed(case.command("stack.cover",
                         {"nature": "Design", "payload": {"text": "Review the revised mock", "kind": "preview",
                                                         "message_id": delivered}},
                         {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
-                    answer = {"first": first, "other": other, "go": go, "preview": preview}
+                    answer = {"first": first, "other": other, "go": go, "preview": preview if split else delivered}
                     if split:
                         case.committed(case.on(ships_in_releases=True))
                         answer["item"] = case.add("Ship the revised mock", size="small",
@@ -480,6 +536,31 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
+                elif request["method"] in ("for-you-paging", "for-you-paging-update"):
+                    now = int(time.time() * 1000)
+                    topic = "t-for-you-paging"
+
+                    def paging_ask(index, sent):
+                        text = f"Check **workshop** plan {index}?"
+                        return case.post(f"Some **context** for plan {index}.", ms=sent, actor="agent-a",
+                                         topic=topic, addressees=["owner"], intent="ask",
+                                         divergence_reason="Each plan has a separate question.",
+                                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                             "actor_id": "owner", "text": text, "options": ["Ready", "Later"],
+                                             "default": "Ready", "reason": None}]})
+
+                    if request["method"] == "for-you-paging":
+                        case.topic(topic, "Workshop plans")
+                        case.topic("t-for-you-paging-elsewhere", "An independent topic")
+                        count = request.get("count", 82)
+                        answer = {"rows": [paging_ask(index, now - 1000 + index) for index in range(1, count + 1)]}
+                    elif request["change"] == "unrelated":
+                        answer = case.post("Notes for another workshop.", ms=now, topic="t-for-you-paging-elsewhere")
+                    elif request["change"] == "new":
+                        answer = paging_ask(83, now)
+                    else:
+                        answer = case.post("The plan is ready.", ms=now, topic=topic, reply_to=request["source"],
+                                           reply_without_quote="Answering the plan question.")
                 elif request["method"] == "window-header-case":
                     now = int(time.time() * 1000)
                     url = "https://example.test/" + ("long-" * 20)[:99]
@@ -532,7 +613,8 @@ def main():
                     for index, text in enumerate((
                             "The summary is ready for your reply. The comparison includes the release evidence, "
                             "the browser observations and the remaining review questions. Each section points "
-                            "to the relevant change and shows what happened in both themes.",
+                            "to the relevant change and shows what happened in both themes. We can use those observations "
+                            "to write a short note for everyone who is collecting feedback before the workshop this week.",
                             "The notes are ready for your review.")):
                         message = case.post(text, ms=now + index, actor="agent-a", intent="tell",
                                             addressees=["owner"], divergence_reason="A separate written follow-up.")

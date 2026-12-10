@@ -419,7 +419,7 @@ class Delivery:
         if here_id is not None:
             _identifier(here_id, "workspace_id")
         counts = self._unread(db, actor)
-        waiting, waiting_topics = self._waiting_on_reader(db, actor)
+        waiting, waiting_topics, waiting_outcomes = self._waiting_on_reader(db, actor, here_id)
         group = self._addressed_group(db, actor)
         # Newest first in index order, passing over messages in archived topics the
         # outcome's list holds for the reader, as the totals do.
@@ -444,7 +444,7 @@ class Delivery:
                 "waiting_on_me": waiting, "latest_waiting": waiting_topics,
                 # The asks that hold a piece or a release, listed first (item 259, blocking.py).
                 "blocking": self._blocking_on(db, actor)[:5],
-                "waiting_outcomes": self._waiting_outcomes(db, actor, here_id)}
+                "waiting_outcomes": waiting_outcomes}
 
     def _addressed_group(self, db, actor):
         return db.execute("SELECT g.id FROM delivery_groups g WHERE " + ADDRESSED, (actor,)).fetchone()

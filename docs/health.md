@@ -33,6 +33,11 @@ An agent's line shows chips for its current recorded roles. The
 `health` response carries those role keys on each agent. Role changes
 appear with the next Health read.
 
+When the release pipeline has several eligible Audit holders, `queue_audit`
+lists their display names with the primary first. Health and `aim-next health`
+show this as a regular Audit line. A missing Audit or Design assignment
+appears in the review warnings.
+
 The header links to Work through Theseus at `?work-through`. The same
 `health` view supplies `work_pipeline_id` for the enabled release pipeline
 when the reader can read its outcome. It supplies null when no such outcome

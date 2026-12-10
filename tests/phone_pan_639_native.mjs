@@ -93,14 +93,16 @@ async function checkLocalScroll(locator) {
 
 async function checkTodayControls(page, dossier) {
   return page.evaluate(({ width, dossier }) => {
-    const controls = ['#rail-open', '#things-open', '#topic-title', '#topic-description .topic-state',
+    const phoneHeader = document.querySelector('.topic-header-bar[data-phone]');
+    const waitingSelector = phoneHeader ? '.topic-header-bar[data-phone] .topic-header-wait' : '#topic-description .topic-state';
+    const controls = ['#rail-open', '#things-open', '#topic-title', waitingSelector,
       '#page-notices .notice:not([hidden])', `#messages [data-stack="${dossier}"] .dossier-cover`];
     const results = controls.map(selector => {
       const element = document.querySelector(selector), box = element?.getBoundingClientRect();
       return { selector, left: box?.left ?? null, right: box?.right ?? null,
         passed: Boolean(box?.width && box.left >= -.5 && box.right <= width + .5) };
     });
-    const waiting = document.querySelector('#topic-description .topic-state');
+    const waiting = document.querySelector(waitingSelector);
     const range = document.createRange();
     range.selectNodeContents(waiting);
     const text = range.getBoundingClientRect(), pill = waiting.getBoundingClientRect();

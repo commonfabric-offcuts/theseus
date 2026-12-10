@@ -9,6 +9,7 @@ import { RecoveryJournal } from '../web/journal.mjs';
 import { EditorRegistry } from '../web/app-session.mjs';
 import { TopicNavigation } from '../web/topic-navigation.mjs';
 import { AttemptError } from '../web/api.mjs';
+import { heightStorage, openManualHeightBar } from './fixtures/reply_height_975.mjs';
 
 const copy = value => structuredClone(value);
 const deferred = () => {
@@ -1081,18 +1082,30 @@ test('explicit continuation reconciles a busy preparation under its original ope
 
 test('authority change opens one review conflict and preserves later typing until an explicit new private save', async t => {
   const f = await fixture(t);
+  const height = heightStorage();
   let probes = 0;
   f.transport.bootstrap = async () => { probes++; return f.api.view('capabilities', {}); };
   await f.advance({ epoch: 'epoch-two' });
-  f.editor.edit({ body: 'B before the conflict' }); await f.session.save();
+  f.editor.edit({ body: 'B before the conflict' });
+  const composer = openManualHeightBar(f.editor, height);
+  assert.equal(composer.tall(), true);
+  composer.pressHeight();
+  assert.equal(composer.tall(), false);
+  await f.session.save();
   assert.equal(f.session.recovery?.phase, 'ready');
   assert.equal(probes, 1);
   const old = copy(f.session.attempts[0].envelope);
   assert.equal(f.session.recovery.remote, null, 'missing draft is a create case');
   f.editor.edit({ body: 'B with the later paragraph' }); await f.session.save();
   assert.equal(probes, 1, 'typing does not repeat the probe');
+  const priorGeneration = f.editor.draft.generation;
   await f.session.resumePrivate(copy(f.session.recovery), f.editor.localVersion);
-  assert.equal((await f.state()).draft.body, 'B with the later paragraph');
+  const resumed = (await f.state()).draft;
+  assert.equal(resumed.body, 'B with the later paragraph');
+  assert.notEqual(resumed.generation, priorGeneration);
+  assert.equal(openManualHeightBar(f.editor, height).tall(), false, 'keeping the private reply retains compact height');
+  const reopened = restoreEditor(f.context, resumed, f.session.snapshot());
+  assert.equal(openManualHeightBar(reopened, height).tall(), false, 'the same kept reply reloads at compact height');
   assert.equal(f.editor.dirty, false);
   assert.deepEqual(f.session.attempts[0].envelope, old);
   assert.equal(f.session.attempts[0].detached, true);

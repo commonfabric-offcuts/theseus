@@ -60,7 +60,7 @@ test('item 673 B1: row measurement checks adjacent rows with the named position 
   const absent = { hidden: true, getClientRects: () => [] };
   const composer = Object.assign(element('composer', box(20, 200)), {
     children: [notice, retry], dataset: { compose: 'writing' }, contains: () => false,
-    querySelector: selector => selector === 'textarea' ? field : selector === '.compose-send' || selector === '.taller-field' ? absent : null,
+    querySelector: selector => selector === '#inline-writing-body, #writing-body' ? field : selector === '.compose-send' || selector === '.taller-field' ? absent : null,
     querySelectorAll: selector => selector.startsWith('button,') ? [field] : [],
   });
   const dialog = Object.assign(element('dialog', box(0, 300)), { open: true, querySelector: () => head });

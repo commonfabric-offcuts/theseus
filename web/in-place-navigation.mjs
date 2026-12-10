@@ -32,6 +32,7 @@ import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
+import { hasPendingQuickCreate } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
   ['instance_id', 'actor_id', 'authority_id', 'authority_epoch'].every(key => left[key] === right[key]));
@@ -210,7 +211,7 @@ export class Shell {
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
-    this.guards = []; this.leaving = false; this.peopleMoveEpoch = 0;
+    this.guards = []; this.backgroundReloadGuards = []; this.leaving = false; this.peopleMoveEpoch = 0;
     this.page = null; this.scope = null; this.moving = false; this.runs = 1; this.installed = false; this.popping = null;
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     this.fileCheckpoint = null;
@@ -218,6 +219,7 @@ export class Shell {
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
     this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
+    this.confirmedBuild = build;
     this.queuedBeforeReady = false;
     // How the person last acted ('pointer' or 'keys'), what a press was last
     // on, and how the move under way lands: 'keys' leaves the focus in the
@@ -274,6 +276,7 @@ export class Shell {
       else {
         this.peopleReturned = false;
         this.peopleSessionChanged('hidden');
+        this.reloadHiddenBuild();
       }
     });
     listen(this.win, 'online', () => {
@@ -293,7 +296,7 @@ export class Shell {
     this.scope = new Scope();
     this.queuedBeforeReady = false;
     this.deferredNavigation = false;
-    this.page = page; this.handles = null; this.guards = [];
+    this.page = page; this.handles = null; this.guards = []; this.backgroundReloadGuards = [];
     const route = this.begun = this.route();
     this.placeOfRun = this.places?.index ?? 0;
     this.at = route ? routeKey(route) : null;
@@ -352,7 +355,7 @@ export class Shell {
     if (this.writing) this.compose();
     this.writing = false;
     // What was asked meanwhile, once the run has finished starting.
-    this.settleOwed();
+    if (!this.reloadHiddenBuild()) this.settleOwed();
   }
   // A read for what the shell keeps for itself (the outline's own topic
   // lists, an outcome's Conversation): asked while no run is up, it waits for
@@ -800,10 +803,24 @@ export class Shell {
   // behind; a back or forward puts the address back.
   updated(way, why = null, build = null) {
     const { target, popped } = way;
+    this.confirmBuild(build);
     if (!why && !this.guards.some(holds => holds())) { this.moving = false; this.leave(popped ? null : routeHref(target)); return; }
     this.stay(way);
     void this.prefetchBuild(build);
     this.page?.updated?.(() => this.leave());
+  }
+  confirmBuild(build) {
+    if (typeof build === 'string' && build) this.confirmedBuild = build;
+  }
+  // A renewed session already knows the server's build. Use that answer
+  // while the tab is hidden, without a second read or a foreground reload.
+  reloadHiddenBuild() {
+    if (!this.build || this.confirmedBuild === this.build || this.doc?.visibilityState !== 'hidden' ||
+        !this.handles || this.deferredNavigation || this.moving || this.owed || this.popping || this.restoringHistory ||
+        this.peopleFenced || this.leaving || this.guards.some(holds => holds()) ||
+        this.backgroundReloadGuards.some(holds => holds()) || hasPendingQuickCreate(this.doc)) return false;
+    this.leave();
+    return true;
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.
@@ -830,6 +847,9 @@ export class Shell {
     this.guards.push(holds);
     this.win.addEventListener('beforeunload', event => { if (holds()) { event.preventDefault(); event.returnValue = ''; } });
   }
+  // This writing can stay on a page that would otherwise reload silently.
+  // Explicit navigation still uses the page's normal departure rules.
+  guardBackgroundReload(holds) { this.backgroundReloadGuards.push(holds); }
   // The page loads another, href, or itself again with none: every load the
   // page decides goes this way. From the moment it asks, it starts no read
   // (api.mjs depart), so nothing is started in the moment before the browser

@@ -59,6 +59,7 @@ export class FloatingWindow {
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
+    this.placementStyle = { width: '', height: '', transform: '' };
     this.panel = node(doc, 'section', 'message-window floating-window');
     this.panel.setAttribute('role', 'group');
     const header = this.header = node(doc, 'header', 'message-window-header floating-window-header');
@@ -110,6 +111,7 @@ export class FloatingWindow {
     windowDrag(handle, canDrag, {
       start: () => {
         moved = true;
+        this.undock?.();
         initial = { ...this.state };
         this.win.getSelection()?.removeAllRanges();
         this.panel.classList.add('message-window-dragging');
@@ -126,7 +128,10 @@ export class FloatingWindow {
       },
     });
     windowDrag(this.grip, () => !this.state.folded, {
-      start: () => { initial = { ...this.state }; },
+      start: () => {
+        this.undock?.();
+        initial = { ...this.state };
+      },
       move: (x, y) => {
         const ratio = this.aspect;
         const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
@@ -147,6 +152,13 @@ export class FloatingWindow {
     if (raiseWindow(this.layer, this.panel)) this.changed(false);
   }
 
+  setPlacementStyle(property, value) {
+    // CSSOM serializes fractional lengths differently from the value we requested.
+    if (this.placementStyle[property] === value) return;
+    this.panel.style[property] = value;
+    this.placementStyle[property] = value;
+  }
+
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
     const { state, win } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
@@ -162,13 +174,19 @@ export class FloatingWindow {
     height = clamp(height, Math.min(chrome + 1, maxHeight), maxHeight);
     state.width = width;
     state.height = height;
-    this.panel.dataset.folded = String(state.folded);
-    this.title.setAttribute('aria-expanded', String(!state.folded));
-    this.panel.style.width = width + 'px';
-    this.panel.style.height = state.folded ? '' : height + 'px';
+    // Repositioning from a document mutation observer must settle without writing the same attributes again.
+    const folded = String(state.folded);
+    if (this.panel.dataset.folded !== folded) this.panel.dataset.folded = folded;
+    const expanded = String(!state.folded);
+    if (this.title.getAttribute('aria-expanded') !== expanded) this.title.setAttribute('aria-expanded', expanded);
+    this.setPlacementStyle('width', width + 'px');
+    this.setPlacementStyle('height', state.folded ? '' : height + 'px');
+    const shownHeight = state.folded ? this.panel.offsetHeight : height;
+    const dock = this.dockedPosition?.(width, shownHeight);
+    if (dock) Object.assign(state, dock);
     state.x = clamp(state.x, 0, availableWidth - width);
-    state.y = clamp(state.y, 0, availableHeight - (state.folded ? this.panel.offsetHeight : height));
-    this.panel.style.transform = `translate(${state.x + margin}px, ${state.y + margin}px)`;
+    state.y = clamp(state.y, 0, availableHeight - shownHeight);
+    this.setPlacementStyle('transform', `translate(${state.x + margin}px, ${state.y + margin}px)`);
     this.layout?.();
   }
 }
