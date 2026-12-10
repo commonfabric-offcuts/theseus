@@ -78,7 +78,9 @@ predecessor and prepares the approved head in disposable worktrees. The
 worker inherits the landing lease while it runs the Node comparison. Its
 temporary comparison results stay private until the predecessor is
 verified Live. The preceding release continues through backup, deploy,
-and verification while the worker prepares the carry.
+and verification while the worker prepares the carry. A failed deploy stops
+the preparation worker and its children so recovery can take the landing
+lease, and marks its receipts as discarded.
 
 Run the next item's normal carry command on the actual Live commit. It
 reuses a prepared carry only when the verified release number and commit,
@@ -94,8 +96,8 @@ Review `ordinary-ahead.out` and `ordinary-ahead/` in the preceding landing
 folder for the preparation and Node receipts. The kit records the actual
 time between verified releases for the first ten queued landings with a
 preparation in `ordinary-ahead/first-ten.json` under the configured scratch
-folder. Each row names the predecessor, the prepared item and whether the
-next landing reused it. The elapsed time describes the observed landing.
+folder. Each row names the predecessor, the prepared item, whether the next
+landing reused it, and the predecessor's deploy-to-verification time.
 
 ### Ordinary carries with an archive conflict
 

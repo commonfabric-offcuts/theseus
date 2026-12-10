@@ -1,6 +1,9 @@
 """The landing kit's decisions (1196): each step's refusals and passes, driven through the real scripts where they are
 scripts, against a copy of the kit and a seat config in a scratch folder. Nothing here reaches a board, a clone or a
 deploy."""
+from __future__ import annotations
+
+import fcntl
 import gzip
 import hashlib
 import json
@@ -24,6 +27,7 @@ sys.path.insert(0, str(KIT))
 import cards_add  # noqa: E402
 import config  # noqa: E402
 import decisions  # noqa: E402
+import ordinary_ahead  # noqa: E402
 import runner_visible  # noqa: E402
 import viewport_checks  # noqa: E402
 
@@ -822,7 +826,21 @@ class Carry(Seat):
         self.assertEqual(git(self.root / 'remote.git', 'for-each-ref', '--format=%(refname)'),
                          'refs/heads/live\nrefs/heads/piece')
 
-        # First use requires the exact commit now verified, plus its still-current approval.
+        # The candidate rolled back before verification. Carry on the still-serving predecessor.
+        refused = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((refused.returncode, refused.stdout), (0, ''), refused.stderr)
+        remote = self.root / 'remote.git'
+        git(remote, 'update-ref', 'refs/heads/live', previous, self.live)
+        (self.kit / 'land.py').write_text("print('PREFLIGHT OK')\n")
+        rollback = self.run_kit('carry_ordinary.sh', '1300', self.head, previous, 'rollback-carry', '--prepare-only')
+        self.assertEqual(rollback.returncode, 0, rollback.stdout + rollback.stderr)
+        spec_path = self.landing / 'SPEC.json'
+        rolled_back = json.loads(spec_path.read_text())
+        self.assertEqual((rolled_back['base'], rolled_back['source']), (previous, self.head))
+        self.assertNotIn('ordinary_ahead', rolled_back)
+
+        # A separate attempt can reuse the preparation once the exact candidate verifies.
+        git(remote, 'update-ref', 'refs/heads/live', self.live, previous)
         git(live, 'checkout', '-q', '--detach', self.live)
         release.update(release=8, commit=self.live)
         snapshot['pipeline_landing_path']['observation']['freeze_revision'] = 6
@@ -831,11 +849,14 @@ class Carry(Seat):
         self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
         snapshot['pipeline_landing_path']['observation']['freeze_revision'] = 5
         board.write_text(json.dumps(snapshot))
-        (self.kit / 'land.py').write_text("print('PREFLIGHT OK')\n")
+        cancelled = preceding / 'ordinary-ahead.cancelled'
+        cancelled.touch()
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        cancelled.unlink()
         carried = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'ahead-carry', '--prepare-only')
         self.assertEqual(carried.returncode, 0, carried.stdout + carried.stderr)
         self.assertIn('Reusing prepared carry', carried.stdout)
-        spec_path = self.landing / 'SPEC.json'
         spec = json.loads(spec_path.read_text())
         self.assertEqual(spec['source'], prepared['carry'])
 
@@ -855,6 +876,73 @@ class Carry(Seat):
         self.assertNotIn('ordinary_ahead', spec)
         self.assertEqual(git(Path(spec['wt']), 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, replacement])
         self.assertNotEqual(spec['source'], prepared['carry'])
+
+    def test_a_failed_deploy_stops_the_preparation_group_and_releases_the_lane(self):
+        launch_folder = self.root / 'launch'
+        launch_folder.mkdir()
+        probe = launch_folder / 'prepare_stub.py'
+        probe.write_text(
+            "import os, pathlib, subprocess, sys\n"
+            "child = ('import pathlib, signal, time, sys; '\n"
+            "         'signal.signal(signal.SIGTERM, signal.SIG_IGN); '\n"
+            "         'pathlib.Path(sys.argv[1]).touch(); time.sleep(60)')\n"
+            "fds = [fd for fd in range(3, 30) if str(fd) in os.listdir('/dev/fd')]\n"
+            "opened = []\n"
+            "for fd in fds:\n"
+            "    try: os.fstat(fd); opened.append(fd)\n"
+            "    except OSError: pass\n"
+            "subprocess.run([sys.executable, '-c', child, sys.argv[2] + '/started'], pass_fds=opened)\n"
+        )
+        controller = launch_folder / 'deploy_stub.py'
+        controller.write_text(
+            "import pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(self.kit)!r})\n"
+            "import ordinary_ahead as ahead\n"
+            "folder = pathlib.Path(__file__).parent\n"
+            "ahead.__file__ = str(folder / 'prepare_stub.py')\n"
+            "class DeployFailed(Exception): pass\n"
+            "def deploy(after_checks):\n"
+            "    after_checks()\n"
+            "    deadline = time.monotonic() + 5\n"
+            "    while not (folder / 'started').exists() and time.monotonic() < deadline: time.sleep(.01)\n"
+            "    assert (folder / 'started').exists()\n"
+            "    raise DeployFailed\n"
+            "try: ahead.deploy_with_preparation(deploy, {}, folder, 'p', 8, 'base')\n"
+            "except DeployFailed: pass\n"
+            "else: raise AssertionError('deploy unexpectedly passed')\n"
+        )
+        lock = self.kit.parent / 'lane_lock.py'
+        done = subprocess.run([sys.executable, '-I', str(lock), 'landing', '--label', 'failure fixture', '--',
+                               sys.executable, '-I', str(controller)], env=self.env, capture_output=True,
+                              text=True, timeout=8)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((launch_folder / 'ordinary-ahead.cancelled').is_file())
+        for name in ('landing-pending', 'landing-running'):
+            with (Path(self.env['THESEUS_LOCK_DIR']) / name).open('r+') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_report_keeps_the_first_ten_verified_intervals_and_predecessor_deploy_time(self):
+        report = Path(self.settings['scratch']) / 'ordinary-ahead'
+        report.mkdir()
+        preceding = self.root / 'preceding'
+        folder = preceding / 'ordinary-ahead'
+        folder.mkdir(parents=True)
+        (preceding / 'DEPLOY-START.json').write_text(json.dumps({'at': '2026-12-04T12:00:00-08:00'}))
+        with patch.object(ordinary_ahead, 'Recorder') as reporter:
+            for number in range(20, 31):
+                (folder / 'selected.json').write_text(json.dumps({'release': number, 'base': self.live, 'item': 1300}))
+                previous = {'release': number, 'commit': self.live, 'source': 'deploy',
+                            'deployed_at': '2026-12-04T12:01:00-08:00', 'evidence': str(preceding / 'deploy')}
+                current = dict(previous, release=number + 1, commit=self.head, previous=self.live,
+                               deployed_at='2026-12-04T12:08:00-08:00')
+                reporter.return_value.view.return_value = {'items': [current, previous]}
+                spec = {'release': number + 1, 'base': self.live, 'items': [1300], 'ordinary_ahead': {'carry': self.head}}
+                ordinary_ahead.record_verified(self.settings, spec, self.head)
+                ordinary_ahead.record_verified(self.settings, spec, self.head)
+        rows = json.loads((report / 'first-ten.json').read_text())
+        self.assertEqual([row['release'] for row in rows], list(range(21, 31)))
+        self.assertTrue(all((row['seconds_between_verified_releases'], row['predecessor_deploy_seconds'], row['reused'])
+                            == (420, 60, True) for row in rows))
 
     def archive_conflict(self, *, source_conflict=False, good_bundle=True):
         repo = self.root / 'work'

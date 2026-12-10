@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from contextlib import ExitStack, contextmanager
 from datetime import datetime
+import inspect
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
 import time
 
 KIT = Path(__file__).resolve().parent
@@ -61,7 +63,9 @@ def checkout(clone, folder, commit, fds):
     try:
         yield folder
     finally:
-        git(clone, "worktree", "remove", str(folder), fds=fds)
+        # This function created the disposable worktree, which may contain an
+        # interrupted merge or test outputs.
+        git(clone, "worktree", "remove", "--force", str(folder), fds=fds)
 
 
 def make_carry(carry, base, head, seat, fds):
@@ -87,17 +91,21 @@ def make_carry(carry, base, head, seat, fds):
     return source, dict(prepared, carry=source) if prepared else None
 
 
+def checked_candidate(page, release_piece, release, base):
+    active = page.get("release_piece") or {}
+    return ((active.get("id"), active.get("release_number"), active.get("commit")) == (release_piece, release, base)
+            and (active.get("stage") or {}).get("stage_id") in ("checks", "deploy")
+            and not active.get("held"))
+
+
 def prepare(settings, folder, release_piece, release, base):
     fds = landing_fds()
     if not fds:
         raise Refused("Ordinary preparation needs the preceding landing's running lock")
     recorder = Recorder(settings)
-    page = recorder.view("pipeline", {"workspace_id": settings["workspace"], "section": "now", "limit": 1})
-    active = page.get("release_piece") or {}
-    if ((active.get("id"), str(active.get("release_number")), active.get("commit"))
-            != (release_piece, str(release), base)
-            or (active.get("stage") or {}).get("stage_id") not in ("checks", "deploy")
-            or active.get("held")):
+    query = {"workspace_id": settings["workspace"], "section": "now", "limit": 1}
+    page = recorder.view("pipeline", query)
+    if not checked_candidate(page, release_piece, release, base):
         return
     previous = latest_release(recorder)
     if (previous.get("release"), previous.get("source")) != (release - 1, "deploy") or previous.get("commit") == base:
@@ -121,13 +129,16 @@ def prepare(settings, folder, release_piece, release, base):
     write(evidence / "selected.json", selected)
     # The next ordinary SPEC can name execution exceptions. The normal
     # comparison checks those again on the real live base.
-    with host_work.comparison() as comparison, host_work.test_environment() as (env, descriptors):
+    with host_work.comparison() as comparison, host_work.test_environment(instance=settings["instance"]) as (env, descriptors):
         git(clone, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", settings["remote"], source, fds=fds)
-        with TemporaryDirectory(prefix="ordinary-ahead-", dir=root) as scratch, ExitStack() as work:
+        with host_work.owned_scratch_directory(prefix="ordinary-ahead-", dir=root) as scratch, ExitStack() as work:
             place = Path(scratch)
             carry = work.enter_context(checkout(clone, place / "carry", source, fds))
             predecessor = work.enter_context(checkout(clone, place / "predecessor", base, fds))
             head, startup = make_carry(carry, base, source, settings["seat"], fds)
+            if not checked_candidate(recorder.view("pipeline", query), release_piece, release, base):
+                if not serving_predecessor(settings, recorder, release + 1, base):
+                    return
             tree = git(carry, "rev-parse", "HEAD^{tree}", fds=fds)[0]
             git(clone, "update-ref", "refs/theseus/ordinary-ahead", head, fds=fds)
             record = dict(selected, carry=head, tree=tree, startup_archive=startup)
@@ -147,7 +158,7 @@ def prepared(settings, spec, base, *, recorder=None):
     except FileNotFoundError:
         return None
     if (spec["kind"] != "ordinary" or spec["items"] != [record["item"]]
-            or "source_piece_ids" in spec):
+            or "source_piece_ids" in spec or cancelled(Path(record["evidence"]).parent).exists()):
         return None
     recorder = recorder or Recorder(settings)
     if record["base"] != base or record["release"] != spec["release"] - 1:
@@ -205,7 +216,61 @@ def launch(settings, folder, piece, release, base):
     with (folder / "ordinary-ahead.out").open("a") as log:
         return subprocess.Popen(
             [sys.executable, "-I", __file__, "prepare", str(folder), piece, str(release), base],
-            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, pass_fds=fds)
+            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, pass_fds=fds, start_new_session=True)
+
+
+def deploy_with_preparation(action, settings, folder, piece, release, base):
+    if not piece or "after_checks" not in inspect.signature(action).parameters:
+        action()
+        return None
+    worker = None
+
+    def start():
+        nonlocal worker
+        try:
+            worker = launch(settings, folder, piece, release, base)
+        except OSError as error:
+            print(f"Ordinary preparation unavailable: {error}", flush=True)
+
+    try:
+        action(after_checks=start)
+    except BaseException:
+        if worker is not None:
+            cancel(worker, folder)
+        raise
+    return worker
+
+
+def cancelled(folder):
+    return folder / "ordinary-ahead.cancelled"
+
+
+def cancel(worker, folder):
+    """Release the failed landing's leases promptly, including any Node children."""
+    try:
+        os.killpg(worker.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        worker.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        pass
+    # The worker can exit before a child that ignored TERM.
+    try:
+        os.killpg(worker.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    worker.wait()
+    try:
+        write(cancelled(folder), {"reason": "predecessor deploy failed"})
+    except OSError as error:
+        print(f"Ordinary preparation cancellation could not be recorded: {error}", flush=True)
+
+
+def exit_on_signal(signum, _frame):
+    # A deploy can ignore TERM itself. This disposable worker should exit and
+    # remove its worktrees once its subprocesses receive the same group signal.
+    raise SystemExit(128 + signum)
 
 
 def record_verified(settings, spec, merge):
@@ -235,12 +300,14 @@ def record_verified(settings, spec, merge):
         rows = []
     if len(rows) >= 10 or any(row["release"] == current["release"] for row in rows):
         return
-    elapsed = (datetime.fromisoformat(current["deployed_at"]) -
-               datetime.fromisoformat(previous["deployed_at"])).total_seconds()
+    verified = datetime.fromisoformat(previous["deployed_at"])
+    elapsed = (datetime.fromisoformat(current["deployed_at"]) - verified).total_seconds()
+    started = datetime.fromisoformat(read(directory.parent / "DEPLOY-START.json")["at"])
     rows.append({"release": current["release"], "predecessor_release": previous["release"],
                  "predecessor_commit": previous["commit"], "prepared_item": selected["item"],
                  "items": spec["items"], "reused": bool(spec.get("ordinary_ahead")),
-                 "seconds_between_verified_releases": elapsed})
+                 "seconds_between_verified_releases": elapsed,
+                 "predecessor_deploy_seconds": (verified - started).total_seconds()})
     write(report, rows)
 
 
@@ -250,6 +317,7 @@ def main(argv):
     try:
         settings = config.load()
         if mode == "prepare":
+            signal.signal(signal.SIGTERM, exit_on_signal)
             piece, release, base = args
             prepare(settings, folder, piece, int(release), base)
         elif mode == "select":

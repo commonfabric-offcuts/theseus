@@ -1,7 +1,8 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, inspect, json, os, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
+from functools import partial
 from pathlib import Path
 
 # land.py FOLDER [--preflight]: the landing of one approved head, from the landing folder FOLDER (SPEC.json,
@@ -122,6 +123,7 @@ phase='preflight'
 group_runner_hold = ExitStack()
 waited_before_merge = False
 ahead_worker = None
+ahead_verified = False
 try:
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
@@ -444,20 +446,11 @@ try:
                        else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
             if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
                 raise RuntimeError(refusal or 'The release left Checks before deploy')
-        ahead_options = {}
         if KIND == 'ordinary':
             import ordinary_ahead
             from landing_path_reading import Recorder as AheadRecorder
             if SPEC.get('ordinary_ahead') and not ordinary_ahead.serving_predecessor(SETTINGS, AheadRecorder(SETTINGS), RELEASE, BASE):
                 raise RuntimeError('Prepared carry lost its verified predecessor; carry again on Live')
-            if PIECE and 'after_checks' in inspect.signature(deployment.deploy).parameters:
-                def prepare_next_ordinary():
-                    global ahead_worker
-                    try:
-                        ahead_worker = ordinary_ahead.launch(SETTINGS, OUT, release_piece, RELEASE, merge)
-                    except OSError as error:
-                        print(f'Ordinary preparation unavailable: {error}', flush=True)
-                ahead_options['after_checks'] = prepare_next_ordinary
         phase='deploy'
         deploy_start = {'at': now(), 'release': RELEASE, 'merge': merge, 'source': SOURCE, 'base': BASE, 'tree': TREE}
         if GROUP_ORDINARY:
@@ -465,9 +458,15 @@ try:
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
-        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github,
-                          **ahead_options)
+        deploy_release = partial(deployment.deploy, deploy_config, merge, OUT/'deploy', None, False, number=RELEASE,
+                                 train=OUT/'TRAIN.json', github=github)
+        if KIND == 'ordinary':
+            ahead_worker = ordinary_ahead.deploy_with_preparation(deploy_release, SETTINGS, OUT,
+                                                                  release_piece if PIECE else None, RELEASE, merge)
+        else:
+            deploy_release()
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
+        ahead_verified = True
         if KIND == 'ordinary':
             try:
                 ordinary_ahead.record_verified(SETTINGS, SPEC, merge)
@@ -493,4 +492,7 @@ except BaseException as error:
 finally:
     group_runner_hold.close()
     if ahead_worker is not None:
-        ahead_worker.wait()
+        if ahead_verified:
+            ahead_worker.wait()
+        else:
+            ordinary_ahead.cancel(ahead_worker, OUT)
