@@ -557,6 +557,15 @@ export class TopicHeaderBar {
     this.frame = this.win.requestAnimationFrame(() => { this.frame = 0; this.layout(); });
   }
 
+  pickerChanged(open) {
+    if (open) this.closeMore(false);
+    // Opening or closing the picker adds or removes the pill's remove button.
+    this.heldWidths = null;
+    this.needsLayout = true;
+    this.laidOutSignature = null;
+    this.layoutSoon();
+  }
+
   moreLabel(button, { length, total, hasUnread }) {
     const label = `${length} more in this topic${total ? `, ${total} waiting on you` : ''}${hasUnread ? ', unread messages' : ''}`;
     if (button.getAttribute('aria-label') === label && button.childElementCount) return;

@@ -1325,6 +1325,9 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   white-space: nowrap;
 }
 .topic-header-roster .person-pill .pill-name { padding: 0 .7rem; }
+.topic-header-bar .topic-header-roster #participants.topic-add-open .person-pill:has(.pill-remove) > .pill-name {
+  padding-inline-end: .25rem;
+}
 .topic-header-roster .person-pill .wake-light { margin-inline-start: 0; padding-inline-end: .7rem; }
 .topic-header-more {
   flex: none;

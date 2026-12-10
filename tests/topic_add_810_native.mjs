@@ -63,7 +63,6 @@ for (const width of [1280, 390, 320]) {
       await field.waitFor();
       assert.ok(await field.evaluate(input => input === document.activeElement));
       assert.equal((await bar.boundingBox()).height, preHeight);
-      assert.deepEqual(await measured(), fit, 'opening the picker leaves the roster layout intact');
       const barBox = await bar.boundingBox();
       assert.ok((await row.boundingBox()).y >= barBox.y + barBox.height - 1);
       assert.ok(await field.evaluate(input => {
@@ -71,6 +70,20 @@ for (const width of [1280, 390, 320]) {
         return document.elementFromPoint(x + width / 2, y + height / 2) === input;
       }));
       await row.getByRole('button', { name: 'Cynthia', exact: true }).waitFor();
+      const openFit = await measured();
+      assert.ok(openFit.tail && openFit.fits, 'the tail still fits with the picker open');
+      if (!phone && (count === 1 || count === 12)) {
+        await page.waitForFunction(() => {
+          const chips = document.querySelector('.topic-header-roster .chips');
+          const remove = chips.querySelector('.person-pill .pill-remove');
+          if (!remove) return false;
+          const pill = remove.closest('.person-pill').getBoundingClientRect();
+          const control = remove.getBoundingClientRect();
+          const next = remove.closest('.person-pill').nextElementSibling?.getBoundingClientRect();
+          return control.width > 0 && control.right <= pill.right + 1 && next?.left >= pill.right + 5;
+        });
+        await roster.screenshot({ path: join(output, `${width}-${count}-open-roster.png`) });
+      }
       await page.screenshot({ path: join(output, `${width}-${count}-picker.png`) });
       await page.keyboard.press('Escape');
       await row.waitFor({ state: 'hidden' });

@@ -409,7 +409,7 @@ export class PeoplePanel {
     if (this.topicAdd && changed) {
       this.lastTyped = -Infinity;
       if (this.topicFilter) this.topicFilter.value = '';
-      if (open && inBar) this.placement.openPicker();
+      if (inBar) this.placement.pickerChanged(open);
       // The old inline row shares its width with the subtitle.
       const inlineWidth = open && !inBar ? `${this.host.getBoundingClientRect().width}px` : '';
       this.host.style.setProperty('--topic-add-width', inlineWidth);

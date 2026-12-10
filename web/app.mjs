@@ -8007,7 +8007,7 @@ async function initialize() {
   paintPhoneForYou();
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink, placement: { get active() { return desktopTopicBar?.active; },
-      openPicker: () => desktopTopicBar?.closeMore(false),
+      pickerChanged: open => desktopTopicBar?.pickerChanged(open),
       place: (pills, chips, people, add) => desktopTopicBar?.place(pills, chips, people,
         dossierPaging ? dossierPaging.agentAttention ?? null : {}, add) },
     visiting: topicVisitingAgents,
