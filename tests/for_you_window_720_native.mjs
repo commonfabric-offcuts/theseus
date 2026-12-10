@@ -45,6 +45,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await page.locator('body[data-ready=true]').waitFor();
     const panel = page.locator('.for-you-window');
     if (phone) {
+      let replyReveal = null;
       const chip = page.locator('.eyebrow-row .for-you-chip');
       await page.getByRole('button', { name: 'For you · 5', exact: true }).waitFor();
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
@@ -109,6 +110,45 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth));
       await page.screenshot({ path: join(output, label + '-sheet.png') });
 
+      if (width === 390) {
+        const replies = sheet.getByRole('button', { name: 'Reply…', exact: true });
+        const setup = await replies.evaluateAll(buttons => {
+          const body = document.querySelector('.for-you-sheet-body');
+          const bottom = body.getBoundingClientRect().bottom;
+          const limit = body.scrollHeight - body.clientHeight;
+          const positions = buttons.map(button => body.scrollTop + button.getBoundingClientRect().bottom - bottom + 4);
+          const index = positions.findIndex(top => top > 0 && top < limit);
+          if (index < 0) return { index, positions, limit };
+          body.scrollTop = positions[index];
+          const viewport = window.visualViewport;
+          return { index, top: body.scrollTop, clearance: bottom - buttons[index].getBoundingClientRect().bottom,
+            page: [scrollY, viewport.offsetTop, viewport.height] };
+        });
+        assert.ok(setup.index >= 0 && setup.clearance >= 0 && setup.clearance <= 6, JSON.stringify(setup));
+        await replies.nth(setup.index).tap();
+        const field = sheet.getByRole('textbox', { name: 'Reply', exact: true });
+        await field.waitFor();
+        const revealed = await field.evaluate(input => {
+          const body = input.closest('.for-you-sheet-body');
+          const composer = input.closest('.card-reply-composer');
+          const bounds = body.getBoundingClientRect();
+          const send = composer.querySelector('.compose-send').getBoundingClientRect();
+          const viewport = window.visualViewport;
+          return { focused: document.activeElement === input, top: body.scrollTop,
+            fieldInside: input.getBoundingClientRect().top >= bounds.top - 1 &&
+              input.getBoundingClientRect().bottom <= bounds.bottom + 1,
+            sendInside: send.height > 0 && send.top >= bounds.top - 1 && send.bottom <= bounds.bottom + 1,
+            page: [scrollY, viewport.offsetTop, viewport.height] };
+        });
+        assert.ok(revealed.focused && revealed.top > setup.top && revealed.fieldInside && revealed.sendInside,
+          JSON.stringify({ setup, revealed }));
+        assert.deepEqual(revealed.page, setup.page);
+        replyReveal = { before: setup, after: revealed };
+        await page.screenshot({ path: join(output, label + '-reply-visible.png') });
+        await field.press('Escape');
+        await field.waitFor({ state: 'hidden' });
+      }
+
       await page.keyboard.press('Escape');
       await sheet.waitFor({ state: 'hidden' });
       assert.equal(await chip.getAttribute('aria-expanded'), 'false');
@@ -151,7 +191,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       await sheet.waitFor({ state: 'hidden' });
       assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
       assert.deepEqual(errors, []);
-      results.push({ label, initialWaits: 5, cleared: 5, reads: reads.length });
+      results.push({ label, initialWaits: 5, cleared: 5, reads: reads.length, ...(replyReveal && { replyReveal }) });
       continue;
     }
     if (label === 'bookends-light') {
