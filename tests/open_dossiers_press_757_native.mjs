@@ -152,13 +152,14 @@ try {
         await page.mouse.wheel(106, 0);
       }
     };
+    const returnKey = (await placement()).placement.order_key;
     const returned = pause(), offset = requests.length;
     await left(row(surface));
     const request = await arrived(returned);
     await landed(id);
     assert.equal(await popup.isVisible(), false);
     assert.equal((await placement()).kept, true);
-    assert.deepEqual(request.args, { through: null });
+    assert.deepEqual(request.args, { through: null, key: returnKey });
     assert.equal(request.expected.aside_revision, 1);
     assert.deepEqual(writes(offset).map(write => write.kind), ["stack.aside"]);
     if (!phone) assert.deepEqual(placementReads(offset).map(read => read.name), []);

@@ -7,8 +7,8 @@ const node = (doc, tag, classname, words) => {
 };
 
 export class TeamManagement {
-  constructor({host, workspace, read, send, reload, current, undoCurrent = current}) {
-    Object.assign(this, {host, workspace, read, send, reload, current, undoCurrent, doc: host.ownerDocument});
+  constructor({host, workspace, read, send, reload, current, undoCurrent = current, createAgent}) {
+    Object.assign(this, {host, workspace, read, send, reload, current, undoCurrent, createAgent, doc: host.ownerDocument});
     const {doc} = this;
     this.serial = 0;
     this.undoControls = new Map();
@@ -46,7 +46,9 @@ export class TeamManagement {
 
   paint(answer) {
     this.answer = answer;
-    this.add.hidden = answer?.can_add_agent !== true;
+    this.add.hidden = !answer;
+    this.add.disabled = !this.createAgent || answer?.can_add_agent !== true;
+    this.add.title = this.add.disabled && answer ? "You can't add an agent here" : '';
     if (!answer && this.sheet.open && !this.sending && !this.pending && this.close.textContent !== 'Done')
       this.sheet.close();
     for (const [identity, control] of this.undoControls) {

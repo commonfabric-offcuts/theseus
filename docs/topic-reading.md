@@ -576,7 +576,9 @@ maps under `agent_attention` when deliveries, marks, or waits change.
 Each entry has a `count`, the first visible dossier root to open, and
 `wait_counts` with `questions` and `to_accept`. The sibling `wait_counts`
 counts the topic's distinct dossiers across authors. A question takes
-precedence when the same dossier also offers a payload. Core seeks indexed
+precedence when the same dossier also offers a payload. `first_ask_id` gives
+the oldest visible Ask, or null when the reader has no visible Ask. The desktop
+bar reads the target and count from the same snapshot. Core seeks indexed
 wait candidates in this topic and attributes each wait to its visible
 asker, payload author, or cover author.
 

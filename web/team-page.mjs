@@ -373,7 +373,7 @@ export class TeamPage {
       other.click();
     });
     if (topicAgents && !topicAgents.roster) controls.append(scope);
-    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent});
+    if (send) this.management = new TeamManagement({host: controls, workspace, read, send, reload, current, undoCurrent, createAgent});
     if (this.management) {
       if (topicAgents && !topicAgents.roster) scopeLabel(doc, this.management.add, '+ New agent', '+ New');
       this.management.add.onclick = () => void this.openCreation();
@@ -416,24 +416,33 @@ export class TeamPage {
   }
 
   async openCreation() {
-    if (!this.createAgent || !this.answer?.can_add_agent || this.draft || this.openingCreation || !this.current()) return;
+    if (!this.createAgent || !this.answer?.can_add_agent || !this.current()) return;
+    if (this.draft) {
+      this.draft.reveal();
+      return;
+    }
+    // The first press will focus the card when the module finishes loading.
+    if (this.openingCreation) return;
     this.openingCreation = true;
     const current = this.topicAgents?.startCreation?.() ?? this.current;
     this.clearCreationFailure();
-    this.management.add.disabled = true;
     const outside = !this.topicRoster && Boolean(this.outside);
+    let code;
     try {
-      const code = await loadTeamModule('./agent-creation.mjs', this.shell, current).catch(error => {
-        if (current() && this.answer?.can_add_agent) showTeamLoadFailure(this.creationFailure, {
-          updated: error.updated, words: 'The new agent card could not open.',
-          back: () => this.back.click(), backLabel: this.back.textContent,
-          retry: () => void this.openCreation(), reload: this.reloadAfterUpdate,
-        });
-        return null;
+      code = await loadTeamModule('./agent-creation.mjs', this.shell, current);
+    } catch (error) {
+      if (current() && this.answer?.can_add_agent) showTeamLoadFailure(this.creationFailure, {
+        updated: error.updated, words: 'The new agent card could not open.',
+        back: () => this.back.click(), backLabel: this.back.textContent,
+        retry: () => void this.openCreation(), reload: this.reloadAfterUpdate,
       });
-      if (!code) return;
+      return;
+    } finally {
+      this.openingCreation = false;
+    }
+    if (!current() || !this.answer?.can_add_agent) return;
+    try {
       const { AgentCreation, AgentDraft } = code;
-      if (!current() || !this.answer?.can_add_agent) return;
       const creation = new AgentCreation({ ...this.createAgent, read: this.read, workspace: this.workspace,
         topicId: this.topicRoster ? this.topicAgents.topicId : null });
       const draft = this.draft = new AgentDraft({ doc: this.doc, workspace: this.workspace, answer: this.answer,
@@ -454,16 +463,12 @@ export class TeamPage {
         this.note.hidden = false;
         this.note.textContent = error.message || 'The new agent card could not open.';
       }
-    } finally {
-      this.openingCreation = false;
-      this.management.add.disabled = Boolean(this.draft);
     }
   }
 
   closeCreation() {
     this.draft.card.remove();
     this.draft = null;
-    this.management.add.disabled = false;
     this.paint();
     this.additions?.paintCards();
     const landed = this.host.querySelector('[data-creation-arrival]');
