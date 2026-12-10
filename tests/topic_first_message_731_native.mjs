@@ -77,12 +77,35 @@ async function check(phone) {
     await to.getByRole('button', { name: 'Leave Relay out' }).waitFor();
     assert.equal(await pills.count(), 2, 'each newly added agent starts included');
 
+    const reloadDraft = async () => {
+      await composer.locator('#inline-save-state[data-save=saved]').waitFor();
+      await page.reload();
+      await ready();
+      assert.equal(await agents.isVisible(), false, 'an empty topic with agents opens on Feed');
+      await press(page.locator('#topic-team-link'));
+      await text.waitFor();
+      assert.equal(await text.inputValue(), 'A private draft that survives the switch to Feed.');
+    };
     await press(to.getByRole('button', { name: 'Leave Builder out' }));
+    await reloadDraft();
+    assert.equal(await to.getByRole('button', { name: 'Put Builder back' }).count(), 1,
+      'the saved draft keeps Builder out after reload');
+    await press(agents.getByRole('button', { name: 'Add Watcher', exact: true }));
+    const watcher = to.getByRole('button', { name: 'Leave Watcher out' });
+    await watcher.waitFor();
+    await reloadDraft();
+    await watcher.waitFor();
+    await to.getByRole('button', { name: 'Put Builder back' }).waitFor();
+    await press(watcher);
     const relay = to.getByRole('button', { name: 'Leave Relay out' });
     if (phone) await press(relay);
     else await relay.press('Enter');
     assert.equal(await to.getByRole('button', { name: 'Put Relay back' }).getAttribute('aria-pressed'), 'false');
+    await reloadDraft();
+    assert.equal(await to.getByRole('button', { name: /^Put .* back$/ }).count(), 3,
+      'the saved draft can intentionally address nobody');
     assert.equal(await alert.getByText('Address at least one agent').count(), 0, 'a recipient toggle does not send');
+    await composer.locator('#inline-send:not([disabled])').waitFor();
     if (phone) await press(send);
     else await text.press('Control+Enter');
     await alert.getByText('Address at least one agent', { exact: true }).waitFor();
@@ -140,7 +163,7 @@ async function check(phone) {
     await page.screenshot({ path: join(output, label + '-landed.png') });
 
     await press(page.locator('#topic-team-link'));
-    await agents.getByRole('heading', { name: 'In this topic · 2' }).waitFor();
+    await agents.getByRole('heading', { name: 'In this topic · 3' }).waitFor();
     assert.equal(await composer.count(), 0);
     await page.reload();
     await ready();

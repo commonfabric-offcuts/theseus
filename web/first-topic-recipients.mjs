@@ -1,9 +1,9 @@
 import { arrange } from './topic-navigation.mjs';
 
-// The To row keeps only choices for this view. The shared editor still owns
-// the writing, and its send saves the exact chosen recipients.
+// The To row displays the shared draft's recipients and sends presses back
+// to that draft's editor.
 export class FirstTopicRecipients {
-  constructor(doc, excluded, changed) {
+  constructor(doc, toggle) {
     this.host = doc.createElement('div');
     this.host.className = 'first-message-to';
     const label = doc.createElement('span');
@@ -13,18 +13,12 @@ export class FirstTopicRecipients {
     this.list.setAttribute('role', 'group');
     this.list.setAttribute('aria-label', 'First message recipients');
     this.host.append(label, this.list);
-    this.excluded = excluded;
-    this.changed = changed;
-    this.rows = [];
+    this.toggle = toggle;
     this.buttons = new Map();
   }
 
-  names() {
-    return this.rows.filter(row => !this.excluded.has(row.id)).map(row => row.id);
-  }
-
-  paint(rows, locked) {
-    this.rows = rows;
+  paint(rows, names, locked) {
+    const included = new Set(names);
     const keys = new Set(rows.map(row => row.id));
     for (const id of this.buttons.keys()) if (!keys.has(id)) this.buttons.delete(id);
     const buttons = rows.map(({ id, name, color }) => {
@@ -36,15 +30,10 @@ export class FirstTopicRecipients {
         const label = doc.createElement('span'), action = doc.createElement('span');
         action.setAttribute('aria-hidden', 'true');
         button.append(label, action);
-        button.onclick = () => {
-          if (this.excluded.has(id)) this.excluded.delete(id);
-          else this.excluded.add(id);
-          this.paint(this.rows, false);
-          this.changed();
-        };
+        button.onclick = () => this.toggle(id);
         this.buttons.set(id, button);
       }
-      const selected = !this.excluded.has(id);
+      const selected = included.has(id);
       button.className = ['first-message-recipient', color].filter(Boolean).join(' ');
       if (button.firstChild.textContent !== name) button.firstChild.textContent = name;
       const mark = selected ? '×' : '+';

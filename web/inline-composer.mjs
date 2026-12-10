@@ -28,6 +28,10 @@ const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
 
 const imageSendFields = WRITING_FIELDS.filter(field => field !== 'attachments' && field !== 'caret');
 
+// A first-message draft with an explicit Tell can intentionally name nobody.
+// An untouched draft starts out addressing every agent in the topic.
+const hasFirstMessageChoices = draft => draft.addressees.length > 0 || draft.intent === 'tell' && draft.whisper === false;
+
 function replyChoiceContext(cardReply, editor, source) {
   return {
     answeringWhisper: Boolean(cardReply && source?.whisper),
@@ -759,7 +763,7 @@ export class InlineComposer {
       this.$('writing-to').hidden = true;
       this.visitorAddresses(editor, []);
       this.input?.paintMentionProblem(null);
-      this.firstMessage.recipients.paint(this.firstMessage.people, readOnly);
+      this.firstMessage.recipients.paint(this.firstMessage.people, this.firstMessageNames(), readOnly);
       this.$('send').querySelector('.send-word').textContent = 'Send';
       return;
     }
@@ -959,7 +963,16 @@ export class InlineComposer {
     const first = this.firstMessage, hint = this.$('writing-hint');
     const fullTitle = title.trim();
     if (first?.host === host && first.editor === editor) {
+      const before = new Set(first.people.map(person => person.id));
       first.people = people;
+      // An agent added while this view is open joins the To row even when the
+      // writer has already left others out. Keep that change with the draft.
+      if (hasFirstMessageChoices(editor.draft) && people.some(person => !before.has(person.id)) &&
+          !this.awaitingFirstMessage(host)) {
+        const names = new Set(editor.draft.addressees);
+        const asShown = people.map(person => person.id).filter(id => names.has(id) || !before.has(id));
+        this.saveFirstMessageNames(asShown);
+      }
       if (first.hintName.textContent !== fullTitle) {
         first.hintName.textContent = fullTitle;
         hint.title = fullTitle;
@@ -971,13 +984,11 @@ export class InlineComposer {
         !this.admits() || this.pageBusy() || this.root.hidden) return;
     const draft = editor.draft;
     if (draft.reply_to || draft.opening || draft.exchange_id || draft.whisper) return;
-    // A previously addressed draft starts with its own choices. Reopening
-    // this view keeps exclusions, and a newly added agent starts included.
-    const excluded = this.firstMessageChoices?.editor === editor ? this.firstMessageChoices.excluded :
-      new Set(draft.addressees.length ? people.filter(person => !draft.addressees.includes(person.id)).map(person => person.id) : []);
-    this.firstMessageChoices = { editor, excluded };
     const doc = this.root.ownerDocument;
-    const recipients = new FirstTopicRecipients(doc, excluded, () => this.clearFirstMessageProblem());
+    const recipients = new FirstTopicRecipients(doc, id => {
+      const names = this.firstMessageNames();
+      this.saveFirstMessageNames(names.includes(id) ? names.filter(name => name !== id) : [...names, id]);
+    });
     const hintTitle = doc.createElement('span'), hintName = doc.createElement('span'), hintTail = doc.createElement('span');
     hintTitle.className = 'first-message-title';
     hintName.className = 'first-message-destination';
@@ -997,6 +1008,21 @@ export class InlineComposer {
     this.root.querySelector('.compose-head').before(recipients.host);
     host.append(this.root);
     this.bar.expand();
+    this.paintStatus();
+  }
+
+  firstMessageNames() {
+    const { people, editor: { draft } } = this.firstMessage;
+    const selected = hasFirstMessageChoices(draft) ? new Set(draft.addressees) : null;
+    return people.map(person => person.id).filter(id => !selected || selected.has(id));
+  }
+
+  saveFirstMessageNames(addressees) {
+    const { presentation: p, editor, firstMessage } = this;
+    if (!firstMessage || firstMessage.editor !== editor || !this.admits(p, editor) || this.state().readOnly) return;
+    editor.edit({ addressees, intent: 'tell', whisper: false });
+    this.clearFirstMessageProblem();
+    this.callbacks.edit(editor, p);
     this.paintStatus();
   }
 
@@ -1059,7 +1085,7 @@ export class InlineComposer {
     const first = this.firstMessage;
     const { sendDisabled, imageWork, readOnly } = this.state();
     if (sendDisabled || first && readOnly) return;
-    const firstRecipients = first?.recipients.names();
+    const firstRecipients = first ? this.firstMessageNames() : null;
     if (first) {
       const problem = !editor.draft.body.trim() ? 'Write a few words first' :
         !firstRecipients.length ? 'Address at least one agent' :
@@ -1076,7 +1102,7 @@ export class InlineComposer {
       if (!await this.waitForImageSend(imageWork, p, editor, opening)) return;
       const ready = this.state();
       if (ready.sendDisabled || ready.readOnly) return;
-      if (first && JSON.stringify(first.recipients.names()) !== JSON.stringify(firstRecipients)) {
+      if (first && JSON.stringify(this.firstMessageNames()) !== JSON.stringify(firstRecipients)) {
         this.notice('Recipients changed. Check the To row and send again.', p, editor);
         return;
       }
