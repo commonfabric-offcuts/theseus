@@ -71,6 +71,31 @@ class PositionFormatCase(CoverCase):
             self.assertLess(len(new), len(old) // 2)
             print("METRIC1271 " + json.dumps({"view": name, "messages": 7, "roots": 1, "legacy_utf8": len(old), "compact_utf8": len(new)}))
 
+    def test_large_cover_fits_named_reads_and_full_pages_when_packed(self):
+        root = self.post("Large cover")
+        replies = [self.post(f"Reply {index}", reply_to=root) for index in range(29)]
+        stands = "é" * 15_000
+        what = "ü" * 5_500
+        self.committed(self.cover(root, {"stands": stands, "sections": {"what": what}}))
+        named = {"topic_id": "t1", "message_ids": [root, *replies[:3]]}
+        legacy = self.store.view("owner", "topic_messages", named)
+        self.assertEqual(legacy.get("error", {}).get("code"), "VIEW_TOO_LARGE")
+
+        cases = (
+            (named, named["message_ids"]),
+            ({"topic_id": "t1", "dossier_id": root, "limit": 30}, [root, *replies]),
+            ({"topic_id": "t1", "direction": "before", "limit": 30}, [root, *replies]),
+        )
+        for args, ids in cases:
+            with self.subTest(args=args):
+                answer = self.read("topic_messages", dict(args, position_format=FORMAT))
+                self.assertEqual([row["id"] for row in answer["items"]], ids)
+                self.assertEqual(list(answer["positions"]), [root])
+                raw = _json(answer).encode("utf-8")
+                self.assertEqual(raw.count(stands.encode("utf-8")), 1)
+                self.assertLessEqual(len(raw), LIMITS["summary_utf8_bytes"])
+                self.assertEqual(expanded(answer)["items"][0]["acts"]["cover"]["stands"], stands)
+
     def test_reply_only_read_has_its_authoritative_root_and_cover(self):
         root = self.post("Root not selected")
         reply = self.post("The only selected row", reply_to=root)
@@ -216,6 +241,19 @@ class PositionFormatCase(CoverCase):
             self.assertEqual(by_actor["agent-a"], by_actor["agent-b"])
             self.assertEqual({message for message, _ in by_actor["agent-a"]}, {root, reply})
             self.assertEqual(self.sql("SELECT message_id,by FROM message_first_exposures WHERE message_id IN (?,?) ORDER BY message_id", (root, reply)), [(message, first_actor) for message in sorted((root, reply))])
+
+    def test_packed_budget_drops_table_entries_for_omitted_roots(self):
+        roots = [self.post(f"Independent dossier {index}") for index in range(4)]
+        for root in roots:
+            self.write_cover(root, "é" * 12_800)
+        args = {"topic_id": "t1", "direction": "before", "position_format": FORMAT}
+        expected = self.read("topic_messages", dict(args, limit=2))
+        bound = len(_json(expected).encode("utf-8"))
+        with mock.patch.dict(LIMITS, summary_utf8_bytes=bound):
+            actual = self.read("topic_messages", dict(args, limit=4))
+        self.assertEqual(actual, expected)
+        self.assertEqual(set(actual["positions"]), set(roots[-2:]))
+        self.assertEqual(actual["next_cursor"], actual["items"][0]["seq"])
 
     def test_compact_overhead_falls_back_without_changing_the_bounded_window(self):
         root = self.post("A short single row")

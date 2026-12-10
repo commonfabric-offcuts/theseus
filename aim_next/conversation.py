@@ -3,9 +3,11 @@ from __future__ import annotations
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation, dossier_exchanges, mail_delivery
 from . import reply_passages
+from .dossier_positions import pack_positions
 
 import json
 import uuid
+from collections import Counter
 
 from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, organises, _body, _identifier, _json, _page_size, _prefix, _revision
 from .delivery import _now_ms
@@ -36,7 +38,17 @@ def _trim_topic_messages(answer, byte_limit, *, named, backwards, dossier, previ
     measured = plain(answer)
     item_bytes = [_json_bytes(item) for item in measured["items"]]
     envelope = dict(measured, items=[])
-    envelope_bytes = _json_bytes(envelope)
+    positions = answer.get("positions")
+    position_bytes = {}
+    if positions is not None:
+        # Count each retained table entry once. If its last card is dropped,
+        # drop the entry too so no off-page cover reaches the reader.
+        refs = Counter(item["stack_position_ref"] for item in items)
+        position_bytes = {root: _json_bytes({root: value}) - 2
+                          for root, value in measured["positions"].items()}
+        envelope["positions"] = {}
+    table_bytes = sum(position_bytes.values()) + max(0, len(position_bytes) - 1)
+    envelope_bytes = _json_bytes(envelope) + table_bytes
     # The compact JSON envelope includes the empty list's brackets. Every
     # additional item beyond the first contributes one comma.
     list_bytes = sum(item_bytes) + max(0, len(items) - 1)
@@ -80,15 +92,50 @@ def _trim_topic_messages(answer, byte_limit, *, named, backwards, dossier, previ
             drop = next(index for index, item in enumerate(items) if item["id"] != dossier)
         else:
             drop = 0 if backwards else -1
-        items.pop(drop)
+        removed = items.pop(drop)
         list_bytes -= item_bytes.pop(drop) + 1
+        if positions is not None:
+            root = removed["stack_position_ref"]
+            refs[root] -= 1
+            if refs[root] == 0:
+                del positions[root]
+                freed = position_bytes[root] + bool(positions)
+                table_bytes -= freed
+                envelope_bytes -= freed
         if preview_ids is None:
             if dossier is not None:
                 cursor = next((item["seq"] for item in items if item["id"] != dossier), items[0]["seq"])
             else:
                 cursor = items[0 if backwards else -1]["seq"]
             answer["next_cursor"] = envelope["next_cursor"] = cursor
-            envelope_bytes = _json_bytes(envelope)
+            envelope_bytes = _json_bytes(envelope) + table_bytes
+
+
+def _bounded_topic_messages(answer, args, byte_limit, **scope):
+    packed = pack_positions(answer, args)
+    if packed is answer:
+        _trim_topic_messages(answer, byte_limit, **scope)
+        return answer
+
+    complete = len(answer["items"])
+    try:
+        _trim_topic_messages(packed, byte_limit, **scope)
+    except Refusal as error:
+        if error.code != "VIEW_TOO_LARGE":
+            raise
+        packed = None
+    if packed is not None and len(packed["items"]) == complete:
+        return packed
+
+    # For sparse pages the table can add bytes. Try the inline encoding
+    # when packing cuts the page, and keep whichever returns more messages.
+    try:
+        _trim_topic_messages(answer, byte_limit, **scope)
+    except Refusal as error:
+        if packed is None or error.code != "VIEW_TOO_LARGE":
+            raise
+        return packed
+    return answer if packed is None or len(answer["items"]) > len(packed["items"]) else packed
 
 
 CONVERSATION_SCHEMA = [
@@ -1264,10 +1311,8 @@ class Conversation:
         # from dropped rows never reach the shared exposure boundary.
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
-        _trim_topic_messages(answer, byte_limit, named=args.get("message_ids") is not None,
-                             backwards=backwards, dossier=dossier, preview_ids=dossier_preview_ids)
-        from .dossier_positions import pack_positions
-        return pack_positions(answer, args, byte_limit=total_budget)
+        return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,
+                                       backwards=backwards, dossier=dossier, preview_ids=dossier_preview_ids)
 
     def _mark_message_files(self, db, actor, topic, items, *, human):
         from .file_tags import file_carrier_pairs, file_marks
