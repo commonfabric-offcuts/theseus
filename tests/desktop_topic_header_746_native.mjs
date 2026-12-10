@@ -171,8 +171,20 @@ try {
       assert.equal(await compactAgents.getAttribute('role'), null);
       await compactAgents.click();
       await page.locator('.topic-agent-roster').waitFor();
+      const crossed = await fixture.control({ method: 'desktop-header-crossed-waits' });
+      await page.setViewportSize({ width: 1280, height: 930 });
+      await page.goto(`${origin}/?topic=${crossed.topic}`);
+      await page.locator('body[data-ready=true]').waitFor();
+      const sourceCard = id => page.locator(`#messages [data-id="${id}"]`).first();
+      await sourceCard(crossed.oldest).waitFor({ state: 'attached' });
+      await sourceCard(crossed.newer).waitFor({ state: 'attached' });
+      await waiting.getByText('2 for you', { exact: true }).click();
+      const focused = page.locator('#messages [data-id]:focus');
+      await focused.waitFor();
+      const focusedWait = await focused.getAttribute('data-id');
+      assert.equal(focusedWait, crossed.oldest, 'The aggregate jumps to the older source in the newer dossier.');
       assert.deepEqual(errors, []);
-      results.push({ colorScheme, layout, before, after });
+      results.push({ colorScheme, layout, before, after, crossedWait: { expected: crossed.oldest, focused: focusedWait } });
     } catch (error) {
       await screenshot('failure').catch(() => {});
       if (errors.length) console.error(errors);

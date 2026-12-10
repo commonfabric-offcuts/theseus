@@ -53,6 +53,28 @@ class TeamPreview(TeamCase):
         with patch("aim_next.conversation._now_ms", return_value=ms):
             return self.committed(self.timed_command(ms, "message.post", {"body": body, **fields}, topic, actor))["message_id"]
 
+    def crossed_header_waits(self):
+        topic = "t-crossed-waits"
+        self.topic(topic, "Crossed cover waits")
+        self.committed(self.command("participation.set", {"actor_id": "agent-b", "present": True}, {"topic_id": topic}))
+        now = int(time.time() * 1000)
+        first = self.post("The first dossier will finish later.", ms=now, actor="agent-a", topic=topic)
+        second = self.post("The second dossier will finish first.", ms=now + 1, actor="agent-b", topic=topic)
+        oldest = self.post("The second dossier is ready.", ms=now + 2, actor="agent-b", topic=topic, reply_to=second,
+                           reply_without_quote="The result concerns the whole fixture dossier.")
+        newer = self.post("The first dossier is ready.", ms=now + 3, actor="agent-a", topic=topic, reply_to=first,
+                          reply_without_quote="The result concerns the whole fixture dossier.")
+        for author, root, source in (("agent-a", first, newer), ("agent-b", second, oldest)):
+            current = self.store.view(author, "dossier_cover", {"message_id": root})
+            self.committed(self.command("stack.cover", {
+                "nature": "Build", "payload": {"text": "Accept the result", "message_id": source, "kind": "answer"},
+            }, {"message_id": root}, {"cover_revision": current["cover_revision"]}, actor=author))
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": topic})["counts"]
+        authors = counts["waiting_by_author"]
+        assert list(authors) == ["agent-a", "agent-b"], authors
+        assert [wait["first_message_id"] for wait in authors.values()] == [newer, oldest], authors
+        return {"topic": topic, "oldest": oldest, "newer": newer}
+
     def prepare_team(self):
         now = int(time.time() * 1000)
         self.create_topic()
@@ -189,6 +211,8 @@ def main():
                         case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
                                                    {"topic_id": "t1"}))
                     answer = {"owner": "owner", "first": "header-helper-00", "last": "header-helper-11"}
+                elif request["method"] == "desktop-header-crossed-waits":
+                    answer = case.crossed_header_waits()
                 elif request["method"] == "desktop-header-ask":
                     actor = request["actor"]
                     words = request["words"]

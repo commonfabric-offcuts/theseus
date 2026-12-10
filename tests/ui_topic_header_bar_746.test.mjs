@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { placeTopicPeople, topicPeopleFit } from '../web/topic-header-bar.mjs';
+import { oldestCoverWait, placeTopicPeople, topicPeopleFit } from '../web/topic-header-bar.mjs';
 
 test('desktop topic people start with waiting agents, then unread, then the reader last', () => {
   const people = ['rest', 'reader', 'later', 'unread', 'oldest', 'most'];
@@ -25,4 +25,12 @@ test('the sum and unread mark on More count toward the single row’s width', ()
   assert.equal(topicPeopleFit(widths, 165, () => 34), 2);
   assert.equal(topicPeopleFit(widths, 155, index => index === 2 ? 49 : 29), 1);
   assert.equal(topicPeopleFit(widths, 50, () => 35), 0);
+});
+
+test('the aggregate uses loaded cover source times, with dossier order as the fallback', () => {
+  const destinations = ['first-dossier', 'second-dossier'];
+  const times = new Map([['first-dossier', 120], ['second-dossier', 110]]);
+  assert.equal(oldestCoverWait(destinations, id => times.get(id)), 'second-dossier');
+  times.delete('first-dossier');
+  assert.equal(oldestCoverWait(destinations, id => times.get(id)), 'first-dossier');
 });

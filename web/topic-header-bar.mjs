@@ -33,6 +33,20 @@ export function topicPeopleFit(widths, available, moreWidth, gap = GAP) {
   return visible;
 }
 
+export function oldestCoverWait(destinations, sourceTime) {
+  let oldest = destinations[0], oldestTime = Infinity;
+  for (const id of destinations) {
+    const time = sourceTime(id);
+    // The attention response orders dossier roots when a source is outside the loaded page.
+    if (!Number.isFinite(time)) return destinations[0];
+    if (time < oldestTime) {
+      oldest = id;
+      oldestTime = time;
+    }
+  }
+  return oldest;
+}
+
 export class TopicHeaderBar {
   constructor({ header, title, people, team, reader, feed, agents, refresh, jump, done, sourceTime }) {
     Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, jump, done, sourceTime });
@@ -45,6 +59,7 @@ export class TopicHeaderBar {
     this.order = [];
     this.pending = new Set();
     this.attention = null;
+    this.coverWaits = [];
     this.pills = new Map();
     this.switchMedia = () => {
       if (this.query.matches && !this.bar) this.build();
@@ -74,7 +89,10 @@ export class TopicHeaderBar {
 
     this.actions = this.make('div', 'topic-header-actions');
     this.waitWords = this.make('span');
-    this.wait = this.button('', () => this.jump(this.waitTarget), 'topic-header-wait');
+    this.wait = this.button('', () => {
+      const target = this.askTarget ?? oldestCoverWait(this.coverWaits, id => this.sourceTime(id, this.topic));
+      this.jump(target);
+    }, 'topic-header-wait');
     this.waitMark = this.make('span', 'topic-header-wait-mark', '?');
     this.waitMark.setAttribute('aria-hidden', 'true');
     this.wait.append(this.waitMark, this.waitWords);
@@ -195,11 +213,11 @@ export class TopicHeaderBar {
     this.title.title = topic.title;
     const waiting = waitTotal(topic.wait_counts);
     const ownAsks = (topic.asks ?? []).filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
-    const choices = Object.values(attention?.waiting_by_author ?? {});
     const first = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0];
-    this.waitTarget = first?.message_id ?? choices[0]?.first_message_id;
+    this.askTarget = first?.message_id;
+    this.coverWaits = Object.values(attention?.waiting_by_author ?? {}).map(wait => wait.first_message_id).filter(Boolean);
     this.wait.hidden = !waiting;
-    this.wait.disabled = !this.waitTarget;
+    this.wait.disabled = !this.askTarget && !this.coverWaits.length;
     this.waitWords.textContent = `${waiting} for you`;
     this.wait.title = waitWords(topic.wait_counts);
     this.review.hidden = topic.state !== 'review' || !canDone;
