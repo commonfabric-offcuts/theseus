@@ -1616,7 +1616,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait :is(.cover-wait-question,.cover-payload-text){
   font-size:.9rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line
 }
-.cover-wait-preview .cover-delivery-link{display:inline;align-content:center}
+.cover-wait-preview .cover-delivery-link{display:inline-block;align-content:center}
 .cover-wait-preview .cover-delivery-arrow::before{content:'\00a0'}
 .cover-reader-wait .cover-wait-reply{justify-self:start;text-decoration:none}
 .cover-reader-wait :is(.ask-choice-chip,.cover-answer,.ask-choice-close){

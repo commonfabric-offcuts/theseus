@@ -207,8 +207,27 @@ try {
       assert.equal(await title.textContent(), 'Waits on you · 2');
       assert.match(await rows.filter({ hasText: written }).getByRole('link', { name: 'Reply', exact: true }).getAttribute('href'),
         new RegExp('message=' + last));
+      let shortPreviewHeight;
+      if (width === 390) {
+        const short = 'Field map';
+        const { message_id: shortSource } = await post('short-source', reviewer, short, reply);
+        await coverAct('short-preview', { payload: { kind: 'preview', text: short, message_id: shortSource,
+          link: 'https://example.test/map' } });
+        const link = block.getByRole('link', { name: short, exact: true });
+        await link.waitFor();
+        const geometry = await link.evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node.querySelector('.cover-payload-text'));
+          return { lines: new Set([...range.getClientRects()].map(rect => rect.top)).size,
+            height: node.getBoundingClientRect().height };
+        });
+        assert.equal(geometry.lines, 1);
+        assert.ok(geometry.height >= 44, JSON.stringify(geometry));
+        shortPreviewHeight = geometry.height;
+        await link.locator('..').screenshot({ path: join(output, id + '-short-preview.png') });
+      }
       assert.deepEqual(pageErrors, []);
-      report.push({ id, authors, metrics, recorded: [first, goAhead, preview] });
+      report.push({ id, authors, metrics, shortPreviewHeight, recorded: [first, goAhead, preview] });
       await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
     } finally { await context.close(); }
   }
