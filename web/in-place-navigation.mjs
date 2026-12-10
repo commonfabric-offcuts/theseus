@@ -332,9 +332,9 @@ export class Shell {
     this.at = route ? routeKey(route) : null;
     const mine = {}, current = () => this.handles === mine;
     const own = job => this.inTurn(() => { if (!current()) throw new Superseded(); return job(); });
-    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true) => repeatBusyRead(() => own(() => {
+    Object.assign(mine, handles, { route, current, inTurn: own, view: (name, args, readClass, wanted = () => true, openingTrigger) => repeatBusyRead(() => own(() => {
       if (!wanted()) throw new Superseded();
-      return handles.view(name, args, readClass);
+      return handles.view(name, args, readClass, openingTrigger);
     }), () => current() && wanted(), () => new Superseded()) });
     this.handles = mine; this.read = handles.view;
     for (const listener of this.listeners) listener.ready?.(mine);
@@ -357,7 +357,7 @@ export class Shell {
   // A read for what the shell keeps for itself (the outline's own topic
   // lists, an outcome's Conversation): asked while no run is up, it waits for
   // one; it goes through the newest run's reads when its turn comes.
-  async view(name, args, readClass, current = () => true) {
+  async view(name, args, readClass, current = () => true, openingTrigger) {
     if (!this.handles) {
       if (!this.up) { let resolve; const promise = new Promise(done => { resolve = done; }); this.up = { promise, resolve }; }
       await this.up.promise;
@@ -371,10 +371,10 @@ export class Shell {
       const wanted = () => this.handles === handles && current();
       return repeatBusyRead(() => {
         if (!wanted()) throw new Superseded();
-        return this.read(name, args, readClass);
+        return this.read(name, args, readClass, openingTrigger);
       }, wanted, () => new Superseded());
     }
-    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass); }), current, () => new Superseded());
+    return repeatBusyRead(() => this.inTurn(() => { if (!current()) throw new Superseded(); return this.read(name, args, readClass, openingTrigger); }), current, () => new Superseded());
   }
   // The run names its own place anew as it starts (a message's link becomes
   // its topic's, a Conversation's topic its Conversation): the address

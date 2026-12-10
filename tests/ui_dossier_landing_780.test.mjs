@@ -68,14 +68,18 @@ function app({loaded=false, readerOpen=false}={}) {
       scope.shell.rename = (renamed, hash) => { scope.location.href = routeHref(renamed) + hash; };
       // Observe the actual startup branch, including asynchronous work queued by run().
       const queued=[];scope.run=job=>{const promise=Promise.resolve().then(job);queued.push(promise);return promise;};
-      Object.assign(scope, { beforeRecovery, noteRead: () => {}, inline: { field: null }, writeTopicOnArrival: () => {} });
+      Object.assign(scope, { beforeRecovery, noteRead: () => {}, recordOpening: () => {}, openTiming: null,
+        attention: { refresh: () => calls.push(['attention']) }, inline: { field: null }, writeTopicOnArrival: () => {} });
       const anchors = between("  const anchored = route.kind === 'topic'", "  if (route.kind === 'conversation')");
-      const notice = between('  const linkedFeed = openingPeopleLink', '  if (dossierPaging) admitDossierPage');
-      const arrival = between('  finishWritingArrival = () => {', '  if (!holdCardReplyRestores) finishWritingArrival();');
+      const notice = between('  const linkedFeed = openingMessageLink', '  if (dossierPaging) admitDossierPage');
+      const arrival = between('  finishWritingArrival = () => {', '  if (openingMessageLink || !holdCardReplyRestores) finishWritingArrival();');
       await vm.runInContext(`(async () => {
         const arrivalNavigation = landingSerial;
         let finishWritingArrival;
-        ${anchors}${notice}${arrival}
+        const linkedWriting = null;
+        ${anchors}
+        let arrivingMessage = openingMessageLink;
+        ${notice}${arrival}
         beforeRecovery(() => { landingSerial++; });
         finishWritingArrival();
       })()`, context);
