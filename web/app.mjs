@@ -7823,7 +7823,7 @@ async function initialize() {
     eligible: (id, entry) => !retired && !topicUnavailable && !authorityReviewPending() && !registry.disposed &&
       !freshness?.stopped && views.messages.has(id) && messageEntries.get(id) === entry && drawn($('messages'), id),
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
-  menu = new MessageMenu({ host: $('messages'), nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
+  menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),

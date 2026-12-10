@@ -86,9 +86,10 @@ export class MessageMenu {
   // clipped(card, item): whether the card cuts its message off; showFull(card, item): shows it whole there, as ⋯'s
   // Show full message does. foldState(item): 'fold', 'unfold' or null (none); fold(item): folds or unfolds it.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
-  constructor({ host, cardLayer = null, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
+  // feedTop(): the top edge available below pinned topic controls.
+  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
     clipped = () => false, showFull = async () => {}, foldState = () => null, fold = () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, foldState, fold, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     // The bar's buttons it has put behind its ⋯ for want of room in the window (fit).
     this.behind = new Set();
@@ -437,6 +438,9 @@ export class MessageMenu {
     const box = this.lit.getBoundingClientRect();
     if (clip && (box.bottom <= clip.top || box.top >= clip.bottom)) { this.light(null); return; }
     this.bar.toggleAttribute('data-window-controls', Boolean(body));
+    const feedTop = body ? 0 : this.feedTop();
+    this.bar.style.visibility = feedTop && box.bottom <= feedTop ? 'hidden' : '';
+    if (this.bar.style.visibility) return;
     const view = this.doc.documentElement.clientWidth;
     this.fit(view - 16);
     const width = this.bar.offsetWidth, height = this.bar.offsetHeight;
@@ -445,16 +449,17 @@ export class MessageMenu {
     const inset = width > box.width / 2 ? 0 : 12;
     let left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
     const tab = this.lit.closest('.reply-stack')?.querySelector(':scope > [data-id] .stack-head, :scope > .stack-rename')?.getBoundingClientRect();
+    const dockTop = feedTop + 4;
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
-    let top = Math.min(Math.max(4, box.top - height / 2), box.bottom - height);
-    if (floor > 4) top = Math.max(floor, top);
+    let top = Math.min(Math.max(dockTop, box.top - height / 2), box.bottom - height);
+    if (floor > 4 || feedTop) top = Math.max(dockTop, floor, top);
     if (clip) top = Math.max(clip.top, top);
-    const topEdge = Math.max(floor, clip?.top ?? 4);
+    const topEdge = Math.max(dockTop, floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
     const avoid = kept => {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
-        top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? box.bottom + 2 : mark.bottom + 2;
+        top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? Math.max(dockTop, box.bottom + 2) : mark.bottom + 2;
       }
     };
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {

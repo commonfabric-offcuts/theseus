@@ -101,7 +101,17 @@ for (const [engine, launcher, width] of [['chromium', chromium, 1280], ['webkit'
           assert.ok(longCard.height > 880);
           assert.ok(longCard.y >= clearance - 1 && longCard.y <= clearance + 1,
             `The tall message starts at ${longCard.y}, with ${clearance}px clearance`);
+          await exact.evaluate(() => scrollBy({ top: 28, behavior: 'instant' }));
+          await detail.mouse.move(longCard.x + 40, 140);
+          const toolbar = detail.getByRole('toolbar', { name: 'This message' });
+          await toolbar.waitFor();
+          const dock = await toolbar.boundingBox();
+          assert.ok((await exact.boundingBox()).y < clearance);
+          assert.ok(dock.y >= clearance + 4, `The toolbar docks at ${dock.y}, below the ${clearance}px bar`);
           await detail.screenshot({ path: join(output, `${id}-tall-card.png`) });
+          await exact.evaluate(node => scrollBy({ top: node.getBoundingClientRect().bottom - 10, behavior: 'instant' }));
+          assert.ok((await exact.boundingBox()).y + longCard.height < clearance);
+          await toolbar.waitFor({ state: 'hidden' });
           await detail.close();
         } else {
           assert.equal(await bar.count(), 0);
