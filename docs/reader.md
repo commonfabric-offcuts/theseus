@@ -202,9 +202,10 @@ A press or Tab into the field makes it the composer:
 The reply field takes the width beside +. Send and the height toggle sit
 to the right of the save status, and attachments sit above the text. The
 field grows as needed up to its expanded height, then scrolls. Use the
-height toggle to shrink it to its compact height. That choice stays with
-the draft until its text is cleared or sent. Wide gives the reply a whole
-column with its own scrolling field.
+height toggle to shrink it to its compact height. That choice follows the
+draft between its card and the Reader, including after a reload on this
+device. Clearing the text or sending restores automatic growth. Wide gives
+the reply a whole column with its own scrolling field.
 Escape, a press outside, or opening another message folds the composer back
 to its line; the writing is kept. Showing the same message again (choosing
 In, adopting a saved version, its access checked) is no move: the composer,

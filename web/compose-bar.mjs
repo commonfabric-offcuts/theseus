@@ -19,7 +19,42 @@ const sendButton = root => root.querySelector(':scope > .compose-head')?.querySe
   ?? root.querySelector(':scope > .compose-send');
 const isNotebookChild = field => field?.hasAttribute?.('data-notebook-child-editor') === true;
 // The card and Reader can show the same live editor with different height caps.
+// Remember the choice on this device while that draft is still in use.
 const manualHeight = new WeakMap();
+const heightKey = editor => 'theseus-compose-height:' + editor.key;
+const heightIdentity = draft => draft.generation ?? draft.id ?? null;
+
+function rememberHeight(win, editor, tall) {
+  if (!editor?.draft) return;
+  const draft = editor.draft, identity = heightIdentity(draft);
+  const previous = manualHeight.get(editor);
+  if (tall === undefined) manualHeight.delete(editor);
+  else manualHeight.set(editor, { draft, identity, tall });
+  try {
+    const key = heightKey(editor), storage = win.localStorage;
+    if (tall !== undefined) storage.setItem(key, JSON.stringify({ identity, tall }));
+    else if (JSON.parse(storage.getItem(key))?.identity === (previous?.identity ?? identity)) storage.removeItem(key);
+  } catch { /* Keep the choice in this page when device storage is unavailable. */ }
+}
+
+function chosenHeight(win, editor) {
+  if (!editor?.draft.body) return undefined;
+  const draft = editor.draft, identity = heightIdentity(draft);
+  const cached = manualHeight.get(editor);
+  if (cached?.draft === draft) {
+    // A save may assign a generation while this same local draft is open.
+    if (cached.identity !== identity) rememberHeight(win, editor, cached.tall);
+    return cached.tall;
+  }
+  try {
+    const saved = JSON.parse(win.localStorage.getItem(heightKey(editor)));
+    if (saved?.identity === identity && typeof saved?.tall === 'boolean') {
+      manualHeight.set(editor, { draft, identity, tall: saved.tall });
+      return saved.tall;
+    }
+  } catch { /* Device storage is optional. */ }
+  return undefined;
+}
 
 // A reply docked in the page needs the page to move, not the full Reader's
 // internal scroll box. Only an opening/focus or a shrinking keyboard viewport
@@ -191,7 +226,7 @@ export class ComposeBar {
       if (event.target === field || Object.values(panels).some(panel => panel.contains(event.target))) this.expand();
     });
     field.addEventListener('input', () => {
-      if (taller && !field.value) manualHeight.delete(this.editor?.());
+      if (taller && !field.value) rememberHeight(win, this.editor?.());
       this.fit();
     });
     for (const [name, opener] of Object.entries(openers)) {
@@ -226,7 +261,7 @@ export class ComposeBar {
     this.win.addEventListener('click', this.outsideClick, true);
     taller?.addEventListener('click', () => {
       const editor = this.editor?.();
-      if (editor && field.value) manualHeight.set(editor, !root.hasAttribute('data-tall'));
+      if (field.value) rememberHeight(win, editor, !root.hasAttribute('data-tall'));
       this.fit(); this.field.focus({ preventScroll: true });
     });
     this.widthChanged = () => this.fit();
@@ -495,7 +530,7 @@ export class ComposeBar {
   fit() {
     const field = this.field, style = this.win.getComputedStyle(field);
     const editor = this.editor?.();
-    if (this.taller && !field.value && editor?.draft.body === '') manualHeight.delete(editor);
+    if (this.taller && !field.value && editor?.draft.body === '') rememberHeight(this.win, editor);
     if (style.getPropertyValue('--fit').trim() === 'none') {
       field.style.height = ''; this.root.toggleAttribute('data-full-field', false); return;
     }
@@ -516,7 +551,7 @@ export class ComposeBar {
     const full = Number.isFinite(normalMax) && wanted >= normalMax - 1;
     this.root.toggleAttribute('data-full-field', full);
     if (this.taller && this.state === 'writing') {
-      const tall = Boolean(field.value) && (manualHeight.get(editor) ?? (full && wanted > normalMax));
+      const tall = Boolean(field.value) && (chosenHeight(this.win, editor) ?? (full && wanted > normalMax));
       if (tall !== wasTall || this.taller.getAttribute('aria-pressed') !== String(tall)) this.setTall(tall);
       if (tall !== wasTall) max = parseFloat(this.win.getComputedStyle(field).maxHeight);
     }

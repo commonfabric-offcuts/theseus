@@ -138,4 +138,13 @@ dialog#reader[open][data-layout=wide]:not([data-card-reply]) #reader-composer te
 
 @media (max-width: 760px) {
   #reader-composer > .compose-head:has(> .who-chip:not([hidden])) > .to-note { display: none; }
+  dialog#reader[open][data-layout=stacked]:not([data-card-reply]) #reader-composer[data-compose=writing] > .compose-head:has(> .who-chip:not([hidden])) {
+    /* Keep recovery on its own line and leave room beside the chooser for the save dot and actions. */
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    & > .who-chip { grid-column: 1; justify-self: start; max-inline-size: min(100%, 16rem); }
+    & > .save-status { grid-column: 2; }
+    & > .compose-actions { grid-column: 3; margin-inline-start: auto; }
+    & > :is(.review-chips, .destination-note, .visitor-addresses) { grid-column: 1 / -1; }
+  }
 }

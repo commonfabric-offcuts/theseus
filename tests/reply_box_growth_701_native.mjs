@@ -38,10 +38,18 @@ try {
     try {
       await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       const faults = [];
+      const reloadCancellations = [];
+      let reloading = false;
       const newPage = async () => {
         const tab = await context.newPage();
         tab.setDefaultTimeout(9000);
-        tab.on('pageerror', error => faults.push(error.message));
+        tab.on('pageerror', error => {
+          const first = error.stack?.split('\n')[0];
+          if (engine === 'webkit' && reloading && ['view', 'bootstrap'].some(read =>
+            first === `Fetch API cannot load ${origin}/api/${read} due to access control checks.`)) {
+            reloadCancellations.push(first);
+          } else faults.push(error.message);
+        });
         return tab;
       };
       const topicPage = await newPage();
@@ -106,6 +114,20 @@ try {
         assert.ok((await field.boundingBox()).height > compact + 10);
       }
 
+      async function checkReaderHeader(composer) {
+        const row = await composer.locator('.compose-head').evaluate(head => {
+          const controls = ['.who-chip', '.save-status', '.taller-field', '.compose-send'].map(selector => {
+            const { left, right, top, height } = head.querySelector(selector).getBoundingClientRect();
+            return { left, right, middle: top + height / 2 };
+          });
+          return { controls, right: head.getBoundingClientRect().right };
+        });
+        const [who, save, toggle, ask] = row.controls;
+        const aligned = row.controls.every(control => Math.abs(control.middle - ask.middle) <= 1);
+        assert.ok(aligned && who.right <= save.left && save.right <= toggle.left && toggle.right <= ask.left &&
+          Math.abs(row.right - ask.right) <= 1, 'the Reader keeps the chooser, save dot, height toggle, and Ask on one row ' + JSON.stringify(row));
+      }
+
       await page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier');
       await page.locator('body[data-ready=true]').waitFor();
       const card = page.locator(`#messages .message-card[data-id="${parent}"]`);
@@ -147,6 +169,28 @@ try {
         await cardField.waitFor();
         assert.equal((await cardField.boundingBox()).height, expandedCard, 'the card grows again after the Reader clears the draft');
         await page.screenshot({ path: join(output, name + '-returned-card.png') });
+
+        const savedWords = long + '\nThese words are kept through reload.';
+        const saved = page.waitForResponse(response => {
+          const data = response.request().postData();
+          return response.url().endsWith('/api/command') && response.ok() &&
+            data?.includes('"draft.save"') && data.includes('These words are kept through reload.');
+        });
+        await cardToggle.tap();
+        await cardField.fill(savedWords);
+        await saved;
+        reloading = true;
+        try {
+          await page.reload();
+          await page.locator('body[data-ready=true]').waitFor();
+        } finally { reloading = false; }
+        if (!await cardField.isVisible()) await cardWords.tap();
+        await cardField.waitFor();
+        assert.equal(await cardField.inputValue(), savedWords, 'the same words return after reload');
+        assert.equal(await cardToggle.getAttribute('aria-pressed'), 'false', 'the restored draft keeps its manual shrink');
+        await cardField.fill('');
+        await cardField.fill(long);
+        assert.equal(await cardToggle.getAttribute('aria-pressed'), 'true', 'clearing the restored draft resets automatic growth');
       }
       await cardField.fill('');
       await cardComposer.getByRole('button', { name: 'Close reply, keeping the writing' }).press('Enter');
@@ -170,8 +214,10 @@ try {
         assert.equal(await readerComposer.locator('#who-chip').isVisible(), false, 'the reading line stays quiet');
         assert.equal(await readerComposer.locator('#send-reply').isVisible(), false, 'Send shows once writing starts');
       }
-      if (width === 390) await grow(readerComposer, readerField, 'reader');
-      else {
+      if (width === 390) {
+        await grow(readerComposer, readerField, 'reader');
+        await checkReaderHeader(readerComposer);
+      } else {
         await readerField.fill(long);
         await checkGeometry(readerComposer, readerField);
       }
@@ -223,6 +269,7 @@ try {
       await pencilField.fill(long);
       assert.equal(await toggle.getAttribute('aria-pressed'), 'true', 'sending resets automatic growth');
       assert.deepEqual(faults, []);
+      if (reloadCancellations.length) console.log(engine, name, 'WebKit reads cancelled during reload', reloadCancellations.length);
       console.log(engine, name, 'passed');
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
