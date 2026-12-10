@@ -10,7 +10,7 @@ test('the question badge opens its cover wait even beside an unread count', () =
   const press = selector => TopicRail.prototype.activate.call(rail, item.id, {
     button: 0, target: { closest: query => query === selector ? {} : null }, preventDefault() {},
   });
-  press('.topic-state.mine');
+  press('.topic-state[data-lands]');
   press('.unread-count[data-lands]');
   assert.deepEqual(landings, [[item.id, 'Topic', null, 'waiting'], [item.id, 'Topic', null, 'unread']]);
   const target = topicTarget(item.id, null, 'waiting');

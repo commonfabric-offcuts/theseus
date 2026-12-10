@@ -31,7 +31,7 @@ export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting', 'question'].includes(route[key]) : validId(route[key]))) badRoute();
-  // Landing-only links name a message, and never imply opening its Reader.
+  // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
   if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
@@ -835,7 +835,7 @@ export const UNREAD_TIP = 'Show the oldest unread message';
 // the row's ordinary destination and chooses unread by pressing its count.
 export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.('.unread-count[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
-export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state.mine'));
+export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
 export function paintMarks(host, item, reader, nameOf) {
   const count = paintUnread(host, item);

@@ -8251,12 +8251,13 @@ async function initialize() {
         if (current()) return landOnMessage(result.summary.latest_message_id, { serial: arrivalNavigation, current });
       }));
     }
-    if (atWaiting) {
-      run(() => firstReading.then(() => still() && landOnTopicWait(anchored, arrivalNavigation)));
-    } else if (anchored && anchoredLand) {
+    if (anchored && anchoredLand) {
       run(async () => {
         const arrival = menuArrival && consumeMenuRoute(menuArrival);
-        if (!await landOnMessage(anchored, { dossier: anchoredDossier,
+        if (atWaiting) {
+          await firstReading;
+          if (!still() || !await landOnTopicWait(anchored, arrivalNavigation)) return;
+        } else if (!await landOnMessage(anchored, { dossier: anchoredDossier,
           question: anchoredLand === 'question', exact: anchoredLand === 'question' })) return;
         if (retired || topicUnavailable) return;
         if (arrival) openDossierMenuRoute(anchored, menuArrival);
@@ -8278,6 +8279,8 @@ async function initialize() {
           if (!retired && notebookReturning()) notebookSheetOf().resume();
         } finally { void linkedWriting?.(); finishLinkedOpening(); }
       });
+    } else if (atWaiting) {
+      run(() => firstReading.then(() => still() && landOnTopicWait(null, arrivalNavigation)));
     } else if (!pageAnchor && notebookReturning()) {
       // Back from a reply stack in another topic, by the way back its Reader showed.
       notebookSheetOf().resume();

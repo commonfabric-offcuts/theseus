@@ -113,7 +113,10 @@ export function paintState(host, item, reader, nameOf) {
   const mark = document.createElement('span');
   const mine = waitTotal(item.wait_counts) > 0;
   mark.className = 'topic-state'; mark.dataset.state = mine || waitsOn(item).length ? 'waiting' : item.state;
-  if (mine || waitsOn(item).includes(reader)) mark.classList.add('mine');
+  if (mine || waitsOn(item).includes(reader)) {
+    mark.classList.add('mine');
+    mark.dataset.lands = 'waiting';
+  }
   mark.textContent = stateLabel(item, reader, nameOf);
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
   mark.title = stateTitle(item, reader, nameOf);
