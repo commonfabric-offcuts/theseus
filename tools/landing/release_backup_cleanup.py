@@ -12,6 +12,7 @@ import shutil
 from tempfile import NamedTemporaryFile
 import time
 
+from tools.landing import config
 from tools.landing import released_evidence_archive as archive
 
 DEPLOY_NAME = re.compile(r'pre-deploy-[0-9]{8}T[0-9]{6}')
@@ -56,7 +57,7 @@ def verified_publication(folder, row, instance_id):
     return False
 
 
-def recorded_bundles(folder, row, root):
+def recorded_bundles(folder, row, root, legacy):
     receipt = read(folder / 'deploy' / '04-backup.json')
     deploy = json.loads(receipt['stdout'])
     if receipt['exit'] != 0 or receipt['path'] != deploy['bundle_path']:
@@ -69,6 +70,11 @@ def recorded_bundles(folder, row, root):
     if premerge.get('verified') is not True:
         raise ValueError('The pre-merge backup receipt is incomplete')
     name = re.compile(r'pre-merge-%d-[0-9]{8}T[0-9]{6}' % row['items'][0])
+    # An interrupted landing may have taken its pre-merge backup before
+    # the SSD was configured. Keep that receipt and its bundle where they are.
+    if root != legacy and Path(premerge['bundle_path']).parent == legacy:
+        bundle(premerge, legacy, name)
+        return rollback, None
     return rollback, bundle(premerge, root, name)
 
 
@@ -98,20 +104,30 @@ def verify_rollback(path, digest):
 
 
 def retire_backups(settings, specs, releases, instance_id):
-    root = Path(settings['instance']).resolve() / 'backups'
+    instance = Path(settings['instance']).resolve()
+    backup_root = config.backup_setting(settings)
     result = {'rollback': None, 'removed': [], 'archived': [], 'expired': [], 'retained': []}
+    if backup_root is None and not instance.is_dir():
+        return result
+    root = config.backup_directory(instance, backup_root)
     if root.is_symlink() or not root.is_dir():
         return result
     setting = settings.get('archive_root')
     overflow = archive.available_root(setting) if setting else None
-    instance = root.parent
     if overflow is not None and (instance in overflow.parents or overflow == instance or overflow in instance.parents):
         raise ValueError('Backup overflow overlaps the instance backups')
     namespace = Path('release-backups') / hashlib.sha256(instance_id.encode()).hexdigest()
+    if overflow is not None:
+        destination = overflow / namespace
+        if destination == root or destination in root.parents or root in destination.parents:
+            raise ValueError('Backup overflow overlaps the active backup directory')
     lock = os.open(root / '.release-retention.lock', os.O_CREAT | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     with os.fdopen(lock, 'wb') as mutex:
         fcntl.flock(mutex, fcntl.LOCK_EX)
-        return retire_locked(root, overflow, bool(setting), namespace, specs, releases, instance_id, result)
+        keep_count = 2 if backup_root is not None else 1
+        legacy = instance / 'backups'
+        return retire_locked(root, overflow, bool(setting), namespace, specs, releases, instance_id, result,
+                             legacy=legacy, keep_count=keep_count)
 
 
 def remove_recorded(path, digest, before_remove):
@@ -124,7 +140,8 @@ def remove_recorded(path, digest, before_remove):
         shutil.rmtree(path)
 
 
-def retire_locked(root, overflow, overflow_configured, namespace, specs, releases, instance_id, result):
+def retire_locked(root, overflow, overflow_configured, namespace, specs, releases, instance_id, result, *,
+                  legacy, keep_count):
     from aim_next import backup
 
     records = []
@@ -134,7 +151,7 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
             continue
         try:
             if verified_publication(folder, row, instance_id):
-                records.append((row["release"], folder, *recorded_bundles(folder, row, root)))
+                records.append((row["release"], folder, *recorded_bundles(folder, row, root, legacy)))
         except (OSError, ValueError, KeyError, TypeError) as error:
             result['retained'].append({'path': str(folder), 'reason': str(error)})
 
@@ -143,6 +160,7 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
     candidates = sorted(((number, *bundle) for number, _, bundle, _ in records),
                         key=lambda entry: entry[0], reverse=True)
     with ExitStack() as retained:
+        keepers = []
         for number, path, digest in candidates:
             if not path.exists() and not path.is_symlink():
                 continue
@@ -154,12 +172,14 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
             except (backup.RecoveryError, OSError, ValueError, KeyError, TypeError) as error:
                 result['retained'].append({'path': str(path), 'reason': str(error)})
                 continue
-            result['rollback'] = str(path)
-            rollback = path
-            rollback_release = number
-            break
-        else:
+            keepers.append((number, path))
+            if len(keepers) == keep_count:
+                break
+        if not keepers:
             return result
+        rollback_release, rollback = keepers[0]
+        result['rollback'] = str(rollback)
+        oldest_keeper = keepers[-1][0]
 
         for number, folder, _, premerge in records:
             if premerge is None or number > rollback_release:
@@ -188,7 +208,7 @@ def retire_locked(root, overflow, overflow_configured, namespace, specs, release
             except (backup.RecoveryError, OSError, ValueError) as error:
                 result['retained'].append({'path': str(path), 'reason': str(error)})
         for number, path, digest in candidates:
-            if number >= rollback_release or path == rollback or (not path.exists() and not path.is_symlink()):
+            if number >= oldest_keeper or (not path.exists() and not path.is_symlink()):
                 continue
             if overflow_configured and overflow is None:
                 result['retained'].append({'path': str(path), 'reason': 'Backup overflow is unavailable'})
