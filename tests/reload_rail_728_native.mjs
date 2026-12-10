@@ -91,7 +91,7 @@ try {
             })?.dataset.topicId);
           assert.ok(target, 'A destination is already in view in the scrolled rail.');
           row.target = target;
-          const start = await page.evaluate(() => performance.timeOrigin);
+          await page.evaluate(() => { window.railDocument = document; });
           let navigation = false;
           let resumeReads, listRequested;
           const readGate = new Promise(resolve => { resumeReads = resolve; });
@@ -133,7 +133,7 @@ try {
               }, 'The hidden writing tab did not adopt the new session in place.', 200);
               await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
               assert.equal(await title.inputValue(), 'Workshop notes still being written');
-              row.writingStayed = await page.evaluate(previous => performance.timeOrigin === previous, start);
+              row.writingStayed = await page.evaluate(() => window.railDocument === document);
               continue;
             }
             if (mode === 'visible') await page.locator(`#outline a[data-topic-id="${target}"]`).click({ noWaitAfter: true });
@@ -142,19 +142,19 @@ try {
             await page.locator('#outline a[data-topic-id]').nth(22).waitFor();
             row.freshReadHeld = await Promise.race([firstListRead, page.waitForTimeout(3000).then(() => false)]);
             await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-            assert.notEqual(await page.evaluate(() => performance.timeOrigin), start);
+            assert.equal(await page.evaluate(() => window.railDocument === document), false);
             row.first = await page.evaluate(() => window.railFrames[0]);
             row.destination = new URL(page.url()).searchParams.get('topic');
             await page.screenshot({ path: join(output, mode + '-' + scheme + '.png') });
           } finally { resumeReads(); }
           await page.locator('body[data-ready=true]').waitFor();
           if (mode === 'hidden') {
-            const reloaded = await page.evaluate(() => performance.timeOrigin);
+            await page.evaluate(() => { window.railDocument = document; });
             await visibility('visible');
             await page.locator(`#outline a[data-topic-id="${target}"]`).click({ noWaitAfter: true });
             await page.waitForURL(url => url.searchParams.get('topic') === target);
             await page.locator('body[data-ready=true]').waitFor();
-            row.nextStayed = await page.evaluate(previous => performance.timeOrigin === previous, reloaded);
+            row.nextStayed = await page.evaluate(() => window.railDocument === document);
           }
           row.after = await page.evaluate(() => window.railSample());
           assert.deepEqual(pageErrors, []);
