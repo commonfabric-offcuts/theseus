@@ -86,6 +86,9 @@ try {
     for (const [index, id] of seeded.entries()) {
       await card(id).scrollIntoViewIfNeeded();
       assert.equal((await (await receipts[index]).json()).status, 'committed');
+      // Seed the actual reading state before triggering the Record fold.
+      // The new-message offer requires a sustained view of this card.
+      await page.waitForTimeout(1050);
     }
     await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
     await page.locator('.new-below').waitFor({ state: 'hidden' });
@@ -201,8 +204,17 @@ try {
     assert.equal(await pill.textContent(), '↓ 2 new');
     assert.equal(await pill.evaluate(node => node.getBoundingClientRect().height >= (matchMedia('(pointer:coarse)').matches ? 44 : 36)), true);
     if (output) await page.screenshot({ path: join(output, `${label}-catch-up.png`) });
-    await (phone ? pill.tap() : pill.click());
-    await page.waitForFunction(() => document.scrollingElement.scrollHeight - innerHeight - scrollY <= 1);
+    const pressJump = () => phone ? pill.tap() : pill.click();
+    const jumpedTo = id => page.waitForFunction(id => {
+      const card = document.querySelector(`#messages .message-card[data-id="${id}"]`);
+      const edge = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      return card?.contains(document.activeElement) && Math.abs(card.getBoundingClientRect().top - edge - 12) <= 2;
+    }, id);
+    await pressJump();
+    await jumpedTo(one);
+    await page.waitForFunction(() => document.querySelector('.new-below')?.textContent.endsWith('1 new'));
+    await pressJump();
+    await jumpedTo(two);
     await pill.waitFor({ state: 'hidden' });
     const followTall = phone && theme === 'light';
     const interruptingFollow = gesture === 'interrupt-follow';
@@ -287,14 +299,19 @@ try {
     await card(four).waitFor();
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
     await page.waitForFunction(() => !document.querySelector('.record-fold-space'));
-    // Continue scrolling if reading the preview makes the card grow.
-    await page.waitForFunction(() => {
-      const end = document.scrollingElement.scrollHeight - innerHeight;
-      if (end - scrollY <= 1) return true;
-      window.scrollTo({ top: end, behavior: 'instant' });
-      return false;
+    // At the end a tall, still-unseen start is above the viewport.
+    await page.evaluate(() => window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' }));
+    await page.getByRole('button', { name: 'Read 1 new message above', exact: true }).waitFor();
+    const reading = await card(four).evaluate(node => {
+      window.scrollBy({ top: node.getBoundingClientRect().top - 180, behavior: 'instant' });
+      return { y: scrollY, top: node.getBoundingClientRect().top,
+        distance: document.scrollingElement.scrollHeight - innerHeight - scrollY };
     });
+    assert.ok(reading.distance > 1, 'the card is reached away from the document end');
     await pill.waitFor({ state: 'hidden' });
+    const settled = await card(four).evaluate(node => ({ y: scrollY, top: node.getBoundingClientRect().top }));
+    assert.ok(Math.abs(settled.y - reading.y) <= 1 && Math.abs(settled.top - reading.top) <= 1,
+      JSON.stringify({ reading, settled }));
     if (extra) {
       const source = page.locator(`#messages .message-card[data-id="${windowSource}"]`);
       await source.hover();
@@ -342,7 +359,7 @@ try {
       });
       const covered = await post(other, 'This arrival would land behind the pop-out.', { parent: root });
       await card(covered).waitFor();
-      await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
+      await page.getByRole('button', { name: /^Read 1 new message (below|above)$/ }).waitFor();
       assert.ok(await pill.evaluate(node => {
         const box = node.getBoundingClientRect();
         return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
