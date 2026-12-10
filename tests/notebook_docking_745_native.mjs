@@ -102,7 +102,9 @@ try {
     const editing = sheet.locator('textarea.deck-editor');
     await editing.fill(words);
     await page.keyboard.press('ArrowLeft');
-    const before = await editing.evaluate(field => {
+    const before = await editing.evaluate(async field => {
+      // Set the reading place after the typed caret's own reveal has settled.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       window.dockingEditor = field;
       const scroller = field.closest('.notebook-sheet-page');
       scroller.scrollTop = 120;

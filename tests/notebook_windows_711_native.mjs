@@ -241,8 +241,10 @@ try {
         });
         // The agent is already a member and participant. One post makes this
         // count about a single commit, separate from draft or membership acts.
+        refreshed.catch(() => {});
         const update = await control({ method: 'agent_message', operation_id: '711-unrelated-commit', sender: agent,
-          topic_id: 't1', whole_topic: true, post_args: { addressees: [actor], intent: 'tell' },
+          topic_id: 't1', whole_topic: true, post_args: { addressees: [actor], intent: 'tell',
+            divergence_reason: 'An independent fixture post to check Notebook refresh grouping.' },
           body: 'Fresh unrelated words.' });
         assert.equal(update.status, 'committed', JSON.stringify(update));
         await refreshed;
