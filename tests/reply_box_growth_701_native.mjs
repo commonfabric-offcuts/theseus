@@ -148,6 +148,11 @@ try {
       await page.locator('#new-message').click();
       const pencil = page.locator('#new-message-sheet[open] #inline-composer'), pencilField = pencil.locator('#inline-writing-body');
       await grow(pencil, pencilField, 'pencil');
+      await pencil.locator('#inline-who-chip').click();
+      const whoPanel = pencil.locator('#inline-who-panel');
+      assert.ok((await whoPanel.boundingBox()).width >= (await pencilField.boundingBox()).width,
+        'the recipient panel spans the pencil sheet');
+      await whoPanel.locator('#inline-who-done').click();
       if (engine === 'webkit' && width === 390) {
         await pencilField.fill('7ab3f64d4a51502b6f127ec3e7da9e32c795c563'.repeat(3));
         await checkGeometry(pencil, pencilField);

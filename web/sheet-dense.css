@@ -159,7 +159,7 @@ dialog.composer-home[open]:not(.notebook-mode){
   #inline-composer>.sheet-close:hover{background:var(--soft);color:var(--ink)}
 
   /* Who sees it, opened: the same small grammar as the header. */
-  #inline-composer>.who-panel{position:static;margin:.45rem 0 0;padding:.45rem .6rem .5rem;border:1px solid var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));gap:.3rem}
+  #inline-composer>.who-panel{position:static;grid-area:panel;width:auto;max-width:none;margin:.45rem 0 0;padding:.45rem .6rem .5rem;border:1px solid var(--sheet-hair);border-radius:.55rem;background:color-mix(in srgb,var(--ink) 3%,var(--panel));gap:.3rem}
   /* The panel closes with a quiet ×, the size of the sheet's own ✕, top right beside the sentence. */
   #inline-composer :is(.who-panel,.plus-panel)>.panel-done{position:relative;z-index:1;align-self:flex-end;justify-self:end;margin-bottom:calc(-1 * var(--sheet-chip-h) - .3rem);min-height:0;width:var(--sheet-chip-h);height:var(--sheet-chip-h);padding:0;border:0;border-radius:.4rem;background:transparent;font-size:.8rem;font-weight:400;color:var(--sheet-quiet)}
   #inline-composer :is(.who-panel,.plus-panel)>.panel-done:hover{background:var(--soft);color:var(--ink)}
