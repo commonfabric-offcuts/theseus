@@ -404,7 +404,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   });
   if (otherActionable) {
     other = doc.createElement('button');
-    other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other'; other.textContent = 'Other…';
+    other.type = 'button'; other.className = 'ask-choice-chip ask-choice-other';
+    other.textContent = otherReply ? 'Reply…' : 'Other…';
     other.onclick = event => {
       event.stopPropagation();
       if (!current()) return;

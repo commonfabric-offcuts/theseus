@@ -301,6 +301,8 @@ export class ForYouWindow {
     } else {
       const answers = wait.go_ahead && !wait.go_ahead_changed ? coverAnswers(doc, wait, context) : choiceControls(doc, wait, context);
       if (answers) actions.append(answers);
+    }
+    if (!actions.querySelector('.ask-choice-other')) {
       const reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
       reply.onclick = () => openReply(reply);
       actions.append(reply);
