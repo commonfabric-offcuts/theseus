@@ -519,7 +519,7 @@ class Team(TeamOutputs):
             + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
-            "FROM messages m WHERE m.id IN (SELECT value FROM json_each(:roots)) AND " + VISIBLE,
+            "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value WHERE " + VISIBLE,
             {"actor": actor, "roots": _json(roots)})}
 
     def _team_agent_title(self, source):

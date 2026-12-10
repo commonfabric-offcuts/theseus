@@ -189,6 +189,7 @@ class ForYouCase(ReaderCase):
         local = self.post("A preview in the owned outcome")
         self.cover(local, payload={"kind": "preview", "message_id": local, "text": "Review this"})
         readers = ("outsider", "owner")
+        self.sql("ANALYZE")
         initial = {reader: self.measured_read(reader) for reader in readers}
         self.assertEqual(initial["outsider"][0]["count"], 0)
         self.assertEqual(initial["owner"][0]["count"], 1)
@@ -199,6 +200,7 @@ class ForYouCase(ReaderCase):
             if number % 2:
                 fields["waiting"] = [{"text": "Review elsewhere", "default": "Wait for review", "message_id": root}]
             self.cover(root, **fields)
+        self.sql("ANALYZE")
         for reader in readers:
             with self.subTest(reader=reader):
                 before, small = initial[reader]

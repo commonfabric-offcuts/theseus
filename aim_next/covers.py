@@ -224,24 +224,31 @@ class Covers:
         """Read current wait candidates from the cover index, never act history."""
         if topics is not None and not topics:
             return
-        scope, index = "", ""
+        prefix, scope, candidates = "", "", "cover_waiting c "
         if topics is not None:
             scope = "AND c.topic_id IN (SELECT value FROM json_each(:topics)) "
-            index = "INDEXED BY topic_cover_waiting "
+            candidates += "INDEXED BY topic_cover_waiting "
         elif workspace_id is not None:
             scope = "AND c.workspace_id=:workspace "
-            index = "INDEXED BY outcome_cover_waiting "
+            candidates += "INDEXED BY outcome_cover_waiting "
         else:
-            # Seek current waits in the reader's outcomes and in individual
-            # topics they can read. READABLE still fences each returned row.
-            scope = (
-                "AND (c.workspace_id IN (SELECT id FROM workspaces WHERE owner_id=:actor "
-                "UNION SELECT workspace_id FROM workspace_members WHERE actor_id=:actor) "
-                "OR c.topic_id IN (SELECT id FROM topics WHERE creator_id=:actor "
-                "UNION SELECT topic_id FROM topic_participants WHERE actor_id=:actor AND active=1)) ")
+            # Only seek waits inside the reader's scopes. Separate indexed
+            # branches keep the query from scanning covers after ANALYZE.
+            prefix = (
+                "WITH reader_outcomes(id) AS (SELECT id FROM workspaces WHERE owner_id=:actor "
+                "UNION SELECT workspace_id FROM workspace_members WHERE actor_id=:actor), "
+                "reader_topics(id) AS (SELECT id FROM topics WHERE creator_id=:actor "
+                "UNION SELECT topic_id FROM topic_participants WHERE actor_id=:actor AND active=1), "
+                "wait_keys(id) AS ("
+                "SELECT c.message_id FROM reader_outcomes r "
+                "CROSS JOIN cover_waiting c INDEXED BY outcome_cover_waiting ON c.workspace_id=r.id "
+                "UNION SELECT c.message_id FROM reader_topics r "
+                "CROSS JOIN cover_waiting c INDEXED BY topic_cover_waiting ON c.topic_id=r.id) ")
+            candidates = "wait_keys k CROSS JOIN cover_waiting c ON c.message_id=k.id "
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
-        rows = db.execute("SELECT c.message_id,c.topic_id,c.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
-                          "met.key IS NOT NULL AS met FROM cover_waiting c " + index
+        rows = db.execute(prefix +
+                          "SELECT c.message_id,c.topic_id,c.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
+                          "met.key IS NOT NULL AS met FROM " + candidates
                           + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
                           "JOIN messages m ON m.id=c.message_id "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
