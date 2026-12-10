@@ -947,6 +947,49 @@ class FullDeploy(Restarting):
                     self.assertEqual(restart.call_count, int(before == 'pending'))
                 self.assertEqual(json.loads(path.read_text()), dict(expected, status=after))
 
+    def test_direct_deploy_defers_ssd_retirement_without_verified_publication(self):
+        from aim_next import backup
+        from test_recovery_activation import RecoveryActivationCase
+
+        root = self.instance.parent.resolve() / 'ssd-backups'
+        root.mkdir(mode=0o700)
+        self.config = self.config._replace(release_branch='release/fixture', backup_root=str(root))
+        fixture = RecoveryActivationCase(methodName='runTest')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        # Release order is older, predecessor, damaged, then this deploy.
+        # A clock correction makes the predecessor's folder sort earliest.
+        older = fixture.backup(name=root / 'pre-deploy-20990101T120000')
+        prior = fixture.backup(name=root / 'pre-deploy-20000101T110000')
+        damaged = fixture.backup(name=root / 'pre-deploy-20990101T130000')
+        corrupt = Path(damaged['bundle_path'])
+        (corrupt / 'data.sqlite3').write_bytes(b'damaged after the manifest was published')
+        backup.read_manifest(corrupt, require_writer_record=True)
+        with self.assertRaises(backup.RecoveryError):
+            backup.inspect(str(corrupt), expected_digest=damaged['bundle_digest'])
+        fresh = []
+
+        def take(_config, destination, verify, candidate=None, *, database=None):
+            self.assertTrue(verify)
+            if candidate is not None:
+                return subprocess.CompletedProcess([], 0, '{"skip":"schema_change"}', '')
+            made = fixture.backup(name=destination)
+            fresh.append(made)
+            return subprocess.CompletedProcess([], 0, json.dumps(made), '')
+
+        with mock.patch.object(deploy, 'take_backup', take), \
+                mock.patch.object(deploy, 'publish_release_branch') as publish:
+            self.run_deploy(FakeHost(self.config))
+        publish.assert_called_once()
+        receipt = ci_known_reds.read_json(self.evidence / '13-backup-retention.json')
+        self.assertEqual(receipt['removed'], [])
+        self.assertEqual(receipt['deferred'], 'verified publication receipts are required for SSD backup retirement')
+        self.assertTrue(corrupt.is_dir())
+        self.assertEqual(len(fresh), 1)
+        for recorded in (older, prior, *fresh):
+            self.assertEqual(Path(recorded['bundle_path']).parent, root)
+            backup.inspect(recorded['bundle_path'], expected_digest=recorded['bundle_digest'])
+
     def test_a_verified_deploy_records_retention_after_the_release_branch_step(self):
         self.config = self.config._replace(release_branch='release/fixture')
         host = FakeHost(self.config)

@@ -1572,14 +1572,20 @@ def keep_deploy_backups(config, fresh, train, evidence):
         if backup_retention.LANDING_NAME.fullmatch(landing.name) and (landing / 'SPEC.json').is_file():
             record(evidence, '13-backup-retention', {'deferred': 'verified landing publication', 'removed': []})
             return
+    if config.backup_root is not None:
+        # Only the publication records can establish replacement order and
+        # prove that replacement bundles still match their saved digests.
+        record(evidence, '13-backup-retention', {
+            'deferred': 'verified publication receipts are required for SSD backup retirement', 'removed': [],
+        })
+        return
     try:
         settings = os.environ.get('THESEUS_LANDING_CONFIG')
         if work is None and settings:
             landing = json.loads(Path(settings).read_text())
             if Path(landing['instance']).resolve() == config.instance.resolve():
                 work = Path(landing['work']).resolve()
-        root = landing_config.backup_directory(config.instance, config.backup_root)
-        result = backup_retention.prune(root, fresh, work, deploy_only=config.backup_root is not None)
+        result = backup_retention.prune(fresh.parent, fresh, work)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         result = {'removed': [], 'reason': str(error)}
     record(evidence, '13-backup-retention', result)

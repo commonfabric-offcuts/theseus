@@ -214,6 +214,10 @@ verified rollback in this pass. Superseded verified bundles go under
 after 24 hours. If the archive is unavailable, those bundles stay in place.
 Without an archive setting, the pass removes superseded verified bundles.
 Unverified and in-use bundles stay available.
+Direct deploys using a configured backup directory defer SSD retention and
+record that verified publication receipts are required. The publication pass
+uses those receipts to establish release order and verify the replacement
+bundles before retiring any older SSD backup.
 
 Both backup entry points report free space on the database volume and the
 backup volume. Below 50 GB projected free on the database volume, or when a

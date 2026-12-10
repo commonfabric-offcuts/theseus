@@ -75,7 +75,7 @@ def _has_completion_record(path):
     return True
 
 
-def prune(backups, fresh, landing_work=None, *, deploy_only=False):
+def prune(backups, fresh, landing_work=None):
     """Keep the newest two completed bundles and report protected or unexpected entries."""
     backups, fresh = Path(backups), Path(fresh)
     result = {'kept': [], 'removed': [], 'skipped': [], 'free_bytes_before': None, 'free_bytes_after': None}
@@ -99,14 +99,8 @@ def prune(backups, fresh, landing_work=None, *, deploy_only=False):
         else:
             candidates.append((stamp, path.name, path, (info.st_dev, info.st_ino)))
     candidates.sort(reverse=True)
-    eligible = (name for _, name, _, _ in candidates if not deploy_only or name.startswith('pre-deploy-'))
-    keep = set()
-    for name in eligible:
-        keep.add(name)
-        if len(keep) == 2:
-            break
-    for _stamp, name, path, identity in candidates:
-        if name in keep or path == fresh:
+    for index, (_stamp, name, path, identity) in enumerate(candidates):
+        if index < 2 or path == fresh:
             result['kept'].append(name)
         elif path in protected or (landing_work is None and name.startswith('pre-merge-')):
             result['skipped'].append({'name': name, 'reason': 'an unfinished landing can still need this backup'})
