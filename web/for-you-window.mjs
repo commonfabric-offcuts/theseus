@@ -36,6 +36,8 @@ export class ForYouWindow {
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
+    this.thumbAnswers = new Map();
+    this.actionEpoch = 0;
     this.count = 0;
     this.serial = 0;
     this.reload = reloader(async () => {
@@ -89,10 +91,47 @@ export class ForYouWindow {
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
   }
 
+  noteThumb(result, messageRevision = null) {
+    const id = result?.message_id;
+    if (!id || !Number.isSafeInteger(result.thumb_revision)) return;
+    const prior = this.thumbAnswers.get(id);
+    if (prior && prior.thumbRevision > result.thumb_revision) return;
+    const existing = [...this.rows.values()].find(row => waitSource(row.item) === id)?.item;
+    const thumbed = result.thumbed === true;
+    this.thumbAnswers.set(id, {
+      thumbRevision: result.thumb_revision,
+      messageRevision: Number.isSafeInteger(messageRevision) ? messageRevision : prior?.messageRevision ?? existing?.wait?.revision ?? null,
+      staleGeneration: existing?.wait?.stale_generation ?? prior?.staleGeneration ?? null,
+      thumbed,
+      answered: thumbed && result.answered === true,
+      clearedAnswer: !thumbed && Boolean(prior?.thumbed && prior.answered),
+      epoch: ++this.actionEpoch,
+    });
+    this.syncPoppedOut();
+    this.refresh(0);
+  }
+
+  thumbState(item) {
+    const id = waitSource(item), thumb = this.thumbAnswers.get(id);
+    if (!thumb) return null;
+    if ((thumb.messageRevision !== null && item.wait.revision > thumb.messageRevision) ||
+        (thumb.staleGeneration !== null && (item.wait.stale_generation ?? null) > thumb.staleGeneration)) {
+      this.thumbAnswers.delete(id);
+      return null;
+    }
+    if (thumb.messageRevision !== null && item.wait.revision !== thumb.messageRevision) return null;
+    return thumb;
+  }
+
   answeredRow(item) {
     const id = waitSource(item);
-    return answerFeedback(this.doc, id, this.reader, item.wait.revision)?.phase === 'saved' ||
-      Boolean(this.isAnswered(item));
+    if (answerFeedback(this.doc, id, this.reader, item.wait.revision)?.phase === 'saved') return true;
+    const thumb = this.thumbState(item);
+    if (thumb) {
+      if (thumb.thumbed && (item.wait.ask_id ? thumb.answered : true)) return true;
+      if (!thumb.thumbed && (!item.wait.ask_id || thumb.clearedAnswer)) return false;
+    }
+    return Boolean(this.isAnswered(item));
   }
 
   excludedRow(item) {
@@ -127,7 +166,7 @@ export class ForYouWindow {
 
   async load(cursor = null, foreground = false) {
     if (!this.available()) return;
-    const serial = ++this.serial, root = this.root;
+    const serial = ++this.serial, root = this.root, startedEpoch = this.actionEpoch;
     const same = () => serial === this.serial && this.available() && root === this.root;
     let answer;
     try { answer = await this.read(this.readArgs(cursor), this.listeners.signal, foreground, same); }
@@ -156,6 +195,14 @@ export class ForYouWindow {
       else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(row, true);
         next.set(id, row);
+      }
+    }
+    if (cursor === null) {
+      for (const [id, thumb] of this.thumbAnswers) {
+        if (thumb.epoch > startedEpoch) continue;
+        if (thumb.thumbed || ![...next.values()].some(row => waitSource(row.item) === id && this.isAnswered(row.item))) {
+          this.thumbAnswers.delete(id);
+        }
       }
     }
     this.count = answer.count;
@@ -568,6 +615,7 @@ export class ForYouWindow {
   fence() {
     this.fenced = true;
     ++this.serial;
+    this.thumbAnswers.clear();
     this.hide();
   }
 
@@ -581,6 +629,7 @@ export class ForYouWindow {
     this.sizes?.disconnect();
     this.menu?.close(false);
     this.frame?.panel.remove();
+    this.thumbAnswers.clear();
     this.rows.clear();
   }
 }

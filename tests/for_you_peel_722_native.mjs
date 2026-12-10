@@ -25,7 +25,7 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
-    const { other, preview: delivered } = await fixture.control({ method: 'agent-card-waits' });
+    const { first, other, preview: delivered } = await fixture.control({ method: 'agent-card-waits' });
     const distant = await fixture.control({ method: 'agent-question-distant-preview', delivered_in_reply: true });
     assert.notEqual(distant.source, distant.root, 'cross-topic fixture wait lives on a non-root reply');
 
@@ -202,6 +202,124 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await page.unroute('**/api/view', holdForYou);
     await count(settledNum - 1);
     assert.equal(await targetRow.count(), 0, 'answered row is removed once the held for_you read completes');
+
+    // 4b. Committed 👍 (answered: true) on a popped-out non-go-ahead Ask with held for_you read, plus refused,
+    // unanswered, and undo return checks.
+    const afterChoiceNum = settledNum - 1;
+    const firstRow = row(first);
+    await firstRow.scrollIntoViewIfNeeded();
+    await firstRow.locator('button.for-you-pop').click();
+    const firstWindow = page.locator(`.message-window[data-window-message="${first}"]`);
+    await firstWindow.waitFor();
+    await count(afterChoiceNum - 1);
+    assert.equal(await firstRow.isVisible(), false);
+
+    // Refused 👍 returns the row immediately when the window closes.
+    let rejectNextThumb = true;
+    const refuseThumb = async route => {
+      const body = route.request().postDataJSON();
+      if (rejectNextThumb && body?.kind === 'message.thumb') {
+        rejectNextThumb = false;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            instance_id: body.instance_id,
+            operation_id: body.operation_id,
+            kind: 'message.thumb',
+            recorded: true,
+            status: 'rejected',
+            error: { code: 'REVISION_CONFLICT', message: 'This thumbs-up changed since it was read; nothing was changed' },
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    };
+    await page.route('**/api/command', refuseThumb);
+    const refusedThumbResp = page.waitForResponse(res => res.url().endsWith('/api/command') && res.request().postDataJSON()?.kind === 'message.thumb');
+    await firstWindow.locator('.message-window-thumbs button[data-react="thumb"]').click();
+    await refusedThumbResp;
+    await page.unroute('**/api/command', refuseThumb);
+    await firstWindow.locator('.message-window-close').click();
+    await firstWindow.waitFor({ state: 'detached' });
+    await count(afterChoiceNum);
+    assert.equal(await firstRow.isVisible(), true, 'refused thumb returns the unanswered Ask row when window closes');
+
+    // Committed 👍 followed by undo (thumbed: false) while for_you is held returns the row immediately on close.
+    await firstRow.scrollIntoViewIfNeeded();
+    await firstRow.locator('button.for-you-pop').click();
+    await firstWindow.waitFor();
+    await count(afterChoiceNum - 1);
+
+    const heldThumbForYou = [];
+    let holdingThumbForYou = true;
+    let notifyThumbForYouHeld = null;
+    const holdThumbForYou = async route => {
+      if (holdingThumbForYou && route.request().postDataJSON()?.name === 'for_you') {
+        heldThumbForYou.push(route);
+        notifyThumbForYouHeld?.();
+        return;
+      }
+      await route.continue();
+    };
+    await page.route('**/api/view', holdThumbForYou);
+
+    const waitThumbCommit = expectedThumbed => page.waitForResponse(async res => {
+      if (!res.url().endsWith('/api/command') || res.request().postDataJSON()?.kind !== 'message.thumb') return false;
+      const body = await res.json().catch(() => null);
+      return body?.status === 'committed' && body?.result?.thumbed === expectedThumbed;
+    });
+
+    await firstWindow.locator('.message-window-thumbs button[data-react="thumb"]').click();
+    const givenUndoReceipt = await (await waitThumbCommit(true)).json();
+    assert.equal(givenUndoReceipt.result.answered, true);
+    // Wait until the button reflects pressed state before clicking again to undo.
+    await firstWindow.locator('.message-window-thumbs button[data-react="thumb"][aria-pressed="true"]').waitFor();
+    await firstWindow.locator('.message-window-thumbs button[data-react="thumb"]').click();
+    await waitThumbCommit(false);
+    await firstWindow.locator('.message-window-close').click();
+    await firstWindow.waitFor({ state: 'detached' });
+    assert.ok(heldThumbForYou.length >= 1, 'for_you view read is held in flight across undone-thumb window close');
+    assert.equal(await firstRow.isVisible(), true, 'undone thumb returns the Ask row immediately while for_you is still held');
+    await count(afterChoiceNum);
+
+    // Flush the held undo reads so reloader is idle before testing committed 👍 close-before-refresh.
+    holdingThumbForYou = false;
+    for (const r of heldThumbForYou.splice(0)) await r.continue();
+    await page.waitForTimeout(100);
+    await count(afterChoiceNum);
+    assert.equal(await firstRow.isVisible(), true);
+
+    // Peel again, hold for_you, commit 👍 (answered: true), and close window before for_you completes.
+    holdingThumbForYou = true;
+    await firstRow.scrollIntoViewIfNeeded();
+    await firstRow.locator('button.for-you-pop').click();
+    await firstWindow.waitFor();
+    await count(afterChoiceNum - 1);
+    const nextForYouHeld = new Promise(resolve => { notifyThumbForYouHeld = resolve; });
+    const finalThumbCommitted = waitThumbCommit(true);
+    await firstWindow.locator('.message-window-thumbs button[data-react="thumb"]').click();
+    const [thumbRes] = await Promise.all([finalThumbCommitted, nextForYouHeld]);
+    const thumbJson = await thumbRes.json();
+    assert.equal(thumbJson.result.answered, true, 'thumb on non-go-ahead Ask commits with answered: true');
+    await firstWindow.locator('.message-window-close').click();
+    await firstWindow.waitFor({ state: 'detached' });
+
+    assert.ok(heldThumbForYou.length >= 1, 'for_you view read is held in flight across thumb window close');
+    assert.equal(await firstRow.isVisible(), false, 'thumb-answered Ask stays hidden when window closes while for_you is pending');
+    await count(afterChoiceNum - 1);
+    await page.waitForTimeout(100);
+    assert.equal(await firstRow.isVisible(), false, 'thumb-answered Ask stays hidden after reactions read settles while for_you is pending');
+    await count(afterChoiceNum - 1);
+
+    holdingThumbForYou = false;
+    const releasedThumbForYou = page.waitForResponse(res => res.url().endsWith('/api/view') && res.request().postDataJSON()?.name === 'for_you');
+    for (const r of heldThumbForYou.splice(0)) await r.continue();
+    await releasedThumbForYou;
+    await page.unroute('**/api/view', holdThumbForYou);
+    await count(afterChoiceNum - 1);
+    assert.equal(await firstRow.count(), 0, 'thumb-answered Ask row is removed once the held for_you read completes');
 
     // 5. Other-topic fallback before 680: both ⧉ and header drag-out open that topic at the waiting message.
     const checkOtherTopicOpen = async via => {

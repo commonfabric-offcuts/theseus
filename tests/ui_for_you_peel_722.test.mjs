@@ -324,4 +324,66 @@ test('closing a popped-out window after a confirmed answer while the for_you vie
   env.fy.dispose();
 });
 
+test('committed thumb with answered:true keeps a popped-out Ask out of For you while for_you is pending, and clears on undo or a newer wait', async () => {
+  const items = [
+    { ...sampleItems()[0], wait: { ...sampleItems()[0].wait, stale_generation: 0 } },
+    {
+      root_id: 'r-go', topic_id: 't1', topic_title: 'Here', workspace_id: 'w1', outcome_color: 'blue',
+      title: 'Go-ahead wait', cover_revision: 1,
+      wait: { kind: 'ask', message_id: 'm-go', ask_id: 'm-go', revision: 1, author_id: 'agent-a', sent_ms: 990,
+        text: 'Proceed?', go_ahead: true, answer_revision: 0 },
+    },
+  ];
+  const env = makeEnv(items);
+  await env.fy.load();
+  env.fy.frame.state.folded = false;
+  env.fy.paint();
+  const row1 = env.fy.rows.get('r1').element;
+  const rowGo = env.fy.rows.get('r-go').element;
+
+  // A plain thumb on a go-ahead Ask (answered: false) does not answer the wait: closing returns it immediately.
+  env.popped.add('m-go');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  env.fy.noteThumb({ message_id: 'm-go', thumbed: true, thumb_revision: 1, answered: false, settled: true }, 1);
+  env.popped.delete('m-go');
+  env.fy.syncPoppedOut();
+  assert.equal(rowGo.hidden, false, 'non-answering thumb on a go-ahead Ask returns when window closes');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+
+  // Peel r1 (m1), hold for_you read, commit thumb with answered: true, and close the window before read completes.
+  env.popped.add('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 1, answered: true, settled: true }, 1);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'no double decrement while still popped out');
+
+  env.popped.delete('m1');
+  env.fy.syncPoppedOut();
+  assert.equal(row1.hidden, true, 'confirmed answering thumb keeps row hidden on close while for_you read is pending');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  // Undoing the thumb (thumbed: false) clears suppression immediately while for_you is still held.
+  env.fy.noteThumb({ message_id: 'm1', thumbed: false, thumb_revision: 2, answered: false, settled: false }, 1);
+  assert.equal(row1.hidden, false, 'undoing the thumb restores the Ask immediately');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+
+  // Re-thumb with answered: true while a pre-thumb read is already in flight, then verify a newer wait revision clears suppression immediately.
+  let releaseRead;
+  env.setRead(() => new Promise(resolve => { releaseRead = resolve; }));
+  const preThumbLoad = env.fy.load();
+  env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 3, answered: true, settled: true }, 1);
+  assert.equal(row1.hidden, true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+  const editedWait = { ...items[0], cover_revision: 2, wait: { ...items[0].wait, revision: 2, text: 'Edited question?' } };
+  releaseRead({ count: 2, next_cursor: null, items: [editedWait, items[1]] });
+  await preThumbLoad;
+  assert.equal(env.fy.rows.get('r1').element.hidden, false, 'newer wait revision clears prior thumb suppression');
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.thumbAnswers.has('m1'), false);
+  env.fy.dispose();
+});
+
 
