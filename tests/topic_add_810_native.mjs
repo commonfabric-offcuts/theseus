@@ -58,6 +58,7 @@ for (const width of [1280, 390, 320]) {
       assert.equal(fit.tail && fit.fits, true, `${width} px with ${count} participants`);
       if (count === 12) assert.equal(fit.previous, true);
       const preHeight = (await bar.boundingBox()).height;
+      if (count === 12) await page.screenshot({ path: join(output, `${width}-12-roster.png`) });
       await press(add);
       await field.waitFor();
       assert.ok(await field.evaluate(input => input === document.activeElement));
@@ -69,6 +70,7 @@ for (const width of [1280, 390, 320]) {
         const { x, y, width, height } = input.getBoundingClientRect();
         return document.elementFromPoint(x + width / 2, y + height / 2) === input;
       }));
+      await row.getByRole('button', { name: 'Cynthia', exact: true }).waitFor();
       await page.screenshot({ path: join(output, `${width}-${count}-picker.png`) });
       await page.keyboard.press('Escape');
       await row.waitFor({ state: 'hidden' });

@@ -1306,10 +1306,16 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   width: min(22rem, calc(100vw - 2rem));
   max-height: min(24rem, 60dvh);
   z-index: 8;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
   overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .625rem;
   box-shadow: 0 8px 24px #0003;
 }
-.topic-header-roster .topic-add-row input { flex: 1 0 100%; }
+.topic-header-roster .topic-add-row input { flex: none; width: 100%; max-width: none; }
 .topic-header-roster #topic-people .participants.topic-add-open { inline-size: 100%; contain: none; }
 .topic-header-roster .person-pill { flex: none; white-space: nowrap; }
 .topic-header-roster .person-pill > .wake-light {
