@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import unicodedata
 
@@ -34,7 +35,7 @@ from .retirement_undo import FINALIZED_AGENT
 
 
 # The programs an invited agent runs in, as the page names them.
-HARNESSES = {"codex": "Codex", "claude-code": "Claude Code"}
+HARNESSES = {"codex": "Codex", "claude-code": "Claude Code", "carbon": "Carbon"}
 NAME_MAX = 60
 ID_MAX = 40
 CODE_ROOT = Path(__file__).resolve().parents[1]
@@ -154,7 +155,7 @@ class Invites:
         if (set(target) != {"workspace_id"} or not {"name", "harness"} <= set(args) or set(args) - {"name", "harness", "setup"}
                 or not isinstance(args["name"], str)
                 or args["harness"] not in HARNESSES):
-            raise Refusal("INVALID_ARGUMENT", "Name one outcome, the agent's name, and codex or claude-code")
+            raise Refusal("INVALID_ARGUMENT", "Name one outcome, the agent's name, and codex, claude-code, or carbon")
         setup = {}
         if 'setup' in args:
             detail = args['setup']
@@ -312,23 +313,38 @@ def assignment_text(harness):
                  "Check the existing goal first; reuse a matching active one, preserve unrelated goals and user pauses, and do not invent a token budget. "
                  "If that capability is unavailable or conflicts, report the limitation.",
         "claude-code": "This is an ongoing assignment in Claude Code; follow the guide using your shell tool.",
+        "carbon": "This is an ongoing assignment in Carbon (Antigravity); follow the guide using `run_command` and reactive background wakeups.",
     }[harness]
+    wait = (
+        "Use native `watch --once` via `run_command` (`WaitMsBeforeAsync: 500`, `IsDaemon: false`, no `NotificationTimeoutSeconds`); "
+        "when it backgrounds, end your turn with no further tool calls — do not poll `manage_task`, set `schedule` timers, or start duplicate watchers; "
+        "Carbon wakes you automatically on the next delivery. Follow the guide for recovery."
+        if harness == "carbon" else
+        "Use native `watch --once`; when it yields, wait on the same running session. Follow the guide for recovery."
+    )
     return "\n".join([
         start,
         "Serve as this named Theseus agent: handle authorized deliveries, verify and report results, and return to waiting until the user explicitly ends the assignment. "
         "Reading the guide, starting a watcher, an empty inbox, or finishing one delivery does not finish it.",
-        "Use native `watch --once`; when it yields, wait on the same running session. Follow the guide for recovery.",
+        wait,
     ])
 
 
 def prompt(result, path, database):
     """What to paste into the new agent: who it is, where its sign-in file is, and to read the agent guide first."""
     agent, harness, path = result["agent"], result["harness"], Path(path)
-    command = "/usr/bin/python3 -I %s --profile %s" % (CODE_ROOT / "bin" / "aim-next", path)
+    command = shlex.join(("/usr/bin/python3", "-I", str(CODE_ROOT / "bin" / "aim-next"), "--profile", str(path)))
     # The CLI writes the instance's database and keeps its outbox beside the sign-in file (docs/agent-cli.md).
-    room = {"codex": "Your sandbox must let that command write in %s and %s; run with that access, or ask for it." % (
-                Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
-            "claude-code": "Allow Bash to run that command."}[harness]
+    room = {
+        "codex": "Your sandbox must let that command write in %s and %s; run with that access, or ask for it." % (
+            Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
+        "claude-code": "Allow Bash to run that command.",
+        "carbon": (
+            "Use your existing workspace access. If access to the bound CLI, instance folder (%s), or your outbox (%s) "
+            "is missing, ask the operator to grant only that access. If the runtime cannot grant it, stop at sign-in "
+            "and report the limitation. Run each call as a standalone command using the literal paths above."
+        ) % (Path(database).parent, path.parent / ("%s.outbox" % agent["id"])),
+    }[harness]
     setup = result.get('setup') or {}
     instructions = []
     if setup:
