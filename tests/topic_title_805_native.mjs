@@ -1,6 +1,7 @@
 // Native title text/pencil geometry and the actual shared rename save path.
 // One isolated HTTP/Core fixture and one headless browser at a time per seat.
 import assert from 'node:assert/strict';
+import { topicSettingsChoice } from './topic-settings-native.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdir, writeFile, mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -69,7 +70,7 @@ try {
           const geometry = await page.evaluate(() => {
             const rect = node => { const r = node.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width }; };
             const title = document.getElementById('topic-title'), range = document.createRange(); range.selectNodeContents(title);
-            return { text: [...range.getClientRects()].map(r => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width })), pencil: rect(document.getElementById('topic-title-rename')), viewport: { left: 0, right: innerWidth }, flowRight: rect(title.parentElement).right, pencilMarginPx: 2.4, wrapped: range.getClientRects().length > 1, controls: ['new-message', 'settings-open', 'topic-menu'].map(id => document.getElementById(id)).filter(el => el.getClientRects().length).map(rect), opacity: getComputedStyle(document.getElementById('topic-title-rename')).opacity };
+            return { text: [...range.getClientRects()].map(r => ({ left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width })), pencil: rect(document.getElementById('topic-title-rename')), viewport: { left: 0, right: innerWidth }, flowRight: rect(title.parentElement).right, pencilMarginPx: 2.4, wrapped: range.getClientRects().length > 1, controls: ['new-message', 'topic-menu'].map(id => document.getElementById(id)).filter(el => el.getClientRects().length).map(rect), opacity: getComputedStyle(document.getElementById('topic-title-rename')).opacity };
           });
           textEdgeGeometry(geometry); assert.equal(geometry.opacity, '1'); results.push({ key, shape, geometry });
           if (shape === 'short') await page.screenshot({ path: path.join(evidence, `${key}.png`) });
@@ -106,8 +107,17 @@ try {
       assert.equal((await read('t1')).title, exact, 'refusal preserves Core title');
       // Open settings while dirty. Observe at the same click boundary, before a repair paint.
       const retained = `Keep —  ${key}`; await input.fill(retained);
-      await input.evaluate(el => { window.title805Field = el; document.getElementById('settings-open').addEventListener('click', () => { window.title805Restored = { same: window.title805Field === document.querySelector('#topic-settings #topic-rename'), words: window.title805Field.value, headerHidden: document.getElementById('topic-title-edit').hidden }; }, { once: true }); });
-      const settingSave = receipt(); await page.locator('#settings-open').click();
+      await input.evaluate(el => { window.title805Field = el; });
+      const settingSave = receipt();
+      await page.locator('#topic-menu').click();
+      const settingsChoice = page.locator(topicSettingsChoice);
+      await settingsChoice.evaluate(choice => {
+        choice.addEventListener('click', () => {
+          window.title805Restored = { same: window.title805Field === document.querySelector('#topic-settings #topic-rename'),
+            words: window.title805Field.value, headerHidden: document.getElementById('topic-title-edit').hidden };
+        }, { once: true });
+      });
+      await settingsChoice.click();
       assert.deepEqual(await page.evaluate(() => window.title805Restored), { same: true, words: retained, headerHidden: true });
       assert.equal((await (await settingSave).json()).status, 'committed'); await until(async () => (await read('t1')).title === retained);
       await page.keyboard.press('Escape'); await page.waitForLoadState('networkidle'); await page.reload(); await ready(); assert.equal(await title.textContent(), retained);

@@ -59,7 +59,7 @@ export class OutlineMenus {
     const current = () => serial === this.serial && outline.handles === handles && handles.readable?.() !== false && row.isConnected !== false &&
       (workspaceId ? row.dataset.workspaceId === workspaceId : topicId ? row.dataset.topicId === topicId : row.pageTarget === target && row.dataset.pageId === pageId);
     const topicItems = (topic, includeUnavailable = false) => topicMenuItems(topic, { actor: handles.bootstrap.actor, includeUnavailable,
-      act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles)) });
+      act: key => current() && this.perform(handles, () => this.topicAction(topic, key, handles, row)) });
     const label = workspaceId ? 'This outcome' : topicId ? 'This topic' : pageId ? 'This page' : 'This message';
     const hotkeys = railHotkeysFor(outline.doc);
     const withRailActions = items => {
@@ -140,7 +140,7 @@ export class OutlineMenus {
     }
     finally { if (serial === this.serial) this.pending = null; }
   }
-  async topicAction(topic, key, handles) {
+  async topicAction(topic, key, handles, opener) {
     if (this.outline.handles !== handles || handles.readable?.() === false) throw Error('The page changed. Open the menu again.');
     if (key === 'copy') {
       const link = new URL(routeHref({ kind: 'topic', id: topic.id }), this.outline.doc.defaultView.location.href).href;
@@ -149,7 +149,7 @@ export class OutlineMenus {
     }
     if (key === 'up' || key === 'down') return this.outline.moveTopic(topic.id, key === 'up' ? -1 : 1);
     if (handles.route?.kind === 'topic' && handles.route.id === topic.id && handles.topicMenuAction &&
-        await handles.topicMenuAction(topic, key) !== false) return;
+        await handles.topicMenuAction(topic, key, opener) !== false) return;
     if (this.outline.handles !== handles || handles.readable?.() === false) return;
     if (key === 'rename' || key === 'settings') return this.outline.open({ kind: 'topic', id: topic.id, act: 'topic-' + key }, topic.title);
     if (key === 'state' || key === 'archive') {

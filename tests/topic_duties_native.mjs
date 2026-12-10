@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pointTopicSettings } from './topic-settings-native.mjs';
 
 // What each participant is responsible for, in the real browser against the
 // real server: an agent's part appears under "Your part" in Topic settings
@@ -8,7 +9,7 @@ export async function dutiesChecks({ check, page, until, control, view, facts, s
   // Only what the person can see: the list inside the open Topic settings.
   const listed = p => p.evaluate(`[...document.querySelectorAll('dialog#topic-settings[open] #topic-state .responsibilities li')].filter(li=>!li.closest('[hidden]')).map(li=>li.textContent)`);
   const settings = async p => {
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => p.evaluate(`document.querySelector('#topic-settings').open`), 'Topic settings open');
   };
   const notes = async () => Object.fromEntries((await view('topic', { topic_id: 't1' })).participants.map(item => [item.actor_id, [item.responsibility, item.responsibility_revision]]));

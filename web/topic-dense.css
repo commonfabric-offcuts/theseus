@@ -13,13 +13,13 @@
   .topic-title-area{padding-top:.1rem;line-height:1.5}
   .title-row h1{font-size:1.5rem;font-weight:680;letter-spacing:-.012em}
   /* The page's controls: small quiet squares, as in the sheet's head. */
-  :is(.new-message,.settings-gear,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl);min-height:0;padding:0;border:0;border-radius:.45rem;
+  :is(.new-message,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl);min-height:0;padding:0;border:0;border-radius:.45rem;
     background:transparent;color:var(--sheet-quiet);font-size:1rem}
-  :is(.new-message,.settings-gear) svg{width:16px;height:16px}
+  .new-message svg{width:16px;height:16px}
   /* Keep the first SVG available to the controls that borrow the pencil. */
   #new-message:not([data-outcome-pencil])>[data-pencil-glyph],
   #new-message[data-outcome-pencil]>[data-folder-plus-glyph]{display:none}
-  :is(.new-message,.settings-gear,.message-menu):hover{background:var(--soft);color:var(--ink)}
+  :is(.new-message,.message-menu):hover{background:var(--soft);color:var(--ink)}
   .message-menu[aria-expanded=true]{background:var(--row-current);color:var(--ink)}
   .topic-subtitle{margin-top:.15rem;font-size:.85rem}
   /* The topic's state: the Reader's small hairline chip. Its own colours (mine, review) stay. */
