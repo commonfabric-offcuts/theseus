@@ -1097,10 +1097,9 @@ export class MessageWindows {
       const vertical = Math.abs(dy) <= RESIZE_DRIFT && Math.abs(dx) > Math.abs(dy) ? 0 : dy;
       this.gesture.resizeVertical = vertical;
       const room = this.win.innerHeight - Math.max(0, y) - 8;
-      // A downward drag starts at the remembered ceiling when content or
-      // viewport room made the window shorter. Upward starts at its edge.
-      if (vertical > 0) index.height = clamp(Math.max(box.height, height ?? 0) + vertical,
-        MIN_RESIZE_HEIGHT, Math.max(room, height ?? 0));
+      // Resize from the visible corner. A downward drag cannot lower the
+      // saved ceiling if shorter content or the viewport hid that height.
+      if (vertical > 0) index.height = Math.max(height ?? 0, clamp(box.height + vertical, MIN_RESIZE_HEIGHT, room));
       else index.height = vertical < 0 ? clamp(box.height + vertical, MIN_RESIZE_HEIGHT, room) : height;
       this.size(index);
     } else this.position(index, x + dx, y + dy, false, box);
@@ -1113,12 +1112,16 @@ export class MessageWindows {
       const { index, resizeVertical } = this.gesture;
       this.dragClick = pointer;
       index.panel.classList.remove('message-window-dragging');
-      if (resizeVertical < 0) {
-        // A deliberate shrink saves the height the corner reached. Natural
-        // fit and downward drags above short content leave that ceiling alone.
-        const fitted = Math.max(MIN_RESIZE_HEIGHT, Math.ceil(index.panel.getBoundingClientRect().height));
-        if (fitted < index.height) {
-          index.height = fitted;
+      if (resizeVertical) {
+        const { height, box } = this.gesture;
+        const reached = Math.ceil(index.panel.getBoundingClientRect().height);
+        const fitted = Math.max(MIN_RESIZE_HEIGHT, reached);
+        // Save a shrink or the part of an increase the visible corner reached.
+        // A downward drag at the content limit leaves the old ceiling intact.
+        const ceiling = resizeVertical < 0 ? Math.min(index.height, fitted)
+          : reached > Math.ceil(box.height) ? Math.max(height ?? 0, fitted) : height;
+        if (ceiling !== index.height) {
+          index.height = ceiling;
           this.size(index);
         }
       }

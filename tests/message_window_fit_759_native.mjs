@@ -191,6 +191,8 @@ try {
       await resize(longPanel, 28, 1);
       const widerPanel = await geometry(longPanel);
       bounds(widerPanel.width, narrowPanel.width + 28, 'the corner widens the short window');
+      await resize(longPanel, 0, 150);
+      bounds((await geometry(longPanel)).height, widerPanel.height, 'the visible corner stops at the short content');
       await edit(longWords, 2);
       await body.getByText(/Field report 1\./).first().waitFor({ state: 'attached' });
       bounds((await geometry(longPanel)).height, preferred.height, 'a growing edit stops at the remembered height');
