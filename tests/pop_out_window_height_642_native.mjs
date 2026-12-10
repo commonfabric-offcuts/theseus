@@ -75,12 +75,13 @@ try {
         const heading = panel.locator('.message-window-header');
         const title = panel.locator('.message-window-title');
         const body = panel.locator('.message-window-body');
-        await body.evaluate(el => {
+        const fillBody = () => body.evaluate(el => {
           const content = el.ownerDocument.createElement('div');
           content.textContent = 'Extra workshop notes';
           content.style.cssText = 'min-height:1400px;flex:none';
           el.append(content);
         });
+        await fillBody();
         const before = await panel.boundingBox();
         assert.equal(Math.round(before.width), 400);
         if (mode === 'control') {
@@ -117,16 +118,21 @@ try {
 
         await page.reload();
         await panel.waitFor();
+        // The fixture's tall contents do not survive reload. Restore them
+        // to verify the saved ceiling once the window has enough to show.
+        await fillBody();
         assert.ok(Math.abs((await panel.boundingBox()).height - target) <= 2);
         const shorter = height - 220;
         await page.setViewportSize({ width, height: shorter });
         await page.reload();
         await panel.waitFor();
+        await fillBody();
         const clamped = await panel.boundingBox();
         assert.ok(clamped.height > shorter * 0.7 && clamped.y + clamped.height <= shorter - 7);
         await page.setViewportSize({ width, height });
         await page.reload();
         await panel.waitFor();
+        await fillBody();
         assert.ok(Math.abs((await panel.boundingBox()).height - target) <= 2);
         rows.push({ variant, kind, unresized: before.height, dragged: sized.height, clamped: clamped.height,
           width: sized.width, railWidth });
