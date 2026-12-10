@@ -11,6 +11,7 @@ import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingS
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
@@ -84,6 +85,7 @@ import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
 import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
+import { TopicHeaderBar } from './topic-header-bar.mjs';
 import { TopicSettings } from './topic-settings.mjs';
 import { repaintTimes, timeNode, watchDays } from './times.mjs';
 import { PeoplePanel, CoordinatorChoice, fillNames, markSeatEnded, readDirectory, readMembers } from './people.mjs';
@@ -195,7 +197,7 @@ let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
@@ -220,6 +222,7 @@ let availabilitySerial = 0;
 let inlineAvailabilitySerial = 0;
 let topicUnavailable = false, listAccessEpoch = 0;
 let topicSharedLinks = null;
+let desktopTopicBar = null;
 let settings = null, topicTools = null, topicRail, topicNavigation, outcomeRail, outcomeReferences, outcomeScope = null, inlineDiscovery = null, readerShowings = 0, participantsPanel = null, outcomeMembers = null, colors = null;
 let outcomePencil = null;
 let intentJournal, intentOpening, outcomeCreation, readThrough, cardObserver, middleObserver, marks = null, commitReload = null, pageReads = null;
@@ -2673,6 +2676,7 @@ function paintViews(kind, reactionId = null) {
     keepListAnchor(() => {
       const restoringAccess = topicUnavailable;
       topicUnavailable = false;
+      desktopTopicBar?.setAvailable(true);
       topic = views.topic;
       // Restore the reader's pick before the rail reads again, including in
       // Conversation, where there is no Open dossiers section.
@@ -3730,7 +3734,8 @@ function paintHeader(current) {
   const shown = topicWithWaitCounts(current);
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), gear: $('settings-open'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
-      revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)) });
+      revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
+      paintBar: (record, canDone) => desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention) });
   const menu = $('topic-menu');
   menu.hidden = current.kind === 'conversation' || topicUnavailable; menu.dataset.topicId = current.id;
   menu.onclick = () => {
@@ -4118,11 +4123,12 @@ async function searchDossierTitles(rows, current) {
   for (const [topicId, ids] of groups) {
     if (!current()) break;
     try {
-      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: ids },
-        { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-      for (const item of page.items) {
+      const pages = await readNamedMessagePages(ids, async batch => checkedView(await api.view('topic_messages',
+        { topic_id: topicId, message_ids: batch }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id), current);
+      if (!pages) break;
+      for (const { batch, page } of pages) for (const item of page.items) {
         const position = item.stack_position;
-        if (item.topic_id === topicId && ids.includes(item.id) && position?.root_id === item.id && !item.withheld) {
+        if (item.topic_id === topicId && batch.includes(item.id) && position?.root_id === item.id && !item.withheld) {
           titles.set(item.id, position.name?.text || messagePreview(item));
         }
       }
@@ -5635,11 +5641,14 @@ function paintAgentAttention(counts, paging, commit) {
   const headingChanged = JSON.stringify(paging.agentAttention?.wait_counts) !== JSON.stringify(counts.wait_counts);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
-  if (headingChanged && topic) paintHeader(topic);
+  if (topic && (headingChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
   for (const name of topicTeamNames.values()) {
     if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
   }
   if (waitsChanged) { participantsPanel?.paintPeople(); paintVisitorRecipients(); }
+  else if (desktopTopicBar?.active && participantsPanel) {
+    desktopTopicBar.place(participantsPanel.pills, participantsPanel.chips, participantsPanel.presentPeople(), counts);
+  }
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
   if (waitsChanged) windowAgentCard?.paint();
 }
@@ -5794,30 +5803,38 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
   const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
   const readCurrent = () => current() && openDossierPage(paging, access);
   try {
-    const args = wanted ? { topic_id: paging.topicId, message_ids: root && root !== wanted ? [root, wanted] : [wanted] }
-      : { topic_id: paging.topicId, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
-        ...(cursor === null ? {} : { cursor }) };
-    const read = options => api.view('topic_messages', args, options);
-    const page = checkedView(await (frontier ? frontier.read(read) :
-      read({ readClass: 'background', whileBusy: readCurrent })), bootstrap.instance_id);
+    const readPage = async args => {
+      const read = options => api.view('topic_messages', args, options);
+      return checkedView(await (frontier ? frontier.read(read) :
+        read({ readClass: 'background', whileBusy: readCurrent })), bootstrap.instance_id);
+    };
+    const topic_id = paging.topicId;
+    const ids = root && root !== wanted && !views.messages.has(root) ? [root, wanted] : [wanted];
+    const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
+      : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
+        ...(cursor === null ? {} : { cursor }) }) }];
     await pressHold.over();
-    if (!readCurrent() || page.items.some(item => item.topic_id !== paging.topicId ||
-        (background && wanted ? !args.message_ids.includes(item.id) : item.stack_position?.root_id !== root))) return false;
+    if (!readCurrent() || !pages || pages.some(({ batch, page }) => !Array.isArray(page.items) ||
+        batch && (page.next_cursor !== null || page.items.length !== batch.length ||
+          new Set(page.items.map(item => item.id)).size !== batch.length) ||
+        page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
+          (!background || !wanted) && item.stack_position?.root_id !== root))) return false;
     const addedPins = [...new Set([root, wanted, pin])].filter(id => id && !windowTargets.has(id));
     for (const id of addedPins) windowTargets.add(id);
     try {
-      const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
-        draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
-      if (applied) {
+      for (const { page } of pages) {
+        const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
+          draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
+        if (!applied) return false;
         if (!wanted) paging.replies.set(root, page.next_cursor);
         if (openingTarget && page.next_cursor === null && page.items.some(item =>
             item.id === openingTarget && item.dossier_exchange?.labelled)) {
           const state = stackState($('messages'));
           if (!state.exchangeViews.has(root)) state.levels.set(root, 'open');
         }
-        paintViews('messages');
       }
-      return applied;
+      paintViews('messages');
+      return true;
     } finally {
       for (const id of addedPins) windowTargets.delete(id);
     }
@@ -6277,6 +6294,7 @@ async function checkAvailability(read, current, topicDenied = true) {
   if (topicDenied) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
+    desktopTopicBar?.setAvailable(false);
     topicUnavailable = true; ++listAccessEpoch;
     imageWindows?.clear(); notebookWindows?.clear();
     topicSharedLinks?.refresh({ clear: true });
@@ -6854,6 +6872,9 @@ async function initialize() {
     open:async(id,mode,scope)=>{if(!retired)await openNotebook(id,{mode});}});
   notebookTransferDrag({doc:document,bootstrap,rail:()=>panes.outline?.list,current:()=>!retired&&shell.page===thisRun,
     perform:async(id,kind,scope)=>{if(!await openNotebook(id)||retired)return;await openedNotebook(id)?.transferPage(kind,scope);},
+    panel: () => $('main'),
+    locate: (id, point) => notebookWindowsOf().dropBox(id, point),
+    float: (id, point, opener) => floatNotebook(id, { point, opener }),
     refused:words=>panes.outline?.menus.notice(words)});
   topicClosing = await topicCloseUI({ doc: document, shell, api, bootstrap,
     open: openDestination, current: () => !retired && shell.page === thisRun });
@@ -7243,8 +7264,31 @@ async function initialize() {
     readKept().catch(() => {});
   };
   paintWorkspace(workspace);
+  teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
+  const openAgentsTab = opener => {
+    if (topicAgents) {
+      if (!desktopTopicBar?.active) return closeTopicAgents();
+      if (!topicAgents.day && !topicAgents.directMember) return;
+      if (!closeTopicAgents(false)) return;
+    }
+    participantsPanel.toggle(false, false);
+    return run(() => showTopicAgents({ opener }));
+  };
+  desktopTopicBar = new TopicHeaderBar({
+    header: $('topic-title').closest('.topic-header'), title: $('topic-title'), people: $('topic-people'), team: teamLink,
+    reader: bootstrap.actor,
+    feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
+    agents: openAgentsTab,
+    refresh: () => { participantsPanel?.paint(); if (topic) paintHeader(topic); },
+    jump: id => run(() => id && closeTopicAgents(false) && landOnMessage(id, { question: true, exact: true })),
+    done: () => topicState?.markDone(),
+    sourceTime: (id, record) => record?.asks?.find(ask => ask.message_id === id)?.since_ms ??
+      (views?.messages.get(id) ?? (views && feedMessages().get(id)))?.sent_ms,
+  });
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
-    trailing: teamLink,
+    trailing: teamLink, placement: { get active() { return desktopTopicBar?.active; },
+      place: (pills, chips, people) => desktopTopicBar?.place(pills, chips, people,
+        dossierPaging ? dossierPaging.agentAttention ?? null : {}) },
     visiting: topicVisitingAgents,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: {
@@ -7267,12 +7311,7 @@ async function initialize() {
     remove: (id, revision) => setParticipation(id, false, revision),
     named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
-  teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
-  teamLink.onclick = () => {
-    if (topicAgents) return closeTopicAgents();
-    participantsPanel.toggle(false, false);
-    return run(() => showTopicAgents({ opener: teamLink }));
-  };
+  teamLink.onclick = () => openAgentsTab(teamLink);
   $('new-message').addEventListener('click', event => {
     if (closeTopicAgents(false)) return;
     event.preventDefault();
@@ -7767,7 +7806,7 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    beforeLeave: () => notebookWindows?.keepRenames(),
+    beforeLeave: keepNotebookRenames,
     navigateTarget: (target, still, title, started, opening) =>
       navigateDestination(target, still, title, started, opening, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
@@ -8687,7 +8726,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
-    beforeLeave: () => notebookWindows?.keepRenames(),
+    beforeLeave: keepNotebookRenames,
     navigateTarget: navigateDestination });
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
@@ -9149,6 +9188,7 @@ function closeTopicAgents(restore = true, force = false) {
   if (!force && showing.returnToTeam && topic?.id) shell.rename({ kind: 'topic', id: topic.id }, location.hash);
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
+  desktopTopicBar?.setAgents(false);
   if (!restore) return true;
   paintNewAbove();
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
@@ -9352,6 +9392,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   host.hidden = false;
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
+  desktopTopicBar?.setAgents(true);
   window.scrollTo({ top: 0, behavior: 'instant' });
   const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
   return loadTopicAgents(showing, options, current, undoCurrent);
@@ -9748,7 +9789,11 @@ async function initializeToolPage(route) {
   document.body.dataset.ready='true';
 }
 function notebookCreator(host, scope) {
-  return new NotebookCreate({ host, scope, start: (scope, options) => notebookWindowsOf().start(scope, options) });
+  return new NotebookCreate({ host, scope, start: (scope, options) => {
+    const windows = notebookWindowsOf();
+    if (!windows.draft && windows.current()) notebookSheet?.close();
+    return windows.start(scope, { ...options, dockedDraft: true });
+  } });
 }
 // A card's ask goes to the page's topic, or to its outcome's conversation, and to an agent there (docs/decks.md).
 let notebookStarts=null;
@@ -9783,7 +9828,8 @@ async function quoteNotebookPassage(choice, opener) {
     new NotebookQuoteTransfer(bootstrap).keep(topicId, choice);
     if (topic && views) {
       const open = () => openSource(choice.source, opener);
-      if (notebookSheet?.showing) await notebookSheet.quoteWith(open); else await open();
+      if (notebookSheet?.showing && notebookSheet.dialog.contains(opener)) await notebookSheet.quoteWith(open);
+      else await open();
     } else {
       await openDestination({ kind: 'topic', id: topicId, page: choice.source.id, revision: String(choice.source.revision) },
         'the page quote', opener, false, { notebookQuote: true });
@@ -9825,12 +9871,20 @@ function receiveNotebookQuote(presentation) {
 function notebookSheetOf() {
   if (notebookSheet) return notebookSheet;
   notebookSheet = new NotebookSheet({
-    make: (id, host, header, idSuffix, revisionShown) => {
-      const page = new NotebookPage({ host, header, item: id, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap, startNotebook:options=>notebookStartsOf().show(options), viewPreference: notebookViewsOf(), deleteUI:notebookDeleting,closeDeleted:page=>{if(notebookSheet.current===page){notebookSheet.close();notebookSheet.current=null;}const target={...shell.route()};if(target.page===page.item){delete target.page;history.replaceState(history.state,'',routeHref(target));}page.more.remove();page.host.remove();page.close();}, idSuffix, shortKeys: true, revisionShown, passages: notebookPassagesOf(),
-        place: async scope => ({ href: routeHref({ kind: scope.kind, id: scope.id, page: id }), title: '' }) });
-      followCommits(() => notebookSheet.followed(page));
-      return page;
+    read: pipelineView,
+    make: (id, host, header, idSuffix, revisionShown) =>
+      new NotebookPage({ host, header, item: id, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
+        startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(), deleteUI: notebookDeleting,
+        idSuffix: idSuffix + '-' + id, shortKeys: true, revisionShown, passages: notebookPassagesOf(),
+        place: async scope => ({ href: routeHref({ kind: scope.kind, id: scope.id, page: id }), title: '' }) }),
+    closeDeleted: page => {
+      if (notebookSheet.current === page) { notebookSheet.close(); notebookSheet.current = null; }
+      const target = { ...shell.route() };
+      if (target.page === page.item) { delete target.page; history.replaceState(history.state, '', routeHref(target)); }
+      page.more.remove(); page.host.remove(); page.close();
     },
+    popOut: page => page && run(() => floatNotebook(page.item, { bottomRight: true, opener: notebookSheet.place?.opener })),
+    dockable: true,
     fullHref: (id, mode) => routeHref({ kind: 'cards', id, ...(mode === 'text' ? { view: 'text' } : {}) }),
     feed: topic && views ? { topicId: topic.id, read: (name, args) => pipelineView(name, args),
       open: (id, message) => openDestination({ kind: 'topic', id, message, land: true }, 'the dossier') } : null,
@@ -9846,6 +9900,8 @@ function notebookSheetOf() {
     reads: () => pageReads ?? pageHere?.reads ?? null,
     source: async ref => checkedView(await api.view('source', ref, { readClass: 'foreground' }), bootstrap.instance_id) });
   shell.guard(() => notebookSheet.holds());
+  const sheet = notebookSheet;
+  followCommits(async () => (await Promise.all(sheet.pages().map(page => sheet.followed(page)))).every(read => read !== false));
   return notebookSheet;
 }
 const visibleRailTagControl = control => control?.getClientRects().length &&
@@ -9989,6 +10045,7 @@ function notebookWindowsOf() {
   const windows = notebookWindows = new NotebookWindows({
     layer: $('message-windows'), api, bootstrap, scope: JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent,
+    sheetOwns: id => notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
       host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
       startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(),
@@ -9997,6 +10054,7 @@ function notebookWindowsOf() {
     }),
     openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
     openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
+    dock: entry => run(() => dockNotebook(entry)),
     open: (route, opener) => openNotebook(route.id, { write: route.write, opener }),
     read: pipelineView,
     readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
@@ -10016,6 +10074,11 @@ function notebookWindowsOf() {
   return windows;
 }
 
+async function keepNotebookRenames() {
+  await notebookSheet?.keepRenames();
+  await notebookWindows?.keepRenames();
+}
+
 async function openNotebook(id, options = {}) {
   const windows = notebookWindowsOf();
   if (!windows.current()) return false;
@@ -10024,16 +10087,41 @@ async function openNotebook(id, options = {}) {
     await windows.leaving.get(id)?.settle;
     return windows.current() && windows.openMobile(id, options);
   }
-  if (windows.windows.has(id) || !options.beside) {
+  const leaving = windows.leaving.get(id);
+  if (leaving) await leaving.settle;
+  if (!windows.current()) return false;
+  if (windows.windows.has(id)) {
     if (reader?.dialog.open) await reader.close('parent');
-    if (notebookSheet?.showing && notebookSheet.current?.item !== id) notebookSheet.close();
-    await notebookSheet?.release(id);
-    const shown = await windows.open(id, options);
-    return shown;
+    return windows.windows.has(id) ? windows.open(id, options) : openNotebook(id, options);
   }
+  if (windows.draft?.dockedDraft) windows.draft.requestClose();
+  if (windows.draft?.dockedDraft) return false;
+  return notebookSheetOf().open(id, { ...options, beside: true });
+}
+
+async function dockNotebook(entry) {
+  const windows = notebookWindowsOf();
+  if (!windows.current() || !windows.wide.matches || !await entry.loading || windows.windows.get(entry.id) !== entry) return false;
+  if (windows.draft?.dockedDraft) windows.draft.requestClose();
+  if (!windows.current() || !windows.wide.matches || windows.draft?.dockedDraft) return false;
   const sheet = notebookSheetOf();
-  if (options.beside && !sheet.canDock()) return openDestination({ kind: 'cards', id, ...(options.mode === 'text' ? { view: 'text' } : {}), ...(options.card ? { card: options.card } : {}) }, 'the Notebook page');
-  return sheet.open(id, options);
+  const page = windows.detach(entry);
+  return page && sheet.open(page.item, { beside: true, opener: entry.opener, adopted: page });
+}
+
+async function floatNotebook(id, options) {
+  const windows = notebookWindowsOf();
+  if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
+  if (reader?.dialog.open) await reader.close('parent');
+  const leaving = windows.leaving.get(id);
+  if (leaving) await leaving.settle;
+  if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
+  const sheet = notebookSheet;
+  if (sheet?.leaving.has(id)) await sheet.release(id);
+  if (!windows.canOpen(id)) return false;
+  const page = sheet?.current;
+  if (page?.item === id && sheet.detach(page)) options = { ...options, adopted: page };
+  return windows.open(id, options);
 }
 
 // An outcome's Notebook page opening in place, on a page of the outcome's with no

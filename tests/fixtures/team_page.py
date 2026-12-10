@@ -53,6 +53,28 @@ class TeamPreview(TeamCase):
         with patch("aim_next.conversation._now_ms", return_value=ms):
             return self.committed(self.timed_command(ms, "message.post", {"body": body, **fields}, topic, actor))["message_id"]
 
+    def crossed_header_waits(self):
+        topic = "t-crossed-waits"
+        self.topic(topic, "Crossed cover waits")
+        self.committed(self.command("participation.set", {"actor_id": "agent-b", "present": True}, {"topic_id": topic}))
+        now = int(time.time() * 1000)
+        first = self.post("The first dossier will finish later.", ms=now, actor="agent-a", topic=topic)
+        second = self.post("The second dossier will finish first.", ms=now + 1, actor="agent-b", topic=topic)
+        oldest = self.post("The second dossier is ready.", ms=now + 2, actor="agent-b", topic=topic, reply_to=second,
+                           reply_without_quote="The result concerns the whole fixture dossier.")
+        newer = self.post("The first dossier is ready.", ms=now + 3, actor="agent-a", topic=topic, reply_to=first,
+                          reply_without_quote="The result concerns the whole fixture dossier.")
+        for author, root, source in (("agent-a", first, newer), ("agent-b", second, oldest)):
+            current = self.store.view(author, "dossier_cover", {"message_id": root})
+            self.committed(self.command("stack.cover", {
+                "nature": "Build", "payload": {"text": "Accept the result", "message_id": source, "kind": "answer"},
+            }, {"message_id": root}, {"cover_revision": current["cover_revision"]}, actor=author))
+        counts = self.store.view("owner", "topic_dossier_counts", {"topic_id": topic})["counts"]
+        authors = counts["waiting_by_author"]
+        assert list(authors) == ["agent-a", "agent-b"], authors
+        assert [wait["first_message_id"] for wait in authors.values()] == [newer, oldest], authors
+        return {"topic": topic, "oldest": oldest, "newer": newer}
+
     def prepare_team(self):
         now = int(time.time() * 1000)
         self.create_topic()
@@ -181,6 +203,36 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "desktop-topic-header":
+                    case.sql("UPDATE topics SET title=? WHERE id='t1'", ("The desktop topic header has two quiet rows. " * 9,))
+                    for index in range(12):
+                        actor = f"header-helper-{index:02d}"
+                        case.member(actor, f"Review helper {index:02d}")
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                   {"topic_id": "t1"}))
+                    answer = {"owner": "owner", "first": "header-helper-00", "last": "header-helper-11"}
+                elif request["method"] == "desktop-header-crossed-waits":
+                    answer = case.crossed_header_waits()
+                elif request["method"] == "desktop-header-ask":
+                    actor = request["actor"]
+                    words = request["words"]
+                    answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
+                                       addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
+                                       ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                           "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                           "default": "Later", "reason": None,
+                                       }]})
+                elif request["method"] == "desktop-header-unread":
+                    answer = case.post("There is an update from the folded agent.", ms=int(time.time() * 1000),
+                                       actor=request["actor"], intent="tell", addressees=["owner"],
+                                       divergence_reason="A separate desktop header fixture update.")
+                elif request["method"] == "desktop-header-review":
+                    target = {"topic_id": "t1"}
+                    version = case.store.view("owner", "topic", target)["topic"]["version"]
+                    answer = case.committed(case.command("topic.update", {"state": "review", "note": "Keep this note in settings."},
+                                                         target, {"topic_revision": version}))
+                elif request["method"] == "desktop-header-state":
+                    answer = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state"]
                 elif request["method"] == "name-pill-details":
                     now = int(time.time() * 1000)
                     for name in ("Landing comparison", "Browser check"):
@@ -354,7 +406,7 @@ def main():
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
                     case.committed(case.command("stack.cover",
                         {"payload": {"text": "Review the revised preview", "kind": "preview", "message_id": source}},
-                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
                     answer = {"source": source, "topic": topic}
                 elif request["method"] == "agent-question-private-wait":
                     now = int(time.time() * 1000)
@@ -404,24 +456,30 @@ def main():
                     first = ask("agent-a", "When should this ship?", 0, ["Tonight", "Tomorrow"])
                     other = None if split else ask("agent-b", "Which copy should we keep?", 1, ["First", "Second"])
                     go = ask("agent-a", "Go ahead with the follow-up?", 2, [], go_ahead=True)
-                    preview = case.post("The revised mock", ms=now + 3, actor="agent-a",
-                                        divergence_reason="The preview is a separate dossier.")
+                    if split:
+                        preview = case.post("Review the mock", ms=now + 3)
+                        delivered = case.post("The revised mock", ms=now + 4, actor="agent-a", reply_to=preview,
+                                              reply_without_quote="This mock is the requested deliverable.")
+                    else:
+                        preview = delivered = case.post("The revised mock", ms=now + 3, actor="agent-a",
+                                                       divergence_reason="The preview is a separate dossier.")
                     cover = case.store.view("agent-a", "dossier_cover", {"message_id": preview})
                     case.committed(case.command("stack.cover",
-                        {"payload": {"text": "Review the revised mock", "kind": "preview", "message_id": preview}},
-                        {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        {"nature": "Design", "payload": {"text": "Review the revised mock", "kind": "preview",
+                                                        "message_id": delivered}},
+                        {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
                     answer = {"first": first, "other": other, "go": go, "preview": preview}
                     if split:
                         case.committed(case.on(ships_in_releases=True))
                         answer["item"] = case.add("Ship the revised mock", size="small",
-                                                  sources=[{"message_id": preview}])
-                        for offset, text in enumerate(("Color samples", "Second page"), 4):
+                                                  sources=[{"message_id": delivered}])
+                        for offset, text in enumerate(("Color samples", "Second page"), 5):
                             pending = case.post(text, ms=now + offset, actor="agent-a",
                                                 divergence_reason="A separate delivery.")
                             pending_cover = case.store.view("agent-a", "dossier_cover", {"message_id": pending})
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
-                                {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="agent-a"))
+                                {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
                 elif request["method"] == "window-header-case":
                     now = int(time.time() * 1000)
                     url = "https://example.test/" + ("long-" * 20)[:99]
@@ -453,6 +511,18 @@ def main():
                     now = int(time.time() * 1000)
                     answer = case.post("A newer note in this window.", ms=now, actor="agent-a",
                                        reply_to=request["root"], reply_without_quote="Exercise a live window repaint.")
+                elif request["method"] == "move-dossier-preview":
+                    root = request["root"]
+                    bringing_back = request["bring_back"]
+                    cover = case.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                    through = None if bringing_back else cover["payload"]["seq"]
+                    answer = case.committed(case.command("stack.aside", {"through": through},
+                        {"message_id": root}, {"aside_revision": int(bringing_back)}))
+                elif request["method"] == "trash-dossier-preview":
+                    root = request["root"]
+                    trashed = request["trashed"]
+                    answer = case.committed(case.command("stack.trash", {"trashed": trashed},
+                        {"message_id": root}, {"trash_revision": int(not trashed)}))
                 elif request["method"] == "record-dossier-preview-release":
                     answer = case.store.record_release({"release": 9, "commit": "%040x" % 9,
                         "items": [request["item"]], "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(), "source": "deploy"})

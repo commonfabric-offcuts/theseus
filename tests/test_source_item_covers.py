@@ -137,12 +137,14 @@ class ShippedPreviewCase(Fixture):
             {"text": "Check the page", "default": "Keep it", "message_id": page},
             {"text": "Check the wording", "default": "Keep it", "message_id": other},
         ])
-        prior = self.post("Already accepted", actor="agent-a")
-        self.deliver(prior, prior)
+        reviewed = self.post("Preview under review")
+        prior = self.post("Already accepted", actor="agent-a", reply_to=reviewed)
+        self.deliver(reviewed, prior)
         self.committed(self.command("message.thumb", {"thumbed": True}, {"message_id": prior}, {"thumb_revision": 0}))
         acceptance = self.shown(prior)["cover"]["payload"]["done"]
-        answer = self.post("An answer", actor="agent-a")
-        self.deliver(answer, answer, kind="answer")
+        question = self.post("An open question")
+        answer = self.post("An answer", actor="agent-a", reply_to=question)
+        self.deliver(question, answer, kind="answer")
         item = self.file("Ship the page", page, prior, answer)
         self.ship(1, item)
 
@@ -204,8 +206,9 @@ class ShippedPreviewCase(Fixture):
         self.assertEqual(self.waiting()[:2], (2, 2))
 
     def test_release_in_nonshipping_pipeline_does_not_settle_an_implicit_wait(self):
-        preview = self.post("An unaccepted preview", actor="agent-a")
-        self.deliver(preview, preview)
+        root = self.post("Work in an ordinary pipeline")
+        preview = self.post("An unaccepted preview", actor="agent-a", reply_to=root)
+        self.deliver(root, preview)
         item = self.file("Ordinary work", preview)
         self.ship(1, item)
         self.assertIsNone(self.shown(preview)["cover"]["payload"]["done"])

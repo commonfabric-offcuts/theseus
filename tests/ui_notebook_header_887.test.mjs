@@ -28,7 +28,8 @@ const savedTime=s=>{const time=s.saved.querySelector('time');assert.ok(time,'las
 test('887 title and action order; header has no pop-out and the card count stays',async t=>{
   const {sheet:s,p}=await fixture(t);
   assert.ok(s.heading);assert.equal(s.heading.children.length,4);assert.ok(s.heading.children.every((n,i)=>n===[s.title,s.saved,s.renameButton,s.starButton][i]));
-  assert.ok(s.actions);assert.equal(s.actions.children.length,4);assert.ok(s.actions.children.every((n,i)=>n===[s.newButton,s.dockButton,p.more,s.closer][i]));
+  assert.ok(s.actions);assert.equal(s.actions.children.length,5);assert.ok(s.actions.children.every((n,i)=>n===[s.newButton,s.dockButton,s.popButton,p.more,s.closer][i]));
+  assert.equal(s.popButton.hidden,true);
   assert.equal(s.head.querySelector('a'),null);
   assert.equal(p.bar.children.length,1);assert.ok(p.bar.children[0]===p.count);assert.equal(p.count.textContent,'2 cards');
   assert.match(s.newButton.title,/Return/);assert.equal(s.newButton.hidden,false);

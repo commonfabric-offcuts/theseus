@@ -7142,12 +7142,13 @@ test('894 openNotebook routes desktop windows, explicit docks and full-screen to
   const windows = { current: () => true, desktop: { matches: true }, windows: new Map(), leaving: new Map(),
     close: () => {}, open: (id, options) => calls.push(['window', id, options]),
     openMobile: (id, options) => calls.push(['mobile', id, options]) };
-  const open = new Function('notebookSheetOf', 'notebookWindowsOf', 'openDestination', 'reader', 'notebookSheet',
-    body + '\nreturn openNotebook;')(() => sheet, () => windows, (route, label) => calls.push(['page', route, label]), null, null);
+  const open = new Function('notebookSheetOf', 'notebookWindowsOf', 'reader', 'notebookSheet',
+    body + '\nreturn openNotebook;')(() => sheet, () => windows, null, null);
+  windows.windows.set('existing', {});
   await open('existing'); assert.equal(calls[0][0], 'window');
-  await open('new', { beside: true, mode: 'text' }); assert.equal(calls[1][0], 'sheet');
+  await open('new', { mode: 'text' }); assert.deepEqual(calls[1], ['sheet', 'new', { beside: true, mode: 'text' }]);
   sheet.canDock = () => false;
-  await open('card', { beside: true, mode: 'cards' }); assert.deepEqual(calls[2][1], { kind: 'cards', id: 'card' });
+  await open('card', { mode: 'cards' }); assert.deepEqual(calls[2], ['sheet', 'card', { beside: true, mode: 'cards' }]);
   windows.desktop.matches = false;
   await open('phone', { beside: true, mode: 'text' }); assert.equal(calls[3][0], 'mobile');
 });
@@ -7598,6 +7599,44 @@ async function imageNote926(answer, options) {
   f.choose('note-card');
   return { ...f, uploads, file, bytes };
 }
+for (const close of [false, true]) test(`753 a pencil Send waits from image capture${close ? ' and closing cancels it' : ' and sends once'}`, async () => {
+  const f = await imageNote926(null, { popped: true });
+  f.choose('message');
+  const entered = defer(), release = defer();
+  const capture = f.uploads.journal.capture;
+  f.uploads.journal.capture = async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return capture(...args);
+  };
+  const drafts = [];
+  f.inline.callbacks.send = async editor => { drafts.push(structuredClone(editor.draft)); };
+  f.write('');
+  const pressingPaste = f.inline.field.handlers.paste({
+    clipboardData: { items: [
+      { kind: 'string', type: f.file.type, getAsFile: () => null },
+      { kind: 'file', type: f.file.type, getAsFile: () => f.file },
+    ] },
+    preventDefault() {},
+  });
+  assert.equal(f.uploads.current().length, 1, 'the PNG string entry does not discard the real file');
+  await entered.promise;
+  f.inline.paintStatus();
+  assert.equal(f.get('inline-send').disabled, false);
+  assert.equal(f.get('inline-attachments').children[0].hasAttribute('data-needs'), false);
+  const sending = f.inline.send();
+  assert.equal(f.get('inline-save-state').textContent, 'Sending…');
+  await f.inline.send();
+  assert.deepEqual(drafts, []);
+  if (close) f.sheet.close();
+  release.resolve();
+  await Promise.all([pressingPaste, sending]);
+  assert.equal(f.get('inline-attachments').children[0].hasAttribute('data-needs'), false);
+  assert.equal(drafts.length, close ? 0 : 1);
+  if (!close) assert.deepEqual(drafts[0].attachments, f.editor.draft.attachments);
+  assert.equal(f.editor.draft.attachments.length, 1);
+});
+
 test('911 Add card receives the shared ready images and consumes them only after confirmation', async () => {
   const f = await imageNote926(), added = destinations911(f);
   await f.uploads.add(f.file); f.choose('note-card'); await drain(); target911(f, 'n-older');
@@ -7623,7 +7662,7 @@ for (const popped of [false, true]) test(`926 Note paste creates the first card 
   assert.equal(f.get('inline-plus-button').hidden, false);
   assert.equal(f.get('inline-attachments').hidden, false);
   let prevented = false;
-  await f.inline.field.handlers.paste({ clipboardData: { items: [{ type: f.file.type, getAsFile: () => f.file }] }, preventDefault() { prevented = true; } });
+  await f.inline.field.handlers.paste({ clipboardData: { items: [{ kind: 'file', type: f.file.type, getAsFile: () => f.file }] }, preventDefault() { prevented = true; } });
   assert.equal(prevented, true); assert.equal(f.uploads.current().length, 1);
   const media = f.editor.draft.attachments[0].id;
   f.write('First card\nWords\n\n## Another card\nOther words'); await f.inline.send();

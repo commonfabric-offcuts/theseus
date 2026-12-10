@@ -26,8 +26,9 @@ A cover holds its standing words, waits and payload. It can also hold ordered se
   that message when readable, otherwise the recorded `ask_id` of an ask-backed
   wait when readable, otherwise the dossier's root. Omitted or null adds no
   source and existing records are never backfilled.
-- **The payload**: what the dossier produced, in at most 500 characters, and
-  the message of the dossier that delivered it. It may also carry a link
+- **The payload**: a deliverable for the owner to accept, in at most 500
+  characters, and the message of the dossier that delivered it. To close a
+  dossier, use `--stands` or `--settled` with `--no-waits`. A payload may carry a link
   (http or https) and a kind: answer, decision, preview, page or release.
 
 A cover with every field clear is no cover, and the page shows none.
@@ -210,9 +211,12 @@ without refs clears the chart links.
 
 The payload names a message of the dossier, as its writer reads it. A message
 outside the dossier, or one the writer cannot see, is refused with
-`INVALID_ARGUMENT`. Everyone who reads a dossier's first message reads its
-cover, so a whisper can be the payload only of a whispered dossier between the
-same two people. Otherwise it is refused with `WHISPER_STAYS_PRIVATE`.
+`INVALID_ARGUMENT`. Core refuses `PAYLOAD_SELF` when the root's author
+sets the root as the payload source. Use `--settled` for settlement or name
+the reply that delivered something for acceptance. Everyone who reads a
+dossier's first message reads its cover, so a whisper can be the payload only
+of a whispered dossier between the same two people. Otherwise it is refused
+with `WHISPER_STAYS_PRIVATE`.
 The same membership and privacy rules apply to a wait's source message.
 
 ### Reading it
@@ -407,8 +411,12 @@ migrates a store.
 The agent pill, For you card, Waiting on you list, topic title, outline
 and Open dossiers count distinct dossiers. An open question or authored Ask
 wait makes a dossier a question. A dossier whose only wait is an unaccepted
-payload counts as one to accept. When both kinds occur, the reader sees the
-split, for example “2 questions · 3 to accept”. The headings in For you and
+payload counts as one to accept. Archiving a dossier through the payload's
+message drops that acceptance from the reader's count. Moving the dossier to
+Trash also drops the acceptance for that reader. The cover retains the payload.
+Restoring the dossier shows the wait again if the payload still needs
+acceptance and the reader's archive boundary allows it. When both kinds occur,
+the reader sees the split, for example “2 questions · 3 to accept”. The headings in For you and
 Waiting on you show the split. Compact chips give its wording in their tips.
 Open dossiers keeps the category in each waiting row's accessible label.
 An agent's count includes each dossier where that agent has an open wait.

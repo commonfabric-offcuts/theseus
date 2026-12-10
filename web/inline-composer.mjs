@@ -19,11 +19,13 @@ import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './penci
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
-import { holdsWriting } from './editor.mjs';
+import { holdsWriting, WRITING_FIELDS } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
+
+const imageSendFields = WRITING_FIELDS.filter(field => field !== 'attachments' && field !== 'caret');
 
 function replyChoiceContext(cardReply, editor, source) {
   return {
@@ -267,11 +269,24 @@ export class InlineComposer {
   admits(p = this.presentation, editor = this.editor) { return Boolean(!this.disposed && editor && this.callbacks.admits(p, editor)); }
   pageJobs(editor = this.editor) { return this.notebookJobs.get(editor) ?? []; }
   pageBusy() { return this.pageJobs().some(job => job.busy); }
+  waitingImageSend() {
+    const send = this.imageSend;
+    return Boolean(send && this.sheet?.open && send.opening === this.opening && send.presentation === this.presentation);
+  }
   state() {
     const conversing = this.mode === 'conversation';
-    const note = this.kind === 'note-card' && !conversing, busy = this.pageBusy() || conversing && this.conversation.sending;
+    const waiting = this.waitingImageSend();
+    const note = this.kind === 'note-card' && !conversing, busy = waiting || this.pageBusy() || conversing && this.conversation.sending;
     const active = this.admits(), writable = active && this.callbacks.writable?.(this.editor) !== false;
-    const state = writingState(this.editor, { active, writable, note, status: this.callbacks.status, sign: this.callbacks.sign });
+    const canWait = writable && !busy && this.sheet?.open &&
+      (this.mode === 'message' || conversing && !this.conversation.pending);
+    const imageWork = canWait ? this.callbacks.uploads?.(this.editor)?.selectionWork?.() : null;
+    const state = writingState(this.editor, { active, writable, note, imageWork: Boolean(imageWork), status: this.callbacks.status, sign: this.callbacks.sign });
+    state.imageWork = imageWork;
+    if (waiting || imageWork && !state.sendDisabled) {
+      state.message = waiting ? 'Sending…' : 'Uploading images…';
+      state.sign = '';
+    }
     if (note && this.noteTarget && !this.editor.draft.body.trim() && !this.editor.draft.attachments.length)
       state.sendDisabled = true;
     const barrier = note && imageBarrier(this.editor);
@@ -300,7 +315,8 @@ export class InlineComposer {
   }
   get hostedReplyField() { return this.mode === 'conversation' ? this.dossier?.reply.editingField : null; }
   chooseKind(kind, { fromStrip = false } = {}) {
-    if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.pageBusy() || !this.kinds.includes(kind) ||
+    if (this.agentDay || (!this.callbacks.notebook && !this.search && !this.conversation) || !this.admits() || this.waitingImageSend() ||
+        this.pageBusy() || !this.kinds.includes(kind) ||
         kind === 'note-card' && this.callbacks.notebook?.mayWrite !== true) return false;
     const previousField = this.mainField();
     this.mode = kind;
@@ -920,9 +936,39 @@ export class InlineComposer {
     this.paintRecipients(); this.paintStatus();
   }
 
+  async waitForImageSend(imageWork, p, editor, opening) {
+    const send = { presentation: p, opening };
+    const cycle = editor.clientCycleId, mode = this.mode;
+    const writing = () => JSON.stringify(imageSendFields.map(field => editor.draft[field]));
+    const before = writing();
+    const destination = mode === 'conversation' ? this.conversation.destination : null;
+    this.imageSend = send;
+    this.paintStatus();
+    try {
+      const results = await Promise.allSettled(imageWork.tasks);
+      if (this.imageSend !== send || !this.waitingImageSend() || !this.admits(p, editor) ||
+          editor.clientCycleId !== cycle || this.mode !== mode || writing() !== before ||
+          (mode === 'conversation' && this.conversation.destination !== destination)) return false;
+      const selections = currentImages(editor);
+      return results.every(result => result.status === 'fulfilled') && !imageBarrier(editor) &&
+        selections.length === imageWork.selections.length && selections.every((entry, index) => entry === imageWork.selections[index]);
+    } finally {
+      if (this.imageSend === send) {
+        this.imageSend = null;
+        if (!this.disposed) this.paintStatus();
+      }
+    }
+  }
   async send() {
     const p = this.presentation, editor = this.editor, opening = this.opening;
-    if (this.mode === 'search' || editor?.peopleSignedOut || !this.admits(p, editor) || this.state().sendDisabled) return;
+    if (this.mode === 'search' || editor?.peopleSignedOut || !this.admits(p, editor)) return;
+    const { sendDisabled, imageWork } = this.state();
+    if (sendDisabled) return;
+    if (imageWork) {
+      if (!await this.waitForImageSend(imageWork, p, editor, opening)) return;
+      const ready = this.state();
+      if (ready.sendDisabled || ready.readOnly) return;
+    }
     if (this.mode === 'conversation') return this.sendToConversation(p, editor);
     if (this.kind && this.kind !== 'message') return this.startPage();
     // A name typed in To and not named: Send waits, and says so (compose-bar.mjs).

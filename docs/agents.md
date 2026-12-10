@@ -704,6 +704,16 @@ An actual addition records its position with the existing participation
 change. Earlier memberships use the retained participation change, or the
 topic’s first change for a membership from its opening.
 
+The standalone `for_you` view reads the signed-in reader's current questions
+and payloads to accept across readable topics in open outcomes. It returns
+`count` for the whole list and up to six question-card `items` using the same
+`root_id`, `topic_id`, `title` and `wait` fields as the agent view. Each
+dossier appears once, ordered by its newest outstanding message. Archived
+and replaced topics stay out. The caller can pass `next_cursor` as `cursor`
+to continue; both the wait and its visibility are checked on every page.
+The window decides whether to hide the dossier already open in the feed.
+This view runs separately from topic opening.
+
 ## Prompt versions
 
 Schema 81 gives each agent a separate prompt history. Its migration copies

@@ -122,8 +122,8 @@ export function paintImageRows(host, choices, enabled, press, previewImage = nul
       opener.setAttribute('aria-label', [choice.text, bytes.textContent].filter(Boolean).join(' · '));
       opener.title = choice.text;
     }
-    // A mark sits on an image that still needs a choice: more than Remove.
-    row.toggleAttribute('data-needs', !choice.file && choice.actions.length > 1);
+    row.toggleAttribute('data-needs', !choice.file && choice.needsAttention === true);
+    if (!choice.file) opener.title = choice.needsAttention ? choice.text : 'Image options';
     const labels = new Set(choice.actions.map(action => action.label));
     const kept = new Map();
     // After its words, a row holds its thumbnail, then its buttons (data-action).
