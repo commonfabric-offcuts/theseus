@@ -1395,7 +1395,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     --topic-title-pencil-space: 1.25rem;
   }
 }
-.topic-header[data-topic-header-layout="phone"] .title-row > :is(#new-message, #settings-open, #topic-menu) {
+.topic-header[data-topic-header-layout="phone"] .title-row > :is(#new-message, #topic-menu) {
   flex: none;
   min-inline-size: 44px;
   min-block-size: 44px;

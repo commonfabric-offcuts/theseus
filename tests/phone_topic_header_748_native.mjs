@@ -55,7 +55,7 @@ try {
         return topics.right <= outcome.left && outcome.top < topics.bottom;
       });
       assert.ok(eyebrow, 'Topics comes before the outcome on one line');
-      for (const selector of ['#new-message', '#settings-open', '#topic-menu']) {
+      for (const selector of ['#new-message', '#topic-menu']) {
         const box = await header.locator(selector).boundingBox();
         assert.ok(box?.width >= 44 && box.height >= 44, selector);
       }

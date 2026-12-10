@@ -328,7 +328,6 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 .operator-writing-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 .topic-title-area:has(#topic-title-edit:not([hidden]))>.outcome-color-control{display:none}
 /* The gear: a quiet square button, 44 px to touch, its middle level with the title's first line. */
-.settings-gear{flex:0 0 auto;display:inline-grid;place-items:center;width:2.75rem;height:2.75rem;padding:0;color:var(--muted);border-color:transparent;background:transparent}.settings-gear:hover{color:var(--ink);background:var(--soft)}
 .topic-header .topic-subtitle{margin-top:.3rem;font-size:.95rem;overflow-wrap:anywhere}.topic-subtitle .topic-state{margin-right:.25rem;vertical-align:.08em}
 /* ✅ Done beside a state Ready for review: a pill the size of a tap, outlined in the accent as that state is; once pressed the subtitle says Done and holds the focus. */
 .topic-subtitle .mark-done{display:inline-flex;align-items:center;gap:.3rem;min-height:2.75rem;margin:0 .35rem 0 0;padding:.2rem .85rem;border:1px solid var(--accent);border-radius:1.4rem;background:var(--panel);color:var(--ink);font-size:.875rem;font-weight:600;line-height:1.2;vertical-align:middle}.topic-subtitle .mark-done:hover{background:var(--soft)}.topic-subtitle:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
