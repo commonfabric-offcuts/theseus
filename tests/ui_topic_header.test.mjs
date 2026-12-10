@@ -122,7 +122,8 @@ test('a repaint keeps the focus on ✅ Done while it shows, and gives it to the 
   assert.equal(document.activeElement, other);
 });
 
-test('the header paints the title and any subtitle', t => {
+// Keep the case name used by the release comparison.
+test('the header paints the title and the subtitle, and shows the gear only where Topic settings apply', t => {
   dom(t);
   const parts = { title: new Element('h1'), subtitle: new Element('p') };
   paintTopicHeader(parts, topic({ state_note: ONGOING }), 'tony');
@@ -155,7 +156,7 @@ function settings(t, { box = { left: 448, right: 992, top: 200, bottom: 600 }, s
   return { dialog, menu, rail, heading, close, panel, key, at, press, win, stop: name => dialog.stops.find(node => node.id === name) };
 }
 
-test('Topic settings opens as a modal dialog with the focus on its title', t => {
+test('the gear opens Topic settings as a modal dialog with the focus on its title', t => {
   const s = settings(t);
   s.panel.open();
   assert.deepEqual([s.dialog.open, s.dialog.modal, s.at()], [true, true, 'heading']);
@@ -171,7 +172,7 @@ test('each time Topic settings opens, a line in it is told, so it can read again
   assert.deepEqual(told, ['opened', 'opened'], 'and again on the next opening');
 });
 
-test('Escape, ✕ and a press on the backdrop each close Topic settings and give the focus back to the header menu', t => {
+test('Escape, ✕ and a press on the backdrop each close Topic settings and give the focus back to the gear', t => {
   const s = settings(t);
   s.panel.open();
   const escape = { prevented: false, preventDefault() { this.prevented = true; } };
@@ -303,7 +304,7 @@ test('in Topic settings where it stands is chips and one line under its heading,
 });
 
 // The page's order, as index.html lays it out.
-test('the top of a topic is the eyebrow, the title row with the topic menu, the subtitle and the Team; the New message composer rests in the feed; where it stands is in Topic settings', () => {
+test('the top of a topic is the eyebrow, the title row with the gear, the subtitle and the Team; the New message composer rests in the feed; where it stands is in Topic settings', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'));
   const header = main.slice(main.indexOf('<header class="topic-header">'), main.indexOf('</header>'));

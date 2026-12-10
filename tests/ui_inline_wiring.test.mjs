@@ -4390,7 +4390,8 @@ test('the outcomes page an owner lands on says so too, and reads the wakes again
 });
 
 // The topic subtitle shows its note. Topic settings follows the topic's access.
-test('a topic page shows its note under the title and closes settings when access ends', async () => {
+// Keep the case name used by the release comparison.
+test('a topic page shows its note under the title, never the old hint, and its gear goes with the topic', async () => {
   const HINT = 'Open a message to read, quote, reply, or keep a private note.';
   const f = fixture();
   Object.assign(f.topic, { state: 'active', state_note: 'Ongoing: each release and what comes next', waiting_on: [], version: 1 });
