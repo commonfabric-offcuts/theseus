@@ -72,6 +72,7 @@ try {
           throw error;
         }
         assert.equal(await card(id).locator(':scope > .message-preview').isVisible(), true);
+        assert.equal(await card(id).evaluate(node => node.classList.contains('waiting-landing')), true);
         assert.equal(await card(id).evaluate(node => {
           const box = node.getBoundingClientRect();
           return box.top < innerHeight && box.bottom > 0;
@@ -105,7 +106,7 @@ try {
       await label('Go to starred message (2 of 2)');
       assert.equal(await star.innerText(), '★\uFE0E 2');
       assert.equal(await star.count(), 1);
-      await star.screenshot({ path: join(out, variant + '-two-stars.png') });
+      await dossier.screenshot({ path: join(out, variant + '-two-stars.png') });
       await press(star);
       await focus(reply);
       await label('Go to starred message (1 of 2)');
@@ -119,6 +120,7 @@ try {
       await press(star);
       await focus(reply);
       assert.equal(await record.getAttribute('aria-expanded'), 'true');
+      await dossier.screenshot({ path: join(out, variant + '-record.png') });
       await press(card(reply).locator(':scope > .message-author .card-star'));
       await label('Star this dossier');
       assert.deepEqual(writes.map(write => [write.target.message_id, write.args.starred]),

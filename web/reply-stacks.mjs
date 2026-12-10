@@ -27,7 +27,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
+import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
@@ -2749,8 +2749,9 @@ export function arrangeStacks(list, messages, options = {}) {
   }
   // An open reply or edit holds its card on this page through a remote fold.
   state.writing = new Set(loaded.filter(item => hasCardWriting(byId.get(item.id))).map(item => item.id));
-  state.starredMembers = starredDossierMembers(gathered, id => messages.has(id) || options.unsent?.(id));
-  state.starred = new Set(state.starredMembers.keys());
+  const loadedStar = id => messages.has(id) || options.unsent?.(id);
+  state.starred = starredDossiers(gathered, loadedStar);
+  state.starredMembers = starredDossierMembers(gathered, loadedStar, state.starred);
   state.earlierRows = new Set(); state.contextRows = new Set(); state.recordRows = new Set();
   state.folded = new Set(loaded.filter(item => !state.writing.has(item.id) && rowFolded(item, { peeked: each => state.peeked.has(each.id) })).map(item => item.id));
   state.coordination = new Set(stacks.filter(stack => coordinationStack(stack, quiet)).map(stack => stack.id));

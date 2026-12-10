@@ -558,10 +558,12 @@ export function compareDossierMembers(a, b, root) {
 
 // Loaded message acts can be newer than the dossier position, including a
 // star the reader just changed. For unloaded messages use Core's known IDs.
-export function starredDossierMembers(stacks, has) {
+export function starredDossierMembers(stacks, has, starred = null) {
   const groups = new Map();
   for (const stack of stacks) {
-    const position = positionOf(stack), root = position?.root_id ?? dossierOf(stack);
+    const root = stack.dossier ?? dossierOf(stack);
+    if (starred && !starred.has(root)) continue;
+    const position = positionOf(stack);
     const local = [stack.head, ...stack.replies].filter(item => actsOf(item).starred === true);
     const group = groups.get(root) ?? { position: null, local: new Map() };
     group.position = laterPosition(group.position, position);
@@ -581,8 +583,14 @@ export function starredDossierMembers(stacks, has) {
   return result;
 }
 
+// Keep the starred tier for archive ordering and kept dossiers (item 635).
 export function starredDossiers(stacks, has) {
-  return new Set(starredDossierMembers(stacks, has).keys());
+  const found = new Set();
+  for (const stack of stacks) {
+    const position = positionOf(stack);
+    if ([stack.head, ...stack.replies].some(item => actsOf(item).starred === true) || (position?.starred ?? []).some(id => !has(id))) found.add(dossierOf(stack));
+  }
+  return found;
 }
 
 // A dossier's place as Core holds it for the reader (positionOf): its first
