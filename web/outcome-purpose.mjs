@@ -61,6 +61,10 @@ export class PurposeLine {
     this.box.focus(); this.box.setSelectionRange(this.box.value.length, this.box.value.length);
   }
 
+  get hasUnprotectedWriting() {
+    return Boolean(this.busy || (!this.box.hidden && this.box.value !== (this.workspace?.purpose ?? '')));
+  }
+
   close() { this.box.hidden = true; this.paint(this.workspace, this.owner); this.box.value = this.workspace?.purpose || ''; this.action.focus(); }
 
   layout(wide) {

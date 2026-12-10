@@ -41,8 +41,9 @@ try {
     })));
     const created = await control({ method: 'navigation_topics', topics });
     assert.ok(created.every(receipt => receipt.status === 'committed'));
-    for (const mode of ['visible', 'hidden', 'writing'].filter(mode => !only || mode === only)) {
-      for (const scheme of mode === 'writing' ? ['light'] : ['light', 'dark']) {
+    for (const mode of ['visible', 'hidden', 'writing', 'rename'].filter(mode => !only || mode === only)) {
+      const writing = mode === 'writing' || mode === 'rename';
+      for (const scheme of writing ? ['light'] : ['light', 'dark']) {
         const row = { mode, scheme };
         results.push(row);
         const context = await browser.newContext({
@@ -74,7 +75,8 @@ try {
           page.setDefaultTimeout(9000);
           const pageErrors = [];
           page.on('pageerror', error => pageErrors.push(error.message));
-          await page.goto(origin + '/?topic=' + topics[0].id);
+          const location = mode === 'rename' ? '?workspace=' + workspaces[0].id : '?topic=' + topics[0].id;
+          await page.goto(origin + '/' + location);
           await page.locator('body[data-ready=true]').waitFor();
           await page.locator('#outline a[data-topic-id]').nth(22).waitFor();
           await waitForPage(page, () => {
@@ -100,7 +102,7 @@ try {
           const reloaded = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() })
             .then(() => true, () => false);
           await page.route('**/api/view', async route => {
-            if (navigation && route.request().postDataJSON()?.name === 'workspaces') {
+            if (!writing && navigation && route.request().postDataJSON()?.name === 'workspaces') {
               listRequested(true);
               await readGate;
             }
@@ -110,10 +112,12 @@ try {
             sessionStorage.setItem('fixture-visibility', state);
             document.dispatchEvent(new Event('visibilitychange'));
           }, value);
-          const title = page.locator('#outline-new-outcome-title');
-          if (mode === 'writing') {
-            await page.locator('#outline-new-outcome').click();
-            await title.fill('Workshop notes still being written');
+          const title = page.locator(mode === 'rename' ? '#outcome-title-input' : '#outline-new-outcome-title');
+          const draft = 'Workshop notes still being written';
+          if (writing) {
+            const rename = mode === 'rename';
+            await page.locator(rename ? '#topic-title-rename' : '#outline-new-outcome').click();
+            await title.fill(draft);
             await page.evaluate(() => {
               window.beforeTitleSession = document.querySelector('meta[name="aim-next-session"]').content;
             });
@@ -126,14 +130,27 @@ try {
           row.buildChanged = build.build !== servingBefore.build;
           assert.ok(row.buildChanged, 'The restarted server serves a distinct build.');
           try {
-            if (mode === 'writing') {
+            if (writing) {
               await waitForPage(page, () => {
                 const session = document.querySelector('meta[name="aim-next-session"]')?.content;
-                return window.beforeTitleSession && session && session !== window.beforeTitleSession;
-              }, 'The hidden writing tab did not adopt the new session in place.', 200);
+                return session && (window.railDocument !== document || session !== window.beforeTitleSession);
+              }, 'The hidden writing tab did not adopt the new session.', 200);
               await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-              assert.equal(await title.inputValue(), 'Workshop notes still being written');
               row.writingStayed = await page.evaluate(() => window.railDocument === document);
+              if (row.writingStayed) assert.equal(await title.inputValue(), draft);
+              if (mode === 'rename' && row.writingStayed) {
+                await visibility('visible');
+                await title.press('Escape');
+                await title.waitFor({ state: 'hidden' });
+                const afterDiscard = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() })
+                  .then(() => true, () => false);
+                await visibility('hidden');
+                assert.ok(await afterDiscard, 'Discarding the rename makes the hidden reload eligible again.');
+                await page.locator('body[data-ready=true]').waitFor();
+                row.reloadAfterDiscard = await page.evaluate(() => window.railDocument !== document);
+                assert.equal(new URL(page.url()).search, location);
+              }
+              assert.deepEqual(pageErrors, []);
               continue;
             }
             if (mode === 'visible') await page.locator(`#outline a[data-topic-id="${target}"]`).click({ noWaitAfter: true });
@@ -176,8 +193,9 @@ try {
 }
 
 for (const row of results) {
-  if (row.mode === 'writing') {
-    assert.ok(row.writingStayed, 'An unfinished title keeps its document through the hidden restart.');
+  if (row.mode === 'writing' || row.mode === 'rename') {
+    assert.ok(row.writingStayed, `${row.mode} keeps its unfinished title through the hidden restart.`);
+    if (row.mode === 'rename') assert.ok(row.reloadAfterDiscard, 'Discarding the rename makes the hidden reload eligible again.');
     continue;
   }
   assert.ok(row.reloaded, `${row.mode} ${row.scheme} adopts the new release.`);

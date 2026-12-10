@@ -211,7 +211,7 @@ export class Shell {
     this.prefetchBuild = prefetchNewBuild(doc, win);
     // The run's guards on leaving (guard), and whether the page holds its
     // reads for a load it asked for (leave) until it goes or stays.
-    this.guards = []; this.leaving = false; this.peopleMoveEpoch = 0;
+    this.guards = []; this.backgroundReloadGuards = []; this.leaving = false; this.peopleMoveEpoch = 0;
     this.page = null; this.scope = null; this.moving = false; this.runs = 1; this.installed = false; this.popping = null;
     this.handles = null; this.listeners = new Set(); this.at = null; this.feed = false; this.makers = [];
     this.fileCheckpoint = null;
@@ -296,7 +296,7 @@ export class Shell {
     this.scope = new Scope();
     this.queuedBeforeReady = false;
     this.deferredNavigation = false;
-    this.page = page; this.handles = null; this.guards = [];
+    this.page = page; this.handles = null; this.guards = []; this.backgroundReloadGuards = [];
     const route = this.begun = this.route();
     this.placeOfRun = this.places?.index ?? 0;
     this.at = route ? routeKey(route) : null;
@@ -817,7 +817,8 @@ export class Shell {
   reloadHiddenBuild() {
     if (!this.build || this.confirmedBuild === this.build || this.doc?.visibilityState !== 'hidden' ||
         !this.handles || this.deferredNavigation || this.moving || this.owed || this.popping || this.restoringHistory ||
-        this.peopleFenced || this.leaving || this.guards.some(holds => holds()) || hasPendingQuickCreate(this.doc)) return false;
+        this.peopleFenced || this.leaving || this.guards.some(holds => holds()) ||
+        this.backgroundReloadGuards.some(holds => holds()) || hasPendingQuickCreate(this.doc)) return false;
     this.leave();
     return true;
   }
@@ -846,6 +847,9 @@ export class Shell {
     this.guards.push(holds);
     this.win.addEventListener('beforeunload', event => { if (holds()) { event.preventDefault(); event.returnValue = ''; } });
   }
+  // This writing can stay on a page that would otherwise reload silently.
+  // Explicit navigation still uses the page's normal departure rules.
+  guardBackgroundReload(holds) { this.backgroundReloadGuards.push(holds); }
   // The page loads another, href, or itself again with none: every load the
   // page decides goes this way. From the moment it asks, it starts no read
   // (api.mjs depart), so nothing is started in the moment before the browser

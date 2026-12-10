@@ -298,6 +298,11 @@ test('a confirmed new build reloads the same address only when the hidden page c
   line['aria-busy'] = 'true';
   assert.equal(shell.reloadHiddenBuild(), false);
   delete line['aria-busy'];
+  let editingSettings = true;
+  shell.guardBackgroundReload(() => editingSettings);
+  assert.equal(shell.reloadHiddenBuild(), false);
+  assert.equal(shell.mayLeave({ still: () => true }), true, 'explicit navigation keeps its existing departure rules');
+  editingSettings = false;
   assert.equal(shell.reloadHiddenBuild(), true);
   assert.equal(shell.reloadHiddenBuild(), false);
   assert.deepEqual(win.order, ['depart', 'reload']);
