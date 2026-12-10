@@ -6206,7 +6206,8 @@ test('919 starred first card paints its filled star and dossier cue without a po
   assert.equal(card.dataset.starred, 'true'); assert.equal(star.textContent, '★'); assert.equal(star.getAttribute('aria-pressed'), 'true');
   const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)];
   const headerStar = nodes(stackOf('star919')).find(node => node.classList?.contains('stack-star'));
-  assert.equal(headerStar.textContent, '★\uFE0E'); assert.equal(headerStar.getAttribute('aria-pressed'), 'true');
+  assert.equal(headerStar.textContent, '★\uFE0E'); assert.equal(headerStar.getAttribute('aria-pressed'), null);
+  assert.equal(headerStar.getAttribute('aria-label'), 'Go to starred message');
   f.views.messages.get('star919').acts = { starred: false, star_revision: 2 }; f.paintViews('acts');
   assert.equal(card.dataset.starred, 'false'); assert.equal(star.textContent, '☆');
 });
@@ -7920,6 +7921,23 @@ test('450 a refreshed topic keeps the Reader request but an observed Unsend fenc
 });
 
 const sourcePosition891 = { root_id: 'q891', order_key: 100, order_tie: 1, at: { acts: 0, messages: 8 }, name: null, cover: null };
+for (const keepEntry of [false, true]) test(`695 opens the withdrawn star learned during window restoration (entry kept: ${keepEntry})`, async () => {
+  const p = await questionPage891([ask891({ withdrawal: null, stack_position: sourcePosition891 })]);
+  const { f } = p;
+  f.runObservation(`messageWindows = {
+    async restoreForLanding(id) {
+      await Promise.resolve();
+      views.messages.get(id).withdrawal = { by: bootstrap.actor, revision: 1 };
+      if (!${keepEntry}) {
+        messageEntries.delete(id);
+        stackFeed.landingEntry = () => null;
+      }
+    }
+  }`);
+  assert.equal(await f.runObservation("landOnMessage('q891', { exact: true, cardOnly: true, starRoot: 'q891' })"), true);
+  assert.deepEqual(p.opens.map(open => open.ref.id), ['q891']);
+});
+
 test('448 a drawn outline jump keeps its stack and confirms uncertain targets with the anchored page', async () => {
   const root = 'root448', reply = 'reply448', position = { ...sourcePosition891, root_id: root };
   const p = await questionPage891([

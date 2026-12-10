@@ -150,7 +150,7 @@ import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
-import { paintEmojiChips } from './emoji-reactions.mjs';
+import { paintEmojiChips, paintMessageEmoji } from './emoji-reactions.mjs';
 import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed, answerOf } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
@@ -1863,7 +1863,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
       // A link's feed landing and Reader opening are one destination. Delegate
       // its sole release to landOn when loaded; otherwise the Reader owns it.
       sourceShown?.();
-      if (!land || !landOn(ref.id)) releaseTopArrivals();
+      if (!land || !landOn(ref.id, { windows: false })) releaseTopArrivals();
       return presentation;
     }
   }
@@ -3203,6 +3203,11 @@ function feedOf() {
     actorName: displayActor,
     newest: (stack, mark) => run(() => openDossierNew(stack, mark, topic?.kind === 'topic' ? dossierForYou : newOnPage)),
     landReply: (id, { highlight = false } = {}) => run(() => landOnMessage(id, { exact: true, highlight })),
+    landStar: (id, starRoot, current) => landOnMessage(id, { exact: true, cardOnly: true, highlight: true, starRoot, current }),
+    starReadCurrent: () => {
+      const serial = ++windowReadSerial, access = listAccessEpoch;
+      return () => serial === windowReadSerial && access === listAccessEpoch;
+    },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
@@ -3404,14 +3409,22 @@ function revealLanding(target) {
 // A message the page shows, brought into view: its stack opened first when it
 // folds the message away, and its fold opened. A hidden structural question
 // lands on its first visible dossier card. Null when no visible card is loaded.
-function landOn(id, { full = false } = {}) {
+function landOn(id, { full = false, waiting = false, question = false, windowOnly = false, open = false, windows = true, record = false } = {}) {
+  const inWindow = windows ? messageWindows?.land(id, { waiting, question }) : null;
+  if (inWindow || windowOnly) return inWindow ?? null;
   releaseTopArrivals();
-  const entry = stackFeed.landingEntry(id);
-  if (!entry) return null;
+  const entry = open ? messageEntries.get(id) : stackFeed.landingEntry(id);
+  if (!entry || !windows && entry.closest?.('.message-window, [data-window-reference]')) return null;
   anchorHold = null;
-  const card = opened(reveal(entry, { full }));
-  revealLanding(card);
-  rememberListAnchor(true);
+  if (!open) {
+    const card = opened(reveal(entry, { full, ...(record && { record }) }));
+    revealLanding(card);
+    rememberListAnchor(true);
+    return card;
+  }
+  reveal(entry, { full: true, open: true });
+  const card = opened(messageEntries.get(id) ?? entry);
+  revealSelection(card);
   return card;
 }
 // A rail landing can name a card outside the loaded page. Read only its
@@ -3483,7 +3496,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
 }
 
 async function landOnMessage(id, { serial = ++landingSerial, current = () => true, dossier = false, exact = false,
-  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false } = {}) {
+  waiting = false, question = false, drawnStarredDossier = null, cardOnly = false, source = null, highlight = false, windowOnly = false, starRoot = null } = {}) {
   const landingTopic = topic.id, landingViews = views;
   const accessEpoch = listAccessEpoch, generation = registry.generation, windowRequest = ++windowReadSerial, windowReadStart = views.windowKnowledge;
   const stillLanding = () => !retired && !registry.disposed && !topicUnavailable &&
@@ -3491,28 +3504,47 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     windowRequest === windowReadSerial && current();
   const mine = () => stillLanding() && generation === registry.generation;
   if (!mine()) return false;
-  const openExact = () => {
-    if (cardOnly || !mine()) return null;
+  const openExact = (withdrawn = false) => {
+    if (windowOnly || !mine() || (cardOnly && !(starRoot && withdrawn))) return null;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     return openSource({ kind: 'message', id }, document.activeElement, null, 'reply', null, { still: stillLanding });
   };
   const local = exact ? feedMessages().get(id) : null;
-  if (local && ownWithdrawnQuestion(local, bootstrap.actor)) return Boolean(await openExact());
+  if (local && ownWithdrawnQuestion(local, bootstrap.actor)) {
+    return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
+  }
   const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
   if ((dossier && !reuseDrawn) || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
     if (!await loadAnchoredMessagePage(id, { dossier, source, current: mine, windowReadStart })) return false;
   }
-  if (!mine()) return false;
-  if (cardOnly && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
+  const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
+  if (!mine() || !inStarDossier()) return false;
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  const restoring = messageWindows?.restoreForLanding(id);
+  if (restoring) await restoring;
+  if (!mine() || !inStarDossier()) return false;
+  if (starRoot && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact(true));
+  if (cardOnly && messageEntries.get(id)?.dataset.id !== id && stackFeed.landingEntry(id)?.dataset.id !== id) return false;
   // A loaded same-topic target can land during the rail's tap handler,
   // before its bubbling click closes the drawer and removes main's inertness.
   if (shell.drawer?.isOpen()) shell.drawer.close();
   // An authored withdrawal has no card in this reader's feed. Echo
   // activation still opens the exact original instead of selecting a reply.
   if (exact && ownWithdrawnQuestion(feedMessages().get(id), bootstrap.actor)) return Boolean(await openExact());
+  const inWindow = landOn(id, { waiting, question, windowOnly: true });
+  if (inWindow) {
+    if (starRoot && (inWindow.dataset.id !== id || !inWindow.getClientRects().length)) return false;
+    if (inWindow.dataset.questionSource) inWindow.tabIndex = -1;
+    inWindow.focus({ preventScroll: true });
+    if (starRoot && document.activeElement !== inWindow) return false;
+    if (waiting || question || highlight) lightWaitingCard(inWindow);
+    return true;
+  }
+  if (windowOnly) return false;
   if (waiting && stackFeed.landingEntry(id)?.dataset.id !== id) return Boolean(await openExact());
-  const card = landOn(id, { full: true });
+  const card = landOn(id, { full: true, record: Boolean(starRoot) });
   if (!card || waiting && !card.getClientRects().length) return Boolean(await openExact());
+  if (starRoot && (card.dataset.id !== id || !card.getClientRects().length)) return false;
   if (question) {
     const stack = card.closest('.reply-stack') ?? card;
     const row = stack.querySelector(`[data-question-source="${CSS.escape(id)}"]`);
@@ -3525,6 +3557,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   } else if (waiting) lightWaitingCard(card);
   else {
     card.focus({ preventScroll: true });
+    if (starRoot && document.activeElement !== card) return false;
     if (highlight) lightWaitingCard(card);
   }
   return true;
@@ -3556,20 +3589,32 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
       const source = wait.first_message_id;
       const root = wait.first_dossier_source_id ? await dossierRootForMessage(source) : wait.first;
       if (!current()) return false;
+      let inWindow;
+      const landWindow = async () => {
+        const restoring = messageWindows?.restoreForLanding(root);
+        if (restoring) await restoring;
+        if (!current()) return false;
+        inWindow = messageWindows?.landCoverWait(root, source);
+        return Boolean(inWindow);
+      };
+      const focusWait = line => {
+        line.tabIndex = -1;
+        line.focus({ preventScroll: true });
+        if (line !== inWindow) line.scrollIntoView({ block: 'nearest' });
+        lightWaitingCard(line);
+        return true;
+      };
+      if (await landWindow()) return current() && focusWait(inWindow);
+      if (!current()) return false;
       releaseTopArrivals();
       if (root && !views.dossierPaging && !views.messages.has(root)) {
         await loadAnchoredMessagePage(root, { dossier: true, current, windowReadStart: views.windowKnowledge });
       }
-      if (current() && await landAtDossierHeader(root, null, null, { current, reveal: true })) {
+      if (current() && await landAtDossierHeader(root, null, null, { current, reveal: true, landWindow })) {
+        if (!current()) return false;
         const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
-        const line = cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
-        if (line?.getClientRects().length) {
-          line.tabIndex = -1;
-          line.focus({ preventScroll: true });
-          line.scrollIntoView({ block: 'nearest' });
-          lightWaitingCard(line);
-          return true;
-        }
+        const line = inWindow ?? cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
+        if (line?.getClientRects().length) return focusWait(line);
       }
     }
   } catch (error) {
@@ -3615,21 +3660,18 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   const revision = revisionOf(item), act = marks.capture(item.id);
   const same = () => current() && views.messages.has(item.id) && revisionOf(views.messages.get(item.id)) === revision;
   const liveEntry = () => messageEntries.get(item.id);
-  const entry = liveEntry();
-  if (!entry) return;
-  if (!messageWindows?.raise(item.id)) {
-    reveal(entry, { full: true, open: true });
-  }
   // Select the live node now, before loading whole words. Focus may already
   // be here (especially the head), so the green light is an explicit act.
-  const select = () => {
+  const select = (open = false) => {
     const live = liveEntry();
     if (!live?.isConnected) return null;
-    const card = opened(live);
-    revealSelection(card); card.focus({ preventScroll: true }); menu?.light(live);
+    const inWindow = landOn(item.id, { windowOnly: true });
+    const card = inWindow ?? opened(open ? reveal(live, { full: true, open: true }) : live);
+    if (!inWindow) revealSelection(card);
+    card.focus({ preventScroll: true }); menu?.light(live);
     return card;
   };
-  let card = select();
+  let card = select(true);
   if (!card || !await cardScroll.showFull(card, item) || !same() ||
       (item.preview && cardScroll.revisions.get(item.id) !== revision)) return;
   const after = liveEntry(), afterCard = after && opened(after);
@@ -5952,7 +5994,7 @@ async function dossierRootForMessage(id) {
   if (!openDossierPage(paging, access) || source.topic_id !== topic.id) return null;
   return source.dossier?.root_id ?? null;
 }
-async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal: revealHeader = false, keepSaved = false, beforeRead } = {}) {
+async function landAtDossierHeader(root, offset = null, wanted = null, { current = () => true, reveal: revealHeader = false, keepSaved = false, beforeRead, landWindow } = {}) {
   if (!root) return false;
   if (!(dossierSection(root) || revealHeader && views.messages.has(root)) || wanted && !views.messages.has(wanted)) {
     try {
@@ -5966,6 +6008,8 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
       throw error;
     }
   }
+  if (!current()) return false;
+  if (landWindow && await landWindow()) return true;
   if (!current()) return false;
   if (revealHeader && !dossierSection(root)) {
     const position = views.messages.get(root)?.stack_position;
@@ -6379,33 +6423,37 @@ let unreadLanding = 0, unreadLandingBusy = false;
 // another device renewing the mark while they run must keep its newer mark.
 async function landUnreadMessage(wanted, { root: dossier = null, still = () => true } = {}) {
   const request = ++unreadLanding, act = wanted && marks.capture(wanted.id);
-  const accessEpoch = listAccessEpoch, generation = registry.generation;
+  const accessEpoch = listAccessEpoch, generation = registry.generation, landing = landingSerial;
   const current = () => request === unreadLanding && !registry.disposed && !retired && !topicUnavailable &&
-    accessEpoch === listAccessEpoch && generation === registry.generation && still();
+    accessEpoch === listAccessEpoch && generation === registry.generation && landing === landingSerial && still();
   // Pagination can briefly put another unread card on screen on the way to
   // this one. Those transient positions are not a person's reading place.
   unreadLandingBusy = true;
   try {
     if (!wanted) return;
     const id = wanted.id;
+    const inDossier = () => !dossier || views.messages.get(id)?.stack_position?.root_id === dossier;
+    let card;
+    const landWindow = messageWindows && (async () => {
+      const restoring = messageWindows.restoreForLanding(id);
+      if (restoring) await restoring;
+      if (!current() || !inDossier()) return false;
+      card = landOn(id, { windowOnly: true });
+      return Boolean(card);
+    });
     if (views.dossierPaging) {
       const root = dossier ?? await dossierRootForMessage(wanted.id);
-      if (!current() || !await landAtDossierHeader(root, null, id, { current, reveal: Boolean(dossier) })) return;
+      if (!current() || !await landAtDossierHeader(root, null, id, { current, reveal: Boolean(dossier), landWindow })) return;
     } else {
       const found = await loadUntil(() => wanted);
       if (!current() || !found) return;
       const root = views.messages.get(id)?.stack_position?.root_id ?? null;
       if (root) await loadUntil(() => ({ id: root }));
+      if (landWindow) await landWindow();
     }
-    if (!current()) return;
-    const inDossier = () => !dossier || views.messages.get(id)?.stack_position?.root_id === dossier;
-    if (!inDossier()) return;
-    const entry = messageEntries.get(id);
-    if (!entry) return;
-    releaseTopArrivals();
-    anchorHold = null;
-    const card = opened(messageWindows?.raise(id) ? entry : reveal(entry, { full: true, open: true }));
-    revealSelection(card);
+    if (!current() || !inDossier()) return;
+    card ??= landOn(id, { full: true, open: true });
+    if (!card) return;
     card.focus({ preventScroll: true });
     marks.read(act, () => current() && inDossier() && card.isConnected && document.activeElement === card && onScreen(card));
     if (dossier) openDossiers?.setCurrent(dossier);
@@ -7245,11 +7293,12 @@ async function initialize() {
   const atUnread = route.kind === 'topic' && route.at === 'unread';
   const atLatest = route.kind === 'topic' && route.at === 'latest';
   const atWaiting = route.kind === 'topic' && (route.at === 'waiting' || anchoredLand === 'waiting');
+  let anchoredSource;
   if (anchored && !atWaiting) {
     try {
-      const linked = checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
+      anchoredSource = checkedView(await api.view('source', { source_ref: { kind: 'message', id: anchored } },
         { readClass: 'foreground', openingTrigger: 'link_destination' }), bootstrap.instance_id);
-      topicId = linked.topic_id;
+      topicId = anchoredSource.topic_id;
     } catch (error) {
       if (openingMessageLink) attention.refresh();
       throw error;
@@ -7825,8 +7874,14 @@ async function initialize() {
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
-      paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
-        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
+      paintThumb: (host, item) => {
+        paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+          reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor });
+        paintMessageEmoji(host, item, bootstrap.actor,
+          emojiControls(id => host.isConnected && current() ? feedMessages().get(id) : null, status));
+        host.parentElement.hidden = item.author_id === bootstrap.actor &&
+          !host.querySelector('[data-thumb-chip], .reaction-pending, .message-emoji:not([hidden])');
+      },
       thumb: entry => menu?.act('thumb', entry),
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
@@ -8327,7 +8382,7 @@ async function initialize() {
           await firstReading;
           if (!still() || !await landOnTopicWait(anchored, arrivalNavigation)) return;
         } else if (!await landOnMessage(anchored, { dossier: anchoredDossier,
-          question: anchoredLand === 'question', exact: anchoredLand === 'question' })) return;
+          question: anchoredLand === 'question', exact: anchoredLand === 'question', source: anchoredSource })) return;
         if (retired || topicUnavailable) return;
         if (arrival) openDossierMenuRoute(anchored, menuArrival);
         else if (notebookReturning()) notebookSheetOf().resume();
@@ -8336,6 +8391,19 @@ async function initialize() {
       const entry = messageEntries.get(anchored), card = entry && cardIn(entry);
       run(async () => {
         try {
+          if (messageWindows?.canLand(anchored, anchoredSource?.dossier?.root_id)) {
+            const gesture = readingGesture;
+            const current = () => still() && gesture === readingGesture;
+            await linkedWriting?.();
+            if (!current()) return;
+            if (await landOnMessage(anchored, { serial: arrivalNavigation, current,
+              source: anchoredSource, windowOnly: true, highlight: true })) {
+              if (openingPeopleLink) shell.rename(route, location.hash);
+              if (notebookReturning()) notebookSheetOf().resume();
+              return;
+            }
+            if (!current()) return;
+          }
           const shown = await openSource({ kind: 'message', id: anchored }, card || $('main'), null, 'reply', null, { land: true,
             linkedWriting, sourceShown: openingMessageLink ? () => {
               void linkedWriting?.();
@@ -8837,7 +8905,16 @@ async function openDestination(target, title, from = null, writtenQuery = false,
         question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
       if (landing === landingSerial && target.act) return openDossierMenuRoute(target.message, target);
     });
-    // Ordinary message links keep their Reader-opening behavior.
+    if (!reader?.dialog.open && messageWindows?.canLand(target.message)) {
+      const gesture = readingGesture;
+      const current = () => landing === landingSerial && gesture === readingGesture && !retired && !topicUnavailable;
+      return run(async () => {
+        if (await landOnMessage(target.message, { serial: landing, current, windowOnly: true, highlight: true })) return true;
+        if (!current()) return false;
+        return openSource({ kind: 'message', id: target.message }, from?.isConnected ? from : document.activeElement,
+          null, 'reply', null, { land: true });
+      });
+    }
     // From the Reader's own text, closing gives the focus to what opened the Reader.
     const opener = from?.closest?.('dialog') ? registry.current?.opener : from;
     return run(() => openSource({ kind: 'message', id: target.message }, opener?.isConnected ? opener : document.activeElement, null, 'reply', null, { land: true }));

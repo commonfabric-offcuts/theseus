@@ -307,10 +307,9 @@
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
 .stack-new{flex:none;color:var(--stack-new);font-size:.72rem;font-weight:700}
 /*646: familiar star, transparent natural glyph box; keep the live title padding. */
-.stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;-webkit-tap-highlight-color:transparent}
-.stack-star[aria-pressed=true]{color:var(--stack-star)}
+.stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;white-space:nowrap;-webkit-tap-highlight-color:transparent}
+.stack-star[data-starred=true]{color:var(--stack-star)}
 .stack-star:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
-.stack-tab-title>:is(.archive-title-star,.dossier-reply-star){flex:none;color:var(--stack-star)}
 .stack-meta{flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink)}
 /* On the full tab (a compact row keeps .stack-meta whole), the count keeps its width and who replied and what is
    new give way, each a part of the line. */
@@ -726,7 +725,7 @@
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card>.stack-head{position:relative;top:0;width:100%;max-width:100%;height:2.75rem;flex-direction:row;align-items:center;padding-block:.25rem;border-radius:.55rem;background:transparent}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head-card{height:2.75rem;scroll-margin-top:4px}
 .reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details){display:contents}
-.reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details)>:not(.stack-name,.stack-meta,.stack-tags,.stack-star,.archive-title-star,.dossier-reply-star){display:none}
+.reply-stack[data-compact=true]:not(.only-new *) :is(.stack-tab-title,.stack-tab-details)>:not(.stack-name,.stack-meta,.stack-tags,.stack-star){display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head::before,
 .reply-stack[data-compact=true]:not(.only-new *) .stack-head::after{display:none}
 .reply-stack[data-compact=true]:not(.only-new *) .stack-name{flex:1;font-size:.85rem;font-weight:400;color:var(--muted)}
@@ -1500,9 +1499,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-question { display:block; margin-block:1em; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
 .message-ask-choices { margin-block-start:.5rem; cursor:auto; }
 .message-ask-choices .ask-choice-question { margin-block:.35rem; }
-#messages :is(.message-card,.cover-wait,.cover-payload).waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
+:is(#messages, #message-windows) :is(.message-card,.cover-wait,.cover-payload).waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
-  #messages :is(.message-card,.cover-wait,.cover-payload).waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
+  :is(#messages, #message-windows) :is(.message-card,.cover-wait,.cover-payload).waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
 }
 @keyframes waiting-landing-fade {
   from { outline-color:var(--focus); }
@@ -1835,23 +1834,26 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-footer-actions:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
 .message-window-footer:not(:has(>:not([hidden]))),.cover-window-message-footer:not(:has(>:not([hidden]))){display:none}
 .message-window-footer:has(>.card-reply-composer:not([hidden]))>.message-window-footer-actions{display:none}
-.message-window-thumbs>.message-reactions:has(>[data-thumb-chip]){display:flex;margin:0}
+.message-window-thumbs{flex:1;min-width:0}
+.message-window-thumbs>.message-reactions:has(>:not([hidden])){display:flex;margin:0}
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)>.message-reactions
-  >:is([data-thumb-chip],.reaction-pending),
+  >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 .message-window[data-window-message] :is(.message-card[data-floating-root],[data-floating-root]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply))){display:none}
-.message-window-footer-actions :is(.message-window-reply,[data-thumb-chip]),.message-card-reply{
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
+.message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]),.message-card-reply{
   --window-action-size:32px;display:inline-grid;grid-auto-flow:column;place-content:center;align-items:center;gap:.12rem;
   inline-size:var(--window-action-size);block-size:var(--window-action-size);min-block-size:var(--window-action-size);
   padding:0;border:1px solid #879598;
   border-radius:50%;background:transparent;color:inherit;font:inherit;line-height:1;opacity:1
 }
 .message-window-footer-actions .reaction-ungiven-emoji{filter:grayscale(1) brightness(1.55)}
+.message-window-footer-actions .message-window-reply{align-self:end;flex:none}
+.message-window-footer-actions .message-window-reply[hidden]{display:none}
 .message-window-footer-actions .reaction-number{font-size:.65rem}
 .message-window-footer-actions :is(.message-window-reply,button[data-thumb-chip]):hover{background:#263133}
 .message-window-footer-actions button:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 @media(any-pointer:coarse){
-  .message-window-footer-actions :is(.message-window-reply,[data-thumb-chip]){--window-action-size:44px}
+  .message-window-footer-actions :is(.message-window-reply,.reaction-first[data-thumb-chip]){--window-action-size:44px}
 }
 .message-reactions>.message-card-reply{display:none;flex:none;margin-inline-start:auto;border-color:var(--muted)}
 .message-card-reply:hover{background:var(--row-hover)}
@@ -1904,11 +1906,11 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 [data-cover-window-entry] .message-visit-new{display:none}
 .cover-window-new-label{color:var(--alert);font-size:.72rem}
-.cover-window-message-footer{padding:.24rem .4rem;background:#080909;color:#eff2f2;border-radius:0 0 .4rem .4rem}
+.cover-window-message-footer{padding:.24rem .4rem}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
-  >:is([data-thumb-chip],.reaction-pending),
+  >:is([data-thumb-chip],.reaction-pending,.message-emoji),
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)
-  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply))){display:none}
+  >.message-reactions:not(:has(>:not([data-thumb-chip],.reaction-pending,.message-card-reply,.message-emoji))){display:none}
 .cover-window-popped-out{border:1px dashed var(--line);border-radius:.35rem}
 .message-window-jump.cover-window-popped-out{
   padding:.15rem .4rem;border-color:#5f6e72;
