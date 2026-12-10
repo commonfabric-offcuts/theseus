@@ -55,7 +55,9 @@ export function feedStop(doc, { first = false } = {}) {
 // other: ↑ and ↓ go from row to row, and pass over none of them (item 301).
 export function headerRows(doc) {
   const usable = el => !el.disabled && shown(el) && !el.closest('[inert]');
-  return [['#main > .topic-header', 'button, a[href]'], ['#main > #outline-elsewhere', null], ['#main > .feed-filters', 'button']].map(([row, each]) => {
+  const rows = [['#main > .topic-header', 'button, a[href]'], ['#main > .topic-header-bar', 'button, a[href]'],
+    ['#main > #outline-elsewhere', null], ['#main > .feed-filters', 'button']];
+  return rows.map(([row, each]) => {
     const host = doc.querySelector(row);
     return { host, buttons: !host ? [] : (each ? [...host.querySelectorAll(each)] : [host]).filter(usable) };
   }).filter(row => row.buttons.length);
@@ -72,6 +74,7 @@ const reach = (el, navigate = () => {}) => {
   el.focus({ preventScroll: true });
   if (el.ownerDocument.activeElement !== el) return false;
   navigate();
+  if (el.closest('.topic-header-bar[data-pinned]') && onScreen(el)) return true;
   revealSelection(el);
   return true;
 };
