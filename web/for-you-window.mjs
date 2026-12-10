@@ -587,17 +587,8 @@ export class ForYouWindow {
     header.append(this.sheetTitle, this.sheetMore, closer);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
-    this.sheetEmptyLead = node(this.doc, 'span', '', 'Nothing here needs you · ');
+    this.sheetEmptyLead = node(this.doc, 'span', '', 'Nothing here needs you');
     this.sheetScopeButton = node(this.doc, 'button', 'for-you-scope-link');
-    this.sheetScopeButton.onclick = () => {
-      if (this.everywhere || (!this.elsewhere && !this.elsewhereReleases)) {
-        this.showPhoneOutcome();
-      } else {
-        if (this.scope) this.scope.everywhere = true;
-        this.changeOutcomeScope();
-        this.paint();
-      }
-    };
     this.sheetFooter.append(this.sheetEmptyLead, this.sheetScopeButton);
     sheet.append(header, this.sheetBody, this.sheetFooter);
     this.doc.body.append(sheet);
@@ -660,7 +651,19 @@ export class ForYouWindow {
     const title = count && count !== '0' ? `For you · ${count}` : 'For you';
     if (this.sheetTitle.textContent !== title) this.sheetTitle.textContent = title;
     const emptyHere = !first && this.loaded && this.cursor == null && !this.everywhere;
-    const footer = this.outcomeScopeLabel(visible, shownCount, { phone: true, empty: emptyHere });
+    const topicNarrowed = this.scope && !this.scope.everywhere;
+    const otherOutcomes = this.elsewhere || this.elsewhereReleases;
+    const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0');
+    const footer = this.outcomeScopeLabel(visible, shownCount, { skipTopic: !widenTopic, empty: emptyHere });
+    this.sheetScopeButton.onclick = () => {
+      if (this.everywhere || widenTopic) {
+        this.showPhoneOutcome();
+      } else {
+        if (this.scope) this.scope.everywhere = true;
+        this.changeOutcomeScope();
+        this.paint();
+      }
+    };
     this.sheetEmptyLead.hidden = !emptyHere;
     if (this.sheetScopeButton.textContent !== footer) this.sheetScopeButton.textContent = footer;
     if (!footer && this.doc.activeElement === this.sheetScopeButton) this.sheetTitle.focus({ preventScroll: true });
@@ -866,11 +869,11 @@ export class ForYouWindow {
       focused.focus({ preventScroll: true });
   }
 
-  outcomeScopeLabel(visible, shownCount, { phone = false, empty = false } = {}) {
-    if (this.scope && !this.scope.everywhere &&
-        (!phone || (!this.elsewhere && !this.elsewhereReleases))) {
+  outcomeScopeLabel(visible, shownCount, { skipTopic = false, empty = false } = {}) {
+    if (!skipTopic && this.scope && !this.scope.everywhere) {
       const { elsewhere } = this.scopeCounts(visible, shownCount);
-      return elsewhere === '0' ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›`;
+      return elsewhere === '0' || (this.sheet?.open && elsewhere === '0+')
+        ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›`;
     }
     if (this.everywhere) return 'Only this outcome ›';
     const links = [];

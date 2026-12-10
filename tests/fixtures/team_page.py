@@ -471,7 +471,7 @@ def main():
                                 "id": "for-you-empty", "title": "No waits in this outcome", "team": ["agent-a"],
                             }))
                             case.topic("for-you-empty-topic", "Open work", workspace_id="for-you-empty")
-                        in_current_topic = 4 if request.get("phone") else 2
+                        in_current_topic = 4 if request.get("phone") and not request.get("split") else 2
                         for index in range(82):
                             topic = "t1" if index < in_current_topic else "for-you-design-topic" if index < 4 else other_topic
                             words = "Wait " + str(index + 1)

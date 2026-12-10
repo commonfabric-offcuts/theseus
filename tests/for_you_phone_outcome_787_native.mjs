@@ -12,7 +12,7 @@ const results = [];
 
 for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromium, 'dark']]) {
   const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const releaseOnly of [false, true]) {
+  for (const fixtureMode of ['four-here', 'mixed', 'release-only']) {
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
     const fixture = fixtureControl(child);
     const options = { viewport: { width, height: 844 }, hasTouch: true, isMobile: true, colorScheme, reducedMotion: 'reduce' };
@@ -58,7 +58,7 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         assert.equal(await chip.evaluate(button => document.activeElement === button), true);
       };
 
-      if (releaseOnly) {
+      if (fixtureMode === 'release-only') {
         await open('t1');
         // The empty scoped response has landed, and there is no chip or header wait.
         await page.waitForFunction(() => document.querySelector('#outline-only-waiting')?.disabled === true);
@@ -76,6 +76,26 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         await snap('release-elsewhere');
         await close();
         results.push({ width, colorScheme, releaseElsewhere: true, empty: true });
+      } else if (fixtureMode === 'mixed') {
+        await fixture.control({ method: 'for-you-outcome', phone: true, split: true });
+        await open('t1');
+        await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
+        await openSheet();
+        await count(2);
+        assert.equal(await rows.count(), 2);
+        const widen = footer.getByRole('button', { name: '2 more in this outcome ›', exact: true });
+        await widen.waitFor();
+        await snap('mixed-topic');
+        const since = reads.length;
+        await widen.tap();
+        await count(4);
+        assert.equal(await rows.count(), 4);
+        assert.ok(reads.slice(since).every(args => args.workspace_id === 'w1'));
+        await footer.getByRole('button', { name: '78 more in other outcomes ›', exact: true }).tap();
+        await count(82);
+        assert.ok(reads.slice(since).some(args => !args.workspace_id && !args.cursor));
+        await close();
+        results.push({ width, colorScheme, topic: 2, siblingTopics: 2, outcome: 4, everywhere: 82 });
       } else {
         await fixture.control({ method: 'for-you-outcome', phone: true });
         await open('t1');
@@ -123,8 +143,12 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         await openSheet();
         await count(82);
         await footer.getByRole('button', { name: 'Only this outcome ›' }).tap();
-        await footer.getByText('Nothing here needs you', { exact: false }).waitFor();
-        await footer.getByRole('button', { name: '82 in other outcomes ›', exact: true }).waitFor();
+        const emptyWords = footer.getByText('Nothing here needs you', { exact: true });
+        const otherOutcomes = footer.getByRole('button', { name: '82 in other outcomes ›', exact: true });
+        await emptyWords.waitFor();
+        await otherOutcomes.waitFor();
+        const wordsBox = await emptyWords.boundingBox(), linkBox = await otherOutcomes.boundingBox();
+        assert.ok(wordsBox.y + wordsBox.height <= linkBox.y + 1, 'the link follows the empty words on its own line');
         assert.equal(await rows.count(), 0);
         await snap('other-outcomes');
         await close();
