@@ -145,7 +145,7 @@ try {
         const held = new Promise(resolve => { release = resolve; });
         const routePattern = '**/api/view';
         const handler = async route => {
-          if (!['source', 'operation'].includes(route.request().postDataJSON()?.name)) await held;
+          if (!['source', 'operation', 'reactions'].includes(route.request().postDataJSON()?.name)) await held;
           try { await route.continue(); }
           catch (error) {
             // App navigation can cancel a deferred view before release.
