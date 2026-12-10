@@ -655,7 +655,7 @@ class PublishedWork(kit_fixture.Seat):
         volumes = self.root / 'volumes'
         mount = volumes / 'backup-ssd'
         backups = mount / 'backups'
-        backups.mkdir(parents=True)
+        backups.mkdir(mode=0o700, parents=True)
         legacy = instance / 'backups' / 'pre-deploy-20261208T120000' / 'manifest.json'
         legacy.parent.mkdir(parents=True)
         legacy.write_text('legacy rollback fixture')
