@@ -200,7 +200,11 @@ def main():
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
-        write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
+        reader = "owner"
+        if "--topic-add-reader" in sys.argv:
+            reader = "visitor-person"
+            case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
+        write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
         listener = Thread(target=server.serve_forever)
         listener.start()
@@ -237,6 +241,26 @@ def main():
                         case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
                                                    {"topic_id": "t1"}))
                     answer = {"owner": "owner", "first": "header-helper-00", "last": "header-helper-11"}
+                elif request["method"] == "topic-add-crowds":
+                    cynthia = "p-" + "1" * 32
+                    case.sql("INSERT INTO actors(id,kind,name) VALUES (?,'human','Cynthia')", (cynthia,))
+                    version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                    case.committed(case.command("workspace.member_set", {"actor_id": cynthia, "present": True},
+                                                {"workspace_id": "w1"}, {"workspace_revision": version}))
+                    helpers = [f"roster-helper-{index:02d}" for index in range(10)]
+                    for index, actor in enumerate(helpers):
+                        case.member(actor, f"Workshop coordination helper {index:02d}")
+                    for count in (1, 4, 12):
+                        topic = f"add-crowd-{count}"
+                        case.topic(topic, f"Add to the workshop with {count} people", actor="owner")
+                        if count == 1:
+                            case.committed(case.command("participation.set", {"actor_id": "agent-a", "present": False},
+                                                        {"topic_id": topic}))
+                        else:
+                            for actor in helpers[:count - 2]:
+                                case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                            {"topic_id": topic}))
+                    answer = {"cynthia": cynthia}
                 elif request["method"] == "desktop-header-crossed-waits":
                     answer = case.crossed_header_waits()
                 elif request["method"] == "desktop-header-ask":

@@ -338,6 +338,14 @@ export class PeoplePanel {
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
       this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.choices, this.directory, hint);
+      if (placement) {
+        this.topicFilter = element('input', { type: 'text', autocomplete: 'off', placeholder: 'Find a name', hidden: true });
+        this.topicFilter.setAttribute('aria-label', 'Find someone to add');
+        this.topicFilter.oninput = () => this.paintChoices();
+        this.choices.before(this.topicFilter);
+        this.row.id = 'topic-add-people';
+        this.opener.setAttribute('aria-controls', this.row.id);
+      }
       host.addEventListener('keydown', event => this.topicKeys(event));
     } else {
       this.input = this.searchInput();
@@ -384,6 +392,7 @@ export class PeoplePanel {
     if (event.key === 'Escape') {
       event.preventDefault(); event.stopPropagation(); this.toggle(false); return;
     }
+    if (this.topicFilter && event.target === this.topicFilter) return;
     if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || !/^\p{L}$/u.test(event.key)) return;
     const key = folded(event.key);
     this.typed = event.timeStamp - this.lastTyped < 800 ? this.typed + key : key;
@@ -396,24 +405,38 @@ export class PeoplePanel {
   // open: show or hide the people who can be added; closing gives the focus back to "+ Add".
   toggle(open = this.row.hidden, restoreFocus = true) {
     const changed = open === this.row.hidden;
+    const inBar = this.placement?.active;
     if (this.topicAdd && changed) {
       this.lastTyped = -Infinity;
-      // The desktop header shares its width with the subtitle. Measure before
-      // showing the picker so the pills can wrap without taking more room.
-      this.host.style.setProperty('--topic-add-width', open ? `${this.host.getBoundingClientRect().width}px` : '');
+      if (this.topicFilter) this.topicFilter.value = '';
+      if (open && inBar) this.placement.openPicker();
+      // The old inline row shares its width with the subtitle.
+      const inlineWidth = open && !inBar ? `${this.host.getBoundingClientRect().width}px` : '';
+      this.host.style.setProperty('--topic-add-width', inlineWidth);
       this.host.classList.toggle('topic-add-open', open);
     }
     this.row.hidden = !open; this.opener.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) this.closed?.();
-    if (this.openerWord) { this.openerWord.textContent = open ? 'Done' : '+ Add'; this.opener.title = open ? 'Done' : this.label; }
+    if (this.openerWord) {
+      const done = open && !inBar;
+      this.openerWord.textContent = done ? 'Done' : '+ Add';
+      this.opener.title = done ? 'Done' : this.label;
+    }
     if (this.topicAdd && changed && this.manage) this.paint();
-    if (open) { this.opened(); this.paintChoices(); (this.topicAdd ? this.opener : this.manage ? this.input : this.beforeChoice ?? this.input).focus(); }
+    if (open) {
+      this.opened();
+      this.paintChoices();
+      const target = this.topicAdd ? this.choiceField() ?? this.opener : this.manage ? this.input : this.beforeChoice ?? this.input;
+      target.focus();
+    }
     else if (restoreFocus) this.opener.focus();
   }
 
+  choiceField() { return this.placement?.active ? this.topicFilter : this.input; }
+
   // The people not yet in, narrowed by what the filter holds.
   addable() {
-    const here = new Set(this.presentPeople().map(person => person.actor_id)), typed = this.input?.value.trim().replace(/^@/, '').toLowerCase();
+    const here = new Set(this.presentPeople().map(person => person.actor_id)), typed = this.choiceField()?.value.trim().replace(/^@/, '').toLowerCase();
     return this.candidates().filter(person => person?.id && !here.has(person.id) &&
       (!this.topicAdd || !person.seat_ended && !this.topicChanges.has(person.id)) &&
       (!typed || person.id.toLowerCase().includes(typed) || String(person.name ?? '').toLowerCase().includes(typed)));
@@ -421,8 +444,10 @@ export class PeoplePanel {
 
   paintChoices() {
     if (this.row.hidden) return;
-    const addable = this.manage ? this.addable() : [], typed = Boolean(this.input?.value.trim());
+    const field = this.choiceField();
+    const addable = this.manage ? this.addable() : [], typed = Boolean(field?.value.trim());
     if (this.input) this.input.hidden = !this.manage;
+    if (this.topicFilter) this.topicFilter.hidden = field !== this.topicFilter || !this.manage;
     if (this.heading) this.heading.textContent = `On ${this.topicAdd.title()}`;
     const was = new Map([...this.choices.children].filter(chip => chip.dataset?.id !== undefined).map(chip => [chip.dataset.id, chip]));
     const at = document.activeElement, held = this.choices.contains(at) ? at.dataset?.id : undefined;
@@ -438,7 +463,7 @@ export class PeoplePanel {
             if (this.topicAdd && (this.row.hidden || document.activeElement && document.activeElement !== document.body &&
                 !this.row.contains(document.activeElement))) return;
             const next = this.topicAdd ? [...this.choices.children].find(choice => choice.dataset.id) : this.choices.children[0];
-            (next ?? this.input ?? this.directory).focus();
+            (next ?? field ?? this.directory).focus();
           };
           if (this.topicAdd) return this.changeTopic(person, true, { settled });
           return this.submit(() => this.add(person.id), () => this.paintChoices(), settled);
@@ -453,15 +478,15 @@ export class PeoplePanel {
     });
     if (this.manage && !addable.length) {
       this.none ??= element('span', { className: 'muted' });
-      this.none.textContent = typed ? 'No one by that name yet. Return adds it as typed.'
-        : this.topicAdd ? 'No other team members to add.' : 'Everyone is already here.';
+      this.none.textContent = this.topicAdd ? (typed ? 'No matching team members.' : 'No other team members to add.')
+        : typed ? 'No one by that name yet. Return adds it as typed.' : 'Everyone is already here.';
       chips.push(this.none);
     }
     if (this.beforeChoice) chips.push(this.beforeChoice);
     for (const choice of this.extraChoices ?? []) chips.push(choice);
     if (this.extraChoice) chips.push(this.extraChoice);
     placeChips(this.choices, chips);
-    if (held !== undefined) (chips.find(chip => chip.dataset?.id === held) ?? this.input ?? this.directory).focus();
+    if (held !== undefined) (chips.find(chip => chip.dataset?.id === held) ?? field ?? this.directory).focus();
   }
 
   paint(people = this.people, manage = this.manage, revision = this.revision) {
@@ -472,8 +497,7 @@ export class PeoplePanel {
     this.paintPeople();
     // "+ Add" stays the same node after the pills, so a repaint never takes its focus.
     if (this.placement?.active) {
-      this.opener.remove();
-      if (!this.row.hidden) this.toggle(false, false);
+      if (!manage && !this.row.hidden) this.toggle(false, false);
     } else if (manage || this.beforeChoice && !this.beforeChoice.hidden) {
       if (this.opener.parentNode !== this.chips) this.chips.insertBefore(this.opener, this.trailing);
     }
@@ -536,7 +560,7 @@ export class PeoplePanel {
     });
     // "+ Add", when shown, stays after the pills, the same node.
     if (this.opener.parentNode === this.chips) pills.push(this.opener);
-    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople())) {
+    if (!this.placement?.place(this.pills, this.chips, present ?? this.presentPeople(), this.manage ? this.opener : null)) {
       if (this.trailing) pills.push(this.trailing);
       placeChips(this.chips, pills);
     }

@@ -57,8 +57,8 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime });
+  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, closePicker = () => {} }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, closePicker });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
@@ -359,6 +359,7 @@ export class TopicHeaderBar {
       this.needsLayout = true;
       this.laidOutSignature = null;
       this.closeMore(false);
+      this.closePicker();
       this.heldWidths = null;
       if (leavingRoster) this.compact.focus({ preventScroll: true });
     } else if (focused === this.compact && this.visible) {
@@ -480,10 +481,17 @@ export class TopicHeaderBar {
     }
   }
 
-  place(pills, chips, people, attention) {
+  place(pills, chips, people, attention, add = null) {
     if (!this.active) return false;
     this.chips = chips;
     this.pills = pills;
+    if (this.add !== add) {
+      this.add?.remove();
+      this.add = add;
+      if (add) chips.append(add);
+      this.needsLayout = true;
+      this.laidOutSignature = null;
+    }
     const before = this.attention?.waiting_by_author ?? {};
     const waiting = attention?.waiting_by_author ?? {};
     if (this.attention && this.order.length) {
@@ -512,6 +520,7 @@ export class TopicHeaderBar {
         const cap = Math.max(8, Math.ceil(((this.win.innerWidth || 1280) + GAP) / 24));
         const orderedPills = order.map(id => this.pills.get(id).chip);
         const initial = orderedPills.slice(0, cap);
+        if (this.add) initial.push(this.add);
         const rest = orderedPills.slice(cap);
         const focused = this.doc.activeElement;
         const held = nodes => nodes.find(node => node.contains(focused));
@@ -563,9 +572,11 @@ export class TopicHeaderBar {
       this.win.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
-    const available = Math.max(0, cleanWidth ?? this.tray.clientWidth);
+    const rowWidth = Math.max(0, cleanWidth ?? this.tray.clientWidth);
+    const tail = this.add ? this.add.getBoundingClientRect().width + GAP : 0;
+    const available = Math.max(0, rowWidth - tail);
     this.hasLaidOut = true;
-    this.observedWidth = available;
+    this.observedWidth = rowWidth;
     this.needsLayout = false;
     const waiting = this.attention?.waiting_by_author ?? {};
     const unread = this.attention?.unread_by_author ?? {};
@@ -671,6 +682,7 @@ export class TopicHeaderBar {
       }
       this.closeMore(false);
     }
+    if (this.add) visible.push(this.add);
     const held = nodes => nodes.find(node => node.contains(focused));
     const folded = pills.slice(fit);
     if (!sameChildren(this.chips, visible)) arrange(this.chips, visible, held(visible));
@@ -684,7 +696,7 @@ export class TopicHeaderBar {
     this.lastFit = fit;
     this.laidOutChips = pills;
     if (!this.heldWidths) {
-      this.animate(visible, previous, arrivals);
+      this.animate(visible.filter(chip => chip !== this.add), previous, arrivals);
       this.pending.clear();
       this.laidOutSignature = this.layoutSignature(order);
     } else {
@@ -711,6 +723,7 @@ export class TopicHeaderBar {
   }
 
   openMore() {
+    this.closePicker();
     this.ensurePopup();
     if (this.popup.hidden) this.popup.hidden = false;
     if (this.more.getAttribute('aria-expanded') !== 'true') this.more.setAttribute('aria-expanded', 'true');
