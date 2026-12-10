@@ -239,9 +239,11 @@ try {
           const read = response.request().postDataJSON();
           return read?.name === 'memory_items' && read.args.limit === 1;
         });
+        // The agent is already a member and participant. One post makes this
+        // count about a single commit, separate from draft or membership acts.
         const update = await control({ method: 'agent_message', operation_id: '711-unrelated-commit', sender: agent,
-          topic_id: 't1', source: 'topic', addressees: [actor], intent: 'tell', join: true, member: true,
-          divergence_reason: 'Check that a new post leaves keyboard focus in the feed.', body: 'Fresh unrelated words.' });
+          topic_id: 't1', whole_topic: true, post_args: { addressees: [actor], intent: 'tell' },
+          body: 'Fresh unrelated words.' });
         assert.equal(update.status, 'committed', JSON.stringify(update));
         await refreshed;
         await page.waitForLoadState('networkidle');
