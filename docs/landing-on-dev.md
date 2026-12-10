@@ -107,8 +107,9 @@ The command regenerates and stages the archive with the bundler pinned by
 Live. All other paths must match Git's merge. The sealed group comparison
 records `group_startup_archive` with the archive and module digests, the
 bundler tree, the ordered carries, the live base, and the compared commit and
-tree. Group admission and publication both verify the exact rebuild. A source
-conflict or archive mismatch stops the group. Prepare one release dossier for
+tree. Admission and publication both check the packed contents with the
+pinned bundler and bind the digest of the committed archive. A source
+conflict or mismatched packed contents stops the group. Prepare one release dossier for
 the group, one card per item, and a merge body with both Pipeline numbers.
 
 Run the group command directly.

@@ -150,10 +150,9 @@ def prepare(repo, approved, base):
     return dict(prepare_merge(repo, (approved, base), base), approved_head=approved, base=base)
 
 
-def archive_blob(repo, carry, env):
+def require_archive_blob(repo, carry, env):
     item = git(repo, "ls-tree", carry, "--", ARCHIVE, env=env)
     require(item.startswith(b"100644 blob "), "The carry needs a regular startup archive")
-    return git(repo, "cat-file", "blob", carry + ":" + ARCHIVE, env=env)
 
 
 def inspect(repo, approved, base, carry, *, check_bundle):
@@ -162,10 +161,11 @@ def inspect(repo, approved, base, carry, *, check_bundle):
             "The archive carry must have the approved head and live base as its parents")
     with expected_tree(repo, (approved, base)) as (expected, env):
         same_sources(repo, expected, (carry,), env)
-        archive = archive_blob(repo, carry, env)
+        require_archive_blob(repo, carry, env)
         if check_bundle:
             _, identity = bundle(repo, carry, base, env, build=False)
         else:
+            archive = git(repo, "cat-file", "blob", carry + ":" + ARCHIVE, env=env)
             pin = git(repo, "rev-parse", base + ":" + BUNDLER, env=env).decode().strip()
             identity = archive_identity(archive, pin)
     return dict(identity, approved_head=approved, base=base, carry=carry)

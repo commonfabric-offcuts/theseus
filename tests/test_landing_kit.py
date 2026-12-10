@@ -776,7 +776,7 @@ class Carry(Seat):
             "source = hashlib.sha256(b''.join(p.read_bytes() for p in sorted(web.glob('*.mjs')))).hexdigest()\n"
             "content = gzip.compress(json.dumps({'source': source}).encode(), mtime=0)\n"
             "if '--check' in sys.argv:\n"
-            f"    assert {good_bundle!r} and archive.read_bytes() == content, 'fixture bundle check failed'\n"
+            f"    assert {good_bundle!r} and gzip.decompress(archive.read_bytes()) == gzip.decompress(content), 'fixture bundle check failed'\n"
             "else:\n"
             "    archive.write_bytes(content)\n")
         git(repo, 'add', '.')
@@ -1068,11 +1068,26 @@ class Carry(Seat):
                 with self.assertRaisesRegex(release_group.Refused, 'does not bind the checked startup archive'):
                     check_approved_tree(repo, folder, spec, rows, candidate, None, None)
 
-            archive.write_bytes(archive.read_bytes() + b'\0')
-            git(repo, 'add', 'web/startup-modules.json.gz')
-            altered_tree = git(repo, 'write-tree')
-            altered = git(repo, 'commit-tree', altered_tree, '-p', first, '-p', second, '-m', 'Altered archive')
-            with self.assertRaisesRegex(release_group.Refused, 'differs from the pinned rebuild'):
+            def repack(data):
+                archive.write_bytes(data)
+                git(repo, 'add', 'web/startup-modules.json.gz')
+                changed_tree = git(repo, 'write-tree')
+                return git(repo, 'commit-tree', changed_tree, '-p', first, '-p', second, '-m', 'Repacked archive')
+
+            original = archive.read_bytes()
+            different_header = bytearray(original)
+            different_header[4] ^= 1
+            repacked = repack(different_header)
+            _, repacked_proof = release_group.verify_carry(repo, repacked, self.live, sources)
+            self.assertEqual(repacked_proof['modules_sha256'], proof['modules_sha256'])
+            self.assertEqual(repacked_proof['archive_sha256'], hashlib.sha256(different_header).hexdigest())
+            self.assertNotEqual(repacked_proof['archive_sha256'], proof['archive_sha256'])
+            with self.assertRaisesRegex(release_group.Refused, 'does not bind the checked startup archive'):
+                release_group.require_group_archive(comparison, repacked_proof)
+
+            wrong_payload = dict(json.loads(gzip.decompress(original)), unexpected='Different startup output')
+            altered = repack(gzip.compress(json.dumps(wrong_payload).encode(), mtime=0))
+            with self.assertRaisesRegex(release_group.Refused, 'fixture bundle check failed'):
                 release_group.verify_carry(repo, altered, self.live, sources)
             git(repo, 'restore', '--staged', '--worktree', 'web/startup-modules.json.gz')
 

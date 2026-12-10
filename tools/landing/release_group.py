@@ -50,10 +50,8 @@ def verify_group_tree(repository, candidate, base, carries):
                 return tree, None
             archive.archive_conflict(repository, carries, paths, env)
             archive.same_sources(repository, expected, (tree,), env)
-            saved = archive.archive_blob(repository, tree, env)
-            rebuilt, identity = archive.bundle(repository, tree, base, env, build=True)
-            if saved != rebuilt:
-                raise Refused("The grouped startup archive differs from the pinned rebuild")
+            archive.require_archive_blob(repository, tree, env)
+            _, identity = archive.bundle(repository, tree, base, env, build=False)
     except archive.Refused as error:
         raise Refused(str(error)) from error
     return tree, dict(identity, carries=carries, base_commit=base, candidate_commit=candidate, tree=tree)
