@@ -1,9 +1,9 @@
-// Topic settings: the dialog the gear beside a topic's title opens. It holds
+// Topic settings opens from the header or rail topic menu. It holds
 // where the topic stands, set in place by those who may change it: chips that
 // save on a tap and lines that save on Return (topic-state.mjs
 // TopicStatePanel). It follows the live dialog conventions: the
 // title takes the focus on opening, Escape and ✕ close it, the focus goes back
-// to the gear, and Tab stays inside. A click outside it, on its backdrop,
+// to the menu's control, and Tab stays inside. A click outside it, on its backdrop,
 // closes it as every pop-up does (dismiss.mjs); on a phone the dialog fills
 // the screen, so nothing is outside.
 import { closeOnOutsideClick } from './dismiss.mjs';
@@ -16,27 +16,35 @@ export function tabStops(dialog) {
 }
 
 export class TopicSettings {
-  // dialog: <dialog id="topic-settings">; gear: the button that opens it;
+  // dialog: <dialog id="topic-settings">; menu: the topic header's overflow control;
   // heading: its h2, which takes the focus when it opens.
   // opened: called each time it opens, so a line in it can read again.
-  constructor({ dialog, gear, heading, close, win = window, opened = () => {} }) {
-    Object.assign(this, { dialog, gear, heading, opened });
-    gear.addEventListener('click', () => this.open());
+  constructor({ dialog, menu, heading, close, win = window, opened = () => {} }) {
+    Object.assign(this, { dialog, menu, heading, opened });
     close.addEventListener('click', () => this.close());
     dialog.addEventListener('cancel', event => { event.preventDefault(); this.close(); });
     closeOnOutsideClick(dialog, () => this.close(), win);
     dialog.addEventListener('keydown', event => this.keep(event));
   }
 
-  open() {
-    if (!this.dialog.open) this.dialog.showModal();
+  open(opener = this.menu) {
+    if (!this.dialog.open) {
+      this.opener = opener;
+      this.dialog.showModal();
+    }
     this.heading.focus();
     this.opened();
   }
 
-  close() {
-    if (this.dialog.open) this.dialog.close();
-    if (this.gear.isConnected && !this.gear.hidden) this.gear.focus();
+  close(restoreFocus = true) {
+    if (!this.dialog.open) return;
+    const opener = this.opener;
+    this.opener = null;
+    this.dialog.close();
+    if (!restoreFocus) return;
+    const visible = control => control?.isConnected && !control.hidden && control.getClientRects().length > 0;
+    const control = visible(opener) ? opener : this.menu;
+    if (visible(control)) control.focus({ preventScroll: true });
   }
 
   // Tab from the last stop goes to the first; Shift+Tab from the first stop

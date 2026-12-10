@@ -1,5 +1,3 @@
-const margin = 8;
-const minimumWidth = 288;
 const order = panel => Number(panel.style.zIndex) || 0;
 export const clamp = (value, min, max) => Math.min(Math.max(min, value), Math.max(min, max));
 
@@ -54,11 +52,13 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 }
 
 export class FloatingWindow {
-  constructor({ layer, label, saved, onClose, onMore, changed, wholeHeader = false, escape = true, moveable = true }) {
-    Object.assign(this, { layer, changed, onClose });
+  constructor({ layer, label, saved, onClose, onMore, onResize, changed, wholeHeader = false, escape = true,
+    moveable = true, margin = 8, minimumWidth = 288, minimumHeight = () => 0 }) {
+    Object.assign(this, { layer, changed, onClose, margin, minimumWidth, minimumHeight });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
+    this.resizing = false;
     this.placementStyle = { width: '', height: '', transform: '' };
     this.panel = node(doc, 'section', 'message-window floating-window');
     this.panel.setAttribute('role', 'group');
@@ -131,6 +131,7 @@ export class FloatingWindow {
       start: () => {
         this.undock?.();
         initial = { ...this.state };
+        this.resizing = true;
       },
       move: (x, y) => {
         const ratio = this.aspect;
@@ -138,7 +139,11 @@ export class FloatingWindow {
         this.place({ width, height: initial.height + y, resize: true });
         changed(false);
       },
-      end: changed,
+      end: () => {
+        this.resizing = false;
+        if (this.state.height !== initial.height) onResize?.(this.state.height);
+        changed();
+      },
     });
   }
 
@@ -160,7 +165,7 @@ export class FloatingWindow {
   }
 
   place({ width = this.state.width, height = this.state.height, resize = false } = {}) {
-    const { state, win } = this;
+    const { state, win, margin, minimumWidth } = this;
     const availableWidth = Math.max(0, win.innerWidth - 2 * margin);
     const availableHeight = Math.max(0, win.innerHeight - 2 * margin);
     this.footerHeight = this.footer.offsetHeight || this.footerHeight || 0;
@@ -168,10 +173,11 @@ export class FloatingWindow {
     const maxWidth = resize ? availableWidth - state.x : availableWidth;
     const maxHeight = resize ? availableHeight - state.y : availableHeight;
     const minWidth = Math.min(minimumWidth, maxWidth);
+    const minHeight = Math.min(Math.max(chrome + 1, this.minimumHeight()), maxHeight);
     const widthFromHeight = this.aspect ? (maxHeight - chrome) * this.aspect : maxWidth;
     width = clamp(width, minWidth, Math.min(maxWidth, Math.max(minWidth, widthFromHeight)));
     height = this.aspect ? width / this.aspect + chrome : height;
-    height = clamp(height, Math.min(chrome + 1, maxHeight), maxHeight);
+    height = clamp(height, minHeight, maxHeight);
     state.width = width;
     state.height = height;
     // Repositioning from a document mutation observer must settle without writing the same attributes again.

@@ -1395,12 +1395,80 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     --topic-title-pencil-space: 1.25rem;
   }
 }
-.topic-header[data-topic-header-layout="phone"] .title-row > :is(#new-message, #settings-open, #topic-menu) {
+.topic-header[data-topic-header-layout="phone"] .title-row > :is(#new-message, #topic-menu) {
   flex: none;
   min-inline-size: 44px;
   min-block-size: 44px;
 }
-.topic-header[data-topic-header-layout="phone"] #rail-open { min-block-size: 44px; }
+.phone-header-controls {
+  display: flex;
+  align-items: center;
+  column-gap: 12px;
+  block-size: 52px;
+  container-type: inline-size;
+  --phone-control-fill: var(--soft);
+  --phone-control-pressed: color-mix(in srgb, var(--soft), var(--accent) 13%);
+  --phone-control-accent: #5fae96;
+}
+@media (prefers-color-scheme: dark) {
+  .phone-header-controls { --phone-control-fill: #2b3538; --phone-control-pressed: #36423f; }
+}
+.phone-header-right { display: flex; align-items: center; gap: 8px; }
+[data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #new-message, #things-open) {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--ink);
+  background: var(--phone-control-fill);
+  -webkit-tap-highlight-color: transparent;
+}
+[data-rails] #main:has(#inline-composer[hidden]) .phone-header-controls #new-message { display: none; }
+[data-rails] #main .phone-header-controls #new-message {
+  color: #0b2019;
+  background: var(--phone-control-accent);
+}
+[data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #new-message, #things-open):is(:active, [aria-expanded="true"]) {
+  background: var(--phone-control-pressed);
+}
+[data-rails] #main .phone-header-controls #new-message:is(:active, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--phone-control-accent) 80%, var(--phone-control-pressed));
+}
+.phone-header-controls button:active { scale: .94; }
+.phone-header-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.phone-header-controls :is(.rail-open-label, .things-open-label) { display: none; }
+.things-open-glyph { display: none; }
+.phone-header-controls svg.things-open-glyph,
+[data-rails] #main .phone-header-controls #new-message > [data-pencil-glyph] { display: block; }
+[data-rails] #main .phone-header-controls #new-message > [data-folder-plus-glyph] { display: none; }
+[data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #new-message, #things-open) svg {
+  inline-size: 22px;
+  block-size: 22px;
+}
+.phone-header-controls .rail-open-glyph { font-size: 22px; line-height: 1; }
+[data-rails] #main .phone-header-controls .unread-count {
+  position: absolute;
+  inset: -3px -3px auto auto;
+  min-inline-size: 18px;
+  margin: 0;
+  padding-inline: 4px;
+  line-height: 18px;
+  background: var(--accent);
+  color: var(--panel);
+}
+[data-rails] #main .phone-header-controls #rail-open .outcome-light {
+  position: absolute;
+  inset: auto auto 1px 1px;
+  margin: 0;
+}
+.phone-header-controls:not([hidden]) + .eyebrow-row { margin-block-start: 4px; }
+
 .topic-header[data-topic-header-layout="phone"] .topic-header-roster {
   justify-content: flex-start;
   block-size: 44px;

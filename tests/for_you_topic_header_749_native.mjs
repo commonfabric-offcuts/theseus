@@ -13,6 +13,7 @@ const cases = [
   ['paper-dark', chromium, 1280, 'dark'],
   ['phone-light', webkit, 390, 'light'],
   ['phone-dark', webkit, 390, 'dark'],
+  ['short-dock', chromium, 1280, 'light'],
   ['partial-count', chromium, 1280, 'light'],
   ['moved-reply', chromium, 1280, 'light'],
   ['global-draft', chromium, 1280, 'light'],
@@ -92,9 +93,69 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       results.push({ label, oldestWaitLanded: true, usedForYou: false });
       continue;
     }
-    const global = phone ? page.locator('.for-you-chip') : surface.locator('.floating-window-name');
-    await global.filter({ hasText: new RegExp(`^For you · ${total}$`) }).waitFor();
+    const global = phone ? page.getByRole('button', { name: `For you · ${total}`, exact: true })
+      : surface.locator('.floating-window-name').filter({ hasText: new RegExp(`^For you · ${total}$`) });
+    await global.waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
+    if (label === 'short-dock') {
+      const title = surface.locator('.floating-window-title');
+      const drag = async (handle, dx, dy, returnToStart = false) => {
+        const box = await handle.boundingBox();
+        const x = box.x + 8, y = box.y + 8;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + dx, y + dy, { steps: 8 });
+        if (returnToStart) await page.mouse.move(x, y, { steps: 8 });
+        await page.mouse.up();
+      };
+      const grip = surface.locator('.floating-window-grip');
+      const height = async () => (await surface.boundingBox()).height;
+      const openGlobalAfterReload = async () => {
+        await page.reload();
+        await title.click();
+        return height();
+      };
+      await title.click();
+      await drag(grip, 0, -288);
+      const savedHeight = await height();
+      assert.ok(savedHeight < 75, `expected a short saved dock, got ${savedHeight} px`);
+      assert.equal(await openGlobalAfterReload(), savedHeight);
+      await activate(trigger);
+      const body = surface.locator('.floating-window-body');
+      const controls = surface.getByRole('group', { name: 'Show For you' });
+      await controls.waitFor();
+      const bodyHeight = (await body.boundingBox()).height;
+      const controlsHeight = (await controls.boundingBox()).height;
+      assert.ok(bodyHeight > controlsHeight + 60,
+        `scope controls take ${controlsHeight} px of a ${bodyHeight} px body`);
+      await drag(grip, -70, 0);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'a sideways drag keeps the global height');
+      await activate(trigger);
+      const scopedHeight = await height();
+      await drag(grip, 0, -50, true);
+      assert.equal(await height(), scopedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'a vertical round trip keeps the global height');
+      await activate(trigger);
+      await drag(grip, 0, -50);
+      assert.equal(await height(), scopedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'dragging against the scope minimum keeps the global height');
+      await activate(trigger);
+      await drag(title, 0, -150);
+      await drag(grip, 0, 60);
+      const resizedHeight = await height();
+      assert.equal(resizedHeight, scopedHeight + 60, 'a net drag resizes the scoped window');
+      assert.equal(await openGlobalAfterReload(), resizedHeight, 'a net resize saves the actual height');
+      await activate(trigger);
+      const oldest = surface.locator(`[data-dossier="${here[0]}"]`);
+      await oldest.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const editor = oldest.getByRole('textbox', { name: 'Reply', exact: true });
+      await editor.fill('Still reachable with a short saved dock');
+      assert.equal(await editor.inputValue(), 'Still reachable with a short saved dock');
+      assert.deepEqual(errors, []);
+      results.push({ label, savedHeight, bodyHeight, controlsHeight, scopedHeight, resizedHeight,
+        sidewaysKept: true, roundTripKept: true, minimumKept: true, netResizeSaved: true, replyReachable: true });
+      continue;
+    }
     await activate(trigger);
     const scope = surface.getByRole('group', { name: 'Show For you' });
     const only = scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true });
@@ -253,7 +314,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
     await surface.waitFor({ state: 'hidden' });
     if (phone) {
-      await activate(global);
+      await activate(page.getByRole('button', { name: 'For you · 8', exact: true }));
       assert.equal(await scope.isVisible(), false, 'the top-bar chip still opens the original global sheet');
       assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), true);
     }

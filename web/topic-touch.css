@@ -3,7 +3,7 @@
    no hover), and fits the add panel to a narrow page. */
 @media (pointer:coarse){
   .topic-header{--sheet-chip-h:2rem;--topic-ctl:2.5rem}
-  .topic-header :is(.new-message,.settings-gear,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl)}
+  .topic-header :is(.new-message,.message-menu){width:var(--topic-ctl);height:var(--topic-ctl)}
   .topic-header #new-message:not([data-outcome-pencil]){min-width:44px;min-height:44px}
   .topic-people .person-pill{font-size:.85rem}
   .topic-people .person-pill .pill-name{padding:0 .7rem}
