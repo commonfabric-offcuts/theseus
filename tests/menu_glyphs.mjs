@@ -104,6 +104,7 @@ export const APPROVED = Object.freeze({
   topic: { d: 'M4 5h16v11H9l-5 4z M12 8v5 M9.5 10.5h5' },
   pipeline: { d: 'M4 6h10 M4 11h10 M4 16h6 M17 13v7 M13.5 16.5h7' },
   layout: { d: 'M3.5 5h17v14h-17z M12 5v14' },
+  'right-rail': { d: 'M3.5 5h17v14h-17z M14.5 5v14' },
   moveto: { d: 'M3 12h11 M10 8l4 4-4 4 M14 4h6v16h-6' },
   // Tony's selected candidate A: a dossier moves to another topic.
   movetopic: { d: 'M3 19.5V4.5h6.5l2.5 2.5h9v12.5Z M7.5 13.25h8.5 M13 10.25l3 3-3 3' },
