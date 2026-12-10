@@ -168,7 +168,7 @@ import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
 import { headerClick } from './reply-stacks.mjs';
-import { revealSelection } from './reveal.mjs';
+import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
@@ -643,7 +643,8 @@ function restorePendingSendPlace(card, top) {
   // range here leaves padding that the next generic hold captures and renews.
   // Release room from the inner list paint before measuring the settled card.
   roomy?.(); roomy = null;
-  const moved = card.getBoundingClientRect().top - top;
+  const destination = desktopTopicBar?.visible ? Math.max(top, feedViewportTop()) : top;
+  const moved = card.getBoundingClientRect().top - destination;
   if (moved) window.scrollBy({ top: moved, behavior: 'instant' });
 }
 function pendingSendTarget(ref) {
@@ -1043,12 +1044,13 @@ function noteRead() {
   const shown = new Set(), arrivals = new Set();
   const windows = messageWindows?.hasWindows ? messageWindows : null;
   const panels = windows?.readingPanels() ?? null;
+  const feedTop = readingFeedTop();
   const visible = windows ? [...seenEntries.values(), ...windows.readingEntries()] : seenEntries.values();
   for (const entry of visible) {
     const seq = Number(entry.dataset.seq), id = entry.dataset.id, item = views.messages.get(id);
     if (!entry.isConnected || messageEntries.get(id) !== entry) { forgetReadEntry(entry); continue; }
     if (item?.topic_id !== topic.id || item.seq !== seq || entry.dataset.stackContext === 'true') continue;
-    if ((entry.dataset.floatingEntry !== undefined || halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry, panels)) {
+    if ((entry.dataset.floatingEntry !== undefined || halfShown.has(seq) || atMiddle.has(seq)) && onScreen(entry, panels, feedTop)) {
       const card = cardIn(entry);
       const revision = card !== entry && card.hidden ? foldedWordsRevision(entry)
         : drawnRevision(card.querySelector(':scope > .message-preview'));
@@ -1063,7 +1065,7 @@ function noteRead() {
     if (!id || waitMet !== 'false' || !row.isConnected || !visibility.size || !Number.isSafeInteger(seq)) continue;
     if (item && (item.unread !== true || item.topic_id !== topic.id || item.seq !== seq ||
         revisionOf(item) !== Number(askRevision))) continue;
-    if (!onScreen(row, panels)) continue;
+    if (!onScreen(row, panels, feedTop)) continue;
     if (!item) {
       // This cover can show an older decision beyond the loaded Record window.
       views.sighted(seq, seq, reportVisibleReading(seq, seq, [], { id, revision: Number(askRevision) }));
@@ -1086,12 +1088,19 @@ function noteRead() {
 // The observers say when that changes; onScreen measures it as it is now,
 // since a layout that moved since (a fill above the messages) is observed a
 // frame late.
-function onScreen(node, panels = messageWindows?.hasWindows ? messageWindows.readingPanels() : null) {
-  return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels);
+function readingFeedTop() {
+  if (!desktopTopicBar?.visible) return 0;
+  const top = feedViewportTop();
+  const bar = desktopTopicBar.bar.getBoundingClientRect();
+  return bar.bottom <= top + 1 ? bar.bottom : 0;
 }
-function screenExposes(box, body, panels) {
+
+function onScreen(node, panels = messageWindows?.hasWindows ? messageWindows.readingPanels() : null, feedTop = readingFeedTop()) {
+  return screenExposes(node.getBoundingClientRect(), node.closest?.('.message-window-body'), panels, feedTop);
+}
+function screenExposes(box, body, panels, feedTop = 0) {
   const bounds = body?.getBoundingClientRect();
-  const top = bounds ? Math.max(0, bounds.top + body.clientTop) : 0;
+  const top = bounds ? Math.max(0, bounds.top + body.clientTop) : feedTop;
   const bottom = bounds ? Math.min(innerHeight, bounds.top + body.clientTop + body.clientHeight) : innerHeight;
   const from = Math.max(box.top, top), through = Math.min(box.bottom, bottom);
   const middle = (top + bottom) / 2, shown = through - from;
@@ -2225,6 +2234,19 @@ function paintNewBelow(reachedEnd = false) {
       releaseTopArrivals();
       anchorHold = null;
       window.scrollTo({ top: document.scrollingElement.scrollHeight, behavior: 'instant' });
+      if (desktopTopicBar?.visible) {
+        const clearance = feedViewportTop();
+        for (const id of newBelow.keys()) {
+          const entry = messageEntries.get(id);
+          if (!list.contains(entry) || !drawn(list, id)) continue;
+          const card = cardIn(entry);
+          const box = card.getBoundingClientRect();
+          if (box.top < clearance && box.bottom > clearance) {
+            revealLanding(card);
+            break;
+          }
+        }
+      }
       newBelow.clear();
       paintNewBelow();
     });
@@ -2252,6 +2274,7 @@ function paintNewBelow(reachedEnd = false) {
 }
 
 function followRecordArrival(entry, { current, interrupted, offerBelow }) {
+  const clearance = desktopTopicBar?.visible ? feedViewportTop() : 0;
   let destination, began, landed, previousY, movedAt;
   const follow = now => {
     if (!current()) return;
@@ -2262,15 +2285,16 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
     began ??= now;
     const box = entry.getBoundingClientRect(), y = window.scrollY;
     if (y !== previousY) { previousY = y; movedAt = now; }
-    const delta = Math.min(box.bottom - innerHeight, box.top - 12);
+    const delta = Math.min(box.bottom - innerHeight, box.top - clearance - 12);
     const limit = document.scrollingElement.scrollHeight - innerHeight;
     const target = Math.max(0, Math.min(limit, Math.round(y + delta)));
-    const tall = box.height > innerHeight;
-    const visible = box.top >= -1 && (tall ? box.top <= 13 : box.bottom <= innerHeight + 1);
+    const tall = box.height > innerHeight - clearance;
+    const visible = box.top >= clearance - 1 &&
+      (tall ? box.top <= clearance + 13 : box.bottom <= innerHeight + 1);
     if (messageWindows?.hasWindows) {
       const offset = visible ? 0 : y - target;
       const projected = { left: box.left, right: box.right, height: box.height, top: box.top + offset, bottom: box.bottom + offset };
-      if (!screenExposes(projected, null, messageWindows.readingPanels())) {
+      if (!screenExposes(projected, null, messageWindows.readingPanels(), clearance)) {
         if (destination !== undefined) window.scrollTo({ top: y, behavior: 'instant' });
         offerBelow(entry);
         return;
@@ -3359,6 +3383,13 @@ function paintThumbMessage(id, pendingOnly = true, timing = null, endpoint = nul
   if (readerItem()?.id === id) paintReaderThumb$();
   if (endpoint && (entry?.isConnected || readerItem()?.id === id && reader.dialog.open)) timingCall(timing, 'endpoint', endpoint);
 }
+function revealLanding(target) {
+  if (desktopTopicBar?.visible && $('messages').contains(target)) {
+    // Nearest scrolling alone can leave the start of a tall card covered.
+    revealSelection(target, { margin: 0, viewport: window.visualViewport });
+  } else target.scrollIntoView({ block: 'nearest' });
+}
+
 // A message the page shows, brought into view: its stack opened first when it
 // folds the message away, and its fold opened. A hidden structural question
 // lands on its first visible dossier card. Null when no visible card is loaded.
@@ -3368,7 +3399,7 @@ function landOn(id, { full = false } = {}) {
   if (!entry) return null;
   anchorHold = null;
   const card = opened(reveal(entry, { full }));
-  card.scrollIntoView({ block: 'nearest' });
+  revealLanding(card);
   rememberListAnchor(true);
   return card;
 }
@@ -3472,7 +3503,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     if (target === card && card.dataset.id !== id) return Boolean(await openExact());
     target.tabIndex = -1;
     target.focus({ preventScroll: true });
-    target.scrollIntoView({ block: 'nearest' });
+    revealLanding(target);
     lightWaitingCard(target);
   } else if (waiting) lightWaitingCard(card);
   else {
@@ -5870,7 +5901,8 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   }
   const section = dossierSection(root);
   if (!section) return false;
-  const list = $('messages'), top = offset ?? feedViewportTop() + 16;
+  const top = offset ?? (feedViewportTop() + 16);
+  const list = $('messages');
   if (wanted && !views.dossierPaging?.replies.get(root) &&
       views.messages.get(wanted)?.dossier_exchange?.labelled) {
     const entry = messageEntries.get(wanted);
@@ -5884,11 +5916,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   return true;
 }
 function feedViewportTop() {
-  const top = window.visualViewport?.offsetTop ?? 0;
-  const header = document.querySelector('.topic-header');
-  const rect = header?.getBoundingClientRect();
-  const pinned = rect && ['sticky', 'fixed'].includes(getComputedStyle(header).position);
-  return pinned && rect.top <= top + 1 ? Math.max(top, rect.bottom) : top;
+  return (window.visualViewport?.offsetTop ?? 0) + scrollPadding(getComputedStyle(document.documentElement), 'Top');
 }
 
 function dossierHeaderVisible(root) {
