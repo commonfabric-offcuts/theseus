@@ -218,6 +218,7 @@ export class Shell {
     // What was asked while no run was up to take it (a back, a forward, a
     // place chosen): the run on its way takes it up as soon as it is up.
     this.owed = null; this.checkingBuild = false; this.begun = null; this.placeOfRun = 0; this.up = null;
+    this.confirmedBuild = build;
     this.queuedBeforeReady = false;
     // How the person last acted ('pointer' or 'keys'), what a press was last
     // on, and how the move under way lands: 'keys' leaves the focus in the
@@ -274,6 +275,7 @@ export class Shell {
       else {
         this.peopleReturned = false;
         this.peopleSessionChanged('hidden');
+        this.reloadHiddenBuild();
       }
     });
     listen(this.win, 'online', () => {
@@ -352,7 +354,7 @@ export class Shell {
     if (this.writing) this.compose();
     this.writing = false;
     // What was asked meanwhile, once the run has finished starting.
-    this.settleOwed();
+    if (!this.reloadHiddenBuild()) this.settleOwed();
   }
   // A read for what the shell keeps for itself (the outline's own topic
   // lists, an outcome's Conversation): asked while no run is up, it waits for
@@ -800,10 +802,23 @@ export class Shell {
   // behind; a back or forward puts the address back.
   updated(way, why = null, build = null) {
     const { target, popped } = way;
+    this.confirmBuild(build);
     if (!why && !this.guards.some(holds => holds())) { this.moving = false; this.leave(popped ? null : routeHref(target)); return; }
     this.stay(way);
     void this.prefetchBuild(build);
     this.page?.updated?.(() => this.leave());
+  }
+  confirmBuild(build) {
+    if (typeof build === 'string' && build) this.confirmedBuild = build;
+  }
+  // A renewed session already knows the server's build. Use that answer
+  // while the tab is hidden, without a second read or a foreground reload.
+  reloadHiddenBuild() {
+    if (!this.build || this.confirmedBuild === this.build || this.doc?.visibilityState !== 'hidden' ||
+        !this.handles || this.deferredNavigation || this.moving || this.owed || this.restoringHistory ||
+        this.peopleFenced || this.leaving || this.guards.some(holds => holds())) return false;
+    this.leave();
+    return true;
   }
   // The move is not made: the page is up where it was, ready again, a back or
   // forward put back, and what was asked meanwhile is taken up.

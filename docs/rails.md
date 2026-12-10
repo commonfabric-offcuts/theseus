@@ -599,6 +599,12 @@ move to another build is a load.
   stamp, a hash of those bytes (`aim_next/web_build.py`). A deploy restarts the
   server, so a new release is a new stamp. `GET /api/build` says it, without a
   session.
+- A restarted server's session renewal already confirms its build. A hidden
+  tab can use that answer to reload at its current address once the run is
+  ready and its writing and navigation guards permit departure. A visible tab
+  uses the next navigation to cross builds. A verified tab outline snapshot
+  keeps the desktop rail's scroll offset with its rows, so the restored rail
+  can draw at the same position before it reads again.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
   server uses the archive when its source hash matches the modules in

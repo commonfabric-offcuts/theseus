@@ -62,7 +62,8 @@ export function readOutlineSnapshot(storage, key, instance, version) {
       if (lists.has(name)) throw Error('Duplicate saved topic list.');
       lists.set(name, pages);
     }
-    return { outcomes, topics, dossiers: saved.dossiers, pages: saved.pages };
+    const scrollTop = Number.isFinite(saved.scrollTop) && saved.scrollTop >= 0 ? saved.scrollTop : null;
+    return { outcomes, topics, dossiers: saved.dossiers, pages: saved.pages, scrollTop };
   } catch {
     clearOutlineSnapshot(storage);
     return null;

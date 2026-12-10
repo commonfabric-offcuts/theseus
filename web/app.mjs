@@ -7161,6 +7161,7 @@ async function reconnect() {
 }
 async function resumeSession(result) {
   reached();
+  if (shell.reloadHiddenBuild()) return;
   if (result === 'renewed') {
     live?.reopen(); attention?.refresh();
     for (const { editor } of registry?.sessions.values() ?? []) {
@@ -7281,6 +7282,7 @@ async function initialize() {
     personChange: () => identity?.generation() ?? 0,
     adopted: (fresh, answer) => {
       document.querySelector('meta[name="aim-next-session"]').content = fresh;
+      shell.confirmBuild(answer.build);
       if (answer.outline_session !== bootstrap.outline_session) {
         shell.outline?.clearSnapshot?.();
         bootstrap.outline_session = answer.outline_session;
