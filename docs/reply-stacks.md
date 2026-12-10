@@ -296,7 +296,12 @@ cards to the dossier. A folded window shows the author, first words and
 new-reply count, and offers Ask for update in ⋯.
 
 The drag area spans the full width from the window's top edge through the
-header, including padding and gaps between controls.
+header, including padding and gaps between controls. The bottom corner
+stops at the natural height of the header, messages and footer or at the
+screen edge. The window fits shorter contents and remembers the person's
+chosen height as a ceiling when the contents grow again. The first message
+meets the author band and footer edge to edge inside the window's rounded
+outline. Later messages have their own rounded cards on the window surface.
 
 An agent's author pill in a pop-out opens a card beside the pill by click or
 Enter. A drag on the pill moves the window. The card shows the status, the

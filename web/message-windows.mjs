@@ -8,6 +8,8 @@ import { messageWriter } from './message-attribution.mjs';
 import { shownTime, timeNode } from './times.mjs';
 
 const LIMIT = 6;
+const MIN_RESIZE_HEIGHT = 160;
+const RESIZE_DRIFT = 2;
 const LIFETIME = 30 * 24 * 60 * 60 * 1000;
 const DESKTOP = '(min-width: 761px) and (any-pointer: fine)';
 const clamp = (value, first, last) => Math.min(Math.max(value, first), Math.max(first, last));
@@ -346,7 +348,7 @@ export class MessageWindows {
     title.setAttribute('aria-controls', body.id);
     const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, body, footer, foldCue, foldPill,
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
-      height: Number.isFinite(saved?.height) ? saved.height : null,
+      height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
       foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : 0,
     };
@@ -994,7 +996,10 @@ export class MessageWindows {
   size(index) {
     index.width = clamp(index.width, index.minWidth, this.win.innerWidth - 16);
     index.panel.style.width = index.width + 'px';
-    index.panel.style.height = !index.folded && index.height !== null ? index.height + 'px' : '';
+    // A ceiling lets the grid fit its header, body and footer as their
+    // intrinsic height changes, without losing the person's chosen height.
+    if (!index.folded && index.height !== null) index.panel.style.setProperty('--message-window-height', index.height + 'px');
+    else index.panel.style.removeProperty('--message-window-height');
     this.syncScrollLine(index.body);
   }
 
@@ -1052,7 +1057,7 @@ export class MessageWindows {
     if (resize && index) index.minWidth = this.minimumWidth();
     const box = (panel ?? (sheet || entry)).getBoundingClientRect();
     this.gesture = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY,
-      index, box, resize, id, sheet, x: index?.x, y: index?.y,
+      index, box, resize, id, sheet, x: index?.x, y: index?.y, height: index?.height,
       grabX: event.clientX - box.left, grabY: event.clientY - (header?.getBoundingClientRect().top ?? box.top) };
   }
 
@@ -1085,10 +1090,17 @@ export class MessageWindows {
 
   drag() {
     this.frame = 0;
-    const { index, box, resize, x, y, dx, dy } = this.gesture;
+    const { index, box, resize, x, y, height, dx, dy } = this.gesture;
     if (resize) {
       index.width = Math.min(box.width + dx, this.win.innerWidth - Math.max(0, x) - 8);
-      index.height = clamp(box.height + dy, 160, this.win.innerHeight - Math.max(0, y) - 8);
+      // Ignore tiny vertical drift while moving the corner sideways.
+      const vertical = Math.abs(dy) <= RESIZE_DRIFT && Math.abs(dx) > Math.abs(dy) ? 0 : dy;
+      this.gesture.resizeVertical = vertical;
+      const room = this.win.innerHeight - Math.max(0, y) - 8;
+      // Resize from the visible corner. A downward drag cannot lower the
+      // saved ceiling if shorter content or the viewport hid that height.
+      if (vertical > 0) index.height = Math.max(height ?? 0, clamp(box.height + vertical, MIN_RESIZE_HEIGHT, room));
+      else index.height = vertical < 0 ? clamp(box.height + vertical, MIN_RESIZE_HEIGHT, room) : height;
       this.size(index);
     } else this.position(index, x + dx, y + dy, false, box);
   }
@@ -1097,9 +1109,23 @@ export class MessageWindows {
     if (this.gesture?.pointer !== pointer) return;
     if (this.frame) { this.win.cancelAnimationFrame(this.frame); this.drag(); }
     if (this.gesture.active) {
+      const { index, resizeVertical } = this.gesture;
       this.dragClick = pointer;
-      this.gesture.index.panel.classList.remove('message-window-dragging');
-      this.gesture.index.seen = Date.now();
+      index.panel.classList.remove('message-window-dragging');
+      if (resizeVertical) {
+        const { height, box } = this.gesture;
+        const reached = Math.ceil(index.panel.getBoundingClientRect().height);
+        const fitted = Math.max(MIN_RESIZE_HEIGHT, reached);
+        // Save a shrink or the part of an increase the visible corner reached.
+        // A downward drag at the content limit leaves the old ceiling intact.
+        const ceiling = resizeVertical < 0 ? Math.min(index.height, fitted)
+          : reached > Math.ceil(box.height) ? Math.max(height ?? 0, fitted) : height;
+        if (ceiling !== index.height) {
+          index.height = ceiling;
+          this.size(index);
+        }
+      }
+      index.seen = Date.now();
       this.save();
     }
     this.gesture = null;

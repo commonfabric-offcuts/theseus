@@ -249,7 +249,6 @@ export class TeamCardViews {
     if (page.topicAgents?.topicId) {
       entry.waitHost = element(doc, 'section', 'agent-card-waits');
       entry.waitHost.hidden = true;
-      card.append(entry.waitHost);
       this.waits.paint(page, row, entry);
     }
     if (row.kind !== 'person' && page.send) {
@@ -315,7 +314,9 @@ export class TeamCardViews {
       all.setAttribute('aria-label', `All topics for ${name}`);
       const topics = element(doc, 'ul', 'agent-card-topic-list');
       section.append(heading, all, topics);
-      card.append(where, section);
+      card.append(where);
+      if (entry.waitHost) card.append(entry.waitHost);
+      card.append(section);
       view = { card, row, where, topics, all, gallery };
       this.nodes.set(row.actor_id, view);
       this.paintTopics(view, this.cache.get(row.actor_id)?.value);
@@ -361,7 +362,7 @@ export class TeamCardViews {
     }
     if (!actions.childElementCount) actions.append(element(doc, gallery ? 'li' : 'span', 'agent-card-empty', 'Nothing waiting'));
     waiting.append(actions);
-    if (gallery) view.where.after(waiting);
+    if (gallery) (entry.waitHost ?? view.where).after(waiting);
     else card.append(waiting);
     if (view) this.calendar.mount(card, row, { bars: gallery });
     const teams = row.holds?.teams;
@@ -642,18 +643,40 @@ export class TeamCardViews {
   }
 }
 
+export function forYouRow(doc, wait, open) {
+  const row = element(doc, 'div', 'agent-card-wait-row');
+  const button = element(doc, 'button', 'agent-card-wait-open');
+  button.type = 'button';
+  button.onclick = open;
+  const words = element(doc, 'span', 'agent-card-wait-source');
+  words.append(...inlineNodes(wait.text, { doc }));
+  // The whole row opens one dossier. Keep link labels as words in its button.
+  for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
+  words.title = words.textContent;
+  const meta = element(doc, 'span', 'agent-card-wait-meta');
+  const kind = wait.kind === 'preview' ? 'To accept' : wait.kind === 'message' ? 'Message' : 'Question';
+  meta.append(element(doc, 'span', 'agent-card-wait-kind', kind));
+  if (wait.dossier_title) meta.append(' · ', element(doc, 'span', 'agent-card-wait-dossier', wait.dossier_title));
+  if (Number.isFinite(wait.sent_ms)) meta.append(' · ', timeNode(wait.sent_ms, doc));
+  meta.title = meta.textContent;
+  button.append(words, meta);
+  row.append(button);
+  return row;
+}
+
 export class AgentCardWaits {
   constructor(doc, reader, mountOf) {
     Object.assign(this, { doc, reader, mountOf });
     this.win = doc.defaultView;
     this.receipts = new Map();
+    this.latestActions = new Map();
   }
 
   paint(page, row, entry) {
     const panel = entry.waitHost;
     if (!panel) return;
     const { doc, reader } = this;
-    const { topicId, accept, reply, nameOf, openAgent, openWaiting, externalAgentLink } = page.topicAgents;
+    const { topicId, accept, reply, nameOf, openAgent, openWaiting } = page.topicAgents;
     const summary = page.waitSummary(row.actor_id);
     const first = summary?.first;
     const source = first?.ask_id ?? first?.message_id;
@@ -667,24 +690,41 @@ export class AgentCardWaits {
     entry.waitKey = key;
     const active = doc.activeElement;
     const hadFocus = panel.contains(active);
+    const agentLinkFocused = active && (active === entry.waitLink || active === entry.waitFallback);
+    const openFocused = active && active === entry.waitOpen && source === entry.waitReplySource;
     const writing = entry.waitReplyHost?.contains(active) && source === entry.waitReplySource ? active : null;
     const selection = typeof writing?.selectionStart === 'number'
       ? [writing.selectionStart, writing.selectionEnd, writing.selectionDirection] : null;
     panel.replaceChildren();
+    entry.waitOpen = null;
     if (source !== entry.waitReplySource) {
       entry.waitReplyHost = null;
       entry.waitReplySource = source;
     }
     panel.hidden = !summary?.count && !receipt;
-    const focus = target => { if (hadFocus) (target ?? entry.waitFallback ?? entry.buttons.get('agent'))?.focus({ preventScroll: true }); };
+    entry.waitLink = null;
+    const focus = target => {
+      if (hadFocus || agentLinkFocused) {
+        const retained = (agentLinkFocused && entry.waitLink) || (openFocused && entry.waitOpen);
+        (retained || target || entry.waitFallback || entry.buttons.get('agent'))?.focus({ preventScroll: true });
+      }
+    };
     if (panel.hidden) { focus(); return; }
 
     const count = summary?.count ?? 0;
     const header = element(doc, 'div', 'agent-card-waits-head');
-    const split = mixedWaitWords(summary?.wait_counts);
-    const heading = element(doc, 'h3', 'agent-card-waits-title', count ? `For you · ${split || count}` : 'For you');
+    const heading = element(doc, 'h3', 'agent-card-label agent-card-waits-title', count ? `For you · ${count}` : 'For you');
     heading.title = waitWords(summary?.wait_counts);
     heading.tabIndex = -1;
+    header.append(heading);
+    const linkWords = total => total > 1 ? `All ${total} ›` : 'Agent view ›';
+    const link = first ? element(doc, 'button', 'agent-card-wait-link agent-card-all', linkWords(count)) : null;
+    if (link) {
+      entry.waitLink = link;
+      link.type = 'button';
+      link.onclick = () => openAgent(row, { waiting: first.root_id, opener: link });
+      header.append(link);
+    }
     if (first?.ask_id || first?.go_ahead) watchAnswerFeedback(heading, () => {
       const answered = waitingAnswered(doc, { ask_id: source, actor_id: reader, revision: first.revision });
       const settled = answered && !first.more_from_author;
@@ -695,24 +735,23 @@ export class AgentCardWaits {
         ? { questions: counts.questions - 1, to_accept: counts.to_accept + Number(toAccept) }
         : counts;
       const detail = waitWords(projected);
-      const label = remaining ? `For you · ${mixedWaitWords(projected) || remaining}` : 'For you';
+      const label = remaining ? `For you · ${remaining}` : 'For you';
       if (heading.textContent !== label) heading.textContent = label;
       if (heading.title !== detail) heading.title = detail;
+      const words = linkWords(remaining);
+      if (link && link.textContent !== words) link.textContent = words;
     });
-    header.append(heading);
-    if (first && (count > 1 || !externalAgentLink)) {
-      const label = count === 1 ? 'Agent view ›' : `+${count - 1} more ›`;
-      const button = element(doc, 'button', 'agent-card-wait-link', label);
-      button.type = 'button';
-      button.onclick = () => openAgent(row, { waiting: first.root_id, opener: button });
-      header.append(button);
-    }
     panel.append(header);
     if (receipt) {
       const status = element(doc, 'p', 'agent-card-wait-receipt');
       status.setAttribute('role', 'status');
       if (receipt.timer === null) status.textContent = 'Reading the next wait…';
-      else status.append(`✓ ${receipt.words} · You · `, timeNode(receipt.at, doc));
+      else {
+        const sent = timeNode(receipt.at, doc);
+        delete sent.dataset.ms;
+        sent.textContent = 'just now';
+        status.append(`✓ ${receipt.words} · You · `, sent);
+      }
       panel.append(status);
       focus(heading);
       return;
@@ -721,9 +760,15 @@ export class AgentCardWaits {
     if (!first) { focus(heading); return; }
 
     const begin = () => {
-      const focused = panel.contains(doc.activeElement);
+      const active = doc.activeElement;
+      const ownedFocus = panel.contains(active);
+      const action = {};
+      this.latestActions.set(row.actor_id, action);
       return words => {
-        if (!page.current() || this.disposed) return;
+        if (!page.current() || this.disposed || this.latestActions.get(row.actor_id) !== action) return;
+        // Disabling the acted-on chip can move focus to the document body.
+        const focused = ownedFocus && (doc.activeElement === active ||
+          (doc.activeElement === doc.body && (active.disabled || !active.isConnected)));
         const previous = this.receipts.get(row.actor_id);
         if (previous?.timer != null) this.win.clearTimeout(previous.timer);
         const result = { source, words, at: Date.now(), timer: null };
@@ -737,22 +782,17 @@ export class AgentCardWaits {
         void page.reload().catch(() => {});
       };
     };
-    const written = first.kind === 'message' || (first.kind === 'ask' && !first.options?.length);
-    const path = written ? element(doc, 'button', 'agent-card-wait-link agent-card-wait-message')
-      : element(doc, 'p', 'agent-card-wait-source');
-    if (written) {
-      path.type = 'button';
-      path.onclick = () => openWaiting(source);
-      const words = element(doc, 'span', 'agent-card-wait-source');
-      words.append(nameOf(first.author_id), ' · ', timeNode(first.sent_ms, doc), ' · ', first.text);
-      path.append(words);
-    } else path.append(...inlineNodes(first.text, { doc }));
-    path.title = path.textContent;
-    panel.append(path);
     const current = () => page.current() && panel.isConnected && entry.waitKey === key;
+    const waitRow = forYouRow(doc, first, () => {
+      if (current()) openWaiting(source, { dossier: source === first.root_id, question: Boolean(first.ask_id) });
+    });
+    entry.waitOpen = waitRow.querySelector('.agent-card-wait-open');
+    const actions = element(doc, 'div', 'agent-card-wait-actions');
+    waitRow.append(actions);
+    panel.append(waitRow);
     const context = { viewer: reader, topicId, current, nameOf, replyAfterEdit: true };
     if (first.kind === 'preview') {
-      const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
+      const button = element(doc, 'button', 'cover-answer cover-accept agent-card-wait-primary', 'Accept');
       const status = element(doc, 'span', 'cover-answer-status');
       status.setAttribute('role', 'status');
       button.type = 'button';
@@ -766,19 +806,30 @@ export class AgentCardWaits {
         } catch (error) { status.textContent = error.message; }
         finally { button.disabled = false; }
       };
-      panel.append(button, status);
+      actions.append(button, status);
     } else {
-      const reload = () => {
-        if (page.current()) void page.reload().catch(() => {});
-      };
-      const choices = first.go_ahead ? coverAnswers(doc, first, { ...context, answering: () => reload })
-        : choiceControls(doc, first, { ...context, committing: () => reload });
-      if (choices) panel.append(choices);
-      else {
-        const actions = element(doc, 'div', 'agent-card-wait-actions');
-        const button = element(doc, 'button', 'ask-choice-chip', '↩ Reply');
+      const choices = first.go_ahead
+        ? coverAnswers(doc, first, { ...context, answering: () => {
+          const recorded = begin();
+          return (receipt, answer) => {
+            if (receipt?.status === 'committed') recorded(answer === 'yes' ? 'Go ahead' : 'Don’t');
+          };
+        } })
+        : choiceControls(doc, first, { ...context, committing: () => {
+          const recorded = begin();
+          return receipt => recorded(receipt.result.choice.option);
+        } });
+      if (choices) {
+        waitRow.classList.add('agent-card-wait-question');
+        actions.append(choices);
+      } else {
+        const button = element(doc, 'button', 'ask-choice-chip agent-card-wait-primary', '↩ Reply');
         button.type = 'button';
-        button.onclick = () => { if (current()) reply(source, button, entry.waitReplyHost); };
+        button.onclick = () => {
+          if (!current()) return;
+          this.latestActions.delete(row.actor_id);
+          reply(source, button, entry.waitReplyHost);
+        };
         actions.append(button);
         if (first.can_thumb) {
           const thumb = element(doc, 'button', 'ask-choice-chip', '👍');
@@ -800,11 +851,11 @@ export class AgentCardWaits {
           entry.waitReplyHost = element(doc, 'div', 'agent-card-wait-reply');
           entry.waitReplyHost.tabIndex = -1;
         }
-        panel.append(actions, entry.waitReplyHost);
+        panel.append(entry.waitReplyHost);
       }
     }
     if (first.more_here > 0) {
-      const more = element(doc, 'button', 'agent-card-wait-link', `+${first.more_here} more here ›`);
+      const more = element(doc, 'button', 'agent-card-wait-link agent-card-all', `+${first.more_here} more here ›`);
       more.type = 'button';
       more.onclick = () => openWaiting(first.root_id);
       panel.append(more);
@@ -819,5 +870,6 @@ export class AgentCardWaits {
     this.disposed = true;
     for (const receipt of this.receipts.values()) this.win.clearTimeout(receipt.timer);
     this.receipts.clear();
+    this.latestActions.clear();
   }
 }
