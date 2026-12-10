@@ -5526,7 +5526,10 @@ function learnQuestionState({ message_id, question }) {
   if (item) item.question = known;
   const source = registry.current?.source;
   if (source?.source_ref?.kind === 'message' && source.source_ref.id === message_id) {
-    source.question = known; reader.paintOrigin(source); reader.paintChoice();
+    const wasAnswering = source.question?.can_answer_by_reply === true;
+    source.question = known;
+    reader.paintOrigin(source);
+    if (wasAnswering !== (known.can_answer_by_reply === true)) reader.paintChoice();
   }
   const card = cardIn(messageEntries.get(message_id)), author = card?.querySelector('.message-author');
   if (author && item) {

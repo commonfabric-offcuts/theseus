@@ -218,7 +218,7 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     chip.disabled = readOnly || Boolean(why);
     // Why a choice is greyed out is part of its name, as words a screen reader says after it.
     const label = value === 'ask' && asker ? `Ask ${asker} back (keeps the question open)` : WORDS[value];
-    if (chip.textContent !== label) chip.textContent = label;
+    if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
     chip.title = why;
     if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
   }
