@@ -2049,10 +2049,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   font-weight: 650;
 }
 @media (max-width: 760px) {
-  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) {
-    flex-wrap: nowrap;
-    column-gap: .3rem;
-  }
+  [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) { column-gap: .3rem; }
   [data-rails] #main .eyebrow-row:has(> .for-you-chip:not([hidden])) > #workspace-name {
     min-inline-size: 0;
     margin-inline-start: -.3rem;

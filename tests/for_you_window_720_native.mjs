@@ -15,6 +15,7 @@ const cases = [
   { label: 'phone-light', launcher: webkit, width: 390, scheme: 'light' },
   { label: 'phone-dark', launcher: webkit, width: 390, scheme: 'dark' },
   { label: 'phone-360', launcher: webkit, width: 360, scheme: 'light' },
+  { label: 'phone-320', launcher: webkit, width: 320, scheme: 'light' },
   { label: 'phone-coarse', launcher: webkit, width: 834, scheme: 'light' },
 ];
 const separated = (one, other) => one.y + one.height <= other.y || other.y + other.height <= one.y ||
@@ -65,10 +66,32 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         const { controls, row } = header;
         assert.ok(controls[0].label.includes('Outcomes') && controls[2].label.includes('Pipeline & pages'));
         assert.ok(controls.every(control => control.fits && control.height >= 44 &&
-          Math.abs(control.y - controls[0].y) < 1 && control.x >= row.left - 1 &&
-          control.x + control.width <= row.right + 1), JSON.stringify(header));
+          control.x >= row.left - 1 && control.x + control.width <= row.right + 1), JSON.stringify(header));
+        if (width >= 360) {
+          assert.ok(controls.every(control => Math.abs(control.y - controls[0].y) < 1), JSON.stringify(header));
+        }
       }
       await page.screenshot({ path: join(output, label + '-chip.png') });
+      if (width === 360) {
+        const fitsWithBadges = await chip.evaluate(button => {
+          const row = button.parentElement;
+          const badges = Array.from(row.querySelectorAll(':is(#rail-open, #things-open) .unread-count'));
+          const saved = badges.map(badge => [badge.hidden, badge.textContent]);
+          for (const badge of badges) {
+            badge.hidden = false;
+            badge.textContent = '120';
+          }
+          const fits = Array.from(row.querySelectorAll('#rail-open, .for-you-chip, #things-open')).every(control => {
+            const bounds = control.getBoundingClientRect();
+            return bounds.right <= innerWidth && control.clientWidth >= control.scrollWidth;
+          });
+          badges.forEach((badge, index) => {
+            [badge.hidden, badge.textContent] = saved[index];
+          });
+          return badges.length === 2 && fits;
+        });
+        assert.ok(fitsWithBadges, 'the top bar wraps within the viewport when both unread badges are wide');
+      }
 
       await chip.tap();
       const sheet = page.locator('#for-you-sheet');
