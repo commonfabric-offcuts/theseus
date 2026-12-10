@@ -181,6 +181,7 @@ try {
         save.resolve();
       }
       await sheet.getByText(savedWords, { exact: true }).waitFor();
+      await page.unroute('**/api/command');
       await sheet.getByRole('button', { name: close }).click();
 
       const target = page.locator(`#rail a[data-topic-id="${destination}"]`).first();
@@ -209,15 +210,20 @@ try {
     await sheet.getByRole('button', { name: 'This page' }).click();
     await sheet.getByText('Open page ›', { exact: true }).click();
     await page.waitForURL(url => url.searchParams.get('cards') === id);
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.waitForLoadState('networkidle');
 
     await page.goto(origin + '/?workspace=w1');
     await page.locator(`#outcome-references-list .reference[data-id="${outcomeId}"]`).click();
     await sheet.getByText('Notebook on the outcome page.', { exact: true }).waitFor();
     assert.equal(await sheet.evaluate(node => node.matches(':modal')), width === 1100);
     assert.equal(await sheet.evaluate(node => node.classList.contains('notebook-docked')), width === 1280);
+    await sheet.getByRole('button', { name: close }).click();
+    await page.waitForLoadState('networkidle');
     await page.goto(origin + '/?workspace=w1&page=' + outcomeId);
     await sheet.getByText('Notebook on the outcome page.', { exact: true }).waitFor();
     assert.equal(await sheet.evaluate(node => node.matches(':modal')), width === 1100);
+    await page.waitForLoadState('networkidle');
     assert.deepEqual(faults, []);
     report.push({ width, mode, firstHandoff: true, transfer: width === 1280, fullPage: true });
     await context.close();

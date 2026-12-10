@@ -262,8 +262,8 @@ try {
       assert.ok(await order(garden) > await order(second));
       assert.ok(await order(garden) > await order(picture));
       await garden.getByRole('button', { name: 'Close, keeping your writing' }).click();
-      await second.getByRole('button', { name: 'Close, keeping your writing' }).click();
       await picture.getByRole('button', { name: 'Close window' }).click();
+      await second.getByRole('button', { name: 'Close, keeping your writing' }).click();
       if (layout === 'paper') {
         await row(one).click();
         await popSheet(page);
