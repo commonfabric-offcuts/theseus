@@ -9,6 +9,7 @@ import { shownTime, timeNode } from './times.mjs';
 
 const LIMIT = 6;
 const MIN_RESIZE_HEIGHT = 160;
+const RESIZE_DRIFT = 2;
 const LIFETIME = 30 * 24 * 60 * 60 * 1000;
 const DESKTOP = '(min-width: 761px) and (any-pointer: fine)';
 const clamp = (value, first, last) => Math.min(Math.max(value, first), Math.max(first, last));
@@ -1092,7 +1093,15 @@ export class MessageWindows {
     const { index, box, resize, x, y, height, dx, dy } = this.gesture;
     if (resize) {
       index.width = Math.min(box.width + dx, this.win.innerWidth - Math.max(0, x) - 8);
-      index.height = dy ? clamp(box.height + dy, MIN_RESIZE_HEIGHT, this.win.innerHeight - Math.max(0, y) - 8) : height;
+      // Ignore tiny vertical drift while moving the corner sideways.
+      const vertical = Math.abs(dy) <= RESIZE_DRIFT && Math.abs(dx) > Math.abs(dy) ? 0 : dy;
+      this.gesture.resizeVertical = vertical;
+      const room = this.win.innerHeight - Math.max(0, y) - 8;
+      // A downward drag starts at the remembered ceiling when content or
+      // viewport room made the window shorter. Upward starts at its edge.
+      if (vertical > 0) index.height = clamp(Math.max(box.height, height ?? 0) + vertical,
+        MIN_RESIZE_HEIGHT, Math.max(room, height ?? 0));
+      else index.height = vertical < 0 ? clamp(box.height + vertical, MIN_RESIZE_HEIGHT, room) : height;
       this.size(index);
     } else this.position(index, x + dx, y + dy, false, box);
   }
@@ -1101,12 +1110,12 @@ export class MessageWindows {
     if (this.gesture?.pointer !== pointer) return;
     if (this.frame) { this.win.cancelAnimationFrame(this.frame); this.drag(); }
     if (this.gesture.active) {
-      const { index, resize, dy } = this.gesture;
+      const { index, resizeVertical } = this.gesture;
       this.dragClick = pointer;
       index.panel.classList.remove('message-window-dragging');
-      if (resize && dy) {
-        // Save the height the corner actually reached. Short contents can
-        // fit below the drag minimum without giving a tall window that limit.
+      if (resizeVertical < 0) {
+        // A deliberate shrink saves the height the corner reached. Natural
+        // fit and downward drags above short content leave that ceiling alone.
         const fitted = Math.max(MIN_RESIZE_HEIGHT, Math.ceil(index.panel.getBoundingClientRect().height));
         if (fitted < index.height) {
           index.height = fitted;

@@ -186,6 +186,11 @@ try {
       }
       const shorter = await geometry(longPanel);
       assert.ok(shorter.height < preferred.height - 80, JSON.stringify(shorter));
+      await resize(longPanel, -50, 0);
+      const narrowPanel = await geometry(longPanel);
+      await resize(longPanel, 28, 1);
+      const widerPanel = await geometry(longPanel);
+      bounds(widerPanel.width, narrowPanel.width + 28, 'the corner widens the short window');
       await edit(longWords, 2);
       await body.getByText(/Field report 1\./).first().waitFor({ state: 'attached' });
       bounds((await geometry(longPanel)).height, preferred.height, 'a growing edit stops at the remembered height');
