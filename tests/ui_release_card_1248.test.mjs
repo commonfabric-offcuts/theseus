@@ -179,14 +179,22 @@ test('1248 actual App messageEdited retains open Reader words until its offered 
     reader.drawSource(first.body); reader.redrawSource = () => reader.drawSource(first.body);
     const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
     const start = app.indexOf('async function messageEdited('), end = app.indexOf('// Each card whose marks', start);
+    const events = [];
+    const registry = { current: p, isSourceCurrent: value => value === p, cancelOpen: () => events.push('cancelled') };
     const edited = runInNewContext(app.slice(start, end) + '\nmessageEdited', {
       refreshDossierHeads() {}, shell: { messageEdited() {} }, views: { refresh: async () => true, messages: new Map([[id, next]]) },
-      attention: null, registry: { current: p, isSourceCurrent: value => value === p }, reader, messageEdit: null,
+      status: words => events.push(words), attention: null, registry, reader, messageEdit: null,
       revisionOf: value => value.revision, deferReleaseCard, deferFencePaint });
     await edited('edit:' + id, 2, async () => next, () => true);
     assert.equal(first.revision, 1, 'open Reader retains the displayed source revision'); assert.equal(drawnText(f.host), item().body);
     const button = parent.querySelector('button'); assert.equal(button.hidden, false); button.listeners.click(event());
     assert.equal(first.revision, 2); assert.equal(drawnText(f.host), next.body); assert.equal(field.value, 'Later private writing');
+
+    registry.current = null;
+    reader.pendingSource = { source: next };
+    reader.finishClose = () => { reader.dialog.open = false; reader.pendingSource = null; events.push('closed'); };
+    await edited('edit:' + id, 3, async () => next, () => true);
+    assert.deepEqual(events, ['cancelled', 'closed', 'This message was edited. Open it again for the new words.']);
   } finally { globalThis.document = previous; }
 });
 

@@ -985,13 +985,13 @@ export class OutlineRail {
         return denied;
       },
       painted: () => { outcome.fold.soon(); this.publishTopics(); this.scheduleSnapshot(); },
-      read: async args => {
+      read: async (args, openingTrigger) => {
         const run = this.run;
         let conversation;
         const view = async (name, query) => {
           if (run !== this.run) throw new Superseded();
           if (this.handles?.topicRail === outcome.rail && this.handles.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
-          const answer = await this.read(name, query, 'foreground', () => run === this.run);
+          const answer = await this.read(name, query, 'foreground', () => run === this.run, openingTrigger);
           if (run !== this.run) throw new Superseded();
           return answer;
         };

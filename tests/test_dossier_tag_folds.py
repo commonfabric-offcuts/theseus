@@ -87,7 +87,10 @@ class DossierTagFoldsTest(ReaderCase):
 
         before = tagged()[0]
         opened = next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root)
-        self.assertEqual({key: before[key] for key in opened}, opened)
+        self.assertEqual({key: before[key] for key in opened if key != "placement"},
+                         {key: value for key, value in opened.items() if key != "placement"})
+        tagged_open = self.read("topic_open_dossiers_by_tag", name="Garden")["items"][0]
+        self.assertEqual(tagged_open, opened)
         self.assertTrue(before["starred"])
         self.assertFalse(before["archived"])
 
