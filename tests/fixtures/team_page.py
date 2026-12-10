@@ -409,11 +409,15 @@ def main():
                     case.topic(topic, "Preview review")
                     source = case.post("A revised preview", ms=now, topic=topic, actor="agent-a",
                                        divergence_reason="A separate review.")
-                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                    root = source
+                    if request.get("delivered_in_reply"):
+                        source = case.post("The revised preview is ready.", ms=now + 1, topic=topic, actor="agent-a",
+                                           reply_to=root, reply_without_quote="This is the preview for the review.")
+                    cover = case.store.view("agent-a", "dossier_cover", {"message_id": root})
                     case.committed(case.command("stack.cover",
                         {"payload": {"text": "Review the revised preview", "kind": "preview", "message_id": source}},
                         {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
-                    answer = {"source": source, "topic": topic}
+                    answer = {"source": source, "root": root, "topic": topic}
                 elif request["method"] == "agent-question-private-wait":
                     now = int(time.time() * 1000)
                     root = case.post("Private planning", ms=now, addressees=["agent-a"], whisper=True)

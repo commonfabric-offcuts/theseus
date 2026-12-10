@@ -255,7 +255,6 @@ export class ForYouWindow {
 
   drawRow(item) {
     const { doc, reader, nameOf } = this, { wait, topic_id: topic, title } = item;
-    const source = waitSource(item);
     const place = node(doc, 'span', 'for-you-place');
     const pill = node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
     const color = this.colorOf(wait.author_id);
@@ -316,7 +315,7 @@ export class ForYouWindow {
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
     link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
-    const target = { ...topicTarget(topic, source), land: wait.ask_id ? 'question' : 'dossier' };
+    const target = { ...topicTarget(topic, wait.ask_id ?? item.root_id), land: wait.ask_id ? 'question' : 'dossier' };
     link.href = routeHref(target);
     link.onclick = event => {
       if (!plainClick(event)) return;

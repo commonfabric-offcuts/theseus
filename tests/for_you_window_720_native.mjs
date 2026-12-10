@@ -24,9 +24,10 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
   try {
     const { origin } = await fixture.control({ method: 'ready' });
     const { first, other, go } = await fixture.control({ method: 'agent-card-waits' });
-    const { source: distant } = await fixture.control({ method: 'agent-question-distant-preview' });
-    const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme: scheme,
+    const distant = await fixture.control({ method: 'agent-question-distant-preview', delivered_in_reply: true });
+    const context = await browser.newContext({ viewport: { width, height: 880 }, colorScheme: scheme,
       hasTouch: phone, reducedMotion: 'reduce' });
+    const page = await context.newPage();
     page.setDefaultTimeout(15000);
     const errors = [], reads = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -45,6 +46,29 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       results.push({ label, reads });
       continue;
     }
+    const destination = await context.newPage();
+    destination.setDefaultTimeout(15000);
+    try {
+      await destination.goto(origin + '/?topic=t1');
+      const incoming = destination.locator('.for-you-window');
+      await incoming.locator('.floating-window-title').click();
+      const link = incoming.locator(`[data-dossier="${distant.root}"] a.for-you-dossier`);
+      assert.notEqual(distant.source, distant.root);
+      const href = new URL(await link.getAttribute('href'), origin);
+      assert.equal(href.searchParams.get('message'), distant.root, 'the footer uses the dossier root of the preview reply');
+      assert.equal(href.searchParams.get('land'), 'dossier');
+      const opened = destination.waitForResponse(response => {
+        if (!response.url().endsWith('/api/view')) return false;
+        const read = response.request().postDataJSON();
+        return read?.name === 'topic_messages' && read.args?.topic_id === distant.topic &&
+          read.args.dossier_id === distant.root;
+      });
+      await link.click();
+      const slice = await (await opened).json();
+      assert.ok(slice.items.some(item => item.id === distant.source), 'the dossier jump loads the delivered reply');
+      await destination.locator(`#messages .reply-stack[data-stack="${distant.root}"]`).waitFor();
+    } finally { await destination.close(); }
+    await page.bringToFront();
     if (label === 'paper-dark') await page.getByRole('button', { name: 'Paper', exact: true }).click();
     const title = panel.locator('.floating-window-title');
     const row = root => panel.locator(`[data-dossier="${root}"]`);
@@ -111,7 +135,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
     await cleared(row(payload), /Accept/, '✓ Accepted');
     await count(2);
-    await cleared(row(distant), /Accept/, '✓ Accepted');
+    await cleared(row(distant.root), /Accept/, '✓ Accepted');
     await count(1);
     const last = row(other);
     await last.getByRole('button', { name: 'Reply…', exact: true }).click();
@@ -142,7 +166,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     assert.equal(await row(fresh.go).count(), 0, 'the current feed dossier disappears from the window');
     assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
     assert.deepEqual(errors, []);
-    results.push({ label, initialWaits: 5, settled: 5, reads: reads.length });
+    results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length });
   } finally {
     await browser.close();
     child.stdin.end();
