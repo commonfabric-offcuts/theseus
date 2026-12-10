@@ -765,7 +765,7 @@ function writingViewportResized() {
 
 function writingPlaceScrolled(target) {
   const place = activeWritingPlace();
-  if (!place || target && (place.body ? target !== place.port : target !== document && target !== window)) return;
+  if (!place || (place.body ? target !== place.port : target !== document && target !== window)) return;
   const { port, scrollTop, scrollEnd } = place;
   if (Math.abs(port.scrollTop - scrollTop) <= 1) return;
   if (writingViewportResized()) return;
@@ -2252,7 +2252,7 @@ function releaseTopArrivals(absorb = false) {
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
-  if (!anchorDepth) writingPlaceScrolled();
+  if (!anchorDepth) writingPlaceScrolled(document);
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const paintHeld = () => {
@@ -2549,7 +2549,7 @@ function watchListAnchor() {
   const list = $('messages'), main = $('main'), observed = new Set();
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
-    writingPlaceScrolled();
+    writingPlaceScrolled(document);
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
     if (changed) restoreListAnchor(saved);

@@ -8,6 +8,7 @@ const [output, selected = '.*'] = process.argv.slice(2);
 const reportOnly = process.argv.includes('--report-only');
 const longTrial = process.argv.includes('--long');
 const keyboardTrial = process.argv.includes('--keyboard-layout');
+const windowLayoutTrial = process.argv.includes('--window-layout');
 await mkdir(output, { recursive: true });
 const playwright = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const engine = process.env.AIM_ENGINE ?? 'chromium';
@@ -238,6 +239,37 @@ try {
               assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'the hold survives ten seconds and a cover repaint');
             }
             if (keyboardTrial && order === 'receipt-first') await dismissKeyboard(page, target, before, label, true);
+            if (windowLayoutTrial) {
+              const body = panel.locator('.message-window-body');
+              await body.evaluate(port => {
+                const above = port.ownerDocument.createElement('div');
+                above.dataset.testWindowRow = '';
+                above.style.cssText = 'flex:none;height:320px;overflow-anchor:none';
+                port.prepend(above);
+              });
+              await nextPaint(page);
+              const layout = await body.evaluate(port => {
+                const row = port.querySelector('[data-test-window-row]');
+                const before = port.scrollTop;
+                const anchor = getComputedStyle(port).overflowAnchor;
+                row.style.height = '416px';
+                return { before, after: port.scrollTop, anchor };
+              });
+              await nextPaint(page);
+              // This second change leaves the writing hold as the only
+              // positioning owner, so browser anchoring cannot hide its loss.
+              await body.evaluate(port => {
+                port.style.overflowAnchor = 'none';
+                port.querySelector('[data-test-window-row]').style.height = '488px';
+              });
+              await nextPaint(page);
+              const after = await measure(target);
+              console.log(JSON.stringify({ label, action: 'window layout', layout, before, placed, after }));
+              assert.equal(layout.anchor, 'auto');
+              assert.ok(layout.after - layout.before > 80, 'Chromium anchored the window during layout');
+              assert.ok(Math.abs(localTop(after) - localTop(before)) <= 2, 'window layout keeps the sent card in place');
+              await page.screenshot({ path: join(output, label + '-after-layout.png') });
+            }
             if (keyboardTrial || lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
               const scrollSurface = surface === 'feed' ? feed : panel.locator('.message-window-body');
               const offsets = await scrollSurface.evaluate((element, { feed, layout }) => {
