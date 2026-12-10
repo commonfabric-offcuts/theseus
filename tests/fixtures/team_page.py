@@ -159,6 +159,16 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-agents-730" in sys.argv:
+                case.sql("UPDATE topics SET title=? WHERE id='t1'", ("A long topic title about the workshop. " * 9,))
+                now = int(time.time() * 1000)
+                for actor, words in [("relay", "Would you read the visitor’s note?"),
+                                     ("visitor", "Please check this topic-only sample.")]:
+                    case.post(words, ms=now, actor=actor, intent="ask", addressees=["owner"],
+                              divergence_reason="Separate roster fixture.",
+                              ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                                  {"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                   "default": "Later", "reason": None}]})
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
@@ -502,6 +512,21 @@ def main():
                                          actor="agent-a", addressees=["owner"], intent="tell")
                     seq, = case.sql("SELECT seq FROM messages WHERE id=?", (identity,))[0]
                     answer = {"message": identity, "seq": seq}
+                elif request["method"] == "topic-visitor-sent":
+                    body, names, topic = case.sql("SELECT body,addressees,topic_id FROM messages WHERE id=?", (request["message_id"],))[0]
+                    answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
+                elif request["method"] == "topic-visitor-membership":
+                    revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
+                    answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},
+                                                         {"topic_id": "t1"}, {"topic_revision": revision}))
+                elif request["method"] == "topic-visitor-new-question":
+                    words = "Can you also read the visitor’s follow-up?"
+                    answer = case.post(words, ms=int(time.time() * 1000), actor="relay", intent="ask", addressees=["owner"],
+                                       divergence_reason="Separate roster fixture.", ask_wait={"root_id": None, "cover_revision": 0,
+                                       "questions": [{"actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                                      "default": "Later", "reason": None}]})
+                elif request["method"] == "topic-visitor-question":
+                    answer, = case.sql("SELECT id FROM messages WHERE topic_id='t1' AND author_id='relay' AND intent='ask'")[0]
                 elif request["method"] == "topic-visitor-post":
                     root, = case.sql("SELECT id FROM messages WHERE topic_id='t1' ORDER BY seq LIMIT 1")[0]
                     identity = case.post("A note from the visiting agent.", ms=int(time.time() * 1000),

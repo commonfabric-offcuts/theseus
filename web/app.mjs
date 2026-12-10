@@ -97,7 +97,7 @@ import { paintReplyLine } from './replies.mjs';
 import { placeNewLine } from './unanswered.mjs';
 import { betweenOthers, foldCard, cardIn, foldedWordsRevision, paintFold, paintFoldWords, paintOwnNoteFold, opened } from './fold.mjs';
 import { MessageEditWriting, messageEditStore, mayEdit, revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { MessageEdit, focusMessageEdit, messageEditPoint, selectMessageParagraph } from './message-edit.mjs';
+import { MessageEdit, focusMessageEdit, messageEditPoint } from './message-edit.mjs';
 import { ownWithdrawnQuestion, withdrawalItem, paintWithdrawal, Withdrawals, learnWithdrawal } from './question-withdrawal.mjs';
 import { removalItem, paintRemoval, readRemoval, Removals } from './message-removal.mjs';
 import { cardClass, paintCardColor, defaultColor, messageColor, paneClass } from './author-colors.mjs';
@@ -122,6 +122,7 @@ import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
 import { WorkThroughPage } from './work-through.mjs';
 import { NotebookPage } from './notebook-page.mjs';
+import { NotebookWindows } from './notebook-windows.mjs';
 import { NotebookRailMenu } from './notebook-rail-menu.mjs';
 import { notebookTransferDrag } from './notebook-transfer-drag.mjs';
 import { NotebookSheet, notebookDockWanted, returning as notebookReturning } from './notebook-sheet.mjs';
@@ -140,6 +141,7 @@ import { NotebookStarts } from './notebook-start.mjs';
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { MessageWindows } from './message-windows.mjs';
 import { ImageWindows } from './image-windows.mjs';
+import { keepWindowScroll } from './window-scroll.mjs';
 import { configureImageWindows, openImageTab } from './image-window-links.mjs';
 import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
@@ -186,14 +188,16 @@ import { showLine, lineText } from './lines.mjs';
 // move in place has ended finds its own elements still, so work it had under
 // way lands there and never on the page that followed it.
 let retired = null, notebookSheet = null, outcomeColorPicker = null, outcomeTitle = null, mentionNotices = null, dossierTags = null;
+let notebookWindows = null;
 const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
+keepWindowScroll($('message-windows'), $('reader'));
 // The901 shell restores the foot and separator from copies for each run.
 railDensity();
 const node = (tag, text, className) => {
@@ -1632,9 +1636,9 @@ async function checkReplyTarget(editor, presentation, host,
     if (checkingReplyTarget === current) checkingReplyTarget = null;
   }
 }
-// Foreign and read-only cards keep their existing reply and Reader gestures.
-// An editable card can act on the native double-click directly.
-let editBodyClick = null, editPointer = null;
+// Own editable words act on a plain mouse release. Foreign and read-only
+// cards keep their reply and Reader gestures.
+let editBodyClick = null, editPointer = null, openingWordEdit = null;
 const editClickControl = target => {
   const control = target?.closest?.('a, button, input, textarea, select, img, [contenteditable], [role="button"], .image-thumb, .feed-fence-copy, .message-bar, .stack-head, .fold-line, .replied-mark, .note-corner, .cover-refresh-glyph, .stack-new-action');
   // The card itself has role=button for Space; its body is still the body.
@@ -1650,10 +1654,54 @@ const cardEditWords = target => {
   const words = target?.closest?.('.message-preview');
   return words?.parentElement?.classList.contains('message-card') && !editClickControl(target) ? words : null;
 };
+const messageEditShowing = () => Boolean(messageEdit?.host || reader?.editing);
+
+function editOwnWords(event, cardWords) {
+  const previous = openingWordEdit;
+  if (retired || !reader || !bootstrap || event.defaultPrevented || event.detail < 1 ||
+      messageEdit && (!previous || messageEditShowing())) return false;
+  const presentation = reader.dialog.open ? readerTextEdit(event) : null;
+  const words = presentation ? reader.sourceBody : cardWords;
+  if (!words) return false;
+  const id = presentation ? presentation.source.source_ref.id : words.parentElement.dataset.id;
+  if (!presentation && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return false;
+  const point = messageEditPoint(words, event.clientX, event.clientY);
+  if (!point) return false;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  window.getSelection?.()?.removeAllRanges();
+  if (editPointer.hadSelection) {
+    if (presentation) reader.disarm();
+    return true;
+  }
+  if (previous?.words === words && previous.point.selectWord && previous.point.gesture === readingGesture) return true;
+
+  point.gesture = readingGesture;
+  const opening = openingWordEdit = { words, point };
+  opening.work = run(async () => {
+    if (previous) await previous.work;
+    if (openingWordEdit !== opening || readingGesture !== point.gesture) return;
+    if (!presentation) await editMessageInCard(id, point);
+    else if (registry.isSourceCurrent(presentation)) await editMessage(id, $('reader-menu'), point);
+  }).finally(() => {
+    if (openingWordEdit === opening) openingWordEdit = null;
+  });
+  return true;
+}
+
+function finishSecondEditPress(accept) {
+  const pending = openingWordEdit, press = pending?.press;
+  if (!press) return;
+  if (accept) pending.point.selectWord = true;
+  else pending.point.gesture = press.previousGesture;
+  pending.press = null;
+  pending.point.release = null;
+  press.finish();
+}
 function editAfterClicks(runEdit, words, abandoned) {
   const gesture = readingGesture;
   window.setTimeout(() => {
-    if (readingGesture === gesture && words.isConnected && !retired && !messageEdit) runEdit();
+    if (readingGesture === gesture && words.isConnected && !retired && !messageEditShowing()) runEdit();
     else abandoned?.();
   }, editClickDelay);
 }
@@ -1667,33 +1715,64 @@ const editClickMatches = event => {
     (!first.shown || cardReplies?.shown(first.id));
 };
 document.addEventListener('pointerdown', event => {
-  editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false };
-  if (!['mouse', 'touch'].includes(event.pointerType)) editBodyClick = null;
+  finishSecondEditPress(false);
+  editPointer = { type: event.pointerType, id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false,
+    hadSelection: window.getSelection?.()?.isCollapsed === false };
+  if (event.pointerType !== 'touch') editBodyClick = null;
 }, true);
 for (const kind of ['pointermove', 'pointerup']) document.addEventListener(kind, event => {
-  if (editPointer?.id === event.pointerId && Math.hypot(event.clientX - editPointer.x, event.clientY - editPointer.y) > 4) editPointer.dragged = true;
+  if (editPointer?.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - editPointer.x, event.clientY - editPointer.y) > 4) editPointer.dragged = true;
+  const pending = openingWordEdit;
+  if (editPointer.dragged) finishSecondEditPress(false);
+  else if (kind === 'pointerup' && pending?.press) {
+    const accept = plainPointerClick(event) && pending.words.contains(event.target) && !editClickControl(event.target);
+    finishSecondEditPress(accept);
+  }
 }, true);
-document.addEventListener('pointercancel', () => { editBodyClick = null; }, true);
-document.addEventListener('keydown', () => { editBodyClick = null; }, true);
+document.addEventListener('pointercancel', event => {
+  editBodyClick = null;
+  if (editPointer?.id !== event.pointerId) return;
+  editPointer.dragged = true;
+  finishSecondEditPress(false);
+}, true);
+document.addEventListener('keydown', () => {
+  editBodyClick = null;
+  finishSecondEditPress(false);
+}, true);
+window.addEventListener('blur', () => finishSecondEditPress(false));
+// Core may reply before the second press is released. Preserve native
+// selection until release, then carry only a completed double-click into Edit.
+document.addEventListener('mousedown', event => {
+  const pending = openingWordEdit;
+  if (!pending || event.defaultPrevented || event.detail !== 2 || !desktopTextClick(event) ||
+      pending.point.gesture + 1 !== readingGesture || !pending.words.contains(event.target) ||
+      editClickControl(event.target) || !messageEditPoint(pending.words, event.clientX, event.clientY)) return;
+  const previousGesture = pending.point.gesture;
+  pending.point.release = new Promise(finish => { pending.press = { finish, previousGesture }; });
+  pending.point.gesture = readingGesture;
+}, true);
 document.addEventListener('click', event => {
-  const teamLink = event.target.closest?.('[data-topic-team]');
+  const teamLink = event.target.closest?.('[data-topic-agent], [data-topic-team]');
   if (teamLink && topic && !retired && !event.defaultPrevented && event.button === 0 &&
       !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-    const member = teamLink.dataset.topicTeam;
+    const member = teamLink.dataset.topicAgent ?? teamLink.dataset.topicTeam;
     event.preventDefault();
     if (member && Object.hasOwn(teamLink.dataset, 'topicAgent')) {
-      run(() => showTopicAgents({ member, opener: teamLink }));
+      run(() => showTopicAgents({ gridMember: member, opener: teamLink }));
       return;
     }
     run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
     return;
   }
-  const words = desktopTextClick(event) && cardEditWords(event.target);
+  const desktop = desktopTextClick(event);
+  const words = desktop && cardEditWords(event.target);
+  if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
     const card = words.parentElement;
     const readyReply = cardReplies?.shown(card.dataset.id);
     const defer = readyReply && !mayEdit(feedMessages().get(card.dataset.id), editRights()) &&
-      !messageEdit && messageEditPoint(words, event.clientX, event.clientY);
+      !messageEditShowing() && messageEditPoint(words, event.clientX, event.clientY);
     if (defer || event.detail > 1) {
       event.stopImmediatePropagation();
       if (defer && event.detail === 1) {
@@ -3115,6 +3194,7 @@ function feedOf() {
     dossierNotice: topic?.kind === 'topic' ? showOpenDossierUndo : null,
     focusOpenHeading: topic?.kind === 'topic' ? () => openDossiers?.focusHeading() : null,
     keptDossierRow: root => openDossiers?.visibleRailRow(root),
+    keptSwipeArrival: root => openDossiers?.beginKeptSwipe(root),
     currentDossier: topic?.kind === 'topic' ? root => openDossiers?.setCurrent(root) : null,
     unsent: id => views?.removals.get(id)?.kind === 'unsent',
     starsChanged: () => {
@@ -3531,38 +3611,50 @@ function participantName(person, label = actorName(person)) {
   return name;
 }
 const topicTeamNames = new Map(), topicTeamBadges = new Map();
-function topicTeamName(person, label) {
+function topicTeamName(person, label, visiting) {
   // Topic participants can belong to another outcome. Use the members the
   // page already reads for addressing before offering a Team destination.
   if (!outcomeMembers) return null;
-  if (!outcomeMembers.some(member => member.actor_id === person.actor_id)) return participantName(person, label);
-  let name = topicTeamNames.get(person.actor_id);
+  const id = person.actor_id;
+  const onTeam = outcomeMembers.some(member => member.actor_id === id);
+  if (!onTeam && person.kind !== 'agent') return participantName(person, label);
+  let name = topicTeamNames.get(id);
   if (!name) {
     name = node('button', label, 'pill-name');
     name.type = 'button';
-    name.dataset.topicTeam = person.actor_id;
-    topicTeamNames.set(person.actor_id, name);
+    topicTeamNames.set(id, name);
   }
+  if (onTeam) name.dataset.topicTeam = id;
+  else delete name.dataset.topicTeam;
   if (name.textContent !== label) name.textContent = label;
+  name.title = person.seat_ended ? 'seat ended' : '';
   if (person.kind === 'agent') {
-    name.dataset.topicAgent = '';
-    if (!topicTeamBadges.has(person.actor_id)) {
+    name.dataset.topicAgent = id;
+    name.toggleAttribute('data-visiting', visiting);
+    name.oncontextmenu = event => {
+      event.preventDefault();
+      if (onTeam) run(() => showTopicAgents({ member: id, opener: name, setup: true }));
+      else run(() => pickColor(id, name, name, person.kind));
+    };
+    if (!onTeam) {
+      name.removeAttribute('data-agent-unread');
+      name.removeAttribute('aria-label');
+      delete name.dataset.agentWaiting;
+      if (!person.seat_ended) name.title = `Open ${label} in Agents`;
+      return name;
+    }
+    if (!topicTeamBadges.has(id)) {
       const badge = node('button', '', 'pill-wait-count');
       badge.type = 'button';
       badge.onclick = () => run(() => {
-        const target = topicAgentWaiting(person.actor_id)?.first_message_id;
+        const target = topicAgentWaiting(id)?.first_message_id;
         if (!target || !closeTopicAgents(false)) return;
         return landOnMessage(target, { question: true, exact: true });
       });
-      topicTeamBadges.set(person.actor_id, badge);
+      topicTeamBadges.set(id, badge);
     }
     paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
-    name.oncontextmenu = event => {
-      event.preventDefault();
-      run(() => showTopicAgents({ member: person.actor_id, opener: name, setup: true }));
-    };
   }
-  if (person.kind !== 'agent' || person.seat_ended) name.title = person.seat_ended ? 'seat ended' : '';
   return name;
 }
 function paintTopicAgentAttention(name, counts) {
@@ -3592,8 +3684,11 @@ function paintTopicAgentAttention(name, counts) {
       if (document.activeElement === badge) name.focus({ preventScroll: true });
     }
   }
-  if (name.title !== 'seat ended') name.title = [`Open ${name.textContent} in Agents`, ...words].join(' · ');
-  if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
+  const visiting = name.hasAttribute('data-visiting') && wait?.count > 0;
+  const visitorTip = visiting ? `${name.textContent} isn't in this topic · ${wait.count} waiting on you here` : '';
+  if (name.title !== 'seat ended') name.title = visitorTip || [`Open ${name.textContent} in Agents`, ...words].join(' · ');
+  if (visitorTip) name.setAttribute('aria-label', visitorTip);
+  else if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
 }
 // Each person in the topic is one pill in their colour: the reader's own is
@@ -5017,7 +5112,7 @@ async function copyPageLink(source, revision, say) {
 // for someone who may write it, Edit page (docs/notebook-writing.md).
 // The message's own acts live here, not in a row under it; on a phone the
 // menu opens as a sheet from the bottom.
-// The Reader's message descriptors also own a body double-click's Edit:
+// The Reader's message descriptors also own Edit from a click on the words:
 // ending that edit keeps the Reader open and returns focus to its own More.
 function readerMessageMenuItems(p) {
   const ref = p?.source?.source_ref, button = $('reader-menu');
@@ -5062,9 +5157,9 @@ function openReaderMenuAt(at = null, host = null) {
       if(key.startsWith('start-'))return notebookStartsOf().show({kind:key.slice(6),source,link:pageLink(source.owner_scope,ref.id),host:$('source-body').parentElement,anchor:button,current:()=>registry.current===p&&!p.sourceUnavailable});
       const opener=p.opener;$('reader-close').click();
       if(await openNotebook(ref.id,{opener})){
-        const page=notebookSheetOf().current;
+        const page=openedNotebook(ref.id);
         if(key==='edit')return;
-        page.menuItems({rail:true}).find(item=>item.key===key&&!item.disabled)?.act();
+        page?.menuItems({rail:true}).find(item=>item.key===key&&!item.disabled)?.act();
       }
     });
     items.push(...notebookReaderMenuItems(source,act,copy));
@@ -5181,9 +5276,9 @@ async function editMessageInCard(id, point = null) {
     !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
     messageEntries.has(id) && mayEdit(feedMessages().get(id), editRights());
   if (!current()) return;
-  const session = messageEdit = { id, doubleClick: point !== null };
+  const session = messageEdit = { id };
   const stillEditing = () => messageEdit === session && current();
-  const ownsOpening = () => stillEditing() && readingGesture === gesture;
+  const ownsOpening = () => stillEditing() && readingGesture === (point?.gesture ?? gesture);
   try {
     let source = feedMessages().get(id);
     if (source.preview) {
@@ -5198,6 +5293,7 @@ async function editMessageInCard(id, point = null) {
     await writing.load();
     if (!ownsOpening()) return;
     await writing.start();
+    if (point?.release) await point.release;
     if (!ownsOpening()) { await writing.abandon({ keepDraft: true }); return; }
 
     let card, view;
@@ -5232,15 +5328,13 @@ async function editMessageInCard(id, point = null) {
     menu?.paintBar();
     session.host = host;
     session.opener = card;
-    session.focusGesture = gesture;
-    host.addEventListener('input', () => { session.doubleClick = false; });
+    session.focusGesture = readingGesture;
     host.addEventListener('click', event => {
       session.focusGesture = readingGesture;
       event.stopPropagation();
     });
     host.addEventListener('keydown', event => {
       session.focusGesture = readingGesture;
-      session.doubleClick = false;
       if (event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault(); event.stopPropagation();
@@ -5276,13 +5370,36 @@ async function editMessage(id, opener, point = null) {
   let store;
   try { store = await messageEditStore({ instance_id: bootstrap.instance_id, actor_id: bootstrap.actor, message_id: id }); }
   catch (error) { reader.notice(error); return; }
-  if (!registry.isSourceCurrent(p) || messageEdit) { store.close(); return; }
+  const ownsOpening = () => shown() && registry.isSourceCurrent(p) && (!point || point.gesture === readingGesture);
+  if (!ownsOpening() || messageEdit) { store.close(); return; }
   const writing = makeMessageEditWriting(id, p.source, store);
   const session = messageEdit = { id, writing, opener, opened, presentation: p };
-  // The edit mode shows only once the words kept on this device are read, and Core opened the session.
-  try { await writing.load(); await writing.start(); } catch (error) { messageEdit = null; writing.close(); reader.notice(error); return; }
-  // The Reader moved on while Core answered: the session it opened is closed again, once.
-  if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
+  const stillOpening = () => messageEdit === session && ownsOpening();
+  const failedOpening = error => {
+    if (stillOpening()) reader.notice(error);
+    if (messageEdit === session) messageEdit = null;
+    writing.close();
+  };
+  // The edit mode shows only once the device draft is read and Core opened the session.
+  if (point) {
+    try {
+      await writing.load();
+      if (stillOpening()) await writing.start();
+      if (point.release) await point.release;
+    } catch (error) { failedOpening(error); return; }
+    // A new gesture supersedes this click, and any draft it found stays kept.
+    if (!stillOpening()) {
+      if (messageEdit === session) messageEdit = null;
+      if (writing.started) await writing.abandon({ keepDraft: true });
+      writing.close();
+      return;
+    }
+  } else {
+    try { await writing.load(); await writing.start(); }
+    catch (error) { failedOpening(error); return; }
+    // The explicit Edit action keeps its existing Reader-close behavior.
+    if (!shown() || !registry.isSourceCurrent(p)) { messageEdit = null; await writing.abandon(); writing.close(); return; }
+  }
   const view = new MessageEdit({ host: $('message-edit'), writing, words: reader.sourceBody, doc: document,
     done: state => run(() => finishEdit(session, state)) });
   reader.notice('');
@@ -5506,9 +5623,9 @@ function paintAgentAttention(counts, paging, commit) {
   paging.agentAttention = counts;
   if (headingChanged && topic) paintHeader(topic);
   for (const name of topicTeamNames.values()) {
-    if (Object.hasOwn(name.dataset, 'topicAgent')) paintTopicAgentAttention(name, counts);
+    if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
   }
-  if (waitsChanged) participantsPanel?.paintPeople();
+  if (waitsChanged) { participantsPanel?.paintPeople(); paintVisitorRecipients(); }
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
   if (waitsChanged) windowAgentCard?.paint();
 }
@@ -6165,7 +6282,7 @@ function placeUpdateStatus(dialog) {
 }
 function updateStatus(state) {
   if (state.kind === 'authority') {
-    imageWindows?.clear();
+    imageWindows?.clear(); notebookWindows?.clear();
     closeWindowAgentCard();
     stackFeed?.cancelArchiveFlights();
     if (reader?.pendingSource) { registry.cancelOpen(); reader.finishClose(); }
@@ -6194,7 +6311,7 @@ async function checkAvailability(read, current, topicDenied = true) {
     closeWindowAgentCard();
     closeTopicAgents(false, true);
     topicUnavailable = true; ++listAccessEpoch;
-    imageWindows?.clear();
+    imageWindows?.clear(); notebookWindows?.clear();
     topicSharedLinks?.refresh({ clear: true });
     dossierHeads?.invalidate();
     openDossiers?.clear();
@@ -6600,7 +6717,7 @@ async function pausePeopleSession(reason) {
   if (!bootstrap?.person || retired) return;
   const first = !api.signedOut;
   api.signedOut = true;
-  imageWindows?.clear();
+  imageWindows?.clear(); notebookWindows?.clear();
   if (reader?.pendingSource) reader.finishClose();
   stopPeopleAdminSessionCheck?.();
   peopleAdminPage?.leave();
@@ -6695,7 +6812,11 @@ function start() {
     if (!retired && document.body.dataset.ready === 'true') {
       const route = shell.route();
       if (['topic', 'conversation', 'team', 'workspace'].includes(route?.kind))
-        window.requestAnimationFrame(() => { if (imageWindowsCurrent()) imageWindowsForPage().restore(); });
+        window.requestAnimationFrame(() => {
+          if (!imageWindowsCurrent()) return;
+          imageWindowsForPage().restore();
+          run(() => notebookWindowsOf().restore());
+        });
     }
   }).catch(error => {
     openingBackground?.cancel();
@@ -6772,7 +6893,7 @@ async function initialize() {
   notebookDeleting=await notebookDeleteUI({doc:document,shell,api,bootstrap,current:()=>!retired&&shell.page===thisRun,
     open:async(id,mode,scope)=>{if(!retired)await openNotebook(id,{mode});}});
   notebookTransferDrag({doc:document,bootstrap,rail:()=>panes.outline?.list,current:()=>!retired&&shell.page===thisRun,
-    perform:async(id,kind,scope)=>{if(!await openNotebook(id)||retired)return;const page=notebookSheet?.current;if(page?.item===id)await page.transferPage(kind,scope);},
+    perform:async(id,kind,scope)=>{if(!await openNotebook(id)||retired)return;await openedNotebook(id)?.transferPage(kind,scope);},
     refused:words=>panes.outline?.menus.notice(words)});
   topicClosing = await topicCloseUI({ doc: document, shell, api, bootstrap,
     open: openDestination, current: () => !retired && shell.page === thisRun });
@@ -7151,15 +7272,27 @@ async function initialize() {
   paintWorkspace(workspace);
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink,
-    visiting: () => {
-      const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
-      return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended &&
-        Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
-    },
+    visiting: topicVisitingAgents,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
-    topicAdd: { title: () => $('workspace-name').textContent, showAll: opener => run(() => showTopicAgents({ opener, outside: true })) },
+    topicAdd: {
+      title: () => $('workspace-name').textContent,
+      showAll: opener => run(() => showTopicAgents({ opener, outside: true })),
+      current: () => topic?.id === topicId && !retired && !topicUnavailable &&
+        !shell.peopleFenced && !api.signedOut && !authorityReviewPending(),
+      changed: () => {
+        topicAgents?.page?.paint();
+        paintVisitorRecipients();
+      },
+      arrived: (id, present) => {
+        const arrivals = topicAgents?.page?.topicRoster?.arrivals;
+        if (present) arrivals?.add(id);
+        else arrivals?.delete(id);
+      },
+    },
     opened: () => refreshMembers(),
-    add: id => setParticipation(id, true), remove: id => setParticipation(id, false), named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
+    add: (id, revision) => setParticipation(id, true, revision),
+    remove: (id, revision) => setParticipation(id, false, revision),
+    named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   teamLink.replaceChildren(glyph('agents', document, 16), node('span', 'Agents'));
   teamLink.onclick = () => {
@@ -7200,7 +7333,8 @@ async function initialize() {
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
-      pages: () => panes.things.notebookPages(topicId), append: (id, job) => notebookSheetOf().appendNote(id, job) },
+      start: (scope, options) => notebookWindowsOf().start(scope, options),
+      pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
     search: {
       scopeName: () => here.title,
       read: (...args) => readPencilSearch(topic.workspace_id, ...args),
@@ -7621,49 +7755,6 @@ async function initialize() {
     openReaderMenuAt({ x: event.clientX, y: event.clientY }, host);
   });
   window.addEventListener('pagehide', cancelReaderHold);
-  const editText = event => {
-    if (event.detail !== 2 || event.defaultPrevented || !desktopTextClick(event) || messageEdit) return null;
-    const p = readerTextEdit(event);
-    const words = p ? reader.sourceBody : cardEditWords(event.target);
-    if (!words) return null;
-    const id = p ? p.source.source_ref.id : words.parentElement.dataset.id;
-    if (!p && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return null;
-    const point = messageEditPoint(words, event.clientX, event.clientY);
-    if (!point) return null;
-    return { words, inReader: Boolean(p), act: () => {
-      if (!p) run(() => editMessageInCard(id, point));
-      else if (registry.isSourceCurrent(p)) run(() => editMessage(id, readerMore, point));
-    } };
-  };
-  document.addEventListener('mousedown', event => {
-    const session = messageEdit;
-    if (session?.doubleClick && session.opener?.contains(event.target)) {
-      session.doubleClick = false;
-      if (event.detail === 3 && desktopTextClick(event) && event.target.matches('.message-edit-field') &&
-          !session.writing.pending && !session.writing.sending) {
-        // An edit can open before the third native press. Give selection
-        // back its original words and release the edit, keeping prior drafts.
-        event.preventDefault();
-        const release = session.writing.abandon({ keepDraft: true });
-        leaveEdit(session, { release });
-        const words = session.opener.querySelector(':scope > .message-preview');
-        if (words) selectMessageParagraph(words, event.clientX, event.clientY);
-        return;
-      }
-    }
-    if (editText(event)) event.preventDefault();
-  }, true);
-  document.addEventListener('dblclick', event => {
-    const edit = editText(event);
-    if (!edit) return;
-    event.preventDefault(); event.stopPropagation();
-    const act = () => {
-      window.getSelection()?.removeAllRanges();
-      edit.act();
-    };
-    if (edit.inReader) editAfterClicks(act, edit.words);
-    else act();
-  }, true);
   $('reader-star').onclick = () => starFromReader();
   $('reader-aside').onclick = () => asideFromReader();
   const cancelDossierHold = menuDoor($('messages'), target => {
@@ -7703,6 +7794,7 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
+    beforeLeave: () => notebookWindows?.keepRenames(),
     navigateTarget: (target, still, title, started, opening) =>
       navigateDestination(target, still, title, started, opening, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
@@ -8050,18 +8142,29 @@ function openSent(item) {
 function paintParticipants(current, participants) {
   const people = participants.map(person => !person.seat_ended && actorSeatEnded(person.actor_id) ? { ...person, seat_ended: true } : person);
   participantsPanel?.paint(people, current.kind !== 'conversation' && managesTopic(current, bootstrap.actor), current.version);
+  topicAgents?.page?.paint();
   // The team's entries come first: they carry names, which participants do not.
   // A disabled person cannot be sent to, so they are not offered.
   fillNames($('addressable-names'), [...outcomeMembers ?? [], ...participants].filter(person => person.enabled !== false)
     .map(person => ({ id: person.actor_id, name: person.name, kind: person.kind })), personChoice);
-  // Who may be addressed changed: the composers' recipient chips say so again.
-  if (reader?.sessions) reader.paintRecipients();
-  if (inline?.editor) inline.paintRecipients();
+  // Who may be addressed changed: repaint both the chips and the inline Add.
+  paintVisitorRecipients();
   coverAsks?.paintRecipients(current.id);
+}
+function topicVisitingAgents() {
+  const waiting = views?.dossierPaging?.agentAttention?.waiting_by_author ?? {};
+  return (outcomeMembers ?? []).filter(person => person.kind === 'agent' && !person.seat_ended && person.enabled !== false &&
+    Object.hasOwn(waiting, person.actor_id) && waiting[person.actor_id].count > 0);
+}
+function paintVisitorRecipients() {
+  if (reader?.sessions) { reader.paintRecipients(); reader.paintChoice?.(); }
+  if (inline?.editor) { inline.paintRecipients(); inline.paintChoice?.(); }
+  cardReplies?.paint();
 }
 // The topic's people a message can be to, as names tapped once: everyone in it but the reader.
 function addressPeople() {
-  return (views?.participants ?? []).filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
+  return (participantsPanel?.presentPeople() ?? views?.participants ?? [])
+    .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
 }
 function actorSeatEnded(id) {
   return [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople]
@@ -8069,18 +8172,28 @@ function actorSeatEnded(id) {
 }
 // Whether a message to name would reach them: they must be able to see the
 // topic. Unknown when the outcome's team could not be read.
-function recipientReach(name) {
-  if (!topic || !views?.participants) return null;
+function recipientReach(name, topicId = topic?.id) {
+  if (!topic || topicId !== topic.id || !views?.participants) return null;
   const manage = topic.kind !== 'conversation' && managesTopic(topic, bootstrap.actor);
   const add = manage ? () => setParticipation(name, true) : null;
-  const known = [...views.participants, ...outcomeMembers ?? []].find(person => person.actor_id === name);
+  const panel = participantsPanel, present = panel?.presentPeople() ?? views.participants;
+  const known = [...present, ...outcomeMembers ?? []].find(person => person.actor_id === name);
   if (known?.enabled === false) return { reachable: false, disabled: true };
-  if ([topic.owner_id, topic.creator_id].includes(name) || views.participants.some(person => person.actor_id === name)) return { reachable: true };
+  if (present.some(person => person.actor_id === name)) return { reachable: true };
+  const visitor = topicVisitingAgents().find(person => person.actor_id === name);
+  if (visitor) return { reachable: true, visiting: true, scope: topicId,
+    add: manage && panel ? async control => {
+      if (topic?.id !== topicId || participantsPanel !== panel) return null;
+      const committed = await panel.changeTopic(visitor, true, { dialog: control.closest('dialog[open]') });
+      return committed ? { status: 'committed' } : { error: { message: panel.error || undefined } };
+    } : null };
+  if ([topic.owner_id, topic.creator_id].includes(name)) return { reachable: true };
   if (outcomeMembers === null) return null;
   return { reachable: outcomeMembers.some(person => person.actor_id === name), add, scope: topic.id };
 }
-async function setParticipation(id, present) {
-  const receipt = await setPresence('participation.set', { topic_id: topic.id }, 'topic_revision', topic.version, { actor_id: id, present });
+async function setParticipation(id, present, at = 0) {
+  const revision = Math.max(topic.version, at);
+  const receipt = await setPresence('participation.set', { topic_id: topic.id }, 'topic_revision', revision, { actor_id: id, present });
   freshness?.request();
   return receipt;
 }
@@ -8467,7 +8580,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
     // As it stands, it opens in the composer over the page (notebook-sheet.mjs); at a revision, to read.
     if (!page.revision) {
       const opener = from?.closest?.('dialog') ? registry?.current?.opener : from;
-      if ((topic && views && (target.kind === 'topic' ? target.id === topic.id : target.id === topic.workspace_id)) || (!topic && pageHere && target.kind === 'workspace' && target.id === pageHereOutcome))
+      if (from?.closest?.('.dossier-cover') || (topic && views && (target.kind === 'topic' ? target.id === topic.id : target.id === topic.workspace_id)) || (!topic && pageHere && target.kind === 'workspace' && target.id === pageHereOutcome))
         return run(() => openNotebook(page.id, { opener: opener?.isConnected ? opener : document.activeElement }));
     }
     if (topic && views && (target.kind === 'topic' ? target.id === topic.id : target.id === topic.workspace_id)) {
@@ -8570,6 +8683,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
+    beforeLeave: () => notebookWindows?.keepRenames(),
     navigateTarget: navigateDestination });
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
@@ -9203,21 +9317,30 @@ function restoreTopicAgents(arrival) {
   if (options && !shell.queuedBeforeReady) run(() => showTopicAgents({ ...options, opener: $('topic-team-link') }));
 }
 
-async function showTopicAgents({ member = null, opener = null, setup = false, sourceName = null, outside = false,
+async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
   creation = false, returnToAgents = false, returnToTeam = false, waiting = null } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
-    if (member) {
-      const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
-      if (row) await topicAgents.openAgent(row, { setup });
-      else topicAgents.page?.focusAgent(member, setup, sourceName);
+    if (!gridMember) {
+      if (member) {
+        const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
+        if (row) await topicAgents.openAgent(row, { setup });
+        else topicAgents.page?.focusAgent(member, setup, sourceName);
+      }
+      return;
     }
-    return;
+    if (!topicAgents.day && !topicAgents.directMember) {
+      topicAgents.action = null;
+      Object.assign(topicAgents, { gridMember, opener });
+      topicAgents.focusGridMember?.();
+      return;
+    }
+    if (!closeTopicAgents()) return;
   }
   closeWindowAgentCard();
   const host = $('team-page'), toggle = $('topic-team-link');
   const sourceTopic = topic.id;
-  const showing = topicAgents = { host, opener, returnToTeam, scroll: window.scrollY };
+  const showing = topicAgents = { host, opener, returnToTeam, gridMember, directMember: member, scroll: window.scrollY };
   const undoCurrent = () => topic?.id === sourceTopic && !retired && !topicUnavailable &&
     !shell.peopleFenced && !api.signedOut && !authorityReviewPending();
   const current = () => topicAgents === showing && undoCurrent();
@@ -9249,7 +9372,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
         backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
         retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
-        reload: () => reloadAgents(topic.id, options),
+        reload: () => reloadAgents(topic.id, { ...options, gridMember: showing.gridMember }),
       });
     }
     return;
@@ -9270,12 +9393,31 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const action = showing.action = Symbol();
     return () => current() && showing.action === action;
   };
-  const page = showing.page = new TeamPage({ personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+  const page = showing.page = new TeamPage({ personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
+    createAgent: topic.kind === 'conversation' ? null : { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: workspace },
       { actor_id, present: true }, { workspace_revision }, operation),
     topicAgents: { topicId: topic.id, setup, sourceName, outside, startCreation: startAction,
+      roster: {
+        state: () => ({
+          people: participantsPanel?.presentPeople() ?? [],
+          busy: participantsPanel?.busy,
+          manage: participantsPanel?.manage,
+          error: participantsPanel?.error,
+        }),
+        directory: () => directoryPeople,
+        readDirectory: () => refreshDirectory(true),
+        color: participantPill,
+        change: (person, present) => current() && participantsPanel?.changeTopic(person, present),
+        openWait: wait => {
+          const message = wait?.first_message_id;
+          const target = message ?? wait?.first;
+          if (!target || !closeTopicAgents(false)) return;
+          run(() => landOnMessage(target, { question: Boolean(message), dossier: !message, exact: true }));
+        },
+      },
       back: returnToTeam ? () => run(reopenTeam) : () => closeTopicAgents(),
       backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
       missingAgent: returnToTeam ? () => {
@@ -9432,16 +9574,31 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     }
     await day.load(row);
   };
+  showing.focusGridMember = () => {
+    if (!current() || !page.answer || !showing.gridMember) return;
+    const member = showing.gridMember;
+    showing.gridMember = null;
+    if (!page.focusAgent(member) && !page.topicRoster.focusChoice(member))
+      page.back.focus({ preventScroll: true });
+  };
   showing.refresh = followTeamCommits({ load: async () => {
     const loaded = await page.load();
+    if (loaded) {
+      showing.directMember = null;
+      if (document.activeElement === page.back) showing.focusGridMember();
+      else showing.gridMember = null;
+    }
     if (current() && showing.day && (loaded || !page.answer)) await showing.day.load(page.answer?.items.find(row =>
       row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
     return loaded;
   }, live, onError: failed });
   page.back.focus({ preventScroll: true });
   await showing.refresh.refresh();
+  if (outside && current() && page.answer) {
+    if (document.activeElement === page.back) page.topicRoster.focus();
+    void page.showOutside(true);
+  }
   if (creation && current()) await page.openCreation();
-  if (outside && current() && document.activeElement === page.back) page.additions.focus();
 }
 function imageWindowsCurrent() {
   return !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
@@ -9587,8 +9744,7 @@ async function initializeToolPage(route) {
   document.body.dataset.ready='true';
 }
 function notebookCreator(host, scope) {
-  // A new page opens in the composer over the page, its first card ready to write.
-  return new NotebookCreate({ host, scope, api, bootstrap, open: (route, opener) => openNotebook(route.id, { write: route.write, opener }) });
+  return new NotebookCreate({ host, scope, start: (scope, options) => notebookWindowsOf().start(scope, options) });
 }
 // A card's ask goes to the page's topic, or to its outcome's conversation, and to an agent there (docs/decks.md).
 let notebookStarts=null;
@@ -9804,7 +9960,7 @@ let railNotebook = null;
 function notebookRailMenu() {
   return railNotebook ??= new NotebookRailMenu({
     tag: tagRailResource,
-    loaded: id => notebookSheet?.showing && notebookSheet.current?.item === id && !notebookSheet.current.writing?.closed ? notebookSheet.current : null,
+    loaded: id => openedNotebook(id),
     open: (id, options) => openNotebook(id, options),
     mode: id => notebookViewsOf().get(id),
     layout: () => {
@@ -9817,7 +9973,60 @@ function notebookRailMenu() {
     changed: () => panes.outline?.notebookStars.refresh(),
   });
 }
-function openNotebook(id, options = {}) {
+
+function openedNotebook(id) {
+  return notebookWindows?.windows.get(id)?.page ??
+    (notebookSheet?.current?.item === id && !notebookSheet.current.writing?.closed ? notebookSheet.current : null);
+}
+
+function notebookWindowsOf() {
+  if (notebookWindows) return notebookWindows;
+  const route = shell.route();
+  const windows = notebookWindows = new NotebookWindows({
+    layer: $('message-windows'), api, bootstrap, scope: JSON.stringify([route.kind, route.id, route.member]),
+    current: imageWindowsCurrent,
+    make: (id, host, header, mode, closeDeleted) => new NotebookPage({
+      host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
+      startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(),
+      deleteUI: notebookDeleting, closeDeleted, mode, idSuffix: '-window-' + id, shortKeys: true,
+      passages: notebookPassagesOf(), place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
+    }),
+    openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
+    openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
+    open: (route, opener) => openNotebook(route.id, { write: route.write, opener }),
+    read: pipelineView,
+    readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
+    readSource: ref => pipelineView('source', ref),
+    created: (id, scope) => {
+      if (scope.kind === 'topic' && scope.id === topic?.id) panes.things?.createdNotebookPage?.(id);
+      else if (scope.kind === 'workspace' && scope.id === outcomeReferences?.scope) outcomeReferences.createdNotebookPage(id);
+    },
+  });
+  shell.guard(() => windows.holds());
+  const refresh = reloader(() => windows.refresh());
+  live?.listen(event => {
+    if (document.visibilityState !== 'visible') return;
+    if (refreshesContent(event)) run(refresh);
+    else if (refreshesReading(event)) run(() => windows.refreshTalks());
+  });
+  return windows;
+}
+
+async function openNotebook(id, options = {}) {
+  const windows = notebookWindowsOf();
+  if (!windows.current()) return false;
+  if (!windows.desktop.matches) {
+    await windows.close(windows.windows.get(id));
+    await windows.leaving.get(id)?.settle;
+    return windows.current() && windows.openMobile(id, options);
+  }
+  if (windows.windows.has(id) || !options.beside) {
+    if (reader?.dialog.open) await reader.close('parent');
+    if (notebookSheet?.showing && notebookSheet.current?.item !== id) notebookSheet.close();
+    await notebookSheet?.release(id);
+    const shown = await windows.open(id, options);
+    return shown;
+  }
   const sheet = notebookSheetOf();
   if (options.beside && !sheet.canDock()) return openDestination({ kind: 'cards', id, ...(options.mode === 'text' ? { view: 'text' } : {}), ...(options.card ? { card: options.card } : {}) }, 'the Notebook page');
   return sheet.open(id, options);
@@ -9846,7 +10055,8 @@ function outcomePages(workspace,recorded) {
   pagesInPlace(workspace,recorded);
   return new OutcomeReferences({scope:workspace,host:$('outcome-references'),create:()=>notebookCreator($('outcome-references'),{kind:'workspace',id:workspace}),list:$('outcome-references-list'),more:$('more-references'),
     message:$('outcome-references-status'),menuHandles:()=>!retired ? shell.handles : null,pageMax:pageMax(),viewPreference:notebookViewsOf(),denied:error=>readFailure(error).kind==='forbidden',painted:shown=>outcomePageLayout?.notes(shown),
-    read:args=>pipelineView('memory_items',{owner_scope:{kind:'workspace',id:workspace},...args}),open:(ref,row)=>run(()=>openNotebook(ref.id,{opener:row}))});
+    read:args=>pipelineView('memory_items',{owner_scope:{kind:'workspace',id:workspace},...args}),
+    currentPage:id=>pipelineView('memory_current',{item_id:id}),open:(ref,row)=>run(()=>openNotebook(ref.id,{opener:row}))});
 }
 // An outcome's team, which its owner and its coordinator may change. The owner
 // cannot be removed, so the owner's chip is fixed.

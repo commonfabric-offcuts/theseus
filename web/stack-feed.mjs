@@ -191,7 +191,7 @@ export class StackFeed {
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
-    focusOpenHeading = null, keptDossierRow = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
+    focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     popMessage = null, coverSlot = null, writingSource = null, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
@@ -202,6 +202,7 @@ export class StackFeed {
     this.showPendingCard = showPendingCard;
     this.focusOpenHeading = focusOpenHeading;
     this.keptDossierRow = keptDossierRow;
+    this.keptSwipeArrival = keptSwipeArrival;
     this.currentDossier = currentDossier;
     this.exchangeHref = exchangeHref;
     this.continueExchange = continueExchange;
@@ -253,7 +254,7 @@ export class StackFeed {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
         if (control && title.contains(control) && !control.matches('.stack-name')) return null;
         const gesture = this.gestureTarget(target);
-        if (!gesture?.whole || !positionOf(gesture.found.stack)?.below) return this.preparePhoneArchive(gesture);
+        if (!gesture?.whole || !positionOf(gesture.found.stack)?.below) return this.prepareDossierSwipe(gesture);
       }
       const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
       act.drag = this.starredDragAt(target);
@@ -1849,7 +1850,7 @@ export class StackFeed {
     return [...this.messages().values()]
       .reduce((newest, each) => (each.stack_position?.root_id === root ? Math.max(newest, each.seq) : newest), boundary);
   }
-  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision, phoneSwipe, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
+  setAside(stack, below, { undoable = true, restoreThrough, restoreKey, focus = true, at = null, committed = null, undoRevision, phoneSwipe, desktopSwipe = false, keyboard = phoneSwipe ? false : undefined, dossierTitle } = {}) {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
@@ -1858,9 +1859,12 @@ export class StackFeed {
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
     const keepFocus = undoRevision !== undefined && this.currentDossier && activeDossier && activeDossier !== root;
-    const moveFocus = below && focus && !keepFocus && (kept || this.focusOpenHeading) ? this.focusAfterDossier(root, this.state.stacks, keyboard) : null;
-    const focused = moveFocus ? active : null;
-    let displaced = null;
+    const railRow = kept && phoneSwipe ? this.keptDossierRow?.(root) : null;
+    const landInRail = desktopSwipe && railRow && focus && this.keptSwipeArrival;
+    const moveFocus = below && focus && !keepFocus && !landInRail && (kept || this.focusOpenHeading)
+      ? this.focusAfterDossier(root, this.state.stacks, keyboard) : null;
+    const focused = moveFocus || landInRail ? active : null;
+    let railArrival = null, displaced = null;
     // Below More through the newest message of the dossier the page has seen.
     const through = restoreThrough !== undefined ? restoreThrough : below ? this.observedThrough(root, position.at.messages) : null;
     // The person's own move here ends what a link drew where it sits at once,
@@ -1868,7 +1872,6 @@ export class StackFeed {
     // same through keeps its revision, so drawnBelow's place would hold).
     for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
     // Capture the dossier at release, before the optimistic redraw moves it.
-    const railRow = kept && phoneSwipe ? this.keptDossierRow?.(root) : null;
     const flight = below && (!kept || railRow) ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
     const swipeFlight = phoneSwipe?.release(flight);
     const finishSwipe = () => {
@@ -1884,21 +1887,27 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || messagePreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (!report) return this.setAside(stack, wasBelow, {
+      if (!report && !landInRail) return this.setAside(stack, wasBelow, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: asideRevision,
       });
       const saved = { ...item, acts: { ...item.acts, aside_revision: asideRevision } };
       const placement = { through: position.through,
         ...(typeof position.order_key === 'number' && { key: position.order_key }) };
+      const undoFocus = landInRail && this.doc.activeElement;
       this.confirmedAct('stack.aside', saved, placement, result => {
         if (!this.gone && result.changed) {
           if (!wasBelow) {
+            if (landInRail) finishSwipe();
             this.shelf?.broughtBack(stack.id);
           } else {
             this.shelf?.putAway(stack.id);
-            report(`Archived “${title}”`, title);
+            report?.(`Archived “${title}”`, title);
           }
         }
+      }).then(() => {
+        if (!undoFocus || this.gone || wasBelow) return;
+        const at = this.doc.activeElement;
+        if (at === undoFocus || at === this.doc.body && !undoFocus.getClientRects().length) this.focusOn(stack.id);
       }).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
       return false;
     };
@@ -1924,6 +1933,7 @@ export class StackFeed {
         else undo.discard();
       };
       callbacks.committed = result => {
+        railArrival?.confirmed();
         // The existing position refresh can see a star changed after the
         // action. Keep is quiet while the archive leaves the dossier in view.
         if (!this.gone && this.undos.includes(undoEntry) && asideRevision !== undefined) {
@@ -1940,19 +1950,29 @@ export class StackFeed {
         committed?.(result);
       };
     }
-    if (undo || moveFocus) callbacks.refused = () => {
+    if (undo || moveFocus || landInRail) callbacks.refused = () => {
       undo?.discard();
+      const restoreFocus = !landInRail || railArrival?.refused();
       if (phoneSwipe) finishSwipe();
-      if (!this.gone && focused?.isConnected && this.doc.activeElement === displaced) {
+      if (!restoreFocus || this.gone || !focused) return;
+      const displacedToBody = landInRail && this.doc.activeElement === this.doc.body && displaced === focused;
+      if (this.doc.activeElement !== displaced && !displacedToBody) return;
+      if (landInRail) this.arrange();
+      if (focused.isConnected && (!landInRail || focused.getClientRects().length)) {
         focused.focus({ preventScroll: true });
         if (activeDossier && this.doc.activeElement === focused) this.currentDossier?.(activeDossier);
-      }
+      } else if (landInRail && activeDossier === root) this.focusOn(stack.id);
     };
     this.act('stack.aside', item, args, [], callbacks);
     if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange(), swipeFlight?.duration ? { holdFor: swipeFlight.duration } : undefined);
     if (swipeFlight) finishSwipe();
-    if (focus && !keepFocus) {
+    if (landInRail) {
+      // The optimistic redraw can restore focus itself. Only later focus
+      // changes can supersede the rail handoff.
+      railArrival = this.keptSwipeArrival(root);
+      displaced = this.doc.activeElement;
+    } else if (focus && !keepFocus) {
       // Workspaces without Open dossiers still return focus to their local archive view.
       const shelved = below ? this.shelf?.replicas.get(stack.id) : null;
       if (moveFocus) { moveFocus(); displaced = this.doc.activeElement; }
@@ -1961,7 +1981,12 @@ export class StackFeed {
       else this.focusOn(stack.id);
     }
     this.say(below ? 'Archived, for you only' : 'Brought back');
-    const landed = flight && this.shelf.fly(flight, stack.id, railRow);
+    const finishRailArrival = railArrival && (landed => {
+      if (landed) displaced = railArrival.land() ?? displaced;
+      else railArrival.cancel();
+    });
+    const landed = flight && this.shelf.fly(flight, stack.id, railRow, finishRailArrival);
+    if (!landed) finishRailArrival?.(true);
     if (swipeFlight) {
       this.swipeFlights ??= new Map();
       this.swipeFlights.set(root, swipeFlight.start(() => this.swipeFlights.delete(root), landed));
@@ -1980,7 +2005,7 @@ export class StackFeed {
     const chrome = !entry || target.closest('.stack-head') || target.closest('.stack-toggle');
     return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
   }
-  preparePhoneArchive(gesture) {
+  prepareDossierSwipe(gesture, desktopSwipe = false) {
     if (writing(this.doc.activeElement)) return null;
     if (!gesture?.whole) return null;
     const { stack, section } = gesture.found, position = positionOf(stack);
@@ -1996,7 +2021,7 @@ export class StackFeed {
     };
     const drag = feedDossierSwipe(section, kept, current);
     const act = () => {
-      if (current()) this.setAside(stack, true, { phoneSwipe: drag });
+      if (current()) this.setAside(stack, true, { phoneSwipe: drag, desktopSwipe });
       else drag.end();
     };
     return Object.assign(act, { drag, horizontal: true });
@@ -2022,14 +2047,13 @@ export class StackFeed {
     }
     return through && folds ? this.foldThrough(gesture.found.stack, gesture.item) : this.setFold(gesture.item, folds, { focus: false });
   }
-  // Feed and Reader share the wheel burst. The action still belongs to
-  // the surface and target where the gesture began.
+  // A wheel gesture can fold the feed card where it began.
   wheeled(event) {
     wheelSwipe(this.list, event, target => {
-      if (!target || target.closest?.('#reader') || scrollsSideways(target, this.list)) return null;
+      if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
       const aboveMore = gesture?.whole && positionOf(gesture.found.stack)?.below === false;
-      const archive = aboveMore ? this.preparePhoneArchive(gesture) : null;
+      const archive = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
       if (aboveMore && !archive) return null;
       const act = (across, option) => {
         if (this.gone) return;

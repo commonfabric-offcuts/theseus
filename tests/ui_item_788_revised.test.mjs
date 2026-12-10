@@ -6,6 +6,7 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 import { resolveLegacyConversation } from './fixtures/legacy_conversation_route.mjs';
 import { ThingsRail, SECTIONS } from '../web/things-rail.mjs';
 import { NotebookCreate } from '../web/notebook-create.mjs';
+import { NotebookStart } from '../web/quick-create.mjs';
 import { controls } from '../web/arrow-reach.mjs';
 import { Shell } from '../web/in-place-navigation.mjs';
 
@@ -34,7 +35,7 @@ function fixture(t, { writable = true, pages = [page()], next = null, ready = tr
     folds: { isOpen: () => true }, notebookWant: 20, notebookFrom: null, buildWant: 20, buildFrom: null,
     reload() { this.reloads = (this.reloads ?? 0) + 1; }, shows: () => false, close() {} });
   r.build(); host.hidden = false;
-  const calls = [], commands = [], opened = [];
+  const calls = [], commands = [], opened = [], drafts = [];
   const api = { command: async request => { commands.push(request); return { instance_id: request.instance_id, operation_id: request.operation_id,
     kind: request.kind, recorded: true, status: 'committed', result: { item_id: request.target.item_id, revision: 1, owner_scope: request.target.owner_scope } }; } };
   const handles = { route: { kind: 'topic', id: 't788' }, topic: { id: 't788', title: 'Private topic title', version: 1 }, workspaceId: 'w788', workspaceTitle: 'Outcome title',
@@ -49,9 +50,9 @@ function fixture(t, { writable = true, pages = [page()], next = null, ready = tr
       if (name === 'topic_messages' || name === 'topic_images') return { items: [] };
       throw Error('Unexpected read ' + name);
     } };
-  handles.notebookCreate = (host, scope) => new NotebookCreate({ host, scope, api, bootstrap: handles.bootstrap, open: (...args) => opened.push(args) });
+  handles.notebookCreate = (host, scope) => new NotebookCreate({ host, scope, start: (scope, options) => drafts.push({ scope, ...options }) });
   if (ready) r.ready(handles);
-  return { r, doc, host, handles, calls, commands, opened, api };
+  return { r, doc, host, handles, calls, commands, opened, drafts, api };
 }
 const visible = r => [...r.sections].filter(([, part]) => !part.details.hidden).map(([key]) => key);
 const found = overrides => ({ topicId: 't788', notebook: [page()], notebookMayWrite: true, notebookNext: null,
@@ -92,26 +93,28 @@ test('788 revised actual paint keeps conditional section order and Pipeline last
   assert.match(r.sections.get('waiting').body.text, /Revise rail/);
   await new Promise(resolve => setImmediate(resolve));
 });
-test('788 revised empty writable Notebook retains its same-topic pencil and creation receipt', async t => {
+test('an empty writable Notebook opens a same-topic draft before creating a page', async t => {
   const f = fixture(t, { pages: [] }); await f.r.load();
   assert.deepEqual(visible(f.r), ['notebook']);
-  const creator = f.r.creators.get('topic'); assert.equal(creator.button.hidden, false);
+  const creator = f.r.creators.get('topic');
+  assert.equal(creator.button.hidden, false);
   assert.ok(f.r.sections.get('notebook').details.querySelector('summary').children.includes(creator.button));
-  creator.button.onclick(); creator.line.input.value = 'Exact title'; await creator.line.go();
-  assert.equal(f.commands.length, 1); const request = f.commands[0];
-  assert.equal(request.kind, 'memory.create'); assert.deepEqual(request.target.owner_scope, scope);
-  assert.deepEqual(request.args, { title: 'Exact title', body: '', attachments: [], references: [] });
-  assert.deepEqual(request.expected, { item_revision: 0, authority: { authority_id: 'a788', authority_epoch: 'e788' } });
-  assert.deepEqual(f.opened[0][0], { kind: 'cards', id: request.target.item_id, write: 'new' });
-  assert.ok(f.opened[0][1] === creator.button);
+  creator.button.onclick(click(creator.button));
+  assert.deepEqual(f.drafts, [{ scope, opener: creator.button }]);
+  assert.deepEqual(f.commands, []);
 });
-test('788 revised pencil keeps exact retry identity and title after an unconfirmed creation', async t => {
-  const f = fixture(t, { pages: [] }); await f.r.load(); const creator = f.r.creators.get('topic');
+test('the Notebook draft sends the same page creation after a lost answer', async t => {
+  const f = fixture(t, { pages: [] });
   const original = f.api.command; let attempt = 0; const sent = [];
   f.api.command = async request => { sent.push(structuredClone(request)); if (++attempt === 1) throw Error('lost answer'); return original(request); };
-  creator.button.onclick(); creator.line.input.value = 'Kept title'; await creator.line.go();
-  assert.equal(f.opened.length, 0); assert.equal(creator.line.input.value, 'Kept title'); assert.match(creator.line.state.text, /Not confirmed/);
-  await creator.line.go(); assert.deepEqual(sent[1], sent[0]); assert.equal(f.opened.length, 1);
+  const starter = new NotebookStart({ api: f.api, bootstrap: f.handles.bootstrap, scope });
+  await assert.rejects(() => starter.create('Kept title', '## First card'), /Not confirmed/);
+  await assert.rejects(() => starter.create('Changed title', '## First card'), /First confirm/);
+  const id = await starter.create('Kept title', '## First card');
+  assert.deepEqual(sent[1], sent[0]);
+  assert.deepEqual(sent[1].target, { item_id: id, owner_scope: scope });
+  assert.deepEqual(sent[1].args, { title: 'Kept title', body: '## First card', attachments: [], references: [] });
+  assert.deepEqual(sent[1].expected, { item_revision: 0, authority: { authority_id: 'a788', authority_epoch: 'e788' } });
 });
 test('788 revised read-only Notebook hides the pencil but keeps its page link and changed light', async t => {
   const f = fixture(t, { writable: false }); await f.r.load();
@@ -149,7 +152,7 @@ test('788 revised a stale rail read cannot repaint the next topic', async t => {
 });
 
 
-test('788 real Shell resolves the legacy Conversation address before ready and supplies only its topic rail and pencil', async t => {
+test('788 real Shell resolves the legacy Conversation address before ready and supplies only its topic rail and New page control', async t => {
   const f = fixture(t, { ready: false, pages: [] });
   const win = { location: new URL('http://aim.test/?conversation=w788#kept'), history: { state: { aimPlace: 3 },
     replaceState(state, title, href) { this.state = state; win.location = new URL(href, win.location); } } };
@@ -175,8 +178,9 @@ test('788 real Shell resolves the legacy Conversation address before ready and s
   assert.equal(f.host.querySelector('.things-scope') === null, true);
   assert.equal(f.host.querySelector('.things-name') === null, true);
   assert.deepEqual(visible(f.r), ['notebook']);
-  assert.deepEqual([...f.r.creators.keys()], ['topic'], 'only the current-topic pencil exists');
+  assert.deepEqual([...f.r.creators.keys()], ['topic'], 'only the current-topic New page control exists');
   const creator = f.r.creators.get('topic'); assert.equal(creator.button.hidden, false);
-  creator.button.onclick(); creator.line.input.value = 'Conversation page'; await creator.line.go();
-  assert.deepEqual(f.commands[0].target.owner_scope, { kind: 'topic', id: 'c788' });
+  creator.button.onclick(click(creator.button));
+  assert.deepEqual(f.drafts, [{ scope: { kind: 'topic', id: 'c788' }, opener: creator.button }]);
+  assert.deepEqual(f.commands, []);
 });

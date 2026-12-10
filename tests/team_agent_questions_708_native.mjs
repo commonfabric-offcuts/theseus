@@ -33,7 +33,14 @@ try {
       const day = page.locator('[data-agent-view="agent-a"]');
       const waiting = day.locator('section').filter({ has: page.getByRole('heading', { name: /^Waiting on you ·/ }) });
       const card = source => waiting.locator(`[data-wait-source="${source}"]`);
-      const back = () => press(day.getByRole('button', { name: '‹ Feed', exact: true }));
+      const openDay = async () => {
+        await press(name);
+        await press(page.locator('.topic-agents-list [data-team-actor=agent-a] button[data-team-action=agent]'));
+      };
+      const back = async () => {
+        await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+        await press(page.getByRole('button', { name: '‹ Feed', exact: true }));
+      };
       const count = async number => {
         await waiting.getByRole('heading', { name: `Waiting on you · ${number}`, exact: true }).waitFor();
         if (number) await badge.getByText(String(number), { exact: true }).waitFor();
@@ -42,7 +49,7 @@ try {
       const badgeBox = await badge.boundingBox();
       assert.ok(badgeBox && (!touch || badgeBox.width >= 44 && badgeBox.height >= 44));
       assert.equal(await badge.getAttribute('title'), 'Go to Builder’s oldest question to you');
-      await press(name);
+      await openDay();
       await count(1);
       await card(first).getByRole('heading', { name: 'Keep the release order?' }).waitFor();
       await card(first).getByRole('cell', { name: 'Ready', exact: true }).waitFor();
@@ -67,7 +74,7 @@ try {
       await exact(first);
 
       const { second, third } = await fixture.control({ method: 'agent-questions-more' });
-      await press(name);
+      await openDay();
       await count(2);
       assert.deepEqual(await waiting.locator('.agent-day-question').evaluateAll(cards => cards.map(node => node.dataset.waitSource)),
         [first, second, third]);
@@ -80,7 +87,7 @@ try {
       await press(firstWait.getByRole('button', { name: /Keep.*default/ }).first());
       await badge.getByText('1', { exact: true }).waitFor();
 
-      await press(name);
+      await openDay();
       await count(1);
       await card(first).waitFor({ state: 'detached' });
       await press(card(second).getByRole('button', { name: /Keep.*default/ }));

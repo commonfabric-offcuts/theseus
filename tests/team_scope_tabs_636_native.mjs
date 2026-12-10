@@ -49,62 +49,54 @@ try {
           const group = page.locator('[aria-label="Agents shown"]');
           const team = group.getByRole('radio', { name: /^This team · \d+$/ });
           const all = group.getByRole('radio', { name: /^All agents · \d+$/ });
-          for (const view of ['topic', 'team']) {
-            await page.goto(origin + (view === 'topic' ? '/?topic=t1' : '/?team=w1'));
-            await page.locator('body[data-ready=true]').waitFor();
-            if (view === 'topic') await press(page.locator('#topic-team-link'));
-            await group.waitFor();
-            row.pages[view] = { initial: await picture(group) };
-            if (view === 'team') assert.deepEqual(row.pages.team.initial, row.pages.topic.initial,
-              'Team and topic Agents use the same scope markup and computed styles');
-            const rule = view === 'topic' ? group.locator('..') : group;
-            assert.equal(await rule.evaluate(node => getComputedStyle(node).borderBottomWidth), '1px');
-            const grid = page.locator('#team-page .team-grid:not(.team-candidates)').first();
-            const geometry = await rule.evaluate((node, grid) => {
-              const controls = node.getBoundingClientRect(), cards = grid.getBoundingClientRect();
-              return { left: Math.abs(controls.left - cards.left), right: Math.abs(controls.right - cards.right),
-                overflow: document.documentElement.scrollWidth > innerWidth };
-            }, await grid.elementHandle());
-            assert.ok(geometry.left < 1 && geometry.right < 1 && !geometry.overflow, JSON.stringify(geometry));
-            for (const tab of [team, all]) {
-              const box = await tab.boundingBox();
-              assert.ok(box.height >= 44 && box.width >= 44, JSON.stringify(box));
-            }
-            const filters = page.locator('.team-filters');
-            if (view === 'team') {
-              row.filters = await filters.getByRole('button').evaluateAll(buttons => buttons.map(button => ({
-                text: button.textContent, class: button.className, selected: button.getAttribute('aria-pressed'),
-              })));
-              assert.ok(row.filters.every(button => button.class === 'team-filter'));
-              assert.deepEqual(row.filters.map(button => button.text.split(' · ')[0]),
-                ['Everyone', 'Hosted', "On Tony's Mac", 'Retired']);
-              assert.deepEqual(row.filters.map(button => button.selected), ['true', 'false', 'false', 'false']);
-            } else assert.equal(await filters.isVisible(), false);
-            await page.screenshot({ path: join(output, `${label}-${view}.png`) });
+          await page.goto(origin + '/?team=w1');
+          await page.locator('body[data-ready=true]').waitFor();
+          await group.waitFor();
+          row.pages.team = { initial: await picture(group) };
+          const rule = group;
+          assert.equal(await rule.evaluate(node => getComputedStyle(node).borderBottomWidth), '1px');
+          const grid = page.locator('#team-page .team-grid:not(.team-candidates)').first();
+          const geometry = await rule.evaluate((node, grid) => {
+            const controls = node.getBoundingClientRect(), cards = grid.getBoundingClientRect();
+            return { left: Math.abs(controls.left - cards.left), right: Math.abs(controls.right - cards.right),
+              overflow: document.documentElement.scrollWidth > innerWidth };
+          }, await grid.elementHandle());
+          assert.ok(geometry.left < 1 && geometry.right < 1 && !geometry.overflow, JSON.stringify(geometry));
+          for (const tab of [team, all]) {
+            const box = await tab.boundingBox();
+            assert.ok(box.height >= 44 && box.width >= 44, JSON.stringify(box));
+          }
+          const filters = page.locator('.team-filters');
+          row.filters = await filters.getByRole('button').evaluateAll(buttons => buttons.map(button => ({
+            text: button.textContent, class: button.className, selected: button.getAttribute('aria-pressed'),
+          })));
+          assert.ok(row.filters.every(button => button.class === 'team-filter'));
+          assert.deepEqual(row.filters.map(button => button.text.split(' · ')[0]),
+            ['Everyone', 'Hosted', "On Tony's Mac", 'Retired']);
+          assert.deepEqual(row.filters.map(button => button.selected), ['true', 'false', 'false', 'false']);
+          await page.screenshot({ path: join(output, `${label}-team.png`) });
 
-            const hosted = filters.getByRole('button', { name: /^Hosted · / });
-            if (view === 'team') await press(hosted);
-            await team.focus();
-            await page.keyboard.press('ArrowRight');
-            assert.equal(await all.evaluate(node => node === document.activeElement), true);
+          const hosted = filters.getByRole('button', { name: /^Hosted · / });
+          await press(hosted);
+          await team.focus();
+          await page.keyboard.press('ArrowRight');
+          assert.equal(await all.evaluate(node => node === document.activeElement), true);
+          await page.locator('.team-outside-card[data-outside-actor=visitor]').waitFor();
+          row.pages.team.outside = await picture(group);
+          assert.deepEqual(row.pages.team.outside.tabs.map(tab => [tab.checked, tab.tabIndex]), [['false', -1], ['true', 0]]);
+          await page.keyboard.press('Shift+Tab');
+          await page.keyboard.press('Tab');
+          assert.equal(await all.evaluate(node => node === document.activeElement), true);
+          await page.keyboard.press('ArrowLeft');
+          assert.equal(await team.evaluate(node => node === document.activeElement), true);
+          assert.deepEqual(await picture(group), row.pages.team.initial);
+          await page.locator('.team-additions').waitFor({ state: 'hidden' });
+          assert.equal(await hosted.getAttribute('aria-pressed'), 'true');
+          if (phone) {
+            await press(all);
             await page.locator('.team-outside-card[data-outside-actor=visitor]').waitFor();
-            row.pages[view].outside = await picture(group);
-            if (view === 'team') assert.deepEqual(row.pages.team.outside, row.pages.topic.outside);
-            assert.deepEqual(row.pages[view].outside.tabs.map(tab => [tab.checked, tab.tabIndex]), [['false', -1], ['true', 0]]);
-            await page.keyboard.press('Shift+Tab');
-            await page.keyboard.press('Tab');
-            assert.equal(await all.evaluate(node => node === document.activeElement), true);
-            await page.keyboard.press('ArrowLeft');
-            assert.equal(await team.evaluate(node => node === document.activeElement), true);
-            assert.deepEqual(await picture(group), row.pages[view].initial);
+            await press(team);
             await page.locator('.team-additions').waitFor({ state: 'hidden' });
-            if (view === 'team') assert.equal(await hosted.getAttribute('aria-pressed'), 'true');
-            if (phone) {
-              await press(all);
-              await page.locator('.team-outside-card[data-outside-actor=visitor]').waitFor();
-              await press(team);
-              await page.locator('.team-additions').waitFor({ state: 'hidden' });
-            }
           }
           assert.deepEqual(row.errors, []);
           row.passed = true;

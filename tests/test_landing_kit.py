@@ -83,8 +83,9 @@ class Seat(unittest.TestCase):
         shutil.copy(ROOT / 'tools' / 'lane_lock.py', self.kit.parent / 'lane_lock.py')
         shutil.copy(ROOT / 'tools' / 'with_comparison.py', self.kit.parent / 'with_comparison.py')
         package = self.kit.parents[1] / 'aim_next'
-        package.mkdir()
-        (package / '__init__.py').touch()
+        shutil.copytree(ROOT / 'aim_next', package, ignore=shutil.ignore_patterns('__pycache__'))
+        audit_copies = (ROOT / 'aim_next' / 'audit_copies.py').read_text()
+        (package / 'audit_copies.py').write_text(audit_copies + f'\nTEMP = Path({str(self.root)!r})\n')
         host_work = (ROOT / 'aim_next' / 'host_work.py').read_text()
         test_temp = self.root / 'owned-test-temp'
         (package / 'host_work.py').write_text(host_work + f'\nTEST_TEMP = Path({str(test_temp)!r})\n')
@@ -656,6 +657,7 @@ class Landing(Seat):
         self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
         log, = folder.glob('landing-*.log')
         self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
+        self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
         policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
         self.assertEqual(policy_at_deploy['kind'], 'restart')
         receipt = json.loads((folder / 'SCALE-REHEARSAL.json').read_text())

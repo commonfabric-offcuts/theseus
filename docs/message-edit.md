@@ -450,10 +450,12 @@ toolbar. It invokes the menu’s Edit and follows its availability. Tab reaches
 it before the other bar buttons. A message in a pop-out or cover window has no
 reply footer actions for its author.
 
-On a desktop, a single click on your own editable card’s words leaves them
-available for selection. A double-click starts Edit at the clicked source
-character, and a third click or a drag can still select text for quoting.
-Links, images, controls and modified clicks keep their gestures. Touching the
+On a desktop, one click on your own editable words starts Edit on release
+with the caret at the clicked source character. The second click of a
+double-click selects the word in the field. Drag across the words to select
+them for quoting. When text is already selected, the first plain click only
+clears it. Links, images, controls and modified clicks keep their gestures.
+Touching the
 words opens Edit with the caret at the end, as do the pencil and More → Edit.
 More also offers Reply and Open in Reader on your own editable card.
 Other authors’ cards and cards you can no longer edit keep their body gestures.
