@@ -27,6 +27,7 @@ from .delivery import _now_ms
 from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
+from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
 
@@ -44,6 +45,8 @@ COVER_WAIT_BACKFILL = [
 COVER_WAIT_DOWN = ["DROP TABLE cover_waiting"]
 _MET_OWNER_KEY = "cover_waiting_met_owner:"
 _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
+_CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=c.message_id "
+                      "AND b.kind='cover' AND b.owner='' ORDER BY b.revision DESC LIMIT 1)")
 
 
 def _met_candidates(waiting):
@@ -218,20 +221,24 @@ class Covers:
         db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
     def _pending_cover_waits(self, db, actor, workspace_id=None, topics=None, *, roots=None):
-        """Only current candidates of one listed outcome or a bounded topic page, never act history."""
+        """Read current wait candidates from the cover index, never act history."""
         if topics is not None and not topics:
             return
-        scope = "c.workspace_id=:workspace" if topics is None else "c.topic_id IN (SELECT value FROM json_each(:topics))"
+        scope, index = "", ""
+        if topics is not None:
+            scope = "AND c.topic_id IN (SELECT value FROM json_each(:topics)) "
+            index = "INDEXED BY topic_cover_waiting "
+        elif workspace_id is not None:
+            scope = "AND c.workspace_id=:workspace "
+            index = "INDEXED BY outcome_cover_waiting "
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
         rows = db.execute("SELECT c.message_id,c.topic_id,c.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
-                          "met.key IS NOT NULL AS met FROM cover_waiting c "
-                          + ("INDEXED BY outcome_cover_waiting " if topics is None else "INDEXED BY topic_cover_waiting ")
+                          "met.key IS NOT NULL AS met FROM cover_waiting c " + index
                           + "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=c.workspace_id "
-                          "JOIN messages m ON m.id=c.message_id JOIN message_acts a ON a.message_id=c.message_id "
-                          "AND a.kind='cover' AND a.owner='' AND a.revision=(SELECT max(b.revision) FROM message_acts b "
-                          "WHERE b.message_id=c.message_id AND b.kind='cover' AND b.owner='') "
+                          "JOIN messages m ON m.id=c.message_id "
+                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " "
                           "LEFT JOIN metadata met ON met.key=:met_key||c.message_id AND met.value=:actor "
-                          "WHERE " + scope + " AND t.archived=0 AND t.replaced_by IS NULL AND EXISTS ("
+                          "WHERE t.archived=0 AND t.replaced_by IS NULL " + scope + "AND EXISTS ("
                           "SELECT 1 FROM json_each(a.value, '$.waiting') wait "
                           "WHERE coalesce(json_extract(wait.value,'$.actor_id'),w.owner_id)=:actor "
                           "AND (json_extract(wait.value,'$.ask_id') IS NOT NULL "
@@ -267,18 +274,27 @@ class Covers:
 
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
-        # Seek by topic and verify the current revision before considering it.
-        scope = "t.workspace_id=:workspace" if topics is None else "t.id IN (SELECT value FROM json_each(:topics))"
+        if workspace_id is None and topics is None:
+            # Seek one current act per written cover, including any later
+            # owner acceptance revision.
+            candidates = ("cover_writers c CROSS JOIN messages m ON m.id=c.message_id "
+                          "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
+                          "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
+            scope = ""
+        else:
+            candidates = ("topics t JOIN workspaces w ON w.id=t.workspace_id "
+                          "CROSS JOIN message_acts a INDEXED BY topic_acts JOIN messages m ON m.id=a.message_id "
+                          "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
+                          "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
+            scope = ("AND t.workspace_id=:workspace " if topics is None
+                     else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
         rows = db.execute("SELECT a.message_id,a.topic_id,t.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
                           "EXISTS(SELECT 1 FROM metadata met WHERE met.key=:met_key||a.message_id AND met.value=w.owner_id) AS met "
-                          "FROM topics t JOIN workspaces w ON w.id=t.workspace_id CROSS JOIN message_acts a INDEXED BY topic_acts "
-                          "JOIN messages m ON m.id=a.message_id "
-                          "WHERE " + scope + " AND w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL AND a.topic_id=t.id "
+                          "FROM " + candidates
+                          + "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL AND a.topic_id=t.id " + scope +
                           "AND m.private_to IS NULL AND a.kind='cover' AND a.owner='' "
                           "AND json_type(a.value,'$.payload')='object' "
-                          "AND json_extract(a.value,'$.payload.done') IS NULL "
-                          "AND a.revision=(SELECT max(b.revision) FROM message_acts b "
-                          "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') AND " + ACTIVE,
+                          "AND json_extract(a.value,'$.payload.done') IS NULL AND " + ACTIVE,
                           {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY})
         roots = roots if roots is not None else StackRoots(db, actor)
         for row in rows:
@@ -312,15 +328,19 @@ class Covers:
 
         # Older asks may have no cover link. Start from the reader's current
         # waiting topics, then apply the same answer rule as their question view.
-        scope = "t.workspace_id=:workspace" if topics is None else "t.id IN (SELECT value FROM json_each(:topics))"
+        scope = "" if workspace_id is None else " AND t.workspace_id=:workspace"
+        if topics is not None:
+            scope = " AND t.id IN (SELECT value FROM json_each(:topics))"
         waiting_topics = (
             "topic_waiting INDEXED BY reader_waiting CROSS JOIN topics t ON t.id=topic_waiting.topic_id"
             if topics is None else "topics t CROSS JOIN topic_waiting ON topic_waiting.topic_id=t.id")
+        across_outcomes = workspace_id is None and topics is None
+        conversation_start = (", (SELECT m.seq FROM messages m WHERE m.id=topic_waiting.ask_message_id) AS oldest_seq"
+                              if across_outcomes else "")
         places = db.execute(
-            "SELECT t.id,t.kind,t.workspace_id FROM " + waiting_topics
-            + " JOIN workspaces w ON w.id=t.workspace_id WHERE " + scope
-            + " AND topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK
-            + " AND t.replaced_by IS NULL AND " + READABLE,
+            "SELECT t.id,t.kind,t.workspace_id" + conversation_start + " FROM " + waiting_topics
+            + " JOIN workspaces w ON w.id=t.workspace_id WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK
+            + " AND t.archived=0 AND t.replaced_by IS NULL" + scope + " AND " + READABLE,
             {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics)}).fetchall()
         for topic in places:
             workspace = topic["workspace_id"]
@@ -328,7 +348,14 @@ class Covers:
                 active[workspace] = self._closed(db, workspace) is None
             if not active[workspace]:
                 continue
-            for ask in self._iter_waiting_asks(db, topic, actor):
+            if across_outcomes:
+                # Conversation keeps the earliest open Ask here. In an
+                # ordinary topic a held decision can take that position.
+                after = (topic["oldest_seq"] or 1) - 1 if is_conversation(topic) else 0
+                asks = self._iter_waiting_asks(db, topic, actor, after=after, skip_settled=True)
+            else:
+                asks = self._iter_waiting_asks(db, topic, actor)
+            for ask in asks:
                 source_id = ask["id"]
                 if withheld(source_id) or (public_only and ask["private_to"] is not None):
                     continue
