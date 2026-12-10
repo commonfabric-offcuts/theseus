@@ -46,6 +46,32 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       results.push({ label, reads });
       continue;
     }
+    // The feed's document observer can reposition the window after any DOM write.
+    // Repositioning an unchanged window must not feed another mutation back to it.
+    const placement = await page.evaluate(async () => {
+      const entry = document.querySelector('script[type="module"][src]').src;
+      const { FloatingWindow } = await import(new URL('floating-window.mjs', entry));
+      const layer = document.createElement('div');
+      const frame = new FloatingWindow({ layer, label: 'Placement check',
+        saved: { width: 344, height: 300, folded: true },
+        onClose() {}, onMore() {}, changed() {} });
+      layer.append(frame.panel);
+      document.body.append(layer);
+      frame.place();
+      let rounds = 0;
+      const observer = new MutationObserver(() => {
+        if (++rounds === 10) observer.disconnect();
+        else frame.place();
+      });
+      observer.observe(layer, { subtree: true, attributes: true });
+      frame.state.folded = false;
+      frame.place();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      observer.disconnect();
+      layer.remove();
+      return { rounds, expanded: frame.title.getAttribute('aria-expanded') };
+    });
+    assert.deepEqual(placement, { rounds: 1, expanded: 'true' });
     const destination = await context.newPage();
     destination.setDefaultTimeout(15000);
     try {

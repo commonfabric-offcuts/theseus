@@ -166,16 +166,22 @@ export class FloatingWindow {
     height = clamp(height, Math.min(chrome + 1, maxHeight), maxHeight);
     state.width = width;
     state.height = height;
-    this.panel.dataset.folded = String(state.folded);
-    this.title.setAttribute('aria-expanded', String(!state.folded));
-    this.panel.style.width = width + 'px';
-    this.panel.style.height = state.folded ? '' : height + 'px';
+    // Repositioning from a document mutation observer must settle without writing the same attributes again.
+    const folded = String(state.folded);
+    if (this.panel.dataset.folded !== folded) this.panel.dataset.folded = folded;
+    const expanded = String(!state.folded);
+    if (this.title.getAttribute('aria-expanded') !== expanded) this.title.setAttribute('aria-expanded', expanded);
+    const widthStyle = width + 'px';
+    if (this.panel.style.width !== widthStyle) this.panel.style.width = widthStyle;
+    const heightStyle = state.folded ? '' : height + 'px';
+    if (this.panel.style.height !== heightStyle) this.panel.style.height = heightStyle;
     const shownHeight = state.folded ? this.panel.offsetHeight : height;
     const dock = this.dockedPosition?.(width, shownHeight);
     if (dock) Object.assign(state, dock);
     state.x = clamp(state.x, 0, availableWidth - width);
     state.y = clamp(state.y, 0, availableHeight - shownHeight);
-    this.panel.style.transform = `translate(${state.x + margin}px, ${state.y + margin}px)`;
+    const transform = `translate(${state.x + margin}px, ${state.y + margin}px)`;
+    if (this.panel.style.transform !== transform) this.panel.style.transform = transform;
     this.layout?.();
   }
 }
