@@ -315,7 +315,7 @@ returns the same identifiers and `signed_in_ms` (null until the agent
 signs in).
 
 - `target`: `{workspace_id}`. `expected`: `{workspace_revision}` (required).
-  `args`: `{name, harness}`, where `harness` is `codex` or `claude-code`.
+  `args`: `{name, harness}`, where `harness` is `codex`, `claude-code`, or `carbon`.
 - Only the outcome's owner or its coordinator may take it, whatever a page
   shows: anyone else, a member too, is refused `FORBIDDEN` ("Only the
   outcome's owner or its coordinator can invite an agent to it.").
@@ -381,7 +381,9 @@ file could not be written. The page shows neither the file nor anything in
 it, only its path, in the prompt to paste into the agent: who it is (its name,
 ID and outcome), the program it runs in, where its sign-in file is and the
 command that uses it, what that program must allow (a Codex sandbox must let
-the CLI write in the instance's folder and the agent's outbox), and to read
+the CLI write in the instance's folder and the agent's outbox; Carbon uses
+existing workspace access and asks the operator to grant only any missing
+access to the bound CLI and those paths), and to read
 the agent guide ([agent-guide.md](agent-guide.md)) before waiting for work
 with `watch --once`. A copy glyph puts the prompt on the clipboard; where the
 browser refuses, the page says so and selects the prompt.
@@ -414,8 +416,9 @@ browser refuses, the page says so and selects the prompt.
   someone else changed the team at the same moment.
 
 The agent still needs a way to be woken: a Claude Code agent runs
-`watch --once` as its loop, and a Codex agent can be given a route by the
-operator ([codex-hosting.md](codex-hosting.md)).
+`watch --once` as its loop, a Carbon agent runs `watch --once` as a non-daemon
+background `run_command` with reactive wakeup, and a Codex agent can be given a
+route by the operator ([codex-hosting.md](codex-hosting.md)).
 ## Agents in a topic
 
 A topic’s Agents view shows the agents who participate in that topic. A
