@@ -45,7 +45,9 @@ test('783 exact generated expressions compile and execute below browser in delib
 test('783 literal cover renderer preserves HTML-looking punctuation as text and cites the exact payload',()=>{
   const doc=miniDocument(),c=coverSheet(doc,{owner:'owner',stands:WORDS783.stands,waiting:[{text:WORDS783.wait,default:WORDS783.default}],payload:{text:WORDS783.payload,message_id:'answer',seq:12,kind:'answer'}},{viewer:'owner',nameOf:x=>x,topicId:'t'});
   assert.equal(c.children[0].text, WORDS783.stands);
-  assert.equal(c.children[1].text, good.waits[0]);
+  assert.equal(c.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  assert.equal(c.querySelector('.cover-wait-question').text, WORDS783.wait);
+  assert.equal(c.querySelector('.cover-note').text, 'Default: ' + WORDS783.default + '.');
   assert.equal(c.querySelector('.cover-payload-text').text, WORDS783.payload);
   const source = c.querySelector('.cover-src');
   assert.equal(source.text, 'Source message');

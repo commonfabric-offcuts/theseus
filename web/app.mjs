@@ -7023,6 +7023,8 @@ async function initialize() {
     transfer: transferCoverAsk, review: showCoverAskRecovery,
     members: topicId => whisperPeople().members(topicId), uploadOwner: () => registry });
   configureCoverActions({ accept: acceptCoverPayload, payloadImage: drawCoverPayloadImage, payloadFiles: drawCoverPayloadFiles,
+    colorOf: id => colorShown(id), canReply: coverWritingAvailable,
+    reply: (...args) => run(() => replyBelowCover(...args)),
     sharedLinks: (root, topicId) => topicSharedLinks?.topicId === topicId && topicSharedLinks.current()
       ? topicSharedLinks.dossiers.get(root) : null, privateReply: (id, topicId, ...args) => run(() => {
       if (coverWritingAvailable(topicId)) return askFromCover(id, topicId, ...args);
