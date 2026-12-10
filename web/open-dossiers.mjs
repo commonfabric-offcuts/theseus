@@ -17,6 +17,7 @@ const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
+const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
 function flashKeptRow(row) {
   const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
@@ -265,8 +266,11 @@ export class OpenDossiers {
     finishRailWheel(this.rail?.list.box, false);
     this.rail?.list.cancelSwipe();
     this.rail?.list.cancelMenu();
+    this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
-    this.rail = { part, visible, list: this.list() };
+    const view = this.list();
+    view.below = this.watchRowsBelow(view, part.disclosure);
+    this.rail = { part, visible, list: view };
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
@@ -275,7 +279,7 @@ export class OpenDossiers {
       this.rail.hideQuiet = this.hideQuietButton();
       part.summary.append(this.rail.hideQuiet);
     }
-    part.body.append(this.rail.list.box);
+    part.body.append(view.box, view.below.button);
     part.details.hidden = false;
     part.details.open = open || Boolean(this.narrowed);
     part.paintDisclosure();
@@ -283,10 +287,87 @@ export class OpenDossiers {
     this.shown();
   }
 
+  watchRowsBelow({ box, list, more }, fallback) {
+    const button = element(this.doc, 'button', 'open-dossiers-below quiet');
+    button.type = 'button';
+    button.hidden = true;
+    let frame = null, rows = null;
+    const measure = () => {
+      if (!box.clientHeight) return null;
+      const top = box.getBoundingClientRect().top + box.clientTop;
+      const edge = top + box.clientHeight + .5;
+      rows ??= Array.from(list.children).filter(row => !row.hidden);
+      // Search ordered row bottoms, including any row clipped at the edge.
+      let first = 0, last = rows.length;
+      while (first < last) {
+        const middle = Math.floor((first + last) / 2);
+        if (rows[middle].getBoundingClientRect().bottom <= edge) first = middle + 1;
+        else last = middle;
+      }
+      const row = rows[first];
+      if (row) return { top, target: row, focus: row.querySelector(ROW), words: `${rows.length - first} more below ↓` };
+      if (!more.hidden && more.getBoundingClientRect().bottom > edge) {
+        const page = this.pageFor(list);
+        const words = page.error ? 'Try again below ↓' : `${unloadedCount(page)} more to show ↓`;
+        return { top, target: more, focus: more, words };
+      }
+      return null;
+    };
+    const update = () => {
+      frame = null;
+      if (!button.isConnected) return;
+      const next = measure();
+      if (next) {
+        if (button.textContent !== next.words) button.textContent = next.words;
+      } else if (this.doc.activeElement === button) {
+        const last = box.clientHeight ? (!more.hidden ? more : rows?.at(-1)?.querySelector(ROW)) : null;
+        (last ?? fallback)?.focus({ preventScroll: true });
+      }
+      if (button.hidden === Boolean(next)) {
+        button.hidden = !next;
+        if (box === this.popList.box && this.popup.open && !this.media.matches) this.position();
+      }
+      box.toggleAttribute('data-rows-below', Boolean(next));
+    };
+    const schedule = () => {
+      if (frame === null) frame = this.win.requestAnimationFrame(update);
+    };
+    button.onclick = () => {
+      const next = measure();
+      if (!next) return;
+      box.scrollBy({ top: next.target.getBoundingClientRect().top - next.top, behavior: 'instant' });
+      next.focus?.focus({ preventScroll: true });
+    };
+    const size = new this.win.ResizeObserver(schedule);
+    size.observe(box);
+    size.observe(list);
+    const changes = new this.win.MutationObserver(records => {
+      if (records.some(({ target }) => target === list || target.parentElement === list)) {
+        rows = null;
+        schedule();
+      }
+    });
+    changes.observe(list, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    box.addEventListener('scroll', schedule, { passive: true });
+    const dispose = () => {
+      size.disconnect();
+      changes.disconnect();
+      box.removeEventListener('scroll', schedule);
+      if (frame !== null) this.win.cancelAnimationFrame(frame);
+      box.removeAttribute('data-rows-below');
+      button.remove();
+    };
+    return { button, schedule, dispose };
+  }
+
   open(heading, opener = this.button) {
     if (!this.readCurrent()) return;
     this.popupEpoch++;
     this.popupOpener = opener;
+    if (!this.popList.below) {
+      const below = this.popList.below = this.watchRowsBelow(this.popList, heading);
+      this.popupSaid.before(below.button);
+    }
     if (this.media.matches) this.popup.showModal();
     else { this.popup.show(); this.position(); }
     this.button.setAttribute('aria-expanded', 'true');
@@ -378,6 +459,8 @@ export class OpenDossiers {
     this.popList.cancelMenu();
     if (this.toast && this.popup.contains(this.toast)) this.doc.body.append(this.toast);
     this.popup.close();
+    this.popList.below?.dispose();
+    this.popList.below = null;
     this.button.setAttribute('aria-expanded', 'false');
     if (focus) {
       if (opener?.getClientRects().length) opener.focus({ preventScroll: true });
@@ -898,7 +981,7 @@ export class OpenDossiers {
       restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
-    const remaining = Math.max(0, (page.listCount ?? 0) - page.items.size);
+    const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !page.error;
     const loadingFirst = !page.items.size && count !== 0 && (page.busy || count === undefined);
     const empty = page.tag ? noTagMatches(page.tag) : 'No open dossiers.';
@@ -908,6 +991,7 @@ export class OpenDossiers {
     more.hidden = loadingMore || !page.error && page.cursor === null;
     const moreWords = page.error ? 'Try again' : `Show ${remaining} more`;
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
+    view.below?.schedule();
   }
 
   makeRow(id, rail) {
@@ -1032,6 +1116,7 @@ export class OpenDossiers {
     this.clear();
     this.observer?.disconnect();
     this.said.remove();
+    this.rail?.list.below.dispose();
     this.rail?.hideQuiet?.remove();
     this.rail?.list.cancelMenu();
     this.doc.removeEventListener('pointerdown', this.onPointer, true);
