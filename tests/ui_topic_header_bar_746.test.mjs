@@ -35,7 +35,7 @@ test('the aggregate uses loaded cover source times, with dossier order as the fa
   assert.equal(oldestCoverWait(destinations, id => times.get(id)), 'first-dossier');
 });
 
-function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, clampInChips = false } = {}) {
+function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, clampInChips = false, finePointer = true } = {}) {
   let resizeCallback = null;
   let pillClones = 0;
   let moreClones = 0;
@@ -169,12 +169,14 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
   }
 
   let pinCallback;
+  let phone = false;
   const jumps = [];
   const win = {
     innerWidth: 1280,
     devicePixelRatio: 2,
     getComputedStyle: () => ({ font: computedFont }),
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    matchMedia: query => ({ get matches() { return query.startsWith('(max-width:') ? phone : finePointer; },
+      addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: id => { if (frames[id - 1]) frames[id - 1] = null; },
     IntersectionObserver: class {
@@ -217,7 +219,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     feed: () => {}, agents: () => {}, refresh: () => {}, jump: target => jumps.push(target), done: () => {},
     sourceTime: () => 100,
   });
-  bar.tray.clientWidth = trayWidth;
+  if (bar.tray) bar.tray.clientWidth = trayWidth;
 
   const makeRoster = ids => {
     const pills = new Map();
@@ -234,6 +236,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
 
   return {
     bar, doc, win, people, chips, frames, jumps, makeRoster,
+    setPhone: value => { phone = value; bar.switchMedia(); },
     firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
     flushFrames: () => {
@@ -411,6 +414,54 @@ test('pinning defers hidden roster measurements and unpinning restores the live 
   h.fireResize(150);
   assert.equal(h.bar.bar.hasAttribute('data-pinned'), false);
   assert.ok(h.bar.popupPeople.children.length > 0);
+  h.bar.dispose();
+});
+
+test('changing the header layout measures the new More chip and keeps focus out of a hidden roster', () => {
+  const h = makeHeaderHarness({ trayWidth: 150, pillWidth: 60 });
+  const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'agent-c', 'tony']);
+  h.bar.place(pills, h.chips, rows, null);
+  h.fireResize();
+  assert.ok(h.bar.moreWidths.size > 0);
+
+  h.setPhone(true);
+  assert.equal(h.bar.tray.parentNode, h.bar.header, 'the phone roster is above the sticky bar');
+  assert.equal(h.bar.moreWidths.size, 0);
+  h.fireResize();
+  assert.ok(h.bar.moreWidths.size > 0);
+
+  h.firePin(-1);
+  h.bar.more.focus();
+  h.setPhone(false);
+  assert.equal(h.bar.tray.parentNode, h.bar.bar);
+  assert.equal(h.bar.moreWidths.size, 0);
+  assert.equal(h.doc.activeElement, h.bar.compact);
+  h.bar.dispose();
+});
+
+test('a wide viewport without a pointer keeps the original header until it enters phone layout', () => {
+  const h = makeHeaderHarness({ finePointer: false });
+  const topicHeader = h.people.parentNode;
+  assert.equal(h.bar.visible, false);
+  assert.equal(h.bar.bar, undefined);
+
+  h.bar.setAvailable(false);
+  h.setPhone(true);
+  assert.equal(h.bar.visible, false);
+  assert.equal(h.bar.tray.hidden, true);
+  h.bar.setAvailable(true);
+  assert.equal(h.bar.visible, true);
+  assert.equal(h.bar.tray.parentNode, topicHeader);
+
+  const name = h.doc.createElement('button');
+  h.chips.append(name);
+  name.focus();
+  h.setPhone(false);
+  assert.equal(h.bar.visible, false);
+  assert.equal(h.people.parentNode, topicHeader);
+  assert.equal(h.doc.activeElement, name);
+  h.setPhone(true);
+  assert.equal(h.doc.activeElement, name);
   h.bar.dispose();
 });
 

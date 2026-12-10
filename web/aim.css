@@ -1160,12 +1160,17 @@ main:has(.work-through-page:not([hidden])){max-width:76rem}
 .rail:not(.open){padding:0;border:0}
 .rail:not(.open)>:not(.notice,.page-notices){display:none!important}
 .rail:not(.open)>.notice:not([hidden]),.rail:not(.open) #page-notices>.notice:not([hidden]){margin:.6rem 1rem 0}
+}
+@media(min-width:761px) and (pointer:coarse){
+.workspace-layout:has(.topic-header[data-topic-header-layout="phone"])>main{grid-column:2}
+.workspace-layout:not(:has(>.rail[hidden])) .topic-header[data-topic-header-layout="phone"] #rail-open{display:inline-flex;align-items:center;flex:none;padding:.3rem .8rem;border-radius:1.4rem;font-size:.85rem;color:var(--accent)}
+.topic-header[data-topic-header-layout="phone"] .eyebrow-row{display:flex;align-items:center;gap:.6rem}
+}
 .rail.open{position:fixed;inset:0 auto 0 0;z-index:25;width:min(22rem,86vw);overflow:hidden auto;overscroll-behavior:none contain;touch-action:pan-y pinch-zoom;background:var(--paper);border-right:1px solid var(--line);border-bottom:0;padding:max(.8rem,env(safe-area-inset-top)) 1rem max(1rem,env(safe-area-inset-bottom));box-shadow:0 6px 24px rgb(0 0 0 / .25)}
 .rail.open #workspaces,.rail.open #topics,.rail.open .topic-list,.rail.open #pipeline-links{display:block;overflow:visible;padding:0}
 .rail.open #workspaces a.nav-item,.rail.open #topics a.nav-item,.rail.open .topic-list a.nav-item,.rail.open #pipeline-links a.nav-item{display:block;width:100%;max-width:none;margin:.2rem 0}
 .rail-backdrop:not([hidden]){display:block;position:fixed;inset:0;z-index:24;background:rgb(0 0 0 / .4)}
 body:has(.rail.open){overflow:hidden}
-}
 /* The composer (docs/reader.md), the Reader's reply and the topic's new message alike. Reading, it is one quiet line: + · the field, saying whom it answers · a review chip when a send is in doubt · 👍. Writing, the head carries the who chip, save status, and actions, above the field and +; the who and + panels open from them. On a phone a panel takes the keyboard's place at the keyboard's height; on a laptop it is a popover over the bottom of the message. No coloured edges: a whisper is a dashed line, a note the note's fill. */
 .composer{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-areas:"title title title title" "notice notice notice notice" "head head head head" "panel panel panel panel" "strip strip strip strip" "plus field review act";align-items:center;column-gap:.4rem;padding:.55rem .75rem calc(.55rem + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
 .composer>h2{grid-area:title;margin:0 0 .35rem;font-size:.8rem;font-weight:650;color:var(--muted)}

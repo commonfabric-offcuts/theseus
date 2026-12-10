@@ -7,7 +7,7 @@ import { fileArchive } from './image-rail-menu.mjs';
 let actionTimings = null;
 const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
-import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
+import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
@@ -46,6 +46,7 @@ import { openJournal } from './journal.mjs';
 import { EditorRegistry } from './app-session.mjs';
 import { Reader } from './reader.mjs';
 import { InlineComposer } from './inline-composer.mjs';
+import { reducedWritingViewport } from './compose-bar.mjs';
 import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
@@ -150,7 +151,7 @@ import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
-import { paintEmojiChips } from './emoji-reactions.mjs';
+import { paintEmojiChips, paintMessageEmoji } from './emoji-reactions.mjs';
 import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
@@ -636,9 +637,167 @@ async function showCorrection(editor, item, opener, presentation = presentationF
 // on its line has a Set aside chip in the same place, which opens the same list
 // (docs/replies-in-doubt.md).
 const restoredSendViews = new WeakSet();
+const sendWindows = new WeakMap();
+const releasedWritingRooms = new Map();
+let writingPlace = null;
+
 function pendingSendCard(id) {
-  return [...$('messages').querySelectorAll('[data-pending-send]')].find(card => card.dataset.pendingSend === id) ?? null;
+  const card = pendingSendOf($('messages'), id);
+  return card?.isConnected ? card : null;
 }
+
+function clearWritingPlace(afterPress = false) {
+  if (!writingPlace) return;
+  const place = writingPlace;
+  writingPlace = null;
+  if (place.keyboard?.frame) cancelAnimationFrame(place.keyboard.frame);
+  const release = () => {
+    if (writingPlace?.room === place.room) return;
+    releasedWritingRooms.set(place.room, place);
+    trimWritingRooms();
+  };
+  // The press still has to reach its control at the old coordinates.
+  if (afterPress && pressHold.down) void pressHold.over().then(release);
+  else release();
+}
+
+function trimWritingRooms(retiring = false) {
+  for (const [room, place] of releasedWritingRooms) {
+    const { port, startRoom, endRoom } = place;
+    const discard = retiring || !room.isConnected;
+    const offset = port.scrollTop;
+    const start = discard ? startRoom : Math.min(startRoom, Math.floor(offset));
+    const endOutside = port.scrollHeight - port.clientHeight - offset >= endRoom;
+    const end = discard || endOutside ? endRoom : 0;
+    place.startRoom -= Math.max(0, start);
+    place.endRoom -= Math.max(0, end);
+    if (start > 0 || discard) setWritingRoom(room, 'start', place.startRoom);
+    if (end > 0 || discard) setWritingRoom(room, 'end', place.endRoom);
+    // A window can already anchor when the room above it shrinks.
+    if (!discard && start > 0) port.scrollTo({ top: offset - start, behavior: 'instant' });
+    if (!place.startRoom && !place.endRoom) releasedWritingRooms.delete(room);
+  }
+}
+
+function setWritingRoom(room, edge, pixels) {
+  const name = '--sent-room-' + edge;
+  if (pixels) room.style.setProperty(name, pixels + 'px');
+  else room.style.removeProperty(name);
+}
+
+function takeWritingPlace(place, identity) {
+  clearWritingPlace();
+  releasedWritingRooms.delete(place.room);
+  const { port, room } = place;
+  writingPlace = { ...place, ...identity,
+    startRoom: parseFloat(room.style.getPropertyValue('--sent-room-start')) || 0,
+    endRoom: parseFloat(room.style.getPropertyValue('--sent-room-end')) || 0,
+    scrollTop: port.scrollTop, scrollEnd: port.scrollHeight - port.clientHeight };
+}
+
+function captureWritingPlace(field) {
+  const box = field?.closest('.field-box') ?? field;
+  if (!box?.getClientRects().length) return null;
+  const panel = box.closest('.message-window');
+  const body = panel?.querySelector('.message-window-body');
+  const port = body ?? document.scrollingElement;
+  const room = body ?? $('messages');
+  const top = box.getBoundingClientRect().top - (body?.getBoundingClientRect().top ?? 0);
+  const keyboard = body ? null : reducedWritingViewport(window, port.clientHeight);
+  const gesture = readingGesture, access = listAccessEpoch, source = views;
+  return { body, port, room, top, keyboard, current: () => room.isConnected && !room.hidden && !retired &&
+    !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
+    source === views && access === listAccessEpoch && gesture === readingGesture };
+}
+
+function activeWritingPlace() {
+  if (writingPlace && (!writingPlace.current() || writingPlace.item?.detached || writingPlace.item?.status === 'refused'))
+    clearWritingPlace();
+  return writingPlace;
+}
+
+function writtenMessageId(place = activeWritingPlace()) {
+  return place?.id ?? (place?.item?.status === 'confirmed' ? place.item.receipt?.result?.message_id : null);
+}
+
+function windowWritingPosition(body, target) {
+  const box = target.getBoundingClientRect();
+  return { target, top: box.top - body.getBoundingClientRect().top + body.scrollTop, height: box.height };
+}
+
+function settleWritingPlace() {
+  if (anchorDepth) return;
+  const place = activeWritingPlace();
+  if (!place) return;
+  if (place.body) {
+    writingPlaceScrolled(place.port);
+    if (writingPlace !== place) return;
+  }
+  const id = writtenMessageId(place);
+  const entry = id && messageEntries.get(id);
+  const card = entry && cardIn(entry);
+  const stack = entry?.closest('.reply-stack');
+  const question = stack?.querySelector(':scope > .stack-pending-question');
+  const targets = [question?.dataset.pendingQuestion === id ? question : null, card, entry, pendingSendCard(place.item?.id)];
+  const target = targets.find(node => node && place.room.contains(node) && node.getBoundingClientRect().height > 0);
+  if (!target) return;
+  const { port, room, body } = place;
+  const delta = () => target.getBoundingClientRect().top - (body?.getBoundingClientRect().top ?? 0) - place.top;
+  const wanted = port.scrollTop + delta();
+  const start = Math.max(0, -wanted);
+  const end = Math.max(0, wanted - (port.scrollHeight - port.clientHeight));
+  if (start > 1) setWritingRoom(room, 'start', place.startRoom += Math.ceil(start));
+  else if (end > 1) setWritingRoom(room, 'end', place.endRoom += Math.ceil(end));
+  const moved = delta();
+  if (Math.abs(moved) > 1) port.scrollBy({ top: moved, behavior: 'instant' });
+  place.scrollTop = port.scrollTop;
+  place.scrollEnd = port.scrollHeight - port.clientHeight;
+  if (body) place.windowPosition = windowWritingPosition(body, target);
+}
+
+function writingViewportResized() {
+  const place = activeWritingPlace();
+  const keyboard = place?.keyboard;
+  if (!keyboard) return false;
+  const viewport = window.visualViewport;
+  if (viewport.scale !== 1 || viewport.width !== keyboard.width) return false;
+  // Safari can scroll the page as the keyboard gives the visual viewport
+  // back its height. The page scroll and visual resize can arrive in either order.
+  if (viewport.height > keyboard.height) {
+    keyboard.height = viewport.height;
+    if (!keyboard.frame) keyboard.frame = requestAnimationFrame(() => {
+      keyboard.frame = 0;
+      if (writingPlace !== place) return;
+      if (keyboard.height >= place.port.clientHeight) place.keyboard = null;
+      settleWritingPlace();
+    });
+  }
+  return Boolean(keyboard.frame);
+}
+
+function writingPlaceScrolled(target) {
+  const place = activeWritingPlace();
+  if (!place || (target && (place.body ? target !== place.port : target !== document && target !== window))) return;
+  const { port, scrollTop, scrollEnd } = place;
+  if (Math.abs(port.scrollTop - scrollTop) <= 1) return;
+  if (writingViewportResized()) return;
+  const nowEnd = port.scrollHeight - port.clientHeight;
+  // A layout can clamp the old scroll offset before its own painter settles.
+  // Other changes belong to scrolling, even when no input reached the page.
+  const clamped = scrollTop > nowEnd && nowEnd < scrollEnd && Math.abs(port.scrollTop - nowEnd) <= 1;
+  if (clamped) return;
+  const before = place.windowPosition;
+  if (before) {
+    // A mutation can move both the card and the browser's window anchor.
+    // An independent scroll changes the viewport, with the card still at
+    // the same position in the window's content.
+    if (!place.body.contains(before.target)) return;
+    const after = windowWritingPosition(place.body, before.target);
+    if (Math.abs(after.top - before.top) > 1 || Math.abs(after.height - before.height) > 1) return;
+  }
+  clearWritingPlace();
+}
+
 function restorePendingSendPlace(card, top) {
   // A send keeps its place within the natural scroll range. Manufacturing
   // range here leaves padding that the next generic hold captures and renews.
@@ -655,6 +814,14 @@ function pendingSendTarget(ref) {
   const section = stack && state.sections.get(stack.id);
   // stackFor includes folded/earlier/source heads absent from messageEntries.
   return section?.isConnected ? section.querySelector(':scope > .stack-replies') : null;
+}
+function drawnSubmitted(id) {
+  const entry = messageEntries.get(id);
+  if (!entry?.isConnected) return false;
+  const question = entry.closest?.('.reply-stack')?.querySelector(':scope > .stack-pending-question');
+  if (question?.dataset.pendingQuestion === id) return true;
+  return !entry.hidden && !Object.hasOwn(entry.dataset ?? {}, 'exchangePlaceholder') &&
+    (drawn($('messages'), id) || Boolean(entry.closest?.('.message-window-body')));
 }
 function focusPendingSend(item, current = () => true, fallback = null) {
   if (!current()) return;
@@ -696,7 +863,7 @@ function paintSubmittedWriting() {
   if (current()) for (const editor of editors) for (const item of editor.submissions ?? []) {
     const id = item.status === 'confirmed' ? item.receipt?.result?.message_id : null;
     const canonical = id && messageEntries.get(id), message = id && views.messages.get(id);
-    if (canonical?.isConnected && message && drawn($('messages'), id) && pendingSendCard(item.id)) keepListAnchor(
+    if (message && drawnSubmitted(id) && pendingSendCard(item.id)) keepListAnchor(
       () => reconcilePlacedSend($('messages'), editors, message, canonical, { topicId: topic.id, authority: registry.runtime.current, current }),
       null, { incoming: true });
   }
@@ -710,7 +877,8 @@ function paintSubmittedWriting() {
     underway: (editor, item) => registry.sessionFor(editor).underWay(item.id),
     checking: (editor, item) => registry.placingSubmissions?.has(item) || registry.checkingConfirmation?.(editor, item),
     target: pendingSendTarget,
-    placed: id => Boolean(id && messageEntries.get(id)?.isConnected && drawn($('messages'), id)),
+    windowTarget: item => sendWindows.get(item),
+    placed: drawnSubmitted,
     check: (editor, item) => run(async () => {
       if (item.status !== 'confirmed') await registry.checkConfirmation(editor, item);
       if (item.status === 'confirmed') { await landOnMessage(item.receipt.result.message_id); paintSubmittedWriting(); }
@@ -732,37 +900,32 @@ function paintSubmittedWriting() {
   if (current()) for (const editor of editors) for (const item of editor.submissions ?? []) {
     if (pendingSendCard(item.id)?.isConnected) timingCall(registry.sessionFor?.(editor)?.timingFor?.(item), 'endpoint', 'send_pending_dom');
   }
+  settleWritingPlace();
 }
 const submittedPlacements = new Map();
 const FOLD_DOSSIER_AFTER_SEND = true;
 const dossierSends = new WeakMap();
 
 function captureDossierSend(card, field) {
-  if (!FOLD_DOSSIER_AFTER_SEND || bootstrap.actor_kind !== 'human') return;
-  const feed = stackFeed, root = feed?.dossierToFoldAfterSend(card);
-  if (!root) return;
-  const fieldBox = field.closest('.field-box');
-  const top = fieldBox && inView(fieldBox) ? fieldBox.getBoundingClientRect().top : null;
-  const gesture = readingGesture;
-  return item => dossierSends.set(item, (id, current) => {
-    if (!current() || feed !== stackFeed || gesture !== readingGesture || registry.current || registry.pendingOpen) return;
-    const active = document.activeElement;
-    if (active !== document.body && !card.contains(active) && !pendingSendCard(item.id)?.contains(active) &&
-        !messageEntries.get(id)?.contains(active)) return;
-    feed.foldAfterSend(id, root, sent => {
-      if (top === null) return;
-      restorePendingSendPlace(sent, top);
-      if (sent.dataset.pendingQuestion !== id || document.visibilityState !== 'visible') return;
-      // The fold can bring an unread card under a stationary pointer. Its
-      // hover reaction appears at the next layout, above this Ask.
-      const y = window.scrollY, placedAt = performance.now();
-      requestAnimationFrame(() => {
-        if (performance.now() - placedAt < 100 && document.visibilityState === 'visible' &&
-            current() && feed === stackFeed && gesture === readingGesture && sent.isConnected &&
-            document.activeElement === sent && window.scrollY === y) restorePendingSendPlace(sent, top);
-      });
+  if (bootstrap.actor_kind !== 'human') return;
+  const place = captureWritingPlace(field);
+  const feed = stackFeed, root = FOLD_DOSSIER_AFTER_SEND && card && feed?.dossierToFoldAfterSend(card);
+  return item => {
+    if (!place?.current()) return;
+    takeWritingPlace(place, { item });
+    if (place.body) {
+      sendWindows.set(item, place.body);
+      paintSubmittedWriting();
+    } else settleWritingPlace();
+    if (!root) return;
+    dossierSends.set(item, (id, current) => {
+      if (!current() || feed !== stackFeed || !place.current() || registry.current || registry.pendingOpen) return;
+      const active = document.activeElement;
+      if (active !== document.body && !card.contains(active) && !pendingSendCard(item.id)?.contains(active) &&
+          !messageEntries.get(id)?.contains(active)) return;
+      feed.foldAfterSend(id, root, settleWritingPlace);
     });
-  });
+  };
 }
 
 function placeSubmittedWriting(editor, item) {
@@ -798,12 +961,14 @@ function placeSubmittedWriting(editor, item) {
       if (!views.messagesPage(placement.page, { anchored: true, cursor: placement.cursor, draw: false })) return false;
       if (views.messages.has(id)) regroup();
       views.paintMessages();
-    } else if (regroup()) keepListAnchor(() => stackFeed?.arrange());
+    } else if (regroup() || writingPlace?.item === item && !drawnSubmitted(id)) {
+      keepListAnchor(() => stackFeed?.arrange());
+    }
     if (current()) {
       if (stackFeed?.state.sentRows.size && messageEntries.get(id)?.isConnected)
         keepListAnchor(() => stackFeed.replaceDossierReceipt(id), null, { incoming: true });
       paintSubmittedWriting();
-      if (messageEntries.get(id)?.isConnected && drawn($('messages'), id)) {
+      if (drawnSubmitted(id)) {
         const fold = dossierSends.get(item);
         dossierSends.delete(item);
         fold?.(id, current);
@@ -1886,8 +2051,9 @@ let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
 // Reads/settlement have no gesture, so keep the acted identity until then.
 for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-  document.addEventListener(kind, () => { readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
+  document.addEventListener(kind, () => { clearWritingPlace(kind === 'pointerdown' || kind === 'touchstart'); readingGesture++; savedDossierHold = null; listEndHold = null; listActAnchor = null; windowReadSerial++; }, { capture: true, passive: true });
 }
+document.addEventListener('beforeinput', () => clearWritingPlace(), true);
 function actedListCard(mark) {
   if (!mark || mark.list !== $('messages') || mark.views !== views) return null;
   const entry = entries(mark.list).find(node => node.dataset.id === mark.id);
@@ -2107,6 +2273,8 @@ function releaseTopArrivals(absorb = false) {
   }
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
+  // A refresh can paint after the port moved but before its scroll event.
+  if (!anchorDepth) writingPlaceScrolled();
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
   const paintHeld = () => {
@@ -2169,11 +2337,13 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   };
   // A local submission may be the visible reading owner while it is absent
   // from canonical selectors. Nested paints and deliberate acts keep theirs.
-  return !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
+  const result = !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
     current: () => Boolean(registry && views && !registry.disposed && !retired && !topicUnavailable &&
       !authorityReviewPending() && views === sourceViews && listAccessEpoch === access),
     restore: restorePendingSendPlace, keepPageAnchor: true,
   }) : paintHeld();
+  settleWritingPlace();
+  return result;
 }
 function paintNewAbove() {
   const list = $('messages'), { trashed } = stackState(list);
@@ -2223,7 +2393,7 @@ const newBelow = new Map();
 let newBelowButton = null, recordFoldEnd = null;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
 const canFollowRecord = () => document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
-  !typingField(document.activeElement);
+  !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 
 function paintNewBelow(reachedEnd = false) {
@@ -2382,6 +2552,11 @@ function afterRecordArrival(saved) {
   if (folded.size && saved.before) {
     anchorHold = null;
     recordFoldEnd = animateRecordFolds(saved.before, folded, (node, top) => {
+      const writing = activeWritingPlace();
+      if (writing && !writing.body) {
+        settleWritingPlace();
+        return;
+      }
       const delta = holdRoom(list, node, top);
       if (Math.abs(delta) >= .5) window.scrollBy({ top: Math.round(delta), behavior: 'instant' });
     }, current, interrupted, completed => {
@@ -2396,11 +2571,14 @@ function watchListAnchor() {
   const list = $('messages'), main = $('main'), observed = new Set();
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    writingPlaceScrolled();
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
     if (changed) restoreListAnchor(saved);
     else if (changed === null) anchorHold = null;
     rememberListAnchor();
+    trimWritingRooms();
+    settleWritingPlace();
     paintNewBelow();
   };
   const sizes = new ResizeObserver(settle);
@@ -2418,10 +2596,12 @@ function watchListAnchor() {
     // Own compensation's delayed event already has the saved y. Any changed
     // page offset or nested scroller invalidates; a scroll handler never restores.
     const nested = event?.target && event.target !== document && event.target !== window;
+    writingPlaceScrolled(event?.target);
     if (anchorHold?.y !== window.scrollY || nested) anchorHold = null;
     if (listEndHold?.y !== window.scrollY || nested) listEndHold = null;
     if (stackState(list).waiting?.size && list.getBoundingClientRect().top < 0) releaseTopArrivals(true);
     rememberListAnchor();
+    trimWritingRooms();
     paintNewBelow(!nested);
   };
   // Capture before handlers and accept their final layout before paint.
@@ -2440,6 +2620,8 @@ function watchListAnchor() {
   window.addEventListener('scroll', scrolled, { passive: true });
   main.addEventListener('scroll', scrolled, { capture: true, passive: true });
   window.addEventListener('resize', acted);
+  window.visualViewport?.addEventListener('resize', writingViewportResized);
+  document.addEventListener('load', settleWritingPlace, true);
   anchorWatch = { mutations, observe, stop: () => {
     recordFoldEnd?.(); recordFoldEnd = null;
     newBelow.clear(); newBelowButton?.remove(); newBelowButton = null;
@@ -2447,8 +2629,12 @@ function watchListAnchor() {
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
     anchorActing = false; anchorHold = null; listEndHold = null;
+    clearWritingPlace();
+    trimWritingRooms(true);
     for (const kind of acts) document.removeEventListener(kind, acted, true);
     window.removeEventListener('scroll', scrolled); window.removeEventListener('resize', acted);
+    window.visualViewport?.removeEventListener('resize', writingViewportResized);
+    document.removeEventListener('load', settleWritingPlace, true);
     main.removeEventListener('scroll', scrolled, true);
   } };
   observe(); rememberListAnchor();
@@ -2845,12 +3031,15 @@ function topicWindowOptions() {
   if (listActAnchor?.id) pins.add(listActAnchor.id);
   const held = anchorHold?.anchor?.closest?.('[data-id]')?.dataset.id;
   if (held) pins.add(held);
+  const written = writtenMessageId();
+  if (written) pins.add(written);
   for (const session of registry?.sessions.values() ?? []) for (const submission of session.editor.submissions) {
     const pending = pendingSendCard(submission.id);
     if (!pending) continue;
     // A local reply can sit inside its parent's dossier. Retiring that
     // placement would disconnect its independent writing/image owner.
-    if (submission.snapshot?.reply_to) pins.add(submission.snapshot.reply_to);
+    const parent = pendingSendReplyTo(submission);
+    if (parent) pins.add(parent);
     const sectionHead = pending.closest?.('.reply-stack')?.dataset.stack;
     if (sectionHead) pins.add(sectionHead);
     if (submission.status === 'confirmed') pins.add(submission.receipt.result.message_id);
@@ -3210,6 +3399,10 @@ function feedOf() {
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
+    heldReply: () => {
+      const place = activeWritingPlace();
+      return place?.body ? null : writtenMessageId(place);
+    },
     writingSource: id => reader?.dialog.open &&
       [reader.source?.source_ref, reader.mode === 'reply' ? reader.editor?.sourceRef : null]
         .some(source => source?.kind === 'message' && source.id === id),
@@ -5461,6 +5654,7 @@ async function editMessageInCard(id, point = null) {
       const scroller = card.closest('.message-window-body');
       const scrollTop = scroller?.scrollTop;
       view = new MessageEdit({ host, writing, words, doc: document,
+        beforeSave: field => { session.savePlace = captureWritingPlace(field); },
         cancel: () => leaveEdit(session), done: state => run(() => finishEdit(session, state)) });
       view.field.removeAttribute('id');
       const marker = words.querySelector('.reply-echo-marker');
@@ -5493,7 +5687,7 @@ async function editMessageInCard(id, point = null) {
         event.preventDefault(); event.stopPropagation();
         if (!writing.sending) leaveEdit(session);
       } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault(); event.stopPropagation(); if (!view.save.disabled) run(() => writing.save());
+        event.preventDefault(); event.stopPropagation(); if (!view.save.disabled) view.save.click();
       }
     });
     status('');
@@ -5606,6 +5800,7 @@ function finishEdit(session, state) {
     reader.source === source && !p.sourceUnavailable && !p.availabilityUnconfirmed;
   const previousAttachmentCount = source?.attachments?.length ?? 0;
   if (state === 'saved') {
+    if (session.savePlace?.current()) takeWritingPlace(session.savePlace, { id: session.id });
     if (currentSource() && (!w.result.imagesAdded || w.result.attachments) && revisionOf(source) < w.result.revision)
       Object.assign(source, { body: w.result.body, revision: w.result.revision, edited_ms: w.result.edited_ms,
         attachments: w.result.attachments ?? source.attachments });
@@ -7616,6 +7811,7 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
+    captureSend: (_p, field) => captureDossierSend(null, field),
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
@@ -7860,7 +8056,10 @@ async function initialize() {
         const entry = messageEntries.get(item.id);
         return entry && messageCards.setShown(entry, item, true, feedMessages());
       },
-      layout: () => keepListAnchor(() => feedOf().arrange()), nameOf: displayActor, unread: dossierForYou,
+      layout: () => keepListAnchor(() => {
+        feedOf().arrange();
+        if (hasPendingSendCards($('messages'))) paintSubmittedWriting();
+      }), nameOf: displayActor, unread: dossierForYou,
       writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
       more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
       update: item => {
@@ -7870,8 +8069,14 @@ async function initialize() {
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
-      paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
-        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
+      paintThumb: (host, item) => {
+        paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+          reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor });
+        paintMessageEmoji(host, item, bootstrap.actor,
+          emojiControls(id => host.isConnected && current() ? feedMessages().get(id) : null, status));
+        host.parentElement.hidden = item.author_id === bootstrap.actor &&
+          !host.querySelector('[data-thumb-chip], .reaction-pending, .message-emoji:not([hidden])');
+      },
       thumb: entry => menu?.act('thumb', entry),
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
