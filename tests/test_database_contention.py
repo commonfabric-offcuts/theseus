@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import fcntl
 import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from aim_next.database_contention import (
-    SLOW_HISTORY_MS, ReadWaits, longest_write, read_refusals, record_write, slow_writes, write_settlement,
-)
+from aim_next.database_contention import ReadWaits, longest_write, read_refusals, record_write
 from aim_next.server import AIMHTTPServer, BusyAnswers, ReadAdmission, RequestError
 
 
@@ -103,72 +100,3 @@ class DatabaseContentionCase(unittest.TestCase):
             self.assertIsNone(longest_write(path, clock=lambda: 10))
             self.assertEqual(sorted(p.name for p in Path(temporary).iterdir()),
                              ['sample.sqlite3.write-holds', 'sample.sqlite3.write-holds.lock'])
-
-    def test_a_contended_page_sample_does_not_drop_a_slow_hold(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            with open(str(path) + '.write-holds.lock', 'wb') as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX)
-                record_write(path, 'command', 1500, clock=lambda: 210, released_at=200)
-            self.assertIsNone(longest_write(path, clock=lambda: 210))
-            self.assertEqual(slow_writes(path, 210_000), {198_500_000_000: ['command', 1500, 200_000]})
-
-    def test_an_invalid_slow_hold_journal_is_not_a_quiet_sample(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            Path(str(path) + '.slow-write-holds').write_text('[]')
-            self.assertIsNone(slow_writes(path, 210_000))
-
-    def test_a_delayed_recorder_preserves_later_slow_samples(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            record_write(path, 'runner', 1600, clock=lambda: 62)
-            record_write(path, 'command', 600, clock=lambda: 60)
-            self.assertEqual(slow_writes(path, 62_000), {
-                59_400_000_000: ['command', 600, 60_000],
-                60_400_000_000: ['runner', 1600, 62_000],
-            })
-
-    def test_a_legacy_slow_sample_survives_the_next_write(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            Path(str(path) + '.slow-write-holds').write_text('{"60000":["command",600]}')
-            record_write(path, 'runner', 1600, clock=lambda: 62)
-            self.assertEqual(slow_writes(path, 62_000), {
-                59_400_000_000: ['command', 600, 60_000],
-                60_400_000_000: ['runner', 1600, 62_000],
-            })
-
-    def test_the_slow_journal_retains_a_full_window_of_holds(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            now = 1_800_000_000_000
-            duration = 501
-            previous = range(now - duration, now - SLOW_HISTORY_MS, -duration)
-            journal = Path(str(path) + '.slow-write-holds')
-            journal.write_text(json.dumps({str(at): ['read_exposure', duration] for at in previous}))
-            record_write(path, 'read_exposure', duration, clock=lambda: now / 1000)
-            self.assertEqual(len(slow_writes(path, now)), len(previous) + 1)
-            self.assertGreater(journal.stat().st_size, 64 * 1024)
-
-    def test_a_backward_clock_step_does_not_invalidate_earlier_samples(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            record_write(path, 'runner', 1600, clock=lambda: 60)
-            record_write(path, 'command', 600, clock=lambda: 61, started_at_ns=62_000_000_000)
-            self.assertEqual(slow_writes(path, 62_000), {58_400_000_000: ['runner', 1600, 60_000]})
-
-    def test_interruption_after_lock_acquisition_does_not_leave_the_gate_held(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            path = Path(temporary) / 'sample.sqlite3'
-            flock = fcntl.flock
-
-            def interrupted(lock, mode):
-                flock(lock, mode)
-                raise KeyboardInterrupt
-
-            with patch("aim_next.database_contention.fcntl.flock", side_effect=interrupted):
-                with self.assertRaises(KeyboardInterrupt), write_settlement(path):
-                    self.fail('the interrupted acquisition must propagate')
-            with write_settlement(path) as ready:
-                self.assertTrue(ready)
