@@ -40,13 +40,13 @@ test('a moved draft stays in its last returned topic when the wait is answered e
   });
 
   await panel.load();
-  assert.equal(panel.showsRow(row), true);
+  assert.ok(panel.showsRow(row));
   assert.deepEqual(panel.scopeCounts([row]), { here: '1', elsewhere: '0' });
 
   answer = { count: 0, items: [], next_cursor: null };
   await panel.load();
   assert.equal(panel.rows.get(item.root_id), row);
-  assert.equal(panel.showsRow(row), true);
+  assert.ok(panel.showsRow(row));
   assert.deepEqual(panel.scopeCounts([row]), { here: '0', elsewhere: '0' });
   assert.equal(row.item.topic_id, 'original');
 });
