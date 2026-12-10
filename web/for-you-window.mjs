@@ -6,6 +6,7 @@ import { FloatingWindow } from './floating-window.mjs';
 import { forYouRow } from './for-you-row.mjs';
 import { readFailure } from './freshness.mjs';
 import { refreshesContent, reloader } from './live.mjs';
+import { withoutInlineEmphasis } from './message-format.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
@@ -20,6 +21,13 @@ const rowId = item => item.release
   ? `release:${item.release.item}`
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+// Core's release-aware cursor is [descending time, kind, descending sequence].
+function beforeCursor(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right)) return false;
+  const index = left.findIndex((value, index) => value !== right[index]);
+  return index !== -1 && left[index] < right[index];
+}
 
 function node(doc, tag, className, words = '') {
   const element = doc.createElement(tag);
@@ -46,11 +54,17 @@ export class ForYouWindow {
     this.readEpoch = 0;
     this.readRows = new Set();
     this.count = 0;
+    this.pages = 1;
     this.serial = 0;
     this.reload = reloader(async () => {
-      const more = this.wantsMore;
-      this.wantsMore = false;
-      if (!more || this.cursor != null) await this.load(more ? this.cursor : null, more);
+      if (this.wantsMore) {
+        this.wantsMore = false;
+        if (this.cursor != null) await this.load(this.cursor, true);
+      }
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        await this.load();
+      }
     });
     const options = { signal: this.listeners.signal };
     const switchSurface = () => this.switchSurface();
@@ -106,10 +120,10 @@ export class ForYouWindow {
 
   refresh(delay = refreshDelay) {
     if (!this.available()) return;
-    this.wantsMore = false;
     this.win.clearTimeout(this.refreshTimer);
     this.refreshTimer = this.win.setTimeout(() => {
       this.refreshTimer = null;
+      this.refreshPending = true;
       this.reload().catch(() => {});
     }, delay);
   }
@@ -198,18 +212,43 @@ export class ForYouWindow {
   async load(cursor = null, foreground = false) {
     if (!this.available()) return;
     const serial = ++this.serial, root = this.root, startedEpoch = this.actionEpoch;
-    const same = () => serial === this.serial && this.available() && root === this.root;
-    let answer;
-    try { answer = await this.read(this.readArgs(cursor), this.listeners.signal, foreground, same); }
-    catch (error) {
-      if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
-      return;
+    const items = [], refreshing = cursor === null;
+    let answer, after = cursor, pages = 0;
+    // A committed thumb can change the total while earlier pages still contain the answered wait.
+    const same = () => serial === this.serial && this.available() && root === this.root &&
+      (pages === 0 || startedEpoch === this.actionEpoch);
+    do {
+      if (!same()) return;
+      try { answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same); }
+      catch (error) {
+        if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
+        return;
+      }
+      if (!same() || !Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
+      items.push(...answer.items);
+      if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return;
+      after = answer.next_cursor;
+      pages++;
+      // A new row at the top can displace an opened row to the next page.
+      // Cover the extent already displayed, including an opened last page.
+    } while (refreshing && after != null &&
+      (this.allPagesOpen || pages < this.pages || beforeCursor(after, this.openedThrough)));
+
+    if (!refreshing) {
+      this.pages++;
+    } else {
+      this.pages = Math.max(this.pages, pages);
     }
-    if (!same()) return;
-    if (!Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
-    const next = cursor === null ? new Map() : new Map(this.rows);
-    const readRows = cursor === null ? new Set() : this.readRows;
-    for (const item of answer.items) {
+    if (this.pages > 1) {
+      // A refresh can expose another page in order to keep the old tail.
+      // Those rows are now just as much a part of the reader's open list.
+      this.openedThrough = after;
+      this.allPagesOpen = after == null;
+    }
+    const held = refreshing ? this.holdReadingRow() : null;
+    const next = refreshing ? new Map() : new Map(this.rows);
+    const readRows = refreshing ? new Set() : new Set(this.readRows);
+    for (const item of items) {
       const id = rowId(item);
       readRows.add(id);
       const old = this.rows.get(id);
@@ -240,13 +279,38 @@ export class ForYouWindow {
         }
       }
     }
-    this.count = answer.count;
+    // Show more can append rows after a thumb. Keep the total for the old first
+    // pages until the queued refresh replaces both the rows and the total.
+    if (refreshing || this.readEpoch === this.actionEpoch) this.count = answer.count;
     this.readRoot = root;
     this.readRows = readRows;
-    this.cursor = answer.next_cursor;
+    this.cursor = after;
     this.rows = next;
     this.fenced = false;
     this.paint();
+    held?.();
+  }
+
+  holdReadingRow() {
+    const body = this.list?.parentElement;
+    if (!body?.scrollTop) return null;
+    const bounds = body.getBoundingClientRect(), visible = [];
+    for (const [id, row] of this.rows) {
+      if (row.element.hidden || row.result) continue;
+      const box = row.element.getBoundingClientRect();
+      if (box.top >= bounds.bottom) break;
+      if (box.bottom > bounds.top) visible.push([id, box.top - bounds.top]);
+    }
+    return () => {
+      if (this.list.parentElement !== body) return;
+      for (const [id, offset] of visible) {
+        const entry = this.rows.get(id)?.element;
+        if (!entry || entry.hidden) continue;
+        const moved = entry.getBoundingClientRect().top - body.getBoundingClientRect().top - offset;
+        if (Math.abs(moved) >= 0.5) body.scrollTop += moved;
+        break;
+      }
+    };
   }
 
   keepRow(row, superseded) {
@@ -291,6 +355,7 @@ export class ForYouWindow {
           if (this.refreshTimer != null) {
             this.win.clearTimeout(this.refreshTimer);
             this.refreshTimer = null;
+            this.refreshPending = true;
             await this.reload();
           }
           if (!this.available() || this.cursor == null) return;
@@ -466,8 +531,10 @@ export class ForYouWindow {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(shownCount ? `For you · ${shownCount}` : 'For you');
-      const peek = first.release ? first.wait.text : `${this.nameOf(first.wait.author_id)}: ${first.wait.text}`;
-      frame.byline.textContent = ` — ${peek}`;
+      const words = withoutInlineEmphasis(first.wait.text);
+      const peek = first.release ? words : `${this.nameOf(first.wait.author_id)}: ${words}`;
+      const byline = ` — ${peek}`;
+      if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
@@ -497,13 +564,14 @@ export class ForYouWindow {
     this.empty.hidden = Boolean(hasRows || [...this.rows.values()].some(row => row.result));
     this.moreRows.hidden = this.cursor == null;
     const ordered = [...this.rows.values()];
+    const kept = new Set(ordered.map(row => row.element));
     for (const [index, row] of ordered.entries()) {
       const hidden = !row.result && this.hiddenRow(row.item);
       if (row.element.hidden !== hidden) row.element.hidden = hidden;
       if (row.element !== this.list.children[index]) this.list.insertBefore(row.element, this.list.children[index] ?? null);
     }
     for (const element of [...this.list.children]) {
-      if (!ordered.some(row => row.element === element)) element.remove();
+      if (!kept.has(element)) element.remove();
     }
   }
 
@@ -536,7 +604,7 @@ export class ForYouWindow {
       },
     };
     const body = wait.ask_context?.body?.trim();
-    if (body && body !== wait.text) card.append(node(doc, 'p', 'for-you-context', body));
+    if (body && body !== wait.text) card.append(node(doc, 'p', 'for-you-context', withoutInlineEmphasis(body)));
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     const host = node(doc, 'div', 'for-you-reply');

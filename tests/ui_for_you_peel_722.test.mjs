@@ -405,6 +405,90 @@ test('committed thumb with answered:true keeps a popped-out Ask out of For you w
   env.fy.dispose();
 });
 
+test('a thumb between two For you pages keeps 81 waits until the queued refresh replaces the list', async t => {
+  for (const openAll of [true, false]) {
+    await t.test(openAll ? 'all pages open' : 'Show more queued during refresh', async () => {
+      const template = sampleItems()[0];
+      const items = Array.from({ length: 82 }, (_, index) => {
+        const id = 'wait-' + index;
+        return { ...template, root_id: id, wait: { ...template.wait, message_id: id, ask_id: id, sent_ms: 1000 - index } };
+      });
+      const first = items[0].root_id;
+      const env = makeEnv(items);
+      const { fy } = env;
+      const page = (rows, cursor) => {
+        const start = cursor ? rows.findIndex(item => -item.wait.sent_ms === cursor[0]) + 1 : 0;
+        const current = rows.slice(start, start + 6);
+        return {
+          count: rows.length,
+          items: current,
+          next_cursor: start + current.length < rows.length ? [-current.at(-1).wait.sent_ms, 0, 0] : null,
+        };
+      };
+      env.setRead(async ({ cursor }) => page(items, cursor));
+      try {
+        await fy.load();
+        const opened = openAll ? items.length : 12;
+        while (fy.cursor && fy.rows.size < opened) await fy.load(fy.cursor, true);
+        assert.deepEqual([...fy.rows.keys()], items.slice(0, opened).map(item => item.root_id));
+        assert.equal(fy.frame.name.textContent, 'For you · 82');
+
+        let holdSecondPage;
+        const secondPageStarted = new Promise(resolve => { holdSecondPage = resolve; });
+        let holdReplacement;
+        const replacementStarted = new Promise(resolve => { holdReplacement = resolve; });
+        const remaining = items.slice(1);
+        let firstPageReads = 0;
+        env.setRead(({ cursor }, _signal, foreground) => {
+          if (foreground) return page(remaining, cursor);
+          if (!cursor && ++firstPageReads === 1) return page(items);
+          if (!cursor) return new Promise(resolve => holdReplacement(() => resolve(page(remaining))));
+          if (firstPageReads === 1 && cursor[0] === -items[5].wait.sent_ms) {
+            return new Promise(resolve => holdSecondPage(() => resolve(page(remaining, cursor))));
+          }
+          return page(remaining, cursor);
+        });
+
+        const counts = [];
+        const paint = fy.paint.bind(fy);
+        fy.paint = (...args) => {
+          paint(...args);
+          counts.push(fy.frame.name.textContent);
+        };
+        fy.refreshPending = true;
+        const work = fy.reload();
+        const releaseSecondPage = await secondPageStarted;
+        fy.noteThumb({ message_id: first, thumbed: true, thumb_revision: 1, answered: true, settled: true }, 1);
+        assert.equal(fy.rows.get(first).element.hidden, true);
+        assert.equal(fy.frame.name.textContent, 'For you · 81');
+
+        const replacementTimer = env.timers.get(fy.refreshTimer);
+        assert.equal(replacementTimer.ms, 0);
+        env.timers.delete(fy.refreshTimer);
+        replacementTimer.fn();
+        const showMore = openAll ? null : fy.moreRows.onclick();
+        releaseSecondPage();
+        const releaseReplacement = await replacementStarted;
+        const headingWhileWaiting = fy.frame.name.textContent;
+        const loadedWhileWaiting = fy.rows.size;
+        releaseReplacement();
+        await work;
+        await showMore;
+
+        assert.equal(headingWhileWaiting, 'For you · 81', 'an obsolete page cannot double-subtract the answered wait');
+        assert.deepEqual(counts, Array(openAll ? 2 : 3).fill('For you · 81'));
+        const expectedRows = openAll ? remaining : remaining.slice(0, 18);
+        assert.deepEqual([...fy.rows.keys()], expectedRows.map(item => item.root_id));
+        assert.equal(loadedWhileWaiting, openAll ? 82 : 18, 'a queued Show more extends the list while refresh waits');
+        assert.equal(fy.cursor === null, openAll);
+        assert.equal(fy.allPagesOpen, openAll);
+      } finally {
+        fy.dispose();
+      }
+    });
+  }
+});
+
 test('undoing a thumb preserves a confirmed written answer while For you is held', async () => {
   const items = sampleItems();
   const env = makeEnv(items);
