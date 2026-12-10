@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
@@ -32,12 +32,13 @@ try {
       post_args: { divergence_reason: 'A separate dossier for the card tools fixture.' } });
     const reply = { reply_to: first, reply_without_quote: 'The whole fixture dossier is relevant.' };
     const middle = await send('middle', long, { ...reply, sender: agent });
+    const second = await send('second', long, { ...reply, sender: agent });
     const own = await send('own', 'My short reply.', { ...reply, sender: 'person' });
     await send('reader', 'One reply from another reader.', { ...reply, sender: other, join: true });
     const last = await send('last', long, { ...reply, sender: agent });
     const person = await control({ method: 'emoji_reactor', topic_id: topic, register });
     register = false;
-    for (const [message, senders] of [[middle, [actor, other, person]], [last, [actor, person]]]) {
+    for (const [message, senders] of [[middle, [actor, other, person]], [second, [actor, person]], [last, [actor, person]]]) {
       for (const sender of senders) {
         const receipt = await control({ method: 'agent_thumb', sender, message_id: message,
           operation_id: topic + '-thumb-' + message + '-' + sender });
@@ -57,6 +58,7 @@ try {
       await page.locator('body[data-ready=true]').waitFor();
       const card = id => page.locator(`#messages .message-card[data-id="${id}"]`);
       const show = card(middle).getByRole('button', { name: 'Show all', exact: true });
+      const row = id => card(id).locator(':scope > .message-reactions');
       const pop = id => card(id).getByRole('button', { name: 'Pop out message', exact: true });
       const toolbar = page.getByRole('toolbar', { name: 'This message' });
       await show.waitFor().catch(async error => {
@@ -78,8 +80,29 @@ try {
       assert.equal(await card(first).locator('.reaction-number').count(), 0);
       assert.equal(await card(middle).locator('.reaction-number').textContent(), '3');
       assert.equal(await card(last).locator('.reaction-number').textContent(), '2');
+      assert.equal(await card(second).locator('.reaction-number').textContent(), '2');
+      assert.equal(await row(second).getByRole('button', { name: 'Show all', exact: true }).isVisible(), true);
+      const aligned = await row(second).evaluate(line => {
+        const pill = line.querySelector('.message-card-tools').getBoundingClientRect();
+        const reply = line.querySelector('.message-card-reply').getBoundingClientRect();
+        return pill.right <= reply.left && Math.abs((pill.top + pill.bottom - reply.top - reply.bottom) / 2) <= 1;
+      });
+      assert.equal(aligned, true, 'the pill and reply sit next to each other in the row');
+      await row(second).screenshot({ path: join(output, `${width}-${colorScheme}-show-all-row.png`) });
+      if (!phone) await row(last).screenshot({ path: join(output, `${width}-${colorScheme}-pop-out-row.png`) });
       const pill = card(middle).locator('.message-card-tools');
       assert.equal((await pill.boundingBox()).height, 32);
+      const offsets = await pill.evaluate(element => {
+        const box = element.getBoundingClientRect(), center = (box.top + box.bottom) / 2;
+        const content = [...element.querySelectorAll('button')].filter(button => button.getClientRects().length);
+        return content.map(button => {
+          const range = document.createRange();
+          range.selectNodeContents(button);
+          const { top, bottom } = range.getBoundingClientRect();
+          return (top + bottom) / 2 - center;
+        });
+      });
+      assert.ok(offsets.every(offset => Math.abs(offset) <= 1), `card tool centers differ from the pill by ${offsets} pixels`);
       await card(middle).scrollIntoViewIfNeeded();
       const geometry = await pill.evaluate(element => {
         const bounds = element.getBoundingClientRect();
@@ -132,6 +155,29 @@ try {
       else await folded.click();
       await card(middle).waitFor();
       if (!phone) {
+        if (colorScheme === 'light') {
+          // The production thumbnails reserve space. Simulate a late image
+          // with intrinsic dimensions inside the real capped message card.
+          const pixels = await readFile('tests/fixtures/media/screen.png');
+          let reveal;
+          const waiting = new Promise(resolve => { reveal = resolve; });
+          await page.route('**/card-tools-late.png', async request => {
+            await waiting;
+            await request.fulfill({ contentType: 'image/png', body: pixels });
+          });
+          const lateShow = row(own).getByRole('button', { name: 'Show all', exact: true });
+          await card(own).evaluate(node => {
+            node.style.maxHeight = (node.offsetHeight + 24) + 'px';
+            node.style.overflowY = 'auto';
+            const image = document.createElement('img');
+            image.style.display = 'block';
+            node.querySelector('.message-preview').append(image);
+            image.src = '/card-tools-late.png';
+          });
+          assert.equal(await lateShow.isVisible(), false);
+          reveal();
+          await lateShow.waitFor();
+        }
         await card(own).hover({ position: { x: 45, y: 26 } });
         assert.deepEqual(await toolbar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act)),
           ['edit', 'more']);

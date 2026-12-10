@@ -1871,9 +1871,10 @@ a.cover-wait-source:hover{text-decoration:underline}
   border:1px solid color-mix(in srgb,var(--muted) 30%,transparent); border-radius:16px; color:var(--muted);
 }
 .message-card-tools>button {
-  display:inline-flex; align-items:center; justify-content:center; gap:.3rem; padding:0 .7rem;
-  font:inherit; font-size:.8rem; white-space:nowrap; border:0; border-radius:0; color:inherit; background:none;
+  display:inline-flex; align-items:center; justify-content:center; min-block-size:0; gap:.3rem; padding:0 .7rem;
+  font:inherit; font-size:.8rem; line-height:1; white-space:nowrap; border:0; border-radius:0; color:inherit; background:none;
 }
+.message-card-tools>[data-card-tool=pop]{font-size:1rem}
 .message-card-tools>button:first-child,.message-card-tools>[hidden]+button{border-start-start-radius:inherit;border-end-start-radius:inherit}
 .message-card-tools>button:last-child,.message-card-tools>button:has(+[hidden]){border-start-end-radius:inherit;border-end-end-radius:inherit}
 .message-card-tools>button:not([hidden])+button{border-inline-start:1px solid color-mix(in srgb,var(--muted) 30%,transparent)}
@@ -1888,6 +1889,9 @@ a.cover-wait-source:hover{text-decoration:underline}
   .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
   .message-card-tools>[data-card-tool=full]{border-radius:inherit}
   .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
+  .message-reactions:has(>.message-card-tools>[data-card-tool=full]:not([hidden]))>.reaction-count[data-thumb-few]{
+    max-inline-size:32%;
+  }
 }
 .message-card-reply:hover{background:var(--row-hover)}
 .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.reaction-count)>.message-card-reply,

@@ -215,7 +215,34 @@ export class MessageMenu {
     doc.addEventListener('copy', event => this.copySelection(event));
     doc.defaultView.addEventListener('scroll', () => this.place(), { passive: true });
     cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
-    doc.defaultView.addEventListener('resize', () => this.paint());
+    const toolEntries = new Set();
+    let toolFrame = null, resizeTools = false;
+    const refreshTools = entry => {
+      if (entry) toolEntries.add(entry);
+      else resizeTools = true;
+      toolFrame ??= doc.defaultView.requestAnimationFrame(() => {
+        toolFrame = null;
+        const changed = resizeTools ? this.cardEntries() : [...toolEntries];
+        toolEntries.clear();
+        resizeTools = false;
+        const tools = [];
+        for (const entry of changed) {
+          if (!entry.isConnected || entry.dataset.windowReference) continue;
+          const item = this.item(entry.dataset.id);
+          if (!item) continue;
+          const card = cardIn(entry);
+          tools.push([card, this.cardToolState(card, item)]);
+        }
+        for (const [card, state] of tools) this.paintCardTools(card, state);
+        this.place();
+      });
+    };
+    doc.defaultView.addEventListener('resize', () => refreshTools());
+    doc.fonts?.addEventListener('loadingdone', () => refreshTools());
+    doc.addEventListener('load', event => {
+      const entry = this.entryOf(event.target);
+      if (entry) refreshTools(entry);
+    }, true);
     // Content above the lit card can grow or shrink without a scroll (the
     // side rail filling in above the topic on a phone, a card arriving): the
     // page's size changes, and the bar follows its card. Its ⋯ changes width
@@ -228,19 +255,12 @@ export class MessageMenu {
     // its stack folds away loses its light, and its bar with it (place).
     const redrawTools = ['data-dossier-end', 'data-whole', 'data-full', 'data-floating-entry', 'data-folded', 'hidden'];
     const refresh = new doc.defaultView.MutationObserver(changes => {
-      const changed = new Set(changes.filter(change => redrawTools.includes(change.attributeName) &&
-          change.target.matches('.message-card, .message-fold, [data-floating-entry]'))
-        .map(change => this.entryOf(change.target)));
-      changed.delete(null);
-      const tools = [];
-      for (const entry of changed) {
-        const item = this.item(entry.dataset.id);
-        if (item) {
-          const card = cardIn(entry);
-          tools.push([card, this.cardToolState(card, item)]);
-        }
+      for (const change of changes) {
+        if (!redrawTools.includes(change.attributeName) ||
+            !change.target.matches('.message-card, .message-fold, [data-floating-entry]')) continue;
+        const entry = this.entryOf(change.target);
+        if (entry) refreshTools(entry);
       }
-      for (const [card, state] of tools) this.paintCardTools(card, state);
       if (this.lit) this.paintBar();
     });
     for (const surface of [host, cardLayer].filter(Boolean)) {
@@ -270,9 +290,8 @@ export class MessageMenu {
       reply: make('reply', '', 'Reply'),
       more: make('more', '⋯', 'More for this message'),
     };
-    showGlyph(this.buttons.reply, 'reply', doc);
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
-    bar.append(...Object.values(this.buttons));
+    showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;
   }
@@ -383,6 +402,7 @@ export class MessageMenu {
       return;
     }
     if (item.preview && !card.hidden) this.expand(card, item);
+    this.paintCardTools(card, this.cardToolState(card, item));
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
@@ -472,10 +492,13 @@ export class MessageMenu {
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }
+  cardEntries() {
+    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]') ?? [])];
+  }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
   paint() {
     const cards = [];
-    for (const entry of [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]') ?? [])]) {
+    for (const entry of this.cardEntries()) {
       if (entry.dataset.windowReference) continue;
       const item = this.item(entry.dataset.id);
       if (!item) continue;
@@ -582,12 +605,10 @@ export class MessageMenu {
       return;
     }
     if (name === 'more') return this.more(item, this.buttons.more);
-    if (name === 'full') {
-      return Promise.resolve(this.showFull(card, item)).then(() => {
-        this.paintCardTools(card, this.cardToolState(card, item));
-        if (this.lit === entry) this.paintBar();
-      });
-    }
+    if (name === 'full') return Promise.resolve(this.showFull(card, item)).then(() => {
+      this.paintCardTools(card, this.cardToolState(card, item));
+      if (this.lit === entry) this.paintBar();
+    });
     if ((name === 'thumb' || name === 'thumb-again') && mayThumb(item, this.viewer)) {
       const on = name === 'thumb-again' || !thumbed(item, this.viewer);
       const visible = drawnRevision(card.querySelector(':scope > .message-preview'));
