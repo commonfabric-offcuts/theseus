@@ -721,6 +721,7 @@ export class ThingsRail {
       icon.classList.add('things-open-glyph');
       const label = element(this.doc, 'span', { className: 'things-open-label', textContent: 'Pipeline & pages' });
       const button = element(this.doc, 'button', { type: 'button', id: 'things-open', className: 'things-open' }, icon, label);
+      button.setAttribute('aria-label', label.textContent);
       button.setAttribute('aria-controls', 'things'); button.setAttribute('aria-expanded', 'false');
       button.onclick = () => (this.isOpen() ? this.close(true) : this.open());
       row.append(button);

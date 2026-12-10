@@ -2076,6 +2076,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   .for-you-chip { color: #f0cf8e; }
 }
 .for-you-chip:is(:active, [aria-expanded="true"]) { background: #e2b45f33; }
+.for-you-chip:not([data-waits]) { background: var(--phone-control-fill); color: var(--ink); }
+.for-you-chip:not([data-waits]):is(:active, [aria-expanded="true"]) { background: var(--phone-control-pressed); }
 .for-you-chip:active { scale: .94; }
 .for-you-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .for-you-chip-mark {
@@ -2090,7 +2092,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 .for-you-chip-label { overflow: hidden; text-overflow: ellipsis; }
 @container (width < 300px) {
-  .for-you-chip-label { display: none; }
+  .for-you-chip[data-waits] .for-you-chip-label { display: none; }
 }
 dialog.for-you-sheet[open] {
   display: grid;
