@@ -109,8 +109,11 @@ against an earlier revision is refused. A refreshed Ask uses the advanced
 choice revision. For older edits whose choice revision is still stale, the
 card and cover show the options as muted text and offer Other… to write an
 answer.
-An explicit go-ahead or a record-owned decision keeps its existing settlement
-path.
+Other… opens a reply headed “Answering [asker]'s question.” A default reply
+to the asker whose words leave intent unclear goes as a Tell and settles the
+writer's wait. The cover briefly shows “✓ You answered” with the time.
+A clear request or an explicit “Ask [asker] back” leaves the original
+question open. A go-ahead or a record-owned decision keeps its settlement path.
 
 Core publishes the stored option verbatim as the person's public reply to the
 Ask, using ordinary reply delivery and exact settlement. The result names the

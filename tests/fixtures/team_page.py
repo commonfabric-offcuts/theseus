@@ -73,7 +73,7 @@ class TeamPreview(TeamCase):
         authors = counts["waiting_by_author"]
         assert list(authors) == ["agent-a", "agent-b"], authors
         assert [wait["first_message_id"] for wait in authors.values()] == [newer, oldest], authors
-        return {"topic": topic, "oldest": oldest, "newer": newer}
+        return {"topic": topic, "first": first, "second": second, "oldest": oldest, "newer": newer}
 
     def prepare_team(self):
         now = int(time.time() * 1000)
@@ -423,6 +423,30 @@ def main():
                         second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
                         third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
                         answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "for-you-topic-header":
+                    elsewhere = "t-for-you-elsewhere"
+                    case.topic(elsewhere, "Other work")
+                    now = int(time.time() * 1000)
+                    roots = []
+                    for index in range(3 if request.get("moved_reply") else 9):
+                        topic = "t1" if index < 2 else elsewhere
+                        words = ("Here" if topic == "t1" else "Elsewhere") + " question " + str(index + 1)
+                        sent = now + index + (10 if request.get("recent") and index < 2 else 0)
+                        roots.append(case.post(words, ms=sent, actor="agent-a", topic=topic,
+                                               addressees=["owner"], intent="ask",
+                                               divergence_reason="A separate fixture question.", ask_wait={
+                                                   "root_id": None, "cover_revision": 0, "questions": [{
+                                                       "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                                       "default": "Later", "reason": None,
+                                                   }]}))
+                    answer = {"here": roots[:2], "elsewhere": roots[2:]}
+                elif request["method"] == "for-you-move-wait":
+                    source = "t-for-you-elsewhere"
+                    case.committed(case.command("participation.set", {"actor_id": "visitor", "present": True},
+                        {"topic_id": source}))
+                    answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
+                        {"message_id": request["root"]},
+                        {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
                 elif request["method"] == "agent-question-distant-preview":
                     now = int(time.time() * 1000)
                     topic = "t-agent-preview"
@@ -512,6 +536,30 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
+                elif request["method"] in ("for-you-paging", "for-you-paging-update"):
+                    now = int(time.time() * 1000)
+                    topic = "t-for-you-paging"
+
+                    def paging_ask(index, sent):
+                        text = f"Check **workshop** plan {index}?"
+                        return case.post(f"Some **context** for plan {index}.", ms=sent, actor="agent-a",
+                                         topic=topic, addressees=["owner"], intent="ask",
+                                         divergence_reason="Each plan has a separate question.",
+                                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                             "actor_id": "owner", "text": text, "options": ["Ready", "Later"],
+                                             "default": "Ready", "reason": None}]})
+
+                    if request["method"] == "for-you-paging":
+                        case.topic(topic, "Workshop plans")
+                        case.topic("t-for-you-paging-elsewhere", "An independent topic")
+                        answer = {"rows": [paging_ask(index, now - 1000 + index) for index in range(1, 83)]}
+                    elif request["change"] == "unrelated":
+                        answer = case.post("Notes for another workshop.", ms=now, topic="t-for-you-paging-elsewhere")
+                    elif request["change"] == "new":
+                        answer = paging_ask(83, now)
+                    else:
+                        answer = case.post("The plan is ready.", ms=now, topic=topic, reply_to=request["source"],
+                                           reply_without_quote="Answering the plan question.")
                 elif request["method"] == "window-header-case":
                     now = int(time.time() * 1000)
                     url = "https://example.test/" + ("long-" * 20)[:99]

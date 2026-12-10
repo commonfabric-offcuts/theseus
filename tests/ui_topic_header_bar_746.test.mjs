@@ -467,7 +467,7 @@ test('a wide viewport without a pointer keeps the original header until it enter
 
 test('the pinned waiting button uses the first Ask in the visible-wait projection', () => {
   const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
-  const topic = { id: 't1', title: 'Today', state: 'active', wait_counts: { questions: 1 },
+  const topic = { id: 't1', title: 'Today', state: 'active', wait_counts: { questions: 1, to_accept: 0 },
     asks: [{ actor_id: 'tony', message_id: 'archived-ask', since_ms: 1 }] };
   h.bar.paintTopic(topic, false, { first_ask_id: 'visible-ask' });
   h.firePin(-1);
@@ -553,4 +553,35 @@ test('the question button stays clickable when a Conversation wait has no initia
   h.bar.wait.onclick();
   assert.deepEqual(h.jumps, [undefined]);
   h.bar.dispose();
+});
+
+test('the header opens For you when it can and otherwise lands on the existing wait', async () => {
+  const opened = [];
+  const header = {
+    topic: { id: 'topic' },
+    wait: { isConnected: true, hidden: false },
+    askTarget: 'oldest',
+    forYou: async opener => {
+      assert.equal(opener, header.wait);
+      return false;
+    },
+    jump: id => opened.push(id),
+  };
+  await TopicHeaderBar.prototype.openWait.call(header);
+  assert.deepEqual(opened, ['oldest']);
+
+  header.forYou = async () => true;
+  await TopicHeaderBar.prototype.openWait.call(header);
+  assert.deepEqual(opened, ['oldest']);
+
+  header.forYou = async () => null;
+  await TopicHeaderBar.prototype.openWait.call(header);
+  assert.deepEqual(opened, ['oldest']);
+
+  header.forYou = async () => {
+    header.topic = { id: 'different-topic' };
+    return false;
+  };
+  await TopicHeaderBar.prototype.openWait.call(header);
+  assert.deepEqual(opened, ['oldest']);
 });

@@ -157,11 +157,12 @@ try {
 
       const waitBox = await wait.boundingBox();
       await page.touchscreen.tap(waitBox.x + 3, waitBox.y + 2);
+      await page.locator(`#for-you-sheet [data-dossier="${target}"] a.for-you-dossier`).tap();
       const landed = page.locator(`[data-question-source="${target}"]:focus, .message-card[data-id="${target}"]:focus`);
       await landed.waitFor();
-      assert.ok((await landed.boundingBox()).y >= clearance - 1, 'the oldest question lands clear of the bar');
+      assert.ok((await landed.boundingBox()).y >= clearance - 1, 'the For you question lands clear of the bar');
       assert.deepEqual(errors, []);
-      results.push({ label, titleClamped: true, paintedPill: 34, touchRow: rowBox.height, clearance, oldestQuestion: true });
+      results.push({ label, titleClamped: true, paintedPill: 34, touchRow: rowBox.height, clearance, forYouQuestion: true });
       console.log(`PASS ${label}`);
     } finally {
       await context.close();

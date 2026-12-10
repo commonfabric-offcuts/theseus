@@ -82,8 +82,13 @@ class Questions:
             return value
         waiting = [who for who in json.loads(message['addressees']) if self._ask_waits(db, topic, message, who)]
         coordinator = db.execute("SELECT coordinator_id FROM workspaces WHERE id=?", (topic['workspace_id'],)).fetchone()[0]
-        allowed = actor in (message['author_id'], coordinator) and not record_ask(db, message_id, topic['workspace_id'], topic['id'])
-        return dict(value, state='waiting' if waiting else 'answered', waiting_on=waiting, may_resolve=bool(waiting) and allowed)
+        may_resolve = bool(waiting) and actor in (message['author_id'], coordinator)
+        may_reply = actor in waiting and not message['go_ahead']
+        if (may_resolve or may_reply) and record_ask(db, message_id, topic['workspace_id'], topic['id']):
+            may_resolve = may_reply = False
+        if may_reply:
+            value['can_answer_by_reply'] = True
+        return dict(value, state='waiting' if waiting else 'answered', waiting_on=waiting, may_resolve=may_resolve)
 
     def _question_fields(self, db, actor, items):
         # The caller's bounded page, not unrelated messages.
