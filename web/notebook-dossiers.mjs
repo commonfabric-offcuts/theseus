@@ -1,8 +1,9 @@
+import { readNamedMessagePages } from './named-message-reads.mjs';
 import { messagePreview } from './message-preview.mjs';
 
 // One explicit page at a time. Core supplies canonical roots and visibility;
 // this list never infers a dossier from a partial reply chain.
-export async function dossierPage(read, topicId, cursor = null) {
+export async function dossierPage(read, topicId, cursor = null, current = () => true) {
   const page = await read('topic_messages', { topic_id: topicId, direction: 'before', audience: 'all', limit: 30,
     ...(cursor === null ? {} : { cursor }) });
   if (!Array.isArray(page.items) || page.items.some(item => item.topic_id !== topicId || !item.stack_position?.root_id) ||
@@ -12,10 +13,14 @@ export async function dossierPage(read, topicId, cursor = null) {
   const known = new Map(page.items.map(item => [item.id, item]));
   const missing = roots.filter(id => !known.has(id));
   if (missing.length) {
-    const named = await read('topic_messages', { topic_id: topicId, message_ids: missing });
-    if (!Array.isArray(named.items) || named.items.some(item => item.topic_id !== topicId || !missing.includes(item.id)) ||
-        missing.some(id => !named.items.some(item => item.id === id))) throw Error('The dossier names could not be confirmed.');
-    for (const item of named.items) known.set(item.id, item);
+    const pages = await readNamedMessagePages(missing, batch =>
+      read('topic_messages', { topic_id: topicId, message_ids: batch }), current);
+    if (!pages) return null;
+    for (const { batch, page: named } of pages) {
+      if (!Array.isArray(named.items) || named.items.some(item => item.topic_id !== topicId || !batch.includes(item.id)) ||
+          batch.some(id => !named.items.some(item => item.id === id))) throw Error('The dossier names could not be confirmed.');
+      for (const item of named.items) known.set(item.id, item);
+    }
   }
   return { next: page.next_cursor, items: roots.map(id => {
     const root = known.get(id), name = root.stack_position?.name;
@@ -55,8 +60,9 @@ export class NotebookDossiers {
     const serial = this.serial;
     this.busy = true; this.more.hidden = true; this.retry.hidden = true; this.status.textContent = 'Reading dossiers…';
     try {
-      const page = await dossierPage(this.read, this.topicId, this.next);
-      if (serial !== this.serial || !this.showing) return;
+      const current = () => serial === this.serial && this.showing;
+      const page = await dossierPage(this.read, this.topicId, this.next, current);
+      if (!page || !current()) return;
       for (const row of page.items) {
         if (this.seen.has(row.id)) continue;
         this.seen.add(row.id);

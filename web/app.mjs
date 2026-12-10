@@ -11,6 +11,7 @@ import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, adoptPendingS
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
+import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
@@ -4112,11 +4113,12 @@ async function searchDossierTitles(rows, current) {
   for (const [topicId, ids] of groups) {
     if (!current()) break;
     try {
-      const page = checkedView(await api.view('topic_messages', { topic_id: topicId, message_ids: ids },
-        { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-      for (const item of page.items) {
+      const pages = await readNamedMessagePages(ids, async batch => checkedView(await api.view('topic_messages',
+        { topic_id: topicId, message_ids: batch }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id), current);
+      if (!pages) break;
+      for (const { batch, page } of pages) for (const item of page.items) {
         const position = item.stack_position;
-        if (item.topic_id === topicId && ids.includes(item.id) && position?.root_id === item.id && !item.withheld) {
+        if (item.topic_id === topicId && batch.includes(item.id) && position?.root_id === item.id && !item.withheld) {
           titles.set(item.id, position.name?.text || messagePreview(item));
         }
       }
@@ -5780,30 +5782,38 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
   const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
   const readCurrent = () => current() && openDossierPage(paging, access);
   try {
-    const args = wanted ? { topic_id: paging.topicId, message_ids: root && root !== wanted ? [root, wanted] : [wanted] }
-      : { topic_id: paging.topicId, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
-        ...(cursor === null ? {} : { cursor }) };
-    const read = options => api.view('topic_messages', args, options);
-    const page = checkedView(await (frontier ? frontier.read(read) :
-      read({ readClass: 'background', whileBusy: readCurrent })), bootstrap.instance_id);
+    const readPage = async args => {
+      const read = options => api.view('topic_messages', args, options);
+      return checkedView(await (frontier ? frontier.read(read) :
+        read({ readClass: 'background', whileBusy: readCurrent })), bootstrap.instance_id);
+    };
+    const topic_id = paging.topicId;
+    const ids = root && root !== wanted && !views.messages.has(root) ? [root, wanted] : [wanted];
+    const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
+      : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
+        ...(cursor === null ? {} : { cursor }) }) }];
     await pressHold.over();
-    if (!readCurrent() || page.items.some(item => item.topic_id !== paging.topicId ||
-        (background && wanted ? !args.message_ids.includes(item.id) : item.stack_position?.root_id !== root))) return false;
+    if (!readCurrent() || !pages || pages.some(({ batch, page }) => !Array.isArray(page.items) ||
+        batch && (page.next_cursor !== null || page.items.length !== batch.length ||
+          new Set(page.items.map(item => item.id)).size !== batch.length) ||
+        page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
+          (!background || !wanted) && item.stack_position?.root_id !== root))) return false;
     const addedPins = [...new Set([root, wanted, pin])].filter(id => id && !windowTargets.has(id));
     for (const id of addedPins) windowTargets.add(id);
     try {
-      const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
-        draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
-      if (applied) {
+      for (const { page } of pages) {
+        const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
+          draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
+        if (!applied) return false;
         if (!wanted) paging.replies.set(root, page.next_cursor);
         if (openingTarget && page.next_cursor === null && page.items.some(item =>
             item.id === openingTarget && item.dossier_exchange?.labelled)) {
           const state = stackState($('messages'));
           if (!state.exchangeViews.has(root)) state.levels.set(root, 'open');
         }
-        paintViews('messages');
       }
-      return applied;
+      paintViews('messages');
+      return true;
     } finally {
       for (const id of addedPins) windowTargets.delete(id);
     }
