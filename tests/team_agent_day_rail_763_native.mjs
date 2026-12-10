@@ -61,12 +61,18 @@ try {
           const heading = node.querySelector('.agent-day-pill');
           const output = node.querySelector('.agent-output-grid');
           const columns = node.querySelector('.agent-day-columns');
+          const opening = output.querySelector('.agent-output-opening');
+          const title = document.createRange();
+          title.selectNode(opening.previousSibling);
           const range = document.createRange();
           range.selectNodeContents(heading);
           return {
             contentWidth,
             columns: getComputedStyle(columns).gridTemplateColumns.split(' ').length,
             outputs: getComputedStyle(output).gridTemplateColumns.split(' ').length,
+            outputWidth: output.getBoundingClientRect().width,
+            openingOnOwnLine: getComputedStyle(opening).display === 'block' &&
+              opening.getBoundingClientRect().top > title.getBoundingClientRect().top,
             headingFits: range.getBoundingClientRect().width <= heading.clientWidth,
             overflow: document.documentElement.scrollWidth > innerWidth + 1,
             rightRail: bounds(document.querySelector('#things')),
@@ -74,6 +80,7 @@ try {
           };
         });
         assert.equal(layout.headingFits, true, id);
+        assert.equal(layout.openingOnOwnLine, true, id);
         assert.equal(layout.overflow, false, id);
         await page.evaluate(() => scrollTo(0, 0));
         if (width >= 1181) {
@@ -82,7 +89,7 @@ try {
           assert.equal(layout.rightRail.left, railBefore.x, id);
           assert.ok(layout.main.right <= layout.rightRail.left + 1, id);
           assert.equal(layout.columns, layout.contentWidth >= 760 ? 2 : 1, id);
-          assert.equal(layout.outputs, layout.contentWidth >= 900 ? 3 : layout.contentWidth >= 520 ? 2 : 1, id);
+          assert.equal(layout.outputs, layout.outputWidth >= 480 ? 3 : layout.outputWidth >= 310 ? 2 : 1, id);
           await page.screenshot({ path: join(output, `${id}.png`), fullPage: true });
         } else {
           assert.equal(await rail.isVisible(), false, id);
@@ -91,7 +98,7 @@ try {
         }
         if (width === 1280) {
           assert.equal(layout.columns, 1, id);
-          assert.equal(layout.outputs, 2, id);
+          assert.equal(layout.outputs, 3, id);
           const notebook = rail.locator('.things-sec[data-key="notebook"]');
           await notebook.waitFor();
           if (await notebook.getAttribute('open') === null) await notebook.getByRole('button', { name: 'Open Notebook' }).click();
@@ -106,19 +113,29 @@ try {
           await dock.getByRole('button', { name: 'Close, keeping your writing', exact: true }).click();
           await rail.waitFor();
 
-          // Widen the left rail at the same viewport to exercise the day’s 520px break.
+          // Widen the left rail at the same viewport to narrow the Outputs panel.
           const handle = await page.getByRole('separator', { name: 'Rail width' }).boundingBox();
           await page.mouse.move(handle.x + handle.width / 2, 100);
           await page.mouse.down();
           try { await page.mouse.move(490, 100, { steps: 8 }); }
           finally { await page.mouse.up(); }
           const outputs = day.locator('.agent-output-grid');
-          assert.equal(await outputs.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 1, id);
+          assert.equal(await outputs.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(' ').length), 2, id);
           assert.ok(await rail.isVisible(), id);
+          const widths = await outputs.evaluate(grid => {
+            const panel = grid.closest('.agent-card-outputs');
+            try {
+              return [309, 310, 479, 480].map(width => {
+                panel.style.inlineSize = width + 'px';
+                return getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+              });
+            } finally { panel.style.removeProperty('inline-size'); }
+          });
+          assert.deepEqual(widths, [1, 2, 2, 3], id);
         }
         if (width === 1920) {
           assert.equal(layout.columns, 2, id);
-          assert.equal(layout.outputs, 3, id);
+          assert.equal(layout.outputs, 2, id);
         }
         await day.getByRole('button', { name: '‹ Agents', exact: true }).click();
         await day.waitFor({ state: 'detached' });
@@ -129,7 +146,7 @@ try {
         assert.equal(await files.getAttribute('open'), null, id);
         assert.deepEqual(errors, [], id);
         report.push({ id, layout });
-        console.log(`PASS ${id} day ${layout.contentWidth}px, ${layout.columns} day columns, ${layout.outputs} output columns`);
+        console.log(`PASS ${id} day ${Math.round(layout.contentWidth)}px, ${layout.columns} day columns, ${layout.outputs} output columns at ${Math.round(layout.outputWidth)}px`);
       } catch (error) {
         await context.pages()[0]?.screenshot({ path: join(output, `${id}-failure.png`) }).catch(() => {});
         throw error;

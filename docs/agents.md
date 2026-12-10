@@ -653,8 +653,9 @@ through the outcome’s Conversation.
 The agent page reuses the Team status, queue, recent outputs and calendar.
 On wide desktops it keeps the same rails as the feed. A docked Notebook
 takes the right rail's place. The day stacks its activity below the main
-column when there is less than 760px of room. Its outputs use one column
-below 520px, two from 520px, and three from 900px, measured within the day.
+column when there is less than 760px of room. The Outputs panel uses one
+column below 310px, two from 310px, and three from 480px, measured within
+that panel. Each output preview starts on its own line.
 The message box sends a new dossier in the current topic with the selected
 agent addressed. A confirmed send names the agent and topic and says the
 reply comes back in that dossier.
