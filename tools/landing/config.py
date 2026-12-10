@@ -46,6 +46,7 @@ OPTIONAL = {'on_live': 'a command run as: on_live ITEM "live RELEASE"',
             'archive_root': 'a directory on the optional evidence archive drive',
             'rehearsal_topic': "restrict the rehearsal's search for the newest readable root to this topic",
             'release_chart_cover': 'the existing dossier root that holds the release chart',
+            'comparison_node': 'absolute Node executable for local release comparisons (validated against Checks)',
             'viewport_chrome': 'Chrome for Testing executable for the required desktop check',
             'viewport_playwright': 'playwright-core package directory for the required viewport checks',
             'viewport_webkit_browsers': 'Playwright browser directory containing WebKit for the phone check'}
