@@ -8145,8 +8145,10 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  if (messageWindows) {
+  if (messageWindows || canUseForYouWindow()) {
     const restore = () => run(async () => {
+      void run(openForYouWindow);
+      if (!messageWindows) return;
       if (linkedWriting) { await initialWriting; if (holdCardReplyRestores) return; }
       if (retired) return;
       menu?.paintBar();
@@ -8177,8 +8179,6 @@ async function initialize() {
   if (!openingMessageLink) recordOpening();
   enableFreshness(checkpoint, actorCheckpoint, preparedOpening ? null : bootstrap.transport?.live?.seq);
   shell.finishReady?.(thisRun);
-  if (window.requestIdleCallback) window.requestIdleCallback(() => run(openForYouWindow), { timeout: 1500 });
-  else setTimeout(() => run(openForYouWindow), 0);
   restoreTopicAgents(teamAgentArrival);
   // A message's link opens its topic, or its outcome's conversation, with that
   // message in the Reader; the address then names the page alone, as any does.
@@ -9755,10 +9755,13 @@ function imageWindowsCurrent() {
     (!registry || !registry.disposed && !authorityReviewPending());
 }
 
+function canUseForYouWindow() {
+  return bootstrap.actor_kind === 'human' && window.matchMedia?.('(min-width: 761px) and (pointer: fine)').matches;
+}
+
 async function openForYouWindow() {
   const current = () => imageWindowsCurrent() && !outcomeReached && !freshness?.stopped && shell.page === thisRun;
-  if (bootstrap.actor_kind !== 'human' || !current() ||
-      !window.matchMedia('(min-width: 761px) and (pointer: fine)').matches) return;
+  if (!canUseForYouWindow() || !current()) return;
   const { ForYouWindow } = await import('./for-you-window.mjs');
   if (!current()) return;
   const layer = $('message-windows'), composer = $('new-message-sheet');

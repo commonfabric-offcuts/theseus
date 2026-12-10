@@ -12,6 +12,7 @@ const desktop = '(min-width: 761px) and (pointer: fine)';
 const refreshDelay = 180;
 const settleTime = 220;
 const emptyTime = 1500;
+const entranceDistance = 12;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
@@ -175,7 +176,7 @@ export class ForYouWindow {
     const { right, bottom, below } = this.boundary();
     // Keep both the Send area and the below-feed jump clickable.
     const overlaps = below && right > below.left && right - width < below.right;
-    return { right, foot: overlaps ? Math.min(bottom, below.top - 8) : bottom };
+    return { right, foot: overlaps ? Math.min(bottom, below.top - entranceDistance) : bottom };
   }
 
   position(width, height) {
@@ -215,7 +216,7 @@ export class ForYouWindow {
     frame.panel.hidden = false;
     if (wasHidden || !this.shown) {
       this.shown = true;
-      if (!this.motion.matches) frame.panel.animate([{ translate: '0 12px', opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
+      if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
     if (first) {
       this.win.clearTimeout(this.emptyTimer);
