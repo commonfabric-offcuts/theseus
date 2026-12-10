@@ -98,6 +98,10 @@ try {
             : 'Please keep my reply in place.');
           const send = page.locator(`#reply-${root}-send`);
           await send.locator('xpath=self::*[not(@disabled)]').waitFor();
+          if (long) {
+            await page.locator(`#reply-${root}-save-state[data-save=saved]`).waitFor({ state: 'attached' });
+            await send.click({ trial: true });
+          }
           await nextPaint(page);
           const writing = field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " field-box ")][1]');
           const before = await measure(writing);
@@ -112,7 +116,8 @@ try {
             await route.fulfill({ response });
           });
           const sending = page.waitForRequest(request => command(request, 'message.send'));
-          await field.press('Meta+Enter');
+          if (long) await send.click();
+          else await field.press('Meta+Enter');
           await sending;
           const receipt = await sent;
           assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -180,9 +185,10 @@ try {
               console.log(JSON.stringify({ label, action: 'long reply release', before: placed, after: released }));
             }
 
-            if (width === 1280 && look === 'bookends' && order === 'receipt-first') {
-              // The old hold expired on its own. Advance real time past the
-              // normal response interval and then let another arrival paint.
+            const lateTrial = width === 1280 && look === 'bookends' && order === 'receipt-first';
+            if (lateTrial) {
+              // Let a later arrival and cover change paint while the writer
+              // is still reading where they sent.
               await page.waitForTimeout(5000);
               const later = await post(paragraphs('A later workshop update'), { reply: root, arrival: true });
               await page.locator(`[data-id="${later}"]`).first().waitFor({ state: 'attached' });
@@ -196,6 +202,8 @@ try {
               }
               await page.waitForTimeout(5000);
               assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'the hold survives ten seconds and a cover repaint');
+            }
+            if (lateTrial || engine === 'webkit' && look === 'bookends' && order === 'receipt-first') {
               const scrollSurface = surface === 'feed' ? feed : panel.locator('.message-window-body');
               await scrollSurface.evaluate((element, feed) => {
                 const port = feed ? element.ownerDocument.scrollingElement : element;

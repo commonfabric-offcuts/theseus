@@ -724,9 +724,9 @@ function settleWritingPlace() {
   const card = entry && cardIn(entry);
   const stack = entry?.closest('.reply-stack');
   const question = stack?.querySelector(':scope > .stack-pending-question');
-  const target = question?.dataset.pendingQuestion === id ? question :
-    [card, entry, pendingSendCard(place.item?.id)].find(node => node?.getBoundingClientRect().height > 0);
-  if (!target || !place.room.contains(target)) return;
+  const targets = [question?.dataset.pendingQuestion === id ? question : null, card, entry, pendingSendCard(place.item?.id)];
+  const target = targets.find(node => node && place.room.contains(node) && node.getBoundingClientRect().height > 0);
+  if (!target) return;
   const { port, room, body } = place;
   const delta = () => target.getBoundingClientRect().top - (body?.getBoundingClientRect().top ?? 0) - place.top;
   const wanted = port.scrollTop + delta();
@@ -748,7 +748,8 @@ function writingPlaceScrolled(target) {
   const nowEnd = port.scrollHeight - port.clientHeight;
   // A layout can clamp the old scroll offset before its own painter settles.
   // Other changes belong to scrolling, even when no input reached the page.
-  if (nowEnd >= scrollEnd || Math.abs(port.scrollTop - nowEnd) > 1) clearWritingPlace();
+  const clamped = scrollTop > nowEnd && nowEnd < scrollEnd && Math.abs(port.scrollTop - nowEnd) <= 1;
+  if (!clamped) clearWritingPlace();
 }
 
 function restorePendingSendPlace(card, top) {
@@ -2344,7 +2345,7 @@ const newBelow = new Map();
 let newBelowButton = null, recordFoldEnd = null;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
 const canFollowRecord = () => document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
-  !typingField(document.activeElement);
+  !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 
 function paintNewBelow(reachedEnd = false) {
