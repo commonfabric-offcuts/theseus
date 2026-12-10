@@ -104,7 +104,7 @@ export class EditorRegistry {
   isClosing(presentation) { return Boolean(presentation && this.closing?.presentation === presentation); }
   isSourceCurrent(presentation) { return Boolean(presentation?.source && this.current?.source === presentation.source && !this.pendingOpen && !this.disposed); }
 
-  async initializeInline(topic, openingState = null, timing = null) {
+  async initializeInline(topic, openingState = null, timing = null, { deferDiscovery = Boolean(openingState) } = {}) {
     if (this.disposed || !topic?.id) throw Error('A confirmed topic is required before writing.');
     if (this.inline) {
       if (this.inline.topic.id !== topic.id) throw Error('This composer belongs to another topic.');
@@ -120,7 +120,7 @@ export class EditorRegistry {
       if (this.disposed) return null;
       const context = { instanceId: this.bootstrap.instance_id, actor: this.bootstrap.actor, sourceRef, topicId: topic.id, kind: 'reply' };
       this.setPending(editorKey(context), copy(state.submissions));
-      const reply = await this.register(context, state.draft, { timing, editorDone, deferDiscovery: Boolean(openingState) });
+      const reply = await this.register(context, state.draft, { timing, editorDone, deferDiscovery });
       if (this.disposed) return null;
       reply.unavailable = !state.source_available || !state.destination_available;
       this.inline = { surface: 'inline', initialized: true, topic: copy(topic), editors: { reply }, mode: 'reply',
@@ -433,7 +433,7 @@ export class EditorRegistry {
   }
 
   async open(sourceRef, { topicId, opener, mode = 'reply', replyCard = null, fromCardReply = false, timing = null,
-    previewSource = null, currentSource = () => true } = {}) {
+    previewSource = null, currentSource = () => true, openingTrigger } = {}) {
     // Reserve before local keeping so queued cleanup cannot overtake the open.
     let foreground = this.cleanup.foreground();
     const token = ++this.generation;
@@ -466,8 +466,8 @@ export class EditorRegistry {
             return source;
           };
           return pairedReads([
-            this.api.view('source', sourceRef, { ...options, timing }).then(showSource),
-            this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing }),
+            this.api.view('source', sourceRef, { ...options, timing, openingTrigger }).then(showSource),
+            this.api.view('editor_state', { source_ref: sourceRef, topic_id: topicId ?? null, limit: this.pendingPageSize, unsent: true }, { ...options, timing, openingTrigger }),
           ]);
         });
       } catch (error) {
@@ -899,7 +899,7 @@ export class EditorRegistry {
   // that read it, so a later recheck's patch always lands after it. A page
   // continues the list only from the list's own next cursor: one whose list a
   // fresh discovery replaced meanwhile changes nothing and is refused.
-  async recoveryCandidates(editor, options, shown = () => {}) {
+  async recoveryCandidates(editor, options, shown = () => {}, openingRead = undefined) {
     const limit = options?.limit ?? 10;
     if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw Error('Recovery cleanup reads one page of at most ten versions.');
     let stale = false;
@@ -929,7 +929,7 @@ export class EditorRegistry {
         editor.imageCopiesNext = page.nextCursor;
       }
       shown(page, continued);
-    });
+    }, openingRead);
     if (stale) throw Error('These saved versions changed. Review versions again.');
     if (editor.context.kind === 'reply') await this.settleImageCopies(editor);
     return result;
@@ -955,7 +955,7 @@ export class EditorRegistry {
   async settleOnce(editor, settle) {
     // Deferred image checks share the opening scan's background lane,
     // including a settle triggered by a recheck of its saved copies.
-    const readOptions = editor.openingRecovery === 'checking' ? { readClass: 'background' } : undefined;
+    const readOptions = this.cleanup.partitioned && editor.openingRecovery === 'checking' ? { readClass: 'background' } : undefined;
     if ([...editor.imageCopies.values()].some(row => refusedCopyAtDraft(row, undefined))) {
       // Until this scoped read succeeds the old slot cannot dismiss a newly
       // discovered refusal. Retry can establish the exact revision later.

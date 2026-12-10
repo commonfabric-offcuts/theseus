@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, expectation = 'early', engine = 'chromium'] = process.argv.slice(2);
+const browserType = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const report = { engine, expectation };
+let browser, page;
+
+function holdDiscovery() {
+  const reads = window.openingReads = [];
+  const send = window.fetch.bind(window);
+  window.fetch = async (input, options) => {
+    const payload = typeof options?.body === 'string' ? JSON.parse(options.body) : null;
+    if (payload?.name || payload?.kind) {
+      reads.push({ name: payload.name ?? payload.kind, args: payload.args, at: performance.now(),
+        lane: options.headers?.['X-AIM-Read-Class'] ?? 'foreground' });
+    }
+    const response = await send(input, options);
+    if (payload?.kind === 'performance.record' && payload.args.records.some(row => row.kind === 'topic_open')) {
+      const receipt = await response.clone().json();
+      window.openingReceipt = receipt.status;
+    }
+    return response;
+  };
+  const stages = new WeakSet();
+  const index = IDBObjectStore.prototype.index;
+  let held = false;
+  IDBObjectStore.prototype.index = function (name) {
+    if (!held && this.name === 'editors' && name === 'scopedActive') {
+      held = true;
+      stages.add(this.transaction);
+    }
+    return index.call(this, name);
+  };
+  const complete = Object.getOwnPropertyDescriptor(IDBTransaction.prototype, 'oncomplete');
+  Object.defineProperty(IDBTransaction.prototype, 'oncomplete', {
+    ...complete,
+    set(callback) {
+      complete.set.call(this, event => {
+        if (!stages.has(this)) return callback.call(this, event);
+        window.discoveryHeldAt = performance.now();
+        window.releaseDraftDiscovery = () => {
+          window.discoveryReleasedAt = performance.now();
+          callback.call(this, event);
+        };
+      });
+    },
+  });
+}
+
+try {
+  const { origin, token, instance_id } = await control({ method: 'ready' });
+  const call = async (route, envelope) => {
+    const response = await fetch(origin + '/api/' + route, {
+      method: envelope ? 'POST' : 'GET',
+      headers: { Authorization: 'Bearer ' + token, Origin: origin, 'Content-Type': 'application/json' },
+      ...(envelope && { body: JSON.stringify(envelope) }),
+    });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const { authority: { authority_id, authority_epoch } } = await call('bootstrap');
+  const topic = 't-' + '1'.repeat(32);
+  const [opening] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Cold link and saved writing' }] });
+  assert.equal(opening.status, 'committed', JSON.stringify(opening));
+  const linked = opening.result.message_id, draft = 'The existing unsent topic draft.';
+  const saved = await call('command', { v: 1, instance_id, operation_id: randomUUID(), kind: 'draft.save',
+    target: { draft_id: randomUUID() }, expected: { authority: { authority_id, authority_epoch }, draft_revision: 0 },
+    args: { topic_id: topic, source_ref: { kind: 'topic', id: topic }, generation: randomUUID(),
+      body: draft, attachments: [], quotes: [], addressees: [] } });
+  assert.equal(saved.status, 'committed', JSON.stringify(saved));
+
+  browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  const faults = [];
+  page.on('pageerror', error => faults.push(error.message));
+  await page.addInitScript(holdDiscovery);
+  await page.goto(origin + '/?topic=' + topic + '&message=' + linked, { waitUntil: 'commit' });
+  await page.waitForFunction(() => Boolean(window.releaseDraftDiscovery));
+  report.discoveryStart = await page.evaluate(() => window.discoveryHeldAt);
+  const reader = page.locator('#reader[open] #source-body').filter({ hasText: 'Fixture conversation Cold link and saved writing' });
+  const ready = page.locator('body[data-ready=true]');
+  if (expectation === 'baseline') {
+    assert.equal(await ready.count(), 0);
+    assert.equal(await reader.count(), 0);
+  } else {
+    await ready.waitFor({ timeout: 3_000 });
+    await reader.waitFor({ timeout: 3_000 });
+    report.linkWhileHeld = await page.evaluate(() => ({
+      elapsed: performance.now() - window.discoveryHeldAt, released: window.discoveryReleasedAt !== undefined,
+    }));
+    assert.equal(report.linkWhileHeld.released, false);
+    assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
+    assert.equal(await page.locator('#inline-review-versions').isDisabled(), true);
+  }
+  if (process.env.AIM_751_HOLD_MS) await page.waitForTimeout(Number(process.env.AIM_751_HOLD_MS));
+  await page.evaluate(() => window.releaseDraftDiscovery());
+  report.discoveryRelease = await page.evaluate(() => window.discoveryReleasedAt);
+  if (process.env.AIM_751_HOLD_MS) {
+    assert.ok(report.discoveryRelease - report.discoveryStart >= Number(process.env.AIM_751_HOLD_MS));
+  }
+  await ready.waitFor();
+  await reader.waitFor();
+  await page.locator('#reader-close').click();
+  await page.waitForFunction(() => !document.querySelector('#inline-review-versions').disabled);
+  assert.equal(await page.locator('#inline-writing-body').inputValue(), draft);
+  await page.waitForFunction(() => window.openingReceipt !== undefined);
+  assert.equal(await page.evaluate(() => window.openingReceipt), 'committed');
+  const reads = await page.evaluate(() => window.openingReads);
+  report.opening = reads.flatMap(read => read.name === 'performance.record' ? read.args.records : [])
+    .find(row => row.kind === 'topic_open');
+  if (expectation !== 'baseline') {
+    assert.ok(Number.isFinite(report.opening.first_card_ms));
+    assert.ok(report.opening.ready_ms < report.discoveryRelease, 'the opening report finishes before discovery');
+    assert.ok(report.opening.waits_ms.recovery_discovery < 300);
+    assert.ok(report.opening.reads.some(read => read.view === 'source' && read.trigger === 'link_destination'));
+    assert.ok(report.opening.reads.some(read => read.view === 'source' && read.trigger === 'linked_reader'));
+    const stored = await call('view', { name: 'topic_open_timings', args: {} });
+    assert.ok(stored.items.some(row => row.id === report.opening.id), 'Core recorded the opening with its read triggers');
+  }
+  report.reads = reads.map(({ name, args, at, lane }) => ({ name, at, lane,
+    ...(args?.source_ref && { source: args.source_ref.kind }) }));
+  assert.equal(reads.filter(row => row.name === 'topic_opening').length, 0);
+  assert.equal(reads.filter(row => row.name === 'editor_state' && row.args?.source_ref?.kind === 'topic').length, 1);
+  assert.deepEqual(faults, []);
+} finally {
+  if (page && report.reads === undefined) {
+    report.browser = await page.evaluate(() => ({
+      href: location.href, ready: document.body?.dataset.ready,
+      reader: document.querySelector('#reader')?.open,
+      source: document.querySelector('#source-body')?.textContent,
+      status: document.querySelector('#status')?.textContent,
+      reads: window.openingReads,
+    }));
+  }
+  await browser?.close();
+  fixture.stdin.end();
+  report.cleanup = await exit;
+  report.fixtureErrors = errors();
+  await writeFile(output, JSON.stringify(report, null, 2) + '\n');
+}

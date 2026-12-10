@@ -115,8 +115,8 @@ export class OutcomeScope {
 
   // With no selection, read every section. A scoped refresh keeps each
   // selected section's own read/authority checks and result.
-  async load(names = null) {
-    const loaded = await Promise.all(this.sections.filter(section => !names || names.has(section.name)).map(section => section.load?.()));
+  async load(names = null, openingTrigger = undefined) {
+    const loaded = await Promise.all(this.sections.filter(section => !names || names.has(section.name)).map(section => section.load?.(openingTrigger)));
     return loaded.every(read => read !== false);
   }
 }

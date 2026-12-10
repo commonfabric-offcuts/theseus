@@ -551,6 +551,12 @@ versions in the background. Unread navigation and the opening readiness mark
 can finish while those checks continue. Publishing new writing waits until
 the initial lookup completes.
 
+New reads carry a bounded `trigger` in the raw report. It identifies the
+initial page, a linked destination or Reader, a recorded change, a reading
+change, a return to visibility, or an explicit refresh after a local action.
+It contains no request arguments. Older reports have no trigger. A message
+link can record its first card from the Reader while draft discovery continues.
+
 The `topic_open_timings` view returns up to 20 opens, newest first. It defaults
 to the signed-in reader. `reader` selects a reader by actor ID. To select another
 reader, the caller must have a current delegation grant and team membership in
