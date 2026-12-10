@@ -102,6 +102,7 @@ dialog#reader[open]:not([data-card-reply]){
     &>:is(.who-panel,.plus-panel) .panel-done{position:relative;z-index:1;align-self:flex-end;justify-self:end;margin-bottom:calc(-1 * var(--sheet-chip-h) - .3rem);
       min-height:0;width:var(--sheet-chip-h);height:var(--sheet-chip-h);padding:0;border:0;border-radius:.4rem;background:transparent;font-size:.8rem;font-weight:500;color:var(--sheet-quiet)}
     &>:is(.who-panel,.plus-panel) .panel-done:hover{background:var(--soft);color:var(--ink)}
+    .for-you-window &>.who-panel>.panel-done{position:sticky;top:0;flex:none;background:var(--panel)}
     &>.who-panel .who-sentence{padding-right:2rem}
     &>.who-panel .who-sentence .audience-line{max-width:none;font-size:.78rem;line-height:1.45;text-wrap:pretty}
     &>.who-panel .who-label{min-width:2.4rem;font-size:.72rem;color:var(--sheet-quiet)}

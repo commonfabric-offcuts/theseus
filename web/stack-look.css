@@ -2156,7 +2156,7 @@ dialog.for-you-sheet[open] {
 .for-you-reply .card-reply-composer>.who-panel{
   position:static;grid-area:panel;width:auto;max-width:none;box-shadow:none
 }
-.for-you-window .for-you-reply .card-reply-composer>.who-panel{max-height:100cqh;overflow:auto}
+.for-you-window .for-you-reply .card-reply-composer>.who-panel{max-height:calc(100cqh - 12px);overflow:auto}
 @media(prefers-reduced-motion:reduce){
   .for-you-list-row{transition:none}
 }
