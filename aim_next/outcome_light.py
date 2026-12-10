@@ -18,6 +18,7 @@ import sqlite3
 
 from .contract import READABLE, _prefix
 from .delivery import _now_ms
+from .dossier_feed import VisibleWaitDossiers
 from . import outcome_rules
 from .work import WORK_WINDOW_MS, work_by_topic
 
@@ -34,10 +35,11 @@ class OutcomeLight:
                           "WHERE q.actor_id=:actor AND q.archived=0 AND t.workspace_id=:workspace AND " + READABLE,
                           {"actor": actor, "workspace": workspace_id}).fetchall()
         asks = []
+        visibility = VisibleWaitDossiers(db, actor)
         for row in rows:
             title, truncated = _prefix(row["title_prefix"])
             place = {"topic_id": row["id"], "title": title, "title_truncated": truncated}
-            questions = self._waiting_asks(db, row, actor) if row["ask_message_id"] is not None else []
+            questions = self._waiting_asks(db, row, actor, visibility=visibility) if row["ask_message_id"] is not None else []
             asks.extend(dict(place, message_id=ask["message_id"], by=ask["by"], ms=ask["since_ms"]) for ask in questions)
             # A said wait keeps its old topic-only target only when no message asks.
             if row["said"] and not questions:

@@ -128,6 +128,43 @@ def _archived(db, actor, topic, root, through, context):
     return newest_other is None or newest_other <= through
 
 
+class VisibleWaitDossiers:
+    """Reader-local visibility for current wait sources within one snapshot."""
+
+    def __init__(self, db, actor, roots=None):
+        self.db, self.actor = db, actor
+        self.roots = StackRoots(db, actor) if roots is None else roots
+        self.visible, self.topics = {}, {}
+        self.placements = None
+
+    def _has_placements(self):
+        if self.placements is None:
+            self.placements = self.db.execute(
+                "SELECT 1 FROM message_acts INDEXED BY reader_stars "
+                "WHERE owner=? AND kind IN ('aside','trash') LIMIT 1", (self.actor,)).fetchone() is not None
+        return self.placements
+
+    def includes(self, topic_id, message_id):
+        return not self._has_placements() or self.includes_root(topic_id, self.roots.root(message_id))
+
+    def includes_root(self, topic_id, root):
+        if not self._has_placements():
+            return True
+        if root not in self.visible:
+            through, trashed = self.db.execute(
+                "SELECT (SELECT json_extract(value,'$.through') FROM message_acts "
+                "WHERE message_id=:root AND kind='aside' AND owner=:reader ORDER BY revision DESC LIMIT 1),"
+                "(SELECT json_extract(value,'$.trashed') FROM message_acts "
+                "WHERE message_id=:root AND kind='trash' AND owner=:reader ORDER BY revision DESC LIMIT 1)",
+                {"root": root, "reader": self.actor}).fetchone()
+            if through is None or trashed:
+                self.visible[root] = not trashed
+            else:
+                context = self.topics.setdefault(topic_id, {"roots": self.roots})
+                self.visible[root] = not _archived(self.db, self.actor, topic_id, root, through, context)
+        return self.visible[root]
+
+
 def _topic_root_rows(db, actor, topic, tag=None, member=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
