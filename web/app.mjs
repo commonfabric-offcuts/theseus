@@ -15,7 +15,7 @@ import { readNamedMessagePages } from './named-message-reads.mjs';
 import { OlderFeed } from './older-feed.mjs';
 import { OpenDossiers } from './open-dossiers.mjs';
 import { topicCloseUI } from './topic-close-ui.mjs';
-import { QuestionStates, configureQuestionStates, questionOf, Resolutions } from './question-state.mjs';
+import { QuestionStates, configureQuestionStates, questionOf, Resolutions, terminalQuestion } from './question-state.mjs';
 import { reviewDifferences } from './review-differences.mjs';
 import { railDensity } from './rail-density.mjs';
 import { railHotkeysFor } from './rail-hotkeys.mjs';
@@ -152,7 +152,7 @@ import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
 import { paintEmojiChips, paintMessageEmoji } from './emoji-reactions.mjs';
-import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed } from './reactions.mjs';
+import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed, answerOf } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
@@ -3087,12 +3087,13 @@ function paintViews(kind, reactionId = null) {
   if (kind === 'starred') { keepListAnchor(paintStarredStatus); return; }
   if (kind === 'window') { keepListAnchor(paintWindowGaps); return; }
   // A thumbs-up reads its message (card-reading.mjs, readNow): its card, and its stack's count of new replies, read so.
-  if (kind === 'reactions') { keepListAnchor(() => { paintCardReading(); stackMessages(); menu?.paint(); }); paintReaderThumb$(); return; }
+  if (kind === 'reactions') { keepListAnchor(() => { paintCardReading(); stackMessages(); menu?.paint(); }); paintReaderThumb$(); forYouWindow?.syncPoppedOut(); return; }
   // A star, a stack's name, a join or a place, here or on another device (stack-feed.mjs).
   // An act changes marks/positions, not the admitted original's body. Keep
   // its entry for the acted-card anchor; sync retires only changed membership.
   if (kind === 'acts') {
     keepListAnchor(() => { stackMessages(); paintMessageUpdates(); menu?.paint(); }, null, { coverChange: true });
+    forYouWindow?.syncPoppedOut();
     return;
   }
   // A message edited, here or elsewhere: its card and the lines that read its words (docs/message-edit.md).
@@ -8184,7 +8185,8 @@ async function initialize() {
     published: (editor, item, timing) => { placeSubmittedWriting(editor, item).then(placed => {
       if (placed) { timingCall(timing, 'endpoint', 'send_canonical_dom'); timingCall(timing, 'finish'); }
       else timingCall(timing, 'finish', 'incomplete', 'retired');
-    }); if (inline.editor === editor) inline.published(item); cardReplies?.published(editor, item); mentionNotices?.published(editor, item); },
+      forYouWindow?.syncPoppedOut();
+    }); if (inline.editor === editor) inline.published(item); cardReplies?.published(editor, item); mentionNotices?.published(editor, item); forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); },
     activity: () => { inline.paintStatus(); reader.paintStatus(); cardReplies?.paint(); },
     closed: presentation => {
       if (reader.presentation === presentation) { reader.finishClose?.(); revokeMedia(); views.retain(null, null); }
@@ -8253,11 +8255,14 @@ async function initialize() {
       $('topic-marks-words').textContent = marksWords(count); $('topic-marks').hidden = !count || topicUnavailable;
       paintReaderMark();
     },
-    recorded: () => { attention?.refresh(); if (commitReload) run(commitReload); }, reading: id => reading('reaction:' + id) });
+    committed: (receipt, item) => {
+      if (receipt.kind === 'message.thumb') forYouWindow?.noteThumb(receipt.result, revisionOf(item));
+    },
+    recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
-    refresh: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
+    refresh: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); freshness?.invalidate('acts', 0, true); freshness?.request(); attention?.refresh(); if (commitReload) run(commitReload); },
     other: (row, opener) => run(() => replyToChoice(row, opener)) });
   configureAskChoices(() => askChoices);
   const withdrawalPage = shell.page;
@@ -8268,7 +8273,7 @@ async function initialize() {
       paintReaderTitle();
     },
     say: (words, item) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === item.id) reader.notice(words); else status(words); },
-    recorded: () => { attention?.refresh(); if (commitReload) run(commitReload); } });
+    recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
   removals = new Removals({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,
     current: () => shell.page === withdrawalPage, learned: learnMessageRemoval, refresh: item => {
       const held = feedMessages().get(item.id), source = registry.current?.source;
@@ -8278,7 +8283,7 @@ async function initialize() {
       menu?.paint();
     },
     say: (words, item) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === item.id) reader.notice(words); else status(words); },
-    recorded: () => { attention?.refresh(); if (commitReload) run(commitReload); } });
+    recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
   resolutions = new Resolutions({ api, instanceId: bootstrap.instance_id, authority: () => registry.runtime.current,
     current: () => shell.page === withdrawalPage, learned: result => {
       learnQuestionState(result);
@@ -8288,7 +8293,7 @@ async function initialize() {
       paintReaderTitle();
     },
     say: (words, id) => { if (reader.dialog.open && registry.current?.source?.source_ref?.id === id) { reader.notice(words); reader.paintOrigin(registry.current.source); } },
-    recorded: () => { attention?.refresh(); if (commitReload) run(commitReload); } });
+    recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
   mountFeedFences($('messages'));
   keepLineRoom($('main'), $('messages'));
   watchListAnchor();
@@ -8341,6 +8346,7 @@ async function initialize() {
           { background: true, pin: id });
       },
       notice: status,
+      windowsChanged: () => forYouWindow?.syncPoppedOut(),
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
       paintAuthor: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
@@ -9348,6 +9354,7 @@ async function openDestination(target, title, from = null, writtenQuery = false,
   // A link to a message in the open topic opens it in the Reader, here.
   if (target.kind === 'topic' && target.message && topic && views && target.id === topic.id) {
     if (target.land) return run(async () => {
+      if (typeof closeTopicAgents === 'function' && !closeTopicAgents(false)) return false;
       if (target.land === 'question' && reader?.dialog.open) await reader.close('parent');
       if (!await landOnMessage(target.message, { serial: landing, dossier: target.land === 'dossier',
         question: target.land === 'question', exact: target.land === 'question', drawnStarredDossier: target.drawnStarredDossier })) return false;
@@ -10500,7 +10507,95 @@ async function openForYouWindow() {
       }
       await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope, opener });
     },
-    keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item)),
+    keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
+    popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {
+      if (!current()) return false;
+      if (item.topic_id === topic?.id && !closeTopicAgents(false)) return false;
+      const id = sourceOf(item);
+      if (messageWindows && item.topic_id === topic?.id && messageWindows.current() && messageWindows.desktop.matches) {
+        if (!messageWindows.isPoppedOut(id) && !messageWindows.canOpen()) return false;
+        if (cardReplies.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
+        if (!current() || !messageWindows.current()) return false;
+        if (!feedMessages().has(id)) {
+          const loaded = await loadDossierMembers(item.root_id, null, id === item.root_id ? null : id,
+            () => current() && messageWindows.current(), null, { background: false, pin: id });
+          if (!loaded || !current() || !messageWindows.current()) return false;
+        }
+        const avoidComposer = () => {
+          const cBox = composer.getBoundingClientRect();
+          const sBox = $('inline-send').getBoundingClientRect();
+          const composerTop = [cBox, sBox].filter(r => r.height && r.top > 0 && r.top < innerHeight)
+            .reduce((edge, r) => Math.min(edge, r.top), Infinity);
+          return Number.isFinite(composerTop)
+            ? { left: cBox.width ? cBox.left : sBox.left, right: Math.max(cBox.right, sBox.right), top: composerTop, height: Math.max(cBox.height, sBox.height) }
+            : null;
+        };
+        return Boolean(messageWindows.open(id, { rect, fromPanel, avoidComposer, point, focus: true, save: true }));
+      }
+      if (cardReplies.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
+      if (!current()) return false;
+      const target = { ...topicTarget(item.topic_id, id), land: item.wait.ask_id ? 'question' : true };
+      return openDestination(target, item.title, opener);
+    },
+    isPoppedOut: item => Boolean(
+      messageWindows && item.topic_id === topic?.id && messageWindows.isPoppedOut(sourceOf(item))
+    ),
+    isAnswered: (item, { ignoreThumb = false, listReadPending = false } = {}) => {
+      if (item.topic_id !== topic?.id) return false;
+      const id = sourceOf(item);
+      if (questionStates?.closed.has(id) || questionStates?.removed.has(id)) return true;
+      for (const session of registry?.sessions.values() ?? []) {
+        for (const sub of session.editor.submissions ?? []) {
+          if (sub.status !== 'confirmed' || sub.topicId !== topic.id || pendingSendReplyTo(sub) !== id ||
+              (sub.sourceRef?.revision != null && sub.sourceRef.revision < item.wait.revision) ||
+              questionStates?.removed.has(sub.receipt?.result?.message_id)) continue;
+          const writing = sub.snapshot, sent = feedMessages().get(sub.receipt?.result?.message_id);
+          if (writing?.part || (item.wait.ask_id && item.wait.go_ahead)) continue;
+          // The server classifies a default reply. Keep the existing row hidden after Undo
+          // until its canonical intent or a list read begun after Undo resolves the ambiguity.
+          if (writing?.intent === 'reply_default' && !sent) {
+            if (listReadPending) return true;
+            continue;
+          }
+          const intent = sent ? sent.intent : writing?.intent;
+          const recipients = sent?.addressees ?? writing?.addressees;
+          if (item.wait.ask_id && intent === 'ask' && recipients?.includes(item.wait.author_id)) continue;
+          if (sub.receipt?.result?.whisper && !recipients?.includes(item.wait.author_id)) continue;
+          return true;
+        }
+      }
+      const rootItem = feedMessages().get(item.root_id);
+      const feedItem = feedMessages().get(id);
+      for (const candidate of [coverOf(rootItem), feedItem && feedItem !== rootItem ? coverOf(feedItem) : null]) {
+        if (!candidate) continue;
+        if (item.wait.kind === 'preview' && candidate.payload?.done) return true;
+        const answeredChoice = candidate.answered_choices?.find(row => row.ask_id === id && row.actor_id === bootstrap.actor);
+        if (answeredChoice?.answer?.reply_id && !questionStates?.removed.has(answeredChoice.answer.reply_id) &&
+            (answeredChoice.revision ?? item.wait.revision) >= item.wait.revision) return true;
+        if (!ignoreThumb && Array.isArray(candidate.waiting) && (rootItem?.acts?.cover_revision ?? candidate.revision ?? 0) > item.cover_revision &&
+            !candidate.waiting.some(w => !w.met && (w.ask_id ?? w.message_id) === id &&
+              (w.actor_id ?? candidate.owner ?? bootstrap.actor) === bootstrap.actor)) return true;
+      }
+      if (!feedItem) return false;
+      if (feedItem.removal || feedItem.withdrawal) return true;
+      const question = questionOf(feedItem);
+      if (terminalQuestion(question)) return true;
+      const rev = revisionOf(feedItem);
+      if (item.wait.ask_id) {
+        if (item.wait.go_ahead && !item.wait.go_ahead_changed && rev === item.wait.revision &&
+            answerOf(feedItem, bootstrap.actor) !== null) return true;
+        if (question && Number.isSafeInteger(rev) && rev >= item.wait.revision) {
+          // A cached empty waiting list can still reflect the thumb just undone.
+          if (!ignoreThumb && Array.isArray(question.waiting_on) && !question.waiting_on.includes(bootstrap.actor)) return true;
+          const choiceRow = question.choice_rows?.find(row => row.actor_id === bootstrap.actor);
+          if (choiceRow?.answer?.reply_id && !questionStates?.removed.has(choiceRow.answer.reply_id) &&
+              (choiceRow.revision ?? rev) >= item.wait.revision) return true;
+        }
+        return false;
+      }
+      return !ignoreThumb && (item.wait.kind === 'message' || item.wait.kind === 'preview') &&
+        rev === item.wait.revision && thumbed(feedItem, bootstrap.actor);
+    },
     changed: () => {
       if (messageWindows) messageWindows.scheduleReading();
       else if (!readingFrame) readingFrame = requestAnimationFrame(() => {
