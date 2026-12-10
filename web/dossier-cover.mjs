@@ -679,7 +679,7 @@ function waitByline(doc, row, source, verb, cover, ctx) {
   const bar = element(doc, 'span', 'cover-wait-byline');
   const author = source.author_id ?? cover.writer ?? cover.by;
   const tag = author && coverActions?.colorOf?.(author);
-  if (tag) row.classList.add('agent-' + tag);
+  if (tag) row.classList.add('cover-wait-tagged', 'agent-' + tag);
   if (author) bar.append(element(doc, 'span', 'cover-wait-author', whom(author, ctx)));
   bar.append(element(doc, 'span', '', verb));
   const sent = source.sent_ms ?? cover.at_ms;
