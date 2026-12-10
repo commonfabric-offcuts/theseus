@@ -595,8 +595,9 @@ status and forecasts use existing cover revisions. Other cover fields
 remain available for the reader’s work.
 
 The runner also keeps a short Health warning line on the registered cover.
-It uses the Health disk floor and shows a steady warning whenever a read
-was turned away in the past minute. The refusal count remains on Health.
+It uses the Health disk floor. When a read is refused in the past minute,
+the cover says the database was busy and some pages may not have loaded.
+Health shows the refusal count.
 Each warning clears when its reading clears. A recent cover edit delays
 release-gap wording. The cover gets a new status when the running code names
 a different recorded release, including after a code-only rollback.

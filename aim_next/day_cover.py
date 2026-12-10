@@ -387,7 +387,7 @@ class DayCover:
         self._day_cover_pruning = True
         selection = dict(previous)
         disk = machine_health.disk_warning(machine_health.read(db), now, include_cleanup=True)
-        busy = "The database was briefly busy and turned reads away." if refused else None
+        busy = "The database was busy in the past minute, so some pages may not have loaded." if refused else None
         warning = " ".join(words for words in (disk, busy) if words is not None)
         recorded = self._day_cover_latest_release(db)
         running = self._day_cover_running_release(db, runner_token)

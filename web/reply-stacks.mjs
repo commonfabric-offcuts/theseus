@@ -1728,7 +1728,7 @@ function coverRevisionLine(section, stack, item, { doc, state }) {
           const changes = drawCoverRevision(doc, result.fields);
           detail.removeAttribute('role');
           if (result.before_available === false) {
-            const note = element(doc, 'p', null, 'The previous cover revision is no longer available.');
+            const note = element(doc, 'p', null, 'Older versions of this cover were cleared. This shows the words available for this revision.');
             detail.replaceChildren(note, ...changes);
           } else if (changes.length) detail.replaceChildren(...changes);
           else detail.textContent = 'No written words changed.';

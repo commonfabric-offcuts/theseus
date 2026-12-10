@@ -242,7 +242,7 @@ class DayCoverCase(PipelineCase):
         (directory / "machine-health.json").write_text(json.dumps({"disk_cleanup_topic": topic_id}))
         machine = dict(machine_health.sample(directory), disk_free_bytes=49_400_000_000, disk_deferred=False)
         disk = f"The Mac has 49.4 GB free, under its 50 GB floor ([test-file cleanup](?topic={topic_id}))."
-        busy = "The database was briefly busy and turned reads away."
+        busy = "The database was busy in the past minute, so some pages may not have loaded."
         self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()): 7}))
         self.tick(1, machine=machine)
         first = self.cover()["cover"]
@@ -273,7 +273,7 @@ class DayCoverCase(PipelineCase):
                 self.tick(1, offset)
         busy = self.cover()
         self.assertEqual(busy["cover_revision"], before + 1)
-        self.assertIn("The database was briefly busy", busy["cover"]["stands"])
+        self.assertIn("The database was busy in the past minute", busy["cover"]["stands"])
 
         with patch("aim_next.runner.read_refusals", return_value=0):
             self.tick(6)
