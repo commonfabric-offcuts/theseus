@@ -10,7 +10,7 @@ import { dossierRailRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
-import { revealSelection } from './reveal.mjs';
+import { flashAttention, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
 
 const PAGE = 40;
@@ -19,15 +19,7 @@ const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
-function flashKeptRow(row) {
-  const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
-  row.getAnimations().filter(animation => animation.id === 'kept-row').forEach(animation => animation.cancel());
-  const flash = row.animate([
-    { backgroundColor: accent, boxShadow: 'inset 0 0 0 2px var(--accent)' },
-    { backgroundColor: getComputedStyle(row).backgroundColor, boxShadow: 'inset 0 0 0 2px transparent' },
-  ], { duration: 1100, easing: 'ease-out' });
-  flash.id = 'kept-row';
-}
+const flashKeptRow = row => flashAttention(row, 'kept-row', 1100);
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
 
 function element(doc, tag, className) {
