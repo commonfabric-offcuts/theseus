@@ -8484,10 +8484,9 @@ async function initialize() {
     answer: (item, answer) => act(reactions.answer(item, answer, cardSaid('message.answer', item, { answer }, 'reaction:' + item.id))),
     more: openMessageMore, copy: copyMessage,
     expand: (card, item) => cardScroll.expand(card, item),
-    // The bar's Show full message and Fold (item 473), as ⋯ offers them.
-    clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)), showFull: (card, item) => run(() => cardScroll.showFull(card, item)),
-    foldState: item => (stackFeed && !topicUnavailable ? stackFeed.foldState(item) : null),
-    fold: item => { stackFeed?.toggleFold(item); if (menu?.lit) menu.paintBar(); } });
+    // The reaction row's Show all uses the same whole-message action as ⋯.
+    clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)),
+    showFull: (card, item) => run(() => cardScroll.showFull(card, item)) });
   // The Reader's 👍 is a reply of one thumb, whether the reply is its quiet
   // line or being written: once Core holds it the Reader closes, as after
   // Send, keeping what the reply holds. Refused, or taken back, it stays.
@@ -8798,6 +8797,7 @@ async function initialize() {
   if (retired) return;
   document.body.dataset.ready = 'true';
   const forYouMedia = forYouViewport();
+  if (messageWindows) menu.paint();
   if (forYouMedia) {
     const activate = () => { if (!retired && forYouMedia.matches) void run(openForYouWindow); };
     forYouMedia.addEventListener?.('change', activate);
