@@ -18,6 +18,10 @@ from .releases import release_workspace_id
 from .withdrawal import withdrawn
 
 
+# The CLI’s Audit copy cleanup still imports this name.
+_decision = audit_decision
+
+
 WINDOW = "audit_window.v1:"
 WAITS = "audit_handoff_waits.v1:"
 HELD = "audit_handoff_held.v1:"
