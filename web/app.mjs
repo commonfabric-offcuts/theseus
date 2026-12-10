@@ -8796,13 +8796,8 @@ async function initialize() {
   if (!linkedWriting) await initialWriting;
   if (retired) return;
   document.body.dataset.ready = 'true';
-  const forYouMedia = forYouViewport();
+  const forYouMedia = watchForYouViewport();
   if (messageWindows) menu.paint();
-  if (forYouMedia) {
-    const activate = () => { if (!retired && forYouMedia.matches) void run(openForYouWindow); };
-    forYouMedia.addEventListener?.('change', activate);
-    stopForYouActivation = () => forYouMedia.removeEventListener?.('change', activate);
-  }
   if (messageWindows || forYouMedia?.matches) {
     const restore = () => run(async () => {
       void run(openForYouWindow);
@@ -9723,6 +9718,8 @@ async function initializeOutcomePage(route) {
     else if(notebookReturning())notebookSheetOf().resume();
   }
   document.body.dataset.ready='true';
+  if (route.kind === 'workspace' && watchForYouViewport()?.matches)
+    setTimeout(() => { if (!retired) void run(openForYouWindow); }, 0);
 }
 // The pipeline's views and commands (item 84; docs/pipeline.md).
 const pipelineView=async(name,args,openingTrigger)=>checkedView(await api.view(name,args,{readClass:'foreground',openingTrigger}),bootstrap.instance_id);
@@ -10475,7 +10472,17 @@ function imageWindowsCurrent() {
 
 function forYouViewport() {
   return bootstrap.actor_kind === 'human'
-    ? window.matchMedia?.('(max-width: 760px), (pointer: coarse), (pointer: fine)') : null;
+    ? window.matchMedia?.(topic ? '(max-width: 760px), (pointer: coarse), (pointer: fine)'
+      : '(min-width: 761px) and (pointer: fine)') : null;
+}
+
+function watchForYouViewport() {
+  const media = forYouViewport();
+  if (!media) return null;
+  const activate = () => { if (!retired && media.matches) void run(openForYouWindow); };
+  media.addEventListener?.('change', activate);
+  stopForYouActivation = () => media.removeEventListener?.('change', activate);
+  return media;
 }
 
 async function openForYouWindow() {
@@ -10493,9 +10500,14 @@ async function openForYouWindow() {
     signal, readClass: foreground ? 'foreground' : 'background', whileBusy: owns,
   }), bootstrap.instance_id);
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
+  const route = shell.route();
+  const workspace = topic?.workspace_id ?? (route?.kind === 'workspace' ? route.id : null);
+  const openWait = (item, opener) => openDestination({
+    ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
+  }, item.title, opener);
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, phoneAnchor: $('phone-for-you-anchor'), live, current, reader: bootstrap.actor,
+    layer, phoneAnchor: topic ? $('phone-for-you-anchor') : null, workspace, live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
@@ -10509,14 +10521,15 @@ async function openForYouWindow() {
       return { composerRight, composerTop, composerBottom: box.bottom, observe: [inline, column], below: newArrivalDockBounds() };
     },
     navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
-    accept: (item, button) => acceptCoverPayload(sourceOf(item), item.topic_id, button,
-      { topicId: topic.id, workspaceId: item.workspace_id, current }),
+    accept: topic ? (item, button) =>
+      acceptCoverPayload(sourceOf(item), item.topic_id, button, { topicId: topic.id, workspaceId: item.workspace_id, current }) : null,
     acknowledge: async ({ item, number }, operation) => {
       const receipt = await pipelineSend('for_you.release_ack', { item, release: number }, {}, {}, operation);
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
     },
     reply: async (item, host, opener) => {
+      if (!topic) return openWait(item, opener);
       const owns = () => current() && host.isConnected;
       const elsewhere = item.topic_id !== topic.id;
       const opened = elsewhere ? await read('topic', { topic_id: item.topic_id }, undefined, true, owns) : null;
@@ -10549,7 +10562,7 @@ async function openForYouWindow() {
       }
       await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope, opener });
     },
-    keepReply: async item => !cardReplies.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
+    keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {
       if (!current()) return false;
       if (item.topic_id === topic?.id && !closeTopicAgents(false)) return false;
@@ -10574,10 +10587,9 @@ async function openForYouWindow() {
         };
         return Boolean(messageWindows.open(id, { rect, fromPanel, avoidComposer, point, focus: true, save: true }));
       }
-      if (cardReplies.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
+      if (cardReplies?.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
       if (!current()) return false;
-      const target = { ...topicTarget(item.topic_id, id), land: item.wait.ask_id ? 'question' : true };
-      return openDestination(target, item.title, opener);
+      return openWait(item, opener);
     },
     isPoppedOut: item => Boolean(
       messageWindows && item.topic_id === topic?.id && messageWindows.isPoppedOut(sourceOf(item))
@@ -10639,6 +10651,7 @@ async function openForYouWindow() {
         rev === item.wait.revision && thumbed(feedItem, bootstrap.actor);
     },
     changed: () => {
+      if (!topic) return;
       if (messageWindows) messageWindows.scheduleReading();
       else if (!readingFrame) readingFrame = requestAnimationFrame(() => {
         readingFrame = null;
