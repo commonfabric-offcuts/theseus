@@ -52,10 +52,17 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
 
     if (releaseOnly) {
       await open('/?topic=' + seed.other_topic);
+      const emptyByline = title.getByText('— Nothing here needs you', { exact: true });
+      await emptyByline.waitFor();
       await title.click();
+      await emptyByline.waitFor({ state: 'hidden' });
       await panel.locator('.for-you-empty').getByText('Nothing here needs you').waitFor();
       await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
       await page.screenshot({ path: join(output, 'release-only.png') });
+      await title.click();
+      await emptyByline.waitFor();
+      await title.click();
+      await emptyByline.waitFor({ state: 'hidden' });
       await scopeLink.click();
       await panel.locator(`[data-release-item="${seed.item}"]`).waitFor();
       await scopeLink.getByText('Only this outcome ›').waitFor();

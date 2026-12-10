@@ -747,13 +747,15 @@ export class ForYouWindow {
       this.shown = true;
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
+    const emptyOutcome = !first && elsewhere && !count;
+    frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
     if (first || this.scope || elsewhere) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
       const words = first ? withoutInlineEmphasis(first.wait.text) : '';
       const peek = first && !first.release ? `${this.nameOf(first.wait.author_id)}: ${words}` : words;
-      const byline = peek ? ` — ${peek}` : (elsewhere && !count ? ' — Nothing here needs you' : '');
+      const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
       this.win.clearTimeout(this.emptyTimer);
