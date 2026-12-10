@@ -263,7 +263,7 @@ unsent writing, quotes and images, waits while a save is running, returns the
 focus to what opened it, and never sends; when the close is refused (an image
 still being chosen, or writing this device could not keep) the Reader stays
 open and says why. The version review closes as Keep both for now does, and
-Topic settings as its ✕ does, giving the focus back to the gear. On a phone
+Topic settings as its ✕ does, giving the focus back to the menu’s control. On a phone
 the Reader and Topic settings fill the screen, so nothing is outside them. The
 color picker, which is not modal, already closes on a press outside it.
 

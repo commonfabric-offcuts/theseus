@@ -310,7 +310,7 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 @media(max-width:760px),(pointer:coarse){.message-changes-toggle{width:44px;height:44px}}
 /* On an outcome's page its Notebook pages open in the existing sheet. */
 .page-here{margin-top:1rem;padding:1rem 1.15rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}.page-here h2{margin-bottom:.2rem;overflow-wrap:anywhere}.page-here h2:focus{outline:none}.page-here .notice{margin:.5rem 0}.page-here .source-changes{margin:.8rem 0 0}.page-here-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;margin:.8rem 0}
-/* The top of a topic: the title with a gear for Topic settings at its upper right, and the topic's note as a plain subtitle under it. */
+/* The topic's note is a plain subtitle below its title. */
 .title-row{display:flex;align-items:flex-start;gap:.75rem}.topic-title-area{flex:1;min-width:0;padding-top:.4rem;line-height:1.875rem}.title-row h1{display:inline;overflow-wrap:anywhere;line-height:1.25}
 /* The pencil follows the title's actual text, including its last wrapped line. */
 .title-row h1.renamable{cursor:pointer}.title-row h1.renamable:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
@@ -327,7 +327,6 @@ main::after{content:"";display:block;height:var(--line-room,0px)}
 .operator-writing-status:empty { display: none; }
 .operator-writing-actions { display: flex; justify-content: flex-end; gap: .5rem; }
 .topic-title-area:has(#topic-title-edit:not([hidden]))>.outcome-color-control{display:none}
-/* The gear: a quiet square button, 44 px to touch, its middle level with the title's first line. */
 .topic-header .topic-subtitle{margin-top:.3rem;font-size:.95rem;overflow-wrap:anywhere}.topic-subtitle .topic-state{margin-right:.25rem;vertical-align:.08em}
 /* ✅ Done beside a state Ready for review: a pill the size of a tap, outlined in the accent as that state is; once pressed the subtitle says Done and holds the focus. */
 .topic-subtitle .mark-done{display:inline-flex;align-items:center;gap:.3rem;min-height:2.75rem;margin:0 .35rem 0 0;padding:.2rem .85rem;border:1px solid var(--accent);border-radius:1.4rem;background:var(--panel);color:var(--ink);font-size:.875rem;font-weight:600;line-height:1.2;vertical-align:middle}.topic-subtitle .mark-done:hover{background:var(--soft)}.topic-subtitle:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
