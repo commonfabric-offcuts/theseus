@@ -677,31 +677,35 @@ bubble without a count.
 
 ## Where it opens
 
-A live Notebook link opens the existing editor in a floating window on a
-desktop with a fine pointer (item 711). A second press of the same link raises
-that window. Open windows and their geometry return on reload within that tab. The title edits in place, and a still press on the clear part of
-the header folds it. In-app navigation, including Back and Forward, keeps a
-focused title rename through the page's revision journal before leaving.
-The footer gives the editor's current keys and a link to
-the full page. At 760 px or below, and on a coarse pointer, the same editor
-opens in full-screen Cards with ‹ Back and 44 px controls. Links to specific
-revisions still open those revisions for reading.
+A press on a live Notebook link opens its sheet beside the feed at 1280 px
+or wider, or over the page on a narrower desktop. + New page opens an unmade
+page in the same place with its first card ready. A press on an already
+floating page raises its window. Dragging a Notebook row onto the feed or
+main panel shows a floating window's outline and opens it at the drop point.
+A drop on an eligible left-rail outcome or topic still moves or copies the
+page.
 
-An explicit Side by side opening can still dock the Notebook dialog
-(871, `web/notebook-sheet.mjs`) beside a topic feed at 1280 px or wider.
-Its Wide choice persists for the session.
+The window exposes Dock beside the feed at 1280 px or wider. The sheet's
+Pop out into a window control uses the last window position or the lower
+right. Both handoffs move the same editor, including its open card, caret,
+scroll and writing. The window footer and sheet menu offer Open page ›.
+The sheet's Wide choice and open window geometry retain their existing
+session behavior. At 760 px or below, and on a coarse pointer, the editor
+opens in full-screen Cards with ‹ Back and 44 px controls. Links to specific
+revisions open those revisions for reading.
 
 The sheet's fixed header (887) shows the title, save dot and last confirmation
 time, Rename (✎), then a stateful Star (☆/★). Rename is absent for a reader who
 may not write. The actions follow in this order: New card (+, Cards only),
-Side by side where available, the page menu, and ✕. The title takes only its
-own width and truncates before the status and actions move; the header stays
+Side by side where available, Pop out into a window on desktop, the page menu,
+and ✕. In the dock, the save time gives way to a short title or roughly
+the first sixteen letters of a long one. The save dot stays. The header stays
 on one row on a phone. Every pressable retains its 44-point floor. The docked
 frame has no border; the shared `--stack-cover-inset` remains in both themes.
 
 In Cards, the page menu begins with Edit (Done while writing) and Undo,
-showing ⌘Return and ⌘Z. The New card button's tooltip shows Return. Open as a
-full page follows Side by side in the menu (also available when the layout
+showing ⌘Return and ⌘Z. The New card button's tooltip shows Return. Open page ›
+follows Side by side in the menu (also available when the layout
 choice is absent). Show as text / Show as cards, Private Draft, Choose dossier…
 while docked, Add image…, Rename, Star, Delete and Copy Link retain their
 existing owners. The Cards bar keeps only the card count. Full Notebook pages

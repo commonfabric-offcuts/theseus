@@ -82,10 +82,12 @@ export function watchNotebookCaret(field, host) {
   }, options);
   field.addEventListener('input', () => {
     if (frame !== null) view.cancelAnimationFrame(frame);
+    const parent = host.parentElement;
     frame = view.requestAnimationFrame(() => {
       frame = null;
       const places = before; before = null;
-      if (!field.isConnected || field.ownerDocument.activeElement !== field) return;
+      // A dock/float handoff moves this editor with its scroll already restored.
+      if (!field.isConnected || field.ownerDocument.activeElement !== field || host.parentElement !== parent) return;
       const phoneSheet = host.classList?.contains('notebook-sheet-page') &&
         view.matchMedia?.('(max-width: 760px)').matches;
       for (const [at, top] of places ?? []) {

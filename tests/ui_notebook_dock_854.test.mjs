@@ -56,7 +56,7 @@ test('854 actual app sheet constructor routes picker and bubbles through the cur
   const code=text.slice(text.indexOf('function notebookSheetOf()'),text.indexOf('async function openNotebook('));
   const calls=[], scope={notebookSheet:null,topic:{id:'t'},views:{},retired:false,
     NotebookSheet:class{constructor(options){Object.assign(this,options);}},
-    shell:{guard(){}},pipelineView:async(...args)=>calls.push(['read',...args]),
+    shell:{guard(){}},followCommits(){},pipelineView:async(...args)=>calls.push(['read',...args]),
     openDestination:async target=>calls.push(['open',target]),pageReads:null,pageHere:null};
   vm.createContext(scope);vm.runInContext(code,scope);const sheet=scope.notebookSheetOf();
   assert.equal(sheet.feed.topicId,'t');await sheet.feed.read('topic_messages',{topic_id:'t'});

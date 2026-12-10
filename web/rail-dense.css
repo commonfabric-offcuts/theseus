@@ -191,7 +191,7 @@
   :root:not([data-rail-roomy]){--rail-col:16.5rem}
   :root[data-rail-w]{--rail-col:var(--rail-w)}
   :root:is(:not([data-rail-roomy]),[data-rail-w]){
-    body.notebook-docked .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-col) minmax(0,1fr) minmax(0,1fr)}
+    body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-col) minmax(0,1fr) minmax(0,1fr)}
     dialog.notebook-sheet-dialog.notebook-docked[open]{width:calc((100vw - var(--rail-col))/2 - 1.5rem)}
     body.notebook-docked #new-message-sheet[open][data-width-edges]{left:calc(var(--rail-col) + 1rem);
       width:min(var(--composer-width,var(--widest)),calc((100vw - var(--rail-col))/2 - 2rem));max-width:calc((100vw - var(--rail-col))/2 - 2rem);

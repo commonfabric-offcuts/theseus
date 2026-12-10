@@ -1,5 +1,5 @@
 import { DeckPage } from './deck-page.mjs';
-import { FloatingWindow, raiseWindowGroup } from './floating-window.mjs';
+import { clamp, FloatingWindow, raiseWindowGroup } from './floating-window.mjs';
 import { openNotebookMenu } from './notebook-menu.mjs';
 import { readNotebookChanges } from './notebook-sheet.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
@@ -8,6 +8,7 @@ import { cardText, textCard } from './deck.mjs';
 import { timeNode } from './times.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { hasTitle } from './creation.mjs';
+import { glyph } from './glyphs.mjs';
 
 const desktopQuery = '(min-width: 761px) and (pointer: fine)';
 const windowLimit = 6;
@@ -38,17 +39,22 @@ function closeKey(event, doc) {
 }
 
 class NotebookWindow {
-  constructor(owner, { id, opener, saved, scope }) {
+  constructor(owner, { id, opener, saved, scope, point, bottomRight = false, dockedDraft = false }) {
     Object.assign(this, { owner, id, opener, scope });
     const { win, doc, layer } = owner;
     this.touch = !id && !owner.desktop.matches;
+    this.dockedDraft = !id && !this.touch && dockedDraft;
     const offset = owner.windows.size * 24;
     const width = Math.min(650, Math.round(win.innerWidth * .65));
     const box = opener?.getBoundingClientRect();
+    const height = Math.min(590, win.innerHeight * .8);
     const state = saved ?? { x: box ? Math.max(0, box.left - width - 18) : (win.innerWidth - width) / 2 + offset,
-      y: box ? Math.max(0, box.top - 8) : 68 + offset, width, height: Math.min(590, win.innerHeight * .8) };
+      y: box ? Math.max(0, box.top - 8) : 68 + offset, width, height };
+    if (point) Object.assign(state, { x: point.x - 8, y: point.y - 8, folded: false });
+    else if (bottomRight && !saved) Object.assign(state, { x: win.innerWidth - width - 24, y: win.innerHeight - height - 24 });
     const frame = this.frame = new FloatingWindow({
-      layer, label: id ? 'Notebook page' : 'New page', saved: state, wholeHeader: true, escape: false, moveable: !this.touch,
+      layer, label: id ? 'Notebook page' : 'New page', saved: state, wholeHeader: true, escape: false,
+      moveable: !this.touch && !this.dockedDraft,
       onClose: () => this.requestClose(), onMore: anchor => this.more(anchor),
       changed: persist => owner.changed(persist),
     });
@@ -61,9 +67,16 @@ class NotebookWindow {
     this.add = node(doc, 'button', 'floating-window-action notebook-window-add', '+');
     this.add.setAttribute('aria-label', 'New card (Return)');
     this.add.onclick = () => this.page?.start();
+    this.dock = node(doc, 'button', 'floating-window-action notebook-window-dock');
+    this.dock.title = 'Dock beside the feed';
+    this.dock.setAttribute('aria-label', this.dock.title);
+    this.dock.append(glyph('layout', doc));
+    this.dock.addEventListener('mousedown', event => event.preventDefault());
+    this.dock.onclick = () => owner.dock?.(this);
     frame.header.insertBefore(this.heading, frame.more);
     frame.header.insertBefore(this.saved, frame.more);
     frame.header.insertBefore(this.add, frame.more);
+    frame.header.insertBefore(this.dock, frame.more);
     this.link = node(doc, 'a', 'notebook-window-open', 'Open page ›');
     this.link.addEventListener('click', event => {
       if (!this.page || event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
@@ -71,16 +84,25 @@ class NotebookWindow {
       void this.owner.openFull(this.page);
     });
     frame.footer.append(this.link);
-    if (this.touch) {
-      this.dialog = node(doc, 'dialog', 'notebook-window-mobile');
+    if (this.touch || this.dockedDraft) {
+      const dialogClass = this.touch ? 'notebook-window-mobile' : 'notebook-sheet-dialog notebook-mode notebook-draft-sheet';
+      this.dialog = node(doc, 'dialog', dialogClass);
       this.dialog.setAttribute('aria-label', 'New page');
       this.dialog.append(frame.panel);
-      frame.closeButton.textContent = '‹ Back';
-      frame.closeButton.setAttribute('aria-label', 'Back, keeping your writing');
-      frame.header.prepend(frame.closeButton);
+      if (this.touch) {
+        frame.closeButton.textContent = '‹ Back';
+        frame.closeButton.setAttribute('aria-label', 'Back, keeping your writing');
+        frame.header.prepend(frame.closeButton);
+      }
       this.dialog.addEventListener('cancel', event => { event.preventDefault(); });
+      let outside = false;
+      this.dialog.addEventListener('pointerdown', event => { outside = event.target === this.dialog; });
+      this.dialog.addEventListener('click', event => {
+        if (outside && event.target === this.dialog) this.requestClose();
+        outside = false;
+      });
       doc.body.append(this.dialog);
-      this.dialog.showModal();
+      if (this.touch) this.dialog.showModal(); else this.placeDraft();
       frame.panel.dataset.folded = 'false';
     } else {
       layer.append(frame.panel);
@@ -95,6 +117,17 @@ class NotebookWindow {
     frame.place();
   }
 
+  placeDraft() {
+    if (!this.dockedDraft || this.closed) return;
+    const docked = this.owner.wide.matches;
+    if (this.dialog.open && this.dialog.classList.contains('notebook-docked') === docked) return;
+    const focus = this.owner.doc.activeElement;
+    if (this.dialog.open) this.dialog.close();
+    this.dialog.classList.toggle('notebook-docked', docked);
+    if (docked) this.dialog.show(); else this.dialog.showModal();
+    if (this.dialog.contains(focus)) focus.focus({ preventScroll: true });
+  }
+
   paint() {
     const { frame, page } = this;
     const folded = !this.touch && frame.state.folded;
@@ -103,6 +136,7 @@ class NotebookWindow {
     this.saved.hidden = folded;
     this.add.hidden = folded || !page?.writing?.base || page.readOnly || page.mode !== 'cards';
     this.add.disabled = Boolean(page?.writing?.actionPending || page?.writing?.actionRunning);
+    this.dock.hidden = folded || !page?.writing?.base || !this.owner.wide.matches || !this.owner.dock;
     frame.more.hidden = folded || !page?.writing?.pageState;
     const title = page?.writing?.value?.title;
     if (title) {
@@ -117,12 +151,17 @@ class NotebookWindow {
   status(page, words, state, again) {
     const compact = state === 'saved' || state === 'saving';
     DeckPage.prototype.say.call(page, compact ? '' : words, compact ? null : state, again);
-    if (state === 'saved' && page.writing?.base && this.savedRevision !== page.writing.base.revision) {
-      this.savedRevision = page.writing.base.revision;
-      this.savedAt = Date.now();
+    if (state === 'saved' && page.writing?.base && page.lastSavedRevision !== page.writing.base.revision) {
+      page.lastSavedRevision = page.writing.base.revision;
+      page.lastSavedAt = Date.now();
     }
-    this.saved.replaceChildren(...(state === 'saving' ? ['Saving…'] :
-      state === 'saved' && this.savedAt ? [timeNode(this.savedAt, this.owner.doc)] : []));
+    page.saveState = state;
+    this.paintSaved(page);
+  }
+
+  paintSaved(page) {
+    this.saved.replaceChildren(...(page.saveState === 'saving' ? ['Saving…'] :
+      page.saveState === 'saved' && page.lastSavedAt != null ? [timeNode(page.lastSavedAt, this.owner.doc)] : []));
   }
 
   async load(options) {
@@ -130,28 +169,23 @@ class NotebookWindow {
     const focusFrom = owner.doc.activeElement;
     const replacedFocus = frame.panel.contains(focusFrom);
     frame.panel.dataset.notebookPage = this.id;
-    const host = node(owner.doc, 'section', 'deck-page notebook-sheet-page notebook-window-page');
-    host.setAttribute('aria-label', 'Notebook page');
-    frame.body.replaceChildren(host);
-    const page = this.page = owner.make(this.id, host, {
-      title: this.heading, eyebrow: node(owner.doc, 'span', ''), description: node(owner.doc, 'span', ''),
-    }, options.mode ?? 'cards', () => owner.close(this, { deleted: true }));
-    page.changes = node(owner.doc, 'div', 'notebook-sheet-changes');
-    page.changes.hidden = true;
-    host.prepend(page.changes);
-    page.keyScope = target => frame.panel.contains(target);
-    page.keepOutsideFocus = true;
-    page.menuCurrent = () => this.current();
-    page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
-    page.surfaceChanged = () => this.paint();
-    page.presentStatus = (...args) => this.status(page, ...args);
-    frame.more.replaceWith(page.more);
-    frame.more = page.more;
-    frame.more.classList.add('floating-window-action');
-    frame.more.onclick = () => this.more(frame.more);
-    frame.footer.prepend(page.keys);
-    page.bar.replaceChildren(page.count);
-    this.paint();
+    let page = options.adopted;
+    if (!page) {
+      const host = node(owner.doc, 'section', 'deck-page notebook-sheet-page notebook-window-page');
+      host.setAttribute('aria-label', 'Notebook page');
+      page = owner.make(this.id, host, {
+        title: node(owner.doc, 'span', ''), eyebrow: node(owner.doc, 'span', ''), description: node(owner.doc, 'span', ''),
+      }, options.mode ?? 'cards', () => owner.close(this, { deleted: true }));
+      page.changes = node(owner.doc, 'div', 'notebook-sheet-changes');
+      page.changes.hidden = true;
+    }
+    this.mountPage(page);
+    if (options.adopted) {
+      this.focus();
+      if (page.kept) { page.host.scrollTop = page.kept.host; page.text.scrollTop = page.kept.text; }
+      owner.saw(this);
+      return true;
+    }
     try {
       const loaded = await page.load(options.initialSource);
       if (!this.current()) return false;
@@ -160,7 +194,7 @@ class NotebookWindow {
       const active = owner.doc.activeElement;
       const focusHere = active === focusFrom || frame.panel.contains(active) ||
         replacedFocus && !focusFrom.isConnected && active === owner.doc.body;
-      if (!options.saved && !frame.state.folded && focusHere) {
+      if ((!options.saved || options.point || options.bottomRight) && !frame.state.folded && focusHere) {
         if (loaded && options.write === 'first' && !page.readOnly) page.focusAfterRename();
         else if (loaded && options.write === 'new' && !page.base.body && !page.readOnly) page.start();
         else this.focus();
@@ -173,13 +207,55 @@ class NotebookWindow {
     }
   }
 
+  mountPage(page) {
+    const { frame, owner } = this;
+    this.page = page;
+    this.heading.replaceChildren(page.header.title);
+    frame.body.replaceChildren(page.host);
+    page.host.hidden = false;
+    page.host.classList.add('notebook-window-page');
+    page.host.prepend(page.changes, page.pageNotice, page.status);
+    page.more.classList.remove('sheet-glyph');
+    const tools = page.host.querySelector('.notebook-tools');
+    if (tools) tools.hidden = false;
+    if (!page.addImage.isConnected) page.imagePanel.insertBefore(page.addImage, page.imageFile);
+    page.inNotebookSheet = false;
+    page.read = (name, args) => owner.readView(name, args);
+    page.keyScope = target => frame.panel.contains(target);
+    page.keepOutsideFocus = true;
+    page.leavePane = null;
+    page.closeDeleted = () => owner.close(this, { deleted: true });
+    page.revisionShown = () => owner.saw(this);
+    page.retryPageRead = () => {
+      page.readAt = undefined;
+      return owner.saw(this);
+    };
+    page.menuCurrent = () => this.current();
+    page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
+    page.surfaceChanged = () => this.paint();
+    page.presentStatus = (...args) => this.status(page, ...args);
+    frame.more.replaceWith(page.more);
+    frame.more = page.more;
+    frame.more.classList.add('floating-window-action');
+    frame.more.onclick = () => this.more(frame.more);
+    frame.footer.prepend(page.keys);
+    page.bar.replaceChildren(page.count);
+    this.paintSaved(page);
+    this.paint();
+  }
+
   current() { return !this.closed && this.owner.current(); }
 
   focus() {
-    if (!this.touch) { this.frame.raise(); this.owner.changed(); }
+    if (!this.touch && !this.dockedDraft) { this.frame.raise(); this.owner.changed(); }
     if (this.frame.state.folded) this.frame.title.focus({ preventScroll: true });
-    else (this.page?.editing?.field ?? this.page?.titleControl ?? this.titleInput ?? this.frame.closeButton)
-      .focus({ preventScroll: true });
+    else {
+      const field = this.page?.editing?.field ?? this.page?.asking?.field ??
+        (this.page?.mode === 'text' ? this.page.text : this.page?.titleControl) ?? this.titleInput;
+      field?.focus({ preventScroll: true });
+      if (!this.frame.panel.contains(this.owner.doc.activeElement))
+        this.frame.closeButton.focus({ preventScroll: true });
+    }
   }
 
   fullPageItem() {
@@ -238,7 +314,7 @@ class NotebookWindow {
   rememberDraft() {
     const { titleInput, cardInput, attachments, images, starter, scope } = this;
     return this.owner.keepDraft({ scope, title: titleInput.value, words: cardInput.value,
-      attachments, images, pending: starter.pending });
+      attachments, images, pending: starter.pending, dockedDraft: this.dockedDraft });
   }
 
   async createPage(focusCard) {
@@ -308,16 +384,19 @@ class NotebookWindow {
 }
 
 export class NotebookWindows {
-  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated, read, readPage, readSource, created }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, read, readPage, readSource, created });
+  constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated,
+    dock, read, readPage, readSource, created, sheetOwns = () => false }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, sheetOwns });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
+    this.wide = this.win.matchMedia('(min-width: 1280px)');
     const { authority_id, authority_epoch } = bootstrap.authority;
     const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority_id, authority_epoch, scope]);
     this.storageKey = 'theseus-notebook-windows:' + identity;
     this.draftKey = 'theseus-notebook-start:' + identity;
     this.windows = new Map();
+    this.geometry = new Map();
     this.leaving = new Map();
     this.listeners = new AbortController();
     const options = { signal: this.listeners.signal };
@@ -330,7 +409,11 @@ export class NotebookWindows {
     }, options);
     this.desktop.addEventListener('change', () => {
       for (const entry of this.windows.values()) entry.frame.panel.hidden = !this.desktop.matches;
-      if (this.draft && !this.draft.touch) this.draft.frame.panel.hidden = !this.desktop.matches;
+      if (this.draft && !this.draft.touch && !this.draft.dockedDraft) this.draft.frame.panel.hidden = !this.desktop.matches;
+    }, options);
+    this.wide.addEventListener('change', () => {
+      for (const entry of this.windows.values()) entry.paint();
+      this.draft?.placeDraft();
     }, options);
     this.win.addEventListener('keydown', event => {
       if (!closeKey(event, this.doc)) return;
@@ -345,11 +428,24 @@ export class NotebookWindows {
   }
 
   href(page) { return routeHref({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }); }
+  canOpen(id) { return this.current() && this.desktop.matches && (this.windows.has(id) || this.windows.size < windowLimit); }
+  dropBox(id, point) {
+    if (!this.canOpen(id) || this.draft?.dockedDraft) return null;
+    const { innerWidth, innerHeight } = this.win;
+    const state = this.windows.get(id)?.frame.state;
+    const width = Math.min(innerWidth - 16, state?.width ?? Math.min(650, Math.round(innerWidth * .65)));
+    const height = Math.min(innerHeight - 16, state?.height ?? Math.min(590, innerHeight * .8));
+    return { width, height, x: clamp(point.x, 8, innerWidth - width - 8), y: clamp(point.y, 8, innerHeight - height - 8) };
+  }
 
   async open(id, options = {}) {
-    if (!this.current() || !this.desktop.matches) return false;
+    if (!this.canOpen(id)) return false;
     const existing = this.windows.get(id);
     if (existing) {
+      if (options.point) {
+        Object.assign(existing.frame.state, { x: options.point.x - 8, y: options.point.y - 8, folded: false });
+        existing.frame.place();
+      }
       if (!options.saved) existing.focus();
       await existing.loading;
       if (!existing.current()) return false;
@@ -357,11 +453,13 @@ export class NotebookWindows {
       if (options.card) existing.page.pickCardId(options.card);
       return existing.loading;
     }
-    if (this.windows.size >= windowLimit) return false;
-    await this.leaving.get(id)?.settle;
-    if (!this.current() || !this.desktop.matches) return false;
+    const prior = this.leaving.get(id);
+    if (prior) await prior.settle;
+    if (!this.canOpen(id)) return false;
     if (this.windows.has(id)) return this.open(id, options);
-    const entry = new NotebookWindow(this, { id, ...options });
+    const previous = this.geometry.get(id);
+    const saved = options.saved ?? (options.bottomRight && previous ? { ...previous, folded: false } : undefined);
+    const entry = new NotebookWindow(this, { id, ...options, saved });
     this.windows.set(id, entry);
     entry.loading = entry.load(options);
     this.changed();
@@ -371,8 +469,8 @@ export class NotebookWindows {
   start(scope, options = {}) {
     if (!this.current()) return false;
     if (this.draft) { this.draft.focus(); return false; }
-    const { opener } = options;
-    const entry = this.draft = new NotebookWindow(this, { opener, scope });
+    const { opener, dockedDraft } = options;
+    const entry = this.draft = new NotebookWindow(this, { opener, scope, dockedDraft });
     const kept = options.kept;
     const persisted = entry.startDraft({ ...options, ...(kept && { words: kept.words, attachments: kept.attachments, images: kept.images }) });
     if (!persisted && (options.words || options.attachments?.length)) {
@@ -386,7 +484,7 @@ export class NotebookWindows {
     const { id, opener } = entry;
     this.created(id, entry.scope);
     this.draft = null;
-    if (entry.touch || !this.desktop.matches) {
+    if (entry.touch || entry.dockedDraft || !this.desktop.matches) {
       entry.dialog?.remove();
       entry.frame.panel.remove();
       entry.closed = true;
@@ -408,6 +506,19 @@ export class NotebookWindows {
     } catch { return false; }
   }
 
+  detach(entry) {
+    if (!entry?.page || this.windows.get(entry.id) !== entry) return null;
+    const page = entry.page;
+    page.kept = { host: page.host.scrollTop, text: page.text.scrollTop };
+    this.geometry.set(entry.id, { ...entry.frame.state });
+    entry.closed = true;
+    entry.menu?.close(false);
+    entry.frame.panel.remove();
+    this.windows.delete(entry.id);
+    this.changed();
+    return page;
+  }
+
   async close(entry, { deleted = false, preserve = false } = {}) {
     if (!entry || entry.closed) return;
     const page = entry.page;
@@ -420,6 +531,7 @@ export class NotebookWindows {
     entry.dialog?.remove();
     entry.frame.panel.remove();
     if (page) {
+      if (!deleted) this.geometry.set(entry.id, { ...entry.frame.state });
       this.windows.delete(entry.id);
       const settle = Promise.resolve(entry.loading).then(() => !deleted && !preserve && this.current() && page.writing?.flush()).catch(() => {}).finally(() => {
         page.close();
@@ -449,17 +561,17 @@ export class NotebookWindows {
   }
 
   async saw(entry) {
-    const base = entry.page?.writing?.base, source = base?.source, revision = base?.revision;
+    const page = entry.page, base = page?.writing?.base, source = base?.source, revision = base?.revision;
     if (!entry.current() || entry.refreshing || entry.frame.state.folded || entry.frame.panel.hidden ||
-        !source || revision <= (entry.readAt ?? 0)) return;
+        !source || revision <= (page.readAt ?? 0)) return;
     if (this.doc.visibilityState !== 'visible' || !this.doc.hasFocus()) return;
-    const opening = entry.readAt === undefined;
-    entry.readAt = revision;
+    const opening = page.readAt === undefined;
+    page.readAt = revision;
     if (base.own && !opening) return;
-    const live = () => entry.current() && entry.readAt === revision;
+    const live = () => page.menuCurrent() && page.readAt === revision;
     const say = words => {
       if (!live()) return;
-      entry.page.say(words, 'attention', () => { entry.readAt = undefined; return this.saw(entry); });
+      page.say(words, 'attention', () => page.retryPageRead());
     };
     let since;
     try { since = await this.readPage(source); }
@@ -530,12 +642,12 @@ export class NotebookWindows {
       this.restoring = true;
       try {
         const jobs = saved.slice(0, windowLimit).filter(record => record?.seen > Date.now() - geometryLifetime &&
-          typeof record.id === 'string' && record.state &&
+          typeof record.id === 'string' && !this.sheetOwns(record.id) && record.state &&
           ['x', 'y', 'width', 'height'].every(key => Number.isFinite(record.state[key])));
         await Promise.all(jobs.map(({ id, state, mode }) => this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards' })));
       } finally { this.restoring = false; }
     }
-    if (!this.draft && this.validDraft(draft)) this.start(draft.scope, { kept: draft });
+    if (!this.draft && this.validDraft(draft)) this.start(draft.scope, { kept: draft, dockedDraft: draft.dockedDraft === true });
   }
 
   validDraft(draft) {
