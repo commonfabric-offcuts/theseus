@@ -130,8 +130,10 @@ export class NotebookSheet {
     this.paintDock();
     this.dialog.append(this.root);
     if (typeof ResizeObserver === 'function') {
-      this.headingResize = new ResizeObserver(() => this.fitSaveTime());
+      this.headingResize = new ResizeObserver(() => this.queueSaveTimeFit());
       this.headingResize.observe(this.heading);
+      this.headingResize.observe(this.title);
+      this.headingResize.observe(this.saved);
     }
     this.pane = { host: this.dialog, active: () => this.showing && this.docked,
       focus: () => {
