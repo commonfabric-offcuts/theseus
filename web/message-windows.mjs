@@ -795,6 +795,19 @@ export class MessageWindows {
     return target;
   }
 
+  landCoverWait(root, source) {
+    const index = this.windows.get(coverKey(root));
+    if (!index?.cover) return null;
+    const selector = `[data-cover-wait-source="${this.win.CSS.escape(source)}"]`;
+    const row = () => index.cover.sheet.querySelector(selector);
+    if (!row()) return null;
+    this.expose(index, source);
+    const target = row();
+    if (!target?.isConnected || !target.getClientRects().length) return null;
+    revealSelection(target, { scroller: index.body, margin: 0 });
+    return target;
+  }
+
   sync(arrivals = null) {
     if (!this.windows.size && !this.unrestored.size) return;
     if (this.current() && this.desktop.matches && !this.restoring && this.windows.size < LIMIT) {
