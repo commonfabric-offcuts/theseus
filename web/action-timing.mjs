@@ -357,10 +357,10 @@ export class TopicOpeningTiming {
     });
   }
 
-  read(view) {
+  read(view, trigger = 'initial') {
     if (this.finished) return;
     if (this.reads.length >= openingReadLimit) { this.dropped++; return; }
-    const row = { view, start_ms: this.clock() - this.start, end_ms: null };
+    const row = { view, trigger, start_ms: this.clock() - this.start, end_ms: null };
     this.reads.push(row);
     this.pending++;
     return () => {

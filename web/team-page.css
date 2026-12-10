@@ -490,7 +490,12 @@
   font-size: .88rem;
   font-weight: 600;
 }
-.topic-agents-controls :is(.team-back, .team-add-agent):hover { background: var(--soft); }
+.topic-agents-controls :is(.team-back, .team-add-agent:enabled):hover { background: var(--soft); }
+.team-management-controls .team-add-agent:disabled {
+  color: var(--muted);
+  background: transparent;
+  cursor: default;
+}
 .topic-agents-short { display: none; }
 @media (max-width: 520px) {
   .topic-agents-short { display: inline; }
@@ -529,15 +534,6 @@
 
 [data-agent-day] .workspace-layout #main {
   max-inline-size: none;
-}
-
-@media (min-width: 1181px) {
-  :root[data-rails] body[data-agent-day] .workspace-layout:has(> .rail:not([hidden])) {
-    grid-template-columns: var(--rail-w, var(--rail-col, 18rem)) minmax(0, 1fr);
-  }
-  :root[data-rails] body[data-agent-day] .workspace-layout > .things {
-    display: none;
-  }
 }
 
 .team-agent-day {
@@ -742,6 +738,20 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .team-agent-day .agent-output-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .team-agent-day :is(.agent-output-space, .agent-output-release-slot:empty) { display: none; }
 
+@media (min-width: 1181px) {
+  .team-agent-day { container: agent-day / inline-size; }
+  @container agent-day (width < 760px) {
+    .agent-day-columns { grid-template-columns: minmax(0, 1fr); }
+  }
+  .team-agent-day .agent-card-outputs { container: agent-day-outputs / inline-size; }
+  @container agent-day-outputs (width < 480px) {
+    .team-agent-day .agent-output-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container agent-day-outputs (width < 310px) {
+    .team-agent-day .agent-output-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+}
+
 @media (max-width: 700px) {
   .agent-day-columns { grid-template-columns: minmax(0, 1fr); }
   .agent-day-header { grid-template-columns: auto minmax(0, 1fr) auto; gap: .35rem .55rem; }
@@ -839,7 +849,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .agent-creation-card .agent-setup-chip:not([aria-pressed=true]) .agent-creation-check { display: none; }
 .agent-creation-segments {
   justify-self: start;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 1px;
   max-inline-size: 100%;
   padding: 1px;

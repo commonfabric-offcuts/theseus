@@ -3,8 +3,21 @@
 Swipe right on a dossier title to put the whole dossier below More messages
 for you. On a laptop, a two-finger trackpad swipe archives as it passes 80
 pixels across. On a phone, swipe the title at least 80 pixels to the right
-and lift. Rows in Open dossiers swipe right too, on either device. A kept
-row only flashes.
+and lift. Rows in Open dossiers also swipe right to archive. A kept row
+flashes on a right swipe and returns to the feed and lands at its title on
+a left swipe of at least 80 pixels. An open row springs back after a left swipe.
+
+Click or press Return on an Open dossiers row to reach its title. When the
+title is already fully visible below the pinned header, the press quiets the
+dossier for you, keeping its row in Open dossiers. A press on the kept row
+brings the dossier back and lands at its title. A popup covering the feed
+closes for the jump or return. The unread count still lands at the oldest
+unread message. Quiet and Bring back update the feed and row before the
+write answers. The row stays in place, and Bring back returns the card at
+its saved position in the feed. The notice offers Undo after confirmation.
+A refused write restores the previous state. The card flies to its row in
+440 ms and returns in 300 ms. With reduced motion
+the move happens at once.
 Swiping a message itself uses the personal fold. The menu offers Archive
 and Bring back. In a topic, the Archive action for a starred dossier is
 named Keep in Open dossiers. Command-Z reverses the act. More works even

@@ -650,7 +650,8 @@ dialog.agent-calendar-dialog {
 [data-card-look="agent"] .agent-output-body { min-block-size: 0; }
 [data-card-look="agent"] .agent-output-body:has(.agent-output-empty:not([hidden])) .agent-output-grid { display: none; }
 [data-card-look="agent"] .agent-output-empty { position: static; margin: 0; }
-[data-card-look="agent"] .agent-output-opening {
+[data-card-look="agent"] .agent-output-opening,
+.team-agent-day .agent-output-opening {
   display: block;
   margin-block-start: .15rem;
   color: var(--muted);

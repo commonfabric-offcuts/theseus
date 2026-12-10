@@ -359,7 +359,7 @@ def dossier_title(root, revision, name, body):
     return mark(root, revision, line)
 
 
-def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, stars=None):
+def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state=False, include_placement=False, stars=None):
     ids = [row["id"] for row in rows]
     if not ids:
         return []
@@ -384,11 +384,14 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         through = current.get("aside")
         return_after = through if human and not current.get("trashed") else None
         unread = newest_other = 0
+        observed = row["seq"]
         wait_kind = wait_kinds.get(root)
         waits = wait_kind is not None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             unread += member["pending"] + member["marked"]
+            if include_placement:
+                observed = max(observed, member["seq"])
             starred = starred or bool(member["starred"])
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
@@ -424,5 +427,10 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             kept = row["kept"]
         if kept:
             item["kept"] = True
+        if include_placement and not hidden:
+            item["placement"] = {"observed_through": observed, "through": through, "order_key": row["rank"],
+                                 "aside_revision": current.get("aside_revision", 0),
+                                 "aside_keep": current.get("aside_keep", False),
+                                 "trash_revision": current.get("trash_revision", 0)}
         items.append(item)
     return items

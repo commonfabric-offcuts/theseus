@@ -419,7 +419,7 @@ export class Api {
     const retryBusyRead = reading => this.retryBusy(() => send(reading), options?.signal, options?.timing, {
       read: true, current: options?.whileBusy,
     });
-    const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name);
+    const ended = foreground && this.openingTiming?.read(path === '/api/bootstrap' ? 'bootstrap' : data.name, options?.openingTrigger);
     const starEnded = path === '/api/view' && this.openingTiming?.starRequest?.(data.name);
     const answer = read ? this.confirmedPeopleRead(retryBusyRead, options?.signal) : send();
     const timed = ended ? answer.finally(ended) : answer;
@@ -517,23 +517,23 @@ export class Api {
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;
-    const { signal, timing, whileBusy, readClass } = options ?? {};
+    const { signal, timing, whileBusy, readClass, openingTrigger } = options ?? {};
     const data = { name, args: query };
     // Keep individual timing, busy ownership and Deadline's contact tracking.
     const read = timing || whileBusy || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
-      : this.shareView(data, readClass, signal);
+      : this.shareView(data, readClass, signal, openingTrigger);
     return positions ? read.then(expandPositions) : read;
   }
 
-  shareView(data, readClass, signal) {
+  shareView(data, readClass, signal, openingTrigger) {
     const key = JSON.stringify([this.peopleCheckVersion, this.token, readClass || 'foreground', data], orderedViewArgs);
     let flight = this.viewsInFlight.get(key);
     if (!flight) {
       const controller = new AbortController();
       const forget = () => { if (this.viewsInFlight.get(key) === next) this.viewsInFlight.delete(key); };
       const next = { controller, forget, readers: 0, settled: false };
-      next.answer = this.request('/api/view', data, { readClass, signal: controller.signal }).finally(() => {
+      next.answer = this.request('/api/view', data, { readClass, openingTrigger, signal: controller.signal }).finally(() => {
         next.settled = true;
         forget();
       });

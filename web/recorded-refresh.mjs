@@ -107,14 +107,14 @@ export class RecordedActionChanges {
 export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints }) {
   const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding });
   const before = changes.baseline(checkpoints).catch(() => false);
-  const reload = follow(async dirty => {
+  const reload = follow(async (dirty, _outlineReturn, openingTrigger) => {
     if (!current()) return false;
     const selected = dirty ?? recordedReads(), results = [];
-    if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty));
+    if (selected.has('pipeline') || selected.has('topics')) results.push(await owners.sections(dirty, openingTrigger));
     for (const name of ['conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']) {
       if (!current()) return false;
       if (selected.has(name)) results.push(await (name === 'participants'
-        ? owners.participants(!dirty || selected.has('seatPeople')) : owners[name]()));
+        ? owners.participants(!dirty || selected.has('seatPeople')) : owners[name](openingTrigger)));
     }
     return current() && results.every(value => value !== false);
   }, changes, before, false, !checkpoints);

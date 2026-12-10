@@ -43,6 +43,53 @@ test('hosted creation writes the kickoff prompt with the seat and keeps the Core
   assert.equal(result.seat.agent_id, agent.id);
 });
 
+test('inline creation sends workspace.agent_invite with harness carbon and keeps the sign-in prompt', async () => {
+  const requests = [];
+  const values = new Map();
+  const agent = { id: 'carbon-agent', name: 'Carbon agent' };
+  const outcome = { id: 'work', version: 4 };
+  const bootstrap = {
+    instance_id: 'fixture', actor: 'owner', actor_kind: 'human',
+    authority: { authority_id: 'authority', authority_epoch: 'epoch' },
+  };
+  const creator = new AgentCreation({
+    bootstrap, workspace: outcome.id, id: () => 'request-' + requests.length,
+    storage: {
+      getItem: key => values.get(key),
+      setItem: (key, value) => values.set(key, value),
+      removeItem: key => values.delete(key),
+    },
+    read: async (name, target) => {
+      assert.equal(target.actor_id, agent.id);
+      return name === 'agent_roles' ? { actor_id: agent.id, role_revision: 0 }
+        : { actor_id: agent.id, current_version: 0 };
+    },
+    api: {
+      command: async request => {
+        requests.push(request);
+        const result = request.kind === 'workspace.agent_invite'
+          ? { workspace_id: outcome.id, agent, harness: request.args.harness }
+          : request.kind === 'agent_roles.set' ? { actor_id: agent.id, roles: request.args.roles }
+            : request.kind === 'agent_prompt.save' ? { actor_id: agent.id, version: 1 }
+              : { actor_id: agent.id, color: request.args.color };
+        const signIn = request.kind === 'workspace.agent_invite'
+          ? { sign_in: { written: true, path: '/i/carbon-agent.profile.json', prompt: 'You run in Carbon.' } } : {};
+        return { instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+          recorded: true, status: 'committed', result, ...signIn };
+      },
+    },
+  });
+  creator.begin({ primary: outcome, outcomes: [outcome], program: 'carbon', name: agent.name,
+    roles: ['build'], prompt: 'Ship Carbon.', color: 'moss' });
+  const result = await creator.create();
+  assert.deepEqual(requests.map(request => request.kind),
+    ['workspace.agent_invite', 'agent_roles.set', 'agent_prompt.save', 'color.set']);
+  assert.equal(requests[0].args.harness, 'carbon');
+  assert.equal(creator.record.receipts.agent.signIn.prompt, 'You run in Carbon.');
+  assert.equal(result.agent.id, agent.id);
+  assert.equal(result.seat, undefined);
+});
+
 for (const entry of ['topic', 'outcome', 'outside', 'hosted setup']) {
   test(`creation from a saved ${entry} draft resumes the recorded participation request`, async () => {
     const values = new Map();

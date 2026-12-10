@@ -11,7 +11,7 @@ import { RecoveryCleanup } from '../web/cleanup.mjs';
 
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const start = app.indexOf('function followCommits('), end = app.indexOf('// Retain the server', start);
-const setupStart = app.indexOf('  commitReload = ', app.indexOf('// The open topic\'s marks'));
+const setupStart = app.indexOf('  const recordedCurrent = ', app.indexOf('// The open topic\'s marks'));
 const setupEnd = app.indexOf("  $('review-versions')", setupStart);
 assert.ok(start >= 0 && end > start && setupStart >= 0 && setupEnd > setupStart);
 const marksStart = app.indexOf('  marks = new Marks('), marksEnd = app.indexOf('  marks.listen(', marksStart);
@@ -28,7 +28,7 @@ function page(scope, cursor, seq, items = []) {
     covered_versions: scope.kind === 'actor' ? {} : { [scope.kind]: 1, notebook: 0 } };
 }
 
-function fixture(bootstrap = offered) {
+function fixture(bootstrap = offered, openingMessageLink = false) {
   let head = 0, changes = [], reject = null, held = null, failed = null;
   const loads = [], calls = [], listeners = [], pending = [], events = {}, state = { folded: true, serverCount: 3, shownCount: null };
   const load = name => async () => { loads.push(name); if (name === 'topics') state.shownCount = state.serverCount;
@@ -37,7 +37,7 @@ function fixture(bootstrap = offered) {
   const scope = Object.assign(Object.create(OutcomeScope.prototype), { sections: ['pipeline', 'topics'].map(name => ({ name, load: load(name) })) });
   const context = { bootstrap, topic: { id: 't', workspace_id: 'w' }, retired: false, denied: false, shell: { page: 1 }, thisRun: 1,
     registry: { disposed: false, current: null, runtime: { current: { ...offered.authority } } },
-    attention: { refresh() {} }, Marks,
+    attention: { refresh() {} }, Marks, openingMessageLink,
     authorityReviewPending: () => context.denied, reloader, recordedActionRefresh, checkedView, outcomeScope: scope,
     refreshesContent, refreshesReading, checkpoint: null, actorCheckpoint: null,
     loadConversation: load('conversation'), loadMarks: load('marks'), loadUnread: load('unread'), loadReadState: load('read'),
@@ -196,6 +196,17 @@ test('1246 actual foreground recovery ownership defers change reads without acce
   foreground.release(); f.loads.length = 0; await f.reload();
   assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
   assert.ok(f.calls.every(call => call.args.cursor.after_seq === 0));
+});
+
+test('a linked arrival keeps scoped change reads through foreground ownership', async () => {
+  const f = fixture(offered, true); await ready(f);
+  const foreground = f.cleanup.foreground();
+  try {
+    f.set([key('actor', 'mark', 1)], 1); f.emit(); await f.flush();
+    assert.deepEqual(sorted(f.loads), ['conversation', 'marks', 'read', 'tagRows', 'topics', 'unread']);
+    assert.equal(f.calls.length, 3);
+    assert.ok(f.calls.every(call => call.options.readClass === 'background'));
+  } finally { foreground.release(); }
 });
 
 test('1246 a failed captured continuation retries the same complete window before acceptance', async () => {

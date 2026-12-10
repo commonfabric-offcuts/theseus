@@ -11,6 +11,7 @@ from .speed_checks import METRICS
 PREFIX = "topic_open_timing:"
 LIMIT = 20
 READ_LIMIT = 96
+READ_TRIGGERS = ("initial", "link_destination", "linked_reader", "commit", "reading", "visibility", "recorded")
 MILESTONES = {"document_ms", "script_loaded_ms", "script_ran_ms", "first_card_ms", "burst_ms", "ready_ms"}
 WAIT_LABELS = {
     "journal_lock": "journal lock",
@@ -50,7 +51,9 @@ def validate(row):
     require(stars is None or type(stars) is int and 0 <= stars <= 10000000)
     require(type(reads) is list and len(reads) <= READ_LIMIT)
     for read in reads:
-        require(type(read) is dict and set(read) == {"view", "start_ms", "end_ms"})
+        fields = {"view", "start_ms", "end_ms"}
+        require(type(read) is dict and fields <= read.keys() <= fields | {"trigger"})
+        require("trigger" not in read or read["trigger"] in READ_TRIGGERS)
         require(type(read["view"]) is str and (read["view"] in ("bootstrap", "build") or read["view"] in VIEWS))
         require(number(read["start_ms"], elapsed) and number(read["end_ms"], optional=True))
         require(read["end_ms"] is None or read["end_ms"] >= read["start_ms"])

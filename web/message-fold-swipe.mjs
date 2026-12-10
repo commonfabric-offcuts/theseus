@@ -86,26 +86,27 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
   }
   if (!burst || burst.surface !== surface) {
     if (burst) endDrag(burst);
-    const act = release && !accepts(x) ? null : prepare(event.target);
+    const act = release && !accepts(x) ? null : prepare(event.target, x);
     if (release && !act) { bursts.delete(doc); return; }
-    burst = { surface, x: 0, y: 0, act, drag: act?.drag, done: false, release, trailing: 0 };
+    burst = { surface, x: 0, y: 0, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, trailing: 0 };
     bursts.set(doc, burst);
   }
   burst.last = event.timeStamp;
+  const draws = burst.accepts;
   burst.x += x;
-  if (release && !accepts(burst.x)) burst.x = 0;
+  if (release && !draws(burst.x)) burst.x = 0;
   burst.y += y;
   if (!burst.act) return;
-  const across = accepts(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
+  const across = draws(burst.x) && Math.abs(burst.x) > Math.abs(burst.y);
   const ready = across && Math.abs(burst.x) >= (burst.act.threshold ?? ACROSS);
   burst.ready = ready;
   burst.option = event.altKey;
   if (release) {
     // Reversing the same gesture is also ours while the row has moved.
-    burst.owned ||= across || accepts(x);
+    burst.owned ||= across || draws(x);
     if (burst.owned) event.preventDefault();
     burst.drag?.move(across ? -burst.x : 0, ready);
-    burst.trailing = accepts(x) && Math.abs(x) < 2 ? burst.trailing + 1 : 0;
+    burst.trailing = draws(x) && Math.abs(x) < 2 ? burst.trailing + 1 : 0;
     clearTimeout(burst.timer);
     if (ready && burst.trailing >= FLICK_TAIL) settleWheel(doc, burst, true);
     else burst.timer = setTimeout(() => {
@@ -170,7 +171,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     if ((suppressShortClick || finger.act.horizontal) && Math.abs(across) > Math.max(8, down)) finger.slid = true;
     if (!finger.drag || finger.previewStopped) return;
     const moving = accepts(across) && (!finger.act.horizontal || across > 0) && Math.abs(across) > down;
-    finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS);
+    finger.drag.move(moving ? across : 0, moving && Math.abs(across) >= ACROSS && (finger.act.accepts?.(across) ?? true));
   }, { passive: true });
   surface.addEventListener('touchcancel', cancel, { passive: true });
   surface.addEventListener('touchend', event => {
@@ -179,7 +180,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
     const touch = [...(event.changedTouches ?? [])].find(each => each.identifier === began.id);
     const across = sidewaysMotion(began, touch);
     const accepted = across !== null && accepts(across) && Math.abs(across) >= ACROSS &&
-      (!began.act.horizontal || (!began.previewStopped && across > 0 && event.touches?.length === 0));
+      (began.act.accepts?.(across) ?? true) && (!began.act.horizontal || (!began.previewStopped && across > 0 && event.touches?.length === 0));
     if (accepted && began.act.horizontal) began.drag?.move(across, true);
     if (!accepted || !began.act.horizontal) endDrag(began, accepted);
     if ((suppressShortClick || began.act.horizontal) && (began.slid ||
