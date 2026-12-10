@@ -15,6 +15,28 @@ let browser, page;
 const rail = '#things .things-sec[data-key="notebook"]';
 const panels = '.notebook-window';
 const firstCard = '.deck-card .deck-words';
+const sheet = page => page.locator('#notebook-sheet-dialog[open]');
+const popSheet = page => sheet(page).getByRole('button', { name: 'Pop out into a window' }).click();
+
+async function blankHeader(header) {
+  const point = await header.evaluate(node => {
+    const box = node.getBoundingClientRect(), y = box.y + box.height / 2;
+    for (let x = box.x + 8; x < box.right; x += 4) {
+      if (document.elementFromPoint(x, y) === node) return { x, y };
+    }
+  });
+  assert.ok(point);
+  return point;
+}
+
+// This multi-window regression also needs unobstructed access to the right rail.
+async function clearRail(page, panel) {
+  const point = await blankHeader(panel.locator('.floating-window-header'));
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await page.mouse.move(point.x - 280, point.y - 70, { steps: 8 });
+  await page.mouse.up();
+}
 
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
@@ -50,29 +72,33 @@ try {
   await page.goto(origin + '/?topic=' + previousTopic);
   await page.locator('body[data-ready=true]').waitFor();
   await page.evaluate(() => { window.notebookBackProbe = true; });
-  await page.getByRole('link', { name: 'Open garden topic', exact: true }).click();
-  await page.waitForURL('**/?topic=t1');
-  await page.locator('body[data-ready=true]').waitFor();
-  const shelf = page.locator(rail);
-  if (await shelf.getAttribute('open') === null) await shelf.locator('summary').click();
-  await shelf.locator('a[data-page-id="' + three + '"]').click();
-  const editingTitle = page.locator(panels + '[data-notebook-page="' + three + '"]');
-  await editingTitle.getByRole('button', { name: 'Edit page title: Third notebook' }).click();
-  const renamed = 'Third notebook after Back';
-  const field = editingTitle.getByRole('textbox', { name: 'Page title' });
-  await field.fill(renamed);
-  assert.equal(await field.evaluate(input => input === document.activeElement), true);
   const readThird = () => control({ method: 'agent_view', actor, name: 'memory_current', args: { item_id: three } });
-  assert.equal((await readThird()).title, 'Third notebook');
-  await page.goBack();
-  await page.waitForURL('**/?topic=' + previousTopic);
-  await editingTitle.waitFor({ state: 'detached' });
-  await page.locator('#topic-title').getByText('Before garden notes', { exact: true }).waitFor();
-  await page.locator('body[data-ready=true]').waitFor();
-  assert.equal(await page.evaluate(() => window.notebookBackProbe), true, 'Back occurred in the same document');
-  assert.equal((await readThird()).title, renamed, 'Back preserved the focused title rename');
-  assert.deepEqual(renameErrors, []);
-  report.push({ focusedRenameBack: true, title: renamed });
+  for (const floating of [false, true]) {
+    await page.getByRole('link', { name: 'Open garden topic', exact: true }).click();
+    await page.waitForURL('**/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const shelf = page.locator(rail);
+    if (await shelf.getAttribute('open') === null) await shelf.locator('summary').click();
+    await shelf.locator('a[data-page-id="' + three + '"]').click();
+    if (floating) await popSheet(page);
+    const editingTitle = floating ? page.locator(panels + '[data-notebook-page="' + three + '"]') : sheet(page);
+    const prior = floating ? 'Third notebook after docked Back' : 'Third notebook';
+    const renamed = 'Third notebook after ' + (floating ? 'floating' : 'docked') + ' Back';
+    await editingTitle.getByRole('button', { name: 'Edit page title: ' + prior }).click();
+    const field = editingTitle.getByRole('textbox', { name: 'Page title' });
+    await field.fill(renamed);
+    assert.equal(await field.evaluate(input => input === document.activeElement), true);
+    assert.equal((await readThird()).title, prior);
+    await page.goBack();
+    await page.waitForURL('**/?topic=' + previousTopic);
+    await editingTitle.waitFor({ state: 'detached' });
+    await page.locator('#topic-title').getByText('Before garden notes', { exact: true }).waitFor();
+    await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(await page.evaluate(() => window.notebookBackProbe), true, 'Back occurred in the same document');
+    assert.equal((await readThird()).title, renamed, 'Back preserved the focused title rename');
+    assert.deepEqual(renameErrors, []);
+    report.push({ focusedRenameBack: true, surface: floating ? 'floating' : 'docked', title: renamed });
+  }
   await page.close();
 
   for (const layout of renameOnly ? [] : ['paper', 'bookends', 'phone', 'coarse']) {
@@ -98,6 +124,7 @@ try {
     const row = id => section.locator('a[data-page-id="' + id + '"]');
     if (layout === 'paper') await page.getByRole('link', { name: 'Open the garden note', exact: true }).click();
     else await row(one).click();
+    if (!touch) await popSheet(page);
     const garden = touch ? page.locator('#notebook-sheet-dialog[open]') : page.locator(panels + '[data-notebook-page="' + one + '"]');
     await garden.locator(firstCard).first().waitFor();
     assert.equal(await page.locator(panels).count(), touch ? 0 : 1);
@@ -141,8 +168,8 @@ try {
       await garden.getByRole('button', { name: 'Edit page title: Garden notes ' + layout }).waitFor();
       if (await field.isVisible()) await page.keyboard.press('Escape');
       const band = garden.locator('.floating-window-header');
-      const frame = await band.boundingBox();
-      await page.mouse.click(frame.x + frame.width - 125, frame.y + 20);
+      const blank = await blankHeader(band);
+      await page.mouse.click(blank.x, blank.y);
       assert.equal(await garden.getAttribute('data-folded'), 'true');
       await page.screenshot({ path: out + '/' + layout + '-folded.png' });
       if (layout === 'paper') {
@@ -175,9 +202,12 @@ try {
       assert.equal((await field.inputValue()).trim(), 'Words to split');
       await page.keyboard.press('Escape');
       await garden.getByText('Words to split', { exact: true }).waitFor();
+      await clearRail(page, garden);
       await row(two).click();
+      await popSheet(page);
       const second = page.locator(panels + '[data-notebook-page="' + two + '"]');
       await second.locator(firstCard).first().waitFor();
+      await clearRail(page, second);
       if (layout === 'paper') {
         const other = await context.newPage();
         await other.goto(origin + '/?topic=t1');
@@ -191,6 +221,7 @@ try {
         await second.getByRole('button', { name: 'New card (Return)' }).waitFor();
 
         await row(three).click();
+        await popSheet(page);
         const third = page.locator(panels + '[data-notebook-page="' + three + '"]');
         await third.getByRole('button', { name: 'New card (Return)' }).waitFor();
         await page.waitForFunction(id => document.activeElement.closest('[data-notebook-page]')?.dataset.notebookPage === id, three);
@@ -235,6 +266,7 @@ try {
       await picture.getByRole('button', { name: 'Close window' }).click();
       if (layout === 'paper') {
         await row(one).click();
+        await popSheet(page);
         await garden.locator(firstCard).first().waitFor();
         const drag = await band.boundingBox();
         await page.mouse.move(drag.x + 315, drag.y + 20);
@@ -289,7 +321,7 @@ try {
     await newPage();
     await first.fill('New ' + layout + '\n\nA first card');
     await page.keyboard.press('Escape');
-    const made = touch ? page.locator('#notebook-sheet-dialog[open]') : page.locator(panels);
+    const made = sheet(page);
     await made.getByText('A first card').waitFor();
     await page.screenshot({ path: out + '/' + layout + '-new-page.png' });
     await made.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
@@ -317,12 +349,13 @@ try {
     assert.equal(await first.inputValue(), 'From composer ' + layout + '\n\nKept from the composer');
     await draft.getByRole('textbox', { name: 'Page title' }).fill('Titled ' + layout);
     await page.keyboard.press('Enter');
-    await made.getByRole('button', { name: 'Edit page title: Titled ' + layout }).waitFor();
-    const editing = made.locator('.deck-editor');
+    const composed = touch ? made : page.locator(panels);
+    await composed.getByRole('button', { name: 'Edit page title: Titled ' + layout }).waitFor();
+    const editing = composed.locator('.deck-editor');
     await editing.waitFor();
     assert.match(await editing.inputValue(), /Kept from the composer/);
     await page.keyboard.press('Escape');
-    await made.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
+    await composed.getByRole('button', { name: touch ? 'Back, keeping your writing' : 'Close, keeping your writing' }).click();
     composer = await compose();
     assert.equal(await composer.locator('#inline-writing-body').inputValue(), '');
     if (layout === 'paper') {

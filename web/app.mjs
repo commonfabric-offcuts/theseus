@@ -6841,6 +6841,9 @@ async function initialize() {
     open:async(id,mode,scope)=>{if(!retired)await openNotebook(id,{mode});}});
   notebookTransferDrag({doc:document,bootstrap,rail:()=>panes.outline?.list,current:()=>!retired&&shell.page===thisRun,
     perform:async(id,kind,scope)=>{if(!await openNotebook(id)||retired)return;await openedNotebook(id)?.transferPage(kind,scope);},
+    panel: () => $('main'),
+    locate: (id, point) => notebookWindowsOf().dropBox(id, point),
+    float: (id, point, opener) => floatNotebook(id, { point, opener }),
     refused:words=>panes.outline?.menus.notice(words)});
   topicClosing = await topicCloseUI({ doc: document, shell, api, bootstrap,
     open: openDestination, current: () => !retired && shell.page === thisRun });
@@ -7740,7 +7743,7 @@ async function initialize() {
   document.addEventListener('visibilitychange', notePageRead);
   window.addEventListener('focus', notePageRead);
   topicNavigation = new TopicNavigation({ registry, current: route,
-    beforeLeave: () => notebookWindows?.keepRenames(),
+    beforeLeave: keepNotebookRenames,
     navigateTarget: (target, still, title, started, opening) =>
       navigateDestination(target, still, title, started, opening, () => marks.leave()) });
   const place = dossierPaging ? dossierPlace() : null;
@@ -8629,7 +8632,7 @@ async function initializeOutcomePage(route) {
   drawFeed(false,'topic-pending','inline-composer');
   $('outcome-page').hidden=false;
   topicNavigation=new TopicNavigation({current:route,registry:()=>outcomePencil?.registry,sending:()=>outcomePencil?.sending,
-    beforeLeave: () => notebookWindows?.keepRenames(),
+    beforeLeave: keepNotebookRenames,
     navigateTarget: navigateDestination });
   if(route.kind==='root') {
     // What waits on the reader, every outcome's, heads the Outcomes home only (item 86):
@@ -9690,7 +9693,11 @@ async function initializeToolPage(route) {
   document.body.dataset.ready='true';
 }
 function notebookCreator(host, scope) {
-  return new NotebookCreate({ host, scope, start: (scope, options) => notebookWindowsOf().start(scope, options) });
+  return new NotebookCreate({ host, scope, start: (scope, options) => {
+    const windows = notebookWindowsOf();
+    if (!windows.draft && windows.current()) notebookSheet?.close();
+    return windows.start(scope, { ...options, dockedDraft: true });
+  } });
 }
 // A card's ask goes to the page's topic, or to its outcome's conversation, and to an agent there (docs/decks.md).
 let notebookStarts=null;
@@ -9725,7 +9732,8 @@ async function quoteNotebookPassage(choice, opener) {
     new NotebookQuoteTransfer(bootstrap).keep(topicId, choice);
     if (topic && views) {
       const open = () => openSource(choice.source, opener);
-      if (notebookSheet?.showing) await notebookSheet.quoteWith(open); else await open();
+      if (notebookSheet?.showing && notebookSheet.dialog.contains(opener)) await notebookSheet.quoteWith(open);
+      else await open();
     } else {
       await openDestination({ kind: 'topic', id: topicId, page: choice.source.id, revision: String(choice.source.revision) },
         'the page quote', opener, false, { notebookQuote: true });
@@ -9767,12 +9775,20 @@ function receiveNotebookQuote(presentation) {
 function notebookSheetOf() {
   if (notebookSheet) return notebookSheet;
   notebookSheet = new NotebookSheet({
-    make: (id, host, header, idSuffix, revisionShown) => {
-      const page = new NotebookPage({ host, header, item: id, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap, startNotebook:options=>notebookStartsOf().show(options), viewPreference: notebookViewsOf(), deleteUI:notebookDeleting,closeDeleted:page=>{if(notebookSheet.current===page){notebookSheet.close();notebookSheet.current=null;}const target={...shell.route()};if(target.page===page.item){delete target.page;history.replaceState(history.state,'',routeHref(target));}page.more.remove();page.host.remove();page.close();}, idSuffix, shortKeys: true, revisionShown, passages: notebookPassagesOf(),
-        place: async scope => ({ href: routeHref({ kind: scope.kind, id: scope.id, page: id }), title: '' }) });
-      followCommits(() => notebookSheet.followed(page));
-      return page;
+    read: pipelineView,
+    make: (id, host, header, idSuffix, revisionShown) =>
+      new NotebookPage({ host, header, item: id, read: pipelineView, send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
+        startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(), deleteUI: notebookDeleting,
+        idSuffix: idSuffix + '-' + id, shortKeys: true, revisionShown, passages: notebookPassagesOf(),
+        place: async scope => ({ href: routeHref({ kind: scope.kind, id: scope.id, page: id }), title: '' }) }),
+    closeDeleted: page => {
+      if (notebookSheet.current === page) { notebookSheet.close(); notebookSheet.current = null; }
+      const target = { ...shell.route() };
+      if (target.page === page.item) { delete target.page; history.replaceState(history.state, '', routeHref(target)); }
+      page.more.remove(); page.host.remove(); page.close();
     },
+    popOut: page => page && run(() => floatNotebook(page.item, { bottomRight: true, opener: notebookSheet.place?.opener })),
+    dockable: true,
     fullHref: (id, mode) => routeHref({ kind: 'cards', id, ...(mode === 'text' ? { view: 'text' } : {}) }),
     feed: topic && views ? { topicId: topic.id, read: (name, args) => pipelineView(name, args),
       open: (id, message) => openDestination({ kind: 'topic', id, message, land: true }, 'the dossier') } : null,
@@ -9788,6 +9804,8 @@ function notebookSheetOf() {
     reads: () => pageReads ?? pageHere?.reads ?? null,
     source: async ref => checkedView(await api.view('source', ref, { readClass: 'foreground' }), bootstrap.instance_id) });
   shell.guard(() => notebookSheet.holds());
+  const sheet = notebookSheet;
+  followCommits(async () => (await Promise.all(sheet.pages().map(page => sheet.followed(page)))).every(read => read !== false));
   return notebookSheet;
 }
 const visibleRailTagControl = control => control?.getClientRects().length &&
@@ -9931,6 +9949,7 @@ function notebookWindowsOf() {
   const windows = notebookWindows = new NotebookWindows({
     layer: $('message-windows'), api, bootstrap, scope: JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent,
+    sheetOwns: id => notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
       host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
       startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(),
@@ -9939,6 +9958,7 @@ function notebookWindowsOf() {
     }),
     openFull: page => openDestination({ kind: 'cards', id: page.item, ...(page.mode === 'text' && { view: 'text' }) }, 'the Notebook page'),
     openMobile: (id, options) => notebookSheetOf().open(id, { ...options, mode: 'cards', fullScreen: true }),
+    dock: entry => run(() => dockNotebook(entry)),
     open: (route, opener) => openNotebook(route.id, { write: route.write, opener }),
     read: pipelineView,
     readPage: async source => (pageReads ?? pageHere?.reads)?.opened(source),
@@ -9958,6 +9978,11 @@ function notebookWindowsOf() {
   return windows;
 }
 
+async function keepNotebookRenames() {
+  await notebookSheet?.keepRenames();
+  await notebookWindows?.keepRenames();
+}
+
 async function openNotebook(id, options = {}) {
   const windows = notebookWindowsOf();
   if (!windows.current()) return false;
@@ -9966,16 +9991,41 @@ async function openNotebook(id, options = {}) {
     await windows.leaving.get(id)?.settle;
     return windows.current() && windows.openMobile(id, options);
   }
-  if (windows.windows.has(id) || !options.beside) {
+  const leaving = windows.leaving.get(id);
+  if (leaving) await leaving.settle;
+  if (!windows.current()) return false;
+  if (windows.windows.has(id)) {
     if (reader?.dialog.open) await reader.close('parent');
-    if (notebookSheet?.showing && notebookSheet.current?.item !== id) notebookSheet.close();
-    await notebookSheet?.release(id);
-    const shown = await windows.open(id, options);
-    return shown;
+    return windows.windows.has(id) ? windows.open(id, options) : openNotebook(id, options);
   }
+  if (windows.draft?.dockedDraft) windows.draft.requestClose();
+  if (windows.draft?.dockedDraft) return false;
+  return notebookSheetOf().open(id, { ...options, beside: true });
+}
+
+async function dockNotebook(entry) {
+  const windows = notebookWindowsOf();
+  if (!windows.current() || !windows.wide.matches || !await entry.loading || windows.windows.get(entry.id) !== entry) return false;
+  if (windows.draft?.dockedDraft) windows.draft.requestClose();
+  if (!windows.current() || !windows.wide.matches || windows.draft?.dockedDraft) return false;
   const sheet = notebookSheetOf();
-  if (options.beside && !sheet.canDock()) return openDestination({ kind: 'cards', id, ...(options.mode === 'text' ? { view: 'text' } : {}), ...(options.card ? { card: options.card } : {}) }, 'the Notebook page');
-  return sheet.open(id, options);
+  const page = windows.detach(entry);
+  return page && sheet.open(page.item, { beside: true, opener: entry.opener, adopted: page });
+}
+
+async function floatNotebook(id, options) {
+  const windows = notebookWindowsOf();
+  if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
+  if (reader?.dialog.open) await reader.close('parent');
+  const leaving = windows.leaving.get(id);
+  if (leaving) await leaving.settle;
+  if (!windows.canOpen(id) || windows.draft?.dockedDraft) return false;
+  const sheet = notebookSheet;
+  if (sheet?.leaving.has(id)) await sheet.release(id);
+  if (!windows.canOpen(id)) return false;
+  const page = sheet?.current;
+  if (page?.item === id && sheet.detach(page)) options = { ...options, adopted: page };
+  return windows.open(id, options);
 }
 
 // An outcome's Notebook page opening in place, on a page of the outcome's with no
