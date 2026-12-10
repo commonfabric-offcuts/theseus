@@ -703,13 +703,18 @@ export class TopicRail {
   // reads its list from the start, as a reload does. Settles true when the
   // lists were read, false when they were not. more is true for the first
   // list's More, or the list whose More or line was pressed.
-  load(more = false, asked = more !== false) {
+  load(more = false, asked = more !== false, openingTrigger = 'initial') {
     const target = more === true ? this.lists[0] : more || null, first = target !== null && !target.pages.started;
     if (this.loading) {
       if (target && (!first || target.reading)) return this.loading;
       // The read made after it shows at once if any that wait on it was asked for.
       this.queuedAsked ||= asked;
-      this.queued ??= this.loading.then(() => { const again = this.queuedAsked; this.queued = null; this.queuedAsked = false; return this.load(false, again); });
+      this.queuedTrigger = openingTrigger;
+      this.queued ??= this.loading.then(() => {
+        const again = this.queuedAsked, trigger = this.queuedTrigger;
+        this.queued = null; this.queuedAsked = false;
+        return this.load(false, again, trigger);
+      });
       return this.queued;
     }
     const cursor = target && !first ? target.pages.next : null;
@@ -719,7 +724,7 @@ export class TopicRail {
     for (const control of [this.retry, ...this.lists.map(list => list.more)]) control.setAttribute('aria-disabled', 'true');
     const epoch = this.epoch;
     const drafts = new Map();
-    const reading = list => args => this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...args });
+    const reading = list => args => this.read({ workspace_id: this.pages.workspaceId, ...listArgs(list.name, this.pages.apart), ...args }, openingTrigger);
     const read = async list => {
       const fresh = list.pages.copy(); fresh.extent = list.pages.extent;
       // The injected current row is already drawn even outside the cursor's

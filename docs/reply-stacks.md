@@ -1671,6 +1671,19 @@ and `aside_revision` for Bring back. Open dossiers has no rows in the
 outcome Conversation. Pass the same tag name and the cursor from that
 section to read its next page.
 
+Both Open dossiers reads include a placement for each available root. It
+carries `observed_through` (the newest visible member's sequence), the saved
+`through` or null, `order_key`, `aside_keep`, `aside_revision`, and
+`trash_revision`. A row quiets with one `stack.aside` through the observed
+boundary and `keep: true`, returns with `through: null` and the row's
+`order_key` as `key`, or trashes with one `stack.trash` through the
+observed boundary. The return uses that key in both the feed projection
+and the write, so the row keeps its place after refresh. Each uses the
+row's revision and lets the act event refresh the lists. Quiet and Trash also
+include newer members already loaded in the feed. Quiet preserves unread
+marks. A jump can use the feed's loaded dossier without reading messages
+again.
+
 `topic_files_by_tag`, `topic_pages_by_tag` and `topic_links_by_tag` take
 `topic_id`, `name` and optional `limit` and `cursor`. The first page
 returns the total before pagination. Pass the section's last `next_cursor`

@@ -3,12 +3,14 @@ import { glyph } from './glyphs.mjs';
 const returning = new WeakMap();
 const previewOwner = new WeakMap();
 
-export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = {}) {
+export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive', direction = 1, rubber = false } = {}) {
   const item = row.parentElement, doc = row.ownerDocument;
   const band = doc.createElement('span');
   band.className = 'dossier-swipe-band';
   band.setAttribute('aria-hidden', 'true');
-  band.append(glyph(icon, doc, 16), label);
+  if (direction < 0) band.dataset.left = '';
+  if (rubber) band.dataset.rubber = '';
+  else band.append(glyph(icon, doc, 16), label);
   const clear = () => {
     band.remove();
     if (previewOwner.get(row) !== clear) return;
@@ -18,7 +20,8 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
   };
   let shift = 0;
   return {
-    move(distance, ready) {
+    move(across, ready) {
+      const distance = across * direction;
       const previous = returning.get(row);
       if (previous && (previous.clear === clear || row.isConnected && distance > 0)) {
         returning.delete(row);
@@ -39,7 +42,9 @@ export function dossierSwipeBand(row, { icon = 'archive', label = 'Archive' } = 
       item.dataset.swipeBand = '';
       band.toggleAttribute('data-ready', ready);
       // Keep the far edge in view while making the band follow the gesture.
-      shift = distance > 200 ? 200 - 40 * Math.expm1((200 - distance) / 40) : distance;
+      const pull = rubber ? -24 * Math.expm1(-distance / 45)
+        : distance > 200 ? 200 - 40 * Math.expm1((200 - distance) / 40) : distance;
+      shift = pull * direction;
       row.style.translate = `${shift}px`;
     },
     stopPreview() { this.end(false); },

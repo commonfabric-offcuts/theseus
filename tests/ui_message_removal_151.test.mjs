@@ -127,13 +127,17 @@ test('late removal updates only its source and keeps newer private writing', () 
   const start = app.indexOf('function learnMessageRemoval('), end = app.indexOf('// Who may edit', start);
   assert.ok(start >= 0 && end > start);
   const source = { source_ref: { kind: 'message', id: 'other' }, body: 'Other source' };
-  const writing = { body: 'My newer private reply' }, registry = { current: { source, editors: { reply: writing } } };
+  const writing = { body: 'My newer private reply' }, previewEvents = [];
+  const registry = { current: { source, editors: { reply: writing } }, cancelOpen: () => previewEvents.push('cancelled') };
+  const reader = { paintOrigin: item => painted.push(item),
+    finishClose() { this.pendingSource = null; previewEvents.push('closed'); } };
   const removed = [], painted = [], decisions = [], questionStates = new QuestionStates();
   const views = { learnRemoval: (...args) => removed.push(args), messages: new Map() };
   const learned = runInNewContext('(' + app.slice(start, end).trim() + ')', {
     questionStates, views, dossierHeads: null, feedMessages: () => views.messages, messageEntries: new Map(), cardIn: () => null,
     messageEdit: null,
-    clearVisitNew() {}, registry, menu: { paint() {} }, reader: { paintOrigin: item => painted.push(item) },
+    clearVisitNew() {}, registry, menu: { paint() {} }, reader,
+    status: words => previewEvents.push(words),
     paintReaderThumb$: () => decisions.push(source.source_ref.id),
   });
   const removalValue = { kind: 'retracted', by: 'owner', at_ms: 123 };
@@ -146,6 +150,11 @@ test('late removal updates only its source and keeps newer private writing', () 
   source.source_ref.id = 'message'; learned({ message_id: 'message', removal: removalValue });
   assert.deepEqual(source.removal, removalValue); assert.deepEqual(painted, [source]);
   assert.deepEqual(decisions, ['message'], 'the current Reader immediately removes its old decision buttons');
+  assert.equal(writing.body, 'My newer private reply');
+
+  reader.pendingSource = { source: { source_ref: { kind: 'message', id: 'pending' } } };
+  learned({ message_id: 'pending', removal: removalValue });
+  assert.deepEqual(previewEvents, ['cancelled', 'closed', 'This message was removed.']);
   assert.equal(writing.body, 'My newer private reply');
 });
 

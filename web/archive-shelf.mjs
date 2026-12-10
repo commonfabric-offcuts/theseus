@@ -70,6 +70,7 @@ export class ArchiveShelf {
     this.suppress = new Set(); this.cursor = null; this.remaining = null; this.epoch = 0;
     this.archiveReady = !read; this.trashEmpty = false;
     this.replicas = new Map(); this.stacks = new Map(); this.flights = new Map();
+    this.returnFlights = new Map();
     // The dossiers archived on this page, the latest last: they go first on the shelf. Any other keeps Core's order.
     this.here = []; this.drawn = false; this.list = [];
     this.root = element(doc, 'section', 'archive-shelf'); this.root.id = 'archive-shelf';
@@ -505,6 +506,7 @@ export class ArchiveShelf {
   replicaRect(id) { return box(this.replicas.get(id)); }
   // A flight ended early: its copy gone now, not when the cancelled animation settles.
   land(id) {
+    this.returnFlights.get(id)?.();
     const flying = this.flights.get(id);
     if (!flying) return;
     this.flights.delete(id);
@@ -513,10 +515,13 @@ export class ArchiveShelf {
     flying.replica.classList.remove('shelf-landing');
     flying.arrived?.(false);
   }
-  cancelFlights() { for (const id of this.flights.keys()) this.land(id); }
+  cancelFlights() {
+    for (const id of this.returnFlights.keys()) this.land(id);
+    for (const id of this.flights.keys()) this.land(id);
+  }
   visibleReplica(replica) {
     if (!this.beside()) return null;
-    const rail = this.root.parentElement ?? this.doc.getElementById('things');
+    const rail = replica.closest?.('.open-dossiers-popup') ?? this.root.parentElement ?? this.doc.getElementById('things');
     const at = box(replica), view = this.doc.defaultView;
     if (!at?.height || !at.width) return null;
     const list = replica.closest?.('.open-dossiers-list');
@@ -551,11 +556,13 @@ export class ArchiveShelf {
   departing(section) { const rect = box(section); return this.beside() && rect && rect.height ? { rect, ghost: copyOf(section) } : null; }
   // The flight back, quicker than the one down: the dossier, in its place in
   // the feed again, grows out of where its replica sat.
-  back(from, section) {
+  back(from, section, { scroll = true } = {}) {
     const view = this.doc.defaultView;
     // Where the page cannot animate (reduced motion, or no Web Animations), it is simply back.
     if (!view || view.matchMedia?.('(prefers-reduced-motion: reduce)').matches || typeof section.animate !== 'function' || !box(section)) return;
-    section.scrollIntoView({ block: 'nearest' });
+    const id = section.dataset.dossier ?? section.dataset.stack;
+    this.returnFlights.get(id)?.();
+    if (scroll) section.scrollIntoView({ block: 'nearest' });
     const rect = box(section); if (!rect?.height || !rect.width) return;
     const ghost = copyOf(section);
     Object.assign(ghost.style, { position: 'fixed', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`,
@@ -564,11 +571,21 @@ export class ArchiveShelf {
     // Unseen while its copy grows, but still the focus's place: hidden by opacity, not visibility, which drops focus.
     this.doc.body.append(ghost); section.style.opacity = '0';
     const dx = from.left - rect.left, dy = from.top - rect.top, sx = from.width / rect.width, sy = from.height / rect.height;
-    ghost.animate([
+    const flight = ghost.animate([
       { transform: `translate(${dx}px,${dy}px) scale(${sx},${sy})`, opacity: 0.35, borderRadius: '24px' },
       { transform: `translate(${dx * 0.18}px,${dy * 0.35}px) scale(${0.62 + sx * 0.2},${0.62 + sy * 0.2})`, opacity: 0.95, offset: 0.65 },
       { transform: 'translate(0,0) scale(1,1)', opacity: 1, borderRadius: '10px' },
-    ], { duration: 300, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' }).finished.catch(() => {}).finally(() => { ghost.remove(); section.style.opacity = ''; });
+    ], { duration: 300, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' });
+    const clear = () => {
+      if (this.returnFlights.get(id) !== cancel) return;
+      this.returnFlights.delete(id);
+      ghost.remove();
+      section.style.opacity = '';
+    };
+    const cancel = () => { flight.cancel(); clear(); };
+    this.returnFlights.set(id, cancel);
+    flight.finished.then(clear, clear);
+    return cancel;
   }
   // The flight: a copy of the dossier as it sat in the feed shrinks along a
   // short arc into its replica (or the lower right corner should the replica
