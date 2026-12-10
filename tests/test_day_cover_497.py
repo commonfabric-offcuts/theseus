@@ -58,11 +58,13 @@ class DayCoverCase(PipelineCase):
     def restart(self):
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
 
-    def tick(self, minutes, offset=0, *, machine=None):
+    def tick(self, minutes, offset=0, *, machine=None, live_revision=None):
         time = DEPLOYED_MS + minutes * MINUTE_MS + offset
         with patch("aim_next.delivery._now_ms", return_value=time), patch("aim_next.stacks._now_ms", return_value=time):
             with self.store.runner_guard("test-runner") as guard:
                 token = self.store.acquire_runner(guard)["runner_token"]
+                if live_revision is not None:
+                    self.assertEqual(self.store.publish_queue_hosted_routes(guard, token, [], live_revision)["status"], "ok")
                 if machine is not None:
                     self.assertEqual(self.store.record_machine_health(guard, token, machine)["status"], "recorded")
                 self.assertEqual(self.store.renew_runner(guard, token)["status"], "renewed")
@@ -239,7 +241,7 @@ class DayCoverCase(PipelineCase):
         (directory / "machine-health.json").write_text(json.dumps({"disk_cleanup_topic": topic_id}))
         machine = dict(machine_health.sample(directory), disk_free_bytes=49_400_000_000, disk_deferred=False)
         disk = f"The Mac has 49.4 GB free, under its 50 GB floor ([test-file cleanup](?topic={topic_id}))."
-        busy = "The database was briefly busy: 7 reads turned away."
+        busy = "The database was briefly busy and turned reads away."
         self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()): 7}))
         self.tick(1, machine=machine)
         first = self.cover()["cover"]
@@ -259,6 +261,46 @@ class DayCoverCase(PipelineCase):
         cleared_revision = self.cover()["cover_revision"]
         self.tick(4)
         self.assertEqual(self.cover()["cover_revision"], cleared_revision)
+
+    def test_busy_day_cover_changes_once_on_and_once_off_over_five_minutes(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        before = self.cover()["cover_revision"]
+        for index, offset in enumerate(range(0, 5 * MINUTE_MS, 9000)):
+            with patch("aim_next.runner.read_refusals", return_value=index + 1):
+                self.tick(1, offset)
+        busy = self.cover()
+        self.assertEqual(busy["cover_revision"], before + 1)
+        self.assertIn("The database was briefly busy", busy["cover"]["stands"])
+
+        with patch("aim_next.runner.read_refusals", return_value=0):
+            self.tick(6)
+            self.tick(6, 9000)
+        clear = self.cover()
+        self.assertEqual(clear["cover_revision"], before + 2)
+        self.assertEqual(clear["cover"]["stands"], "A note to keep.")
+        self.assertEqual(len(self.sql("SELECT revision FROM message_acts WHERE message_id=? AND kind='cover'",
+                                      (self.root,))), before + 2)
+
+    def test_live_day_cover_follows_a_code_only_rollback_and_return(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        self.tick(2, live_revision=f"{1:040x}")
+        self.deploy(2, minutes=5)
+        self.committed(self.refresh(2))
+        self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+
+        self.tick(6, live_revision=f"{1:040x}")
+        restored = self.cover()
+        self.assertEqual(restored["cover"]["stands"], "Release status: Release 1 is Live.\nA note to keep.")
+        self.tick(6, 9000, live_revision=f"{1:040x}")
+        self.assertEqual(self.cover()["cover_revision"], restored["cover_revision"])
+
+        self.tick(7, live_revision=f"{2:040x}")
+        self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+        self.assertEqual(self.cover()["cover_revision"], restored["cover_revision"] + 1)
 
     def test_gap_warning_clears_when_there_is_no_startable_work(self):
         self.committed(self.bind(self.root))

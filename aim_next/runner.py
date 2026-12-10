@@ -299,7 +299,7 @@ class Runner:
                 raise RunnerError("LEASE_TOO_SHORT", "The singleton must outlast every outstanding claim", retryable=True)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
-            self._tick_day_cover(db, now, refused)
+            self._tick_day_cover(db, now, refused, runner_token=runner_token)
             return {"status": "renewed", "lease_until_ms": until}, True
         return self._effect(guard, action)
 
