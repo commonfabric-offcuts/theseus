@@ -98,21 +98,27 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
     if (label === 'short-dock') {
       const title = surface.locator('.floating-window-title');
-      const dragGrip = async (dx, dy) => {
-        const grip = await surface.locator('.floating-window-grip').boundingBox();
-        const x = grip.x + 8, y = grip.y + 8;
+      const drag = async (handle, dx, dy, returnToStart = false) => {
+        const box = await handle.boundingBox();
+        const x = box.x + 8, y = box.y + 8;
         await page.mouse.move(x, y);
         await page.mouse.down();
         await page.mouse.move(x + dx, y + dy, { steps: 8 });
+        if (returnToStart) await page.mouse.move(x, y, { steps: 8 });
         await page.mouse.up();
       };
+      const grip = surface.locator('.floating-window-grip');
+      const height = async () => (await surface.boundingBox()).height;
+      const openGlobalAfterReload = async () => {
+        await page.reload();
+        await title.click();
+        return height();
+      };
       await title.click();
-      await dragGrip(0, -288);
-      const savedHeight = (await surface.boundingBox()).height;
+      await drag(grip, 0, -288);
+      const savedHeight = await height();
       assert.ok(savedHeight < 75, `expected a short saved dock, got ${savedHeight} px`);
-      await page.reload();
-      await title.click();
-      assert.equal((await surface.boundingBox()).height, savedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight);
       await activate(trigger);
       const body = surface.locator('.floating-window-body');
       const controls = surface.getByRole('group', { name: 'Show For you' });
@@ -121,17 +127,32 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       const controlsHeight = (await controls.boundingBox()).height;
       assert.ok(bodyHeight > controlsHeight + 60,
         `scope controls take ${controlsHeight} px of a ${bodyHeight} px body`);
-      await dragGrip(-70, 0);
+      await drag(grip, -70, 0);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'a sideways drag keeps the global height');
+      await activate(trigger);
+      const scopedHeight = await height();
+      await drag(grip, 0, -50, true);
+      assert.equal(await height(), scopedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'a vertical round trip keeps the global height');
+      await activate(trigger);
+      await drag(grip, 0, -50);
+      assert.equal(await height(), scopedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'dragging against the scope minimum keeps the global height');
+      await activate(trigger);
+      await drag(title, 0, -150);
+      await drag(grip, 0, 60);
+      const resizedHeight = await height();
+      assert.equal(resizedHeight, scopedHeight + 60, 'a net drag resizes the scoped window');
+      assert.equal(await openGlobalAfterReload(), resizedHeight, 'a net resize saves the actual height');
+      await activate(trigger);
       const oldest = surface.locator(`[data-dossier="${here[0]}"]`);
       await oldest.getByRole('button', { name: 'Reply…', exact: true }).click();
       const editor = oldest.getByRole('textbox', { name: 'Reply', exact: true });
       await editor.fill('Still reachable with a short saved dock');
       assert.equal(await editor.inputValue(), 'Still reachable with a short saved dock');
-      await page.reload();
-      await title.click();
-      assert.equal((await surface.boundingBox()).height, savedHeight, 'the global dock keeps the user’s saved height');
       assert.deepEqual(errors, []);
-      results.push({ label, savedHeight, bodyHeight, controlsHeight, replyReachable: true });
+      results.push({ label, savedHeight, bodyHeight, controlsHeight, scopedHeight, resizedHeight,
+        sidewaysKept: true, roundTripKept: true, minimumKept: true, netResizeSaved: true, replyReachable: true });
       continue;
     }
     await activate(trigger);

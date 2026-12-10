@@ -53,11 +53,12 @@ export function windowDrag(handle, allowed, { start, move, end }) {
 
 export class FloatingWindow {
   constructor({ layer, label, saved, onClose, onMore, onResize, changed, wholeHeader = false, escape = true,
-    moveable = true, margin = 8, minimumWidth = 288 }) {
-    Object.assign(this, { layer, changed, onClose, margin, minimumWidth });
+    moveable = true, margin = 8, minimumWidth = 288, minimumHeight = () => 0 }) {
+    Object.assign(this, { layer, changed, onClose, margin, minimumWidth, minimumHeight });
     const doc = layer.ownerDocument;
     this.win = doc.defaultView;
     this.state = { x: 0, y: 0, width: 0, height: 0, folded: false, ...saved };
+    this.resizing = false;
     this.placementStyle = { width: '', height: '', transform: '' };
     this.panel = node(doc, 'section', 'message-window floating-window');
     this.panel.setAttribute('role', 'group');
@@ -126,26 +127,21 @@ export class FloatingWindow {
         changed();
       },
     });
-    let resizedHeight;
     windowDrag(this.grip, () => !this.state.folded, {
       start: () => {
         this.undock?.();
         initial = { ...this.state };
-        resizedHeight = null;
+        this.resizing = true;
       },
       move: (x, y) => {
         const ratio = this.aspect;
         const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
-        const previousHeight = this.state.height;
         this.place({ width, height: initial.height + y, resize: true });
-        if (onResize && this.state.height !== previousHeight) {
-          resizedHeight = this.state.height;
-          onResize(resizedHeight);
-        }
         changed(false);
       },
       end: () => {
-        if (resizedHeight != null) onResize(resizedHeight, true);
+        this.resizing = false;
+        if (this.state.height !== initial.height) onResize?.(this.state.height);
         changed();
       },
     });
@@ -177,10 +173,11 @@ export class FloatingWindow {
     const maxWidth = resize ? availableWidth - state.x : availableWidth;
     const maxHeight = resize ? availableHeight - state.y : availableHeight;
     const minWidth = Math.min(minimumWidth, maxWidth);
+    const minHeight = Math.min(Math.max(chrome + 1, this.minimumHeight()), maxHeight);
     const widthFromHeight = this.aspect ? (maxHeight - chrome) * this.aspect : maxWidth;
     width = clamp(width, minWidth, Math.min(maxWidth, Math.max(minWidth, widthFromHeight)));
     height = this.aspect ? width / this.aspect + chrome : height;
-    height = clamp(height, Math.min(chrome + 1, maxHeight), maxHeight);
+    height = clamp(height, minHeight, maxHeight);
     state.width = width;
     state.height = height;
     // Repositioning from a document mutation observer must settle without writing the same attributes again.

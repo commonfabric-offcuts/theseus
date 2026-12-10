@@ -420,9 +420,11 @@ export class ForYouWindow {
     const frame = this.frame = new FloatingWindow({
       layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
       margin: dockMargin, minimumWidth: dockMinimumWidth,
-      onResize: (height, finished) => {
+      // Keep the list usable below the sticky scope controls.
+      minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
+      onResize: height => {
         this.windowHeight = height;
-        if (finished && this.heightKey) {
+        if (this.heightKey) {
           try { this.win.localStorage.setItem(this.heightKey, String(height)); }
           catch { /* Keep the height for this window when storage is unavailable. */ }
         }
@@ -607,8 +609,7 @@ export class ForYouWindow {
     const frame = this.frame;
     if (!frame?.panel.isConnected || frame.panel.hidden) return;
     if (this.docked) this.dock = this.dockBounds();
-    // Leave room to use the list below the sticky scope controls without changing the saved height.
-    const height = this.scope ? Math.max(this.windowHeight, scopedMinimumHeight) : this.windowHeight;
+    const height = frame.resizing ? frame.state.height : this.windowHeight;
     frame.place({ width: this.docked ? this.dock.width : frame.state.width, height });
     this.changed();
   }
