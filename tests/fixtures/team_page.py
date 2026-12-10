@@ -512,6 +512,30 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
+                elif request["method"] in ("for-you-paging", "for-you-paging-update"):
+                    now = int(time.time() * 1000)
+                    topic = "t-for-you-paging"
+
+                    def paging_ask(index, sent):
+                        text = f"Check **workshop** plan {index}?"
+                        return case.post(f"Some **context** for plan {index}.", ms=sent, actor="agent-a",
+                                         topic=topic, addressees=["owner"], intent="ask",
+                                         divergence_reason="Each plan has a separate question.",
+                                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                             "actor_id": "owner", "text": text, "options": ["Ready", "Later"],
+                                             "default": "Ready", "reason": None}]})
+
+                    if request["method"] == "for-you-paging":
+                        case.topic(topic, "Workshop plans")
+                        case.topic("t-for-you-paging-elsewhere", "An independent topic")
+                        answer = {"rows": [paging_ask(index, now - 1000 + index) for index in range(1, 83)]}
+                    elif request["change"] == "unrelated":
+                        answer = case.post("Notes for another workshop.", ms=now, topic="t-for-you-paging-elsewhere")
+                    elif request["change"] == "new":
+                        answer = paging_ask(83, now)
+                    else:
+                        answer = case.post("The plan is ready.", ms=now, topic=topic, reply_to=request["source"],
+                                           reply_without_quote="Answering the plan question.")
                 elif request["method"] == "window-header-case":
                     now = int(time.time() * 1000)
                     url = "https://example.test/" + ("long-" * 20)[:99]
