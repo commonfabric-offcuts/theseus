@@ -126,20 +126,26 @@ export class FloatingWindow {
         changed();
       },
     });
+    let resizedHeight;
     windowDrag(this.grip, () => !this.state.folded, {
       start: () => {
         this.undock?.();
         initial = { ...this.state };
+        resizedHeight = null;
       },
       move: (x, y) => {
         const ratio = this.aspect;
         const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
+        const previousHeight = this.state.height;
         this.place({ width, height: initial.height + y, resize: true });
-        onResize?.(this.state.height);
+        if (onResize && this.state.height !== previousHeight) {
+          resizedHeight = this.state.height;
+          onResize(resizedHeight);
+        }
         changed(false);
       },
       end: () => {
-        onResize?.(this.state.height, true);
+        if (resizedHeight != null) onResize(resizedHeight, true);
         changed();
       },
     });
