@@ -51,10 +51,11 @@ export function paintAnswerMark(button, phase) {
 }
 
 export function paintAnswerStatus(status, phase, words) {
+  phase ??= '';
   const saving = phase === 'sending' && words;
   const text = saving ? 'Saving your answer…' : words;
   if (status.dataset.answerStatus === phase && status.dataset.answerWords === text) return;
-  status.dataset.answerStatus = phase ?? '';
+  status.dataset.answerStatus = phase;
   status.dataset.answerWords = text;
   status.textContent = text;
   if (saving) {

@@ -298,7 +298,7 @@ try {
           await row.waitFor({ state: 'detached' });
         }
         if (['feedback', 'uncertain', 'reduced'].includes(mode)) {
-          const receipt = cover.locator('.cover-wait-receipt').filter({ hasText: `✓ ${chosenWords} · You` });
+          const receipt = page.locator('#messages .cover-wait-receipt').filter({ hasText: `✓ ${chosenWords} · You` });
           await receipt.waitFor();
         }
       }
