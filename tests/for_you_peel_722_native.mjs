@@ -200,8 +200,8 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     for (const r of heldForYou.splice(0)) await r.continue();
     await releasedForYou;
     await page.unroute('**/api/view', holdForYou);
+    await targetRow.waitFor({ state: 'detached' });
     await count(settledNum - 1);
-    assert.equal(await targetRow.count(), 0, 'answered row is removed once the held for_you read completes');
 
     // 4b. Committed 👍 (answered: true) on a popped-out non-go-ahead Ask with held for_you read, plus refused,
     // unanswered, and undo return checks.
@@ -318,8 +318,8 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     for (const r of heldThumbForYou.splice(0)) await r.continue();
     await releasedThumbForYou;
     await page.unroute('**/api/view', holdThumbForYou);
+    await firstRow.waitFor({ state: 'detached' });
     await count(afterChoiceNum - 1);
-    assert.equal(await firstRow.count(), 0, 'thumb-answered Ask row is removed once the held for_you read completes');
 
     // 5. Other-topic fallback before 680: both ⧉ and header drag-out open that topic at the waiting message.
     const checkOtherTopicOpen = async via => {
