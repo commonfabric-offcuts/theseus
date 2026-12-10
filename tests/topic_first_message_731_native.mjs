@@ -128,6 +128,10 @@ async function check(phone) {
       return node.scrollWidth <= node.clientWidth && name.scrollWidth > name.clientWidth &&
         node.getBoundingClientRect().height <= line * 2 + 1;
     }), 'the full title is available, with the hint taking no more than two lines');
+    const footer = await send.boundingBox(), writing = await text.boundingBox(), footerHint = await hint.boundingBox();
+    assert.ok(footer.y >= writing.y + writing.height - 1 && footer.y < footerHint.y + footerHint.height &&
+      footer.y + footer.height > footerHint.y && footer.x >= footerHint.x + footerHint.width - 1,
+    'Send stays in the footer beside the hint');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     const words = `Please review this first message from ${label}.`;
