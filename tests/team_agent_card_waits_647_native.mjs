@@ -37,8 +37,29 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         const prose = block.locator('.agent-card-wait-source');
         const order = () => grid.locator(':scope > [data-team-actor]').evaluateAll(nodes => nodes.map(node => node.dataset.teamActor));
         await prose.filter({ hasText: 'When should this ship?' }).waitFor();
-        // The topic page’s roster now shows full cards for joined agents.
-        await press(page.getByRole('button', { name: 'Add Reviewer', exact: true }));
+        const addReviewer = page.getByRole('button', { name: 'Add Reviewer', exact: true });
+        await addReviewer.waitFor();
+        const headerPeople = page.locator('#participants .chips, .topic-header-folded-pills');
+        const reviewerVisitor = headerPeople.locator('[data-topic-team="agent-b"][data-visiting][data-agent-waiting="1"]');
+        await reviewerVisitor.waitFor({ state: 'attached' });
+        assert.deepEqual(await headerPeople.locator('[data-agent-waiting]').evaluateAll(nodes =>
+          nodes.map(node => [node.dataset.topicTeam, node.dataset.agentWaiting])),
+        [['agent-a', '3'], ['agent-b', '1']], 'the header counts the waiting participant and visitor before joining');
+        if (width === 390) {
+          await reviewerVisitor.waitFor({ state: 'visible' });
+          assert.ok(await reviewerVisitor.evaluate(node => {
+            const pill = node.closest('.person-pill');
+            return pill.previousElementSibling?.matches('.person-pill:not([data-visiting])') &&
+              pill.nextElementSibling?.classList.contains('add-chip');
+          }), 'the waiting visitor appears after the participants and immediately before Add');
+        } else if (!await reviewerVisitor.isVisible()) {
+          const morePeople = page.locator('.topic-header-more');
+          await morePeople.click();
+          await reviewerVisitor.waitFor({ state: 'visible' });
+          await morePeople.click();
+        }
+        assert.equal(await grid.locator('[data-team-actor="agent-b"]').count(), 0, 'Reviewer is still a visitor');
+        await press(addReviewer);
         await grid.locator('[data-team-actor="agent-b"]').waitFor();
         assert.deepEqual((await order()).slice(0, 2), ['agent-a', 'agent-b'], id);
         assert.equal(await block.locator('h3').textContent(), 'For you · 3');
