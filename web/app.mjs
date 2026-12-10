@@ -1,4 +1,4 @@
-import { waitWords } from './dossier-waits.mjs';
+import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
@@ -5727,9 +5727,12 @@ function paintDossierCounts(answer, paging) {
 }
 function paintAgentAttention(counts, paging, commit) {
   if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
-  const waitsChanged = JSON.stringify(paging.agentAttention?.waiting_by_author) !== JSON.stringify(counts.waiting_by_author);
-  const headingChanged = paging.agentAttention?.first_ask_id !== counts.first_ask_id ||
-    JSON.stringify(paging.agentAttention?.wait_counts) !== JSON.stringify(counts.wait_counts);
+  const previousWaits = paging.agentAttention?.waiting_by_author ?? {};
+  const waitsChanged = JSON.stringify(previousWaits) !== JSON.stringify(counts.waiting_by_author);
+  const previousHeading = paging.agentAttention?.wait_counts ?? topic?.wait_counts;
+  const headingChanged = (waitTotal(previousHeading) > 0 || waitTotal(counts.wait_counts) > 0) &&
+    (paging.agentAttention?.first_ask_id !== counts.first_ask_id ||
+      JSON.stringify(previousHeading ?? null) !== JSON.stringify(counts.wait_counts ?? null));
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
   if (topic && (headingChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);

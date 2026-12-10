@@ -1176,7 +1176,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   align-self: stretch;
   gap: 24px;
 }
-.topic-header-tabs > button {
+.topic-header-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1192,8 +1192,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font-size: .90625rem;
   font-weight: 650;
 }
-.topic-header-tabs > button[aria-selected="true"] { color: var(--ink); }
-.topic-header-tabs > button[aria-selected="true"]::after {
+.topic-header-tab[aria-selected="true"] { color: var(--ink); }
+.topic-header-tab[aria-selected="true"]::after {
   position: absolute;
   inset: auto 0 0;
   z-index: 1;
@@ -1211,12 +1211,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font: 650 .6875rem/1.25 ui-monospace, monospace;
   text-align: center;
 }
-.topic-header-tabs > button[aria-selected="true"] .topic-header-agent-count {
+.topic-header-tab[aria-selected="true"] .topic-header-agent-count {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
 }
 .topic-header-actions { display: flex; flex: none; align-items: center; gap: .75rem; margin-inline-start: auto; }
-.topic-header-actions:not(:has(> :not([hidden]))) { display: none; }
+.topic-header-actions[hidden] { display: none; }
 .topic-header-actions::after { width: 1px; height: 20px; background: var(--line); content: ''; }
 .topic-header-wait {
   display: inline-flex;
@@ -1283,7 +1283,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   min-width: 0;
   gap: 6px;
 }
-.topic-header-bar .topic-people .participants > .chips > * { margin: 0; }
+.topic-header-bar .person-pill,
+.topic-header-bar .topic-header-more { margin: 0; }
 .topic-header-bar .person-pill { flex: none; white-space: nowrap; }
 .topic-header-bar .person-pill > .wake-light {
   min-inline-size: 0;
@@ -1332,7 +1333,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   color: #f1f1e9;
   box-shadow: 0 15px 34px #0005;
 }
-.topic-header-people-popover h2 {
+#topic-header-more-heading {
   margin: 0;
   padding-block-end: 8px;
   border-block-end: 1px solid #2b3434;
@@ -1345,8 +1346,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header-folded-pills { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 10px; }
 .topic-header-folded-pills .person-pill { max-inline-size: 100%; }
 .topic-header-folded-pills .wake-light { white-space: normal; overflow-wrap: anywhere; }
-.topic-header-people-popover footer { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; color: #aeb7b4; font-size: .6875rem; }
-.topic-header-people-popover footer button { min-height: 26px; padding: 0; border: 0; background: transparent; color: #9ad9be; }
+.topic-header-more-footer { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; color: #aeb7b4; font-size: .6875rem; }
+.topic-header-more-all { min-height: 26px; padding: 0; border: 0; background: transparent; color: #9ad9be; }
 .topic-header-measure {
   position: absolute;
   inset: 0 auto auto 0;
@@ -1357,4 +1358,5 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   pointer-events: none;
   display: flex;
 }
-.topic-header-measure > * { flex: none; }
+.topic-header-measure > .person-pill,
+.topic-header-measure > .topic-header-more { flex: none; }
