@@ -187,7 +187,28 @@ try {
         await card(own).hover({ position: { x: 45, y: 26 } });
         assert.deepEqual(await toolbar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act)),
           ['edit', 'more']);
-        await pop(own).click();
+        if (colorScheme === 'light') {
+          // Keep the desktop's fine-pointer media queries while sending a finger press.
+          const tool = pop(own);
+          await tool.focus();
+          const original = await tool.elementHandle();
+          await original.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 7, isPrimary: true });
+          assert.equal(await tool.isVisible(), false, 'touch hides Pop out on a fine-pointer desktop');
+          await original.dispatchEvent('click', { detail: 1, pointerType: 'touch', pointerId: 7 });
+          assert.equal(await page.locator('.message-window[data-window-message], #reader[open]').count(), 0);
+          assert.equal(await card(own).evaluate(node => document.activeElement === node), true,
+            'a focused Pop out hands focus to its card on touch');
+
+          await page.mouse.move(1, 1);
+          await page.mouse.move(8, 8);
+          await tool.waitFor();
+          await original.dispatchEvent('pointerdown', { pointerType: 'touch', pointerId: 8, isPrimary: true });
+          assert.equal(await tool.isVisible(), false, 'a new finger press hides desktop Pop out again');
+          await page.keyboard.press('Tab');
+          await tool.waitFor();
+          await tool.focus();
+          await page.keyboard.press('Enter');
+        } else await pop(own).click();
         await page.locator(`.message-window[data-window-message="${own}"]`).waitFor();
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

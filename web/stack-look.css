@@ -1884,6 +1884,10 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools){
   position:sticky;inset-block-end:0;background:inherit
 }
+[data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
+[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
+[data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
+[data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden])))+.message-card-reply{margin-inline-start:auto}
 @media(max-width:760px),(hover:none),(pointer:coarse){
   .message-card-tools>[data-card-tool=pop]{display:none}
   .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}

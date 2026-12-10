@@ -70,6 +70,7 @@ function pressOf(doc) {
 }
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+const POP_OUT_TOOL = '[data-card-tool="pop"]';
 
 export class MessageMenu {
   // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
@@ -96,7 +97,12 @@ export class MessageMenu {
     // Scrolling or a repaint can put another card under a stationary pointer
     // and fire pointerover. Only actual pointer movement takes the light from
     // the keyboard; otherwise repeated arrows can bounce between stacks.
-    let pointer = pressOf(doc).pointer, reverseTab = null;
+    let pointer = pressOf(doc).pointer, reverseTab = null, touchPopPress = false;
+    const cardToolInput = touch => {
+      // One mode change covers the loaded cards and their floating copies.
+      if (touch) doc.activeElement?.closest?.(POP_OUT_TOOL)?.closest('.message-card')?.focus({ preventScroll: true });
+      doc.documentElement.toggleAttribute('data-touch-card-tools', touch);
+    };
     doc.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch') return;
       // WebKit also emits pointermove after a scroll with unchanged screen
@@ -109,6 +115,7 @@ export class MessageMenu {
       pointer = { x: event.screenX, y: event.screenY };
       // While the bar's ⋯ menu is open the light stays on its message.
       if (still || this.menuOpen()) return;
+      cardToolInput(false);
       const entry = this.entryOf(event.target);
       if (entry && entry !== this.lit) this.light(entry);
       else if (!entry && !this.ownsControls(event.target)) this.light(null);
@@ -122,9 +129,19 @@ export class MessageMenu {
     // which lights it, before its click arrives.
     doc.addEventListener('pointerdown', event => {
       reverseTab = null; this.touch = event.pointerType === 'touch'; this.before = this.lit;
+      touchPopPress = this.touch && Boolean(event.target.closest?.(POP_OUT_TOOL));
+      if (touchPopPress) event.preventDefault();
+      cardToolInput(this.touch);
       pressOf(doc).keyboard = false;
       // Every tap starts afresh, including the second tap in the rail drawer.
       pointer = this.touch ? null : { x: event.screenX, y: event.screenY };
+    }, true);
+    // Hiding the pressed tool can retarget the touch click to its card.
+    doc.addEventListener('click', event => {
+      if (!touchPopPress || event.detail === 0) return;
+      touchPopPress = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
     }, true);
     // A press on the card's reaction line acts without opening the card.
     // A phone tap on the message body goes straight to its reply (907).
@@ -202,6 +219,8 @@ export class MessageMenu {
     // Pointer selection need not move DOM focus. Pane movement restores the
     // focused pane's light; Return follows the outline already drawn.
     doc.addEventListener('keydown', event => {
+      if (!event.isComposing && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'Tab', 'Enter', ' '].includes(event.key))
+        cardToolInput(false);
       // Resolve Return before stale DOM focus can restore another pane’s light.
       if (plainReturn(event)) { this.returnKey(event); return; }
       if (!event.isComposing && !['Enter', 'Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) pressOf(doc).keyboard = true;
@@ -599,7 +618,7 @@ export class MessageMenu {
     }
     this.acted(item.id);
     if (name === 'reply') return this.inlineReply(item.id, card);
-    if (name === 'pop' && !this.touch && this.canPopOut?.(item)) {
+    if (name === 'pop' && !this.doc.documentElement?.hasAttribute('data-touch-card-tools') && this.canPopOut?.(item)) {
       this.popOut?.(item.id);
       this.light(null);
       return;
