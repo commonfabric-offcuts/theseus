@@ -4396,7 +4396,7 @@ function paintCardAuthor(author, item) {
   paintRemoval(author, item, document);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
   if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
-  if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
+  if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor, document, refreshFoldCue);
   else author.querySelector(':scope > .asks-you')?.remove();
   // The star in its header, put back as the line is painted again (StackFeed.paintStar).
   stackFeed?.paintStar(author, item);
@@ -9222,7 +9222,7 @@ function paintMessageContext() {
     paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
     const author = card.querySelector('.message-author');
     if (author && here?.conversation) {
-      paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
+      paintAsksYou(author, item, here.view?.waits, bootstrap.actor, document, refreshFoldCue);
       refreshFoldCue(author);
     }
   }

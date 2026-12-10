@@ -15,7 +15,7 @@ import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
 import { paintWithdrawal } from '../web/question-withdrawal.mjs';
 import { wasEdited, revisionOf } from '../web/message-edit-writing.mjs';
 import { messageUpdateActivity, messageUpdateHost } from '../web/cover-refresh.mjs';
-import { arrangeStacks, stackState, headClick, paintHeadCarries, paintHeadReading, checkDossierNew, entryOf } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, headClick, paintHeadCarries, paintHeadReading, checkDossierNew, entryOf, refreshFoldCue } from '../web/reply-stacks.mjs';
 import { paintPendingSends, adoptPendingSend } from '../web/pending-sends.mjs';
 import { openLinksWith } from '../web/links.mjs';
 import { cardIn } from '../web/fold.mjs';
@@ -47,7 +47,7 @@ function spy(node) {
 const noWrites=(counts,label)=>assert.deepEqual(counts,{remove:0,replaceChildren:0,append:0,prepend:0,insertBefore:0,text:0},label);
 function authorFixture(t, data=item()) {
  const f=fixture(t,[data]),card=cardIn(f.entry(data.id)),author=card.querySelector('.message-author');
- const env={messageWindows:null,messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,
+ const env={messageWindows:null,messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,refreshFoldCue,
  rememberActorHistory,historicalActors:new Map(),paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,displayPerson:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
  bootstrap:{actor:'reader'},paintWhisperAuthor,paintAsksYou,stackFeed:null,messageUpdateActivity,updateContext:()=>({nameOf:id=>id,topicId:data.topic_id}),messageUpdateHost,cardIn,paintVisitNew(){},visitNew:null};
  const code=slice('function paintCardAuthor(', '// Who the composers may whisper to');
