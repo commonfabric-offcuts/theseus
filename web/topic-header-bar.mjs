@@ -245,7 +245,7 @@ export class TopicHeaderBar {
     const waiting = waitTotal(topic.wait_counts);
     const ownAsks = (topic.asks ?? []).filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
     const first = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0];
-    this.askTarget = first?.message_id;
+    this.askTarget = attention?.first_ask_id === undefined ? first?.message_id : attention.first_ask_id;
     this.coverWaits = Object.values(attention?.waiting_by_author ?? {}).map(wait => wait.first_message_id).filter(Boolean);
     const waitHidden = !waiting;
     const waitWordsText = `${waiting} for you`;
