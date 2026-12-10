@@ -123,8 +123,8 @@ def departure(view, saved):
 
 def verdict(topic, body):
     # The same first-line syntax as Core's release audit handoff.
-    from .audit_handoff import _decision
-    decision = _decision(body)
+    from .ordinary_landing import audit_decision
+    decision = audit_decision(body)
     if not decision:
         return None
     _status, head, round_number, items = decision
