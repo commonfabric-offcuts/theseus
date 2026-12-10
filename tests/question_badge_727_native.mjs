@@ -38,6 +38,16 @@ try {
     message_id: cover.message_id, operation_id: coverTopic + '-' + suffix,
     args: { nature: 'Check', stands: 'Tide chart for Monday', waiting } });
   const pending = [{ text: texts.cover, default: 'Wait for the next chart' }];
+  const { conversation } = await api.view('conversation', { workspace_id: 'w1' });
+  const conversationWait = 'Please confirm the tide chart for the whole outcome.';
+  const conversationCover = await post(conversation.topic_id, 'Outcome tide chart.', {
+    join: false, member: true, whole_topic: true, post_args: { divergence_reason: 'A separate Conversation dossier.' },
+  });
+  await committed({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: conversationCover.message_id,
+    operation_id: 'conversation-cover-wait', args: { nature: 'Check', stands: 'Outcome tide chart',
+      waiting: [{ text: conversationWait, default: 'Use the last chart.' }] } });
+  assert.equal((await view('topic_dossier_counts', { topic_id: conversation.topic_id })).counts.wait_counts.questions, 1);
+  assert.deepEqual((await view('topic', { topic_id: conversation.topic_id })).topic.asks ?? [], []);
   const ask = (topic, body) => post(topic, body, { whole_topic: true, post_args: { addressees: [actor], intent: 'ask',
     divergence_reason: 'Independent navigational check.', ask_wait: { root_id: null, cover_revision: 0,
       questions: [{ actor_id: actor, text: body, options: ['North quay', 'South quay'], default: 'North quay', reason: null }] } } });
@@ -98,6 +108,17 @@ try {
         return !notice.hidden && notice.textContent.includes('The question or cover wait is no longer available to open.');
       });
 
+      const conversationLine = page.locator(`#messages [data-dossier="${conversationCover.message_id}"] .cover-wait.waiting-landing`);
+      for (let visit = 0; visit < 2; visit += 1) {
+        await open('?topic=' + emptyTopic);
+        await showRail(conversation.topic_id);
+        await press(badge(conversation.topic_id));
+        await conversationLine.waitFor();
+        assert.match(await conversationLine.innerText(), /Please confirm the tide chart for the whole outcome/);
+        assert.equal(await conversationLine.evaluate(node => document.activeElement === node), true);
+      }
+      await page.screenshot({ path: join(output, width + '-conversation.png') });
+
       await open('?topic=' + emptyTopic);
       await showRail(askTopic);
       await press(badge(askTopic));
@@ -122,7 +143,7 @@ try {
       await page.screenshot({ path: join(output, width + '-reader.png') });
       assert.deepEqual(faults, []);
       console.log(JSON.stringify({ width, cover: 'lit and focused', cleared: true, stale: 'rail notice',
-        ask: 'lit in feed', hiddenAsk: 'exact Reader' }));
+        conversationCover: 'lit and focused', ask: 'lit in feed', hiddenAsk: 'exact Reader' }));
     } finally { await context.close(); }
   }
 } finally {

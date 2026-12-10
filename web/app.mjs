@@ -3488,7 +3488,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   }
   return true;
 }
-// The badge already has either an Ask or the topic's bounded wait summary.
+// An unlinked Conversation wait needs a bounded summary on the explicit jump.
 async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false } = {}) {
   const id = topic.id, access = listAccessEpoch;
   const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
@@ -3498,9 +3498,15 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     if (!current() || reader?.dialog.open) return false;
     if (shell.drawer?.isOpen()) shell.drawer.close();
     showLine($('topic-navigation-status'), '');
-    const waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
+    let waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
     const coverWait = fromHeader && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
     let ask = coverWait ? null : message ?? topicQuestionOf(topic, bootstrap.actor);
+    if (!ask && topic.kind === 'conversation') {
+      const answer = checkedView(await registry.cleanup.list(options =>
+        api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
+      if (!current()) return false;
+      waits = Object.values(validDossierCounts(answer, id).waiting_by_author ?? {});
+    }
     const wait = coverWait || (!ask && waits[0]);
     if (!ask && wait?.first_is_question) ask = wait.first_message_id;
     if (ask) {
@@ -3510,7 +3516,10 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
       const root = wait.first_dossier_source_id ? await dossierRootForMessage(source) : wait.first;
       if (!current()) return false;
       releaseTopArrivals();
-      if (await landAtDossierHeader(root, null, null, { current, reveal: true })) {
+      if (root && !views.dossierPaging && !views.messages.has(root)) {
+        await loadAnchoredMessagePage(root, { dossier: true, current, windowReadStart: views.windowKnowledge });
+      }
+      if (current() && await landAtDossierHeader(root, null, null, { current, reveal: true })) {
         const cover = dossierSection(root)?.querySelector(':scope > .dossier-cover');
         const line = cover?.querySelector(`[data-cover-wait-source="${CSS.escape(source)}"]`);
         if (line?.getClientRects().length) {
