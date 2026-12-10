@@ -67,7 +67,7 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 940 }, colorScheme,
       isMobile: width === 390, hasTouch: width === 390, reducedMotion: 'reduce' });
     try {
-      const page = await context.newPage();
+      let page = await context.newPage();
       const pageErrors = [];
       page.on('pageerror', error => pageErrors.push(error.message));
       page.setDefaultTimeout(8000);
@@ -226,6 +226,12 @@ try {
         shortPreviewHeight = geometry.height;
         await link.locator('..').screenshot({ path: join(output, id + '-short-preview.png') });
       }
+      assert.deepEqual(pageErrors, []);
+      await page.close();
+      page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      page.on('pageerror', error => pageErrors.push(error.message));
+
       const choiceQuestion = 'When should we decide on the carbon budget?';
       const answerText = "i'm going to hold on this decision for now, ask me again tomorrow morning";
       const reader = page.locator('#reader[open]');
@@ -285,7 +291,14 @@ try {
       await reader.waitFor({ state: 'hidden' });
       const answered = carbonCover.locator('.cover-wait-receipt').filter({ hasText: '✓ You answered · ' });
       await answered.waitFor();
-      assert.equal(await answered.locator('time').getAttribute('data-ms'), String(saved.sent_ms));
+      const time = answered.locator('time');
+      assert.equal(await time.getAttribute('data-ms'), String(saved.sent_ms));
+      const sameLine = await time.evaluate(el => {
+        const range = document.createRange();
+        range.selectNode(el.parentElement.firstChild);
+        return Math.abs(range.getBoundingClientRect().top - el.getBoundingClientRect().top) < 5;
+      });
+      assert.ok(sameLine);
       await carbonCover.screenshot({ path: join(output, id + '-written-answer.png') });
       await answered.waitFor({ state: 'detached' });
       await page.locator('.topic-header-wait:visible').waitFor({ state: 'hidden' });
@@ -318,9 +331,9 @@ try {
         assert.deepEqual((await from(source)).question.waiting_on, [actor]);
         questionsBack.push(askedBack.source_ref.id);
       }
-      report.push({ id, written: { ask: toAnswer, reply: answer.message_id, questionsBack, beforeWaits, afterWaits: beforeWaits - 1 } });
       assert.deepEqual(pageErrors, []);
-      report.push({ id, authors, metrics, shortPreviewHeight, recorded: [first, goAhead, preview] });
+      const writtenAnswer = { ask: toAnswer, reply: answer.message_id, questionsBack, beforeWaits, afterWaits: beforeWaits - 1 };
+      report.push({ id, authors, metrics, shortPreviewHeight, recorded: [first, goAhead, preview], writtenAnswer });
       await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2));
     } finally { await context.close(); }
   }
