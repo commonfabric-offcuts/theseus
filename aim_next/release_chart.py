@@ -991,15 +991,17 @@ def _without_day_summary(before, previous_day):
     return before
 
 
-def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, preserve_authored_next=False):
+def update_stands(stands, chart, limit=STANDS_CHARS, *, advance_anchor=True, preserve_authored_next=False,
+                  rollback_note=False):
     chart = {key: value for key, value in chart.items() if key != 'chart_asks'}
     before, fence, after = _parts(stands)
-    latest_rollback = next((row for row in reversed(chart['releases']) if row.get('rollback')), None)
+    after = ROLLBACK_NOTE.sub('', after)
+    latest_rollback = next((row for row in reversed(chart['releases']) if row.get('rollback')), None) if rollback_note else None
     if latest_rollback:
         # Older checkout code leaves this adjacent cover text in place when
         # it rebuilds the chart without the newer release passages.
         note = f"\n\nRelease {latest_rollback['release']} · {latest_rollback['rollback']}"
-        after = ROLLBACK_NOTE.sub('', after) + note
+        after += note
     previous = _previous_chart(fence) if chart['version'] >= 3 and fence else {}
     previous_time = previous.get('projected_at_ms')
     if chart['version'] in (4, 5):

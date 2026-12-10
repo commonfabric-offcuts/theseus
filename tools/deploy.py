@@ -50,9 +50,10 @@ import urllib.request
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from aim_next.contract import Refusal
+from aim_next.authority import AuthorityError
+from aim_next.contract import Refusal, StoreError
 from aim_next import admin, backup, cli, passkey_helper, speed_checks
-from aim_next.profile import ProfileError, read_binding
+from aim_next.profile import ProfileError, load_profile, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
@@ -672,6 +673,13 @@ def verify_rollback_base(rollback, known, head):
             "the live checkout matches neither rollback release; nothing was stopped")
 
 
+def require_rollback_slot(config, rollback):
+    try:
+        load_profile(config.server_profile).store().check_rollback_slot(rollback["measurement"])
+    except (AuthorityError, ProfileError, Refusal, StoreError) as error:
+        raise Refused("%s; nothing was stopped" % getattr(error, "message", str(error))) from error
+
+
 def rollback_plan(config, source, target, known):
     require(0 < target < source < 2 ** 31, "give an earlier target release and a later source release")
     numbers = {row["release"]: row["commit"] for row in known}
@@ -720,16 +728,20 @@ def resume_rollback(config, evidence, rollback, latest, dry):
         expected_run = run_dirs(config, "server")[-1]
         launch = json.loads(releases._read(expected_run / "launch.json", 8192))
         process = json.loads(releases._read(expected_run / "pid.json", 8192))
+        checkout = deploy_git(config.live, "status", "--porcelain", "--untracked-files=no")
         supervisor_args, runner_args = supervisor_argv(config), runner_argv(config)
         pids, bare = live_processes(config, supervisor_args, runner_args)
         require(planned["release"] == number and planned["commit"] == sha and planned["measurements"]["rollback"] == mark
                 and launch["revision"] == sha and live_head(config) == sha
+                and checkout.returncode == 0 and not checkout.stdout.strip()
                 and process["identity"] and pids["server"] == [(process["pid"], process["identity"])]
                 and len(pids["runner"]) == 1 and not (pids["supervisor"] and bare),
                 "the rollback candidate does not match its running processes")
         try:
             verified = json.loads(releases._read(evidence / "10-verify.json", 8192))
-        except FileNotFoundError:
+        except (FileNotFoundError, ValueError):
+            verified = {}
+        if not isinstance(verified, dict):
             verified = {}
         already_verified = verified.get("deployed_at") and verified.get("root_status") == 200 and verified.get("cli_exit") == 0 \
             and verified.get("server_alive") is True and verified.get("runner_alive") is True
@@ -787,6 +799,13 @@ def deploy_rollback(config, source, target, evidence, summary, dry, *, prepare=F
                 "the chart writer belongs to a different instance")
     known = live_records(config)
     rollback = rollback_plan(config, source, target, known)
+    chart_options = []
+    if chart:
+        target_commit = rollback["measurement"]["target_commit"]
+        capability = deploy_git(config.live, "grep", "-q", "-F", "rollback_words", target_commit, "--", "aim_next/release_chart.py")
+        require(capability.returncode in (0, 1), "the target release's chart support could not be read")
+        if capability.returncode == 1:
+            chart_options.append("--rollback-note")
     head = live_head(config)
     if head != rollback["commit"]:
         verify_rollback_base(rollback, known, head)
@@ -806,14 +825,15 @@ def deploy_rollback(config, source, target, evidence, summary, dry, *, prepare=F
         deploy(config, rollback["commit"], evidence, summary, dry, no_items=True, rollback=rollback)
     if chart and not dry:
         output, errors = io.StringIO(), io.StringIO()
-        result = cli.main(["--profile", profile, "cover", cover, "--release-chart", outcome, "--release-chart-on-change"],
+        result = cli.main(["--profile", profile, "cover", cover, "--release-chart", outcome, "--release-chart-on-change",
+                           *chart_options],
                           stdout=output, stderr=errors)
         require(result == 0, "the rollback is recorded and serving; its chart refresh was refused: %s" % errors.getvalue().strip()[:300])
         print(output.getvalue(), end="")
 
 
 def release_plan(config, head, sha, measured, number, no_items, live_since=None, flagged=(), evidence=None,
-                 *, group=None, rollback=None):
+                 *, group=None, rollback=None, planned_history=None):
     """The records this deploy writes once the release is verified: (this release's, those before it, its commits, latest).
 
     Everything is read now, before anything stops, and each record is checked
@@ -828,7 +848,11 @@ def release_plan(config, head, sha, measured, number, no_items, live_since=None,
     `Train-Item: Revert N` trailer; like a trailer's revert, the release does not ship them and the record says so."""
     restart = sha == head and rollback is None
     require(group is None or not flagged, "a verified group cannot change its approved items with --revert")
-    items, commits = shipped_between(config, head, sha, group=group) if not (restart or rollback) else ([], [])
+    if restart or rollback:
+        items, commits = [], []
+    else:
+        items, commits = planned_history if planned_history is not None else shipped_between(config, head, sha, group=group)
+        require(not any(change.get("rollback") for change in commits), "deploy a prepared rollback with deploy.py rollback")
     require(not set(flagged) - set(items), "--revert names %s, which no commit from %s to %s ships (a Pipeline trailer it "
             "has not reverted by trailer)" % (sorted(set(flagged) - set(items)), head[:12], sha[:12]))
     items = [item for item in items if item not in flagged]
@@ -1450,6 +1474,15 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             "were read beside; nothing was stopped" % (head, known and known["live_commit"]))
     require(trained is None or head == trained["live"], "the live checkout is at %s now, not %s, which the train's changes "
             "were read from; nothing was stopped" % (head, trained and trained["live"]))
+    group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
+             if trained and "group_head" in trained else None)
+    planned_history = None
+    if rollback:
+        require_rollback_slot(config, rollback)
+    elif head != sha:
+        planned_history = shipped_between(config, head, sha, group=group)
+        require(not any(change.get("rollback") for change in planned_history[1]),
+                "deploy a prepared rollback with deploy.py rollback")
 
     # Re-read an eligible head before its candidate/report/stop effects; an
     # earlier empty pipeline snapshot is not an authorization to proceed now.
@@ -1518,10 +1551,9 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         if "speed_seed" in written:
             measured["speed_seed"] = written["speed_seed"]
     measured = dict(measured, **steps_beyond_policy(config, head))
-    group = ((trained["group_head"], trained["group_carries"], [item["item"] for item in trained["items"]])
-             if trained and "group_head" in trained else None)
     planned, before, commits, latest = release_plan(config, head, sha, measured, number, no_items, live_since, revert,
-                                                   evidence=evidence.resolve(), group=group, rollback=rollback)
+                                                   evidence=evidence.resolve(), group=group, rollback=rollback,
+                                                   planned_history=planned_history)
     if trained is not None and "base_move" in trained:
         require(latest is not None and latest["commit"] == head
                 and latest["release"] == trained["base_move"]["live_release"],
@@ -1587,10 +1619,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         recheck_before_stop(config, head, live, bare, supervisor_args, runner_args, stop)
         if rollback:
             verify_rollback_base(rollback, live_records(config), head)
-            if config.outcome:
-                current_checks = live_checks(config, sha)
-                require(current_checks is None or current_checks["release_piece"] is None,
-                        "a release was opened before the rollback; nothing was stopped")
+            require_rollback_slot(config, rollback)
         if trained is not None and 'scoped' in trained:
             recheck_scoped_live(config, trained)
         if keep_host:

@@ -156,9 +156,11 @@ class RollbackCase(ReaderCase):
         words = self.store.view("owner", "dossier_cover", {"message_id": self.opening["id"]})["cover"]["stands"]
         self.assertIn("Release 21 · Rollback of Release 20 to Release 19 ·", words)
         self.assertNotIn('"rollback":', words, "existing chart readers retain their payload shape")
-        # A writer that does not project the marker keeps the text after its fence.
+        # The fallback is outside the fence for the restored reader. A
+        # normal refresh by a writer that knows rollback removes it.
+        self.assertTrue(words.endswith("Release 21 · Rollback of Release 20 to Release 19"))
         old_writer_chart = release_chart._previous_chart(release_chart._parts(words)[1])
-        self.assertTrue(release_chart.update_stands(words, old_writer_chart).endswith(
+        self.assertFalse(release_chart.update_stands(words, old_writer_chart).endswith(
             "Release 21 · Rollback of Release 20 to Release 19"))
 
         started = self.started[:]
@@ -201,17 +203,25 @@ class RollbackCase(ReaderCase):
         self.assertEqual([row["release"] for row in self.rows()], [20, 19])
 
     def test_resume_verifies_a_running_rollback_when_the_verify_receipt_is_missing(self):
+        self.verify_interruption(torn=False)
+
+    def test_resume_replaces_a_torn_verification_receipt_after_checking_the_runtime(self):
+        self.verify_interruption(torn=True)
+
+    def verify_interruption(self, *, torn):
         record = deploy.record
 
         def interrupted(folder, name, data):
             if name == "10-verify":
+                if torn:
+                    (folder / "10-verify.json").write_text('{"root_status":')
                 raise OSError("fixture verification write interruption")
             record(folder, name, data)
 
         with mock.patch.object(deploy, "record", side_effect=interrupted):
             self.assertEqual(self.rollback(), 1, self.output.getvalue())
         verify = self.evidence / "10-verify.json"
-        self.assertFalse(verify.exists())
+        self.assertEqual(verify.exists(), torn)
         started = self.started[:]
         self.assertEqual(self.rollback(), 0, self.output.getvalue())
         self.assertEqual(self.started, started)
@@ -226,6 +236,17 @@ class RollbackCase(ReaderCase):
         self.assertEqual(self.started, [])
         self.assertEqual(self.killed, [])
 
+    def test_ordinary_deploy_refuses_a_prepared_rollback(self):
+        self.assertEqual(self.rollback("--prepare"), 0, self.output.getvalue())
+        candidate = json.loads((self.evidence / "00-rollback.json").read_text())["commit"]
+        self.summary.write_text(json.dumps(summary(commit=candidate)))
+        self.assertEqual(self.invoke([candidate, str(self.root / "ordinary"), "--no-items"]), 1, self.output.getvalue())
+        self.assertIn("deploy a prepared rollback with deploy.py rollback", self.output.getvalue())
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.after)
+        self.assertEqual(self.started, [])
+        self.assertEqual(self.killed, [])
+        self.assertEqual([row["release"] for row in self.rows()], [20, 19])
+
     def test_an_open_pipeline_release_blocks_the_ledger_write(self):
         self.committed(self.on(ships_in_releases=True))
         self.stages({"stage_id": "build", "name": "Build"}, {"stage_id": "wait", "name": "Wait"},
@@ -238,6 +259,11 @@ class RollbackCase(ReaderCase):
                                     {"piece_id": piece}))
         self.committed(self.command("pipeline.combine", {"release_number": 21, "piece_ids": [piece], "topic_id": "t-work"},
                                     {"workspace_id": "w1"}))
+        self.assertEqual(self.rollback(), 1, self.output.getvalue())
+        self.assertIn("Resolve the open release", self.output.getvalue())
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.after)
+        self.assertEqual(self.killed, [])
+        self.assertEqual(self.started, [])
         with self.assertRaises(Refusal) as stopped:
             self.store.record_release(release(21, "c" * 40, previous=self.after, source="deploy", measurements={
                 "rollback": {"from_release": 20, "to_release": 19, "target_commit": self.before},

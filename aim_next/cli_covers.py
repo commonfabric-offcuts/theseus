@@ -9,6 +9,7 @@ a 👍 on the payload's message or by their own reply to it, which the writer na
 --done-by that is not the owner's reply to that message. Times are absolute local times.
 """
 
+import argparse
 import shlex
 import time
 
@@ -66,6 +67,7 @@ def register(verb):
                        help="Show one local calendar date in the release chart")
     cover.add_argument("--release-chart-on-change", action="store_true",
                        help="Skip a chart refresh when only the forecast clock has advanced")
+    cover.add_argument("--rollback-note", action="store_true", help=argparse.SUPPRESS)
     for section in COVER_SECTIONS:
         cover.add_argument("--" + section)
     # What waits on the owner, each with its default: --waits TEXT --default TEXT, once per thing waiting, in order.
@@ -269,6 +271,8 @@ class CoverVerbs:
             self.refuse("INVALID_ARGUMENT", "--release-chart-on-change accompanies --release-chart")
         if self.options.release_chart_since is not None and not self.options.release_chart:
             self.refuse("INVALID_ARGUMENT", "--release-chart-since accompanies --release-chart")
+        if self.options.rollback_note and not self.options.release_chart:
+            self.refuse("INVALID_ARGUMENT", "--rollback-note accompanies --release-chart")
         if self.options.operation and not self.options.refresh:
             self.refuse("INVALID_ARGUMENT", "--operation on cover accompanies --refresh; nothing was sent")
         if self.options.refresh:
@@ -299,7 +303,8 @@ class CoverVerbs:
                 chart = snapshot(self.view, self.options.release_chart, version=6, previous_stands=stands,
                                  release_day=self.options.release_chart_since, historical_item=historical_item)
                 automatic = self.options.release_chart_on_change
-                updated = update_stands(stands, chart, advance_anchor=not automatic, preserve_authored_next=automatic)
+                updated = update_stands(stands, chart, advance_anchor=not automatic, preserve_authored_next=automatic,
+                                        rollback_note=self.options.rollback_note)
             except ValueError as error:
                 self.refuse("INVALID_ARGUMENT", str(error))
             asks = chart.get("chart_asks", [])

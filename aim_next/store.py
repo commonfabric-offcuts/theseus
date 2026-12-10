@@ -46,7 +46,7 @@ from .wake_health import WakeHealth, WAKE_HEALTH_SCHEMA
 from .health import Health, HEALTH_SCHEMA, LIGHT_KEY
 from .health_watchers import POST_ANSWER_UP, WATCHER_UP
 from . import delivery as _delivery
-from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, write_disk_freed, write_judgment, write_release
+from .releases import Releases, JUDGMENT_SCHEMA, RELEASE_SCHEMA, check_rollback_slot, write_disk_freed, write_judgment, write_release
 from .release_cards import ReleaseCards
 from .outcome_light import OutcomeLight
 from .whispers import WHISPER_SCHEMA, redact_topic
@@ -338,6 +338,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         written = self._operator_write(write, "recorded", "release record")
         return {"instance_id": self.instance_id, "release": found["release"], "recorded": written}
 
+    def check_rollback_slot(self, mark):
+        """Read the rollback's ledger and pipeline fence before a service stop."""
+        if self._person_access is not None:
+            raise Refusal("FORBIDDEN", "This action requires the local operator")
+        self._operator_read(lambda db: check_rollback_slot(db, mark), "The rollback state could not be read")
+
     def attach_judgment(self, number, judgment):
         """Operator attachment of a release's hosted judgment (docs/releases.md); never a command or an HTTP route."""
         found = {}
@@ -416,6 +422,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 db.close()
 
     def _passkey_read(self, read):
+        return self._operator_read(read, "The passkey records could not be read")
+
+    def _operator_read(self, read, error_message):
         with self._authority.shared() as fence:
             db, _ = _connect(self.path)
             try:
@@ -426,7 +435,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             except sqlite3.OperationalError as error:
                 if "locked" in str(error).lower() or "busy" in str(error).lower():
                     raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from error
-                raise StoreError("The passkey records could not be read") from error
+                raise StoreError(error_message) from error
             finally:
                 db.close()
 

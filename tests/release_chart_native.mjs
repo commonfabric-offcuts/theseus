@@ -139,7 +139,11 @@ try {
       if (chartMode === 'rollback') {
         for (const card of [gap, lead]) {
           const mark = card.getByRole('button', { name: /Rollback of Release \d+ to Release \d+/ });
-          assert.equal(await mark.locator('.chart-label').filter({ hasText: /^↶ \d+$/ }).count(), 1);
+          const tick = mark.locator('.release-chart-rollback').filter({ hasText: /^↶ \d+$/ });
+          assert.equal(await tick.count(), 1);
+          const rolled = await tick.evaluate(element => getComputedStyle(element).fill);
+          const usual = await card.locator('[data-release] .chart-label').first().evaluate(element => getComputedStyle(element).fill);
+          assert.notEqual(rolled, usual);
           if (phone) await mark.tap();
           else await mark.hover();
           await card.locator('.chart-readout').filter({ hasText: 'Rollback of Release' }).waitFor();

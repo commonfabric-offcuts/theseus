@@ -543,8 +543,10 @@ function plot(doc, rows, labels, title, field, cap, rolling, auditRounds, foreca
       point.append(svg(doc, 'rect', { class: 'release-chart-prediction-tick', x: x - PREDICTION_WIDTH / 2,
         y: y(Math.max(0, gap)) - 2, width: PREDICTION_WIDTH, height: 4, 'aria-hidden': 'true' }));
     }
-    const tick = isRollbackLabel(labels[index]) ? `↶ ${row.release}` : String(row.release);
-    point.append(svg(doc, 'text', { class: 'chart-label', x, y: BOTTOM + 13, 'text-anchor': 'middle' }, tick),
+    const rollback = isRollbackLabel(labels[index]);
+    const tick = rollback ? `↶ ${row.release}` : String(row.release);
+    point.append(svg(doc, 'text', { class: rollback ? 'chart-label release-chart-rollback' : 'chart-label',
+      x, y: BOTTOM + 13, 'text-anchor': 'middle' }, tick),
       svg(doc, 'text', { class: 'chart-label muted', x, y: BOTTOM + 26, 'text-anchor': 'middle' }, axisTime(row.deployed_ms)));
     if (held) {
       const center = BOTTOM + 38;

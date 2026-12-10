@@ -79,8 +79,9 @@ earlier rows and names the new serving commit. The release chart on the
 cover marks the new point with the source and target release numbers.
 Pass `--chart COVER /abs/PROFILE` with the authorized cover writer's
 profile to refresh it from the rollback tool, including when the restored
-code predates the marker. A text note beside the chart also survives a
-later refresh by the older code. The rollback ships no pipeline items. Resolve
+code predates the marker. In that case a text note beside the chart survives
+the older code's refresh. A refresh by newer code clears the fallback.
+The rollback ships no pipeline items. Resolve
 any open release before rolling back so it keeps its own release number.
 If deployment verifies but recording or publication fails, rerun the same
 rollback with its original evidence directory. It finishes from that

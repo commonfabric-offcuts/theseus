@@ -163,6 +163,18 @@ def rollback_words(record):
 SAME = ("commit_sha", "previous_sha", "deployed_at", "deployed_ms", "items", "measurements", "source", "evidence")
 
 
+def check_rollback_slot(db, mark):
+    latest = db.execute("SELECT max(number) FROM releases").fetchone()[0]
+    target = db.execute("SELECT commit_sha FROM releases WHERE number=?", (mark["to_release"],)).fetchone()
+    if latest != mark["from_release"] or not target or target["commit_sha"] != mark["target_commit"]:
+        raise Refusal("RELEASE_CHANGED", "The rollback source or target has changed")
+    workspace = release_workspace_id(db)
+    if workspace:
+        from .pipeline import open_release
+        if open_release(db, workspace):
+            raise Refusal("RELEASE_OPEN", "Resolve the open release before recording a rollback")
+
+
 def write_release(db, record, now_ms):
     """Insert one record in the caller's write transaction: (the record, whether it was written now).
 
@@ -178,16 +190,7 @@ def write_release(db, record, now_ms):
     if "rollback" in measurement:
         if not rollback_words(record) or record["items"] or record["source"] != "deploy":
             _refuse("A rollback must name its source, earlier target, and new release number, with no shipped items")
-        mark = measurement["rollback"]
-        latest = db.execute("SELECT max(number) FROM releases").fetchone()[0]
-        target = db.execute("SELECT commit_sha FROM releases WHERE number=?", (mark["to_release"],)).fetchone()
-        if latest != mark["from_release"] or not target or target["commit_sha"] != mark["target_commit"]:
-            raise Refusal("RELEASE_CHANGED", "The rollback source or target has changed")
-        workspace = release_workspace_id(db)
-        if workspace:
-            from .pipeline import open_release
-            if open_release(db, workspace):
-                raise Refusal("RELEASE_OPEN", "Resolve the open release before recording a rollback")
+        check_rollback_slot(db, measurement["rollback"])
     number = row["number"]
     if number is None:
         latest = db.execute("SELECT max(number) FROM releases").fetchone()[0]
