@@ -106,7 +106,7 @@ try {
           const panel = page.locator(`.message-window[data-window-message="${root}"]`);
           if (surface === 'window') {
             await source.hover();
-            await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+            await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
             const header = await panel.locator('.message-window-header').boundingBox();
             await page.mouse.move(header.x + 5, header.y + 12);
             await page.mouse.down();

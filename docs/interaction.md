@@ -23,16 +23,14 @@ selects1. The rail menu uses the same choice writer.
   pipeline, as a sheet from the bottom on a phone), which a right-click on the
   message also opens. The bar is only as wide as its buttons (one taking more
   than half its card, as on a phone, sits flush with the card's end), and never
-  wider than the window less 8px each side. Where its buttons, each a finger
-  wide on a phone, do not fit in one row (a go-ahead ask its card cuts off has
-  seven, too many for a 320px window, and "Link copied" widens its ⋯), it puts
-  Fold, then Show full message, behind its ⋯, whose menu offers both, and they
-  come back once there is room again. It never covers
+  wider than the window less 8px each side. The ⋯ menu also offers Fold and
+  Show full message where available. The bar keeps clear of
   the reply arrow beside the card's time (docs/topic-reading.md): where it
   would, it sits above that line, or below it at the window's top. ↑ and ↓
   move the light; Tab onto a message lights it, and Tab again goes through
-  the star in its header (docs/reply-stacks.md) and its bar's buttons, ⋯ last, then on from the message (Shift-Tab from the
-  bar's first button comes back to it). Moving the pointer off the messages
+  the star in its header (docs/reply-stacks.md), its bar's buttons through ⋯,
+  and the reaction row from left to right. Shift-Tab from the bar's first
+  button comes back to the card. Moving the pointer off the messages
   and their bar, or focusing another pane, clears the feed's light. Its last
   message is still remembered for returning with the keys. A rail's old DOM
   focus never draws a second ring while the pointer selects a message;

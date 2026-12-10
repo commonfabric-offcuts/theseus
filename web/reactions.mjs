@@ -92,18 +92,19 @@ export function paintReactions(card, item, viewer, kind, doc = card.ownerDocumen
   if (line?.dataset.key === key) return;
   const strip = line?.querySelector(':scope > .message-emoji') ?? null;
   const reply = line?.querySelector(':scope > .message-card-reply') ?? null;
+  const tools = line?.querySelector(':scope > .message-card-tools') ?? null;
   const current = currentThumbs(item), earlier = currentOnly ? [] : earlierThumbs(item);
   const first = allowed && !item.removal && !current.length && !earlier.length;
   const empty = !first && !current.length && !earlier.length && !goAhead && pending === null;
-  if (empty && !strip) { line?.remove(); return; }
+  if (empty && !strip && !tools) { line?.remove(); return; }
   if (!line) { line = node(doc, 'span', undefined, 'message-reactions'); card.insertBefore(line, card.querySelector(':scope > .note-corner')); }
   const active = doc.activeElement;
   const react = active?.dataset?.react;
   const answerFocus = (react === 'yes' || react === 'no') && line.contains(active);
   const focus = (react === 'thumb' || thumbsOnly && react === 'thumb-again') && line.contains(active);
   line.dataset.key = key;
-  for (const child of [...line.children]) if (child !== strip && child !== reply) child.remove();
-  const append = (...parts) => { for (const part of parts) line.insertBefore(part, strip ?? reply); };
+  for (const child of [...line.children]) if (child !== strip && child !== tools && child !== reply) child.remove();
+  const append = (...parts) => { for (const part of parts) line.insertBefore(part, strip ?? tools ?? reply); };
   let count;
   if (current.length || first) {
     const names = thumbNames(current, viewer, nameOf).join(', '), mine = thumbed(item, viewer);

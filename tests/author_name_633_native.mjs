@@ -91,7 +91,7 @@ try {
         const feedCard = page.locator(`#messages .message-card[data-id="${reply}"]`);
         let card = feedCard;
         if (!phone) {
-          const button = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
+          const button = feedCard.getByRole('button', { name: 'Pop out message', exact: true });
           await feedCard.focus();
           await button.focus();
           await button.press('Enter');

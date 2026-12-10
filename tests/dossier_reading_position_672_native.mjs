@@ -315,7 +315,7 @@ try {
     if (extra) {
       const source = page.locator(`#messages .message-card[data-id="${windowSource}"]`);
       await source.hover();
-      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
       const panel = page.locator(`.message-window[data-window-message="${windowSource}"]`);
       await panel.waitFor();
       const drag = async (target, x, y) => {

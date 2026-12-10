@@ -121,10 +121,9 @@ try {
       await press(reader.locator('#reader-close'));
       await reader.waitFor({ state: 'hidden' });
       if (!phone) {
-        const toolbar = page.getByRole('toolbar', { name: 'This message' });
         const popOut = async (id, source) => {
           await source.locator(':scope > .message-author').hover();
-          await toolbar.getByRole('button', { name: 'Pop out message' }).click();
+          await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
           return page.locator(`[data-window-message="${id}"]`);
         };
         const drag = async (x, y, delta) => {
