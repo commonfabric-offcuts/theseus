@@ -170,7 +170,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     innerWidth: 1280,
     devicePixelRatio: 2,
     getComputedStyle: () => ({ font: computedFont }),
-    matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }),
+    matchMedia: query => ({ matches: query.includes('prefers-reduced-motion'), addEventListener() {}, removeEventListener() {} }),
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     cancelAnimationFrame: id => { if (frames[id - 1]) frames[id - 1] = null; },
     IntersectionObserver: class {
