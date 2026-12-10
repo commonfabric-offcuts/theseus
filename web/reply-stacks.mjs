@@ -1727,7 +1727,10 @@ function coverRevisionLine(section, stack, item, { doc, state }) {
             throw Error('Cover change unavailable');
           const changes = drawCoverRevision(doc, result.fields);
           detail.removeAttribute('role');
-          if (changes.length) detail.replaceChildren(...changes);
+          if (result.before_available === false) {
+            const note = element(doc, 'p', null, 'Older versions of this cover were cleared. This shows the words available for this revision.');
+            detail.replaceChildren(note, ...changes);
+          } else if (changes.length) detail.replaceChildren(...changes);
           else detail.textContent = 'No written words changed.';
           loaded = true;
         } catch {

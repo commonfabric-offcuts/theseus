@@ -4,15 +4,16 @@ from contextlib import redirect_stderr
 from datetime import datetime, timezone
 import io
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import time
 from unittest.mock import patch
 
-from aim_next import cli, machine_health
+from aim_next import cli, day_cover_history, machine_health
 from aim_next.day_cover import update_stands
 from aim_next.profile import write_profile
-from aim_next.cover_values import STANDS_CHARS
+from aim_next.cover_values import STANDS_CHARS, stored_value
 from aim_next.database_contention import publish_read_refusals
 from aim_next.release_chart import _parts, _previous_chart, snapshot
 from aim_next.store import Store
@@ -58,11 +59,13 @@ class DayCoverCase(PipelineCase):
     def restart(self):
         self.store = Store(self.path, "test-instance", expected_binding=self.binding)
 
-    def tick(self, minutes, offset=0, *, machine=None):
+    def tick(self, minutes, offset=0, *, machine=None, live_revision=None):
         time = DEPLOYED_MS + minutes * MINUTE_MS + offset
         with patch("aim_next.delivery._now_ms", return_value=time), patch("aim_next.stacks._now_ms", return_value=time):
             with self.store.runner_guard("test-runner") as guard:
                 token = self.store.acquire_runner(guard)["runner_token"]
+                if live_revision is not None:
+                    self.assertEqual(self.store.publish_queue_hosted_routes(guard, token, [], live_revision)["status"], "ok")
                 if machine is not None:
                     self.assertEqual(self.store.record_machine_health(guard, token, machine)["status"], "recorded")
                 self.assertEqual(self.store.renew_runner(guard, token)["status"], "renewed")
@@ -239,7 +242,7 @@ class DayCoverCase(PipelineCase):
         (directory / "machine-health.json").write_text(json.dumps({"disk_cleanup_topic": topic_id}))
         machine = dict(machine_health.sample(directory), disk_free_bytes=49_400_000_000, disk_deferred=False)
         disk = f"The Mac has 49.4 GB free, under its 50 GB floor ([test-file cleanup](?topic={topic_id}))."
-        busy = "The database was briefly busy: 7 reads turned away."
+        busy = "The database was busy in the past minute, so some pages may not have loaded."
         self.assertTrue(publish_read_refusals(self.path, {int(time.monotonic()): 7}))
         self.tick(1, machine=machine)
         first = self.cover()["cover"]
@@ -259,6 +262,73 @@ class DayCoverCase(PipelineCase):
         cleared_revision = self.cover()["cover_revision"]
         self.tick(4)
         self.assertEqual(self.cover()["cover_revision"], cleared_revision)
+
+    def test_busy_day_cover_changes_once_on_and_once_off_over_five_minutes(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        before = self.cover()["cover_revision"]
+        for index, offset in enumerate(range(0, 5 * MINUTE_MS, 9000)):
+            with patch("aim_next.runner.read_refusals", return_value=index + 1):
+                self.tick(1, offset)
+        busy = self.cover()
+        self.assertEqual(busy["cover_revision"], before + 1)
+        self.assertIn("The database was busy in the past minute", busy["cover"]["stands"])
+
+        with patch("aim_next.runner.read_refusals", return_value=0):
+            self.tick(6)
+            self.tick(6, 9000)
+        clear = self.cover()
+        self.assertEqual(clear["cover_revision"], before + 2)
+        self.assertEqual(clear["cover"]["stands"], "A note to keep.")
+        self.assertEqual(len(self.sql("SELECT revision FROM message_acts WHERE message_id=? AND kind='cover'",
+                                      (self.root,))), before + 2)
+
+    def test_live_day_cover_advances_when_a_release_keeps_the_runner(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        clock = DEPLOYED_MS + MINUTE_MS
+
+        def now():
+            return clock
+
+        with patch("aim_next.delivery._now_ms", side_effect=now), patch("aim_next.stacks._now_ms", side_effect=now):
+            with self.store.runner_guard("test-runner") as guard:
+                token = self.store.acquire_runner(guard, lease_ms=120_000)["runner_token"]
+                self.assertEqual(self.store.publish_queue_hosted_routes(guard, token, [], f"{1:040x}")["status"], "ok")
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                initial = self.cover()
+                self.assertIn("Release 1 is Live.", initial["cover"]["stands"])
+
+                self.deploy(2, minutes=2)
+                clock = DEPLOYED_MS + 2 * MINUTE_MS + 1
+                self.assertEqual(self.store.renew_runner(guard, token, lease_ms=120_000)["status"], "renewed")
+                advanced = self.cover()
+                self.assertEqual(advanced["cover"]["stands"], "Release status: Release 2 is Live.\nA note to keep.")
+                self.assertEqual(advanced["cover_revision"], initial["cover_revision"] + 1)
+                self.committed(self.refresh(2, chart=False))
+                self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+                self.store.stop_runner(guard, token)
+
+    def test_live_day_cover_follows_a_code_only_rollback_and_return(self):
+        self.committed(self.bind(self.root))
+        self.deploy(1)
+        self.write_cover(nature="Tracking", stands="A note to keep.")
+        self.tick(2, live_revision=f"{1:040x}")
+        self.deploy(2, minutes=5)
+        self.committed(self.refresh(2))
+        self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+
+        self.tick(6, live_revision=f"{1:040x}")
+        restored = self.cover()
+        self.assertEqual(restored["cover"]["stands"], "Release status: Release 1 is Live.\nA note to keep.")
+        self.tick(6, 9000, live_revision=f"{1:040x}")
+        self.assertEqual(self.cover()["cover_revision"], restored["cover_revision"])
+
+        self.tick(7, live_revision=f"{2:040x}")
+        self.assertIn("Release 2 is Live.", self.cover()["cover"]["stands"])
+        self.assertEqual(self.cover()["cover_revision"], restored["cover_revision"] + 1)
 
     def test_gap_warning_clears_when_there_is_no_startable_work(self):
         self.committed(self.bind(self.root))
@@ -655,6 +725,183 @@ class DayCoverCase(PipelineCase):
         self.assertEqual(self.cover()["cover_revision"], 0)
         self.assertEqual(self.committed(self.refresh(1, actor="agent-b")), {"status": "unavailable"})
         self.assertIsNone(self.store.view("agent-b", "pipeline_day_cover", WORKSPACE)["refresh_due"])
+
+    def seed_automatic_history(self, first, last, *, size=0, root=None):
+        root = root or self.root
+        with sqlite3.connect(str(self.path)) as db:
+            seq, topic = db.execute("SELECT seq,topic_id FROM messages WHERE id=?", (root,)).fetchone()
+            db.execute("INSERT OR IGNORE INTO actors(id,kind,name,enabled) VALUES ('theseus','agent','Theseus',0)")
+            prior = db.execute("SELECT value FROM message_acts WHERE message_id=? AND kind='cover' "
+                               "ORDER BY revision DESC LIMIT 1", (root,)).fetchone()
+            value = stored_value(prior[0] if prior else None)
+            db.executemany("INSERT INTO message_acts(kind,message_id,topic_id,seq,owner,actor_id,value,at_ms,revision) "
+                           "VALUES ('cover',?,?,?,'','theseus',?,?,?)",
+                           ((root, topic, seq, json.dumps(dict(value, stands=f"Revision {revision}." + "x" * size,
+                                                              sections={"how": "y" * (size // 6)} if size else {},
+                                                              revision_entry={"changed_fields": ["stands"]})),
+                             DEPLOYED_MS + revision, revision) for revision in range(first, last + 1)))
+
+    def cover_history(self, root=None):
+        return self.sql("SELECT revision,length(CAST(value AS BLOB)) FROM message_acts "
+                        "WHERE message_id=? AND kind='cover' ORDER BY revision", (root or self.root,))
+
+    def cover_quote(self, revision):
+        words = f"Revision {revision}."
+        return {"source": {"kind": "cover", "id": self.root, "revision": revision, "part": "stands"},
+                "section": "Where it stands", "start": 0, "end": len(words), "excerpt": words}
+
+    def save_cover_quote(self, key, source, quote):
+        return self.committed(self.command("draft.save", {
+            "source_ref": source, "topic_id": "t1", "reply_to": self.root, "body": f"Reply {key}",
+            "quotes": [quote], "generation": "gA",
+        }, {"draft_id": key}, {"draft_revision": 0}))
+
+    def renew_batch(self, count, *, check_sizes=False):
+        with self.store.runner_guard("test-runner") as guard:
+            token = self.store.acquire_runner(guard)["runner_token"]
+            for _ in range(count):
+                before = len(self.cover_history()) if check_sizes else 0
+                self.assertEqual(self.store.renew_runner(guard, token)["status"], "renewed")
+                if check_sizes:
+                    self.assertLessEqual(before - len(self.cover_history()), day_cover_history.PRUNE_BATCH)
+            self.store.stop_runner(guard, token)
+
+    def test_large_day_cover_history_prunes_in_restartable_batches_and_keeps_sources(self):
+        self.committed(self.bind(self.root))
+        self.write_cover(nature="Tracking", stands="Owner's first revision.", waiting=[{"text": "Existing question", "default": "Wait"}])
+        self.seed_automatic_history(2, 20)
+        published_quote, saved_quote, prepared_quote = (self.cover_quote(revision) for revision in (6, 9, 13))
+        published = self.committed(self.command("message.post", {
+            "body": "Published evidence", "reply_to": self.root, "quotes": [published_quote],
+        }, {"topic_id": "t1"}))["message_id"]
+        self.save_cover_quote("saved-quote", self.opening, saved_quote)
+        prepared_source = {"kind": "message", "id": published}
+        self.save_cover_quote("prepared-quote", prepared_source, prepared_quote)
+        self.committed(self.prepare("prepared-quote", "t1", submission="prepare-old", send_op="send-old"))
+        self.assertEqual(self.sql("SELECT json_array_length(payload,'$.quotes') FROM drafts "
+                                  "WHERE id='prepared-quote'"), [(0,)])
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (published,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": self.root}, {"aside_revision": 0}))
+        self.seed_automatic_history(21, 21)
+        fence = self.sql("SELECT max(id) FROM message_acts")[0][0]
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES ('quiet_archive_start_ms.733',?)",
+                       (json.dumps([DEPLOYED_MS + 22, fence]),))
+
+        self.seed_automatic_history(22, 2370, size=30_000)
+        unrelated = self.committed(self.command("message.post", {"body": "Another dossier"},
+                                                {"topic_id": "t1"}))["message_id"]
+        self.seed_automatic_history(1, 60, root=unrelated)
+        untouched = self.cover_history(unrelated)
+
+        before = self.cover_history()
+        self.renew_batch(75, check_sizes=True)
+        middle = self.cover_history()
+        self.assertLess(len(middle), len(before))
+        self.assertGreater(len(middle), 60)
+        self.restart()
+        self.renew_batch(90, check_sizes=True)
+        after = self.cover_history()
+        revisions = [revision for revision, _ in after]
+        self.assertEqual(revisions, [1, 5, 6, 8, 9, 12, 13, 19, 20, 21, *range(2320, 2371)])
+        self.assertLess(sum(size for _, size in after), 2_000_000)
+        self.assertEqual(self.cover_history(unrelated), untouched)
+        self.assertEqual(self.cover()["cover_revision"], 2370)
+        self.assertEqual(self.source({"kind": "message", "id": published})["quotes"], [published_quote])
+        detail = self.store.view("owner", "dossier_cover_revision", {"message_id": self.root, "revision": 6})
+        self.assertEqual(detail["fields"], [{"field": "stands", "before": "Revision 5.", "after": "Revision 6."}])
+        edge = self.store.view("owner", "dossier_cover_revision", {"message_id": self.root, "revision": 5})
+        self.assertFalse(edge["before_available"])
+
+        self.committed(self.prepare("saved-quote", "t1", submission="prepare-saved", send_op="send-saved"))
+        for key, op, quote in (("prepare-old", "send-old", prepared_quote), ("prepare-saved", "send-saved", saved_quote)):
+            sent = self.committed(self.command("message.send", {"submission_id": key}, {"topic_id": "t1"}, op=op))
+            self.assertEqual(self.source({"kind": "message", "id": sent["message_id"]})["quotes"], [quote])
+        print(f"Day-cover history: {len(before)} revisions and {sum(size for _, size in before)} bytes → "
+              f"{len(after)} revisions and {sum(size for _, size in after)} bytes.")
+
+    def test_moved_day_cover_keeps_quotes_from_its_original_topic(self):
+        self.build_topic("destination")
+        self.build_topic("third-topic")
+        elsewhere = self.build_topic("unrelated-topic")
+        self.committed(self.save_draft("unrelated-writing", elsewhere, "unrelated-topic", "Another dossier's draft"))
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE drafts SET payload=json_set(payload,'$.quotes','x') WHERE id='unrelated-writing'")
+        self.committed(self.bind(self.root))
+        self.seed_automatic_history(1, 85)
+        saved_quote, prepared_quote = self.cover_quote(5), self.cover_quote(9)
+        reply = self.committed(self.command("message.post", {
+            "body": "Another reply editor", "reply_to": self.root,
+        }, {"topic_id": "t1"}))["message_id"]
+        self.save_cover_quote("saved-before-move", self.opening, saved_quote)
+        self.save_cover_quote("prepared-before-move", {"kind": "message", "id": reply}, prepared_quote)
+        self.committed(self.prepare("prepared-before-move", "t1", submission="prepared-move", send_op="send-prepared-move"))
+
+        def move(previous, destination, revision):
+            self.committed(self.command("stack.move", {"topic_id": destination}, {"message_id": self.root},
+                                        {"source_topic_id": previous, "move_revision": revision}))
+            self.committed(self.bind(self.root, revision=revision + 1))
+
+        move("t1", "destination", 0)
+        move("destination", "third-topic", 1)
+        before = self.cover_history()
+        self.renew_batch(5, check_sizes=True)
+        self.assertLess(len(self.cover_history()), len(before))
+        self.assertNotIn(2, [revision for revision, _ in self.cover_history()])
+        move("third-topic", "t1", 2)
+
+        self.committed(self.prepare("saved-before-move", "t1", submission="saved-move", send_op="send-saved-move"))
+        for key, quote in (("prepared-move", prepared_quote), ("saved-move", saved_quote)):
+            with self.subTest(submission=key):
+                sent = self.committed(self.command("message.send", {"submission_id": key},
+                                                   {"topic_id": "t1"}, op="send-" + key))
+                self.assertEqual(self.source({"kind": "message", "id": sent["message_id"]})["quotes"], [quote])
+
+    def test_intervening_commit_keeps_a_newly_quoted_revision(self):
+        self.committed(self.bind(self.root))
+        self.seed_automatic_history(1, 85)
+        self.renew_batch(1)
+        before = self.cover_history()
+        plan_in_read = day_cover_history.prepare
+
+        def quote_between_snapshot_and_delete(store, guard, runner_token):
+            plan = plan_in_read(store, guard, runner_token)
+            self.assertIsNotNone(plan)
+            self.save_cover_quote("racing-quote", self.opening, self.cover_quote(1))
+            return plan
+
+        with patch.object(day_cover_history, "prepare", side_effect=quote_between_snapshot_and_delete):
+            self.renew_batch(1)
+        self.assertEqual(self.cover_history(), before)
+        self.renew_batch(1)
+        after = [revision for revision, _ in self.cover_history()]
+        self.assertIn(1, after)
+        self.assertEqual(len(after), len(before) - day_cover_history.PRUNE_BATCH)
+
+    def test_unreadable_prune_snapshot_keeps_history_and_renews_the_runner(self):
+        self.committed(self.bind(self.root))
+        self.seed_automatic_history(1, 85)
+        self.save_cover_quote("legacy-draft", self.opening, self.cover_quote(2))
+        self.renew_batch(1)
+        before = self.cover_history()
+
+        with self.assertLogs("aim_next.day_cover_history", level="WARNING") as log:
+            for invalid_quotes in ("x", "[]"):
+                with self.subTest(quotes=invalid_quotes):
+                    with sqlite3.connect(str(self.path)) as db:
+                        db.execute("UPDATE drafts SET payload=json_set(payload,'$.quotes',?) WHERE id='legacy-draft'",
+                                   (invalid_quotes,))
+                    self.renew_batch(2)
+                    self.assertEqual(self.cover_history(), before)
+        self.assertEqual([record.getMessage() for record in log.records],
+                         ["Skipped day-cover cleanup because its reference snapshot could not be verified."])
+
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE drafts SET payload=json_set(payload,'$.quotes',json(?)) WHERE id='legacy-draft'",
+                       (json.dumps([self.cover_quote(2)]),))
+        self.renew_batch(1)
+        self.assertIn(2, [revision for revision, _ in self.cover_history()])
+        self.assertEqual(len(self.cover_history()), len(before) - day_cover_history.PRUNE_BATCH)
 
     def test_cli_selection_survives_restart_and_clear_retains_its_revision(self):
         profile = self.profile("owner")

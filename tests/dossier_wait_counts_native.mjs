@@ -79,6 +79,18 @@ try {
           await page.goto(origin + '/?topic=t1');
           const dossier = page.locator(`#messages .reply-stack[data-dossier="${preview}"]`);
           await dossier.getByRole('button', { name: 'Accept', exact: true }).waitFor();
+          for (const [method, flag, hide] of [
+            ['move-dossier-preview', 'bring_back', false],
+            ['trash-dossier-preview', 'trashed', true],
+          ]) {
+            await fixture.control({ method, root: preview, [flag]: hide });
+            await page.waitForFunction(() => document.querySelector('#outline-only-waiting')?.title === '2 questions · 2 to accept');
+            await page.locator('#participants [data-topic-team="agent-a"][data-agent-waiting="4"]').waitFor();
+            await fixture.control({ method, root: preview, [flag]: !hide });
+            await page.waitForFunction(() => document.querySelector('#outline-only-waiting')?.title === '2 questions · 3 to accept');
+            await page.locator('#participants [data-topic-team="agent-a"][data-agent-waiting="5"]').waitFor();
+            await dossier.getByRole('button', { name: 'Accept', exact: true }).waitFor();
+          }
           const recorded = await fixture.control({ method: 'record-dossier-preview-release', item });
           assert.equal(recorded.recorded, true);
           await dossier.getByText('Live in Release 9', { exact: true }).waitFor();

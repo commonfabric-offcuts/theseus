@@ -65,7 +65,7 @@ const mayWriteCards = (sheet, page) => sheet.current === page && sheet.showing &
 
 export function notebookSheetMenuItems(sheet, position, page = null) {
   if(position!=='afterImage'||!page)return [];
-  return [{key:'fullpage',label:'Open as a full page',glyph:'openpage',act:()=>{
+  return [{key:'fullpage',label:'Open page ›',glyph:'openpage',act:()=>{
     if(sheet.current===page)sheet.goBack(sheet.fullHref(page.item,page.mode));
   }}];
 }
@@ -77,8 +77,9 @@ export class NotebookSheet {
   // first message, true when in this page's Reader, false when its topic's page loads instead.
   // goBack(address): opens the page of Theseus at that address again. reads(): the PageReads that
   // records a read and answers the revision read before, or null. source(ref): a page at a revision.
-  constructor({ make, fullHref, openStack, goBack, reads = () => null, source = null, feed = null, doc = globalThis.document }) {
-    Object.assign(this, { make, fullHref, openStack, goBack, reads, source, feed, doc });
+  constructor({ make, fullHref, openStack, goBack, popOut, closeDeleted, read,
+    reads = () => null, source = null, feed = null, dockable = Boolean(feed), doc = globalThis.document }) {
+    Object.assign(this, { make, fullHref, openStack, goBack, popOut, closeDeleted, read, reads, source, feed, dockable, doc });
     this.listening = new AbortController();
     this.docked = false; this.dockWanted = notebookDockWanted();
     this.wide = globalThis.matchMedia?.('(min-width: 1280px)');
@@ -92,6 +93,7 @@ export class NotebookSheet {
     this.reader = doc.getElementById('reader');
     // current: the page shown or last shown. leaving: pages let go whose writing is still on its way, by id.
     this.current = null; this.leaving = new Map(); this.showing = false; this.place = null; this.aside = null; this.serial = 0;
+    this.boundPages = new WeakSet();
     const node = (tag, className, text) => { const n = doc.createElement(tag); if (className) n.className = className; if (text !== undefined) n.textContent = text; return n; };
     this.node = node;
     this.root = node('section', 'notebook-sheet'); this.root.hidden = true; this.root.setAttribute('aria-labelledby', 'notebook-sheet-title');
@@ -117,12 +119,22 @@ export class NotebookSheet {
     this.closer.onclick = () => this.close();
     this.dockButton = node('button', 'sheet-glyph notebook-sheet-dock'); this.dockButton.type = 'button';
     this.dockButton.append(glyph('layout', doc)); this.dockButton.onclick = () => this.setDocked(!this.docked);
-    this.actions.append(this.newButton, this.dockButton, this.closer);
+    this.popButton = control('Pop out into a window', null, () => this.popOut?.(this.current));
+    this.popButton.textContent = '⧉';
+    this.popButton.classList.add('notebook-sheet-pop');
+    this.popButton.addEventListener('mousedown', event => event.preventDefault());
+    this.actions.append(this.newButton, this.dockButton, this.popButton, this.closer);
     this.head.append(this.heading, this.actions);
     this.body = node('div', 'notebook-sheet-pages');
     this.root.append(this.head, this.body);
     this.paintDock();
     this.dialog.append(this.root);
+    if (typeof ResizeObserver === 'function') {
+      this.headingResize = new ResizeObserver(() => this.queueSaveTimeFit());
+      this.headingResize.observe(this.heading);
+      this.headingResize.observe(this.title);
+      this.headingResize.observe(this.saved);
+    }
     this.pane = { host: this.dialog, active: () => this.showing && this.docked,
       focus: () => {
         if (!this.showing || !this.docked || !this.current) return false;
@@ -163,13 +175,15 @@ export class NotebookSheet {
     globalThis.addEventListener('pagehide', () => { for (const page of this.pages()) this.keepWriting(page); }, { signal: this.listening.signal });
   }
   pages() { return [...(this.current ? [this.current] : []), ...this.leaving.values()]; }
-  canDock() { return Boolean(!this.fullScreen && this.feed && this.wide?.matches); }
+  canDock() { return Boolean(!this.fullScreen && this.dockable && this.wide?.matches); }
   paintDock() {
     this.dockButton.hidden = !this.canDock(); this.dockButton.setAttribute('aria-pressed', String(this.docked));
+    this.popButton.hidden = !this.current || this.fullScreen || !this.popOut;
     const layout = 'Side by side';
     this.dockButton.title = layout; this.dockButton.setAttribute('aria-label', layout);
     this.dialog.classList.toggle('notebook-docked', this.docked);
     this.doc.body.classList.toggle('notebook-docked', this.docked);
+    this.queueSaveTimeFit();
   }
   setDocked(wanted, remember = true) {
     if (remember) { this.beside = false; this.dockWanted = Boolean(wanted); keep(DOCKED, this.dockWanted); }
@@ -207,7 +221,14 @@ export class NotebookSheet {
     return false;
   }
   // Unsaved writing on this device that a load would leave behind (the page's guard).
-  holds() { return this.pages().some(page => Boolean(page.writing?.journalPending || page.writing?.journalError)); }
+  holds() {
+    return this.pages().some(page => Boolean(page.hasPendingRename || page.writing?.journalPending || page.writing?.journalError));
+  }
+  async keepRenames() {
+    const page = this.current;
+    if (page?.hasPendingRename && !await page.endRename(true, { focus: false }))
+      throw Error('Keep this page open until the Notebook title is safely saved.');
+  }
   // A new commit: the page showing is read again; a page closed or let go is not, but writing of its own that
   // Core has not confirmed still goes (a save that went unanswered goes again once the feed is back).
   async followed(page) {
@@ -231,27 +252,42 @@ export class NotebookSheet {
       const host = this.node('section', 'deck-page notebook-sheet-page'); host.setAttribute('aria-label', 'Notebook page');
       const header = { eyebrow: this.node('span'), title: this.node('span'), description: this.node('span') };
       page = this.make(id, host, header, '-sheet', () => this.revised(page));
-      page.inNotebookSheet=true;
-      page.menuCurrent=()=>this.showing&&this.current===page;
-      page.menuExtras = position => notebookSheetMenuItems(this, position, page);
-      page.surfaceChanged = () => this.paintHeader(page);
-      page.presentStatus = (words, state, again) => this.presentStatus(page, words, state, again);
-      page.keyScope = target => !this.docked || this.dialog.contains(target);
-      page.leavePane = way => this.showing && this.docked && panes.step('notebook', way, this.doc);
-      page.sheetTitle = header.title;
       page.changes = this.node('div', 'notebook-sheet-changes'); page.changes.hidden = true;
       host.prepend(page.changes);
-      // A bubble that opens a reply stack sets the page aside and opens the stack; the page comes back after.
-      host.addEventListener('click', event => {
-        const link = event.target.closest?.('a.deck-bubble');
-        if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        const query = new URL(link.href, globalThis.location.href).searchParams, topicId = query.get('topic'), messageId = query.get('message');
-        if (!topicId || !messageId) return;
-        event.preventDefault(); event.stopPropagation();
-        if (this.docked) this.openInFeed(topicId, messageId); else this.setAside(topicId, messageId);
-      }, true);
+      this.bindPage(page);
     }
     return { page, first };
+  }
+  bindPage(page) {
+    page.host.classList.remove('notebook-window-page');
+    page.more.classList.remove('floating-window-action');
+    page.more.onclick = () => page.openPageMenu();
+    page.host.insertBefore(page.keys, page.list);
+    page.inNotebookSheet = true;
+    page.keepOutsideFocus = false;
+    if (this.read) page.read = this.read;
+    if (this.closeDeleted) page.closeDeleted = this.closeDeleted;
+    page.menuCurrent = () => this.showing && this.current === page;
+    page.menuExtras = position => notebookSheetMenuItems(this, position, page);
+    page.surfaceChanged = () => this.paintHeader(page);
+    page.presentStatus = (...args) => this.presentStatus(page, ...args);
+    page.revisionShown = () => this.revised(page);
+    page.retryPageRead = () => this.readPage(page, this.serial);
+    page.keyScope = target => !this.docked || this.dialog.contains(target);
+    page.leavePane = way => this.showing && this.docked && panes.step('notebook', way, this.doc);
+    page.sheetTitle = page.header.title;
+    if (this.boundPages.has(page)) return;
+    this.boundPages.add(page);
+    // Only the current sheet owns a card's reply link, including after a page moves to a window.
+    page.host.addEventListener('click', event => {
+      if (!this.showing || this.current !== page) return;
+      const link = event.target.closest?.('a.deck-bubble');
+      if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const query = new URL(link.href, globalThis.location.href).searchParams, topicId = query.get('topic'), messageId = query.get('message');
+      if (!topicId || !messageId) return;
+      event.preventDefault(); event.stopPropagation();
+      if (this.docked && this.feed) this.openInFeed(topicId, messageId); else this.setAside(topicId, messageId);
+    }, { capture: true, signal: page.listening.signal });
   }
   async appendNote(id, job) {
     const { page } = this.obtain(id);
@@ -266,7 +302,8 @@ export class NotebookSheet {
   }
 
   // opener: what takes the focus back on close. write: 'new' opens the first card of an empty page.
-  async open(id, { opener = null, write = null, mode = null, beside = false, card = null, initialSource = null, fullScreen = false } = {}) {
+  async open(id, { opener = null, write = null, mode = null, beside = false, card = null,
+    initialSource = null, fullScreen = false, adopted = null } = {}) {
     if (!this.dialog) return false;
     this.swipe?.reset();
     const serial = ++this.serial;
@@ -277,8 +314,9 @@ export class NotebookSheet {
     if (!this.showing && !this.place) this.place = { x: globalThis.scrollX, y: globalThis.scrollY, opener: opener ?? this.doc.activeElement };
     // Opening from the Notebook shut, the page grows out of its row in the right rail, measured before the
     // Notebook takes the rail's place (prototype, paper-flight.mjs).
-    const growFrom = !this.dialog.open ? rowRect(this.doc, id) : null;
-    const { page, first } = this.obtain(id);
+    const growFrom = !adopted && !this.dialog.open ? rowRect(this.doc, id) : null;
+    const { page, first } = adopted ? { page: adopted, first: false } : this.obtain(id);
+    if (adopted) this.bindPage(page);
     this.openId = id;
     if (this.current && this.current !== page) this.letGo(this.current);
     if (!page.host.isConnected) this.body.append(page.host);
@@ -293,11 +331,19 @@ export class NotebookSheet {
     this.setDocked(!fullScreen && (this.beside || this.dockWanted) && this.canDock(), false);
     if (!this.dialog.open) this.dialog.showModal();
     if (growFrom && !fullScreen) openFrom(this.doc, growFrom);
+    if (adopted) {
+      this.focus(page, false);
+      this.restoreScroll(page);
+      if (page.readAt === undefined) this.readPage(page, serial, false);
+      else this.revised(page);
+      return true;
+    }
     const kept = first ? take(WRITING + id) : null;
     page.readAt = undefined;
     let loaded = false;
     try { loaded = await page.load(initialSource); } catch (error) { page.say?.(`${error.message} The page could not be read.`, 'attention'); }
     if (serial !== this.serial || this.current !== page || !this.showing) return loaded;
+    this.paintHeader(page);
     if (mode) page.switchView(mode);
     if (mode === 'cards') { page.picked = 0; page.paint(); }
     if (card && loaded) page.pickCardId(card);
@@ -307,6 +353,18 @@ export class NotebookSheet {
     else this.focus(page, first);
     if (loaded) this.readPage(page, serial);
     return loaded;
+  }
+  detach(page) {
+    if (this.current !== page) return false;
+    if (this.showing) this.keep(page);
+    this.current = null;
+    this.serial++;
+    this.dialog.close();
+    this.closed();
+    this.status.remove();
+    page.host.remove();
+    page.more.remove();
+    return true;
   }
   async release(id) {
     const page = this.current?.item === id ? this.current : this.leaving.get(id);
@@ -388,7 +446,7 @@ export class NotebookSheet {
     }
     page.host.hidden = false;
     // The cards' and the writing's own scroll places, kept while the page was closed.
-    if (page.kept) { page.host.scrollTop = page.kept.host; page.text.scrollTop = page.kept.text; }
+    this.restoreScroll(page);
   }
   pageChoice(key) {
     const page = this.current, w = page?.writing;
@@ -400,6 +458,7 @@ export class NotebookSheet {
   paintHeader(page) {
     if (this.current !== page) return;
     const w = page.writing, available = Boolean(w?.pageState) && !w.closed && !w.deleted;
+    this.popButton.disabled = !available || Boolean(page.openingLoad);
     this.renameButton.hidden = this.fullScreen || !available || page.readOnly;
     this.newButton.hidden = !available || page.mode !== 'cards' || page.readOnly;
     this.newButton.disabled = Boolean(w?.actionRunning || w?.actionPending);
@@ -410,6 +469,7 @@ export class NotebookSheet {
     this.starButton.title = name; this.starButton.setAttribute('aria-label', name);
     this.starButton.setAttribute('aria-pressed', String(starred));
     this.starButton.replaceChildren(glyph(starred ? 'starred' : 'star', this.doc));
+    this.queueSaveTimeFit();
   }
   presentStatus(page, words, state, again) {
     // The timestamp is the confirmation observed this visit, as on the full page.
@@ -434,8 +494,29 @@ export class NotebookSheet {
       if (time) { time.classList.add('save-time'); nodes.push(time); }
     }
     this.saved.replaceChildren(...nodes);
+    this.queueSaveTimeFit();
+  }
+  queueSaveTimeFit() {
+    if (this.saveTimeFrame != null || this.listening.signal.aborted) return;
+    this.saveTimeFrame = globalThis.requestAnimationFrame?.(() => {
+      this.saveTimeFrame = null;
+      this.fitSaveTime();
+    });
+  }
+  fitSaveTime() {
+    const time = this.saved.querySelector('time');
+    if (!time) return;
+    time.hidden = false;
+    const words = this.current?.titleControl;
+    if (!this.showing || !this.docked || !words || !this.title.contains(words)) return;
+    // Reserve the whole short title, or about sixteen average-width letters.
+    const reserve = 8 * parseFloat(globalThis.getComputedStyle(this.title).fontSize);
+    time.hidden = words.clientWidth < Math.min(words.scrollWidth, reserve);
   }
   keep(page) { page.kept = { host: page.host.scrollTop, text: page.text.scrollTop }; }
+  restoreScroll(page) {
+    if (page.kept) { page.host.scrollTop = page.kept.host; page.text.scrollTop = page.kept.text; }
+  }
   // A page replaced by another: out of the sheet at once, its card box kept for its next opening, and closed once
   // its writing has gone to Core (or failed to, the device copy holding it). Opened again before that, it is the same.
   letGo(page) {
@@ -477,8 +558,12 @@ export class NotebookSheet {
   // they last read shows above the cards. A read Core did not record says so there, and the page keeps its light.
   async readPage(page, serial, opening = true) {
     const reads = this.reads(), source = page.writing?.base?.source;
-    // live: still the page shown and, for a later revision, still the revision shown (a newer one is read by its own call).
-    const live = () => serial === this.serial && this.current === page && this.showing && (opening || page.writing?.base?.source === source);
+    // A read started on this sheet still belongs to the same page after a handoff.
+    const live = () => {
+      const sameSource = page.writing?.base?.source === source;
+      return serial === this.serial && this.current === page && this.showing && (opening || sameSource) ||
+        page.menuCurrent?.() && sameSource && page.readAt === source?.source_ref.revision;
+    };
     if (opening) { page.changes.hidden = true; page.changes.replaceChildren(); }
     if (!reads || !source) return;
     page.readAt = source.source_ref.revision;
@@ -608,6 +693,8 @@ export class NotebookSheet {
     if (panes.notebook === this.pane) panes.notebook = null;
     if (this.showing) panes.things?.setNotebookPage?.(null);
     this.listening.abort(); this.showing = false;
+    this.headingResize?.disconnect();
+    if (this.saveTimeFrame != null) globalThis.cancelAnimationFrame(this.saveTimeFrame);
     this.wide?.removeEventListener('change', this.resized); this.still?.abort();
     this.docked = false; this.paintDock();
     if (this.dialog.open) this.dialog.close();

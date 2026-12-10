@@ -250,9 +250,12 @@ class Covers:
         counts = {}
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
-            if root in live and not any(
-                    (wait.get("actor_id") or owner) == actor and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
-                    and not preview_wait(wait, value["payload"], root, owner) for wait in value["waiting"]):
+            payload = value["payload"]
+            if (actor == owner and payload and not payload.get("done")
+                    and not any((wait.get("actor_id") or owner) == actor
+                                and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
+                                and not preview_wait(wait, payload, root, owner) for wait in value["waiting"])
+                    and (root in live or self._payload_wait_hidden(db, actor, root, payload.get("seq")))):
                 continue
             counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
@@ -349,6 +352,16 @@ class Covers:
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
+    def _payload_wait_hidden(self, db, actor, root, source_seq):
+        """Use this reader's Trash state and, otherwise, the delivery's archive boundary."""
+        if (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+            return True
+        if source_seq is None:
+            return False
+        aside = self._act_value(db, root, "aside", actor) or {}
+        through = aside.get("through")
+        return through is not None and source_seq <= through and not aside.get("keep")
+
     def _waiting_cover_sources(self, db, actor, row, value, *, live, public_only):
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner else None
@@ -375,6 +388,7 @@ class Covers:
         if payload and not live and not payload.get("done") and row["private_to"] is None:
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
+                    and not self._payload_wait_hidden(db, actor, root, source["seq"])
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",
                                    (source["id"],)).fetchone() is None):
                 authors.setdefault(source["author_id"], {}).setdefault(source["id"], (source, {}, payload))
@@ -638,6 +652,9 @@ class Covers:
         if value["payload"] is not None and changes_cover and (section_patch is None or "payload" in fields):
             payload = value["payload"]
             if "payload" in fields:
+                if payload["message_id"] == message["id"] and actor == message["author_id"]:
+                    raise Refusal("PAYLOAD_SELF", "Use --settled to close this dossier. "
+                                                  "For acceptance, point --from at the reply that delivered it.")
                 payload = dict(payload, seq=self._cover_payload(db, actor, message, payload["message_id"])["seq"])
                 if payload["link"] is not None:
                     workspace = self._topic(db, actor, message["topic_id"])["workspace_id"]
@@ -733,8 +750,11 @@ class Covers:
             value = values[index]
             entry = value.get("revision_entry")
             if entry is None:
-                before = stored_value(values[index + 1] if index + 1 < len(rows) else None)
-                entry = {"changed_fields": changed_cover_fields(before, stored_value(value))}
+                contiguous = index + 1 < len(rows) and rows[index + 1]["revision"] == row["revision"] - 1
+                changed = changed_cover_fields(stored_value(values[index + 1]), stored_value(value)) if contiguous else []
+                if row["revision"] == 1:
+                    changed = changed_cover_fields(stored_value(None), stored_value(value))
+                entry = {"changed_fields": changed}
             return dict(entry, revision=row["revision"], at_ms=row["at_ms"], by=row["actor_id"])
 
         return _bounded_page({"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root},
@@ -748,7 +768,7 @@ class Covers:
         root = message["id"]
         rows = db.execute(
             "SELECT revision,value FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' "
-            "AND revision<=? ORDER BY revision DESC LIMIT 2", (root, revision),
+            "AND revision IN (?,?) ORDER BY revision DESC", (root, revision, revision - 1),
         ).fetchall()
         if not rows or rows[0]["revision"] != revision:
             raise Refusal("COVER_REVISION_NOT_FOUND", "This cover revision is unavailable")
@@ -777,7 +797,13 @@ class Covers:
         before, after = words(rows[1] if len(rows) == 2 else None), words(rows[0])
         # A stored wait or payload can carry message, actor and answer references.
         # Expose only the authored cover words of the permitted dossier.
-        fields = [{"field": key, "before": before[key], "after": value}
-                  for key, value in after.items() if before[key] != value]
-        return {"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root,
-                "revision": revision, "fields": fields}
+        answer = {"instance_id": self.instance_id, "topic_id": message["topic_id"], "root_id": root, "revision": revision}
+        if revision > 1 and len(rows) == 1:
+            entry = json.loads(rows[0]["value"]).get("revision_entry") or {}
+            answer["before_available"] = False
+            answer["fields"] = [{"field": key, "before": None, "after": after[key]}
+                                for key in entry.get("changed_fields", ()) if key in after]
+        else:
+            answer["fields"] = [{"field": key, "before": before[key], "after": value}
+                                for key, value in after.items() if before[key] != value]
+        return answer

@@ -6,7 +6,7 @@ import re
 import sqlite3
 import uuid
 
-from . import codex_quota, delivery, machine_health, owner_signal, queue_wake
+from . import codex_quota, day_cover_history, delivery, machine_health, owner_signal, queue_wake
 from .authority import RunnerGuard
 from .contract import LIMITS, StoreError, Refusal
 from .database_contention import WriteHold, read_refusals
@@ -172,7 +172,7 @@ def _usage(value):
 
 
 class Runner:
-    def _effect(self, guard, action, *, content_unchanged=False):
+    def _effect(self, guard, action, *, content_unchanged=False, prepare=None):
         from .store import _connect
         if (not isinstance(guard, RunnerGuard) or guard.binding != dict(self.binding, instance_id=self.instance_id, db_path=str(self.path))):
             raise RunnerError("INVALID_GUARD", "Use the actual held guard for this authority")
@@ -181,6 +181,7 @@ class Runner:
         commit_started = False
         hold = WriteHold()
         try:
+            prepared = prepare() if prepare is not None else None
             try:
                 db, _ = _connect(self.path, write=True)
             except (OSError, KeyboardInterrupt) as error:
@@ -194,7 +195,7 @@ class Runner:
             guard.verify()
             self._check_instance(db)
             now = delivery._now_ms()
-            result, changed = action(db, now)
+            result, changed = action(db, now, prepared) if prepare is not None else action(db, now)
             if changed:
                 # What is red may have changed with this act (health.py).
                 self._health_commit(db, now, content_unchanged=content_unchanged)
@@ -288,7 +289,7 @@ class Runner:
     def renew_runner(self, guard, runner_token, lease_ms=30000):
         _bounded(lease_ms, 1000, 120000, "lease_ms")
         refused = read_refusals(self.path)
-        def action(db, now):
+        def action(db, now, prune_plan=None):
             state = self._runner_state(db)
             ownership = self._ownership(state, guard, runner_token, now)
             if ownership != "running":
@@ -297,10 +298,13 @@ class Runner:
             claim = db.execute("SELECT claim_until_ms FROM recipient_schedule INDEXED BY active_claim_end WHERE claim_token IS NOT NULL ORDER BY claim_until_ms DESC LIMIT 1").fetchone()
             if claim and claim[0] > until:
                 raise RunnerError("LEASE_TOO_SHORT", "The singleton must outlast every outstanding claim", retryable=True)
+            day_cover_history.prune(self, db, prune_plan)
             db.execute("UPDATE runner_state SET lease_until_ms=? WHERE id=1", (until,))
             self._tick_audit_handoffs(db, now)
-            self._tick_day_cover(db, now, refused)
+            self._tick_day_cover(db, now, refused, runner=state)
             return {"status": "renewed", "lease_until_ms": until}, True
+        if getattr(self, "_day_cover_pruning", False):
+            return self._effect(guard, action, prepare=lambda: day_cover_history.prepare(self, guard, runner_token))
         return self._effect(guard, action)
 
     def publish_queue_hosted_routes(self, guard, runner_token, recipients, live_revision=None):
@@ -897,17 +901,32 @@ class Runner:
         due_ms has not yet come by Core's clock."""
         _bounded(due_ms, 0, 9223372036854775807, "due_ms")
         from .store import _connect
+        from . import owner_wait_notices
         try:
             with self._authority.shared() as fence:
                 db, _ = _connect(self.path, write=True)
                 try:
+                    now = delivery._now_ms()
+                    notice = self._read_owner_wait_notices(db, fence, now) if due_ms <= now else None
                     db.execute("BEGIN IMMEDIATE")
                     fence.verify()
                     self._check_instance(db)
                     now = delivery._now_ms()
+                    advanced_notice = posted_notice = False
+                    if notice is not None and due_ms <= now:
+                        snapshot, owner_due, drafts = notice
+                        if owner_due <= now and owner_wait_notices.deadline(db) == owner_due:
+                            # A change to a wait or its audience invalidates the whole draft.
+                            # Retry through the same Health clock without projecting under this lock.
+                            if self._commit_seq(db) == snapshot:
+                                posted_notice = self._publish_owner_wait_notices(db, drafts)
+                                owner_wait_notices.schedule(db, now + owner_wait_notices.DAY_MS)
+                            else:
+                                owner_wait_notices.schedule(db, now + 1000)
+                            advanced_notice = True
                     if due_ms > now:
                         status = "early"
-                    elif self._health_commit(db, now, always=False):
+                    elif self._health_commit(db, now, always=advanced_notice, owner_notice_posted=posted_notice):
                         db.commit()
                         status = "settled"
                     else:
