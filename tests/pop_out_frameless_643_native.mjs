@@ -69,10 +69,10 @@ try {
       const author = coverRootCard.locator(':scope > .message-author');
       await author.hover();
       const toolbar = page.getByRole('toolbar', { name: 'This message' });
-      const pop = toolbar.getByRole('button', { name: 'Pop out message' });
+      const pop = coverRootCard.locator('.message-reactions').getByRole('button', { name: 'Pop out message', exact: true });
       await pop.waitFor();
       assert.equal(await pop.getAttribute('title'), 'Pop out (drag the header too)');
-      assert.equal(await pop.evaluate(node => node.nextElementSibling.dataset.act), 'more');
+      assert.equal(await toolbar.getByRole('button', { name: 'Pop out message' }).count(), 0);
       assert.equal(await author.locator('.message-pop-out').count(), 0);
       const dossier = stack.locator(':scope > .stack-tools');
       assert.equal(await dossier.getByRole('button', { name: 'Pop out message' }).count(), 1);

@@ -81,8 +81,8 @@ try {
           assert.ok(Math.abs(placed.y + box.height / 2 - (y + 85)) <= 2, 'the author row keeps the vertical grab point');
         } else {
           await header.hover();
-          const toolbar = page.getByRole('toolbar', { name: 'This message' });
-          await toolbar.getByRole('button', { name: 'Pop out message' }).click();
+          await page.locator(`#messages .message-card[data-id="${id}"]`)
+            .getByRole('button', { name: 'Pop out message', exact: true }).click();
         }
         const floated = panel.locator(`[data-floating-root][data-id="${id}"]`);
         await floated.waitFor();
@@ -140,7 +140,8 @@ try {
       await cover.waitFor({ state: 'detached' });
       const parentHeader = page.locator(`#messages .message-card[data-id="${root}"] .message-author`);
       await parentHeader.hover();
-      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      await page.locator(`#messages .message-card[data-id="${root}"]`)
+        .getByRole('button', { name: 'Pop out message', exact: true }).click();
       const parentWindow = page.locator(`[data-window-message="${root}"]`);
       await parentWindow.waitFor();
       await parentWindow.locator(`.message-card[data-id="${last}"]`).waitFor();

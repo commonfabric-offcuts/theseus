@@ -25,6 +25,11 @@ export function edges(box) {
   box.dataset.more = above && below ? 'both' : above ? 'above' : below ? 'below' : 'none';
 }
 
+function clipsVertically(box) {
+  return box.scrollHeight > box.clientHeight + 1 &&
+    box.ownerDocument.defaultView.getComputedStyle(box).overflowY !== 'visible';
+}
+
 export class CardScroll {
   // press: the page's PressHold, which a redraw of the words waits on.
   constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint() }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.loading = new WeakMap(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
@@ -100,7 +105,7 @@ export class CardScroll {
     const preview = card?.querySelector(':scope > .message-preview');
     if (card?.dataset.dossierEnd === 'true' && (!item?.preview || card.dataset.whole === 'shown')) return false;
     return Boolean(preview?.getBoundingClientRect().height && card.dataset.full !== 'shown' &&
-      ((item?.preview && card.dataset.whole !== 'shown') || card.scrollHeight > card.clientHeight + 1 || preview.scrollHeight > preview.clientHeight + 1));
+      ((item?.preview && card.dataset.whole !== 'shown') || clipsVertically(card) || clipsVertically(preview)));
   }
   async showFull(card, item, current = () => true) {
     if (!card || !item) return false;

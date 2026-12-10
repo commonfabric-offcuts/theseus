@@ -28927,57 +28927,12 @@
   },
   {
    "item": 473,
-   "act": "The message bar offers Show full message only on a message its card cuts off",
-   "break": [
-    [
-     "web/message-menu.mjs",
-     "full.hidden = card.hidden || !this.clipped(card, item);",
-     "full.hidden = card.hidden;"
-    ]
-   ],
-   "check": {
-    "native": "reading",
-    "case": "the message bar's Reply is a glyph"
-   }
-  },
-  {
-   "item": 473,
    "act": "The message bar's Show full message shows the message whole in its card",
    "break": [
     [
      "web/message-menu.mjs",
      "if (name === 'full') return Promise.resolve(this.showFull(card, item))",
      "if (name === 'full') return Promise.resolve(null)"
-    ]
-   ],
-   "check": {
-    "native": "reading",
-    "case": "the message bar's Reply is a glyph"
-   }
-  },
-  {
-   "item": 473,
-   "act": "The message bar's Fold folds the message for the reader in Core, and Unfold unfolds it",
-   "break": [
-    [
-     "web/message-menu.mjs",
-     "if (name === 'fold') return this.fold(item);",
-     "if (name === 'fold') return;"
-    ]
-   ],
-   "check": {
-    "native": "reading",
-    "case": "the message bar's Reply is a glyph"
-   }
-  },
-  {
-   "item": 473,
-   "act": "The message bar's Fold says Unfold on a folded message",
-   "break": [
-    [
-     "web/message-menu.mjs",
-     "const words = folding === 'unfold' ? 'Unfold' : 'Fold';",
-     "const words = 'Fold';"
     ]
    ],
    "check": {
@@ -29249,51 +29204,6 @@
    "check": {
     "native": "reading",
     "case": "a star in a message's header"
-   }
-  },
-  {
-   "item": 473,
-   "act": "The message bar keeps to one row in the window: at 320 pixels a go-ahead ask its card cuts off puts Fold behind its ⋯",
-   "break": [
-    [
-     "web/message-menu.mjs",
-     "      if (!button.hidden) { button.hidden = true; this.behind.add(button); }\n",
-     ""
-    ]
-   ],
-   "check": {
-    "native": "reading",
-    "case": "go-ahead ask's bar keeps every button"
-   }
-  },
-  {
-   "item": 473,
-   "act": "What the message bar put behind its ⋯ comes back once there is room again",
-   "break": [
-    [
-     "web/message-menu.mjs",
-     "    for (const button of this.behind) button.hidden = false;\n",
-     ""
-    ]
-   ],
-   "check": {
-    "native": "reading",
-    "case": "go-ahead ask's bar keeps every button"
-   }
-  },
-  {
-   "item": 473,
-   "act": "Where there is room the message bar puts nothing behind its ⋯",
-   "break": [
-    [
-     "web/message-menu.mjs",
-     "      if (this.bar.offsetWidth <= room) return;",
-     "      if (this.bar.offsetWidth <= room - 1000) return;"
-    ]
-   ],
-   "check": {
-    "native": "reading",
-    "case": "go-ahead ask's bar keeps every button"
    }
   },
   {
@@ -33662,6 +33572,81 @@
    ],
    "check": {
     "python": "test_tools_check_mac_install.py"
+   }
+  },
+  {
+   "item": 796,
+   "act": "Show all appears on a cut-off middle card in the bottom row",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     " && this.clipped(card, item);",
+     ";"
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "show-all-visibility"
+   }
+  },
+  {
+   "item": 796,
+   "act": "Show all expands the card in place",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "Promise.resolve(this.showFull(card, item)).then(() => {",
+     "Promise.resolve(false).then(() => {"
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "show-all-expansion"
+   }
+  },
+  {
+   "item": 796,
+   "act": "Pop out opens the message window from the bottom row",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "      this.popOut?.(item.id);\n",
+     ""
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "pop-out"
+   }
+  },
+  {
+   "item": 796,
+   "act": "A touch on a fine-pointer desktop hides Pop out",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "doc.documentElement.toggleAttribute('data-touch-card-tools', touch);",
+     "doc.documentElement.toggleAttribute('data-touch-card-tools', false);"
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "touch-pop-out"
+   }
+  },
+  {
+   "item": 796,
+   "act": "An image finishing its load remeasures Show all",
+   "break": [
+    [
+     "web/message-menu.mjs",
+     "    doc.addEventListener('load', event => {\n      const entry = this.entryOf(event.target);\n      if (entry) refreshTools(entry);\n    }, true);",
+     ""
+    ]
+   ],
+   "check": {
+    "native": "card-bottom-tools",
+    "case": "late-image"
    }
   }
  ]
