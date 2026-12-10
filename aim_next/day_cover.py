@@ -376,6 +376,7 @@ class DayCover:
                 pass
 
     def _tick_day_cover(self, db, now, refused=0, *, runner_token):
+        self._day_cover_pruning = False
         row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
         if row is None:
             return
@@ -383,6 +384,7 @@ class DayCover:
         previous = _selection(db, workspace_id)
         if not previous.get("message_id") or self._closed(db, workspace_id):
             return
+        self._day_cover_pruning = True
         selection = dict(previous)
         disk = machine_health.disk_warning(machine_health.read(db), now, include_cleanup=True)
         busy = "The database was briefly busy and turned reads away." if refused else None
