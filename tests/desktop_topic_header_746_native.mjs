@@ -161,6 +161,9 @@ try {
       await done.waitFor({ state: 'hidden' });
       assert.equal(await fixture.control({ method: 'desktop-header-state' }), 'done');
 
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      await bar.waitFor();
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator('.topic-header-bar[data-phone]').waitFor();
       await page.locator('.topic-header .topic-header-roster').waitFor();
@@ -177,9 +180,9 @@ try {
       await sourceCard(crossed.oldest).waitFor({ state: 'attached' });
       await sourceCard(crossed.newer).waitFor({ state: 'attached' });
       await waiting.getByText('2 for you', { exact: true }).click();
-      const focused = page.locator('#messages [data-id]:focus');
+      const focused = page.locator('#messages [data-cover-wait-source]:focus');
       await focused.waitFor();
-      const focusedWait = await focused.getAttribute('data-id');
+      const focusedWait = await focused.getAttribute('data-cover-wait-source');
       assert.equal(focusedWait, crossed.oldest, 'The aggregate jumps to the older source in the newer dossier.');
       assert.deepEqual(errors, []);
       results.push({ colorScheme, layout, before, after, crossedWait: { expected: crossed.oldest, focused: focusedWait } });
