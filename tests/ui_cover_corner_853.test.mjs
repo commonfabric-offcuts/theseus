@@ -64,15 +64,14 @@ test('853 waits render Markdown while preserving source links, explicit answers 
   assert.equal(words.querySelector('code').text, 'Saturday');
   assert.equal(words.querySelector('a'), null);
   assert.equal(sheet.querySelector('.cover-wait-link').href, 'https://example.test/date');
-  assert.match(sheet.querySelector('.topic-state').href, /message=source/);
-  assert.equal(sheet.querySelector('.cover-note').text, 'Waiting for your answer.');
+  assert.match(sheet.querySelector('.cover-wait-reply').href, /message=source/);
   assert.equal(waitWords({ text: 'Legacy wait', default: null }), 'Waiting for an answer.');
   assert.equal(waitWords({ options: ['Friday', 'Saturday'], default: 'Friday', reason: 'Already booked' }), 'Options: Friday | Saturday · Default: Friday. · Already booked');
   assert.match(coverPills(f.doc, value, f.context).querySelector('.pill-waits').title, /Waiting for your answer\./);
   assert.equal(JSON.stringify(value), before);
 });
 
-test('a projected met wait keeps its existing text, source link and row when its status changes', t => {
+test('a projected met wait leaves the block, keeps its source, and retains the other pending row', t => {
   const { doc, cover, context } = fixture(t);
   const first = { text: 'Prepare **item:407**.', default: 'Keep the current plan', message_id: 'source' };
   const second = { text: 'Confirm the date.', default: null, message_id: 'other' };
@@ -80,15 +79,14 @@ test('a projected met wait keeps its existing text, source link and row when its
   const updated = { ...base, waiting: [{ ...first, met: true }, second] };
   const sheet = coverSheet(doc, base, context);
   const [row, other] = sheet.querySelectorAll('.cover-wait');
-  const source = row.children[0], words = row.querySelector('.cover-words'), note = row.querySelector('.cover-note');
-  assert.equal(source.text, 'Waits on you');
+  assert.match(row.querySelector('.cover-wait-reply').href, /message=source/);
   assert.equal(coverSheet(doc, updated, context, sheet), sheet);
-  assert.deepEqual(sheet.querySelectorAll('.cover-wait'), [row, other]);
-  assert.equal(row.querySelector('.cover-wait-met'), source);
-  assert.equal(source.querySelector('.pill-words').text, 'Met');
-  assert.match(source.href, /message=source/);
-  assert.equal(row.querySelector('.cover-words'), words);
-  assert.equal(row.querySelector('.cover-note'), note);
+  assert.equal(sheet.querySelector('.cover-reader-waits').querySelector('.cover-wait'), other);
+  assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 1');
+  const met = sheet.querySelector('.cover-wait-met');
+  assert.equal(met.querySelector('.pill-words').text, 'Met');
+  assert.match(met.href, /message=source/);
+  assert.equal(met.parent.querySelector('.cover-words').text, row.querySelector('.cover-words').text);
   assert.match(copyOfCover(sheet)(), /Met: Prepare \*\*item:407\*\*\. \(default: Keep the current plan\)/);
   const pills = coverPills(doc, updated, context);
   assert.match(pills.querySelector('.cover-wait-met').href, /message=source/);
@@ -96,8 +94,8 @@ test('a projected met wait keeps its existing text, source link and row when its
   assert.equal(pending.querySelector('.pill-words').text, 'waits on you');
   assert.match(pending.href, /message=other/);
   coverSheet(doc, base, context, sheet);
-  assert.equal(row.children[0], source);
-  assert.equal(source.text, 'Waits on you');
+  assert.equal(sheet.querySelector('.cover-wait-block-title').text, 'Waits on you · 2');
+  assert.equal(sheet.querySelectorAll('.cover-wait')[1], other);
 });
 
 test('853 moved refresh keeps an interrupted request and retries its exact envelope', async t => {

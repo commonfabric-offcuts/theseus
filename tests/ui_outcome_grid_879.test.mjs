@@ -228,7 +228,7 @@ test('879 source layout gives the rail space back and fits four or more cards at
   const grid = styles(['.outcome-topic-grid']), pattern = /^repeat\(auto-fit,minmax\(min\(100%,([\d.]+)rem\),1fr\)\)$/;
   assert.match(grid['grid-template-columns'], pattern, 'columns fit the available width');
   const minimum = +grid['grid-template-columns'].match(pattern)[1] * 16, gap = parseFloat(grid.gap) * 16;
-  const main = styles(['main']), padding = main.padding.match(/clamp\(([\d.]+)rem,([\d.]+)vw,([\d.]+)rem\)/);
+  const main = styles(['main']), padding = resolve(main.padding, main).match(/clamp\(([\d.]+)rem,([\d.]+)vw,([\d.]+)rem\)/);
   assert.ok(padding, 'read the shipped main horizontal padding');
   const columns = width => { const side = Math.max(+padding[1] * 16, Math.min(width * +padding[2] / 100, +padding[3] * 16)); return Math.floor((width - 18 * 16 - side * 2 + gap) / (minimum + gap)); };
   assert.ok(columns(1440) >= 4, 'four fit at 1440'); assert.ok(columns(1920) > columns(1440), 'wider screens gain columns');
