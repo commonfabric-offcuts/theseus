@@ -1500,9 +1500,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-question { display:block; margin-block:1em; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
 .message-ask-choices { margin-block-start:.5rem; cursor:auto; }
 .message-ask-choices .ask-choice-question { margin-block:.35rem; }
-#messages .message-card.waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
+#messages :is(.message-card,.cover-wait,.cover-payload).waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
-  #messages .message-card.waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
+  #messages :is(.message-card,.cover-wait,.cover-payload).waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
 }
 @keyframes waiting-landing-fade {
   from { outline-color:var(--focus); }
