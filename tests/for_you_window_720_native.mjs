@@ -46,6 +46,61 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       results.push({ label, reads });
       continue;
     }
+    // The feed's document observer can reposition the window after any DOM write.
+    // Repositioning an unchanged window must not feed another mutation back to it.
+    const placement = await page.evaluate(async () => {
+      const entry = document.querySelector('script[type="module"][src]').src;
+      const { FloatingWindow } = await import(new URL('floating-window.mjs', entry));
+      const layer = document.createElement('div');
+      const frame = new FloatingWindow({ layer, label: 'Placement check',
+        saved: { width: 344, height: 300, folded: true },
+        onClose() {}, onMore() {}, changed() {} });
+      layer.append(frame.panel);
+      document.body.append(layer);
+      const width = 359.6666666666667, height = 224.6666666666667;
+      let dockY = 604.6666666666666;
+      frame.dockedPosition = () => ({ x: 2.3333333333333335, y: dockY });
+      frame.place({ width, height });
+      const inlineStyle = frame.panel.style;
+      const writes = [];
+      Object.defineProperty(frame.panel, 'style', { value: new Proxy(inlineStyle, {
+        get: (style, name) => Reflect.get(style, name, style),
+        set: (style, name, value) => {
+          writes.push(name);
+          return Reflect.set(style, name, value, style);
+        },
+      }) });
+      const settle = async change => {
+        let rounds = 0;
+        const observer = new MutationObserver(() => {
+          if (++rounds === 10) observer.disconnect();
+          else frame.place();
+        });
+        observer.observe(layer, { subtree: true, attributes: true });
+        change();
+        frame.place();
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        observer.disconnect();
+        return rounds;
+      };
+      const openRounds = await settle(() => { frame.state.folded = false; });
+      const expanded = frame.title.getAttribute('aria-expanded');
+      const moveRounds = await settle(() => { dockY = 598.3333333333334; });
+      const { width: shownWidth, height: shownHeight } = frame.panel.getBoundingClientRect();
+      const y = new DOMMatrix(getComputedStyle(frame.panel).transform).m42;
+      writes.length = 0;
+      const steadyRounds = await settle(() => {});
+      layer.remove();
+      return { openRounds, moveRounds, steadyRounds, writes, expanded, shownWidth, shownHeight, y };
+    });
+    assert.equal(placement.openRounds, 1, JSON.stringify(placement));
+    assert.equal(placement.moveRounds, 1, JSON.stringify(placement));
+    assert.deepEqual(placement.writes, [], JSON.stringify(placement));
+    assert.equal(placement.steadyRounds, 0, JSON.stringify(placement));
+    assert.equal(placement.expanded, 'true');
+    assert.ok(Math.abs(placement.shownWidth - 359.6666666666667) < 0.05, JSON.stringify(placement));
+    assert.ok(Math.abs(placement.shownHeight - 224.6666666666667) < 0.05, JSON.stringify(placement));
+    assert.ok(Math.abs(placement.y - 606.3333333333334) < 0.05, JSON.stringify(placement));
     const destination = await context.newPage();
     destination.setDefaultTimeout(15000);
     try {
@@ -194,7 +249,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     assert.equal(await row(fresh.go).count(), 0, 'the current feed dossier disappears from the window');
     assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
     assert.deepEqual(errors, []);
-    results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length });
+    results.push({ label, initialWaits: 5, settled: 5, openedPreviewReply: true, reads: reads.length, placement });
   } finally {
     await browser.close();
     child.stdin.end();
