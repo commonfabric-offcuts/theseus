@@ -50,3 +50,50 @@ test('a moved draft stays in its last returned topic when the wait is answered e
   assert.deepEqual(panel.scopeCounts([row]), { here: '0', elsewhere: '0' });
   assert.equal(row.item.topic_id, 'original');
 });
+
+test('switching from an outcome to Everywhere discards the old cursor and late page', async () => {
+  const reads = [];
+  let finishOldPage;
+  const oldCursor = [100, 0, 4];
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    workspace: 'design',
+    desktop: { matches: true },
+    phone: { matches: false },
+    rows: new Map(),
+    readRows: new Map(),
+    thumbAnswers: new Map(),
+    listeners: new AbortController(),
+    dismissed: new Map(),
+    serial: 0,
+    pages: 3,
+    openedThrough: oldCursor,
+    allPagesOpen: true,
+    cursor: oldCursor,
+    actionEpoch: 0,
+    available: () => true,
+    refresh() {},
+    paint() {},
+    read(args) {
+      reads.push(args);
+      if (args.workspace_id) return new Promise(resolve => { finishOldPage = resolve; });
+      return Promise.resolve({ count: 82, items: [], next_cursor: [200, 0, 7] });
+    },
+  });
+
+  const oldPage = panel.load(oldCursor, true);
+  panel.changeOutcomeScope();
+  assert.equal(panel.pages, 1);
+  assert.equal(panel.openedThrough, null);
+  assert.equal(panel.allPagesOpen, false);
+  assert.equal(panel.cursor, null);
+  await panel.load();
+  finishOldPage({ count: 4, items: [], next_cursor: null, elsewhere: 78 });
+  assert.equal(await oldPage, undefined);
+  assert.deepEqual(reads, [
+    { window: true, releases: true, workspace_id: 'design', cursor: oldCursor },
+    { window: true, releases: true },
+  ]);
+  assert.equal(panel.count, 82);
+  assert.equal(panel.elsewhere, 0);
+  assert.deepEqual(panel.cursor, [200, 0, 7]);
+});

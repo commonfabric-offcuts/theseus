@@ -447,6 +447,38 @@ def main():
                     answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
                         {"message_id": request["root"]},
                         {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
+                elif request["method"] == "for-you-outcome":
+                    now = int(time.time() * 1000)
+                    other_workspace = "for-you-build"
+                    other_topic = "for-you-build-topic"
+                    case.committed(case.command("workspace.create", {
+                        "id": other_workspace, "title": "Build", "team": ["agent-a"],
+                    }))
+                    case.topic(other_topic, "Build topic", workspace_id=other_workspace)
+                    if request.get("release_only"):
+                        source = case.post("A Design release notice", ms=now)
+                        case.committed(case.on(ships_in_releases=True))
+                        item = case.add("Ship the Design work", size="small", sources=[{"message_id": source}])
+                        case.store.record_release({"release": 9, "commit": "%040x" % 9, "items": [item],
+                            "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(),
+                            "source": "deploy"})
+                        answer = {"other_topic": other_topic, "item": item}
+                    else:
+                        case.topic("for-you-design-topic", "Second Design topic")
+                        for index in range(82):
+                            topic = "t1" if index < 2 else "for-you-design-topic" if index < 4 else other_topic
+                            words = "Wait " + str(index + 1)
+                            case.post(words, ms=now + index, actor="agent-a", topic=topic, intent="ask",
+                                      addressees=["owner"], divergence_reason="Each wait is in its own dossier.",
+                                      ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                          "actor_id": "owner", "text": words, "options": ["Ready", "Later"],
+                                          "default": "Later", "reason": None,
+                                      }]})
+                        scoped = case.store.view("owner", "for_you", {
+                            "workspace_id": other_workspace, "window": True, "releases": True,
+                        })
+                        assert scoped.get("count") == 78, scoped
+                        answer = {"other_topic": other_topic}
                 elif request["method"] == "agent-question-distant-preview":
                     now = int(time.time() * 1000)
                     topic = "t-agent-preview"

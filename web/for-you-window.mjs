@@ -45,14 +45,14 @@ function node(doc, tag, className, words = '') {
 }
 
 export class ForYouWindow {
-  constructor({ layer, phoneAnchor, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+  constructor({ layer, phoneAnchor, workspace, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
     reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice }) {
-    Object.assign(this, { layer, phoneAnchor, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    Object.assign(this, { layer, phoneAnchor, workspace, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
       reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktop);
-    this.phone = this.win.matchMedia(phone);
+    this.phone = this.win.matchMedia(phoneAnchor ? phone : 'not all');
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
@@ -61,6 +61,9 @@ export class ForYouWindow {
     this.readEpoch = 0;
     this.readRows = new Map();
     this.count = 0;
+    this.elsewhere = 0;
+    this.elsewhereReleases = 0;
+    this.everywhere = false;
     this.pages = 1;
     this.serial = 0;
     this.reload = reloader(async () => {
@@ -111,6 +114,8 @@ export class ForYouWindow {
     const focused = this.doc.activeElement;
     const writing = Boolean(this.list?.querySelector('.card-reply-composer:not([hidden])'));
     const scoped = Boolean(this.scope && (this.sheet?.open || (this.frame && !this.frame.panel.hidden)));
+    if (this.workspace) this.resetPages();
+    else this.refresh();
     if (this.phone.matches) {
       const keepWriting = writing && this.frame && !this.frame.panel.hidden && !this.frame.state.folded;
       this.hideWindow();
@@ -128,7 +133,6 @@ export class ForYouWindow {
         if (this.list.contains(focused)) focused.focus({ preventScroll: true });
       }
     }
-    this.refresh();
   }
 
   refresh(delay = refreshDelay) {
@@ -147,8 +151,29 @@ export class ForYouWindow {
   }
 
   readArgs(cursor) {
-    return { window: true, releases: true, ...(this.root ? { exclude_root: this.root } : {}),
+    const workspace = this.readWorkspace();
+    return { window: true, releases: true, ...(workspace ? { workspace_id: workspace } : {}),
+      ...(this.root ? { exclude_root: this.root } : {}),
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
+  }
+
+  onDesktopOutcome() {
+    return Boolean(this.workspace && this.desktop.matches && !this.phone.matches);
+  }
+
+  readWorkspace() {
+    return this.onDesktopOutcome() && !this.everywhere ? this.workspace : null;
+  }
+
+  resetPages() {
+    ++this.serial;
+    this.pages = 1;
+    this.cursor = this.openedThrough = null;
+    this.allPagesOpen = this.wantsMore = false;
+    this.elsewhere = this.elsewhereReleases = 0;
+    this.loaded = false;
+    if (this.list?.parentElement) this.list.parentElement.scrollTop = 0;
+    this.refresh(0);
   }
 
   noteThumb(result, messageRevision = null) {
@@ -229,6 +254,10 @@ export class ForYouWindow {
     if (!this.available() || !this.topic || this.fenced) return false;
     this.finishScope();
     this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
+    if (this.onDesktopOutcome()) {
+      this.everywhere = false;
+      this.resetPages();
+    }
     this.closed = null;
     opener.setAttribute('aria-expanded', 'true');
     this.win.clearTimeout(this.emptyTimer);
@@ -267,6 +296,13 @@ export class ForYouWindow {
     this.seekTopicPage();
   }
 
+  changeOutcomeScope() {
+    if (this.scope && !this.scope.everywhere) this.scope.everywhere = true;
+    else this.everywhere = !this.everywhere;
+    this.closed = null;
+    this.resetPages();
+  }
+
   needsTopicPage() {
     return Boolean(this.scope?.searchPages && !this.scope.everywhere && this.cursor != null && this.topic.count &&
       ![...this.rows.values()].some(row => !row.result && !row.item.release && !this.hiddenRow(row.item) && this.readRows.get(rowId(row.item)) === this.topic.id));
@@ -295,10 +331,12 @@ export class ForYouWindow {
   async load(cursor = null, foreground = false) {
     if (!this.available()) return;
     const serial = ++this.serial, root = this.root, startedEpoch = this.actionEpoch;
+    const workspace = this.readWorkspace();
     const items = [], refreshing = cursor === null;
     let answer, after = cursor, pages = 0;
     // A committed thumb can change the total while earlier pages still contain the answered wait.
     const same = () => serial === this.serial && this.available() && root === this.root &&
+      workspace === this.readWorkspace() &&
       (pages === 0 || startedEpoch === this.actionEpoch);
     do {
       if (!same()) return;
@@ -336,7 +374,10 @@ export class ForYouWindow {
       const id = rowId(item);
       readRows.set(id, item.topic_id);
       const old = this.rows.get(id);
-      if (old) old.listTopic = item.topic_id;
+      if (old) {
+        old.listTopic = item.topic_id;
+        old.listWorkspace = item.workspace_id;
+      }
       if (old?.result) {
         next.set(id, old);
         continue;
@@ -366,8 +407,13 @@ export class ForYouWindow {
     }
     // Show more can append rows after a thumb. Keep the total for the old first
     // pages until the queued refresh replaces both the rows and the total.
-    if (refreshing || this.readEpoch === this.actionEpoch) this.count = answer.count;
+    if (refreshing || this.readEpoch === this.actionEpoch) {
+      this.count = answer.count;
+      this.elsewhere = answer.elsewhere ?? 0;
+      this.elsewhereReleases = answer.elsewhere_releases ?? 0;
+    }
     this.readRoot = root;
+    this.loadedWorkspace = workspace;
     this.readRows = readRows;
     this.cursor = after;
     this.rows = next;
@@ -432,6 +478,7 @@ export class ForYouWindow {
       wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor), changed: () => this.place(),
     });
     frame.panel.classList.add('for-you-window');
+    frame.footer.hidden = true;
     frame.closeButton.setAttribute('aria-label', 'Close For you');
     frame.more.setAttribute('aria-label', 'For you window actions');
     frame.undock = () => { this.docked = false; };
@@ -468,6 +515,7 @@ export class ForYouWindow {
       this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
       this.moreRows.onclick = async () => {
         if (this.cursor == null || this.moreRows.disabled) return;
+        const hadFocus = this.doc.activeElement === this.moreRows;
         this.moreRows.disabled = true;
         try {
           if (this.refreshTimer != null) {
@@ -479,8 +527,19 @@ export class ForYouWindow {
           if (!this.available() || this.cursor == null) return;
           this.wantsMore = true;
           await this.reload();
-        } finally { this.moreRows.disabled = false; }
+        } finally {
+          this.moreRows.disabled = false;
+          if (hadFocus && this.doc.activeElement === this.doc.body) {
+            const heading = this.sheet?.open ? this.sheetTitle : this.frame?.title;
+            (this.moreRows.hidden ? heading : this.moreRows)?.focus({ preventScroll: true });
+          }
+        }
       };
+    }
+    if (this.workspace && this.frame && !this.outcomeScopeButton) {
+      this.outcomeScopeButton = node(this.doc, 'button', 'for-you-scope-link');
+      this.outcomeScopeButton.onclick = () => this.changeOutcomeScope();
+      this.frame.footer.append(this.outcomeScopeButton);
     }
     if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
   }
@@ -638,7 +697,9 @@ export class ForYouWindow {
 
   paint(keepWriting = false) {
     if (this.fenced || !this.available()) return;
-    const activeRows = [...this.rows.values()].filter(row => !row.result && row.item.root_id !== this.root);
+    const workspace = this.readWorkspace();
+    const activeRows = [...this.rows.values()].filter(row =>
+      !row.result && row.item.root_id !== this.root && this.inWorkspace(row, workspace));
     const unansweredRows = activeRows.filter(row => !this.answeredRow(row.item));
     const visible = unansweredRows.filter(row => row.item.release || !this.isPoppedOut(row.item));
     // The total still includes a just-opened dossier until its excluded read lands.
@@ -649,7 +710,8 @@ export class ForYouWindow {
     const excludedCount = projected + newlyExcluded;
     const poppedCount = unansweredRows.length - visible.length;
     const settling = [...this.rows.values()].some(row => row.result);
-    const shownCount = Math.max(0, this.count - excludedCount);
+    const shownCount = this.workspace && (this.loadedWorkspace ?? null) !== workspace
+      ? visible.filter(row => !row.item.release).length : Math.max(0, this.count - excludedCount);
     const here = row => this.inTopic(row);
     const shown = this.scope ? visible.find(here) ?? (this.scope.everywhere ? visible[0] : null) : visible[0];
     const first = shown?.item;
@@ -659,9 +721,10 @@ export class ForYouWindow {
       this.paintPhone(first, visible, count, shownCount);
       return;
     }
-    if (this.closed && ((!unansweredRows.length && !more) ||
+    const elsewhere = this.onDesktopOutcome() && !this.everywhere && (this.elsewhere > 0 || this.elsewhereReleases > 0);
+    if (this.closed && ((!unansweredRows.length && !more && !elsewhere) ||
         visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
-    if (first && this.closed) return;
+    if ((first || elsewhere) && this.closed) return;
     if (!this.scope && !first && !settling && excludedCount > 0 && more && !this.autoPaging) {
       this.autoPaging = true;
       this.wantsMore = true;
@@ -674,7 +737,7 @@ export class ForYouWindow {
       if (this.frame && !this.frame.panel.hidden) this.hideWindow();
       return;
     }
-    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope) return;
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere) return;
     const frame = this.frame ?? this.create();
     const role = this.scope ? 'dialog' : 'group';
     if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
@@ -684,13 +747,13 @@ export class ForYouWindow {
       this.shown = true;
       if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
     }
-    if (first || this.scope) {
+    if (first || this.scope || elsewhere) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
       const words = first ? withoutInlineEmphasis(first.wait.text) : '';
       const peek = first && !first.release ? `${this.nameOf(first.wait.author_id)}: ${words}` : words;
-      const byline = peek ? ` — ${peek}` : '';
+      const byline = peek ? ` — ${peek}` : (elsewhere && !count ? ' — Nothing here needs you' : '');
       if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
       this.win.clearTimeout(this.emptyTimer);
@@ -704,7 +767,7 @@ export class ForYouWindow {
     this.mountRows(frame.body);
     this.paintRows(first || (!this.scope && (poppedCount || more)), visible, shownCount);
     this.place();
-    if (!this.scope && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
+    if (!this.scope && !elsewhere && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
       this.emptyTimer = this.win.setTimeout(() => {
         this.emptyTimer = null;
         if (this.empty.hidden || !this.frame) return;
@@ -723,11 +786,16 @@ export class ForYouWindow {
     return topic === this.topic?.id;
   }
 
+  inWorkspace(row, workspace) {
+    return !workspace || (row.listWorkspace ?? row.item.workspace_id) === workspace;
+  }
+
   showsRow(row) {
     const matchesScope = !this.scope || this.scope.everywhere || this.inTopic(row);
     const keepsDraft = row.superseded && row.item.root_id !== this.root &&
       row.element.querySelector('.card-reply-composer:not([hidden])');
-    return matchesScope && (row.result || keepsDraft || !this.hiddenRow(row.item));
+    return matchesScope && this.inWorkspace(row, this.readWorkspace()) &&
+      (row.result || keepsDraft || !this.hiddenRow(row.item));
   }
 
   paintRows(first, visible, shownCount) {
@@ -736,7 +804,8 @@ export class ForYouWindow {
     const here = row => this.inTopic(row);
     const elements = rows.map(row => row.element);
     let ordered = elements;
-    this.scopeBar.hidden = !scope;
+    const desktopOutcome = this.onDesktopOutcome();
+    this.scopeBar.hidden = !scope || desktopOutcome;
     if (scope) {
       const { here: count, elsewhere } = this.scopeCounts(visible, shownCount);
       const headings = [[this.topicName, this.topic.title], [this.topicTally, ` · ${count}`],
@@ -753,6 +822,16 @@ export class ForYouWindow {
     }
     this.empty.hidden = Boolean(first || (scope && (!this.loaded || this.cursor != null)) ||
       rows.some(row => row.result && this.showsRow(row)));
+    if (this.outcomeScopeButton) {
+      const emptyWords = desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
+      if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
+      const label = desktopOutcome ? this.outcomeScopeLabel(visible, shownCount) : '';
+      if (this.outcomeScopeButton.textContent !== label) this.outcomeScopeButton.textContent = label;
+      if (!label && this.doc.activeElement === this.outcomeScopeButton) this.frame.title.focus({ preventScroll: true });
+      this.frame.footer.hidden = !label;
+    }
+    if (this.cursor == null && this.doc.activeElement === this.moreRows)
+      (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
     this.moreRows.hidden = this.cursor == null;
     for (const row of rows) {
       const hidden = !this.showsRow(row);
@@ -768,6 +847,21 @@ export class ForYouWindow {
     }
     if (focused !== this.doc.activeElement && this.list.contains(focused) && focused.getClientRects().length)
       focused.focus({ preventScroll: true });
+  }
+
+  outcomeScopeLabel(visible, shownCount) {
+    if (this.scope && !this.scope.everywhere) {
+      const { elsewhere } = this.scopeCounts(visible, shownCount);
+      return elsewhere === '0' ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›`;
+    }
+    if (this.everywhere) return 'Only this outcome ›';
+    const links = [];
+    if (this.elsewhere) links.push(`${this.elsewhere} more in other outcomes`);
+    if (this.elsewhereReleases) {
+      const noun = this.elsewhereReleases === 1 ? 'release notice' : 'release notices';
+      links.push(`${this.elsewhereReleases} ${noun} elsewhere`);
+    }
+    return links.length ? links.join(' · ') + ' ›' : '';
   }
 
   setScopePressed(button, pressed) {
@@ -816,9 +910,11 @@ export class ForYouWindow {
     Object.assign(entry, { actions, status });
     if (release || wait.kind === 'preview') {
       const landing = release || wait.payload_kind === 'release';
-      const button = node(doc, 'button', 'cover-answer cover-accept', landing ? 'OK' : '👍 Accept');
+      const words = landing ? 'OK' : this.accept ? '👍 Accept' : 'Open to accept';
+      const button = node(doc, 'button', 'cover-answer cover-accept', words);
       button.onclick = async () => {
         if (!context.current() || button.disabled) return;
+        if (!release && !this.accept) return openReply(button);
         button.disabled = true;
         status.textContent = '';
         try {

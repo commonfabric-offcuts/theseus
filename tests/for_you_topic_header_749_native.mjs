@@ -122,7 +122,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.equal(await openGlobalAfterReload(), savedHeight);
       await activate(trigger);
       const body = surface.locator('.floating-window-body');
-      const controls = surface.getByRole('group', { name: 'Show For you' });
+      const controls = surface.locator('.for-you-scope-link');
       await controls.waitFor();
       const bodyHeight = (await body.boundingBox()).height;
       const controlsHeight = (await controls.boundingBox()).height;
@@ -158,12 +158,22 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     }
     await activate(trigger);
     const scope = surface.getByRole('group', { name: 'Show For you' });
-    const only = scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true });
-    const all = scope.getByRole('button', { name: `Everywhere · ${total}`, exact: true });
+    const title = surface.locator('.floating-window-name');
+    const scopeLink = surface.locator('.for-you-scope-link');
+    const only = phone ? scope.getByRole('button', { name: topic + (partial ? ' · 2+' : ' · 2'), exact: true })
+      : title.filter({ hasText: /^For you · 2\+?$/ });
+    const all = phone ? scope.getByRole('button', { name: `Everywhere · ${total}`, exact: true }) : scopeLink;
+    const showMore = async () => {
+      const n = (await rows()).length;
+      await surface.getByRole('button', { name: 'Show more' }).click();
+      await surface.locator('.for-you-list-row:visible').nth(n).waitFor();
+    };
     await only.waitFor();
     if (label === 'auto-page-refresh') {
       for (const id of here) await surface.locator(`[data-dossier="${id}"]:visible`).waitFor();
       await activate(all);
+      await title.filter({ hasText: /^For you · 9$/ }).waitFor();
+      await showMore();
       const before = await rows();
       assert.equal(before.length, 9);
       const arrival = await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'A new wait arrives' });
@@ -175,8 +185,9 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     }
     if (combinedAnchors) {
       await activate(all);
-      await surface.getByRole('button', { name: 'Show more' }).click();
-      await scope.getByRole('button', { name: topic + ' · 2', exact: true }).waitFor();
+      await surface.getByRole('heading', { name: /^Topic · 2\+?$/, exact: true }).waitFor();
+      await showMore();
+      await surface.getByRole('heading', { name: topic + ' · 2', exact: true }).waitFor();
       const anchor = surface.locator(`[data-dossier="${here[0]}"]`);
       const offset = () => anchor.evaluate(row => row.getBoundingClientRect().top - row.closest('.floating-window-body').getBoundingClientRect().top);
       await anchor.evaluate(row => {
@@ -187,7 +198,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.ok(Math.abs(before - 100) <= 1, String(before));
       const created = await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'A new local wait arrives' });
       await surface.locator(`[data-dossier="${created}"]`).waitFor();
-      await scope.getByRole('button', { name: topic + ' · 3', exact: true }).waitFor();
+      await surface.getByRole('heading', { name: topic + ' · 3', exact: true }).waitFor();
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const after = await offset();
       assert.ok(Math.abs(after - before) <= 2, JSON.stringify({ before, after }));
@@ -206,17 +217,17 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       await fixture.control({ method: 'for-you-move-wait', root: source });
       await row.getByText('Close this reply to update the wait.').waitFor({ state: 'attached' });
       const more = surface.getByRole('button', { name: 'Show more' });
-      const current = scope.getByRole('button').first();
+      const current = surface.getByRole('heading', { name: /^Topic · \d+$/ });
       const group = await row.evaluate(element => {
         let heading = element.previousElementSibling;
         while (heading && heading.tagName !== 'H3') heading = heading.previousElementSibling;
         return heading?.textContent;
       });
       assert.equal(group, await current.textContent());
-      await activate(current);
+      await activate(trigger);
       assert.equal(await draft.isVisible(), true);
       assert.equal(await draft.inputValue(), body);
-      assert.equal(await current.textContent(), `${topic} · ${(await rows()).length}`);
+      assert.equal(await title.textContent(), `For you · ${(await rows()).length}`);
       assert.equal(await surface.getByText('Nothing needs you', { exact: true }).isVisible(), false);
       assert.equal(await more.isVisible(), false);
 
@@ -244,12 +255,12 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       const hidden = surface.locator(`[data-dossier="${here[1]}"]`);
       await hidden.getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
       await hidden.waitFor({ state: 'detached' });
-      await scope.getByRole('button', { name: topic + ' · 1+', exact: true }).waitFor();
-      await scope.getByRole('button', { name: 'Everywhere · 8', exact: true }).click();
+      await title.filter({ hasText: /^For you · 1\+$/ }).waitFor();
+      await scopeLink.click();
       await surface.getByRole('heading', { name: 'Elsewhere · 5+', exact: true }).waitFor();
       assert.deepEqual(await surface.getByRole('heading', { level: 3 }).allTextContents(), [topic + ' · 1+', 'Elsewhere · 5+']);
-      await surface.getByRole('button', { name: 'Show more' }).click();
-      await scope.getByRole('button', { name: topic + ' · 1', exact: true }).waitFor();
+      await showMore();
+      await surface.getByRole('heading', { name: topic + ' · 1', exact: true }).waitFor();
       assert.deepEqual(await surface.getByRole('heading', { level: 3 }).allTextContents(), [topic + ' · 1', 'Elsewhere · 7']);
       assert.deepEqual(await rows(), [here[0], ...[...elsewhere].reverse()]);
       const retained = surface.locator(`[data-dossier="${here[0]}"]`);
@@ -258,7 +269,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       await draft.fill('Keep this reply open');
       await fixture.control({ method: 'outcome-team-answer', first: here[0] });
       await retained.getByText('Close this reply to update the wait.').waitFor();
-      await scope.getByRole('button', { name: 'Everywhere · 7', exact: true }).waitFor();
+      await title.filter({ hasText: /^For you · 7$/ }).waitFor();
       await surface.getByRole('heading', { name: /^Topic · 0\+?$/ }).waitFor();
       assert.equal(await draft.inputValue(), 'Keep this reply open');
       const more = surface.getByRole('button', { name: 'Show more' });
@@ -271,18 +282,23 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     }
     for (const id of here) await surface.locator(`[data-dossier="${id}"]:visible`).waitFor();
     assert.deepEqual(await rows(), [...here].reverse());
-    assert.equal(await only.getAttribute('aria-pressed'), 'true');
+    if (phone) assert.equal(await only.getAttribute('aria-pressed'), 'true');
     assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
     assert.ok(reads.some(args => args.cursor != null), 'the scoped view can find rows after the first page');
     await page.screenshot({ path: join(output, label + '-topic.png') });
 
     const readsBeforeSwitch = reads.length;
     await activate(all);
-    assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    if (phone) assert.equal(await all.getAttribute('aria-pressed'), 'true');
+    else {
+      await title.filter({ hasText: /^For you · 9$/ }).waitFor();
+      await showMore();
+    }
     assert.deepEqual((await surface.getByRole('heading', { level: 3 }).allTextContents()),
       [topic + ' · 2', 'Elsewhere · 7']);
     assert.deepEqual(await rows(), [...here].reverse().concat([...elsewhere].reverse()));
-    assert.equal(reads.length, readsBeforeSwitch, 'the scope switch only reorders rows already read');
+    if (phone) assert.equal(reads.length, readsBeforeSwitch, 'the phone scope switch reorders the loaded rows');
+    else assert.ok(reads.slice(readsBeforeSwitch).some(args => args.workspace_id === 'w1' && args.cursor == null));
     await page.screenshot({ path: join(output, label + '-everywhere.png') });
 
     if (phone) {
@@ -296,6 +312,8 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.equal(await surface.isVisible(), true, 'a tap in the sheet padding stays inside');
       await page.touchscreen.tap(width / 2, box.y / 2);
     } else {
+      assert.equal(await surface.evaluate(panel => panel.contains(document.activeElement)), true,
+        'paging keeps keyboard focus in the desktop For you window');
       await page.keyboard.press('Escape');
     }
     await surface.waitFor({ state: 'hidden' });
@@ -304,11 +322,15 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
 
     await activate(trigger);
     await only.waitFor();
-    assert.equal(await only.getAttribute('aria-pressed'), 'true', 'a second press always starts on this topic');
+    if (phone) assert.equal(await only.getAttribute('aria-pressed'), 'true', 'a second press always starts on this topic');
     assert.deepEqual(await rows(), [...here].reverse());
     await activate(surface.locator(`[data-dossier="${here[1]}"]`).getByRole('button', { name: 'Yes', exact: true }));
-    await surface.getByRole('button', { name: topic + ' · 1', exact: true }).waitFor();
-    await scope.getByRole('button', { name: 'Everywhere · 8', exact: true }).waitFor();
+    if (phone) {
+      await surface.getByRole('button', { name: topic + ' · 1', exact: true }).waitFor();
+      await scope.getByRole('button', { name: 'Everywhere · 8', exact: true }).waitFor();
+    } else {
+      await title.filter({ hasText: /^For you · 1\+?$/ }).waitFor();
+    }
     assert.equal(await surface.locator(`[data-dossier="${here[0]}"]:visible`).count(), 1);
 
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
