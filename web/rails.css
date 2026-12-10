@@ -321,6 +321,8 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossiers-rows>li[data-swipe-band]>.open-dossier-row{position:relative;background:var(--panel)}
 .dossier-swipe-band{position:absolute;inset:0;display:flex;align-items:center;gap:.4rem;padding-inline:.5rem;
   background:color-mix(in srgb,var(--accent) 14%,var(--panel));color:var(--accent);font-size:.82rem;font-weight:650;pointer-events:none}
+.dossier-swipe-band[data-left]{justify-content:flex-end}
+.dossier-swipe-band[data-rubber]{background:var(--row-hover)}
 .dossier-swipe-band[data-ready]{background:var(--accent);color:var(--panel)}
 .open-dossier-row{width:100%;min-height:2rem;display:grid;grid-template-columns:.8rem minmax(0,1fr) auto;gap:.45rem;align-items:center;
   padding:.26rem .4rem;border:1px solid transparent;border-radius:.35rem;background:transparent;text-align:left;color:var(--ink);font-size:.82rem;line-height:1.24;

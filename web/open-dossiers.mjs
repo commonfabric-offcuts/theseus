@@ -795,17 +795,41 @@ export class OpenDossiers {
     return act;
   }
 
+  leftSwipe(target) {
+    const row = target?.closest?.(ROW), projection = this.rowProjection(row);
+    if (!row?.isConnected || !projection || this.editorsOwnInput(target) || !this.readCurrent()) return null;
+    const returning = projection.kept === true;
+    const act = () => {
+      if (returning && this.keptRow(row) && !this.editorsOwnInput(row))
+        this.land(row).catch(this.failed);
+    };
+    act.drag = dossierSwipeBand(row, { icon: 'back', label: 'Back to the feed', direction: -1, rubber: !returning });
+    if (!returning) act.threshold = Infinity;
+    return act;
+  }
+
   listenForSwipe(box) {
     box.addEventListener('wheel', event => {
       if (this.editorsOwnInput(event.target)) { this.finishWheel(false); return; }
-      wheelSwipe(box, event, target => {
+      wheelSwipe(box, event, (target, across) => {
+        if (across > 0) {
+          const act = this.leftSwipe(target);
+          if (act) act.accepts = distance => distance > 0;
+          return act;
+        }
         const row = this.keptRow(target);
-        if (!row) return this.swipeArchive(target);
+        if (!row) {
+          const act = this.swipeArchive(target);
+          if (act) act.accepts = distance => distance < 0;
+          return act;
+        }
         this.swipeSerial++;
-        return () => {
+        const act = () => {
           if (this.keptRow(row) && !this.editorsOwnInput(row)) flashKeptRow(row);
         };
-      }, across => across < 0, { release: true });
+        act.accepts = distance => distance < 0;
+        return act;
+      }, across => across !== 0, { release: true });
       // A trackpad wheel can arrive before the first pointermove in this page.
       if (event.isTrusted && event.defaultPrevented)
         this.pointerPosition = { clientX: event.clientX, clientY: event.clientY, trusted: true };
@@ -813,10 +837,27 @@ export class OpenDossiers {
         this.mousePosition = { clientX: event.clientX, clientY: event.clientY };
     }, { passive: false });
 
-    const cancelSwipe = touchSwipe(box, target => this.swipeArchive(target), across => across > 0, { suppressShortClick: true });
+    const cancelSwipe = touchSwipe(box, target => {
+      const left = this.leftSwipe(target), right = this.swipeArchive(target);
+      if (!left && !right) return null;
+      let drag = null;
+      const act = across => (across < 0 ? left : right)?.();
+      act.accepts = across => across < 0 ? left && left.threshold !== Infinity : Boolean(right);
+      act.drag = {
+        move(across, ready) {
+          const next = (across < 0 ? left : across > 0 ? right : null)?.drag;
+          if (drag !== next) drag?.end(false);
+          drag = next;
+          drag?.move(across, ready);
+        },
+        stopPreview() { drag?.stopPreview(); },
+        end(accepted) { drag?.end(accepted); },
+      };
+      return act;
+    }, across => across !== 0, { suppressShortClick: true });
     let press = null, swiped = false;
     box.addEventListener('pointerdown', event => {
-      if (!event.isPrimary) return;
+      if (!event.isPrimary || event.pointerType === 'touch') return;
       swiped = false;
       const row = this.keptRow(event.target);
       press = row && event.button === 0 && !this.editorsOwnInput(event.target) ?
@@ -836,9 +877,10 @@ export class OpenDossiers {
       const across = event.clientX - start.x;
       // A short, reversed or cancelled drag can still produce a browser click.
       swiped = start.dragged || Math.abs(across) > 8 && Math.abs(across) > Math.abs(event.clientY - start.y);
-      if (across < 80 || Math.abs(event.clientY - start.y) > 40 ||
+      if (Math.abs(across) < 80 || Math.abs(event.clientY - start.y) > 40 ||
           !this.keptRow(start.row) || this.editorsOwnInput(event.target)) return;
-      flashKeptRow(start.row);
+      if (across < 0) this.land(start.row).catch(this.failed);
+      else flashKeptRow(start.row);
     });
     box.addEventListener('pointercancel', event => {
       if (press?.id !== event.pointerId) return;
