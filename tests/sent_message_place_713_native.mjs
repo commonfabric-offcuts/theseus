@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const [output, selected = '.*'] = process.argv.slice(2);
+const reportOnly = process.argv.includes('--report-only');
+await mkdir(output, { recursive: true });
+const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const commit = async request => {
+  const receipt = await control(request);
+  assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+  return receipt.result;
+};
+const nextPaint = page => page.evaluate(() => new Promise(resolve =>
+  requestAnimationFrame(() => requestAnimationFrame(resolve))));
+const measure = locator => locator.evaluate(node => {
+  const box = node.getBoundingClientRect();
+  const scroller = node.closest('.message-window')?.querySelector('.message-window-body');
+  const port = scroller?.getBoundingClientRect();
+  return { top: box.top, height: box.height, scrollTop: scroller?.scrollTop ?? scrollY,
+    portTop: port?.top ?? 0, portBottom: port?.bottom ?? innerHeight };
+});
+const localTop = point => point.top - point.portTop;
+const command = (request, kind) => request.url().endsWith('/api/command') &&
+  request.method() === 'POST' && request.postDataJSON()?.kind === kind;
+let browser;
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const width of [1280, 390]) for (const look of ['bookends', 'paper']) {
+    for (const surface of width === 1280 ? ['feed', 'window'] : ['feed']) {
+      for (const order of ['arrivals-first', 'receipt-first']) {
+        const label = [width, look, surface, order].join('-');
+        if (!new RegExp(selected).test(label)) continue;
+        const topic = 'sent-place-' + label;
+        await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop planning' }] });
+        let serial = 0;
+        const post = async (body, { reply, arrival = false } = {}) => (await commit({
+          method: 'agent_message', sender: agent, operation_id: topic + '-' + ++serial,
+          topic_id: topic, source: 'topic', join: true, whole_topic: true, read: !arrival, body,
+          post_args: reply ? { reply_to: reply, reply_without_quote: 'Continue the workshop notes.',
+            ...(arrival ? { addressees: [actor], intent: 'tell' } : {}) } : {
+            divergence_reason: 'A separate workshop note.',
+          },
+        })).message_id;
+        const paragraphs = text => Array.from({ length: 8 }, (_, n) => text + ' ' + n).join('\n\n');
+        for (let n = 0; n < 5; n++) await post(paragraphs('Another workshop note ' + n));
+        const above = await post(paragraphs('Signs and direction notes'));
+        await post('Previous signs discussion.', { reply: above });
+        const root = await post('Plans for the workshop');
+        const predecessor = await post(paragraphs('Earlier plans'), { reply: root });
+        await commit({ method: 'stack_act', kind: 'stack.cover', sender: agent, message_id: root,
+          operation_id: topic + '-cover', args: { nature: 'Tracking', stands: 'The workshop has its own cover.' } });
+        // The press stays in the middle of a real scroll range even if the
+        // active dossier folds and loses height in the middle of publication.
+        for (let n = 0; n < 3; n++) await post(paragraphs('More workshop notes ' + n));
+        const context = await browser.newContext({ viewport: { width, height: 940 },
+          hasTouch: width === 390, reducedMotion: 'reduce', colorScheme: look === 'paper' ? 'light' : 'dark' });
+        const page = await context.newPage();
+        page.setDefaultTimeout(9000);
+        const faults = [], writes = [];
+        page.on('pageerror', error => faults.push(error.message));
+        page.on('request', request => {
+          if (request.url().endsWith('/api/command') && request.method() === 'POST') writes.push(request.postDataJSON()?.kind);
+        });
+        let releaseReceipt;
+        const confirmation = new Promise(resolve => { releaseReceipt = resolve; });
+        try {
+          await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+          await page.goto(origin + '/?topic=' + topic);
+          await page.locator('body[data-ready=true]').waitFor();
+          const feed = page.locator('#messages');
+          const dossier = feed.locator(`.reply-stack[data-stack="${root}"]`);
+          const source = dossier.locator(`.message-card[data-id="${root}"]`);
+          const panel = page.locator(`.message-window[data-window-message="${root}"]`);
+          if (surface === 'window') {
+            await source.hover();
+            await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+            await panel.getByRole('button', { name: 'Reply', exact: true }).click();
+          } else {
+            await source.locator(':scope > .message-preview').click();
+          }
+          const field = page.locator(`#reply-${root}-writing-body`);
+          const long = look === 'paper' && surface === 'feed' && order === 'receipt-first';
+          await field.fill(long
+            ? Array.from({ length: 300 }, (_, index) => 'Workshop note ' + (index + 1)).join('\n')
+            : 'Please keep my reply in place.');
+          const send = page.locator(`#reply-${root}-send`);
+          await send.locator('xpath=self::*[not(@disabled)]').waitFor();
+          await nextPaint(page);
+          const writing = field.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " field-box ")][1]');
+          const before = await measure(writing);
+          let received;
+          const sent = new Promise(resolve => { received = resolve; });
+          await page.route('**/api/command', async route => {
+            if (!command(route.request(), 'message.send')) return route.continue();
+            const response = await route.fetch();
+            received(await response.json());
+            if (order === 'arrivals-first') await confirmation;
+            await route.fulfill({ response });
+          });
+          const sending = page.waitForRequest(request => command(request, 'message.send'));
+          await field.press('Meta+Enter');
+          await sending;
+          const receipt = await sent;
+          assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+          const id = receipt.result.message_id;
+          const rendered = `.message-card[data-id="${id}"]:visible, [data-pending-question="${id}"]:visible`;
+          const anywhere = page.locator(rendered);
+          const target = (surface === 'window' ? panel : feed).locator(rendered);
+          const pending = page.locator('[data-pending-send]:visible');
+          const pendingHere = (surface === 'window' ? panel : feed).locator('[data-pending-send]:visible');
+          if (order === 'arrivals-first') await pending.waitFor();
+          const atHandoff = await pending.count() ? await measure(pending.first()) : null;
+          const handoffInScope = await pendingHere.count() === 1;
+          if (order === 'receipt-first') {
+            await anywhere.waitFor({ timeout: 4500 }).catch(error => {
+              if (!reportOnly) throw error;
+            });
+          }
+          const earlier = await post(paragraphs('Other dossier moved above Send'), { reply: above, arrival: true });
+          const same = await post(paragraphs('New notes in this dossier'), { reply: predecessor, arrival: true });
+          await feed.locator(`.message-card[data-id="${earlier}"]`).waitFor({ state: 'attached' });
+          await page.locator(`.message-card[data-id="${same}"]`).waitFor({ state: 'attached' });
+          await nextPaint(page);
+          const beforeReceipt = order === 'arrivals-first' && await pendingHere.count()
+            ? await measure(pendingHere) : await anywhere.count() ? await measure(anywhere) : null;
+          releaseReceipt();
+          await anywhere.waitFor({ timeout: 4500 }).catch(async error => {
+            if (!reportOnly) throw error;
+          });
+          await pending.waitFor({ state: 'hidden', timeout: 4500 }).catch(error => {
+            if (!reportOnly) throw error;
+          });
+          await nextPaint(page);
+          const placed = await anywhere.count() ? await measure(anywhere) : null;
+          const fold = await dossier.locator(':scope > .stack-toggle').evaluateAll(nodes => nodes[0]?.dataset.state ?? null);
+          const wasInScope = await target.count() === 1;
+          const hidden = placed ? null : await page.evaluate(id =>
+            [...document.querySelectorAll(`[data-id="${id}"]`)].map(node => ({
+              className: node.className, hidden: node.hidden, text: node.innerText.slice(0, 100),
+            })), id);
+          const pendingAfter = await pending.count() ? await measure(pending.first()) : null;
+          const result = { label, before, atHandoff, handoffInScope, beforeReceipt, placed, fold, wasInScope, hidden, pendingAfter };
+          console.log(JSON.stringify(result));
+          await page.screenshot({ path: join(output, label + '.png') });
+          if (!reportOnly) {
+            if (order === 'arrivals-first') {
+              assert.ok(handoffInScope && Math.abs(localTop(atHandoff) - localTop(before)) <= 2, JSON.stringify(result));
+            }
+            assert.ok(wasInScope, 'the sent card belongs to the composer’s scroll surface');
+            assert.ok(Math.abs(localTop(placed) - localTop(before)) <= 2, JSON.stringify(result));
+            if (beforeReceipt) {
+              assert.ok(Math.abs(localTop(beforeReceipt) - localTop(before)) <= 2, JSON.stringify(result));
+            }
+            if (long) assert.match(await target.textContent(), /Workshop note 300/);
+
+            if (width === 1280 && look === 'bookends' && order === 'receipt-first') {
+              // The old hold expired on its own. Advance real time past the
+              // normal response interval and then let another arrival paint.
+              await page.waitForTimeout(5000);
+              const later = await post(paragraphs('A later workshop update'), { reply: root, arrival: true });
+              await page.locator(`[data-id="${later}"]`).first().waitFor({ state: 'attached' });
+              await nextPaint(page);
+              assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) <= 2, 'a later reply leaves the sent card in place');
+              const move = surface === 'feed' ? { x: 450, y: 420 } : await panel.boundingBox();
+              await page.mouse.move(move.x + (surface === 'window' ? 30 : 0), move.y + (surface === 'window' ? 80 : 0));
+              await page.mouse.wheel(0, surface === 'feed' ? 180 : -180);
+              await nextPaint(page);
+              const moved = await measure(target);
+              assert.ok(Math.abs(localTop(moved) - localTop(before)) > 10, 'the writer can move away immediately');
+              const changed = await post('An update after the reader scrolled.', { reply: predecessor, arrival: true });
+              await page.locator(`[data-id="${changed}"]`).first().waitFor({ state: 'attached' });
+              await nextPaint(page);
+              if (await target.count()) assert.ok(Math.abs(localTop(await measure(target)) - localTop(before)) > 10,
+                'a later repaint cannot take back the reader’s scroll');
+            }
+
+            if (width === 1280 && look === 'paper' && surface === 'feed' && order === 'arrivals-first') {
+              await target.press('Enter');
+              const edit = page.locator('.message-edit-in-card textarea');
+              await edit.fill('The workshop notes are complete.');
+              await nextPaint(page);
+              const editTop = await measure(edit);
+              const saving = page.waitForResponse(response => command(response.request(), 'message.edit'));
+              await edit.press('Meta+Enter');
+              assert.equal((await (await saving).json()).status, 'committed');
+              await target.getByText('The workshop notes are complete.', { exact: true }).waitFor();
+              await nextPaint(page);
+              const edited = await measure(target);
+              console.log(JSON.stringify({ label, action: 'edit', before: editTop, placed: edited }));
+              assert.ok(Math.abs(localTop(edited) - localTop(editTop)) <= 2, 'saving an inline edit keeps its top');
+
+              const pencil = page.locator('#inline-writing-body');
+              await pencil.fill('A new dossier for the workshop roster.');
+              await nextPaint(page);
+              const pencilBox = pencil.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " field-box ")][1]');
+              const newTop = await measure(pencilBox);
+              const sendingNew = page.waitForResponse(response => command(response.request(), 'message.send'));
+              await pencil.press('Meta+Enter');
+              const newReceipt = await (await sendingNew).json();
+              assert.equal(newReceipt.status, 'committed');
+              const newCard = feed.locator(`.message-card[data-id="${newReceipt.result.message_id}"]:visible`);
+              await newCard.waitFor();
+              await nextPaint(page);
+              const placedNew = await measure(newCard);
+              console.log(JSON.stringify({ label, action: 'new dossier', before: newTop, placed: placedNew }));
+              assert.ok(Math.abs(localTop(placedNew) - localTop(newTop)) <= 2, 'the new dossier keeps the pencil’s top');
+            }
+          }
+          assert.deepEqual(faults, []);
+        } catch (error) {
+          console.error(JSON.stringify({ label, faults, writes }));
+          await page.screenshot({ path: join(output, label + '-failure.png') }).catch(() => {});
+          throw error;
+        } finally {
+          releaseReceipt();
+          await context.close();
+        }
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+}

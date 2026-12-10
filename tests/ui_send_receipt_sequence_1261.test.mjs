@@ -41,7 +41,7 @@ function fixture(seq, {loaded = false, source = {}, block = null, admit = true} 
     },
     $:name=>{ assert.equal(name,'messages'); return list; },
     stackFeed:null,dossierSends:new WeakMap(),
-    drawn:(container,id)=>{ assert.equal(container,list); return messages.has(id); },
+    drawnSubmitted:id=>messages.has(id) && entries.get(id)?.isConnected,
     pendingSendCard:()=>null,document:{activeElement:null},paintSubmittedWriting:()=>paint++,status:error=>notices.push(error.message),
   };
   vm.createContext(context);
