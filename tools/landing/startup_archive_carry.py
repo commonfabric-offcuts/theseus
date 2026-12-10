@@ -41,21 +41,33 @@ def git(repo, *args, **options):
 
 
 @contextmanager
-def expected_tree(repo, approved, base):
-    require(all(isinstance(value, str) and SHA.fullmatch(value) for value in (approved, base)),
-            "An archive carry needs exact approved and base commits")
+def merge_tree(repo, parents):
+    """Read Git's merge in an isolated object directory."""
+    require(all(isinstance(value, str) and SHA.fullmatch(value) for value in parents),
+            "An archive carry needs two exact parent commits")
     objects = git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects").decode().strip()
     with TemporaryDirectory(prefix="archive-carry-objects-") as scratch:
         env = dict(os.environ, GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
         result = run(["git", "-C", str(repo), "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
-                      approved, base], env=env, exits=(0, 1))
+                      *parents], env=env, exits=(0, 1))
         tree, *paths = result.stdout.split(b"\0")
-        require(result.returncode == 1 and paths == [os.fsencode(ARCHIVE), b""] and SHA.fullmatch(tree.decode("ascii")),
-                "The startup archive is not the sole conflict in the approved merge")
-        for parent in (approved, base):
-            item = git(repo, "ls-tree", parent, "--", ARCHIVE, env=env)
-            require(item.startswith(b"100644 blob "), "Both parents need a regular startup archive")
-        yield tree.decode("ascii"), env
+        require(paths and paths[-1] == b"" and bool(paths[:-1]) == (result.returncode == 1)
+                and SHA.fullmatch(tree.decode("ascii")), "Git did not report an exact merge tree and conflict list")
+        yield tree.decode("ascii"), paths[:-1], env
+
+
+def archive_conflict(repo, parents, paths, env):
+    require(paths == [os.fsencode(ARCHIVE)], "The startup archive is not the sole conflict in the approved merge")
+    for parent in parents:
+        item = git(repo, "ls-tree", parent, "--", ARCHIVE, env=env)
+        require(item.startswith(b"100644 blob "), "Both parents need a regular startup archive")
+
+
+@contextmanager
+def expected_tree(repo, parents):
+    with merge_tree(repo, parents) as (tree, paths, env):
+        archive_conflict(repo, parents, paths, env)
+        yield tree, env
 
 
 def same_sources(repo, expected, compared, env):
@@ -110,11 +122,12 @@ def archive_identity(data, pin):
     return {"archive_sha256": sha256(data).hexdigest(), "modules_sha256": modules, "bundler_tree": pin}
 
 
-def prepare(repo, approved, base):
-    require(git(repo, "rev-parse", "HEAD", "MERGE_HEAD").decode().splitlines() == [approved, base]
+def prepare_merge(repo, parents, base):
+    require(isinstance(base, str) and SHA.fullmatch(base), "The bundler needs the exact live base")
+    require(git(repo, "rev-parse", "HEAD", "MERGE_HEAD").decode().splitlines() == list(parents)
             and git(repo, "diff", "--name-only", "--diff-filter=U", "-z") == os.fsencode(ARCHIVE) + b"\0",
             "The worktree must have exactly this approved archive conflict")
-    with expected_tree(repo, approved, base) as (expected, env):
+    with expected_tree(repo, parents) as (expected, env):
         same_sources(repo, expected, ("--cached",), env)
         data, proof = bundle(repo, expected, base, env, build=True)
     archive = repo / ARCHIVE
@@ -130,21 +143,29 @@ def prepare(repo, approved, base):
         finally:
             draft.unlink(missing_ok=True)
     git(repo, "add", "--", ARCHIVE)
-    return dict(proof, approved_head=approved, base=base)
+    return proof
+
+
+def prepare(repo, approved, base):
+    return dict(prepare_merge(repo, (approved, base), base), approved_head=approved, base=base)
+
+
+def archive_blob(repo, carry, env):
+    item = git(repo, "ls-tree", carry, "--", ARCHIVE, env=env)
+    require(item.startswith(b"100644 blob "), "The carry needs a regular startup archive")
+    return git(repo, "cat-file", "blob", carry + ":" + ARCHIVE, env=env)
 
 
 def inspect(repo, approved, base, carry, *, check_bundle):
     require(isinstance(carry, str) and SHA.fullmatch(carry)
             and git(repo, "rev-parse", carry + "^@").decode().splitlines() == [approved, base],
             "The archive carry must have the approved head and live base as its parents")
-    with expected_tree(repo, approved, base) as (expected, env):
+    with expected_tree(repo, (approved, base)) as (expected, env):
         same_sources(repo, expected, (carry,), env)
-        item = git(repo, "ls-tree", carry, "--", ARCHIVE, env=env)
-        require(item.startswith(b"100644 blob "), "The carry needs a regular startup archive")
+        archive = archive_blob(repo, carry, env)
         if check_bundle:
             _, identity = bundle(repo, carry, base, env, build=False)
         else:
-            archive = git(repo, "cat-file", "blob", carry + ":" + ARCHIVE, env=env)
             pin = git(repo, "rev-parse", base + ":" + BUNDLER, env=env).decode().strip()
             identity = archive_identity(archive, pin)
     return dict(identity, approved_head=approved, base=base, carry=carry)
@@ -188,6 +209,13 @@ def main(argv):
         repo = Path.cwd()
         if mode == "prepare" and not rest:
             receipt = prepare(repo, approved, base)
+        elif mode == "prepare-group" and len(rest) == 1:
+            parents, live = (approved, base), rest[0]
+            require(all(SHA.fullmatch(commit) for commit in (*parents, live)) and parents[0] != parents[1],
+                    "The group needs distinct exact carries and an exact live base")
+            for carry in parents:
+                git(repo, "merge-base", "--is-ancestor", live, carry)
+            receipt = dict(prepare_merge(repo, parents, live), carries=list(parents), base=live)
         elif mode == "seal" and len(rest) == 4:
             carry, prepared, path, branch = rest
             receipt = inspect(repo, approved, base, carry, check_bundle=False)
@@ -198,7 +226,7 @@ def main(argv):
             path, branch = rest
             receipt = pending(repo, approved, base, Path(path), branch)
         else:
-            raise Refused("Expected prepare, seal or resume for an archive carry")
+            raise Refused("Expected prepare, prepare-group, seal or resume for an archive carry")
         if receipt is not None:
             print(json.dumps(receipt, sort_keys=True))
         return 0

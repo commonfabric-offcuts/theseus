@@ -32,18 +32,49 @@ def git(repository, *arguments):
     return completed.stdout.strip()
 
 
-def verify_carry(repository, candidate, base, sources):
-    carries = [source["carry"] for source in sources]
-    if len(carries) != 2 or carries[0] == carries[1] or any(source["base"] != base for source in sources):
-        raise Refused("The two carries must be distinct and use this live predecessor")
+def verify_group_tree(repository, candidate, base, carries):
+    if not all(isinstance(value, str) and startup_archive_carry.SHA.fullmatch(value)
+               for value in (candidate, base, *carries)) or len(carries) != 2 or carries[0] == carries[1]:
+        raise Refused("The group needs two distinct exact carries and an exact live predecessor")
     if git(repository, "rev-parse", candidate + "^@").splitlines() != carries:
         raise Refused("The group candidate must have both exact approved carries as its parents, in order")
     for carry in carries:
         git(repository, "merge-base", "--is-ancestor", base, carry)
-    tree = git(repository, "merge-tree", "--write-tree", *carries)
-    if tree != git(repository, "rev-parse", candidate + "^{tree}"):
-        raise Refused("The group candidate changes the tree of the clean merge")
-    return tree
+    tree = git(repository, "rev-parse", candidate + "^{tree}")
+    archive = startup_archive_carry
+    try:
+        with archive.merge_tree(repository, carries) as (expected, paths, env):
+            if not paths:
+                if tree != expected:
+                    raise Refused("The group candidate changes the tree of the clean merge")
+                return tree, None
+            archive.archive_conflict(repository, carries, paths, env)
+            archive.same_sources(repository, expected, (tree,), env)
+            saved = archive.archive_blob(repository, tree, env)
+            rebuilt, identity = archive.bundle(repository, tree, base, env, build=True)
+            if saved != rebuilt:
+                raise Refused("The grouped startup archive differs from the pinned rebuild")
+    except archive.Refused as error:
+        raise Refused(str(error)) from error
+    return tree, dict(identity, carries=carries, base_commit=base, candidate_commit=candidate, tree=tree)
+
+
+def verify_carry(repository, candidate, base, sources):
+    if any(source["base"] != base for source in sources):
+        raise Refused("The two carries must use this live predecessor")
+    return verify_group_tree(repository, candidate, base, [source["carry"] for source in sources])
+
+
+def require_group_archive(comparison, proof):
+    if ("group_startup_archive" in comparison) != (proof is not None) or comparison.get("group_startup_archive") != proof:
+        raise Refused("The sealed group comparison does not bind the checked startup archive")
+
+
+def verify_compared_carry(spec, comparison):
+    tree, proof = verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"])
+    if tree != spec["tree"]:
+        raise Refused("The group specification names a different tree")
+    require_group_archive(comparison, proof)
 
 
 def current_options(recorder):
@@ -86,7 +117,7 @@ def checked_group(folder, spec, options, *, require_message):
             comparison.get("tree"), comparison.get("sources")) != (
             "passed", spec["base"], spec["source"], spec["tree"], group["sources"]):
         raise Refused("The combined comparison needs both exact sources and the selected candidate tree")
-    verify_carry(Path(spec["wt"]), spec["source"], spec["base"], group["sources"])
+    verify_compared_carry(spec, comparison)
     return dict(offer, comparison_sha256=digest), comparison
 
 
@@ -214,7 +245,7 @@ def resumed_group(folder, spec, recorder, merge):
             raise Refused("The verified group is no longer in Combine or Checks")
         if [source["piece_id"] for source in comparison["sources"]] != spec["source_piece_ids"]:
             raise Refused("The saved group no longer names its exact transferred sources")
-        verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"])
+        verify_compared_carry(spec, comparison)
     else:
         options = current_options(recorder)
         if ((options.get("merge_gate") or {}).get("message_id") != offer["message_id"]
@@ -311,7 +342,8 @@ def compare_with_sources(settings, folder, receipts, spec, fallback_at_ms):
                 or _head(Path(source["wt"])) != source["source"]):
             raise Refused(f"Prepare the exact ordinary carry for item {item} against this predecessor")
         sources.append({"item": item, "piece_id": piece, "folder": single, "base": base, "carry": source["source"]})
-    if verify_carry(carry, candidate, base, sources) != spec["tree"]:
+    tree, _ = verify_carry(carry, candidate, base, sources)
+    if tree != spec["tree"]:
         raise Refused("The group specification names a different tree")
 
     receipts.mkdir(parents=True, exist_ok=True)
@@ -373,7 +405,7 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
     sources = [recorder.path_state(piece_id).get("release_group_source") for piece_id in piece_ids]
     if any(source is None for source in sources) or [source["number"] for source in sources] != items:
         raise Refused("Both sources need their exact current Audit and ordinary comparison evidence")
-    tree = verify_carry(carry, candidate, base, sources)
+    tree, group_archive = verify_carry(carry, candidate, base, sources)
     if spec["tree"] != tree:
         raise Refused("The group specification names a different tree")
     source_evidence = receipts / "source-comparisons.json"
@@ -395,6 +427,8 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
                "node_output_sha256": node_digest, "status": comparison["status"], "reason": comparison["reason"]}
     if archives:
         receipt["startup_archives"] = archives
+    if group_archive is not None:
+        receipt["group_startup_archive"] = group_archive
     evidence = _json_bytes(receipt)
     digest = hashlib.sha256(evidence).hexdigest()
     timed = _json_bytes(dict(receipt, started_ms=comparison["started_ms"], finished_ms=comparison["finished_ms"],
