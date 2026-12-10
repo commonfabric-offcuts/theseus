@@ -1970,14 +1970,14 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .for-you-window .floating-window-name{flex:none}
 .for-you-window>.floating-window-footer{display:none}
 .for-you-window>.floating-window-body{overflow:auto;scrollbar-gutter:stable}
-.for-you-window .agent-card-wait-row{display:grid;gap:.42rem;min-width:0;padding:.65rem .7rem}
+.for-you-window .agent-card-wait-row{display:grid;grid-template-columns:minmax(0,1fr);gap:.42rem;min-width:0;padding:.65rem .7rem}
 .for-you-window .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
   white-space:nowrap;color:var(--muted);font-size:.72rem}
 .for-you-window .agent-card-wait-meta time{margin-inline-start:auto;flex:none}
-.for-you-place{display:inline-flex;align-items:center;gap:.3rem;min-width:0}
-.for-you-topic,.for-you-window .agent-card-wait-dossier,.for-you-dossier{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.for-you-window .agent-card-wait-dossier{min-width:0}
-.for-you-agent{flex:none;border-radius:1rem;padding:.12rem .35rem;
+.for-you-place{display:inline-flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden}
+.for-you-topic,.for-you-window .agent-card-wait-dossier,.for-you-dossier-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.for-you-window .agent-card-wait-dossier{flex:1 1 0}
+.for-you-agent{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;border-radius:1rem;padding:.12rem .35rem;
   background:var(--agent-tag,var(--row-hover));color:var(--ink);font-weight:600}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
 .for-you-window .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
@@ -1985,7 +1985,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   color:var(--muted);margin:0;white-space:pre-line}
 .for-you-footer,.for-you-window .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .for-you-footer{flex-wrap:nowrap}
-.for-you-dossier{flex:1;min-width:0;color:var(--muted);text-decoration:none}
+.for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}
+.for-you-dossier-cue,.for-you-dismiss{flex:none}
 .for-you-dossier:hover{text-decoration:underline}
 .for-you-dismiss,.for-you-more{border:0;background:transparent;color:inherit;padding:.28rem .38rem;border-radius:.3rem}
 .for-you-dismiss:hover,.for-you-more:hover{background:var(--row-hover)}

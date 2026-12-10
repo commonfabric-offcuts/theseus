@@ -14,6 +14,8 @@ const cases = [
   { label: 'paper-dark', launcher: chromium, width: 1280, scheme: 'dark' },
   { label: 'phone', launcher: webkit, width: 390, scheme: 'light' },
 ];
+const separated = (one, other) => one.y + one.height <= other.y || other.y + other.height <= one.y ||
+  one.x + one.width <= other.x || other.x + other.width <= one.x;
 for (const { label, launcher, width, scheme } of cases.filter(item => item.label.includes(filter))) {
   const phone = width < 761;
   const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
@@ -56,7 +58,27 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     assert.ok(expanded.height > folded.height + 70);
     assert.ok(Math.abs(expanded.y + expanded.height - folded.y - folded.height) < 3);
     const send = await page.locator('#inline-send').boundingBox();
-    assert.ok(!send || expanded.y + expanded.height <= send.y || expanded.x >= send.x + send.width);
+    assert.ok(!send || separated(expanded, send));
+    const long = panel.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
+      .locator('xpath=../..');
+    const bounds = await long.evaluate(row => {
+      const panel = row.closest('.for-you-window').getBoundingClientRect();
+      const name = row.querySelector('.for-you-dossier-name');
+      const agent = row.querySelector('.for-you-agent').getBoundingClientRect();
+      const dossier = row.querySelector('.agent-card-wait-dossier').getBoundingClientRect();
+      const time = row.querySelector('time').getBoundingClientRect();
+      const within = node => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.left >= panel.left && box.right <= panel.right;
+      };
+      return { length: name.textContent.length, truncated: name.scrollWidth > name.clientWidth,
+        cue: within(row.querySelector('.for-you-dossier-cue')),
+        dismiss: within(row.querySelector('.for-you-dismiss')),
+        time: within(row.querySelector('time')), byline: agent.right < dossier.left && dossier.right <= time.left };
+    });
+    assert.ok(bounds.length >= 300, JSON.stringify(bounds));
+    assert.deepEqual({ ...bounds, length: 0 },
+      { length: 0, truncated: true, cue: true, dismiss: true, time: true, byline: true });
     await page.screenshot({ path: join(output, label + '-opened.png') });
 
     const handle = await title.boundingBox();

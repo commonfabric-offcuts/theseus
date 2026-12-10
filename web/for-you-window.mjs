@@ -308,7 +308,11 @@ export class ForYouWindow {
       actions.append(reply);
     }
     const footer = node(doc, 'footer', 'for-you-footer');
-    const link = node(doc, 'a', 'for-you-dossier', `in ${title} ›`);
+    const link = node(doc, 'a', 'for-you-dossier');
+    link.title = title;
+    const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
+    cue.setAttribute('aria-hidden', 'true');
+    link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
     const target = { ...topicTarget(topic, source), land: wait.ask_id ? 'question' : 'dossier' };
     link.href = routeHref(target);
     link.onclick = event => {
