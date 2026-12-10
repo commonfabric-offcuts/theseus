@@ -75,6 +75,35 @@ class ExactAskRepliesCase(ConversationCase):
         self.assertEqual(self.open_asks(actor="owner"), [second])
         self.assertEqual(self.question(first)["state"], "answered")
 
+    def test_question_back_keeps_an_unlinked_ask_waiting(self):
+        ask = self.posted("Can you check both files?", topic="t1", intent="ask", addressees=["agent-a"])
+        back = self.posted("Which folder holds the files?", topic="t1", actor="agent-a", reply_to=ask,
+                           intent="ask", addressees=["owner"])
+        self.assertEqual(self.open_asks(), [ask])
+        self.assertEqual(self.question(ask)["waiting_on"], ["agent-a"])
+        self.assertEqual(self.open_asks(actor="owner"), [back])
+
+        self.posted("The shared folder.", topic="t1", reply_to=back)
+        self.assertEqual(self.open_asks(actor="owner"), [])
+        self.assertEqual(self.open_asks(), [ask])
+        self.posted("Both files are ready.", topic="t1", actor="agent-a", reply_to=ask)
+        self.assertEqual(self.open_asks(), [])
+
+    def test_conversation_question_back_keeps_the_open_ask_and_item(self):
+        ask = self.posted("Can you check both files?", intent="ask", addressees=["agent-b"])
+        back = self.posted("Which folder holds the files?", actor="agent-b", reply_to=ask,
+                           intent="ask", addressees=["owner"])
+        self.assertEqual(self.waiting(), [("agent-b", ask), ("owner", back)])
+        state = self.item(ask)
+        self.assertEqual(state["state"], "new")
+        self.assertEqual([(take["ref"], take["part"]) for take in state["takes"]], [(back, True)])
+
+        self.posted("The shared folder.", reply_to=back)
+        self.assertEqual(self.waiting(), [("agent-b", ask)])
+        self.posted("Both files are ready.", actor="agent-b", reply_to=ask)
+        self.assertEqual(self.waiting(), [])
+        self.assertEqual(self.item(ask)["state"], "settled")
+
     def test_partial_conversation_answer_records_a_take_and_keeps_the_ask(self):
         ask = self.posted("Can you check both files?", intent="ask", addressees=["agent-b"])
         part = self.posted("The first file is ready.", actor="agent-b", reply_to=ask, part=True)

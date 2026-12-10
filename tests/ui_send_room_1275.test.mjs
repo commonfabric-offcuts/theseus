@@ -39,7 +39,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
   const main={contains:()=>false,addEventListener(){},removeEventListener(){}};
   const observers=[];
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}unobserve(){}disconnect(){this.stopped=true;}takeRecords(){return [];}}
-  const c=vm.createContext({document:doc,window:win,innerHeight:900,innerWidth:1512,
+  const c=vm.createContext({desktopTopicBar:null,document:doc,window:win,innerHeight:900,innerWidth:1512,
     $:id=>({messages:list,main,'new-message-sheet':home})[id],
     getComputedStyle:n=>({getPropertyValue:k=>n.style.getPropertyValue(k)}),Node:{DOCUMENT_POSITION_FOLLOWING:4},
     roomy:null,anchorHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,

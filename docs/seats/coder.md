@@ -62,8 +62,11 @@ Posts are not rules; only that page is.
 ## GitHub Checks
 - Push drafts and fixes with `[skip ci]`. A push without it starts a full
   Checks run of about 45 minutes, and your next push cancels it.
-- Full Checks run only on a ready head for a schema step, or when build-master
-  asks for them immediately before it freezes your head.
+- Give Build Master the ready, unstacked judged head for full GitHub Checks
+  as soon as its exact freeze is recorded. The window opens after Checks on
+  that frozen head show no failure absent from the control. For ordinary
+  work, start full Checks only when Build Master asks immediately before
+  freezing a ready head.
 - For a schema step, run the local checks in
   [GitHub Checks in Landing on Dev](../landing-on-dev.md#github-checks) before
   anyone starts its full run.
@@ -95,10 +98,17 @@ Posts are not rules; only that page is.
   commit as you go. After an interruption, resume from your branch, the PR,
   the red team's findings and your test results.
 - During a judged window, freeze and hand off ready ordinary pieces and
-  take the next eligible assignment. Hold ordinary Audit requests while
-  the board shows an approved judged item waiting to land, a judged run is
-  underway, or Build Master has posted that the window is open. Resume
-  Audit requests in queue order after Build Master closes the window.
+  take the next eligible assignment. Read `aim-next audit-window OUTCOME`
+  before sending an ordinary Audit request. Hold ordinary requests while
+  the window is open, and resume in queue order when Build Master closes it.
+  Pre-window GitHub Checks can run while ordinary Audit is open.
+- If a judged run fails and needs a new head, Build Master may offer the
+  next release slot to one already-frozen ordinary item when Audit can
+  review it immediately and no other approved judged item is waiting.
+  Build Master names the item in Build and sends its exact Review request
+  by hand while the window stays open. Supply the normal evidence and
+  keep its Audit and verified Live times for
+  [the trial record](build-master.md#one-ordinary-slot-after-a-judged-failure).
 - During a schema step, keep building pieces that can pass on the current
   Dev schema. If your piece needs the pending schema, pause it and take
   independent work from Build Master. Resume the dependent piece once its

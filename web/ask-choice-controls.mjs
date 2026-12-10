@@ -297,7 +297,7 @@ function watchChoiceShape(group, chips) {
     for (const chip of chips) chip.removeAttribute('data-wrapped');
     const wrapped = chips.map(chip => {
       const fragments = [...chip.children].flatMap(words => [...words.getClientRects()]).filter(rect => rect.width > 0);
-      return fragments.some(rect => rect.top - fragments[0].top > 1);
+      return fragments.some(rect => rect.top >= fragments[0].bottom - 1);
     });
     for (const [index, chip] of chips.entries()) chip.toggleAttribute('data-wrapped', wrapped[index]);
   };
@@ -364,7 +364,7 @@ export function paintChoiceRows(host, rows, context, { showQuestion = true } = {
 }
 
 export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly = false, choices,
-  current = () => true, replyAfterEdit = false, answering, committing } = {}) {
+  current = () => true, replyAfterEdit = false, answering, committing, defaultFirst = false } = {}) {
   if (!hasChoiceOptions(row)) return null;
   const owner = readOnly ? null : choices ?? runtime?.(), group = text(doc, '', 'ask-choice-group');
   const answer = row.answer;
@@ -412,6 +412,11 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       if (!state?.request && !state?.reply && !owner.staleState(row)?.request) owner.other(row, other);
     };
     controls.push(other); lines.append(other);
+  }
+  if (defaultFirst && defaultOrdinal >= 0) {
+    const primary = buttons[defaultOrdinal].chip;
+    lines.prepend(primary);
+    if (actionable) controls.splice(0, controls.length, ...Array.from(lines.children));
   }
   for (const button of controls) {
     button.onkeydown = event => {

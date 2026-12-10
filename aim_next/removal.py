@@ -263,7 +263,7 @@ class Removal:
 
     def _removed_waits(self, db, actor, topic, message_id, *, by=None):
         from .outcome_asks import record_ask
-        from .questions import exact_reply_start
+        from .questions import QUESTION_BACK, exact_reply_start
         from .reactions import answered_yes
         from .standing_conversation import is_conversation
         message = db.execute('SELECT id,author_id,intent,addressees,reply_to,seq,private_to FROM messages WHERE id=?', (message_id,)).fetchone()
@@ -278,14 +278,17 @@ class Removal:
             db.execute('DELETE FROM conversation_waits WHERE ask_id=?', (message_id,))
         # New replies can affect only their parent. Older public writes retain
         # their original answer effect within this writer's addressed history.
+        # A question back only had a wait of its own to remove.
         conversation = is_conversation(topic)
         exact = conversation or message['private_to'] is not None or message['seq'] >= exact_reply_start(db)
         asks = db.execute('SELECT m.id,m.topic_id,m.author_id,m.private_to,m.seq,m.sent_ms,m.intent,m.addressees,m.go_ahead FROM message_addressees a JOIN messages m ON m.seq=a.seq '
                           "WHERE a.topic_id=? AND a.actor_id=? AND a.seq<? AND m.intent='ask' AND " + ACTIVE +
                           ' AND NOT EXISTS (SELECT 1 FROM message_withdrawals w WHERE w.message_id=m.id)'
                           ' AND NOT EXISTS (SELECT 1 FROM question_closures c WHERE c.message_id=m.id)'
+                          ' AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?)'
                           + (' AND m.id=?' if exact else '') + ' ORDER BY a.seq',
-                          (topic['id'], actor, message['seq']) + ((message['reply_to'],) if exact else ())).fetchall()
+                          (topic['id'], actor, message['seq'], QUESTION_BACK + message_id)
+                          + ((message['reply_to'],) if exact else ())).fetchall()
         for ask in asks:
             linked = db.execute("SELECT json_array_length(value, '$.options')>0 OR json_extract(value,'$.choice.kind')='stale' "
                                 "FROM ask_cover_links WHERE ask_id=? AND actor_id=?",

@@ -321,12 +321,14 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         for key in ("message_id", "ask_id"):
             if not wait.get(key):
                 continue
-            source = db.execute("SELECT m.seq FROM messages m WHERE m.id=:id AND " + VISIBLE,
+            source = db.execute("SELECT m.seq,m.author_id,m.sent_ms FROM messages m WHERE m.id=:id AND " + VISIBLE,
                                 {"id": wait[key], "actor": actor}).fetchone()
             if source is None:
                 del wait[key]
-            elif key == "ask_id" and wait.get("actor_id") == actor:
-                wait["ask_seq"] = source["seq"]
+            elif (wait.get("actor_id") or owner) == actor:
+                wait.update(source_seq=source["seq"], author_id=source["author_id"], sent_ms=source["sent_ms"])
+                if key == "ask_id" and wait.get("actor_id") == actor:
+                    wait["ask_seq"] = source["seq"]
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
         context = choice_context(db, actor, wait["ask_id"], ask=True)
@@ -418,7 +420,7 @@ def payload_images(db, actor, covers):
     if not ids:
         return
     sources = {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
+        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
         "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
@@ -442,7 +444,7 @@ def payload_images(db, actor, covers):
         source = payload.get("message_id")
         if source in sources:
             row = sources[source]
-            payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"],
+            payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"], source_seq=row["seq"],
                            has_other_attachments=row["attachment_count"] > (source in images))
         if payload.get("link"):
             from .message_links import _kind

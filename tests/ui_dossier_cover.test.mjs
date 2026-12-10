@@ -159,8 +159,8 @@ test('the sheet says where it stands, its payload with its label, pill and the m
   assert.equal(acceptance.text, 'Waiting for Ana');
   assert.match(cite.getAttribute?.('href') ?? cite.href, /m-answer/, 'a link that opens that message');
   const wait = sheet.children[1];
-  assert.equal(of(wait, 'topic-state')[0].text, 'Waits on you', 'the owner reads "you"');
-  assert.ok(of(wait, 'topic-state')[0].classList.contains('mine'));
+  assert.equal(of(wait, 'cover-wait-block-title')[0].text, 'Waits on you · 1');
+  assert.equal(of(wait, 'cover-wait-byline')[0].text.includes('asks you'), true);
   assert.equal(of(wait, 'cover-note')[0].text, 'Default: booked Friday.');
   assert.equal(sheet.dataset.done, 'false');
   // Anyone else reads the owner's name, not "you", and no "mine".
