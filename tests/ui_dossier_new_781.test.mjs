@@ -195,7 +195,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const bindings = { messageEntries: entries, messageWindows: null,
     releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
-    entries: () => [...entries.values()], reveal: (entry, options) => reveals.push([entry.dataset.id, options]), opened: entry => entry,
+    entries: () => [...entries.values()], reveal: (entry, options) => { reveals.push([entry.dataset.id, options]); return entry; }, opened: entry => entry,
     cardScroll: { showFull: async (card, message) => { shown.push([card.dataset.id, message.body]); if (wholeWait) await wholeWait; return true; } },
     revealSelection() {}, menu: { light: entry => lights.push(entry.dataset.id) }, document: doc, onScreen: () => true, marks, api, bootstrap: { instance_id: 'fixture' },
     crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf, drawnRevision: face => face.revision,
@@ -208,7 +208,8 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const begin = app.indexOf('const dossierNewFlights ='), end = app.indexOf('// A message a link on the page names');
   assert.ok(begin >= 0 && end > begin, 'application must wire an explicit header-New act');
   const predicate = app.slice(app.indexOf('const newOnPage ='), app.indexOf('let visitPaintQueued ='));
-  const code = predicate + app.slice(begin, end).replaceAll('listAccessEpoch', 'getEpoch()');
+  const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
+  const code = predicate + landing + app.slice(begin, end).replaceAll('listAccessEpoch', 'getEpoch()');
   const actions = new Function(...Object.keys(bindings), code + '\nreturn { openDossierNew };')(...Object.values(bindings));
   return { ...actions, s, messages, marks, sent, shown, focuses, focusCalls, lights, reveals, writing, beforeWriting, openedIds, cardRead, visitNew, registry, doc,
     repaintCount: () => repaints, allow: () => { fail = false; }, leave: () => { epoch++; },

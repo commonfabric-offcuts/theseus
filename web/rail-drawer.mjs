@@ -29,7 +29,7 @@ export function railDrawer(doc = document, win = doc.defaultView, listen = (targ
   const rail = doc.getElementById('rail'), backdrop = doc.getElementById('rail-backdrop');
   const control = () => doc.getElementById('rail-open'), main = () => doc.getElementById('main');
   if (!rail || !control() || !backdrop || !main()) throw Error('The phone rail needs its rail, its control, its backdrop and the page.');
-  const phone = win.matchMedia('(max-width: 760px)');
+  const phone = win.matchMedia('(max-width: 760px), (pointer: coarse)');
   const isOpen = () => rail.classList.contains('open');
   const set = (open, restore = false) => {
     if (open === isOpen()) return;

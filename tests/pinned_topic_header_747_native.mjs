@@ -114,8 +114,8 @@ for (const [engine, launcher, width] of [['chromium', chromium, 1280], ['webkit'
           await toolbar.waitFor({ state: 'hidden' });
           await detail.close();
         } else {
-          assert.equal(await bar.count(), 0);
-          assert.equal(await padding(), 0);
+          assert.equal(await bar.getAttribute('data-phone'), '');
+          assert.equal(await padding(), 48);
         }
 
         assert.deepEqual(errors, [], id);

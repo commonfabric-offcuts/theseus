@@ -27,7 +27,7 @@ import { compareReplies, compareReplyPositions, editPlacement, replyPosition } f
 // the earlier ones, which shows them as rows for this visit (item 476): a way
 // of showing it, kept by the page alone, never recorded.
 import { cardIn, opened } from './fold.mjs';
-import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
+import { archiveOrder, gather, visibleStacks, withDossierHeads, dossiersOf, reheaded, ordered, rowsOf, headOf, lineUnder, rowFolded, LEVELS, positionOf, placeOf, shownOrder, drawnBelow, pageOf, shown, earlierOf, importantOpenMessages, stackCover, stackName, starredDossierMembers, starredDossiers, dossierOf, trashedDossiers, newestReply, foldReadOnArrival } from './stack-order.mjs';
 import { ownWithdrawnQuestion } from './question-withdrawal.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { placeInlineReplyMarker } from './message-format.mjs';
@@ -487,7 +487,7 @@ export function lineSeq(list, seq) {
 // earlier replies (875); an already-opened row stays as the reader left it.
 // open: the dossier is drawn open whatever its level, as a topic's unread
 // count lands on a message (item 613), so the row is expanded as far as it.
-export function reveal(entry, { full = false, open = false } = {}) {
+export function reveal(entry, { full = false, open = false, record: showRecord = false } = {}) {
   const feed = entry?.closest?.('#messages');
   if (feed && states.has(feed)) {
     const state = stackState(feed);
@@ -500,9 +500,16 @@ export function reveal(entry, { full = false, open = false } = {}) {
   const list = section ? section.parentElement : entry?.parentElement;
   if (!list || !states.has(list)) return entry;
   const state = stackState(list), id = section?.dataset.stack, own = entry.dataset.id;
+  const record = showRecord && own !== id && section?.querySelector(':scope > .stack-record-toggle');
+  if (showRecord && !record) open = true;
   let changed = Boolean(section && (entry.hidden || open || full && own === id) && state.sentRows.delete(id));
-  if (section && levelOf(state, id) === 'head') { state.levels.set(id, 'open'); changed = true; }
-  if (section && entry.hidden) { state.levels.set(id, 'open'); changed = true; }
+  const openingRecord = record && !state.recordOpen.has(id);
+  if (record) {
+    if (openingRecord) { state.recordOpen.add(id); changed = true; }
+    if (!state.peeked.has(own)) { state.peeked.add(own); changed = true; }
+  } else if (section && (entry.hidden || levelOf(state, id) === 'head')) {
+    state.levels.set(id, 'open'); changed = true;
+  }
   if (section && full && own === id && state.levels.get(id) !== 'open') {
     const level = levelOf(state, id);
     // Keep the explicit open choice without redrawing a dossier that
@@ -536,7 +543,9 @@ export function reveal(entry, { full = false, open = false } = {}) {
       ...(state.keepArchivedStarred && { kept: archivedStarred(state, stack) }) };
     state.here.set(own, mark); state.on?.landedBelow?.(own, mark); changed = true;
   }
-  if (changed) state.again();
+  if (openingRecord && stack && state.on?.readCoverRevisions && hasDossierRecord(state, stack)) {
+    void loadCoverRevisions(section, stack, state);
+  } else if (changed) state.again();
   return state.on?.entryFor?.(own) ?? entry;
 }
 
@@ -1364,20 +1373,14 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
     if (!current(star)) return;
     event.preventDefault(); event.stopPropagation(); state.on?.star?.(stack);
   };
-  const firstStarred = state.on?.firstStarred?.(stack) ?? (original ? Boolean(stack.head.acts?.starred) : Boolean(positionOf(stack)?.starred?.includes(dossierOf(stack))));
-  const isStarred = archivedStarred(state, stack);
-  const archiveStarred = state.below?.has(stack.id) === true && isStarred;
-  const replyStar = isStarred && !firstStarred ? piece('reply-star', () => {
-    const mark = element(doc, 'span', 'dossier-reply-star', '★\uFE0E');
-    mark.setAttribute('role', 'img'); mark.setAttribute('aria-label', 'Starred dossier');
-    return mark;
-  }) : null;
-  replyStar?.classList.toggle('archive-title-star', archiveStarred);
-  star.classList.toggle('archive-title-star', archiveStarred && firstStarred);
-  const starWords = firstStarred ? 'Unstar' : replyStar ? 'Star first message' : 'Star for me';
-  detailText(star, firstStarred ? '★\uFE0E' : '☆\uFE0E');
+  const { ids = [] } = state.starredMembers?.get(dossierOf(stack)) ?? {};
+  const next = state.on?.nextStar?.(stack, ids) ?? 0;
+  const starCount = ids.length;
+  star.dataset.starred = String(starCount > 0);
+  const starWords = starCount === 0 ? 'Star this dossier' : starCount === 1 ? 'Go to starred message'
+    : `Go to starred message (${next + 1} of ${starCount})`;
+  detailText(star, starCount > 1 ? `★\uFE0E ${starCount}` : starCount ? '★\uFE0E' : '☆\uFE0E');
   star.setAttribute('aria-label', starWords); star.title = starWords;
-  star.setAttribute('aria-pressed', String(firstStarred));
   const newHead = forYou === null && (checking?.kind === 'head' || (!checking && head.headNew))
     ? newMark('stack-new', checking ? '✓' : 'New') : null;
   const tags = original ? stack.head.acts?.tags : null;
@@ -1409,15 +1412,14 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   if (hide) detailText(hide, hasRecord ? 'Close dossier' : 'Show latest and unread replies');
   const titleLine = piece('title-line', () => element(doc, 'span', 'stack-tab-title'));
   const detailLine = piece('detail-line', () => element(doc, 'span', 'stack-head stack-tab-details'));
-  const leadingStar = replyStar ?? (archiveStarred ? star : null);
   paintRemoval(detailLine, original ? stack.head : null, doc);
   const removal = detailLine.querySelector('.message-retracted');
   const update = detailLine.querySelector(':scope > .message-update');
-  detailChildren(titleLine, [leadingStar, name, pen].filter(Boolean));
+  detailChildren(titleLine, [name, pen].filter(Boolean));
   detailChildren(detailLine, [
     who,
     ...(carried ? [carried] : []),
-    ...[minted, newHead, leadingStar === star ? null : star, meta, tagLine, removal, update].filter(Boolean),
+    ...[minted, newHead, star, meta, tagLine, removal, update].filter(Boolean),
   ]);
   detailChildren(row, [titleLine, detailLine, hide].filter(Boolean));
   row.dataset.renaming = String(state.renaming === stack.id);
@@ -2750,7 +2752,9 @@ export function arrangeStacks(list, messages, options = {}) {
   }
   // An open reply or edit holds its card on this page through a remote fold.
   state.writing = new Set(loaded.filter(item => hasCardWriting(byId.get(item.id))).map(item => item.id));
-  state.starred = starredDossiers(gathered, id => messages.has(id) || options.unsent?.(id));
+  const loadedStar = id => messages.has(id) || options.unsent?.(id);
+  state.starred = starredDossiers(gathered, loadedStar);
+  state.starredMembers = starredDossierMembers(gathered, loadedStar, state.starred);
   state.earlierRows = new Set(); state.contextRows = new Set(); state.recordRows = new Set();
   state.folded = new Set(loaded.filter(item => !state.writing.has(item.id) && rowFolded(item, { peeked: each => state.peeked.has(each.id) })).map(item => item.id));
   state.coordination = new Set(stacks.filter(stack => coordinationStack(stack, quiet)).map(stack => stack.id));
