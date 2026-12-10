@@ -25,6 +25,41 @@ class KeptStarredDossiersCase(StackCase):
     def ids(self, answer, group="items", field="root_id"):
         return [row[field] for row in answer[group]]
 
+    def test_open_row_can_quiet_return_and_trash_with_its_own_fences(self):
+        root = self.post("The field report", addressees=["owner"], intent="tell")
+        reply = self.post("Follow-up", reply_to=root)
+        self.post("A later, unrelated dossier")
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (reply,))[0][0]
+        def row(actor="owner"):
+            return next(item for item in self.read("topic_open_dossiers", actor)["items"] if item["root_id"] == root)
+        def place(projection, **args):
+            return self.command("stack.aside", args, {"message_id": root},
+                                {"aside_revision": projection["placement"]["aside_revision"]})
+
+        before = row()
+        self.assertGreater(before["unread"], 0)
+        self.assertEqual(before["placement"], {"observed_through": seq, "through": None,
+                                              "aside_revision": 0, "aside_keep": False, "trash_revision": 0,
+                                              "order_key": self.position(root)["order_key"]})
+        self.committed(place(before, through=seq, keep=True))
+        quiet = row()
+        self.assertTrue(quiet["kept"])
+        self.assertEqual(quiet["unread"], before["unread"])
+        self.assertEqual(quiet["placement"], {**before["placement"], "through": seq,
+                                             "aside_keep": True, "aside_revision": 1})
+        self.assertEqual(row("agent-b")["placement"]["aside_revision"], 0)
+        self.rejected(place(before, through=None), "REVISION_CONFLICT")
+        self.committed(place(quiet, through=None))
+        back = row()
+        self.assertNotIn("kept", back)
+        self.assertEqual(back["placement"]["aside_revision"], 2)
+        self.assertFalse(back["placement"]["aside_keep"])
+        self.committed(place(back, through=seq, keep=True, key=quiet["placement"]["order_key"]))
+        projection = row()["placement"]
+        self.committed(self.command("stack.trash", {"trashed": True, "through": projection["observed_through"]},
+                                    {"message_id": root}, {"trash_revision": projection["trash_revision"]}))
+        self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
+
     def test_kept_archive_preserves_open_order_counts_and_reader_scope(self):
         root = self.post("Keep this dossier")
         reply = self.post("A star on a reply", reply_to=root)
