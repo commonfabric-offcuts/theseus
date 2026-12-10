@@ -16,6 +16,10 @@ const refreshDelay = 180;
 const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
+const dockMargin = 12;
+const composerGap = 8;
+const dockMinimumWidth = 280;
+const dockWidth = 344;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const rowId = item => item.release
   ? `release:${item.release.item}`
@@ -38,9 +42,9 @@ function node(doc, tag, className, words = '') {
 }
 
 export class ForYouWindow {
-  constructor({ layer, phoneAnchor, read, live, reader, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+  constructor({ layer, phoneAnchor, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
     reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice }) {
-    Object.assign(this, { layer, phoneAnchor, read, reader, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    Object.assign(this, { layer, phoneAnchor, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
       reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -321,22 +325,36 @@ export class ForYouWindow {
   }
 
   create() {
+    this.windowHeight = 300;
+    if (this.heightKey) {
+      try {
+        const height = Number(this.win.localStorage.getItem(this.heightKey));
+        if (Number.isFinite(height) && height >= 44) this.windowHeight = height;
+      } catch { /* Device storage is optional. */ }
+    }
     const frame = this.frame = new FloatingWindow({
-      layer: this.layer, label: 'For you', saved: { width: 344, height: 300, folded: true },
+      layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
+      margin: dockMargin, minimumWidth: dockMinimumWidth,
+      onResize: (height, finished) => {
+        this.windowHeight = height;
+        if (finished && this.heightKey) {
+          try { this.win.localStorage.setItem(this.heightKey, String(height)); }
+          catch { /* Keep the height for this window when storage is unavailable. */ }
+        }
+      },
       wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor), changed: () => this.place(),
     });
     frame.panel.classList.add('for-you-window');
     frame.closeButton.setAttribute('aria-label', 'Close For you');
     frame.more.setAttribute('aria-label', 'For you window actions');
     frame.undock = () => { this.docked = false; };
-    frame.dockedPosition = (width, height) => this.docked ? this.position(width, height) : null;
+    frame.dockedPosition = (width, height) => this.docked && this.dock ? this.dockPosition(width, height) : null;
     this.docked = true;
     this.mountRows(frame.body);
     this.layer.append(frame.panel);
     if (this.win.ResizeObserver) {
       this.sizes = new this.win.ResizeObserver(() => this.schedulePlace());
       for (const element of this.boundary().observe) this.sizes.observe(element);
-      this.sizes.observe(this.list);
     }
     return frame;
   }
@@ -455,27 +473,35 @@ export class ForYouWindow {
     this.paintRows(showChip);
   }
 
-  dockEdge(width) {
-    const { right, bottom, below } = this.boundary();
-    // Keep both the Send area and the below-feed jump clickable.
+  dockBounds() {
+    const { composerRight, composerTop, composerBottom, below } = this.boundary();
+    const right = this.win.innerWidth - dockMargin;
+    const room = right - dockMargin - composerRight;
+    const beside = room >= dockMinimumWidth;
+    const width = beside ? Math.min(dockWidth, room) : dockWidth;
+    const bottom = this.win.innerHeight - dockMargin;
+    // Keep the below-feed jump clickable when it shares the window's column.
     const overlaps = below && right > below.left && right - width < below.right;
-    return { right, foot: overlaps ? Math.min(bottom, below.top - entranceDistance) : bottom };
+    return { right, width, bottom: overlaps ? Math.min(bottom, below.top - dockMargin) : bottom,
+      composerTop: beside ? null : composerTop, composerBottom };
   }
 
-  position(width, height) {
-    const { right, foot } = this.dockEdge(width);
-    return { x: right - width - 8, y: foot - height - 8 };
+  dockPosition(width, height) {
+    const { right, bottom, composerTop, composerBottom } = this.dock;
+    let top = bottom - height;
+    if (composerTop != null) {
+      top = Math.min(top, composerTop - composerGap - height);
+      // Below a high composer there may be room for the full window and the Send button.
+      if (top < dockMargin && composerBottom + composerGap + height <= bottom) top = composerBottom + composerGap;
+    }
+    return { x: right - width - dockMargin, y: top - dockMargin };
   }
 
   place() {
     const frame = this.frame;
     if (!frame?.panel.isConnected || frame.panel.hidden) return;
-    if (this.docked) {
-      const { foot } = this.dockEdge(frame.state.width);
-      const height = Math.min(Math.max(44, foot - 40), 460,
-        frame.header.offsetHeight + this.list.offsetHeight + this.empty.offsetHeight + this.moreRows.offsetHeight + 2);
-      frame.place({ height });
-    } else frame.place();
+    if (this.docked) this.dock = this.dockBounds();
+    frame.place({ width: this.docked ? this.dock.width : frame.state.width, height: this.windowHeight });
     this.changed();
   }
 
