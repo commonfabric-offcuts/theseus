@@ -181,6 +181,12 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--agent-day-notebook" in sys.argv:
+                case.committed(case.command("memory.create",
+                    {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
+                     "attachments": [], "references": []},
+                    {"item_id": "agent-day-notebook", "owner_scope": {"kind": "topic", "id": "t1"}},
+                    {"item_revision": 0}))
             if "--topic-agents-730" in sys.argv:
                 case.sql("UPDATE topics SET title=? WHERE id='t1'", ("A long topic title about the workshop. " * 9,))
                 now = int(time.time() * 1000)
