@@ -3,6 +3,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { ROLE_LABELS } from './role-chips.mjs';
 import { seatEfforts, seatModels } from './seat-journal.mjs';
 import { seatWords } from './headless-seat.mjs';
+import { flashAttention, revealSelection } from './reveal.mjs';
 
 const programs = [['hosted', 'Theseus'], ...HARNESSES];
 const isHosted = value => value === 'hosted';
@@ -243,7 +244,6 @@ export class AgentDraft {
     this.cancel.setAttribute('aria-label', 'Cancel new agent');
     const head = make('div', 'agent-creation-head');
     head.append(this.name, make('span', 'agent-creation-tag', 'New agent'), this.cancel);
-    this.fields.append(head, this.nameNote);
     const colors = this.group('Color');
     for (const family of this.families) {
       const choice = button(doc, '', () => { this.color = family; this.paint(); }, 'agent-creation-swatch agent-' + family);
@@ -317,7 +317,7 @@ export class AgentDraft {
     actions.append(this.submit, this.skipOutcome, this.done);
     const foot = make('footer', 'agent-creation-footer');
     foot.append(actions, this.state, this.signIn);
-    this.form.append(this.fields, foot);
+    this.form.append(head, this.nameNote, this.fields, foot);
     this.form.onsubmit = event => { event.preventDefault(); void this.submitDraft(); };
     this.card.append(this.form);
     this.card.addEventListener('keydown', event => {
@@ -354,6 +354,12 @@ export class AgentDraft {
     input.onchange = () => this.paint();
     wrapper.append(input);
     return { label: wrapper, input };
+  }
+
+  reveal() {
+    revealSelection(this.card);
+    this.name.focus({ preventScroll: true });
+    flashAttention(this.card, 'agent-draft', 600);
   }
 
   async open() {
@@ -553,6 +559,8 @@ export class AgentDraft {
     this.template.label.hidden = (this.templates?.items.length ?? 0) < 2;
     this.summary.textContent = `Advanced · Roles: ${[...this.roles].map(roleName).join(', ') || 'none'} · Gmail: not set`;
     this.fields.disabled = Boolean(this.busy || kept);
+    // A saved request stays fixed, while its name can still receive focus.
+    this.name.readOnly = this.fields.disabled;
     this.cancel.disabled = this.fields.disabled;
     const refused = kept?.refusedOutcome;
     this.skipOutcome.hidden = !refused || Boolean(kept.pending) || (this.creation.topicId && refused.id === this.workspace);

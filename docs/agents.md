@@ -315,7 +315,7 @@ returns the same identifiers and `signed_in_ms` (null until the agent
 signs in).
 
 - `target`: `{workspace_id}`. `expected`: `{workspace_revision}` (required).
-  `args`: `{name, harness}`, where `harness` is `codex` or `claude-code`.
+  `args`: `{name, harness}`, where `harness` is `codex`, `claude-code`, or `carbon`.
 - Only the outcome's owner or its coordinator may take it, whatever a page
   shows: anyone else, a member too, is refused `FORBIDDEN` ("Only the
   outcome's owner or its coordinator can invite an agent to it.").
@@ -381,7 +381,9 @@ file could not be written. The page shows neither the file nor anything in
 it, only its path, in the prompt to paste into the agent: who it is (its name,
 ID and outcome), the program it runs in, where its sign-in file is and the
 command that uses it, what that program must allow (a Codex sandbox must let
-the CLI write in the instance's folder and the agent's outbox), and to read
+the CLI write in the instance's folder and the agent's outbox; Carbon uses
+existing workspace access and asks the operator to grant only any missing
+access to the bound CLI and those paths), and to read
 the agent guide ([agent-guide.md](agent-guide.md)) before waiting for work
 with `watch --once`. A copy glyph puts the prompt on the clipboard; where the
 browser refuses, the page says so and selects the prompt.
@@ -414,8 +416,9 @@ browser refuses, the page says so and selects the prompt.
   someone else changed the team at the same moment.
 
 The agent still needs a way to be woken: a Claude Code agent runs
-`watch --once` as its loop, and a Codex agent can be given a route by the
-operator ([codex-hosting.md](codex-hosting.md)).
+`watch --once` as its loop, a Carbon agent runs `watch --once` as a non-daemon
+background `run_command` with reactive wakeup, and a Codex agent can be given a
+route by the operator ([codex-hosting.md](codex-hosting.md)).
 ## Agents in a topic
 
 A topic’s Agents view shows the agents who participate in that topic. A
@@ -651,9 +654,14 @@ Command-click on the card’s name opens the agent’s page in a separate tab
 through the outcome’s Conversation.
 
 The agent page reuses the Team status, queue, recent outputs and calendar.
-The message box sends a new
-dossier in the current topic with the selected agent addressed. A confirmed
-send names the agent and topic and says the reply comes back in that dossier.
+On wide desktops it keeps the same rails as the feed. A docked Notebook
+takes the right rail's place. The day stacks its activity below the main
+column when there is less than 760px of room. The Outputs panel uses one
+column below 310px, two from 310px, and three from 480px, measured within
+that panel. Each output preview starts on its own line.
+The message box sends a new dossier in the current topic with the selected
+agent addressed. A confirmed send names the agent and topic and says the
+reply comes back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
 same destination separately. The notice clears when the reader writes again
 or leaves. It fades after ten seconds (instantly with reduced motion),
@@ -667,7 +675,12 @@ agent’s day from the outcome’s Conversation, where the message box starts
 its dossier. The “for you” chip opens the oldest public waiting dossier for
 that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
-agent. Topic Agents continues to read its local wait details.
+agent. Topic Agents and the floating agent card use the local wait details
+from `workspace_team` with `topic_id`. The first wait carries
+`dossier_title`, using the dossier name or the same opening line as Open
+dossiers, and `sent_ms` for the source. The row opens that source in the
+dossier. Its answer, Accept, reply, and thumbs-up controls act independently
+of the row.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team

@@ -1622,9 +1622,10 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window{
   position:absolute;inset:0 auto auto 0;display:grid;
   grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
-  max-height:calc(100vh - var(--message-window-top, 0px) - 8px);
+  max-height:min(calc(100vh - var(--message-window-top, 0px) - 8px),var(--message-window-height,100vh));
   transform:translate(0);
   pointer-events:auto;overflow:hidden;border-radius:.72rem;
+  background:#080909;
   box-shadow:0 .65rem 1.5rem #0007
 }
 /* Opacity follows the pointer state immediately, including reduced motion. */
@@ -1746,16 +1747,19 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
   grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
-  display:flex;flex-direction:column;gap:.45rem;overflow-wrap:anywhere
+  display:flex;flex-direction:column;gap:.45rem;overflow-wrap:anywhere;background:#080909
 }
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
 .message-window-body>[data-floating-entry]{flex:none;margin:0;min-inline-size:0}
-.message-window-body:has(>[data-floating-entry]+[data-floating-entry]){
-  background:linear-gradient(transparent 1.1rem,#080909 1.1rem)
+.message-window[data-window-message]>.message-window-body>[data-floating-entry]:not([data-floating-root]){
+  inline-size:auto;margin-inline:.45rem
 }
-.message-window[data-window-message]>.message-window-body{padding-inline:.45rem}
 .message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
-.message-window-body .message-card.own-message{border:1px solid #565b5c}
+.message-window[data-window-cover] .message-window-body .message-card.own-message{border:1px solid #565b5c}
+.message-window[data-window-message]>.message-window-body .message-card{border:0}
+.message-window[data-window-message]>.message-window-body>:is(.message-card[data-floating-root],[data-floating-root]>.message-card){
+  border-radius:0
+}
 .message-window-body .message-card.scroll-in-place{
   max-height:none!important;overflow:visible;scrollbar-gutter:auto
 }
@@ -1764,6 +1768,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 [data-floating-entry] :is(.stack-head,.message-folded,.message-earlier),
 .message-window-body>.message-fold>.fold-line{display:none}
 .message-window-footer{grid-row:3;padding:.35rem .6rem .55rem;background:#080909;color:#eff2f2}
+.message-window[data-window-message]>.message-window-footer{border-block-start:1px solid #565b5c}
 .message-window-history{margin-bottom:.35rem}
 .message-window-footer-actions:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
 .message-window-footer:not(:has(>:not([hidden]))),.cover-window-message-footer:not(:has(>:not([hidden]))){display:none}
@@ -1809,9 +1814,6 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .message-window[data-window-cover] .cover-footer-meta>.cover-refresh,
 .message-window .cover-window-tools{display:none}
 .message-window-body>.dossier-cover{padding:.6rem;min-inline-size:0;max-height:none;overflow:visible}
-.message-window[data-window-cover] .message-window-body:has(.cover-window-messages:not(:empty)){
-  background:#080909
-}
 .cover-window-since{margin:.15rem .6rem 0;color:#eff2f2;font-size:.8rem;font-weight:600}
 .message-window[data-window-cover]>.message-window-body{overflow-anchor:none}
 .cover-window-record-toggle{margin-inline:.6rem;width:calc(100% - 1.2rem);flex:none;color:#c4cfd0}
@@ -1894,6 +1896,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   font-size:.82rem;line-height:1.3rem;color:var(--muted);max-width:none;text-align:start;white-space:nowrap
 }
 .window-agent-card>.window-agent-action{display:flex;justify-content:flex-start}
+.window-agent-card:has(>.agent-card-waits:not([hidden]) .agent-card-waits-head>button)>.window-agent-action{display:none}
 .window-agent-card[data-window-agent-capped]>.window-agent-action{
   position:sticky;inset-block-end:0;z-index:1;background:var(--panel);box-shadow:0 .8rem 0 var(--panel)
 }
@@ -1901,9 +1904,6 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   margin:0;color:var(--muted);font-size:.68rem;font-weight:650;line-height:1.15rem
 }
 .window-agent-card .window-agent-link{color:inherit;min-width:0;outline-offset:1px}
-.window-agent-card .agent-card-waits{grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
-.window-agent-card .agent-card-waits :is(.agent-card-wait-source,.agent-card-wait-link){white-space:normal;overflow-wrap:anywhere}
-.window-agent-card .agent-card-wait-source{display:block}
 .window-agent-card :is(.agent-card-status,.window-agent-output-row>.window-agent-link){min-width:0;overflow:hidden}
 .window-agent-card .window-agent-output-row>.window-agent-link{flex:1 1 auto}
 .window-agent-card .window-agent-output-title{min-width:0}
