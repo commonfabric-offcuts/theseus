@@ -1672,7 +1672,8 @@ carries `observed_through` (the newest visible member's sequence), the saved
 `trash_revision`. A row quiets with one `stack.aside` through the observed
 boundary and `keep: true`, returns with `through: null`, or trashes with
 one `stack.trash` through the observed boundary. Each uses the row's
-revision and lets the act event refresh the lists. Quiet preserves unread
+revision and lets the act event refresh the lists. Quiet and Trash also
+include newer members already loaded in the feed. Quiet preserves unread
 marks. A jump can use the feed's loaded dossier without reading messages
 again.
 

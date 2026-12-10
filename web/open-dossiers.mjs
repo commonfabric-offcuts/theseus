@@ -484,8 +484,9 @@ export class OpenDossiers {
   }
 
   projectPlacement(row) {
-    const local = this.placements.get(row?.root_id);
-    if (!local || !row.placement || row.placement.aside_revision >= local.aside_revision) return row;
+    if (!row?.placement) return row;
+    const local = this.placements.get(row.root_id);
+    if (!local || row.placement.aside_revision >= local.aside_revision) return row;
     return { ...row, kept: local.through !== null && row.placement.observed_through <= local.through ? true : undefined,
       placement: { ...row.placement, ...local } };
   }
