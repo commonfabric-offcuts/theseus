@@ -120,13 +120,28 @@ try {
       const firstRow = rows.filter({ hasText: question });
       const previewRow = rows.filter({ hasText: previewText });
       const choice = firstRow.getByRole('button', { name: /Ridge path.*default/ });
-      assert.equal(await firstRow.getByRole('button', { name: 'Other…', exact: true }).count(), 1);
+      assert.deepEqual(await firstRow.locator('button.ask-choice-chip').allTextContents(),
+        ['Ridge path\u00a0· default', 'River path', 'Other…']);
       assert.equal(await firstRow.getByRole('button', { name: 'Close as stale', exact: true }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: 'Reply instead' }).count(), 1);
       assert.equal(await previewRow.getByRole('link', { name: previewText }).getAttribute('href'), 'https://example.test/workshop');
       assert.equal(await block.getByRole('link', { name: 'Reply', exact: true }).count(), 1);
+      if (width === 390) {
+        const geometry = await previewRow.getByRole('link', { name: previewText }).evaluate(link => {
+          const range = document.createRange();
+          range.selectNodeContents(link.querySelector('.cover-payload-text'));
+          const last = [...range.getClientRects()].at(-1);
+          const arrow = link.querySelector('.cover-delivery-arrow').getBoundingClientRect();
+          return { gap: arrow.left - last.right, baseline: Math.abs(last.bottom - arrow.bottom),
+            height: link.getBoundingClientRect().height };
+        });
+        assert.ok(geometry.gap >= -1 && geometry.gap < 8 && geometry.baseline < 6 && geometry.height >= 44,
+          JSON.stringify(geometry));
+      }
       if (width === 1280) {
         await choice.focus();
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'River path');
         await page.keyboard.press('ArrowRight');
         assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Other…');
       }

@@ -1616,6 +1616,8 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait :is(.cover-wait-question,.cover-payload-text){
   font-size:.9rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere;white-space:pre-line
 }
+.cover-wait-preview .cover-delivery-link{display:inline;align-content:center}
+.cover-wait-preview .cover-delivery-arrow::before{content:'\00a0'}
 .cover-reader-wait .cover-wait-reply{justify-self:start;text-decoration:none}
 .cover-reader-wait :is(.ask-choice-chip,.cover-answer,.ask-choice-close){
   box-sizing:border-box;min-block-size:28px;border-radius:.45rem;font-size:.78rem;font-weight:650
@@ -1641,6 +1643,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   color:var(--muted);padding-block:.32rem
 }
 @media(max-width:520px),(pointer:coarse){
+  .cover-wait-preview .cover-delivery-link{min-block-size:44px}
   .cover-reader-wait :is(.ask-choice-chip,.cover-answer,.ask-choice-close){
     min-block-size:44px;min-inline-size:44px
   }

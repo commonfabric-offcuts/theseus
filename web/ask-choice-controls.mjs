@@ -416,7 +416,6 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   if (defaultFirst && defaultOrdinal >= 0) {
     const primary = buttons[defaultOrdinal].chip;
     lines.prepend(primary);
-    if (other) primary.after(other);
     if (actionable) controls.splice(0, controls.length, ...Array.from(lines.children));
   }
   for (const button of controls) {
