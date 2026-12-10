@@ -110,6 +110,7 @@ export class FloatingWindow {
     windowDrag(handle, canDrag, {
       start: () => {
         moved = true;
+        this.undock?.();
         initial = { ...this.state };
         this.win.getSelection()?.removeAllRanges();
         this.panel.classList.add('message-window-dragging');
@@ -126,7 +127,10 @@ export class FloatingWindow {
       },
     });
     windowDrag(this.grip, () => !this.state.folded, {
-      start: () => { initial = { ...this.state }; },
+      start: () => {
+        this.undock?.();
+        initial = { ...this.state };
+      },
       move: (x, y) => {
         const ratio = this.aspect;
         const width = ratio ? initial.width + (x + y / ratio) / (1 + 1 / ratio ** 2) : initial.width + x;
@@ -166,8 +170,11 @@ export class FloatingWindow {
     this.title.setAttribute('aria-expanded', String(!state.folded));
     this.panel.style.width = width + 'px';
     this.panel.style.height = state.folded ? '' : height + 'px';
+    const shownHeight = state.folded ? this.panel.offsetHeight : height;
+    const dock = this.dockedPosition?.(width, shownHeight);
+    if (dock) Object.assign(state, dock);
     state.x = clamp(state.x, 0, availableWidth - width);
-    state.y = clamp(state.y, 0, availableHeight - (state.folded ? this.panel.offsetHeight : height));
+    state.y = clamp(state.y, 0, availableHeight - shownHeight);
     this.panel.style.transform = `translate(${state.x + margin}px, ${state.y + margin}px)`;
     this.layout?.();
   }

@@ -92,6 +92,26 @@ class ForYouCase(ReaderCase):
                                     expected={"thumb_revision": 0}))
         self.assertEqual(self.for_you()["items"], [card])
 
+    def test_window_excludes_the_current_dossier_and_hides_a_dismissed_cover_until_it_changes(self):
+        current = self.ask("Which route?")
+        preview, source = self.preview("Sketch for your review", "Accept the sketch")
+        plain = self.post("A plain Tell", intent="tell", addressees=["owner"])
+        page = self.for_you(window=True, exclude_root=current)
+        self.assertEqual(page["count"], 1)
+        row, = page["items"]
+        self.assertEqual((row["root_id"], row["topic_title"], row["workspace_id"]), (preview, "Topic", "w1"))
+        self.assertEqual((row["wait"]["message_id"], row["wait"]["author_id"]), (source, "agent-a"))
+        self.assertIsInstance(row["wait"]["sent_ms"], int)
+        self.assertNotEqual(preview, plain)
+        dismissed = {preview: row["cover_revision"]}
+        hidden = self.for_you(window=True, exclude_root=current, dismissed=dismissed)
+        self.assertEqual((hidden["count"], hidden["items"]), (0, []))
+        self.assertEqual(self.for_you()["count"], 2)
+        self.cover(preview, stands="Updated context for review")
+        returned = self.for_you(window=True, exclude_root=current, dismissed=dismissed)
+        self.assertEqual(returned["count"], 1)
+        self.assertGreater(returned["items"][0]["cover_revision"], row["cover_revision"])
+
     def test_archived_topics_and_inaccessible_waits_stay_out(self):
         hidden_topic = self.conversation("w2", owner="other-reader")
         hidden, _ = self.preview("A preview only the other outcome owner can accept",

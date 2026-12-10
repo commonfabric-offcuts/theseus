@@ -239,7 +239,7 @@ export class MessageWindows {
     return [...this.windows.values()].some(index => index.cover);
   }
 
-  get hasWindows() { return this.windows.size > 0 || Boolean(this.layer.querySelector('.image-window')); }
+  get hasWindows() { return this.windows.size > 0 || Boolean(this.layer.querySelector('.image-window, .for-you-window:not([hidden])')); }
 
   *readingEntries() {
     for (const record of this.moved.values()) if (!record.window.folded) yield record.entry;
@@ -247,7 +247,7 @@ export class MessageWindows {
 
   readingPanels() {
     const panels = [...this.windows.values()].map(({ panel }) => panel);
-    panels.push(...this.layer.querySelectorAll('.image-window'));
+    panels.push(...this.layer.querySelectorAll('.image-window, .for-you-window:not([hidden])'));
     return panels.map(panel => ({ panel, order: Number(panel.style.zIndex), box: panel.getBoundingClientRect() }));
   }
 
