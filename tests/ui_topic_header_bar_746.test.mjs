@@ -445,12 +445,23 @@ test('a wide viewport without a pointer keeps the original header until it enter
   assert.equal(h.bar.visible, false);
   assert.equal(h.bar.bar, undefined);
 
+  h.bar.setAvailable(false);
   h.setPhone(true);
+  assert.equal(h.bar.visible, false);
+  assert.equal(h.bar.tray.hidden, true);
+  h.bar.setAvailable(true);
   assert.equal(h.bar.visible, true);
   assert.equal(h.bar.tray.parentNode, topicHeader);
+
+  const name = h.doc.createElement('button');
+  h.chips.append(name);
+  name.focus();
   h.setPhone(false);
   assert.equal(h.bar.visible, false);
   assert.equal(h.people.parentNode, topicHeader);
+  assert.equal(h.doc.activeElement, name);
+  h.setPhone(true);
+  assert.equal(h.doc.activeElement, name);
   h.bar.dispose();
 });
 

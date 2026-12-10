@@ -144,6 +144,7 @@ export class TopicHeaderBar {
     this.peopleHome = this.doc.createComment('Topic participants');
     people.before(this.peopleHome);
     this.tray = this.make('div', 'topic-header-roster');
+    this.tray.hidden = true;
     this.more = this.button('', () => (!this.popup || this.popup.hidden) ? this.openMore() : this.closeMore(false), 'topic-header-more');
     this.more.setAttribute('aria-expanded', 'false');
     this.more.setAttribute('aria-haspopup', 'dialog');
@@ -229,7 +230,8 @@ export class TopicHeaderBar {
   mount(active) {
     const focused = this.doc.activeElement;
     const rosterFocus = this.tray.contains(focused);
-    const movingFocus = rosterFocus || this.tabs.contains(focused);
+    const movingFocus = rosterFocus || this.people.contains(focused) || this.tabs.contains(focused);
+    const popupFocus = this.popup?.contains(focused);
     const phone = this.phoneQuery.matches;
     if (phone !== this.phone) this.moreWidths.clear();
     this.phone = phone;
@@ -259,12 +261,6 @@ export class TopicHeaderBar {
       }
       this.team.setAttribute('role', 'tab');
       this.setAgents(this.selected);
-      if (movingFocus) {
-        const obscured = rosterFocus && !phone && this.bar.hasAttribute('data-pinned');
-        const previous = this.popup?.contains(focused) ? this.more : focused;
-        const target = obscured ? this.compact : previous;
-        if (this.doc.activeElement !== target) (target.isConnected ? target : this.feedTab).focus({ preventScroll: true });
-      }
     } else {
       this.closeMore(false);
       this.heldWidths = null;
@@ -282,6 +278,14 @@ export class TopicHeaderBar {
       this.team.removeAttribute('tabindex');
       if (this.title.getAttribute('title') !== null) this.title.removeAttribute('title');
     }
+    if (!movingFocus) return;
+
+    let target = focused;
+    if (active && rosterFocus && !phone && this.bar.hasAttribute('data-pinned')) target = this.compact;
+    else if (active && popupFocus) target = this.more;
+    else if (!active && focused !== this.team && !this.people.contains(focused)) target = this.team;
+    if (!target.isConnected) target = active ? this.feedTab : this.team;
+    if (this.doc.activeElement !== target) target.focus({ preventScroll: true });
   }
 
   get visible() { return this.bar?.hidden === false; }
