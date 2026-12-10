@@ -9,7 +9,7 @@ export const recipientChoices = names => names.map(name => ({ name, removeLabel:
 // active: every act on this writing is admitted. writable: typing is, which
 // can hold while the acts wait (the Reader during a step). sign: the saving
 // sign's state for the save status; other words in its place carry none.
-export function writingState(editor, { active = true, writable = active, note = false, status, sign } = {}) {
+export function writingState(editor, { active = true, writable = active, note = false, imageWork = false, status, sign } = {}) {
   const barrier = note ? null : imageBarrier(editor);
   const readOnly = Boolean(!writable || editor.adopting || editor.conflict?.error?.code === 'INVALID_TOPIC_COMPOSITION');
   const preparing = editor.submissions.some(item => item.status === 'preparing' && !item.detached);
@@ -18,9 +18,9 @@ export function writingState(editor, { active = true, writable = active, note = 
     message: barrier || (status ? status(editor) : editor.journalError ? 'Recovery copy unavailable — keep this page open'
       : editor.conflict ? 'Not saved — another version needs review' : editor.dirty ? 'Not yet saved to AIM' : 'Saved to AIM'),
     sign: barrier || !status ? '' : sign?.(editor) ?? '',
-    sendDisabled: Boolean(!active || barrier || editor.adopting || editor.unavailable || editor.authorityRecovery ||
+    sendDisabled: Boolean(!active || (barrier && !imageWork) || editor.adopting || editor.unavailable || editor.authorityRecovery ||
       (editor.sendConflict ?? editor.conflict) ||
-      (!note && (preparing || editor.dossierSendPending || !editor.context.topicId || !written(editor.draft)))),
+      (!note && (preparing || editor.dossierSendPending || !editor.context.topicId || (!imageWork && !written(editor.draft))))),
     addDisabled: Boolean(!active || readOnly || editor.uploadOpaque || editor.unavailable || editor.authorityRecovery ||
       editor.uploadState?.entries.some(e => e.selected && e.owner.id === editor.clientCycleId && e.origin === 'retained-ref' && !e.ready_descriptor)),
   };
@@ -56,7 +56,8 @@ export function pasteImageError(editor, mode, readOnly) {
 }
 
 export function pasteImages(event, attach) {
-  const items = [...(event.clipboardData?.items ?? [])].filter(item => item.type.startsWith('image/'));
+  // WebKit can include a string representation alongside the actual image file.
+  const items = [...(event.clipboardData?.items ?? [])].filter(item => item.kind === 'file' && item.type.startsWith('image/'));
   const files = items.length ? items.map(item => item.getAsFile())
     : [...(event.clipboardData?.files ?? [])].filter(file => file.type.startsWith('image/'));
   if (!files.length) return;
@@ -72,7 +73,8 @@ export function namedPastedImage(file) {
 
 export function imageChoices(uploads, active = true) {
   return uploads.current().map(e => {
-    const a = e.attempts[e.choice], running = uploads.running.has(e.selection_id), state = uploads.status(e.selection_id);
+    const a = e.attempts[e.choice], running = uploads.running.has(e.selection_id) || uploads.adding?.has(e.selection_id) === true;
+    const state = uploads.status(e.selection_id);
     const actions = [];
     if (!running && !e.remove_requested) {
       if (e.bytes_state === 'memory-only') actions.push({ label: 'Retry device save', method: 'retry' });
@@ -84,7 +86,9 @@ export function imageChoices(uploads, active = true) {
     const name = e.file?.name ?? e.ready_descriptor?.name ?? 'Attachment';
     const type = e.ready_descriptor?.content_type ?? a?.content_type;
     const file = type && !imageTypes.has(type) ? { name, size: e.file?.size ?? e.ready_descriptor?.size_bytes } : null;
-    return { id: e.selection_id, text: `${name} · ${state}`, file,
+    const needsAttention = !running && !e.remove_requested && Boolean(e.local_error || e.bytes_state === 'memory-only' ||
+      (!e.ready_descriptor && e.origin !== 'retained-ref') || (e.ready_descriptor && state !== 'Ready'));
+    return { id: e.selection_id, text: `${name} · ${state}`, file, needsAttention,
       view: JSON.stringify([state, e.version, a?.phase, a?.retry_allowed, running, active]), actions };
   });
 }

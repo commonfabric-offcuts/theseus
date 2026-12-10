@@ -9,7 +9,7 @@ export class Uploads {
   constructor(session, registry, localDraft = null) {
     this.session = session; this.editor = session.editor; this.registry = registry; this.localDraft = localDraft;
     this.api = session.api; this.journal = session.journal;
-    this.memory = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
+    this.memory = new Map(); this.adding = new Map(); this.running = new Map(); this.aborters = new Map(); this.removing = new Set();
   }
   valid() { return !this.registry.disposed && (this.localDraft ? this.localDraft.current() : this.registry.sessions.get(this.editor.key) === this.session); }
   initialize() {
@@ -23,6 +23,16 @@ export class Uploads {
   ownsSelection(e) { return this.valid() && e.selected && e.owner.kind === 'cycle' && e.owner.id === this.editor.clientCycleId; }
   selected(e) { return this.ownsSelection(e) && !e.remove_requested && !this.removing.has(e.selection_id); }
   pinned(e) { return samePin(e.binding.authority, this.session.authority) && samePin(e.binding.authority, this.registry.runtime.current) && !this.editor.authorityRecovery; }
+  selectionWork() {
+    const editor = this.editor;
+    if (editor.imageReservation || editor.imageStorageError || editor.uploadOpaque ||
+        editor.openingRecovery === 'checking' || editor.openingRecovery === 'retry') return null;
+    const selections = this.current();
+    const tasks = selections.map(e => this.adding.get(e.selection_id) ?? this.running.get(e.selection_id));
+    if (!tasks.some(Boolean) || selections.some((e, index) =>
+      !this.selected(e) || e.local_error || (!tasks[index] && !e.association))) return null;
+    return { selections, tasks: tasks.filter(Boolean) };
+  }
   status(id) {
     const e = this.find(id), a = e.attempts[e.choice];
     if (e.remove_requested) return 'Removal pending';
@@ -31,9 +41,14 @@ export class Uploads {
     if (e.bytes_state === 'memory-only') return 'Bytes not saved on this device';
     if (!a && !e.ready_descriptor) return 'Choose Attach as download';
     if (e.ready_descriptor) return this.selected(e) && this.editor.draft.attachments.some(r => r.id === e.association?.media_id) ? 'Ready' : 'Upload confirmed, not attached';
+    if (a.phase === 'refused') {
+      const reason = (a.publish_response ?? a.begin_response)?.error?.message;
+      return reason ? `Could not attach. Remove the image or use its recovery options. ${reason}` : 'Could not attach — check or remove the image';
+    }
     if (a.last_attempt_error?.code === 'SERVER_BUSY') return 'Server busy';
-    return { captured: 'Preparing', prepared: 'Preparing', 'begin-unknown': 'Confirmation unknown', begun: 'Ready to continue upload',
-      'publish-unknown': this.running.has(id) ? 'Uploading' : 'Confirmation unknown', refused: 'Could not attach',
+    const running = this.adding.has(id) || this.running.has(id);
+    return { captured: 'Preparing', prepared: 'Preparing', 'begin-unknown': running ? 'Preparing' : 'Confirmation unknown',
+      begun: 'Ready to continue upload', 'publish-unknown': running ? 'Uploading' : 'Confirmation unknown',
       'authority-blocked': 'Runtime changed — review image' }[a.phase] ?? 'Image state needs review';
   }
   async transition(mutate) {
@@ -103,8 +118,17 @@ export class Uploads {
       attempts: attempt ? [attempt] : [], ready_descriptor: null, association: null };
     // Selecting a file starts the writing even while it is still uploading.
     editor.startReplyWriting();
-    state.entries.push(entry); state.revision++; this.memory.set(selection_id, file); this.notify();
-    if (await this.capture(entry) && start && entry.choice !== null) await this.run(entry);
+    state.entries.push(entry); state.revision++; this.memory.set(selection_id, file);
+    // The first paint already owns the capture and its upload. A send may
+    // arrive before the upload itself has entered the transport queue.
+    const task = Promise.resolve().then(async () => {
+      if (await this.capture(entry) && start && entry.choice !== null && this.selected(entry)) await this.run(entry);
+    }).finally(() => {
+      this.adding.delete(selection_id);
+      this.notify();
+    });
+    this.adding.set(selection_id, task); this.notify();
+    await task;
     return selection_id;
   }
   capture(e) {
