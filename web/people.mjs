@@ -337,14 +337,8 @@ export class PeoplePanel {
       this.directory = element('button', { type: 'button', className: 'topic-add-directory', textContent: 'Someone else? All agents ›' });
       this.directory.onclick = () => { this.toggle(false); topicAdd.showAll(this.opener); };
       const hint = element('p', { className: 'topic-add-hint', textContent: 'Press a name to add it. Type its first letters to jump.' });
+      this.row = element('div', { className: 'people-add topic-add-row', hidden: true }, this.heading, this.choices, this.directory, hint);
       if (placement) {
-        this.topicFilter = element('input', { type: 'text', autocomplete: 'off', placeholder: 'Find a name', hidden: true });
-        this.topicFilter.setAttribute('aria-label', 'Find someone to add');
-        this.topicFilter.oninput = () => this.paintChoices();
-      }
-      this.row = element('div', { className: 'people-add topic-add-row', hidden: true },
-        this.heading, ...(this.topicFilter ? [this.topicFilter] : []), this.choices, this.directory, hint);
-      if (this.topicFilter) {
         this.row.id = 'topic-add-people';
         this.opener.setAttribute('aria-controls', this.row.id);
       }
@@ -445,6 +439,12 @@ export class PeoplePanel {
 
   paintChoices() {
     if (this.row.hidden) return;
+    if (this.topicAdd && this.placement?.active && this.manage && !this.topicFilter) {
+      this.topicFilter = element('input', { type: 'text', autocomplete: 'off', placeholder: 'Find a name' });
+      this.topicFilter.setAttribute('aria-label', 'Find someone to add');
+      this.topicFilter.oninput = () => this.paintChoices();
+      this.row.insertBefore(this.topicFilter, this.choices);
+    }
     const field = this.choiceField();
     const addable = this.manage ? this.addable() : [], typed = Boolean(field?.value.trim());
     if (this.input) this.input.hidden = !this.manage;
