@@ -302,7 +302,7 @@ export class MessageWindows {
     reply.setAttribute('aria-label', reply.title);
     reply.append(glyph('reply', doc, 18));
     const footerActions = element(doc, 'div', 'message-window-footer-actions');
-    footerActions.hidden = this.messages().get(id)?.author_id === this.viewer;
+    reply.hidden = footerActions.hidden = this.messages().get(id)?.author_id === this.viewer;
     const thumbs = element(doc, 'div', 'message-window-thumbs');
     footerActions.append(thumbs, reply);
     footerActions.onclick = event => event.stopPropagation();
@@ -675,7 +675,7 @@ export class MessageWindows {
       newLabel.hidden = true;
       card.querySelector(':scope > .message-author')?.append(newLabel);
       footer.append(footerActions);
-      entry.append(footer);
+      card.append(footer);
       Object.assign(record, { footer, thumbs, newLabel });
     }
     this.moved.set(item.id, record);

@@ -150,7 +150,7 @@ import { teamCardReader, WindowAgentCard } from './window-agent-card.mjs';
 import { dossierRailRow } from './dossier-selection.mjs';
 import { NotebookPassages } from './notebook-passages.mjs';
 import { NotebookQuoteTransfer } from './notebook-quote-transfer.mjs';
-import { paintEmojiChips } from './emoji-reactions.mjs';
+import { paintEmojiChips, paintMessageEmoji } from './emoji-reactions.mjs';
 import { Reactions, learnReactions, paintReaderThumb, paintReaderReactions, paintReactions, mayAnswer, thumbed } from './reactions.mjs';
 import { CardScroll } from './card-scroll.mjs';
 import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
@@ -7870,8 +7870,14 @@ async function initialize() {
       },
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
-      paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
-        reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
+      paintThumb: (host, item) => {
+        paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+          reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor });
+        paintMessageEmoji(host, item, bootstrap.actor,
+          emojiControls(id => host.isConnected && current() ? feedMessages().get(id) : null, status));
+        host.parentElement.hidden = item.author_id === bootstrap.actor &&
+          !host.querySelector('[data-thumb-chip], .reaction-pending, .message-emoji:not([hidden])');
+      },
       thumb: entry => menu?.act('thumb', entry),
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
