@@ -1,6 +1,7 @@
 // Real full app + HTTP adapter + Core, native browser input, isolated records.
 // Browser monotonic timestamps measure the observed local fixture only.
 import assert from 'node:assert/strict';
+import { openTopicSettings } from './topic-settings-native.mjs';
 import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdir, writeFile, readFile, access } from 'node:fs/promises';
@@ -83,7 +84,7 @@ try{
    await page.goto(`${facts.origin}/?topic=t1`);
    await page.waitForFunction(()=>document.body.dataset.ready==='true'&&document.querySelector('#topic-description .mark-done')&&!document.documentElement.hasAttribute('data-rails-reading'));
    await page.waitForFunction(()=>!close1000.requests.some(r=>r.payload&&!r.end)&&performance.now()-Math.max(0,...close1000.requests.map(r=>r.end??r.headers??r.start))>100);
-   if(action==='archive'){await page.locator('#settings-open').click();await page.locator('#topic-settings').waitFor({state:'visible'});}
+   if(action==='archive'){await openTopicSettings(selector => page.locator(selector).click());await page.locator('#topic-settings').waitFor({state:'visible'});}
    await page.evaluate(()=>{close1000.watch=true;close1000.start=performance.now();});
    const button=action==='done'?page.locator('#topic-description .mark-done'):page.locator('#topic-settings button').filter({hasText:/^Archive$/});
    if(width<500)await button.tap();else await button.click();

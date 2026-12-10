@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
 import { fileURLToPath } from 'node:url';
 import { withPageCleanup } from './native-page-cleanup.mjs';
@@ -630,7 +631,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // Where it stands is in Topic settings, which the gear beside the title
     // opens: the note saves on Return, and the chip tapped after it is lost.
     await p.evaluate('scrollTo(0,0)');
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => p.evaluate("document.querySelector('#topic-settings').open"), 'Topic settings is open');
     await p.point('#topic-state-note'); await p.send('Input.insertText', { text: 'Ready for a read' }); await p.key('Enter');
     await until(async () => (await view('topic', { topic_id: 't1' })).topic.state_note === 'Ready for a read', 'the note is saved');
@@ -2491,11 +2492,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-header-keys', '/?topic=t1');
     await settled(p, 'the topic is up');
     await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length > 1"), 'the messages are drawn');
-    // The header's buttons at 1280: Topic settings, New message, then the Team's pills and "+ Add" (item 465).
+    // The title actions at 1280 precede the Team's buttons.
     const buttons = await p.evaluate("[...document.querySelectorAll('#main > .topic-header button')].filter(b=>b.checkVisibility()).map(b=>b.id||(b.closest('#topic-people')?'team':b.tagName))");
     const team = buttons.filter(b => b === 'team').length;
     assert.ok(team >= 1, 'the Team shows at least "+ Add": ' + JSON.stringify(buttons));
-    assert.deepEqual(buttons, ['settings-open', 'new-message', ...Array(team).fill('team')], 'Topic settings and New message are the header\'s buttons at 1280, then the Team\'s');
+    assert.deepEqual(buttons, ['new-message', 'topic-menu', ...Array(team).fill('team')], 'New message and the topic menu are the header\'s buttons at 1280, then the Team\'s');
     const onTeam = () => p.evaluate("Boolean(document.activeElement?.closest('#topic-people'))");
     const onAdd = () => p.evaluate("Boolean(document.activeElement?.matches('#participants .add-chip'))");
     const firstId = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
@@ -2510,10 +2511,10 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↑ from the second message goes to the first, not to the header');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'settings-open', '↑ from the top message goes to the header\'s first button');
+    assert.equal(await keyedAt(p), 'new-message', '↑ from the top message goes to the header\'s first button');
     assert.equal(await ringed(p), 'solid', 'which wears the keys\' ring');
     await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'new-message', '→ goes to the next button');
+    assert.equal(await keyedAt(p), 'topic-menu', '→ goes to the next button');
     assert.equal(await ringed(p), 'solid');
     for (let n = 1; n <= team; n++) { await p.key('ArrowRight'); assert.equal(await onTeam(), true, `→ goes on along the Team's buttons (${n} of ${team})`); }
     assert.equal(await onAdd(), true, '"+ Add" is the row\'s last button');
@@ -2525,20 +2526,23 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowUp');
     assert.equal(await onAdd(), true, '↑ again finds the button the keys were last on, "+ Add"');
     for (let n = 1; n <= team; n++) await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'new-message', '← goes back along the Team to New message');
+    assert.equal(await keyedAt(p), 'topic-menu', '← goes back along the Team to the topic menu');
     await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'settings-open', '← goes to the button before');
+    assert.equal(await keyedAt(p), 'new-message', '← goes to the button before');
     await p.key('ArrowLeft');
     assert.equal(await keyedAt(p), 'topic:t1', '← past the first button goes to the outline, on the topic being read');
     await p.key('ArrowRight');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'settings-open');
+    assert.equal(await keyedAt(p), 'new-message');
     await p.key('ArrowDown');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↓ from the header goes back to the message the keys left');
     assert.notEqual(second, 'message:' + firstId);
     await p.key('ArrowUp');
+    await p.key('ArrowRight');
     await p.key('Enter');
-    await until(() => p.evaluate("document.getElementById('topic-settings').open"), 'Return on the gear opens Topic settings');
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topicSettingsChoice)}))`), 'Return opens the topic menu');
+    await p.point(topicSettingsChoice);
+    await until(() => p.evaluate("document.getElementById('topic-settings').open"), 'the menu opens Topic settings');
     await p.key('Escape');
     await until(() => p.evaluate("!document.getElementById('topic-settings').open"), 'Escape closes it');
     assert.deepEqual(p.errors, []); await p.close();
@@ -3010,17 +3014,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const first = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
     for (let n = 0; n < 40 && await keyedAt(p) !== 'message:' + first; ++n) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + first, '↑ reaches the message at the top');
-    await edge("document.getElementById('settings-open')", '↑ onto the header');
+    await edge("document.getElementById('new-message')", '↑ onto the header');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'settings-open', '↑ from the top message goes to the header\'s first button');
+    assert.equal(await keyedAt(p), 'new-message', '↑ from the top message goes to the header\'s first button');
     await roomy('↑ onto the header\'s first button, from the window\'s top edge');
-    await edge("document.getElementById('new-message')", '→ along the header');
+    await edge("document.getElementById('topic-menu')", '→ along the header');
     await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'new-message', '→ goes to the next button');
+    assert.equal(await keyedAt(p), 'topic-menu', '→ goes to the next button');
     await roomy('→ along the header\'s buttons, from the window\'s top edge');
-    await edge("document.getElementById('settings-open')", '← along the header');
+    await edge("document.getElementById('new-message')", '← along the header');
     await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'settings-open', '← goes to the button before');
+    assert.equal(await keyedAt(p), 'new-message', '← goes to the button before');
     await roomy('← along the header\'s buttons, from the window\'s top edge');
     // ↓ from the header back to the message at the top, standing at the window's top edge.
     await edge(`document.querySelector('#messages [data-id="${first}"]')`, '↓ from the header');
@@ -4476,7 +4480,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail arrows in Topic settings and the Reader move between their controls and never leave the pop-up for the page behind', async () => {
     const p = await arrowsAt('rail-arrows-popups', '/?topic=t1', 'laptop');
     await settled(p, 'the topic is up');
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => p.evaluate("document.getElementById('topic-settings')?.open"), 'Topic settings is open');
     await p.evaluate("document.querySelector('#topic-settings button:not([disabled])').focus()");
     const start = await focusAt(p);
@@ -4680,7 +4684,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
       // Each press that went wrong, so a failure names every one.
       const wrong = Object.entries(nothing).filter(([, at]) => at === 'page').map(([key]) => `${key} with nothing focused leaves the focus on the page`);
-      if (ARROW_SIZES[size].width <= 760) for (const id of ['settings-open', 'new-message']) {
+      if (ARROW_SIZES[size].width <= 760) for (const id of ['topic-menu', 'new-message']) {
         if (!(await p.evaluate(`(e=>Boolean(e)&&e.checkVisibility()&&!e.closest('[inert]'))(document.getElementById('${id}'))`))) continue;
         const top = await p.evaluate(`(e=>{scrollTo(0,0);e.focus();return e.getBoundingClientRect().top})(document.getElementById('${id}'))`);
         const lies = await p.evaluate(LIES('ArrowUp'));
@@ -4694,9 +4698,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       // header's buttons comes to it, ↓ from it goes on into the feed, and ↑ from it goes back up to the buttons.
       if (ARROW_SIZES[size].width <= 760 && name === 'topic' && await p.evaluate("(e=>Boolean(e)&&e.checkVisibility()&&!e.closest('[inert]'))(document.getElementById('outline-elsewhere'))")) {
         elsewhere.push(size);
-        await p.evaluate("(scrollTo(0,0),document.getElementById('settings-open').focus())");
+        await p.evaluate("(scrollTo(0,0),document.getElementById('topic-menu').focus())");
         await p.key('ArrowDown');
-        if (await focusAt(p) !== 'main:outline-elsewhere') wrong.push(`↓ from Topic settings lands on ${await focusAt(p)}, not the line under the header`);
+        if (await focusAt(p) !== 'main:outline-elsewhere') wrong.push(`↓ from the topic menu lands on ${await focusAt(p)}, not the line under the header`);
         await p.evaluate("document.getElementById('outline-elsewhere').focus()");
         await p.key('ArrowUp');
         if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header'))")) wrong.push(`↑ from the line under the header lands on ${await focusAt(p)}, not the header's buttons`);
@@ -5387,7 +5391,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const at = `${width} ${theme}`, phone = width < SIZES.laptop.width;
       const p = await sized(`tools-settings-${width}-${theme}`, '/?topic=kite-spools', width, theme);
       await toolTopicUp(p, at + ': the topic is up');
-      await pressAt(p, width, '#settings-open');
+      await pointTopicSettings(p, until, selector => pressAt(p, width, selector));
       const open = await until(async () => { const seen = await chips(p); return seen.shown && seen.chips.length === 2 && seen; }, at + ': Topic settings shows Tools this topic improves');
       assert.deepEqual([open.heading, open.chips, open.tall], ['Tools this topic improves', ['Knot guide:false', 'Spool winder:false'], true], at + ': the home\'s tools as chips, none pressed, each a finger\'s size');
       await shot(p, `tools-settings-${width}-${theme}`);
@@ -5413,7 +5417,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'the topic is up');
     const rail = () => p.evaluate(`(()=>{const d=document.querySelector('#things .things-sec[data-key=tools]');return d&&d.getClientRects().length>0?[...d.querySelectorAll('.things-list a.row')].map(a=>a.textContent+' '+a.getAttribute('href')):null})()`);
     assert.equal(await rail(), null, 'a topic about no tool shows no Skills and tools');
-    await pressAt(p, 1280, '#settings-open');
+    await pointTopicSettings(p, until, selector => pressAt(p, 1280, selector));
     await until(async () => (await chips(p)).chips.length === 2, 'Topic settings is open');
     await pressAt(p, 1280, '#topic-tools .tool-chip:nth-child(1)');
     await until(async () => (await chips(p)).chips[0] === 'Knot guide:true', 'Knot guide is linked');
