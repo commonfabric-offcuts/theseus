@@ -143,7 +143,11 @@ export class InlineComposer {
     this.sheet = cardReply ? null : document.querySelector('#new-message-sheet');
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
-    if (!cardReply && !outcome) document.querySelector('#new-message')?.addEventListener('click', () => this.pop());
+    const headerPencil = !cardReply && !outcome ? document.querySelector('#new-message') : null;
+    headerPencil?.addEventListener('click', () => this.pop(undefined, { returnFocus: headerPencil }));
+    callbacks.headerNote?.addEventListener('click', () => {
+      this.pop('note-card', { returnFocus: callbacks.headerNote });
+    });
     // Put back by the person (✕, Escape, a press outside), the composer folds to its line while still up, so it
     // comes back into its place at the height its holder kept there, and no card behind it moves (item 589).
     const putBack = () => { if (this.sheet?.classList.contains('notebook-mode')) return; this.bar.fold(); this.sheet?.close(); };
@@ -157,6 +161,7 @@ export class InlineComposer {
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
+      if (returnFocus === headerPencil || returnFocus === callbacks.headerNote) returnFocus?.setAttribute('aria-expanded', 'false');
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
@@ -403,6 +408,10 @@ export class InlineComposer {
     const canNote = this.callbacks.notebook?.mayWrite === true;
     const fixedDestination = this.agentDay || this.firstMessage;
     const canChoose = !fixedDestination && (canNote || Boolean(this.search || this.conversation));
+    if (this.callbacks.headerNote) {
+      this.callbacks.headerNote.hidden = fixedDestination || !canNote;
+      this.callbacks.headerNote.disabled = this.pageBusy() || !this.admits();
+    }
     // A Note is written on the Notebook's paper (paper-flight.css).
     document.getElementById('inline-composer')?.setAttribute('data-kind', mode);
     if (this.search) {
@@ -619,11 +628,14 @@ export class InlineComposer {
     const mounted = this.agentDay || this.firstMessage;
     if (mounted && !mounted.leave()) return;
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
+    const headerNote = this.callbacks.headerNote;
+    if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
     this.popReturnFocus = returnFocus;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
+    if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
     this.noteTarget = '';
     this.chooseKind?.(kind ?? this.defaultKind());
     this.syncWidthPlacement?.({ opening: true });

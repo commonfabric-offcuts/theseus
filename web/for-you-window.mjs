@@ -470,6 +470,11 @@ export class ForYouWindow {
     this.chip.setAttribute('aria-haspopup', 'dialog');
     this.chip.setAttribute('aria-controls', 'for-you-sheet');
     this.chip.setAttribute('aria-expanded', 'false');
+    this.chipMark = node(this.doc, 'span', 'for-you-chip-mark', '?');
+    this.chipMark.setAttribute('aria-hidden', 'true');
+    this.chipCount = node(this.doc, 'span', 'for-you-chip-count');
+    this.chipLabel = node(this.doc, 'span', 'for-you-chip-label');
+    this.chip.append(this.chipMark, this.chipCount, this.chipLabel);
     this.chip.onclick = () => this.openSheet();
     this.phoneAnchor.after(this.chip);
   }
@@ -547,12 +552,21 @@ export class ForYouWindow {
   }
 
   paintPhone(first, visible, count, shownCount) {
-    const showChip = Boolean(visible.length || (shownCount > 0 && this.cursor != null));
-    const label = shownCount ? `For you · ${shownCount}` : 'For you';
+    const showChip = visible.length > 0 || (shownCount > 0 && this.cursor != null);
     if (showChip && !this.chip) this.makeChip();
     if (this.chip) {
+      const waits = shownCount > 0;
+      const releases = waits ? 0 : visible.filter(row => row.item.release).length;
+      const label = waits ? `For you · ${shownCount}` :
+        releases ? `For you: ${releases} release notice${releases === 1 ? '' : 's'}` : 'For you';
       this.chip.hidden = !showChip;
-      if (this.chip.textContent !== label) this.chip.textContent = label;
+      this.chip.toggleAttribute('data-waits', waits);
+      this.chipMark.hidden = this.chipCount.hidden = !waits;
+      const words = String(shownCount);
+      if (this.chipCount.textContent !== words) this.chipCount.textContent = words;
+      const title = waits ? 'for you' : 'For you';
+      if (this.chipLabel.textContent !== title) this.chipLabel.textContent = title;
+      if (this.chip.getAttribute('aria-label') !== label) this.chip.setAttribute('aria-label', label);
     }
     if (!this.sheet?.open) return;
     this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
