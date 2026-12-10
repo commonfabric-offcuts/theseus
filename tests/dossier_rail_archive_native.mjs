@@ -217,16 +217,9 @@ try {
         return route.abort('connectionreset');
       }
       if (attempt === 4) {
-        const cover = await control({ method: 'agent_view', actor, name: 'dossier_cover',
-          args: { message_id: root.message_id } });
-        const body = 'Which field report should we use?';
         const reply = await control({ method: 'agent_message', topic_id, sender: agent,
-          operation_id: topic_id + '-late-reply', body, whole_topic: true, post_args: {
-            reply_to: root.message_id, addressees: [actor], intent: 'ask',
-            reply_without_quote: 'A question arriving after the Archive selection read.',
-            ask_wait: { root_id: root.message_id, cover_revision: cover.cover_revision,
-              questions: [{ actor_id: actor, text: body, options: ['New report', 'Old report'], default: 'Old report', reason: null }] },
-          } });
+          operation_id: topic_id + '-late-reply', reply_to: root.message_id,
+          reply_without_quote: 'A reply arriving after the Archive selection read.', body: 'A late field report.' });
         assert.equal(reply.status, 'committed', JSON.stringify(reply));
         lateReply = reply.result;
       }
@@ -464,7 +457,7 @@ try {
     assert.ok(lateReply.seq > root.seq);
     const afterLateReply = await position();
     assert.equal(afterLateReply.through, root.seq, 'Archive keeps the boundary the reader observed');
-    assert.equal(afterLateReply.below, false, 'a later addressed Ask keeps the dossier above More');
+    assert.equal(afterLateReply.below, false, 'an unread later reply keeps the dossier above More');
     await row.waitFor();
     await undo.click();
     await undo.waitFor({ state: 'detached' });

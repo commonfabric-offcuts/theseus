@@ -97,13 +97,12 @@ def _topic(db, root):
 def _source_rows(db, actor, topic):
     from .whispers import VISIBLE
     return db.execute(
-        "SELECT s.workspace_id,s.number,s.message_id,s.added_ms,"
+        "SELECT s.workspace_id,s.number,s.message_id,"
         "(w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members wm "
         "WHERE wm.workspace_id=w.id AND wm.actor_id=:actor)) AS admitted "
-        "FROM messages m INDEXED BY topic_messages "
-        "CROSS JOIN pipeline_item_sources s INDEXED BY source_cover_items ON s.message_id=m.id "
-        "CROSS JOIN workspaces w ON w.id=s.workspace_id "
-        "WHERE m.topic_id=:topic AND s.message_id IS NOT NULL AND " + VISIBLE +
+        "FROM pipeline_item_sources s INDEXED BY source_cover_items "
+        "CROSS JOIN messages m ON m.id=s.message_id CROSS JOIN workspaces w ON w.id=s.workspace_id "
+        "WHERE s.message_id IS NOT NULL AND m.topic_id=:topic AND " + VISIBLE +
         " ORDER BY s.workspace_id,s.number,s.position", {'actor': actor, 'topic': topic})
 
 
@@ -123,9 +122,7 @@ def sources_by_root(db, actor, topic, requested, roots):
     A missing key means the reader sees no link to that dossier.
     """
     grouped = {}
-    rows = _source_rows(db, actor, topic).fetchall()
-    roots.prefetch(row["message_id"] for row in rows)
-    for row in rows:
+    for row in _source_rows(db, actor, topic):
         root = roots.root(row['message_id'])
         if root in requested:
             relations = grouped.setdefault(root, [])
@@ -157,10 +154,9 @@ def preview_releases(db, actor, requested, roots):
     # Include unshipped items when deciding whether a dossier has a unique
     # source. Looking only at shipped rows would make the first shipment win.
     rows = db.execute(
-        "SELECT m.id,m.topic_id,s.number FROM messages m INDEXED BY topic_messages "
-        "CROSS JOIN pipeline_item_sources s INDEXED BY source_cover_items ON s.message_id=m.id "
-        "WHERE m.topic_id IN (SELECT value FROM json_each(:topics)) AND s.workspace_id=:workspace "
-        "AND s.message_id IS NOT NULL AND " + VISIBLE,
+        "SELECT m.id,m.topic_id,s.number FROM pipeline_item_sources s INDEXED BY source_cover_topics "
+        "CROSS JOIN messages m ON m.id=s.message_id WHERE s.workspace_id=:workspace AND s.message_id IS NOT NULL "
+        "AND m.topic_id IN (SELECT value FROM json_each(:topics)) AND " + VISIBLE,
         params).fetchall()
     roots.prefetch(row["id"] for row in rows)
     linked, direct = {}, {}
@@ -209,34 +205,6 @@ def preview_releases(db, actor, requested, roots):
         shipped.setdefault(row["root"], {"how": "release", "release": row["release"],
                                          "workspace_id": workspace, "item": row["item"]})
     return shipped
-
-
-def archive_releases(db, actor, topic, after, roots):
-    """First verified deployment after each archive with an admitted item source."""
-    if not after or not db.execute("SELECT 1 FROM releases WHERE source='deploy' AND deployed_ms>? LIMIT 1",
-                                  (min(after.values()),)).fetchone():
-        return {}
-    matches = [
-        [root, row["workspace_id"], row["number"], after[root], row["added_ms"]]
-        for root, rows in sources_by_root(db, actor, topic, after, roots).items()
-        for row in rows
-    ]
-    if not matches:
-        return {}
-    rows = db.execute(
-        "WITH matching AS (SELECT json_extract(value,'$[0]') AS root,"
-        " json_extract(value,'$[1]') AS workspace,json_extract(value,'$[2]') AS item,"
-        " json_extract(value,'$[3]') AS archived,json_extract(value,'$[4]') AS sourced FROM json_each(?))"
-        " SELECT matching.root,matching.item,r.number AS release,r.recorded_ms FROM matching"
-        " CROSS JOIN pipelines p ON p.workspace_id=matching.workspace AND p.ships_in_releases=1"
-        " CROSS JOIN source_cover_releases s ON s.item=matching.item"
-        " JOIN releases r ON r.number=s.release AND r.source='deploy'"
-        " AND r.deployed_ms>matching.archived AND r.deployed_ms>=matching.sourced"
-        " ORDER BY r.number,matching.item", (json.dumps(matches),))
-    found = {}
-    for row in rows:
-        found.setdefault(row["root"], (row["recorded_ms"], {"item": row["item"], "release": row["release"]}))
-    return found
 
 
 def release_destination(db, actor, done):

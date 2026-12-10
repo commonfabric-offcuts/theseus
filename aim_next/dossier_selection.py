@@ -6,7 +6,6 @@ from collections import Counter
 import json
 
 from .contract import LIMITS, Refusal, _identifier
-from .dossier_archive import archive_boundary, archive_signals
 from .dossier_tags import MAX_TAGS, _tag_name, shown_tags
 from .stacks import StackRoots, dossier_members
 
@@ -58,23 +57,15 @@ class DossierSelection:
                 GROUP BY p.root
                 """, {"roots": json.dumps(available), "actor": actor})
         }
-        items, archives = [], {}
+        items = []
         for mid in available:
             through, stars = members[mid]
             item = {"message_id": mid, "through": through, "starred": bool(stars), "stars": stars}
             for kind in ("star", "fold", "aside", "trash"):
                 item[kind + "_revision"] = self._act_revision(db, mid, kind, actor)
-            if may_tag and item["aside_revision"]:
-                aside = self._act_value(db, mid, "aside", actor)
-                if aside["through"] is not None and not aside.get("request"):
-                    archives[mid] = archive_boundary(db, actor, mid, item["aside_revision"])["at_ms"]
             if requested is not None:
                 _, item["tag_revision"] = self._dossier_tag_state(db, actor, mid, requested["key"])
             items.append(item)
-        signals = archive_signals(db, actor, topic["id"], archives, {"roots": roots})
-        for item in items:
-            if any(signals.get(item["message_id"], ())):
-                item["rearchive"] = True
 
         tags, full = _tag_summary(db, actor, topic["workspace_id"], available) if may_tag else ([], 0)
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "items": items, "unavailable": unavailable,

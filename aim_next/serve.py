@@ -29,8 +29,7 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
     web_root = Path(web_root) if web_root is not None else Path(__file__).resolve().parents[1] / "web"
     if not (web_root / "index.html").is_file():
         raise ValueError("The reader shell is not available in this checkout")
-    store = profile.store()
-    capabilities = store.view(profile.actor_id, "capabilities", {})
+    capabilities = profile.store().view(profile.actor_id, "capabilities", {})
     if capabilities.get("error") or capabilities.get("instance_id") != profile.instance_id:
         raise ProfileError("The instance/actor binding could not be confirmed")
     local = create_server(profile.store, profile.instance_id, profile.actor_id, web_root,
@@ -43,8 +42,7 @@ def server_for_profile(profile_path, port, web_root=None, *, tailnet_origin=None
         if people_port is not None:
             verify_tailnet_route(tailnet_origin, local.server_port, people_port)
             create_people_listener(local, people_port, tailnet_origin)
-        store.register_link_origins(local.link_origins)
-        store.start_archive_returns()
+        profile.store().register_link_origins(local.link_origins)
     except BaseException:
         local.server_close()
         raise

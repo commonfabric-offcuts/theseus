@@ -17,12 +17,9 @@ back returns an archived dossier just above More. The revision-fenced
 `stack.place` command moves a key, retaining operation retries and Undo.
 Schema 49 adds `dossier_order`. Its downgrade is refused once it holds positions.
 Each position carries `order_key`, `order_tie` and `order_entry_key`; partial pages use the same root's key. Changes remain actor scoped.
-An agent edit that makes a counted human delivery newly unread changes the
-unread count on a personal quiet archive. For a legacy archive or an archive
-requested by an agent, a counted edit can still clear the archive boundary and
-return the dossier to the top. A Tell to a dossier held in Archive also leaves
-its order alone. Once a new Ask has returned the dossier, its ordinary reply
-order resumes.
+An agent edit that makes a counted human delivery newly unread returns its sleeping
+canonical dossier to the top and clears the archive boundary. That act advances the aside
+revision; reading the edit later never reverses admission.
 No browser storage supplies order authority. The migration and each publication
 keep actor visibility; a private reply never changes an outside reader's key.
 The 48→49 freeze owns its historical whisper, join ancestry and placement

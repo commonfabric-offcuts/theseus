@@ -10,9 +10,6 @@ const fileCount = count => `${count} ${count === 1 ? 'file' : 'files'}`;
 const linkCount = count => `${count} ${count === 1 ? 'link' : 'links'}`;
 const tagChoice = tag => ({ ...tag, applied: tag.state === 'all', tag_revision: 0 });
 const batchTarget = ({ message_id }, revision, fields = {}) => ({ message_id, revision, ...fields });
-const archiveTarget = item => batchTarget(item, item.aside_revision, {
-  through: item.through, ...(item.rearchive === true ? { rearchive: true } : {}),
-});
 const archiveBusyMessage = 'A dossier change is still running. Swipe again when it finishes.';
 
 export class DossierSetMenu {
@@ -165,7 +162,7 @@ export class DossierSetMenu {
     if (!sources.length) return { unavailable: ids, links: [], targets: [] };
     const messages = await this.readFileSources(session, sources);
     if (!messages || !session.current()) return null;
-    const roots = new Map(), returned = new Set(), links = [], unavailable = [];
+    const roots = new Map(), links = [], unavailable = [];
     let latestSource = 0;
     for (const { id, file, image } of files) {
       const item = messages.get(file?.source_ref.id);
@@ -179,7 +176,6 @@ export class DossierSetMenu {
       links.push(image ? imageAddress(file) : placeLink({ kind: 'topic', id: topic_id, message: item.id }));
       latestSource = Math.max(latestSource, item.seq);
       if (!position.below && !position.trashed) roots.set(position.root_id, position.aside_revision);
-      if (Number.isSafeInteger(position.through)) returned.add(position.root_id);
     }
     if (unavailable.length || !roots.size) return { unavailable, links, targets: [] };
     const latest = await handles.view('topic_messages', { topic_id, audience: 'all', direction: 'before', limit: 1 }, 'foreground');
@@ -187,9 +183,7 @@ export class DossierSetMenu {
     const through = latest.items?.[0]?.seq;
     if (latest.instance_id !== handles.bootstrap.instance_id || latest.items?.length !== 1 || latest.items[0].topic_id !== topic_id ||
         !Number.isSafeInteger(through) || through < latestSource) throw Error('The file archive boundary could not be confirmed.');
-    const targets = [...roots].map(([message_id, revision]) => ({ message_id, revision, through,
-      ...(returned.has(message_id) ? { rearchive: true } : {}),
-    }));
+    const targets = [...roots].map(([message_id, revision]) => ({ message_id, revision, through }));
     return { unavailable, links, targets };
   }
 
@@ -383,7 +377,7 @@ export class DossierSetMenu {
     const archive = key === 'aside';
     return this.batch(session, archive ? 'stack.aside' : 'stack.trash',
       archive ? { clear_new: true } : { trashed: true },
-      items.map(item => archive ? archiveTarget(item) : batchTarget(item, item.trash_revision, { through: item.through })), key);
+      items.map(item => batchTarget(item, item[archive ? 'aside_revision' : 'trash_revision'], { through: item.through })), key);
   }
 
   batch(session, act, options, targets, key, keptRoots = new Set()) {
@@ -441,7 +435,7 @@ export class DossierSetMenu {
         return;
       }
       return await this.send(handles, { kind: 'stack.batch', target: { topic_id: handles.topic.id },
-        args: { act: 'stack.aside', clear_new: true, targets: [archiveTarget(item)] },
+        args: { act: 'stack.aside', clear_new: true, targets: [batchTarget(item, item.aside_revision, { through: item.through })] },
         rowArchive });
     } catch (error) {
       rowArchive.undo?.discard();

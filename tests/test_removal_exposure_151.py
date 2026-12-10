@@ -76,37 +76,6 @@ class ExposureCase(fixtures.ReaderCase):
         self.committed(self.command('message.edit', {'body': 'Corrected words'}, target={'message_id': message}, expected={'message_revision': 1}))
         self.assertEqual(self.sql("SELECT d.recipient_id FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id WHERE d.message_id=? AND g.kind='correction' ORDER BY d.recipient_id", (message,)), [('agent-a',), ('agent-b',)])
 
-    def test_first_person_exposure_does_not_project_the_answer_under_write_lock(self):
-        self.participation('other-reader', True)
-        message = self.post()
-        statements = []
-        connect_before = store_module._connect
-
-        def connect(*args, **kwargs):
-            db, runtime = connect_before(*args, **kwargs)
-            db.set_trace_callback(statements.append)
-            return db, runtime
-
-        with mock.patch.object(store_module, '_connect', connect), \
-                mock.patch.object(self.store, '_read_once', wraps=self.store._read_once) as project:
-            result = self.source_view(message, 'other-reader')
-        self.assertNotIn('error', result, result)
-        self.assertEqual(project.call_count, 1)
-        self.assertEqual(statements.count('BEGIN IMMEDIATE'), 1)
-        self.assertEqual(self.first(message), [('other-reader',)])
-
-    def test_disabling_a_person_before_first_exposure_refuses_the_answer(self):
-        self.participation('other-reader', True)
-        message = self.post()
-
-        def disable():
-            self.store.disable_passkey_person('other-reader', 'owner')
-
-        result = self.store._view('other-reader', 'source', {'source_ref': {'kind': 'message', 'id': message}}, between=disable)
-        self.assertEqual(result['error']['code'], 'INVALID_ACTOR')
-        self.assertNotIn('Removal fixture exact words', json.dumps(result))
-        self.assertEqual(self.first(message), [])
-
     def test_human_unsend_between_read_phases_loses_no_exposed_words(self):
         self.participation('other-reader', True)
         message = self.post()

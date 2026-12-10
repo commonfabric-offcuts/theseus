@@ -85,10 +85,7 @@ class HideQuietCase(StackCase):
         returned, still_hidden = self.post("Returns first"), self.post("Stays hidden")
         receipt = self.hide(returned, still_hidden)
         self.committed(receipt)
-        self.post("Can you review the dossier?", reply_to=returned, intent="ask", addressees=["owner"],
-                  ask_wait={"root_id": returned, "cover_revision": self.acts(returned)["cover_revision"], "questions": [
-                      {"actor_id": "owner", "text": "Can you review the dossier?", "options": ["Now", "Later"],
-                       "default": "Later", "reason": None}]})
+        self.post("New reply that returns the dossier", reply_to=returned)
         self.assertFalse(self.rail()[returned].get("kept"))
         self.assertTrue(self.rail()[still_hidden]["kept"])
 

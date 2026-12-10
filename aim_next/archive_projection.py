@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 
 from .contract import Refusal, _page_size
-from .dossier_archive import ARCHIVE_TIME, archive_signals
 from .dossier_tags import TAGGED_ROOTS_SCOPE, TAGGED_ROOTS_SOURCE
 from .marks import MARKED_BY_MESSAGE
 from .message_edit import words
@@ -83,7 +82,7 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
     # the size of the loaded page as a total.
     candidates = db.execute(
         "WITH ranked AS ("
-        f" SELECT a.message_id, a.revision, {ARCHIVE_TIME} AS at_ms, json_extract(a.value,'$.through') AS through,"
+        " SELECT a.message_id, a.revision, json_extract(a.value,'$.through') AS through,"
         " json_extract(a.value,'$.request.agent_id') AS archived_by,"
         " m.seq, m.author_id, author.kind AS author_kind,"
         " coalesce(o.key,m.seq) AS rank, coalesce(o.tie,m.seq) AS tie, coalesce(o.entry_key,m.seq) AS entry_key,"
@@ -103,17 +102,13 @@ def archive_page(db, actor, topic, instance, args, *, keep_starred, tag=None):
         " ORDER BY starred DESC,rank DESC,tie DESC,seq DESC LIMIT :budget", params).fetchall()
     items, at, following, last = [], 0, 0, None
     groups = json.dumps(unread_groups(db, actor, topic))
-    context = {"roots": roots}
-    human = human_reader(db, actor, context)
-    signals = archive_signals(db, actor, topic, {row["message_id"]: row["at_ms"] for row in candidates[:budget]
-                                               if human and not row["archived_by"]}, context)
+    human = human_reader(db, actor, {})
     for row in candidates[:budget]:
         at += 1
         root = row["message_id"]
-        if roots.root(root) != root or any(signals.get(root, ())):
+        if roots.root(root) != root:
             continue
-        latest, other, count = _dossier_totals(db, actor, root, return_after=row["through"] if human else None,
-                                              requested=bool(row["archived_by"]))
+        latest, other, count = _dossier_totals(db, actor, root, return_after=row["through"] if human else None)
         if other is not None and other > row["through"]:
             continue
         if len(items) == limit:

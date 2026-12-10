@@ -390,10 +390,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         self._operator_write(write, "imported", "checks import")
         return dict(found["report"], instance_id=self.instance_id)
 
-    def start_archive_returns(self):
-        from .dossier_archive import record_start
-        return self._operator_write(record_start, "started", "archive return rollout")
-
     def _operator_write(self, write, done, noun, *, allow_person_session=False):
         """Run write(db) in one short write transaction; it returns whether it changed anything."""
         if self._person_access is not None and not allow_person_session:
@@ -543,10 +539,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             args = envelope.get("args")
             if isinstance(args, dict) and args.get("chart") is True:
                 return self._refresh_day_cover_with_chart(actor, envelope)
-        if (isinstance(envelope, dict) and envelope.get("kind") == "stack.hide"
-                and isinstance(envelope.get("args"), dict) and set(envelope["args"]) == {"quiet"}
-                and envelope["args"]["quiet"] is True):
-            return self._hide_quiet(actor, envelope)
         return self._execute_command(actor, envelope)
 
     def _execute_command(self, actor, envelope, preflight=None, effect=None):
@@ -778,56 +770,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     (json.dumps(sorted(extra)),)))
         return answer, pairs, now
 
-    def _hand_over_to_person(self, db, fence, actor, args, handler, between, marks):
-        # A person's first exposure protects a message from Unsend. Certify
-        # the answer's snapshot before recording it, without repeating a
-        # topic or archive projection under the write lock.
-        for attempt in range(3):
-            if attempt:
-                db.execute("BEGIN")
-                fence.verify()
-                self._check_instance(db)
-                self._actor(db, actor)
-            answer, pairs, _ = self._read_once(db, actor, "human", args, handler, marks)
-            first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args)) if marks else []
-            if not first:
-                return answer
-            revision = self._commit_seq(db)
-            db.rollback()
-            if attempt == 0 and between is not None:
-                between()
-            _write_wait(db)
-            hold = WriteHold()
-            hold.begin(db)
-            try:
-                fence.verify()
-                self._check_instance(db)
-                self._actor(db, actor)
-                if self._commit_seq(db) == revision:
-                    now = _delivery._now_ms()
-                    db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)",
-                                   [(identity, actor, now) for identity in first])
-                    self._health_commit(db, now, content_unchanged=True)
-                    db.commit()
-                    return answer
-            finally:
-                if db.in_transaction:
-                    db.rollback()
-                hold.released()
-                hold.publish(self.path, 'read_exposure')
-        raise AuthorityError("DATABASE_BUSY", "The read changed before it could be handed; try again", retryable=True)
-
     def _hand_over(self, db, fence, actor, kind, args, handler, between, marks):
         """The boundary (docs/message-edit.md, "Exposure"): what leaves the store is the handler's answer with every
         marker taken out, and each person's message whose words reached an agent at a revision it was not yet known to
         have been handed is recorded, so a later edit corrects exactly the agents that were handed the old words.
 
-        An agent read that grows nothing returns with no write. One that grows rolls back, opens BEGIN IMMEDIATE on
+        A read that grows nothing returns as today, with no write. One that grows rolls back, opens BEGIN IMMEDIATE on
         the same connection under the same fence, and runs the handler once more at a fresh clock, so nothing can
         commit between the words it returns and the exposure it records; if the second run grows nothing (another
         read recorded it, or the message became held) it rolls back with no write."""
-        if kind == "human":
-            return self._hand_over_to_person(db, fence, actor, args, handler, between, marks)
         answer, pairs, now = self._read_once(db, actor, kind, args, handler, marks)
         first = removal.first_exposures(db, actor, removal.content_ids(answer, pairs, args)) if marks else []
         grows = message_edit.growing(db, actor, pairs) if kind == 'agent' and marks else []

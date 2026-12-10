@@ -104,8 +104,7 @@ export class ImageArchive {
         latest.items[0].topic_id !== image.topic_id || !Number.isSafeInteger(latest.items[0].seq) || latest.items[0].seq < item.seq)) throw Error('The message archive boundary could not be confirmed.');
     const request = stackActEnvelope({ instanceId: handles.bootstrap.instance_id, authority: handles.bootstrap.authority,
       kind: 'stack.aside', item: { id: position.root_id, acts: { aside_revision: position.aside_revision } },
-      args: { through: below ? null : latest.items[0].seq, ...(!below ? { clear_new: true } : {}),
-        ...(!below && Number.isSafeInteger(position.through) ? { rearchive: true } : {}) } });
+      args: { through: below ? null : latest.items[0].seq, ...(!below ? { clear_new: true } : {}) } });
     return { key, label, request, topicId: image.topic_id, before: { through: position.through, key: position.order_key } };
   }
   async perform(handles, plan, current) {

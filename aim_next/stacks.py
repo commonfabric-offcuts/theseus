@@ -187,13 +187,11 @@ def _value(kind, args):
             raise Refusal("INVALID_ARGUMENT", "Choose folded or open for this dossier, or none for its default")
         return {"level": args["level"]}
     if kind == "aside":
-        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep", "rearchive"} else False
+        through = args.get("through", False) if not set(args) - {"through", "key", "clear_new", "keep"} else False
         if through is not None and (isinstance(through, bool) or not isinstance(through, int) or through < 1):
             raise Refusal("INVALID_ARGUMENT", "Name the last observed message sequence, or none to bring the dossier back")
         if "clear_new" in args and (not isinstance(args["clear_new"], bool) or args["clear_new"] and through is None):
             raise Refusal("INVALID_ARGUMENT", "Clear New is a boolean on Archive, not on Bring back")
-        if "rearchive" in args and (type(args["rearchive"]) is not bool or args["rearchive"] and through is None):
-            raise Refusal("INVALID_ARGUMENT", "Rearchive is a boolean on an archive with a saved message boundary")
         value = {"through": through}
         if "key" in args:
             value.update(_value("place", {"key": args["key"]}))
@@ -320,9 +318,6 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             acts[kind] = json.loads(row["value"])
         else:
             acts.update(_shown(kind, row))
-            if kind == "aside":
-                boundary = json.loads(row["value"]).get("archive_boundary")
-                context.setdefault("archive_times", {})[row["message_id"]] = boundary["at_ms"] if boundary else row["at_ms"]
         acts[kind + "_revision"] = row["revision"]
     if source_items:
         from .dossier_tags import shown_tags
@@ -568,13 +563,11 @@ def dossier_members(seed, *, carried=()):
 MEMBERS = dossier_members("SELECT :root")
 
 
-# Each predicate is evaluated on a visible dossier member.
-_ARCHIVE_ADDRESSED = ("EXISTS (SELECT 1 FROM message_addressees a "
-                      "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq)")
-ARCHIVE_RETURN = "m.seq>:through AND m.author_id<>:actor AND m.intent='ask' AND " + _ARCHIVE_ADDRESSED
-REQUESTED_ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
-                            + _ARCHIVE_ADDRESSED + " OR EXISTS (SELECT 1 FROM messages parent "
-                            "WHERE parent.id=m.reply_to AND parent.author_id=:actor))")
+# With m bound to a visible message, use the same recipient and reply rules as delivery.
+ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
+                  "EXISTS (SELECT 1 FROM message_addressees a "
+                  "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq) OR "
+                  "EXISTS (SELECT 1 FROM messages parent WHERE parent.id=m.reply_to AND parent.author_id=:actor))")
 
 
 def human_reader(db, actor, context):
@@ -584,11 +577,10 @@ def human_reader(db, actor, context):
     return context["human_reader"]
 
 
-def _dossier_totals(db, actor, root, *, return_after=None, requested=False):
+def _dossier_totals(db, actor, root, *, return_after=None):
     latest_other = "max(CASE WHEN m.author_id<>:actor THEN m.seq END)"
     if return_after is not None:
-        condition = REQUESTED_ARCHIVE_RETURN if requested else ARCHIVE_RETURN
-        latest_other = "max(CASE WHEN " + condition + " THEN m.seq END)"
+        latest_other = "max(CASE WHEN " + ARCHIVE_RETURN + " THEN m.seq END)"
     return db.execute(MEMBERS + " SELECT max(m.seq), " + latest_other + ", count(*)"
                       " FROM members p CROSS JOIN messages m ON m.id=p.id",
                       {"root": root, "actor": actor, "through": return_after}).fetchone()
@@ -597,7 +589,7 @@ def _dossier_totals(db, actor, root, *, return_after=None, requested=False):
 def _position_dossier(db, actor, root, acts, roots, context):
     through = acts["aside"]
     if through is not None and not acts.get("trashed") and human_reader(db, actor, context):
-        return _dossier_totals(db, actor, root, return_after=through, requested=bool(acts.get("archived_by")))[:2]
+        return _dossier_totals(db, actor, root, return_after=through)[:2]
     return _dossier(db, actor, root, archive_roots=roots if through is not None else None)
 
 
@@ -850,17 +842,6 @@ def stack_positions(db, actor, items, *, context=None):
     stars, places, positions, result = {}, {}, {}, {}
     root_ids = {item['id']: roots.root(item['id']) for item in items}
     root_acts = current_acts(db, actor, list(dict.fromkeys(root_ids.values())), context=context)
-    from .dossier_archive import archive_signals
-    archive_times = context.get("archive_times", {})
-    archived = {}
-    if archive_times and human_reader(db, actor, context):
-        for item in items:
-            root = root_ids[item["id"]]
-            acts = root_acts.get(root, EMPTY)
-            if acts["aside"] is not None and not (acts.get("archived_by") or acts.get("trashed")):
-                archived.setdefault(item["topic_id"], {})[root] = archive_times[root]
-    for topic, times in archived.items():
-        archive_signals(db, actor, topic, times, context)
     for item in items:
         topic = item["topic_id"]
         if topic not in stars:
@@ -877,7 +858,6 @@ def stack_positions(db, actor, items, *, context=None):
             if through is not None and root not in aggregates:
                 aggregates[root] = _position_dossier(db, actor, root, acts, roots, context)
             latest, others = aggregates[root] if through is not None else (0, None)
-            returned_at, release = context.get("archive_signals", {}).get(root, (None, None))
             # The dossier's name and its cover (items 470, 624) ride with its place, so a page holding only its
             # replies shows them; read as this reader reads its first message, the root they can see.
             from .dossier_move import move_fields
@@ -898,8 +878,7 @@ def stack_positions(db, actor, items, *, context=None):
                                "cover": acts["cover"], "cover_revision": acts["cover_revision"],
                                "cover_read_seq": acts.get("cover_read_seq", 0),
                                "cover_refresh_revision": acts["cover_refresh_revision"],
-                               "below": through is not None and returned_at is None and (others is None or others <= through),
-                               **({"archive_release": release} if release else {}),
+                               "below": through is not None and (others is None or others <= through),
                                "at": {"messages": latest, "acts": acts_at[topic]}}
         result[item["id"]] = positions[root]
     return result
@@ -1156,7 +1135,6 @@ class Stacks:
             prior = dict(prior)
             order_after = prior.pop("order_after", None)
             hide_undo = prior.pop("hide_undo", None)
-            prior.pop("archive_boundary", None)
             if "key" in value:
                 current_order = dossier_order.rank(db, actor, message["topic_id"], message["id"])
                 moved = order_after is not None and current_order != order_after
@@ -1164,8 +1142,8 @@ class Stacks:
                 if not moved and boundary is not None and current_order["tie"] > boundary:
                     # A retained rank can name a reply that has since been unsent or split out.
                     trashed = self._act_value(db, message["id"], "trash", actor) or {}
-                    placement = {"aside": boundary, "archived_by": prior.get("request"), **trashed}
-                    _, latest_reply = _position_dossier(db, actor, message["id"], placement, StackRoots(db, actor), {})
+                    _, latest_reply = _position_dossier(db, actor, message["id"],
+                                                       {"aside": boundary, **trashed}, StackRoots(db, actor), {})
                     moved = latest_reply is not None and latest_reply > boundary
                 if moved:
                     raise Refusal("REVISION_CONFLICT", "The dossier order changed after this archive action")
@@ -1181,9 +1159,6 @@ class Stacks:
             same = same and order["key"] == (order["entry_key"] if value["key"] is None else value["key"])
         if kind == "aside" and "key" in value:
             same = same and dossier_order.rank(db, actor, message["topic_id"], message["id"])["key"] == value["key"]
-        if same and kind == "aside" and args.get("rearchive") and not prior.get("request"):
-            # The reader saw the dossier above More and is setting a fresh boundary.
-            same = not human_reader(db, actor, {})
         if same:
             return dict(result, **value, **{expected_name: current, "changed": False}), []
         revision = current + 1
@@ -1194,18 +1169,6 @@ class Stacks:
         update_order = True
         if kind == "aside":
             mid, topic_id = message["id"], message["topic_id"]
-            if through is not None and "key" in value and human_reader(db, actor, {}):
-                # The positional Undo restores the previous archive, including
-                # the boundary at which it was waiting for new activity.
-                from .dossier_archive import archive_boundary
-                previous = db.execute("SELECT value FROM message_acts WHERE message_id=? AND kind='aside'"
-                                      " AND owner=? AND revision=?", (mid, actor, current - 1)).fetchone()
-                if previous:
-                    previous_value = json.loads(previous["value"])
-                    if previous_value["through"] == through and previous_value.get("keep") == value.get("keep"):
-                        recorded = dict(recorded, archive_boundary=dict(archive_boundary(db, actor, mid, current - 1)))
-                        if previous_value.get("request"):
-                            recorded["request"] = previous_value["request"]
             if through is None and prior.get("keep"):
                 recorded = dict(value, hide_undo={
                     "through": prior["through"], "order": dossier_order.rank(db, actor, topic_id, mid),
@@ -1222,23 +1185,15 @@ class Stacks:
         return dict(result, **value, **{expected_name: revision, "changed": True, "acts_version": version, "acts_before": before}), [
             {"kind": "acts", "id": message["topic_id"], "version": version}]
 
-    def _brought_back(self, db, actor, message, *, quiet_archives):
-        """Find a legacy archive that a newly unread edit brings back."""
+    def _brought_back(self, db, actor, message):
+        """Find the retained aside and its next revision for a visible unread edit.
+        None for a dossier this reader has not moved.
+        """
         root = StackRoots(db, actor).root(message["id"])
-        aside = self._act_value(db, root, "aside", actor) or NONE["aside"]
-        through = aside["through"]
-        if through is None:
-            return None
-        requested = bool(aside.get("request"))
-        trashed = bool((self._act_value(db, root, "trash", actor) or {}).get("trashed"))
-        if quiet_archives and not (requested or trashed):
-            return None
-        _, newest_other, _ = _dossier_totals(db, actor, root, return_after=None if trashed else through,
-                                            requested=requested)
-        if newest_other is not None and newest_other > through:
+        if (self._act_value(db, root, "aside", actor) or NONE["aside"])["through"] is None:
             return None
         return {"root": db.execute("SELECT id,topic_id,seq FROM messages WHERE id=?", (root,)).fetchone(),
-                "aside_revision": self._act_revision(db, root, "aside", actor) + 1, "trashed": trashed}
+                "aside_revision": self._act_revision(db, root, "aside", actor) + 1}
 
     def _record_act(self, db, kind, message, owner, actor, value, revision, tell=True, order=True, *, at_ms=None):
         """Records an act as its next row and tells who hears of it: a personal act its reader, a shared one
@@ -1250,8 +1205,7 @@ class Stacks:
                 dossier_order.returning(db, actor, topic, root, value.get("key"))
             elif order and "key" in value:
                 trashed = self._act_value(db, root, "trash", actor) or {}
-                placement = {"aside": value["through"], "archived_by": value.get("request"), **trashed}
-                _, others = _position_dossier(db, actor, root, placement, None, {})
+                _, others = _position_dossier(db, actor, root, {"aside": value["through"], **trashed}, None, {})
                 if others is not None and others > value["through"]:
                     dossier_order.returning(db, actor, topic, root, value["key"])
             # An archive boundary and its order can change independently.
@@ -1272,15 +1226,8 @@ class Stacks:
             dossier_order.placed(db, actor, message, value)
         if not tell:
             return version
-        return_fields = kind == "cover" and {"waiting", "payload"}.intersection(
-            value.get("revision_entry", {}).get("changed_fields", []))
-        if return_fields:
-            from .dossier_archive import archive_start
-            return_fields = archive_start(db, {}) is not None
         for reader in [actor] if owner else self._message_readers(db, message, actor):
             self._change(db, "actor", reader, "acts", message["topic_id"], version)
-            if return_fields:
-                self._change(db, "actor", reader, "archive_returns", message["topic_id"], version)
         return version
 
     def _command_message_fold_through(self, db, actor, envelope):

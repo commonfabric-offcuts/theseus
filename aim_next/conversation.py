@@ -628,7 +628,7 @@ class Conversation:
         from .dossier_order import published
         answers = parent["author_id"] if parent else None
         positioned = {"id": message_id, "topic_id": topic_id, "seq": sequence, "author_id": actor, "private_to": private,
-                      "addressees": snapshot["addressees"], "answers": answers, "intent": intent}
+                      "addressees": snapshot["addressees"], "answers": answers}
         published(db, set(self._message_readers(db, positioned, actor)) | set(audience), positioned)
         db.executemany("INSERT INTO message_addressees VALUES (?,?,?)", [(topic_id, recipient, sequence) for recipient in snapshot["addressees"]])
         # The first post of a release that holds item 475 says where its waiting dots begin (stacks.py).
@@ -982,16 +982,12 @@ class Conversation:
         from .dossier_feed import page_roots, window_scope
         topic = self._topic(db, actor, args.get("topic_id"))
         window = window_scope(args["window"]) if "window" in args else None
-        context = {}
-        _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding, context=context,
-                                     include_returns=True)
+        _, counts, gaps = page_roots(db, actor, topic, window=window, binding=self.binding)
         counts.update(self._topic_agent_attention(db, actor, topic["id"]))
         commit = db.execute("SELECT value FROM metadata WHERE key='commit_seq'").fetchone()[0]
         result = {"instance_id": self.instance_id, "topic_id": topic["id"], "counts": counts, "commit_seq": int(commit)}
         if window is not None:
             result["gaps"] = gaps
-        if topic["kind"] == "topic" or context["returned_archives"]:
-            result["returned_archives"] = list(context["returned_archives"])
         return result
 
     def _view_topic_dossiers(self, db, actor, args, *, opening_budget=None):

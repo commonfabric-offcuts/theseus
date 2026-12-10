@@ -1854,7 +1854,6 @@ export class StackFeed {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
-    const wasBelow = position.below ?? (position.through !== null);
     const kept = below && this.keepArchivedStarred && this.state.starred.has(root);
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -1887,7 +1886,7 @@ export class StackFeed {
     const title = undoable && (dossierTitle || this.dossierName(root) || position.name?.text || messagePreview(item) || 'Dossier');
     const restore = (at, report) => {
       dismiss?.();
-      if (!report && !landInRail) return this.setAside(stack, wasBelow, {
+      if (!report && !landInRail) return this.setAside(stack, position.through !== null, {
         undoable: false, restoreThrough: position.through, restoreKey: position.order_key, at, undoRevision: asideRevision,
       });
       const saved = { ...item, acts: { ...item.acts, aside_revision: asideRevision } };
@@ -1896,7 +1895,7 @@ export class StackFeed {
       const undoFocus = landInRail && this.doc.activeElement;
       this.confirmedAct('stack.aside', saved, placement, result => {
         if (!this.gone && result.changed) {
-          if (!wasBelow) {
+          if (result.through === null) {
             if (landInRail) finishSwipe();
             this.shelf?.broughtBack(stack.id);
           } else {
@@ -1904,8 +1903,8 @@ export class StackFeed {
             report?.(`Archived “${title}”`, title);
           }
         }
-      }).then(() => {
-        if (!undoFocus || this.gone || wasBelow) return;
+      }).then(result => {
+        if (!undoFocus || this.gone || result.through !== null) return;
         const at = this.doc.activeElement;
         if (at === undoFocus || at === this.doc.body && !undoFocus.getClientRects().length) this.focusOn(stack.id);
       }).catch(error => { if (!(error instanceof ActFailure)) this.status(error); });
@@ -1915,7 +1914,6 @@ export class StackFeed {
       kind: kept ? 'kept-dossier' : undefined, ready: () => asideRevision !== undefined,
     }) : null;
     const args = { through, ...(typeof restoreKey === 'number' ? { key: restoreKey } : {}),
-      ...(below && restoreThrough === undefined && !wasBelow && Number.isSafeInteger(position.through) ? { rearchive: true } : {}),
       ...(below && restoreThrough === undefined ? { clear_new: true } : {}) };
     const asideFence = undoRevision ?? (phoneSwipe ? position.aside_revision : undefined);
     const envelope = asideFence === undefined ? null : stackActEnvelope({

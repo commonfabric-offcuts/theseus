@@ -84,7 +84,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertEqual(self.ids(self.read("dossier_archive", "agent-a"), field="message_id"), [root])
         self.assertEqual(self.read("topic_open_dossiers")["counts"], expected)
 
-    def test_quiet_work_and_tells_preserve_the_archive_until_an_addressed_ask(self):
+    def test_quiet_work_preserves_the_archive_and_only_relevant_replies_return_it(self):
         for starred in (False, True):
             for addressed, answers_owner in ((True, False), (False, True), (False, False)):
                 with self.subTest(starred=starred, addressed=addressed, answers_owner=answers_owner):
@@ -114,11 +114,9 @@ class KeptStarredDossiersCase(StackCase):
                     recipient = {"addressees": ["owner" if addressed else "agent-b"], "intent": "tell"}
                     if not (addressed or answers_owner):
                         recipient = {}
-                    self.post("A reply or Tell still leaves the archive in place",
+                    self.post("A message that matters to the reader",
                               reply_to=own if answers_owner else root, **recipient)
                     self.post("A newer quiet agent reply", reply_to=root, addressees=["agent-b"], intent="tell")
-                    self.assertTrue(self.position(root)["below"])
-                    self.post("A decision from the reader", reply_to=root, addressees=["owner"], intent="ask")
                     self.assertFalse(self.position(root)["below"])
                     self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
                     self.assertNotIn(root, self.ids(self.read("dossier_archive"), field="message_id"))
@@ -133,7 +131,7 @@ class KeptStarredDossiersCase(StackCase):
     def test_a_returning_reply_older_than_the_recent_topic_window_still_counts(self):
         root = self.post("An older archived dossier")
         self.archive(root)
-        visible = self.post("A question for the reader", reply_to=root, addressees=["owner"], intent="ask")
+        visible = self.post("For the reader", reply_to=root, addressees=["owner"], intent="tell")
         # Move the returning reply out of the shared descending window.
         unrelated = self.post("An unrelated dossier")
         for _ in range(64):
@@ -150,7 +148,7 @@ class KeptStarredDossiersCase(StackCase):
         self.archive(root)
         self.post("My own follow-up leaves it kept", actor="owner", reply_to=root)
         self.assertTrue(next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root)["kept"])
-        self.post("An addressed Ask brings it back", reply_to=root, addressees=["owner"], intent="ask")
+        self.post("A visible reply brings it back", reply_to=root)
         self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
         self.assertFalse(next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root).get("kept"))
         self.assertNotIn("open_dossiers", self.read("topic_dossier_counts")["counts"])
@@ -211,7 +209,7 @@ class KeptStarredDossiersCase(StackCase):
         self.assertNotIn(root, self.ids(self.read("topic_open_dossiers")))
         self.assertEqual(placement_counts(self.read("topic_dossier_counts")["counts"]), {"open": 1, "archived": 1})
 
-    def test_only_an_addressed_ask_returns_a_hidden_dossier(self):
+    def test_an_eligible_reply_or_ask_returns_a_hidden_dossier(self):
         for intent in ("tell", "ask"):
             with self.subTest(intent=intent):
                 root = self.post(f"Hidden until a new {intent}")
@@ -222,9 +220,9 @@ class KeptStarredDossiersCase(StackCase):
                 self.assertTrue(kept.get(root, {}).get("kept"))
 
                 self.post("A reply for the reader", reply_to=root, addressees=["owner"], intent=intent)
-                self.assertEqual(root in self.ids(self.read("topic_dossiers"), "dossiers"), intent == "ask")
+                self.assertIn(root, self.ids(self.read("topic_dossiers"), "dossiers"))
                 row = next(row for row in self.read("topic_open_dossiers")["items"] if row["root_id"] == root)
-                self.assertEqual(bool(row.get("kept")), intent == "tell")
+                self.assertFalse(row.get("kept"))
                 self.assertGreater(row["unread"], 0)
 
     def test_batch_archive_replaces_hide_even_at_the_same_boundary(self):

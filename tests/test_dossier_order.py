@@ -9,13 +9,6 @@ from tests.historical_fixture import restore_frozen_layout
 
 
 class DossierOrderCase(fixtures.AsideCase):
-    def ask_to_return(self, root, body, *, parent=None):
-        revision = self.position(root)["cover_revision"]
-        return self.post(body, reply_to=parent or root, intent="ask", addressees=["owner"],
-                         ask_wait={"root_id": root, "cover_revision": revision, "questions": [
-                             {"actor_id": "owner", "text": body, "options": ["Yes", "Later"],
-                              "default": "Later", "reason": None}]})
-
     def order(self, ids, actor='owner'):
         page = self.store.view(actor, 'topic_messages', {'topic_id': 't1', 'limit': 100})
         positions = {item['stack_position']['root_id']: item['stack_position'] for item in page['items']}
@@ -28,8 +21,6 @@ class DossierOrderCase(fixtures.AsideCase):
         return sorted(ids, key=key, reverse=True)
 
     def test_item_415_replies_from_others_raise_existing_and_archived_dossiers(self):
-        if hasattr(self.store, "start_archive_returns"):
-            self.store.start_archive_returns()
         b, a = self.post('B'), self.post('A')
         ids = [a, b]
         self.assertEqual(self.order(ids), [a, b])
@@ -49,7 +40,7 @@ class DossierOrderCase(fixtures.AsideCase):
         self.post('Own reply keeps it below', actor='owner', reply_to=reply)
         self.assertTrue(self.position(b)['below'])
         self.assertEqual(self.order([c] + ids), [c, a, b])
-        self.ask_to_return(b, 'Wake B?', parent=reply)
+        self.post('Wake B', reply_to=reply)
         self.assertFalse(self.position(b)['below'])
         self.assertEqual(self.order([c] + ids), [b, c, a], 'return is at the top, despite old placement')
         self.post('Someone else moves A up', actor='agent-b', reply_to=a)
@@ -75,7 +66,7 @@ class DossierOrderCase(fixtures.AsideCase):
         self.assertEqual(self.position(a)['aside_revision'], 3)
         self.assertTrue(self.position(a)['below'])
         self.assertEqual(self.position(a)['starred'], [a])
-        self.ask_to_return(a, 'Return to the starred dossier?')
+        self.post('A visible reply returns the starred dossier', reply_to=a)
         self.assertFalse(self.position(a)['below'])
         self.assertEqual(self.order([a,b,c]), [a,c,b])
 
@@ -141,10 +132,10 @@ class DossierOrderCase(fixtures.AsideCase):
                 root, newer = self.post(), self.post()
                 before, through = self.position(root), self.latest()
                 if before_archive:
-                    self.ask_to_return(root, 'Ask before the archive reaches Core?')
+                    self.post('Reply before the archive reaches Core', reply_to=root)
                 self.committed(self.aside(root, through))
                 if not before_archive:
-                    self.ask_to_return(root, 'Ask while the other tab offers Undo?')
+                    self.post('Reply while the other tab offers Undo', reply_to=root)
                 raised = self.position(root)
                 self.rejected(self.command('stack.aside', {'through': None, 'key': before['order_key']},
                                            target={'message_id': root}, expected={'aside_revision': 1}), 'REVISION_CONFLICT')
@@ -189,7 +180,7 @@ class DossierOrderCase(fixtures.AsideCase):
             return self.store.view('owner', view, {'topic_id': 't1', 'limit': 1, **args})
 
         self.assertEqual(page('topic_open_dossiers')['items'][0]['root_id'], newest)
-        self.ask_to_return(old, 'Do you need the archived dossier?')
+        self.post('Visible reply to the archived dossier', reply_to=old)
         orders = []
         for view, rows in (('topic_open_dossiers', 'items'), ('topic_dossiers', 'dossiers')):
             current, order = page(view), []
