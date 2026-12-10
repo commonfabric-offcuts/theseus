@@ -552,18 +552,37 @@ export function drawnBelow(stack, here = () => null) {
 // message the page has not loaded is drawn as more than one stack.
 export const dossierOf = stack => positionOf(stack)?.root_id ?? (stack.sourceStack ? dossierOf(stack.sourceStack) : stack.id);
 
-// The dossiers the reader starred a message in (item 635), by dossierOf: one
-// a stack drawn from it shows a starred message of (its acts as the page shows
-// them), or one whose position names a message the reader starred that the
-// page has not loaded (has(id), Core's word for the rest). Its title bar shows
-// the reader's star, and its archive row takes the starred position tier.
-export function starredDossiers(stacks, has) {
-  const found = new Set();
+export function compareDossierMembers(a, b, root) {
+  return Number(b.id === root) - Number(a.id === root) || compareReplies(a, b, root);
+}
+
+// Loaded message acts can be newer than the dossier position, including a
+// star the reader just changed. For unloaded messages use Core's known IDs.
+export function starredDossierMembers(stacks, has) {
+  const groups = new Map();
   for (const stack of stacks) {
-    const position = positionOf(stack);
-    if ([stack.head, ...stack.replies].some(item => actsOf(item).starred === true) || (position?.starred ?? []).some(id => !has(id))) found.add(dossierOf(stack));
+    const position = positionOf(stack), root = position?.root_id ?? dossierOf(stack);
+    const local = [stack.head, ...stack.replies].filter(item => actsOf(item).starred === true);
+    const group = groups.get(root) ?? { position: null, local: new Map() };
+    group.position = laterPosition(group.position, position);
+    for (const item of local) group.local.set(item.id, item);
+    groups.set(root, group);
   }
-  return found;
+  const result = new Map();
+  for (const [root, { position, local }] of groups) {
+    const named = (position?.starred ?? []).filter(id => local.has(id) || !has(id));
+    const ids = [...new Set([...named, ...local.keys()])];
+    if (!ids.length) continue;
+    const replies = ids.filter(id => id !== root);
+    const readOrder = replies.length > 1 && replies.some(id => !local.has(id));
+    if (!readOrder && replies.length > 1) replies.sort((a, b) => compareReplies(local.get(a), local.get(b), root));
+    result.set(root, { ids: ids.includes(root) ? [root, ...replies] : replies, readOrder });
+  }
+  return result;
+}
+
+export function starredDossiers(stacks, has) {
+  return new Set(starredDossierMembers(stacks, has).keys());
 }
 
 // A dossier's place as Core holds it for the reader (positionOf): its first
