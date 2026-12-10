@@ -607,6 +607,11 @@ export class TopicStatePanel {
     return this.queue;
   }
 
+  get hasUnprotectedWriting() {
+    return Object.values(this.fields).some(field =>
+      field.out || field.next || (field.line && field.start && !this.same(field)));
+  }
+
   // Settles once no answer is awaited.
   get queue() {
     return (async () => { while (this.running.size) await Promise.all([...this.running]); })();

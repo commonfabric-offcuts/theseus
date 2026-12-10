@@ -1626,17 +1626,19 @@ function renameField(section, stack, head, { state, doc }) {
   // edited: the person typed in it, so what it saves is theirs, though it
   // read the same when it opened (item 470).
   let done = false, saving = false, edited = false;
-  input.addEventListener('input', () => { edited = true; });
+  const markWriting = () => input.toggleAttribute('data-unprotected-writing', edited || saving);
+  input.addEventListener('input', () => { edited = true; markWriting(); });
   const finish = async save => {
     if (done || saving) return;
     saving = true; input.readOnly = true;
+    markWriting();
     try {
       if (save) { const saved = state.on?.renamed?.(stack, input.value, { edited }); if (saved?.then) await saved; }
       if (p.rename !== field || state.renaming !== stack.id) return;
       done = true; state.renaming = null; p.rename = null; field.remove();
       if (save) state.on?.renameFinished?.(stack); else state.on?.cancelled?.(stack);
     } catch (error) { if (p.rename === field && state.renaming === stack.id) { hint.textContent = error.message; input.focus(); } }
-    finally { saving = false; input.readOnly = false; }
+    finally { saving = false; input.readOnly = false; markWriting(); }
   };
   input.addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
