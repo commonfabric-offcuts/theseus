@@ -470,6 +470,10 @@ export class ForYouWindow {
     this.chip.setAttribute('aria-haspopup', 'dialog');
     this.chip.setAttribute('aria-controls', 'for-you-sheet');
     this.chip.setAttribute('aria-expanded', 'false');
+    const mark = node(this.doc, 'span', 'for-you-chip-mark', '?');
+    mark.setAttribute('aria-hidden', 'true');
+    this.chipCount = node(this.doc, 'span', 'for-you-chip-count');
+    this.chip.append(mark, this.chipCount, node(this.doc, 'span', 'for-you-chip-label', 'for you'));
     this.chip.onclick = () => this.openSheet();
     this.phoneAnchor.after(this.chip);
   }
@@ -547,12 +551,16 @@ export class ForYouWindow {
   }
 
   paintPhone(first, visible, count, shownCount) {
-    const showChip = Boolean(visible.length || (shownCount > 0 && this.cursor != null));
-    const label = shownCount ? `For you · ${shownCount}` : 'For you';
+    // Release notices can still be in the sheet after the last Ask is handled.
+    const badgeCount = shownCount || visible.length;
+    const showChip = visible.length > 0 || (shownCount > 0 && this.cursor != null);
+    const label = `For you · ${badgeCount}`;
     if (showChip && !this.chip) this.makeChip();
     if (this.chip) {
       this.chip.hidden = !showChip;
-      if (this.chip.textContent !== label) this.chip.textContent = label;
+      const words = String(badgeCount);
+      if (this.chipCount.textContent !== words) this.chipCount.textContent = words;
+      if (this.chip.getAttribute('aria-label') !== label) this.chip.setAttribute('aria-label', label);
     }
     if (!this.sheet?.open) return;
     this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));

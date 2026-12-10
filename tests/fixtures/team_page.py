@@ -552,7 +552,8 @@ def main():
                     if request["method"] == "for-you-paging":
                         case.topic(topic, "Workshop plans")
                         case.topic("t-for-you-paging-elsewhere", "An independent topic")
-                        answer = {"rows": [paging_ask(index, now - 1000 + index) for index in range(1, 83)]}
+                        count = request.get("count", 82)
+                        answer = {"rows": [paging_ask(index, now - 1000 + index) for index in range(1, count + 1)]}
                     elif request["change"] == "unrelated":
                         answer = case.post("Notes for another workshop.", ms=now, topic="t-for-you-paging-elsewhere")
                     elif request["change"] == "new":

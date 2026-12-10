@@ -7975,7 +7975,7 @@ async function initialize() {
     reader: bootstrap.actor,
     feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
     agents: openAgentsTab,
-    refresh: () => { participantsPanel?.paint(); if (topic) paintHeader(topic); },
+    refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
       const topicId = topic?.id, landing = landingSerial;
       const panel = await run(openForYouWindow);
@@ -8020,11 +8020,14 @@ async function initialize() {
     named: topicTeamName, badge: name => topicTeamBadges.get(name?.dataset.topicTeam), light: wakeLight, pill: participantPill,
     read: async () => (await readTopic()).participants });
   teamLink.onclick = () => openAgentsTab(teamLink);
-  $('new-message').addEventListener('click', event => {
-    if (closeTopicAgents(false)) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }, { capture: true });
+  const headerNote = topic.kind === 'conversation' ? null : $('phone-note');
+  for (const button of [$('new-message'), headerNote]) {
+    button?.addEventListener('click', event => {
+      if (closeTopicAgents(false)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { capture: true });
+  }
   // The joined wake/member reads inform the topic's participants and who can receive a message.
   paintParticipants(topic, result.participants);
   // The topic as the topic view gives it, read once after a change that was not confirmed.
@@ -8052,7 +8055,7 @@ async function initialize() {
   const topicImages = async editor => checkedView(await registry.cleanup.list(options => api.view('topic_images', { topic_id: editor.context.topicId }, options)), bootstrap.instance_id);
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
-    instanceId: bootstrap.instance_id,
+    instanceId: bootstrap.instance_id, headerNote,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -10494,7 +10497,7 @@ async function openForYouWindow() {
   const sourceOf = item => item.wait.ask_id ?? item.wait.message_id;
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, phoneAnchor: $('workspace-name'), live, current, reader: bootstrap.actor,
+    layer, phoneAnchor: $('phone-for-you-anchor'), live, current, reader: bootstrap.actor,
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),

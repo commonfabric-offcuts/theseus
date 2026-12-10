@@ -92,8 +92,9 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       results.push({ label, oldestWaitLanded: true, usedForYou: false });
       continue;
     }
-    const global = phone ? page.locator('.for-you-chip') : surface.locator('.floating-window-name');
-    await global.filter({ hasText: new RegExp(`^For you · ${total}$`) }).waitFor();
+    const global = phone ? page.getByRole('button', { name: `For you · ${total}`, exact: true })
+      : surface.locator('.floating-window-name').filter({ hasText: new RegExp(`^For you · ${total}$`) });
+    await global.waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
     await activate(trigger);
     const scope = surface.getByRole('group', { name: 'Show For you' });
