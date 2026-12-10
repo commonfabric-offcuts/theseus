@@ -186,6 +186,10 @@ try {
       await fold(cover);
       await pop(blockers[0]);
       await titleWait.click();
+      const forYou = page.locator('.for-you-window');
+      await forYou.locator('.for-you-scope button[aria-pressed="true"]').waitFor();
+      await forYou.getByRole('button', { name: 'Close For you' }).click();
+      await waiting.click();
       const target = cover.locator(`[data-question-source="${inCover}"]`);
       await landed(cover, target, 'cover-question');
       await fold(cover);

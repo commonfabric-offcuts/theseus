@@ -1244,7 +1244,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font-size: .84375rem;
   font-weight: 700;
 }
-.topic-header-wait:is(:hover, :focus-visible) { background: #e2b45f1a; }
+.topic-header-wait:is(:hover, :focus-visible, [aria-expanded="true"]) { background: #e2b45f1a; }
 .topic-header-wait-mark {
   display: grid;
   place-items: center;

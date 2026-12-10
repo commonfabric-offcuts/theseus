@@ -86,7 +86,10 @@ try {
       assert.equal(await page.locator('#participants .add-chip').isVisible(), false);
 
       await waiting.click();
+      const forYou = page.locator('.for-you-window');
+      await forYou.locator(`[data-dossier="${first}"] a.for-you-dossier`).click();
       await page.locator(`[data-question-source="${first}"]:focus, [data-id="${first}"]:focus`).waitFor();
+      if (await forYou.isVisible()) await forYou.getByRole('button', { name: 'Close For you' }).click();
       await page.evaluate(() => window.scrollTo(0, 0));
       await more.click();
       await popover.locator(`[data-topic-agent="${last}"]`).waitFor();
@@ -180,12 +183,13 @@ try {
       await sourceCard(crossed.oldest).waitFor({ state: 'attached' });
       await sourceCard(crossed.newer).waitFor({ state: 'attached' });
       await waiting.getByText('2 for you', { exact: true }).click();
-      const focused = page.locator('#messages [data-cover-wait-source]:focus');
-      await focused.waitFor();
-      const focusedWait = await focused.getAttribute('data-cover-wait-source');
-      assert.equal(focusedWait, crossed.oldest, 'The aggregate jumps to the older source in the newer dossier.');
+      const scoped = forYou.getByRole('button', { name: 'Crossed cover waits · 1' });
+      await scoped.waitFor();
+      assert.equal(await scoped.getAttribute('aria-pressed'), 'true');
+      const roots = await forYou.locator('.for-you-list-row:visible').evaluateAll(rows => rows.map(row => row.dataset.dossier));
+      assert.deepEqual(roots, [crossed.second], 'For you omits the dossier already open in the feed.');
       assert.deepEqual(errors, []);
-      results.push({ colorScheme, layout, before, after, crossedWait: { expected: crossed.oldest, focused: focusedWait } });
+      results.push({ colorScheme, layout, before, after, crossedWait: { roots } });
     } catch (error) {
       await screenshot('failure').catch(() => {});
       if (errors.length) console.error(errors);
