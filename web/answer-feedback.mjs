@@ -1,6 +1,7 @@
 // Local presentation for one revision of an Ask. Core still owns the answer.
 // All copies in this document read the same selection and redraw in place.
-import { validWaitCounts } from './dossier-waits.mjs';
+import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
+import { glyph } from './glyphs.mjs';
 
 const documents = new WeakMap();
 const painters = new WeakMap();
@@ -47,7 +48,8 @@ export function paintAnswerMark(button, phase) {
   }
   if (mark.dataset.answerMark === phase) return;
   mark.dataset.answerMark = phase;
-  mark.textContent = phase === 'saved' ? '✓ ' : '';
+  if (phase === 'saved') mark.replaceChildren(glyph('answer-saved', button.ownerDocument, 13));
+  else mark.replaceChildren();
 }
 
 export function paintAnswerStatus(status, phase, words) {
@@ -156,7 +158,7 @@ function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk)
     const waits = (cover?.waiting ?? []).filter(wait => !wait.met && (wait.actor_id ?? cover.owner) === reader);
     if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
     projected.questions--;
-    if (cover?.owner === reader && cover.payload && !cover.payload.done) projected.to_accept++;
+    if (cover?.owner === reader && pendingPayload(cover.payload)) projected.to_accept++;
   }
   return projected;
 }

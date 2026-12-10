@@ -279,7 +279,7 @@ def cover_wait_open(db, wait):
     ).fetchone() is None
 
 
-def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None):
+def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_name=None):
     """The cover as actor reads it, or None when every field is clear: its fields, who wrote it last and when, and the
     outcome's owner (whose 👍 or word gives Done). A word given in a whisper actor is outside shows as given, with no
     message to open."""
@@ -298,8 +298,14 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     waiting, quote_wait_indices = [], []
     from .ask_choice_views import cover_wait_actions
     indexed = any(each.get("ask_id") or each.get("message_id") for each in value["waiting"])
+    is_release = payload is not None and payload.get("kind") == "release"
+    if is_release:
+        from .source_item_covers import release_payload_shipment
+        shipment = release_payload_shipment(db, actor, payload)
+        if shipment:
+            payload["shipment"] = shipment
     for index, each in enumerate(() if archived else value["waiting"]):
-        if not cover_wait_open(db, each):
+        if (is_release and payload_wait(each, payload, root, owner)) or not cover_wait_open(db, each):
             continue
         # A reopened wait describes the question, even if an older runtime
         # copied the link's settled choice into a saved cover.
@@ -311,7 +317,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     # Only the asked person gets the answer fence. Check the recorded recipients
     # and visibility rather than trusting cover text.
     human = db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()[0] == "human"
-    if human and actor == owner and not archived and payload and not payload.get("done") and payload.get("message_id"):
+    if human and actor == owner and not archived and payload and not is_release and not payload.get("done") and payload.get("message_id"):
         context = choice_context(db, actor, payload["message_id"])
         if context is not None:
             payload["choice_context"] = context
@@ -386,7 +392,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     return cover
 
 
-def preview_wait(wait, payload, root, owner):
+def payload_wait(wait, payload, root, owner):
     """A linked Ask and a separate wait still need their own answer."""
     return ((wait.get("actor_id") or owner) == owner and not wait.get("ask_id")
             and (wait.get("message_id") or root) == payload["message_id"])
@@ -401,7 +407,7 @@ def shown_live_preview(cover, authored_waits, root, done):
     waiting, indices = [], []
     positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))
     for index, wait in zip(positions, cover["waiting"]):
-        if not preview_wait(authored_waits[index], payload, root, owner):
+        if not payload_wait(authored_waits[index], payload, root, owner):
             waiting.append(wait)
             indices.append(index)
     projected = dict(cover, payload=dict(payload, done=done), waiting=waiting)

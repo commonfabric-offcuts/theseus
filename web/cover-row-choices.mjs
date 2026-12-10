@@ -76,8 +76,9 @@ export function prepareCoverRowChoices(doc, wrapper, block) {
   tables.set(wrapper, { rows, actions, send, preview, status, picks: new Map(), ask: null, busy: false });
 }
 
-export function refreshCoverRowChoices(sheet, scope, sendReply) {
+export function refreshCoverRowChoices(sheet, scope, sendReply, settled = () => {}) {
   const key = scope ? JSON.stringify([scope.wait.ask_id, scope.wait.revision, scope.topicId]) : null;
+  let showingChoices = false;
   for (const node of sheet.querySelectorAll('.cover-row-choice-table')) {
     const table = tables.get(node);
     if (!table) continue;
@@ -91,6 +92,7 @@ export function refreshCoverRowChoices(sheet, scope, sendReply) {
       status.textContent = '';
     }
     const enabled = Boolean(key && sendReply);
+    if (enabled || table.busy && visibleKey) showingChoices = true;
     const paint = () => {
       const active = Boolean(visibleKey && table.ask === visibleKey && (enabled || table.busy));
       actions.hidden = !active;
@@ -153,9 +155,11 @@ export function refreshCoverRowChoices(sheet, scope, sendReply) {
           finishAnswerFeedback(feedback, 'clear');
         }
         table.paint();
+        settled();
       }
     };
     send.onkeydown = event => event.stopPropagation();
     paint();
   }
+  return showingChoices;
 }

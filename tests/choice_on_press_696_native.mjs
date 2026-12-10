@@ -307,6 +307,9 @@ try {
         }
         await saved.waitFor();
         assert.equal(await saved.getAttribute('aria-hidden'), 'true');
+        const tick = saved.locator('svg[data-glyph=answer-saved]');
+        assert.equal(await tick.getAttribute('width'), '13');
+        assert.equal(await tick.locator('path').getAttribute('stroke-width'), '2');
         if (mode === 'fast') assert.equal(await page.evaluate(() => window.choiceTiming.some(event => event.name === 'ring')), false);
         if (mode === 'reduced') assert.equal(await saved.evaluate(mark => getComputedStyle(mark).animationName), 'none');
         if (!row) await group.getByRole('status').filter({ hasText: 'Answer saved.' }).waitFor();

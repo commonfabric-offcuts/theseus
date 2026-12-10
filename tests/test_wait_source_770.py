@@ -84,8 +84,8 @@ class WaitSource770Case(CoverCase):
         value = dict(stands=None, waiting=waits, payload=None)
         with sqlite3.connect(str(self.path)) as db:
             db.row_factory = sqlite3.Row
-            owner = shown(db, "owner", value, "agent-a", 1, "owner")["waiting"]
-            outsider = shown(db, "agent-b", value, "agent-a", 1, "owner")["waiting"]
+            owner = shown(db, "owner", value, "agent-a", 1, "owner", root=root)["waiting"]
+            outsider = shown(db, "agent-b", value, "agent-a", 1, "owner", root=root)["waiting"]
         self.assertEqual(owner, waits)
         self.assertEqual(outsider, [self.wait(ask_id=public), self.wait(), self.wait(message_id=public)])
         self.assertEqual(value["waiting"], waits, "reader projection never edits stored values")

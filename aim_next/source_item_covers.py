@@ -184,27 +184,48 @@ def preview_releases(db, actor, requested, roots):
             numbers = linked.get(root, ())
             if len(numbers) != 1:
                 continue
-        matches.append(dict(root=root, message=payload["message_id"], kind=payload["kind"], numbers=sorted(numbers)))
+        matches.append(dict(root=root, message=payload["message_id"], numbers=sorted(numbers)))
     if not matches:
         return {}
 
-    # A section write or wait change keeps the payload's original delivery
-    # revision. All of the keys here are scoped to this root and payload.
+    # A cover can pin its payload after release. The payload message, rather
+    # than the first cover revision that pinned it, sets the lower time bound.
     rows = db.execute(
-        "WITH matching AS (SELECT json_extract(value,'$.root') AS root,json_extract(value,'$.numbers') AS numbers,"
-        "(SELECT min(a.at_ms) FROM message_acts a INDEXED BY cover_payloads "
-        "WHERE a.kind='cover' AND a.owner='' AND a.message_id=json_extract(request.value,'$.root') "
-        "AND json_extract(a.value,'$.payload.message_id')=json_extract(request.value,'$.message') "
-        "AND json_extract(a.value,'$.payload.kind')=json_extract(request.value,'$.kind')) AS delivered "
-        "FROM json_each(:matches) request) "
-        "SELECT matching.root,s.item,s.release FROM matching CROSS JOIN json_each(matching.numbers) item "
+        "SELECT json_extract(request.value,'$.root') AS root,s.item,s.release "
+        "FROM json_each(:matches) request "
+        "CROSS JOIN messages m ON m.id=json_extract(request.value,'$.message') "
+        "CROSS JOIN json_each(json_extract(request.value,'$.numbers')) item "
         "CROSS JOIN source_cover_releases s ON s.item=item.value JOIN releases r ON r.number=s.release "
-        "WHERE r.deployed_ms>=matching.delivered ORDER BY s.release,s.item", {"matches": json.dumps(matches)})
+        "WHERE r.deployed_ms>=m.sent_ms AND " + VISIBLE + " ORDER BY r.deployed_ms,s.release,s.item",
+        {"matches": json.dumps(matches), "actor": actor})
     shipped = {}
     for row in rows:
         shipped.setdefault(row["root"], {"how": "release", "release": row["release"],
                                          "workspace_id": workspace, "item": row["item"]})
     return shipped
+
+
+def release_payload_shipment(db, actor, payload):
+    """Use the payload's release card or its explicit link to a verified release card."""
+    from .release_cards import card_value
+    from .releases import release_workspace_id
+
+    workspace = release_workspace_id(db)
+    if workspace is None:
+        return None
+    link = payload.get("link") or ""
+    route = dict(parse_qsl(link[1:].partition("#")[0])) if link.startswith("?") and _written_target(link) else {}
+    source = payload["message_id"]
+    for message in dict.fromkeys((source, route.get("message"))):
+        if message is None:
+            continue
+        card = card_value(db, message)
+        if card and card.get("deployed_ms") is not None:
+            shipment = release_destination(db, actor, {"release": card["payload"]["release"], "workspace_id": workspace})
+            if (shipment.get("message_id") == message
+                    and (message == source or shipment["topic_id"] == route.get("topic"))):
+                return shipment
+    return None
 
 
 def release_destination(db, actor, done):
