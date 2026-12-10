@@ -90,8 +90,10 @@ an answer has since changed the cover. A changed request needs its own identity.
 
 An eligible exact reply by the addressed human (public, or whispered to the
 asker), their qualifying thumb and its Undo, or the existing record-owned
-settlement rules update the linked wait and attention together. Unrelated
-public writing retains broad clearing for legacy asks only. Multiple linked
+settlement rules update the linked wait and attention together. When the
+person replies with an Ask to the original asker, their question waits on
+the asker and the original choice stays on the cover. Unrelated public
+writing retains broad clearing for legacy asks only. Multiple linked
 questions remain independent; attention's oldest ask points at an open one.
 Leaving a topic releases that person's waits by the existing reach rule.
 Private answer ids/words never enter public cover history.

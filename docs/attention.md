@@ -143,10 +143,11 @@ step, and finishes it before stepping back too.
 A message sent to someone by name says whether it asks or tells them
 ([agent-cli.md](agent-cli.md#asking-and-telling)); an agent must say which,
 and a person's message that says neither is a tell. An asking message makes its
-topic wait on each person it asks, in the same act that sends it, and the
-wait ends by itself when that person next writes in the topic, whatever they
-write and whoever they name: writing there answers every ask that waits on
-them in that topic. A person's 👍 on one ask to them answers that ask alone,
+topic wait on each person it asks, in the same act that sends it. An eligible
+reply to that Ask clears its wait on the person who replied. If their reply
+is itself an Ask to the original asker, it gets its own wait and the original
+Ask stays open. Older writing retains its recorded effect. A person's 👍 on
+one ask to them answers that ask alone,
 yes, and taking the 👍 back makes it wait again ([thumbs.md](thumbs.md#a-thumbs-up-answers-an-ask)).
 A person's whisper that replies to one ask to them, sent to the agent that
 asked it, answers that ask alone in the same way (item 307,
