@@ -3124,7 +3124,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const news = async (from, to) => {
       for (let n = from; n < to; n++) {
         await send(`rail-head-${n}`, `News ${n} for the header`, {
-          whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor] }
+          whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor],
+            divergence_reason: 'A new fixture message for measuring the header count.' }
         });
       }
     };
