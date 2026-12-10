@@ -128,7 +128,8 @@ try {
           Math.abs(row.right - ask.right) <= 1, 'the Reader keeps the chooser, save dot, height toggle, and Ask on one row ' + JSON.stringify(row));
       }
 
-      await page.goto(origin + '/?topic=' + topic + '&message=' + root + '&land=dossier');
+      const feedURL = origin + '/?topic=' + topic + '&message=' + root + '&land=dossier';
+      await page.goto(feedURL);
       await page.locator('body[data-ready=true]').waitFor();
       const card = page.locator(`#messages .message-card[data-id="${parent}"]`);
       const cardWords = card.locator(':scope > .message-preview');
@@ -179,6 +180,9 @@ try {
         await cardToggle.tap();
         await cardField.fill(savedWords);
         await saved;
+        // The Reader handoff can leave its message URL in place. Reload the
+        // dossier route so the browser restores the draft on its card.
+        await page.evaluate(url => history.replaceState(history.state, '', url), feedURL);
         reloading = true;
         try {
           await page.reload();
