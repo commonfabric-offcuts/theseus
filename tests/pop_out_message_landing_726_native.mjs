@@ -201,6 +201,8 @@ try {
           nature: 'Check', stands: 'Check the workshop materials.',
           waiting: [{ text: 'Please confirm the materials are ready.', default: 'Wait for the list.' }],
         } });
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
       const groupedWait = waiting.locator('.topic-state.mine');
       await groupedWait.waitFor();
       const groupedRow = cover.locator(`[data-cover-wait-source="${root}"]`);
