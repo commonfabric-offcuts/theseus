@@ -13,6 +13,19 @@ class ForYouCase(ReaderCase):
         self.assertNotIn("error", result, result)
         return result
 
+    def measured_read(self, reader="owner"):
+        ticks = []
+        connect = storage._connect
+
+        def measure(*args, **kwargs):
+            db, facts = connect(*args, **kwargs)
+            db.set_progress_handler(lambda: ticks.append(1) or 0, 10)
+            return db, facts
+
+        with patch.object(storage, "_connect", side_effect=measure):
+            page = self.for_you(reader)
+        return page, len(ticks)
+
     def conversation(self, workspace, owner="owner"):
         self.committed(self.command("workspace.create", {
             "id": workspace, "title": workspace, "purpose": "An isolated wait",
@@ -32,13 +45,13 @@ class ForYouCase(ReaderCase):
         return self.committed(self.command("stack.cover", args, target={"message_id": root},
                                            expected={"cover_revision": revision}, actor="agent-a"))
 
-    def ask(self, text, *, topic="t1", author="agent-a", root=None, go_ahead=False):
+    def ask(self, text, *, topic="t1", author="agent-a", recipient="owner", root=None, go_ahead=False):
         revision = self.store.view(author, "dossier_cover", {"message_id": root})["cover_revision"] if root else 0
         opts = [] if go_ahead else ["Now", "Later"]
         return self.post("Context for " + text, topic, author, reply_to=root, intent="ask",
-                         addressees=["owner"], go_ahead=go_ahead,
+                         addressees=[recipient], go_ahead=go_ahead,
                          ask_wait={"root_id": root, "cover_revision": revision, "questions": [
-                             {"actor_id": "owner", "text": text, "options": opts,
+                             {"actor_id": recipient, "text": text, "options": opts,
                               "default": opts[0] if opts else None, "reason": None if opts else "Go ahead."}
                          ]})
 
@@ -76,8 +89,10 @@ class ForYouCase(ReaderCase):
         hidden = self.post("A preview only the other outcome owner can accept", hidden_topic)
         self.cover(hidden, payload={"kind": "preview", "message_id": hidden, "text": "Other reader's preview"})
         visible = self.ask("This will be archived")
+        self.participation("other-reader", True)
+        participant_wait = self.ask("A question for the topic participant", recipient="other-reader")
         self.assertEqual([item["root_id"] for item in self.for_you()["items"]], [visible])
-        self.assertEqual([item["root_id"] for item in self.for_you("other-reader")["items"]], [hidden])
+        self.assertEqual([item["root_id"] for item in self.for_you("other-reader")["items"]], [participant_wait, hidden])
         self.assertEqual(self.for_you("outsider")["count"], 0)
         override = self.store.view("outsider", "for_you", {"actor_id": "owner"})
         self.assertEqual(override["error"]["code"], "INVALID_ARGUMENT")
@@ -86,6 +101,7 @@ class ForYouCase(ReaderCase):
         self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "t1"},
                                     {"topic_revision": revision}))
         self.assertEqual(self.for_you()["count"], 0)
+        self.assertEqual([item["root_id"] for item in self.for_you("other-reader")["items"]], [hidden])
 
     def test_newer_wait_in_old_dossier_orders_once_and_pages_by_source(self):
         first = self.ask("Oldest original")
@@ -147,24 +163,10 @@ class ForYouCase(ReaderCase):
     def test_for_you_seeks_current_records_without_walking_cover_history(self):
         preview = self.post("One active payload")
         self.cover(preview, payload={"kind": "preview", "message_id": preview, "text": "Current preview"})
-        steps = []
-        connect = storage._connect
-
-        def measure(*args, **kwargs):
-            db, facts = connect(*args, **kwargs)
-            db.set_progress_handler(lambda: steps.append(1) or 0, 10)
-            return db, facts
-
-        def read():
-            steps.clear()
-            with patch.object(storage, "_connect", side_effect=measure):
-                result = self.for_you()
-            return result, len(steps)
-
-        before, small = read()
+        before, small = self.measured_read()
         # Seed historical revisions in the fixture. Preserve the current act
         # and its writer so the number of current covers stays constant.
-        db, _ = connect(self.path, write=True)
+        db, _ = storage._connect(self.path, write=True)
         with db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE message_acts SET revision=revision+3000 WHERE kind='cover' AND message_id=?", (preview,))
@@ -178,6 +180,28 @@ class ForYouCase(ReaderCase):
                 "FROM latest CROSS JOIN history",
                 (preview,))
         db.close()
-        after, large = read()
+        after, large = self.measured_read()
         self.assertEqual(after, before)
         self.assertLessEqual(large, small + 30, (small, large))
+
+    def test_for_you_does_not_visit_covers_from_unrelated_outcomes(self):
+        elsewhere = self.conversation("w2", owner="other-reader")
+        local = self.post("A preview in the owned outcome")
+        self.cover(local, payload={"kind": "preview", "message_id": local, "text": "Review this"})
+        readers = ("outsider", "owner")
+        initial = {reader: self.measured_read(reader) for reader in readers}
+        self.assertEqual(initial["outsider"][0]["count"], 0)
+        self.assertEqual(initial["owner"][0]["count"], 1)
+
+        for number in range(48):
+            root = self.post("Another reader's preview %d" % number, elsewhere)
+            fields = {"payload": {"kind": "preview", "message_id": root, "text": "Review elsewhere"}}
+            if number % 2:
+                fields["waiting"] = [{"text": "Review elsewhere", "default": "Wait for review", "message_id": root}]
+            self.cover(root, **fields)
+        for reader in readers:
+            with self.subTest(reader=reader):
+                before, small = initial[reader]
+                after, large = self.measured_read(reader)
+                self.assertEqual(after, before)
+                self.assertLessEqual(large, small + 8, (small, large))

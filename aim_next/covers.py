@@ -45,7 +45,7 @@ COVER_WAIT_BACKFILL = [
 COVER_WAIT_DOWN = ["DROP TABLE cover_waiting"]
 _MET_OWNER_KEY = "cover_waiting_met_owner:"
 _MET_COUNTS_READY = "cover_waiting_met_counts_v1"
-_CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=c.message_id "
+_CURRENT_COVER_ACT = ("(SELECT b.id FROM message_acts b WHERE b.message_id=m.id "
                       "AND b.kind='cover' AND b.owner='' ORDER BY b.revision DESC LIMIT 1)")
 
 
@@ -231,6 +231,14 @@ class Covers:
         elif workspace_id is not None:
             scope = "AND c.workspace_id=:workspace "
             index = "INDEXED BY outcome_cover_waiting "
+        else:
+            # Seek current waits in the reader's outcomes and in individual
+            # topics they can read. READABLE still fences each returned row.
+            scope = (
+                "AND (c.workspace_id IN (SELECT id FROM workspaces WHERE owner_id=:actor "
+                "UNION SELECT workspace_id FROM workspace_members WHERE actor_id=:actor) "
+                "OR c.topic_id IN (SELECT id FROM topics WHERE creator_id=:actor "
+                "UNION SELECT topic_id FROM topic_participants WHERE actor_id=:actor AND active=1)) ")
         params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
         rows = db.execute("SELECT c.message_id,c.topic_id,c.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
                           "met.key IS NOT NULL AS met FROM cover_waiting c " + index
@@ -274,11 +282,19 @@ class Covers:
 
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
+        prefix = ""
         if workspace_id is None and topics is None:
-            # Seek one current act per written cover, including any later
-            # owner acceptance revision.
-            candidates = ("cover_writers c CROSS JOIN messages m ON m.id=c.message_id "
-                          "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
+            # The owner alone can accept a payload. Within their active topics,
+            # each indexed step jumps past all revisions for the last message.
+            prefix = (
+                "WITH RECURSIVE owned_acts(topic_id,seq) AS ("
+                "SELECT t.id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts WHERE k.topic_id=t.id) "
+                "FROM workspaces w CROSS JOIN topics t INDEXED BY workspace_topic_order ON t.workspace_id=w.id "
+                "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL UNION ALL "
+                "SELECT c.topic_id,(SELECT min(k.seq) FROM message_acts k INDEXED BY topic_acts "
+                "WHERE k.topic_id=c.topic_id AND k.seq>c.seq) FROM owned_acts c WHERE c.seq IS NOT NULL) ")
+            candidates = ("owned_acts c CROSS JOIN messages m ON m.seq=c.seq "
+                          "CROSS JOIN topics t ON t.id=c.topic_id JOIN workspaces w ON w.id=t.workspace_id "
                           "CROSS JOIN message_acts a ON a.id=" + _CURRENT_COVER_ACT + " ")
             scope = ""
         else:
@@ -288,7 +304,8 @@ class Covers:
                           "WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='') ")
             scope = ("AND t.workspace_id=:workspace " if topics is None
                      else "AND t.id IN (SELECT value FROM json_each(:topics)) ")
-        rows = db.execute("SELECT a.message_id,a.topic_id,t.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
+        rows = db.execute(prefix +
+                          "SELECT a.message_id,a.topic_id,t.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
                           "EXISTS(SELECT 1 FROM metadata met WHERE met.key=:met_key||a.message_id AND met.value=w.owner_id) AS met "
                           "FROM " + candidates
                           + "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL AND a.topic_id=t.id " + scope +
