@@ -903,7 +903,6 @@ function paintSubmittedWriting() {
   settleWritingPlace();
 }
 const submittedPlacements = new Map();
-const pencilSendLandings = new WeakMap();
 const FOLD_DOSSIER_AFTER_SEND = true;
 const dossierSends = new WeakMap();
 
@@ -970,15 +969,6 @@ function placeSubmittedWriting(editor, item) {
         keepListAnchor(() => stackFeed.replaceDossierReceipt(id), null, { incoming: true });
       paintSubmittedWriting();
       if (drawnSubmitted(id)) {
-        const pencilLanding = pencilSendLandings.get(item);
-        pencilSendLandings.delete(item);
-        if (pencilLanding === readingGesture) {
-          const entry = messageEntries.get(id);
-          if (entry && $('messages').contains(entry)) {
-            revealLanding(cardIn(entry));
-            rememberListAnchor(true);
-          }
-        }
         const fold = dossierSends.get(item);
         dossierSends.delete(item);
         fold?.(id, current);
@@ -7824,7 +7814,16 @@ async function initialize() {
     send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
-      if (item.sourceRef?.kind === 'topic') pencilSendLandings.set(item, readingGesture);
+      if (item.sourceRef?.kind === 'topic') {
+        const gesture = readingGesture;
+        dossierSends.set(item, (id, current) => {
+          if (!current() || readingGesture !== gesture) return;
+          const entry = messageEntries.get(id);
+          if (!entry || !$('messages').contains(entry)) return;
+          revealLanding(cardIn(entry));
+          rememberListAnchor(true);
+        });
+      }
       keepPendingReplySource(item);
       return true;
     },
