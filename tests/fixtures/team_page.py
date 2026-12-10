@@ -426,11 +426,17 @@ def main():
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
+                    asker_name = request.get("asker_name")
+                    if asker_name:
+                        case.sql("UPDATE actors SET name=? WHERE id='agent-a'", (asker_name,))
+                        case.sql("UPDATE topics SET title=? WHERE id='t1'", ("A long topic title " * 16,))
                     now = int(time.time() * 1000)
                     roots = []
                     for index in range(3 if request.get("moved_reply") else 9):
                         topic = "t1" if index < 2 else elsewhere
                         words = ("Here" if topic == "t1" else "Elsewhere") + " question " + str(index + 1)
+                        if asker_name and topic == "t1":
+                            words = (words + " in a long dossier ") * 12
                         sent = now + index + (10 if request.get("recent") and index < 2 else 0)
                         roots.append(case.post(words, ms=sent, actor="agent-a", topic=topic,
                                                addressees=["owner"], intent="ask",
