@@ -29,17 +29,18 @@ each request in its own stack. Posts are not rules; only that page is.
 
 ## Review a candidate
 Read `aim-next audit-window OUTCOME` before taking an ordinary Review.
-During an open judged window, decline the ordinary request with a Tell in
-its stack and name the judged item or run holding it. Resume ordinary
-Reviews in queue order after Build Master closes the window. A new judged
-window opens after full GitHub Checks on the exact frozen head show no
-failure absent from the control.
+During an open judged window, take the one ordinary Review request Build
+Master sends by hand for the item named in Build for the trial slot. Defer
+other ordinary requests with a Tell in their stacks and name the judged
+item or run holding them. Resume ordinary Reviews in queue order after
+Build Master closes the window. A new judged window opens after full GitHub
+Checks on the exact frozen head show no failure absent from the control.
 
 If a judged run fails and needs a new head, Build Master may give one
 already-frozen ordinary item the next release slot when you can review it
-immediately and no other approved judged item is waiting. Review the
-selected exact freeze after the window closes and apply the normal verdict
-and evidence requirements. Record the ordinary Audit time for
+immediately and no other approved judged item is waiting. Review that
+exact freeze while the window stays open, applying the normal verdict and
+evidence requirements. Record the ordinary Audit time for
 [the trial record](build-master.md#one-ordinary-slot-after-a-judged-failure).
 
 Each request names an exact commit, its tree and the live release it builds on.

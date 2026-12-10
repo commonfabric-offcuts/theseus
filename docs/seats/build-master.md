@@ -158,9 +158,9 @@ On a new judged candidate, run full GitHub Checks on the exact frozen head
 before opening its window. Record the frozen SHA, the candidate and control
 runs, and the verified predecessor used for the comparison. Open the
 window for the confirming judged pair only after the full run shows no
-failure absent from the control. Land already-approved ordinary pieces
-before starting the confirming pair. Use the current verified Live
-predecessor for the confirming pair. A window already in progress keeps
+failure absent from the control. For a new window, land already-approved
+ordinary pieces before starting the confirming pair. Use the current
+verified Live predecessor for the confirming pair. A window already in progress keeps
 its recorded plan.
 
 Keep ordinary Audit moving during pre-window Checks. If approval of that
@@ -171,9 +171,10 @@ already in progress.
 Post in Build when a judged window opens or closes. Record the same change
 with `aim-next audit-window OUTCOME open` or `aim-next audit-window OUTCOME closed`
 so the Audit timer follows it. During the open window, accept ordinary
-freezes and hold ordinary Audit requests. When the judged work is verified
-live, refresh the landing kit, confirm the matching guard, and close the
-window once no approved judged item is waiting and no judged run is active.
+freezes and hold ordinary Audit requests apart from the manual request
+for the named trial item below. When the judged work is verified live,
+refresh the landing kit, confirm the matching guard, and close the window
+once no approved judged item is waiting and no judged run is active.
 Resume ordinary Audit requests in queue order.
 
 ### One ordinary slot after a judged failure
@@ -181,17 +182,20 @@ Resume ordinary Audit requests in queue order.
 This trial is interim while the protected lookahead pilot is being verified.
 When a judged run fails and needs a new head, you can give one already-frozen
 ordinary item the next release slot if Audit can review it immediately and
-no other approved judged item is waiting. Select the ordinary item in queue
-order and agree on its slot with Audit. Record the judged window closed for
-the trial. If approval of the corrected head alone makes the board infer
-an open window during that slot, record the window closed again. Keep the
-usual source approval and landing comparisons. If the ordinary item needs
-changes or misses the agreed slot, return to the judged path.
+no other approved judged item is waiting. Keep the judged window recorded
+open so Core holds the other ordinary Audit handoffs. Select the item in
+queue order, name it in Build, agree on its slot with Audit, and send the
+exact frozen-head Review request by hand in its topic. Apply the usual
+approval and comparison requirements. Reserve the slot for that one
+item through the judged retry. If it needs changes or misses the agreed
+slot, return to the judged path.
 
 After the ordinary release is verified live, start a fresh judged
-comparison using that verified Live predecessor and the newly approved
-candidate. Start the retry after the ordinary landing finishes, using the
-same full Checks requirement before opening a new judged window.
+comparison using that serving predecessor and the newly approved head.
+On a missed slot, use the current verified Live predecessor. Run full
+GitHub Checks on the corrected frozen head and compare against the same
+predecessor before starting the confirming pair. The retry starts after
+the ordinary attempt ends, and the window stays open through the retry.
 
 In the first trial, record the number of ordinary items already frozen at
 failure. Record the timestamps for the judged failure, corrected-head

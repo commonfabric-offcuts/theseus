@@ -105,8 +105,9 @@ Posts are not rules; only that page is.
 - If a judged run fails and needs a new head, Build Master may offer the
   next release slot to one already-frozen ordinary item when Audit can
   review it immediately and no other approved judged item is waiting.
-  Follow the normal review and comparison for the selected item. Keep its
-  Audit and verified Live times for
+  Build Master names the item in Build and sends its exact Review request
+  by hand while the window stays open. Supply the normal evidence and
+  keep its Audit and verified Live times for
   [the trial record](build-master.md#one-ordinary-slot-after-a-judged-failure).
 - During a schema step, keep building pieces that can pass on the current
   Dev schema. If your piece needs the pending schema, pause it and take
