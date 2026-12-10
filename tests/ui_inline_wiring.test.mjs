@@ -4914,7 +4914,8 @@ async function reviewRun(seed, tally, steps = 30) {
       // reply replaces the writing in front; or its registration fails, and
       // nothing is registered under that key.
       const [p, editor] = front();
-      if (p && registry.sessions.get(editor.key)?.editor === editor) {
+      // Review versions cannot choose an entry while startup is still listing them.
+      if (p && editor.openingRecovery !== 'checking' && registry.sessions.get(editor.key)?.editor === editor) {
         const copy = new Editor(editor.context, { id: core.fresh('draft'), revision: 0, generation: core.fresh('generation') });
         copy.edit({ body: 'Earlier reply' });
         const refused = copy.beginPrepare({ prepareOperationId: core.fresh('prepare'), sendOperationId: core.fresh('send'), submissionId: core.fresh('refused') });
