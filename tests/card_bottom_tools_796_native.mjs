@@ -6,13 +6,20 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, engine = 'chromium'] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const actCase = args[2] === '--act-case' ? args[3] : null;
+const [output, engine = 'chromium'] = actCase ? [args[1]] : args;
+const actCases = ['show-all-visibility', 'show-all-expansion', 'pop-out', 'touch-pop-out', 'late-image'];
+assert.ok(!actCase || actCases.includes(actCase));
 assert.ok(['chromium', 'webkit'].includes(engine));
 await mkdir(output, { recursive: true });
-const browser = engine === 'chromium' ? await chromium.launch({ executablePath: process.env.AIM_CHROME }) : await webkit.launch();
+const browser = engine === 'chromium' ? await chromium.launch({
+  executablePath: actCase ? args[0] : process.env.AIM_CHROME,
+}) : await webkit.launch();
 const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live', '--agent-colors']);
 const { control, exit, errors } = fixtureControl(child);
 const results = [];
+let actError;
 try {
   const { origin, agent, actor } = await control({ method: 'ready' });
   const other = 'aim-ux';
@@ -20,6 +27,7 @@ try {
   await control({ method: 'actor_name', actor_id: agent, name: 'A'.repeat(300) });
   let register = true;
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
+    if (actCase && (width !== 1280 || colorScheme !== (actCase === 'pop-out' ? 'dark' : 'light'))) continue;
     const phone = width === 390, topic = `card-bottom-tools-${width}-${colorScheme}`;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Card tools' }] });
     const send = async (operation, words, options) => {
@@ -77,6 +85,8 @@ try {
       }
       assert.equal(await pop(middle).isVisible(), !phone);
       assert.equal(await pop(own).isVisible(), !phone);
+      assert.equal(await row(own).getByRole('button', { name: 'Show all', exact: true }).count(), 0,
+        'a short middle card has no Show all button');
       assert.equal(await card(first).locator('.reaction-number').count(), 0);
       assert.equal(await card(middle).locator('.reaction-number').textContent(), '3');
       assert.equal(await card(last).locator('.reaction-number').textContent(), '2');
@@ -146,6 +156,7 @@ try {
       await show.waitFor({ state: 'hidden' });
       assert.equal(await card(middle).getAttribute('data-full'), 'shown');
       assert.equal(await page.locator('#reader[open]').count(), 0);
+      if (actCase === 'show-all-expansion') continue;
       await card(middle).focus();
       await page.keyboard.press('x');
       const folded = card(middle).locator(':scope > .message-folded > .folded-words');
@@ -154,6 +165,7 @@ try {
       if (phone) await folded.tap();
       else await folded.click();
       await card(middle).waitFor();
+      if (actCase === 'show-all-visibility') continue;
       if (!phone) {
         if (colorScheme === 'light') {
           // The production thumbnails reserve space. Simulate a late image
@@ -183,6 +195,7 @@ try {
           await page.waitForFunction(() => document.querySelector('img[src="/card-tools-late.png"]')?.naturalWidth > 0);
           await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           assert.equal(await lateShow.isVisible(), true, 'the finished image load refreshes Show all before lighting the card');
+          if (actCase === 'late-image') continue;
         }
         await card(own).hover({ position: { x: 45, y: 26 } });
         assert.deepEqual(await toolbar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act)),
@@ -206,6 +219,7 @@ try {
           assert.equal(await tool.isVisible(), false, 'a new finger press hides desktop Pop out again');
           await page.keyboard.press('Tab');
           await tool.waitFor();
+          if (actCase === 'touch-pop-out') continue;
           await tool.focus();
           await page.keyboard.press('Enter');
         } else await pop(own).click();
@@ -218,9 +232,17 @@ try {
       await page.close();
     }
   }
+} catch (error) {
+  if (!actCase) throw error;
+  actError = error.stack ?? String(error);
 } finally {
   await browser.close();
   child.stdin.end();
   assert.deepEqual(await exit, { code: 0, signal: null }, errors());
 }
-await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
+if (actCase) {
+  await writeFile(join(output, 'native.json'), JSON.stringify({
+    browserClosed: true, results: [{ name: actCase, passed: !actError, error: actError }],
+  }, null, 2) + '\n');
+  if (actError) process.exitCode = 1;
+} else await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');

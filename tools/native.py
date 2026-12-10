@@ -48,6 +48,9 @@ def digest(report):
 def main(argv=None):
     import argparse
     steps = {step.name: step for step in release_check.NATIVE_STEPS}
+    card_tools = "tests/card_bottom_tools_796_native.mjs"
+    steps["card-bottom-tools"] = release_check.NativeStep(
+        "card-bottom-tools", card_tools, ("--act-case",), "native.json")
     parser = argparse.ArgumentParser(description="Run one native browser mode.")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--chrome")
@@ -59,11 +62,14 @@ def main(argv=None):
     step = steps[args.step]
     try:
         chrome = release_check.chrome_path(args.chrome)
-        playwright = release_check.playwright_path(args.playwright) if step.harness in release_check.PLAYWRIGHT_HARNESSES else None
+        needs_playwright = step.harness in release_check.PLAYWRIGHT_HARNESSES or step.harness == card_tools
+        playwright = release_check.playwright_path(args.playwright) if needs_playwright else None
         if not args.out.is_absolute() or (args.out.exists() and any(args.out.iterdir())):
             raise release_check.Refused("--out must be a fresh absolute directory: %s" % args.out)
         if args.case_filter is not None and step.harness == release_check.READER:
             raise release_check.Refused("%s takes no case filter" % step.harness)
+        if step.harness == card_tools and args.case_filter is None:
+            raise release_check.Refused("card-bottom-tools takes a focused case")
     except release_check.Refused as refusal:
         print("refused: %s" % refusal, file=sys.stderr)
         return 2
