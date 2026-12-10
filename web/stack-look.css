@@ -1500,9 +1500,9 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .ask-choice-question { display:block; margin-block:1em; color:var(--ink); white-space:pre-wrap; overflow-wrap:anywhere; }
 .message-ask-choices { margin-block-start:.5rem; cursor:auto; }
 .message-ask-choices .ask-choice-question { margin-block:.35rem; }
-#messages .message-card.waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
+#messages :is(.message-card,.cover-wait,.cover-payload).waiting-landing { outline:2px solid var(--focus); outline-offset:2px; }
 @media (prefers-reduced-motion:no-preference) {
-  #messages .message-card.waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
+  #messages :is(.message-card,.cover-wait,.cover-payload).waiting-landing { animation:waiting-landing-fade .6s ease-out 1.5s both; }
 }
 @keyframes waiting-landing-fade {
   from { outline-color:var(--focus); }
@@ -2070,6 +2070,9 @@ a.cover-wait-source:hover{text-decoration:underline}
 .for-you-result,.for-you-empty{margin:0;padding:.65rem .7rem;color:var(--muted)}
 .for-you-result{padding-block:0;line-height:2.5rem}
 .for-you-reply:empty{display:none}
+.for-you-reply .card-reply-composer>.who-panel{
+  position:static;grid-area:panel;width:auto;max-width:none;box-shadow:none
+}
 @media(prefers-reduced-motion:reduce){
   .for-you-list-row{transition:none}
 }

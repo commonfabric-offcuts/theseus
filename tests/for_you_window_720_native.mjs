@@ -140,14 +140,35 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const last = row(other);
     await last.getByRole('button', { name: 'Reply…', exact: true }).click();
     const editor = last.locator('.card-reply-composer');
-    await editor.getByRole('textbox', { name: 'Reply', exact: true }).fill('Please keep the first copy.');
+    const field = editor.getByRole('textbox', { name: 'Reply', exact: true });
+    await field.fill('Please keep the first copy.');
     // The written answer is a Tell. A question back would leave the Ask open.
-    await editor.locator('button[id$="-who-chip"]').click();
-    const tell = editor.locator('button[data-intent="tell"]');
+    const who = editor.locator('button[id$="-who-chip"]');
+    const audience = editor.locator('[id$="-who-panel"]');
+    await who.click();
+    await audience.waitFor();
+    assert.ok(await audience.evaluate(menu => {
+      const body = menu.closest('.floating-window-body');
+      const box = menu.getBoundingClientRect(), bounds = body.getBoundingClientRect();
+      return box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1 &&
+        box.left >= bounds.left && box.right <= bounds.right;
+    }), 'opening the audience panel reveals it within the window');
+    await page.screenshot({ path: join(output, label + '-audience.png') });
+    const tell = audience.locator('button[data-intent="tell"]');
     await tell.click();
     assert.equal(await tell.getAttribute('aria-pressed'), 'true');
+    const close = audience.getByRole('button', { name: 'Close', exact: true });
+    assert.ok(await close.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }), 'the audience Close takes a pointer press with the right rail behind the window');
+    await close.click();
+    await audience.waitFor({ state: 'hidden' });
+    assert.ok(await field.evaluate(node => node === document.activeElement), 'Close returns focus to the reply');
+    await who.click();
     await tell.press('Escape');
-    await editor.locator('[id$="-who-panel"]').waitFor({ state: 'hidden' });
+    await audience.waitFor({ state: 'hidden' });
+    assert.ok(await field.evaluate(node => node === document.activeElement), 'Escape returns focus to the reply');
     await editor.locator('button[id$="-send"]').click();
     await panel.getByText('Nothing needs you', { exact: true }).waitFor();
     await panel.waitFor({ state: 'hidden' });

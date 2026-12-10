@@ -29,6 +29,15 @@ export function revealCardReply(field, win = globalThis.window) {
   if (rect.top < top || rect.bottom > bottom) win.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
 }
 
+function revealForYouReply(element) {
+  const body = element.closest?.('.for-you-window > .floating-window-body');
+  if (!body) return;
+  const top = body.getBoundingClientRect().top + body.clientTop;
+  const box = element.getBoundingClientRect();
+  const delta = Math.min(box.top - top, Math.max(0, box.bottom - top - body.clientHeight));
+  if (delta) body.scrollBy({ top: delta, behavior: 'instant' });
+}
+
 // After a keyboard resize, the act below the field belongs above the keyboard
 // too. A sheet scrolls its composer; an inline reply scrolls the page. A fixed
 // ancestor stops the search so revealing a dialog never moves its background.
@@ -337,7 +346,8 @@ export class ComposeBar {
     if (event.type === 'cancel') { if (!event.target.contains?.(this.root)) return; }
     else if (event.key !== 'Escape' || event.isComposing || !this.inReach(event.target)) return;
     event.preventDefault(); event.stopPropagation();
-    this.putAway({ focus: 'opener' });
+    const audienceInForYou = this.panel === 'who' && this.root.closest?.('.for-you-reply');
+    this.putAway({ focus: audienceInForYou ? 'field' : 'opener' });
   }
 
   // A panel goes with its composer: once nothing shows the composer, its open
@@ -433,6 +443,7 @@ export class ComposeBar {
     const first = panel.querySelector('[aria-pressed="true"]:not([disabled])') ?? [...panel.querySelectorAll(FOCUSABLE)].find(el => shown(el) && !el.matches('[data-done]'));
     (first ?? panel.querySelector('[data-done]'))?.focus({ preventScroll: true });
     this.changed(this.state, this.panel);
+    if (name === 'who') revealForYouReply(panel);
   }
 
   openMentionChoices(matches, paintRecipients) {
@@ -464,8 +475,10 @@ export class ComposeBar {
     this.restoreMentionChoices = null;
     this.mentionMatches = null;
     restore?.();
-    if (focus === 'field') this.field.focus({ preventScroll: true });
-    else if (focus === 'opener') this.openers[name].focus({ preventScroll: true });
+    if (focus === 'field') {
+      this.field.focus({ preventScroll: true });
+      if (name === 'who') revealForYouReply(this.field);
+    } else if (focus === 'opener') this.openers[name].focus({ preventScroll: true });
     this.changed(this.state, this.panel);
   }
 
