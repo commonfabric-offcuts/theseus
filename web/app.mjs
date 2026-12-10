@@ -9221,7 +9221,10 @@ function paintMessageContext() {
     if (!item) continue;
     paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
     const author = card.querySelector('.message-author');
-    if (author && here?.conversation) paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
+    if (author && here?.conversation) {
+      paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
+      refreshFoldCue(author);
+    }
   }
 }
 // "Answered by [fable] [warp] [aim-ux] [Someone else]": the team's names tapped

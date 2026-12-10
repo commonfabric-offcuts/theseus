@@ -958,11 +958,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   });
 
   // The bar is bounded by the window (docs/interaction.md): a go-ahead ask its card cuts off has the most buttons a
-  // bar shows (👍 ✅ 🚫, Reply, Show full message, Fold and ⋯, item 473), seven a finger wide, more than a 320px
-  // window holds in a row, and "Link copied" on its ⋯ widens a bar further. In every state, at 390, 375 and 320
-  // pixels, the bar keeps to one row over its card, every button 44px to touch and inside the window, ⋯ last: where
-  // there is no room it puts Fold, then Show full message, behind its ⋯, whose menu offers them, and they come back
-  // once there is room (the ⋯ says ⋯ again). Where there is room it puts nothing away: a laptop, a short ask at 390.
+  // The bar keeps to one row at 390, 375 and 320 pixels. "Link copied" widens
+  // ⋯, and Show full message stays available in its menu when it cannot fit.
   await check('reading a go-ahead ask\'s bar keeps every button in the window at 390, 375 and 320 pixels, with Show full message and with "Link copied" on its ⋯, in one row, what does not fit behind its ⋯', async () => {
     const long = Array.from({ length: 70 }, (_, i) => `Step ${i}. What the deploy will do, in words that need the whole card.`).join('\n\n');
     // The bar as it stands: its buttons in order, each one's box, and the bar's and its card's boxes.
@@ -974,10 +971,24 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const MENU = { full: 'Show full message' };
     for (const device of Object.keys(DEVICES)) {
       const topic = 'reading-ask-bar-' + device;
-      const ids = await seed(topic, [['short', { sender: 'aim-core', join: true, whole_topic: true, body: 'May I deploy release 33 now?',
-        post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true } }],
-        ['long', { sender: 'aim-core', whole_topic: true, body: 'May I deploy release 34 now?\n\n' + long, post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true } }]]);
+      const ids = await seed(topic, [
+        ['short', { sender: 'aim-core', join: true, whole_topic: true, body: 'May I deploy release 33 now?',
+          post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: true } }],
+        ['root', { sender: 'aim-core', body: 'Release 34 details.', divergence_reason: 'A separate release.' }],
+      ]);
+      const ask = await control({ method: 'agent_message', topic_id: topic, operation_id: topic + '-long',
+        sender: 'aim-core', whole_topic: true, body: 'May I deploy release 34 now?\n\n' + long,
+        post_args: { reply_to: ids.root, reply_without_quote: 'About the same release.',
+          addressees: [facts.actor], intent: 'ask', go_ahead: true } });
+      assert.equal(ask.status, 'committed');
+      ids.long = ask.result.message_id;
+      await control({ method: 'agent_message', topic_id: topic, operation_id: topic + '-last',
+        sender: 'aim-core', reply_to: ids.root, reply_without_quote: 'About the same release.', body: 'The checks are ready.' });
       const p = await open(topic, device, topic, ids.short);
+      const dossier = `#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle`;
+      if (await p.evaluate(`document.querySelector(${JSON.stringify(dossier)}).dataset.state !== 'open'`))
+        await press(p, device, dossier);
+      await until(() => p.evaluate(`document.querySelector(${JSON.stringify(dossier)}).dataset.state === 'open'`), 'the long ask is a middle card in its open dossier');
       // The page's own clipboard, so Copy Link says "Link copied" on the ⋯ and the Mac's pasteboard is never touched.
       await p.evaluate(`(()=>{if(!navigator.clipboard)Object.defineProperty(navigator,'clipboard',{configurable:true,value:{}});Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{(window.copied??=[]).push(text)}});return true})()`);
       const problems = [];
