@@ -481,7 +481,7 @@ export class TopicHeaderBar {
     }
   }
 
-  place(pills, chips, people, attention, add = null) {
+  place(pills, chips, people, attention, add = this.add ?? null) {
     if (!this.active) return false;
     this.chips = chips;
     this.pills = pills;
