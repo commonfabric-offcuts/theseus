@@ -482,7 +482,7 @@ export class OutlineRail {
   saveSnapshot() {
     if (!this.tabStorage) return;
     clearTimeout(this.snapshotTimer);
-    if (!this.handles || !this.listRead || !this.pages.started || this.failed) return;
+    if (!this.handles || !(this.listRead || this.restored) || !this.pages.started || this.failed) return;
     if (this.sessionFenced() || this.snapshotKey !== outlineSnapshotKey(this.bootstrap, this.sessionMarker())) {
       this.clearSnapshot();
       return;
@@ -594,7 +594,7 @@ export class OutlineRail {
         this.clearRows();
         this.pages = this.pages.empty();
       }
-      this.failed = error; this.listRead = true; this.paint(); return false;
+      this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
     this.listRead = true;
     this.restored = false;

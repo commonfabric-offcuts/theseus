@@ -69,6 +69,19 @@ test('a partial first rail paint cannot consume its saved scroll position', () =
   assert.equal(outline.savedScrollTop, null);
 });
 
+test('a shorter settled rail lets the browser clamp once and clears the saved offset', () => {
+  let top = 0;
+  const rail = { clientHeight: 720, scrollHeight: 750,
+    set scrollTop(saved) { top = Math.min(saved, this.scrollHeight - this.clientHeight); } };
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    host: { closest: () => rail }, doc: { defaultView: { matchMedia: () => ({ matches: false }) } },
+    savedScrollTop: 80,
+  });
+  outline.restoreSnapshotScroll(true);
+  assert.equal(top, 30);
+  assert.equal(outline.savedScrollTop, null);
+});
+
 test('a different instance, reader, authority or People session discards the tab outline', () => {
   const different = [
     outlineSnapshotKey({ ...bootstrap, instance_id: 'other' }, marker),

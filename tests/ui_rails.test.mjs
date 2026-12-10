@@ -288,6 +288,16 @@ test('a confirmed new build reloads the same address only when the hidden page c
   shell.moving = true;
   assert.equal(shell.reloadHiddenBuild(), false);
   shell.moving = false;
+  shell.popping = { from: 1, to: 0 };
+  assert.equal(shell.reloadHiddenBuild(), false);
+  shell.popping = null;
+  const line = { value: 'Unsubmitted title', getAttribute: name => line[name] };
+  shell.doc.querySelectorAll = () => [line];
+  assert.equal(shell.reloadHiddenBuild(), false);
+  line.value = '';
+  line['aria-busy'] = 'true';
+  assert.equal(shell.reloadHiddenBuild(), false);
+  delete line['aria-busy'];
   assert.equal(shell.reloadHiddenBuild(), true);
   assert.equal(shell.reloadHiddenBuild(), false);
   assert.deepEqual(win.order, ['depart', 'reload']);

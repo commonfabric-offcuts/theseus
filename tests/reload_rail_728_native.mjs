@@ -13,6 +13,18 @@ const alternate = join(temp, 'web');
 const results = [];
 let browser;
 
+async function snapshotReady(page) {
+  for (let attempt = 0; attempt < 50; attempt++) {
+    const ready = await page.evaluate(() => {
+      const saved = JSON.parse(sessionStorage.getItem('aim-next.outline-snapshot.v1') ?? 'null');
+      return saved?.topics.filter(list => list.name === 'active' && list.id.startsWith('w-rail-')).length === 4;
+    });
+    if (ready) return;
+    await page.waitForTimeout(40);
+  }
+  assert.fail('The rail fixture did not save all four topic lists.');
+}
+
 try {
   await mkdir(output, { recursive: true });
   await cp('web', alternate, { recursive: true });
@@ -33,8 +45,8 @@ try {
     })));
     const created = await control({ method: 'navigation_topics', topics });
     assert.ok(created.every(receipt => receipt.status === 'committed'));
-    for (const mode of ['visible', 'hidden'].filter(mode => !only || mode === only)) {
-      for (const scheme of ['light', 'dark']) {
+    for (const mode of ['visible', 'hidden', 'writing'].filter(mode => !only || mode === only)) {
+      for (const scheme of mode === 'writing' ? ['light'] : ['light', 'dark']) {
         const row = { mode, scheme };
         results.push(row);
         const context = await browser.newContext({
@@ -68,6 +80,7 @@ try {
           await page.goto(origin + '/?topic=' + topics[0].id);
           await page.locator('body[data-ready=true]').waitFor();
           await page.locator('#outline a[data-topic-id]').nth(22).waitFor();
+          await snapshotReady(page);
           await page.locator('#rail').evaluate(rail => { rail.scrollTop = 80; });
           row.before = await page.evaluate(() => window.railSample());
           assert.equal(row.before.top, 80);
@@ -87,7 +100,7 @@ try {
           const reloaded = page.waitForEvent('framenavigated', { predicate: frame => frame === page.mainFrame() })
             .then(() => true, () => false);
           await page.route('**/api/view', async route => {
-            if (navigation && ['workspaces', 'workspace_topics'].includes(route.request().postDataJSON()?.name)) {
+            if (navigation && route.request().postDataJSON()?.name === 'workspaces') {
               listRequested(true);
               await readGate;
             }
@@ -97,7 +110,15 @@ try {
             sessionStorage.setItem('fixture-visibility', state);
             document.dispatchEvent(new Event('visibilitychange'));
           }, value);
-          if (mode === 'hidden') await visibility('hidden');
+          const title = page.locator('#outline-new-outcome-title');
+          let renewal;
+          if (mode === 'writing') {
+            await page.locator('#outline-new-outcome').click();
+            await title.fill('Workshop notes still being written');
+            renewal = page.waitForResponse(response =>
+              new URL(response.url()).pathname === '/api/bootstrap' && response.ok()).catch(() => null);
+          }
+          if (mode !== 'visible') await visibility('hidden');
           const servingBefore = await (await fetch(origin + '/api/build')).json();
           await control({ method: 'server_stop' });
           await control({ method: 'server_start', web: alternate });
@@ -105,6 +126,12 @@ try {
           row.buildChanged = build.build !== servingBefore.build;
           assert.ok(row.buildChanged, 'The restarted server serves a distinct build.');
           try {
+            if (mode === 'writing') {
+              assert.ok(await renewal, 'The hidden writing tab renewed its session.');
+              assert.equal(await title.inputValue(), 'Workshop notes still being written');
+              row.writingStayed = await page.evaluate(previous => performance.timeOrigin === previous, start);
+              continue;
+            }
             if (mode === 'visible') await page.locator(`#outline a[data-topic-id="${target}"]`).click({ noWaitAfter: true });
             row.reloaded = await reloaded;
             if (!row.reloaded) continue;
@@ -145,6 +172,10 @@ try {
 }
 
 for (const row of results) {
+  if (row.mode === 'writing') {
+    assert.ok(row.writingStayed, 'An unfinished title keeps its document through the hidden restart.');
+    continue;
+  }
   assert.ok(row.reloaded, `${row.mode} ${row.scheme} adopts the new release.`);
   assert.ok(row.freshReadHeld, `${row.mode} ${row.scheme} measures the snapshot before a fresh list can arrive.`);
   assert.equal(row.first.top, row.before.top, `${row.mode} ${row.scheme} keeps rail scroll before the list reads.`);

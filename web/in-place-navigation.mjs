@@ -32,6 +32,7 @@ import { unavailableTopicLink } from './topic-link-route.mjs';
 import { TopicOpeningTiming } from './action-timing.mjs';
 import { isPeopleSessionChange, readPeopleSessionMarker, waitForPeopleSession } from './people-session-change.mjs';
 import { prefetchNewBuild } from './new-build-prefetch.mjs';
+import { hasPendingQuickCreate } from './quick-create.mjs';
 
 const sameFileReader = (left, right) => Boolean(left && right &&
   ['instance_id', 'actor_id', 'authority_id', 'authority_epoch'].every(key => left[key] === right[key]));
@@ -815,8 +816,8 @@ export class Shell {
   // while the tab is hidden, without a second read or a foreground reload.
   reloadHiddenBuild() {
     if (!this.build || this.confirmedBuild === this.build || this.doc?.visibilityState !== 'hidden' ||
-        !this.handles || this.deferredNavigation || this.moving || this.owed || this.restoringHistory ||
-        this.peopleFenced || this.leaving || this.guards.some(holds => holds())) return false;
+        !this.handles || this.deferredNavigation || this.moving || this.owed || this.popping || this.restoringHistory ||
+        this.peopleFenced || this.leaving || this.guards.some(holds => holds()) || hasPendingQuickCreate(this.doc)) return false;
     this.leave();
     return true;
   }
