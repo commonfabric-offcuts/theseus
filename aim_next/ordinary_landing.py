@@ -4,9 +4,10 @@ from __future__ import annotations
 import hashlib
 import re
 import shlex
+from heapq import merge
 from pathlib import PurePosixPath
 
-from .agent_roles import resolve_role, role_holders
+from .agent_roles import audit_holders, role_holders
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
@@ -21,8 +22,37 @@ VERDICT = re.compile(
 OFFER_KEY = "ordinary_landing_offer.v1:"
 
 
-def _audit_actor(db, workspace):
-    return resolve_role(db, workspace, "audit")["actor_id"]
+def independent_auditors(holders, freezer, recipient):
+    return [actor for actor in holders if actor not in (freezer, recipient)]
+
+
+def audit_decision(body):
+    line = next((line.strip() for line in (body or "").splitlines()
+                 if line.strip() and not line.lstrip().startswith(">")), "")
+    match = VERDICT.fullmatch(line)
+    if match is None:
+        return None
+    items = re.findall(r"[0-9]+", match["items"])
+    round_number = match["round"].lstrip("0") or "0"
+    if len(round_number) > 19 or any(len(number) > 19 for number in items):
+        return None
+    numbers = frozenset(map(int, items))
+    if len(numbers) != len(items):
+        return None
+    return match["status"].lower(), match["head"].lower(), int(round_number), numbers
+
+
+def audit_messages(db, topic, authors, since):
+    """Merge the indexed streams so agreement is decided by message order."""
+    streams = [
+        db.execute(
+            "SELECT m.id,m.seq,m.sent_ms FROM messages m INDEXED BY public_actor_writing "
+            "WHERE m.topic_id=? AND m.author_id=? AND m.private_to IS NULL AND m.sent_ms>=? "
+            "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
+            "ORDER BY m.seq DESC", (topic, author, since))
+        for author in authors
+    ]
+    return merge(*streams, key=lambda row: row["seq"], reverse=True)
 
 
 def _build_actor(db, workspace):
@@ -35,46 +65,34 @@ def _build_actor(db, workspace):
     return None
 
 
-def _audit_verdict(db, workspace, piece, members, freeze, carry, recipient, approval):
-    author = _audit_actor(db, workspace)
-    if author is None or author == recipient:
+def _audit_verdict(db, piece, members, freeze, carry, authors, approval):
+    if not authors:
         return None
-    rows = db.execute(
-        "SELECT m.id FROM messages m INDEXED BY public_actor_writing "
-        "WHERE m.topic_id=? AND m.author_id=? AND m.private_to IS NULL AND m.sent_ms>=? "
-        "AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent') "
-        "ORDER BY m.seq DESC",
-        (piece["topic_id"], author, freeze["at_ms"]),
-    )
+    review = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
+                        (approval["seq"], piece["id"])).fetchone()
+    if review is None:
+        return None
     heads = {freeze["head_commit"], carry}
-    wanted = {str(number): number for number in members}
+    wanted = set(members)
     found = {}
-    for row in rows:
+    for row in audit_messages(db, piece["topic_id"], authors, freeze["at_ms"]):
         words, revision, _ = current_words(db, row["id"], plain=True)
-        line = next((line.strip() for line in (words or "").splitlines() if line.strip() and not line.lstrip().startswith(">")), "")
-        verdict = VERDICT.fullmatch(line)
-        if verdict is None or verdict["head"].lower() not in heads:
+        decision = audit_decision(words)
+        if decision is None:
             continue
-        numbers = re.findall(r"[0-9]+", verdict["items"])
-        if len(numbers) != len(set(numbers)) or any(number not in wanted for number in numbers):
+        status, head, round_number, numbers = decision
+        if head not in heads or round_number != review["round"] or not numbers <= wanted:
             continue
-        status = verdict["status"].lower()
         audit = {"message_id": row["id"], "revision": revision}
         if len(members) == 1:
             return status, audit
         for number in numbers:
-            found.setdefault(wanted[number], (status, audit, verdict["head"].lower(), verdict["round"]))
+            found.setdefault(number, (status, audit, head))
         if len(found) == len(members):
             break
-    if any(status == "hold" for status, _, _, _ in found.values()):
+    if any(status == "hold" for status, _, _ in found.values()):
         return "hold", None
-    if len(found) != len(members):
-        return None
-    reviewed = db.execute("SELECT round FROM pipeline_stage_entries WHERE seq=? AND piece_id=?",
-                          (approval["seq"], piece["id"])).fetchone()
-    if reviewed is None or any(round_number != str(reviewed["round"]) for _, _, _, round_number in found.values()):
-        return None
-    if len({head for _, _, head, _ in found.values()}) != 1:
+    if len(found) != len(members) or len({head for _, _, head in found.values()}) != 1:
         return None
     return "ship", [dict(found[number][1], item=number) for number in members]
 
@@ -109,11 +127,16 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     if reading["base_commit"] != landing_live_base(db, cache):
         return None
     item = members[0]
-    recipient = _build_actor(db, workspace)
+    routes = cache.setdefault("offer_roles", {})
+    workspace_id = workspace["id"]
+    if workspace_id not in routes:
+        routes[workspace_id] = (_build_actor(db, workspace), audit_holders(db, workspace_id))
+    recipient, holders = routes[workspace_id]
     if not recipient:
         return None
-    verdict, audit = _audit_verdict(db, workspace["id"], piece, members, freeze, reading["carry_commit"],
-                                    recipient, observation["approval"]) or (None, None)
+    authors = independent_auditors(holders, freeze["by"], recipient)
+    verdict, audit = _audit_verdict(db, piece, members, freeze, reading["carry_commit"], authors,
+                                    observation["approval"]) or (None, None)
     if verdict == "hold":
         return {"status": "held", "reason": "an Audit hold"}
     if store._held(db, workspace["id"], "piece", piece["id"]):

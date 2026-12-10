@@ -6,12 +6,12 @@ import json
 import re
 from urllib.parse import urlencode
 
-from .agent_roles import ROLE_BITS
+from .agent_roles import ROLE_BITS, audit_holders
 from .contract import Refusal, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .message_edit import current_words, is_held, words_at
-from .ordinary_landing import VERDICT, _audit_actor
+from .ordinary_landing import _build_actor, audit_decision, audit_messages, independent_auditors
 from .piece_freeze import AUDIT_FREEZE
 from .queue_wake import _record, _save
 from .releases import release_workspace_id
@@ -100,7 +100,7 @@ def _requested_rounds(body):
     return rounds
 
 
-def _manual_ask(db, piece, authors, recipient, freeze, number, now):
+def _manual_ask(db, piece, authors, auditors, freeze, number, now):
     """Prefer one confirmed request; an unresolved older route needs its owner."""
     head = freeze["head_commit"]
     after_seq = 0
@@ -126,7 +126,8 @@ def _manual_ask(db, piece, authors, recipient, freeze, number, now):
             if withdrawn(db, row["id"]):
                 continue
             addresses = json.loads(row["addressees"])
-            if recipient not in addresses and not any(
+            currently_addressed = not auditors.isdisjoint(addresses)
+            if not currently_addressed and not any(
                 _was_auditor(db, actor, row["sent_ms"]) for actor in addresses
             ):
                 continue
@@ -146,7 +147,7 @@ def _manual_ask(db, piece, authors, recipient, freeze, number, now):
                 same_round = row["sent_ms"] != historical_departure
             exact = (_names_head(lines, head) or _names_head(lines, head[:8])
                      or _parent_names_head(db, piece, row["reply_to"], authors, freeze, now))
-            if exact and same_round and recipient in addresses and not is_held(db, row["id"], now):
+            if exact and same_round and currently_addressed and not is_held(db, row["id"], now):
                 return "sent"
             uncertain = True
     return "unconfirmed" if uncertain else None
@@ -156,30 +157,20 @@ def _auto_operation(piece, freeze, round_number):
     return f"audit-handoff:{piece['id']}:{freeze['piece_revision']}:{round_number}"
 
 
-def _auto_ask(db, piece, freeze, round_number, recipient):
+def _auto_ask(db, piece, freeze, round_number, auditors):
     row = db.execute("SELECT topic_id,addressees FROM messages WHERE author_id=? AND operation_id=?",
                      (HEALTH_ACTOR, _auto_operation(piece, freeze, round_number))).fetchone()
     if row is not None:
-        return "sent" if row["topic_id"] == piece["topic_id"] and recipient in json.loads(row["addressees"]) else "unconfirmed"
+        return ("sent" if row["topic_id"] == piece["topic_id"] and not auditors.isdisjoint(json.loads(row["addressees"]))
+                else "unconfirmed")
     return None
 
 
-def _decision(body):
-    lines = _own_lines(body)
-    match = VERDICT.fullmatch(lines[0].strip()) if lines else None
-    if match is None:
-        return None
-    return (match["status"].lower(), match["head"].lower(), int(match["round"]),
-            frozenset(int(n) for n in re.findall(r"[0-9]+", match["items"])))
-
-
-def _verdict(db, piece, recipient, freeze, members, now, previous):
-    if not recipient or not members:
-        return None
+def _verdict(db, piece, auditors, freeze, members, now, previous):
     found = {}
-    for row in _public_messages(db, piece["topic_id"], recipient, freeze["at_ms"]):
+    for row in audit_messages(db, piece["topic_id"], auditors, freeze["at_ms"]):
         body, revision, edited = current_words(db, row["id"], plain=True)
-        decision = _decision(body)
+        decision = audit_decision(body)
         if decision is None:
             continue
         status, head, round_number, numbers = decision
@@ -196,7 +187,7 @@ def _verdict(db, piece, recipient, freeze, members, now, previous):
         # A spelling or explanation edit does not restart this verdict's clock.
         for prior in range(revision - 1, 0, -1):
             earlier = words_at(db, row["id"], prior, plain=True)
-            if earlier is None or _decision(earlier[0]) != decision:
+            if earlier is None or audit_decision(earlier[0]) != decision:
                 break
             since = earlier[1] or row["sent_ms"]
         for number in unresolved:
@@ -359,7 +350,8 @@ class AuditHandoffs:
         coordinator = workspace["coordinator_id"] or workspace["owner_id"]
         pieces = _open_pieces(db, workspace_id)
         window = self._audit_window(db, workspace_id, pieces)
-        recipient = _audit_actor(db, workspace_id)
+        holders = audit_holders(db, workspace_id)
+        build_recipient = _build_actor(db, workspace)
         old_held = _record(db, HELD + workspace_id) or {}
         old_waits = _record(db, WAITS + workspace_id) or {}
         held, waits = {}, {}
@@ -391,14 +383,20 @@ class AuditHandoffs:
                 continue
             owner = coordinator if freeze["judged"] else self._clock_state(db, identity)["lane"] or freeze["by"]
             author = coordinator if freeze["judged"] else freeze["by"]
+            independent = independent_auditors(holders, freeze["by"], build_recipient)
+            # The author of a judged handoff may be the coordinator instead of the freezer.
+            recipients = [actor for actor in independent if actor != author]
+            recipient = next(iter(recipients), None)
+            destinations = set(recipients)
             number = self._audit_round(db, piece)
-            manual = _auto_ask(db, piece, freeze, number, recipient)
+            manual = _auto_ask(db, piece, freeze, number, destinations)
             if manual != "sent":
-                manual = _manual_ask(db, piece, {author, coordinator, owner}, recipient, freeze, number, now) or manual
+                manual = _manual_ask(db, piece, {author, coordinator, owner}, destinations,
+                                     freeze, number, now) or manual
             previous = old_waits.get(identity)
             if previous and (previous.get("round"), previous.get("freeze_revision")) != (number, revision):
                 previous = None
-            verdict = _verdict(db, dict(piece, round=number), recipient, freeze, set(members), now, previous)
+            verdict = _verdict(db, dict(piece, round=number), independent, freeze, set(members), now, previous)
             if verdict and now - verdict[1] >= HANDOFF_MS:
                 waits[identity] = dict(items=members, actor=owner, action=verdict[0], since_ms=verdict[1],
                                        verdict=verdict[2], round=number, freeze_revision=revision)
@@ -412,7 +410,7 @@ class AuditHandoffs:
                 held[identity] = revision
                 continue
             handoff = _handoff(db, piece, author, freeze, now)
-            if not handoff or not recipient or recipient in (author, freeze["by"]):
+            if not handoff or not recipient:
                 action = "record the builder’s Audit handoff" if not handoff else "assign an Auditor"
                 waits[identity] = dict(items=members, actor=owner, action=action)
                 held[identity] = revision
