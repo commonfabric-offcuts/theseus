@@ -1305,6 +1305,7 @@ button.sent-file-tile:hover{border-color:var(--muted)}
 /* Images: a strip of thumbnails above the field, each with its ×; a mark on one that needs a choice; a press on a thumbnail opens its choices. */
 /* The strip scrolls, so it leaves room on its top and right for each image's ×, which sits over its thumbnail's corner: nothing clips where it is pressed. */
 .image-strip{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;max-height:9rem;overflow:auto;padding:.6rem .6rem 0 0}
+#inline-attachments.image-strip{padding-left:.45rem}
 .image-strip:empty{display:none}
 .image-choice{position:relative;display:flex;align-items:center;gap:.3rem;font-size:.8rem;overflow-wrap:anywhere}
 .image-choice .image-thumb{width:2.75rem;height:2.75rem;object-fit:cover;border-radius:.4rem;order:-1;align-self:center}

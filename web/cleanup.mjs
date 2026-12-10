@@ -118,26 +118,35 @@ export class RecoveryCleanup {
       try { listener(session, [...ids], page); } catch (error) { this.report(session, error); }
     }
   }
-  read(operation, own = false) {
-    if (this.foregroundCount) return Promise.reject(this.deferred());
+  read(operation, own = false, openingCurrent = null, expires = Infinity) {
+    // Only opening recovery uses the server's independent background lane
+    // through foreground activity. Legacy servers keep foreground priority.
+    const independent = this.partitioned && openingCurrent !== null;
     const epoch = this.readEpoch;
+    const interrupted = () => independent
+      ? !openingCurrent() || this.stopped() || this.paused()
+      : epoch !== this.readEpoch;
+    if (!independent && this.foregroundCount) return Promise.reject(this.deferred());
     const next = this.readTail.then(async () => {
-      if (this.foregroundCount || this.stopped() || own && this.paused() || epoch !== this.readEpoch) throw this.deferred();
+      if (interrupted() || !independent && this.foregroundCount || this.stopped() || own && this.paused()) throw this.deferred();
+      const remaining = expires - Date.now();
+      if (remaining <= 0) throw this.deferred(Error('The opening recovery read budget elapsed.'));
+      const timeout = Math.min(this.runtime.readTimeoutMs, remaining);
       // A read that runs out got no answer (api.mjs Deadline); one a
       // foreground read stops (readController) is the page's own doing.
-      const deadline = new Deadline(this.runtime.readTimeoutMs, 'Background read timed out.');
-      this.readController = deadline.controller;
-      const timer = setTimeout(() => deadline.failure(), this.runtime.readTimeoutMs);
+      const deadline = new Deadline(timeout, 'Background read timed out.');
+      if (!independent) this.readController = deadline.controller;
+      const timer = setTimeout(() => deadline.failure(), timeout);
       const transport = Promise.resolve().then(() => operation({ signal: deadline.signal, ...(this.partitioned ? { readClass: 'background' } : {}) }));
       this.activeRead = transport;
       try {
         const answer = await transport;
-        if (epoch !== this.readEpoch) throw this.deferred();
+        if (interrupted()) throw this.deferred();
         if (answer?.error?.code === 'SERVER_BUSY') throw this.deferred(Object.assign(Error(answer.error.message ?? 'Server busy'), { details: answer }));
         return answer;
       } catch (error) {
-        if (epoch !== this.readEpoch) throw this.deferred();
-        if (error.status === 503) throw this.deferred(error);
+        if (interrupted()) throw this.deferred();
+        if (error.status === 503 || Date.now() >= expires) throw this.deferred(error);
         throw error;
       } finally {
         clearTimeout(timer);
@@ -204,18 +213,32 @@ export class RecoveryCleanup {
   own(session) { return this.enqueue(session.editor.key, () => this.retireOwn(session)); }
   // Discovery retires the own copy, reads a page, checks it and applies it in
   // one task, so no recheck runs between the read and what it shows.
-  discover(session, readPage, apply) {
+  discover(session, readPage, apply, read = operation => this.read(operation, true)) {
     return this.enqueue(session.editor.key, async () => {
-      await this.retireOwn(session);
-      const page = await this.check(session, await readPage());
+      await this.retireOwn(session, read);
+      const page = await this.check(session, await readPage(), read);
       await apply(page); return page;
     });
+  }
+  openingRead(current) {
+    let expires, deferred;
+    return async operation => {
+      if (deferred) throw deferred;
+      expires ??= Date.now() + 3_000;
+      try { return await this.read(operation, true, current, expires); }
+      catch (error) {
+        // Keep retained copies visible and leave any remaining checks to
+        // cleanup rechecks, without trying each remaining row against a busy lane.
+        if (error.code === 'CLEANUP_DEFERRED') deferred = error;
+        throw error;
+      }
+    };
   }
   report(session, error) {
     session.editor.cleanupError = error ? 'Saved; recovery-copy cleanup could not finish. Retry from Review versions.' : null;
     this.changed(session.editor);
   }
-  async retireOwn(session) {
+  async retireOwn(session, read = operation => this.read(operation, true)) {
     if (this.stopped()) return false;
     if (this.paused()) { this.defer(session, this.deferred()); return false; }
     this.checking(session);
@@ -224,7 +247,7 @@ export class RecoveryCleanup {
       if (row?.snapshot.format === 2) {
         if (session.editor.imageBusy || session.editor.imageReservation || session.uploads?.running.size || session.registered?.() === false ||
             !same(meaningfulSnapshot(session.snapshot()), meaningfulSnapshot(row.snapshot))) return false;
-        const proof = await uploadProof(row, session.editor.context, { api: this.api, read: fn => this.read(fn, true), authority: this.runtime.current });
+        const proof = await uploadProof(row, session.editor.context, { api: this.api, read, authority: this.runtime.current });
         if (!proof) return false;
         if (proof.release.length) {
           const original = row, next = this.releasedRow(row, proof.release);
@@ -243,7 +266,7 @@ export class RecoveryCleanup {
         if (!projected) return false;
       }
       if (!row || !same(meaningfulSnapshot(session.snapshot()), meaningfulSnapshot(row.snapshot)) ||
-          !await this.confirm(projected ?? row, session.editor.context)) return false;
+          !await this.confirm(projected ?? row, session.editor.context, read)) return false;
       const current = () => !this.stopped() && same(pair(session.authority), pair(this.runtime.current)) && same(meaningfulSnapshot(session.snapshot()), meaningfulSnapshot(row.snapshot));
       const removed = await this.journal.removeExact(session.editor.key, row.stamp, current, () => {
         if (current()) session.acknowledgedSnapshot = meaningfulSnapshot(row.snapshot);
@@ -262,7 +285,7 @@ export class RecoveryCleanup {
     return next;
   }
   candidates(session, page) { return this.enqueue(session.editor.key, () => this.check(session, page)); }
-  async check(session, page) {
+  async check(session, page, read = operation => this.read(operation, true)) {
     const retained = [];
     for (const row of page.items) {
       this.checking(session, row.id);
@@ -270,10 +293,10 @@ export class RecoveryCleanup {
       if (row.availability === 'available' && row.snapshot?.format === 2 && this.journal.retireImageCandidate) {
         try {
           const result = await this.journal.retireImageCandidate(session.editor.key, row, async captured => {
-            const proof = await uploadProof(captured, session.editor.context, { api: this.api, read: fn => this.read(fn, true), authority: this.runtime.current });
+            const proof = await uploadProof(captured, session.editor.context, { api: this.api, read, authority: this.runtime.current });
             if (!proof) return null;
             const next = proof.release.length ? this.releasedRow(captured, proof.release) : captured;
-            const retire = proof.projected && await this.confirm(proof.projected, session.editor.context);
+            const retire = proof.projected && await this.confirm(proof.projected, session.editor.context, read);
             return { next, ids: proof.release, retire };
           });
           if (!result?.retired) retained.push(result?.row ? { ...result.row, availability: 'available' } : row);
@@ -283,17 +306,16 @@ export class RecoveryCleanup {
       if (this.stopped() || row.availability !== 'available' || !row.snapshot || !eligible(row, session.editor.context)) { retained.push(row); continue; }
       try {
         const removed = await this.journal.retireAcknowledged(session.editor.key, row,
-          captured => same(captured.snapshot, row.snapshot) && this.confirm(captured, session.editor.context));
+          captured => same(captured.snapshot, row.snapshot) && this.confirm(captured, session.editor.context, read));
         if (!removed) retained.push(row); else this.report(session, null);
       } catch (error) { retained.push(row); if (error.code !== 'CLEANUP_DEFERRED') this.report(session, error); else this.defer(session, error, row); }
     }
     return { ...page, items: retained };
   }
-  async confirm(row, context) {
+  async confirm(row, context, read = operation => this.read(operation, true)) {
     if (this.stopped() || context.instanceId !== this.bootstrap.instance_id || context.actor !== this.bootstrap.actor || !eligible(row, context)) return false;
     const s = row.snapshot, authority = pair(s.activeAuthority), note = context.kind === 'note';
     const visible = !note && ['message', 'topic'].includes(context.sourceRef.kind) && Number.isSafeInteger(s.draft.reply_through);
-    const read = fn => this.read(fn, true);
     const validBootstrap = b => !b?.error && b?.actor === context.actor && b.instance_id === context.instanceId &&
       same(pair(b.authority), authority) && same(pair(this.runtime.current), authority);
     const first = await read(options => this.api.bootstrap(options));

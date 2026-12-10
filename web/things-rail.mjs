@@ -267,10 +267,13 @@ export class ThingsRail {
     this.buildWant = BUILD_PAGE; this.buildFrom = null;
     // Each place's messages and images, with the version of the topic they were read at (readPlace).
     this.kept = new Map();
-    this.reload = reloader(() => {
+    let trigger = 'initial';
+    const reload = reloader(() => {
+      const current = trigger;
       const order = this.handles?.railReadOrder;
-      return order ? order.whileVisible(() => this.load()) : this.load();
+      return order ? order.whileVisible(() => this.load(current)) : this.load(current);
     });
+    this.reload = (openingTrigger = 'initial') => { trigger = openingTrigger; return reload(); };
     this.build();
     this.imageMenus = new ImageRailMenu(this);
     this.links = new WorkspaceLinks(this);
@@ -736,7 +739,7 @@ export class ThingsRail {
     const dossiers = this.sections.get('dossiers');
     if (dossiers) handles.openDossiers?.mountRail(dossiers, this.folds.isOpen('dossiers'),
       () => this.shows() && dossiers.details.getClientRects().length > 0);
-    this.unlisten = handles.live?.listen(event => { if (refreshesContent(event)) this.changed(); }) ?? null;
+    this.unlisten = handles.live?.listen(event => { if (refreshesContent(event)) this.changed('commit'); }) ?? null;
     // A new Notebook page starts from the pencil beside this section's heading
     // (docs/notebook-pages.md): always this topic's. It goes as the next run begins.
     const details = this.sections.get('notebook').details, make = handles.notebookCreate;
@@ -785,7 +788,10 @@ export class ThingsRail {
     this.tagCount.textContent = count;
     if (this.tagStatus.textContent !== status) this.tagStatus.textContent = status;
   }
-  changed() { this.stale = true; if (this.shows() && this.doc.visibilityState === 'visible') this.reload(); }
+  changed(openingTrigger = 'recorded') {
+    this.stale = true;
+    if (this.shows() && this.doc.visibilityState === 'visible') this.reload(openingTrigger);
+  }
   // The page has read its topic again, or can no longer read it. A topic it
   // can no longer read is hidden at once, as the page hides its messages:
   // what the rail shows and keeps of it goes before anything is read again.
@@ -853,7 +859,7 @@ export class ThingsRail {
   // (its reads still waiting when it goes are never sent). A read overtaken
   // by a newer one, or by a move, says nothing; one that fails keeps what was
   // shown and offers Try again.
-  async load() {
+  async load(openingTrigger = 'initial') {
     const handles = this.handles;
     if (!handles) return true;
     const openingNotebook = this.openingNotebook;
@@ -867,7 +873,7 @@ export class ThingsRail {
       const next = tail.then(() => {
         if (serial !== this.serial || handles !== this.handles) throw Error('The rail read was superseded.');
         const readClass = this.shows() && this.doc.visibilityState === 'visible' ? 'foreground' : 'background';
-        return handles.view(name, args, readClass, current);
+        return handles.view(name, args, readClass, current, openingTrigger);
       });
       tail = next.catch(() => {});
       return next;

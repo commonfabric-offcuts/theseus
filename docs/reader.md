@@ -452,7 +452,11 @@ page. ✕, Escape or a press on the backdrop closes it, keeping what was
 written, and focus returns to ✎. Send or Cmd-Return closes this opening once
 Core confirms the message was sent. Empty, refused or unconfirmed sends
 leave it open with the recovery controls; a late answer never closes a
-later opening or newer writing. At rest the same composer is drawn in the
+later opening or newer writing. If a pasted image is still uploading, Send
+or Cmd-Return shows Sending… and waits for the selected images before sending
+the message. Closing the sheet while it waits keeps the writing. A failed
+image shows its reason and holds Send until the image is fixed or removed.
+At rest the same composer is drawn in the
 feed, one line until written in, just above More: under the last dossier shown
 above More and over the More line (item 465). It is never moved while it is up,
 and a holder of its height keeps its place there, so no dossier behind the

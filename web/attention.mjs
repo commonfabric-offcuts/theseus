@@ -20,7 +20,8 @@ export class Attention {
   }
   listen(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   // Overlapping requests share one read and ask for one more after it.
-  refresh() {
+  refresh(trigger = 'initial') {
+    this.trigger = trigger;
     if (this.running) { this.again = true; return this.running; }
     this.running = (async () => {
       do { this.again = false; await this.load(); } while (this.again);
@@ -34,7 +35,7 @@ export class Attention {
     // here: the outcome the page is inside, so the answer says whether it is
     // one of the outcomes waiting on the reader.
     const args = typeof this.here === 'string' ? { workspace_id: this.here } : {};
-    try { answer = checkedView(await this.api.view('attention', args, { readClass: 'foreground' }), this.instanceId); }
+    try { answer = checkedView(await this.api.view('attention', args, { readClass: 'foreground', openingTrigger: this.trigger }), this.instanceId); }
     catch { return; } // A failed read keeps what is shown; the next commit asks again.
     if (!this.current() || !Number.isSafeInteger(answer.unread) || !Number.isSafeInteger(answer.addressed) || !Array.isArray(answer.latest_addressed)) return;
     this.unread = answer.unread; this.addressed = answer.addressed;

@@ -1185,6 +1185,51 @@ test('foreground-first pair excludes new cleanup reads without retrying or delet
   assert.equal(result.error, undefined); assert.ok(await f.journal.own(f.editor.key));
 });
 
+test('opening recovery confirms a kept copy while foreground reading stays reserved', async t => {
+  for (const noReadAdmission of [false, true]) {
+    await t.test(noReadAdmission ? 'legacy foreground priority' : 'independent background lane', async t => {
+      const f = await retainedAcknowledgement(t, 'reply', false, { noReadAdmission });
+      const cleanup = f.registry.cleanup, boot = f.transport.bootstrap, classes = [];
+      const releases = [cleanup.foreground()];
+      f.transport.bootstrap = options => {
+        classes.push(options?.readClass);
+        releases.push(cleanup.foreground());
+        return boot(options);
+      };
+      try {
+        const current = () => f.session.registered();
+        const read = cleanup.openingRead(current), started = performance.now();
+        await cleanup.discover(f.session, async () => ({ items: [], nextCursor: null }), () => {}, read);
+        const kept = await f.journal.own(f.editor.key);
+        if (noReadAdmission) {
+          assert.deepEqual(classes, []);
+          assert.deepEqual(kept, f.row);
+        } else {
+          assert.deepEqual(classes, ['background', 'background']);
+          assert.equal(kept, undefined);
+          assert.ok(performance.now() - started < 3_000, 'foreground pressure does not defer the proof');
+        }
+      } finally {
+        for (const foreground of releases) foreground.release();
+      }
+    });
+  }
+});
+
+test('an opening recovery pass retains later copies after its first deferral', async t => {
+  const f = await retainedAcknowledgement(t), cleanup = f.registry.cleanup;
+  const read = cleanup.openingRead(() => f.session.registered());
+  const boot = f.transport.bootstrap;
+  let attempted = 0;
+  f.transport.bootstrap = async () => { attempted++; throw Object.assign(Error('busy'), { status: 503 }); };
+  const page = async () => ({ items: [], nextCursor: null });
+  await cleanup.discover(f.session, page, () => {}, read);
+  f.transport.bootstrap = async options => { attempted++; return boot(options); };
+  await cleanup.discover(f.session, page, () => {}, read);
+  assert.equal(attempted, 1);
+  assert.deepEqual(await f.journal.own(f.editor.key), f.row);
+});
+
 test('cleanup busy reply retains exact row and never retries', async t => {
   const f = await retainedAcknowledgement(t), bootstrap = f.transport.bootstrap; let calls = 0;
   f.transport.bootstrap = async () => { ++calls; throw Object.assign(Error('busy'), { status: 503, details: { recorded: false, error: { code: 'SERVER_BUSY', retryable: true } } }); };
