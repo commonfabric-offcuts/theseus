@@ -10559,7 +10559,7 @@ async function openPhoneForYou(opener) {
     if (opened || !current()) return;
   }
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
-  if (!phoneOutcomeWaits) return;
+  if (!phoneOutcomeWaits) return panel?.openQuietWork(opener, phoneAttention, current);
   const answer = checkedView(await api.view('outcome_light', { workspace_id: record.workspace_id, oldest_wait: true },
     { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
   if (!current()) return;

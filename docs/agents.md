@@ -753,6 +753,8 @@ other outcomes and returns to this one. If the sheet is unavailable, a
 press jumps to the oldest wait on the topic or in the outcome. Core's
 `outcome_light` read with `oldest_wait: true` returns that outcome's oldest
 visible wait source, including cover waits, only on this fallback press.
+The quiet chip uses a foreground Everywhere read to open a question,
+waiting dossier, or release notice directly when the sheet is unavailable.
 
 With `window: true, releases: true`, For you also returns one row per item
 that went live with a verified deployment. Each person who wrote a filed

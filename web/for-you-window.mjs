@@ -29,6 +29,11 @@ const rowId = item => item.release
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
+function dossierTarget(item) {
+  const ask = item.wait.ask_id;
+  return { ...topicTarget(item.topic_id, ask ?? item.root_id), land: ask ? 'question' : 'dossier' };
+}
+
 // Core's release-aware cursor is [descending time, kind, descending sequence].
 function beforeCursor(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right)) return false;
@@ -151,9 +156,8 @@ export class ForYouWindow {
       this.current() && this.doc.visibilityState === 'visible';
   }
 
-  readArgs(cursor) {
-    const workspace = this.readWorkspace();
-    return { window: true, releases: true, ...(workspace ? { workspace_id: workspace } : {}),
+  readArgs(cursor, { workspace = this.readWorkspace(), releases = true } = {}) {
+    return { window: true, releases, ...(workspace ? { workspace_id: workspace } : {}),
       ...(this.root ? { exclude_root: this.root } : {}),
       ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
   }
@@ -550,6 +554,20 @@ export class ForYouWindow {
       this.frame.footer.append(this.outcomeScopeButton);
     }
     if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
+  }
+
+  async openQuietWork(opener, { elsewhere = 0, releases: localReleases = 0 }, current) {
+    const read = releases => this.read(this.readArgs(null, { workspace: null, releases }), this.listeners.signal, true, current);
+    let { items } = await read(!elsewhere);
+    if (!current()) return;
+    // An advertised Ask may settle before the press while a release notice remains.
+    if (elsewhere && !items.length) ({ items } = await read(true));
+    if (!current()) return;
+    const preferred = elsewhere ? items : items.filter(item => item.release);
+    const outside = (elsewhere || !localReleases) && preferred.find(item => item.workspace_id !== this.workspace);
+    const item = outside || preferred[0] || items[0];
+    if (!item) return this.notice('Nothing needs you now.');
+    return this.navigate(dossierTarget(item), item.title, opener);
   }
 
   openPhone(opener, everywhere) {
@@ -965,7 +983,7 @@ export class ForYouWindow {
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
     link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
-    const target = { ...topicTarget(topic, wait.ask_id ?? item.root_id), land: wait.ask_id ? 'question' : 'dossier' };
+    const target = dossierTarget(item);
     link.href = routeHref(target);
     link.onclick = async event => {
       if (!plainClick(event)) return;

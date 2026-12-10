@@ -122,3 +122,38 @@ test('the phone sheet keeps its retained reply visible when its outcome has no w
   panel.paintRows(null, [], 0);
   assert.equal(panel.empty.hidden, false);
 });
+
+test('the quiet phone fallback still reaches an outside release when the advertised Ask has settled', async () => {
+  const reads = [], destinations = [];
+  const release = (workspace, root) => ({
+    workspace_id: workspace, topic_id: workspace + '-topic', root_id: root,
+    title: 'Released work', wait: { message_id: root }, release: { item: 2, number: 7 },
+  });
+  const local = release('local', 'local-root'), outside = release('elsewhere', 'outside-root');
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    workspace: 'local',
+    dismissed: new Map([['dismissed-root', 2]]),
+    listeners: new AbortController(),
+    async read(args, signal, foreground) {
+      reads.push(args);
+      assert.equal(foreground, true);
+      assert.equal(signal, this.listeners.signal);
+      return { items: args.releases ? [local, outside] : [] };
+    },
+    navigate: (...args) => destinations.push(args),
+    notice: text => assert.fail(text),
+  });
+
+  const opener = {};
+  const current = () => true;
+  await panel.openQuietWork(opener, { elsewhere: 1 }, current);
+  await panel.openQuietWork(opener, { elsewhereReleases: 1 }, current);
+  assert.deepEqual(reads.map(args => [args.workspace_id, args.releases, args.dismissed]), [
+    [undefined, false, { 'dismissed-root': 2 }],
+    [undefined, true, { 'dismissed-root': 2 }],
+    [undefined, true, { 'dismissed-root': 2 }],
+  ]);
+  assert.deepEqual(destinations, Array.from({ length: 2 }, () => [
+    { kind: 'topic', id: 'elsewhere-topic', message: 'outside-root', land: 'dossier' }, 'Released work', opener,
+  ]));
+});

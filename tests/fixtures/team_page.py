@@ -447,6 +447,21 @@ def main():
                     answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
                         {"message_id": request["root"]},
                         {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
+                elif request["method"] == "for-you-quiet-wait":
+                    elsewhere = "for-you-only-wait"
+                    case.committed(case.command("workspace.create", {
+                        "id": elsewhere, "title": "Another outcome", "team": ["agent-a"],
+                    }))
+                    case.topic(elsewhere, "One waiting question", workspace_id=elsewhere)
+                    words = "Can you check the room list?"
+                    source = case.post(words, ms=int(time.time() * 1000), actor="agent-a",
+                                       topic=elsewhere, intent="ask", addressees=["owner"], ask_wait={
+                                           "root_id": None, "cover_revision": 0, "questions": [{
+                                               "actor_id": "owner", "text": words, "options": ["Ready", "Later"],
+                                               "default": "Later", "reason": None,
+                                           }],
+                                       })
+                    answer = {"other_topic": elsewhere, "source": source}
                 elif request["method"] == "for-you-outcome":
                     now = int(time.time() * 1000)
                     other_workspace = "for-you-build"
