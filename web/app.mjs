@@ -3405,7 +3405,7 @@ function landOn(id, { full = false, record = false } = {}) {
   const entry = stackFeed.landingEntry(id);
   if (!entry) return null;
   anchorHold = null;
-  const card = opened(reveal(entry, { full, record }));
+  const card = opened(reveal(entry, { full, ...(record && { record }) }));
   revealLanding(card);
   rememberListAnchor(true);
   return card;
