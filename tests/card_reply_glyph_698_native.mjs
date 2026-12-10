@@ -17,7 +17,7 @@ async function commit(request) {
   return receipt.result;
 }
 
-async function checkRow(card, phone) {
+async function checkRow(card, phone, allowWrap = false) {
   const geometry = await card.evaluate(node => {
     const bounds = node.getBoundingClientRect(), style = getComputedStyle(node);
     const row = node.querySelector(':scope > .message-reactions');
@@ -28,13 +28,18 @@ async function checkRow(card, phone) {
       rightGap: bounds.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight) - box.right,
       centerGaps: chips.map(chip => {
         const rect = chip.getBoundingClientRect();
-        return Math.abs(rect.top + rect.height / 2 - box.top - box.height / 2);
+        return rect.top + rect.height / 2 - box.top - box.height / 2;
       }),
+      clippedNames: [...row.querySelectorAll('.reaction-who, .emoji-chip')]
+        .filter(chip => chip.getClientRects().length && chip.scrollWidth > chip.clientWidth)
+        .map(chip => chip.textContent),
       width: box.width, height: box.height, border: getComputedStyle(reply).borderTopStyle,
     };
   });
   assert.ok(Math.abs(geometry.rightGap) <= 1, JSON.stringify(geometry));
-  assert.ok(geometry.centerGaps.length >= 2 && geometry.centerGaps.every(difference => difference <= 1), JSON.stringify(geometry));
+  assert.ok(geometry.centerGaps.length >= 2, JSON.stringify(geometry));
+  assert.ok(geometry.centerGaps.every(difference => allowWrap ? difference <= 1 : Math.abs(difference) <= 1), JSON.stringify(geometry));
+  assert.deepEqual(geometry.clippedNames, []);
   assert.equal(geometry.border, 'solid');
   if (phone) assert.ok(geometry.width >= 44 && geometry.height >= 44, JSON.stringify(geometry));
   return geometry;
@@ -107,7 +112,7 @@ try {
         operation_id: topic + '-' + emoji, emoji });
       await card.locator('.reaction-number').waitFor({ state: 'attached' });
       await card.locator('[data-emoji="🎉"]').waitFor();
-      const reacted = await checkRow(card, phone);
+      const reacted = await checkRow(card, phone, phone);
       await card.screenshot({ path: join(output, variant + '-reacted.png') });
       await press(card.getByRole('button', { name: 'Add emoji reaction' }));
       const picker = page.getByRole('dialog', { name: 'Add emoji reaction' });
@@ -132,6 +137,7 @@ try {
         await footer.waitFor();
         assert.equal(await entry.getByRole('button', { name: /^Reply(?: to .+)?$/ }).count(), 1);
         assert.equal(await footer.locator('svg').innerHTML(), await reply.locator('svg').innerHTML());
+        await footer.scrollIntoViewIfNeeded();
         await panel.screenshot({ path: join(output, variant + '-cover.png') });
         coverFooter = await footer.count();
         await panel.locator('.message-window-close').click();

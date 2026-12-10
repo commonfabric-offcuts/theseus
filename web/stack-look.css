@@ -1812,11 +1812,6 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions>.message-card-reply{display:inline-grid;--window-action-size:44px}
   .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.message-card-reply)>.reaction-first{display:inline-flex}
 }
-@media(max-width:480px){
-  /* Leave room for Add and Reply beside the thumb and two named emoji. */
-  .message-card:not([data-floating-entry],[data-floating-entry] *)>.message-reactions:has(>.message-card-reply)
-    :is(.reaction-count[data-thumb-few],.message-emoji>.emoji-chip){max-inline-size:max(44px,19%)}
-}
 .message-window-resize{
   position:absolute;inset:auto 0 0 auto;width:16px;height:16px;cursor:nwse-resize;
   touch-action:none;background:linear-gradient(135deg,transparent 60%,#869398 61%,#869398 66%,transparent 67%,transparent 79%,#869398 80%,#869398 85%,transparent 86%)
