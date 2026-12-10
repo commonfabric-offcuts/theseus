@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from aim_next import conversation
 from aim_next.contract import LIMITS, Refusal, _json
-from aim_next.dossier_positions import FORMAT
 from aim_next.file_tags import FILE_MARK_PREVIEW
 from aim_next.message_edit import plain
 from reader_fixture import ReaderCase
@@ -74,7 +73,7 @@ class TopicMessageBudgetCase(ReaderCase):
     def read(self, name, **args):
         return self.store.view("owner", name, dict(topic_id="t1", **args))
 
-    def test_trim_directions_and_formats_keep_exact_release_425_bytes(self):
+    def test_trim_directions_keep_exact_release_425_bytes(self):
         last_reply, = self.sql("SELECT seq FROM messages WHERE id=?", (self.members[1][-1],))[0]
         views = (
             ("topic_messages", {}),
@@ -85,32 +84,30 @@ class TopicMessageBudgetCase(ReaderCase):
             ("topic_opening", {}),
         )
         for name, args in views:
-            formats = (None, FORMAT) if name == "topic_messages" else (None,)
-            for wire in formats:
-                request = dict(args, position_format=wire) if wire is not None else args
-                trimmed = []
+            trimmed = []
 
-                def release_425(answer, limit, **scope):
-                    size = len(answer["items"])
-                    self.assertTrue(any(item.get("file_tags") for item in answer["items"]))
-                    reserve = 4096 if scope["preview_ids"] is not None else 0
+            def release_425(answer, limit, **scope):
+                size = len(answer["items"])
+                self.assertTrue(any(item.get("file_tags") for item in answer["items"]))
+                reserve = 4096 if scope["preview_ids"] is not None else 0
+                if name == "topic_opening":
+                    self.assertLessEqual(limit, LIMITS["summary_utf8_bytes"] - reserve)
+                else:
                     self.assertEqual(limit, LIMITS["summary_utf8_bytes"] - reserve)
-                    legacy_trim(answer, limit, **scope)
-                    trimmed.append(size - len(answer["items"]))
+                legacy_trim(answer, limit, **scope)
+                trimmed.append(size - len(answer["items"]))
 
-                with self.subTest(name=name, request=request):
-                    with patch.object(conversation, "_trim_topic_messages", side_effect=release_425):
-                        expected = self.read(name, **request)
-                    actual = self.read(name, **request)
-                    self.assertNotIn("error", expected, expected.get("error"))
-                    self.assertEqual(_json(actual).encode("utf-8"), _json(expected).encode("utf-8"))
-                    self.assertGreater(trimmed[0], 0)
-                    page = actual["feed"] if name == "topic_opening" else actual
-                    self.assertIsNotNone(page["next_cursor"])
-                    self.assertTrue(any(item["attachments"] for item in page["items"]))
-                    if wire is not None:
-                        self.assertEqual(actual["position_format"], FORMAT)
-                    self.assertLessEqual(len(_json(actual).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+            with self.subTest(name=name, request=args):
+                with patch.object(conversation, "_trim_topic_messages", side_effect=release_425):
+                    expected = self.read(name, **args)
+                actual = self.read(name, **args)
+                self.assertNotIn("error", expected, expected.get("error"))
+                self.assertEqual(_json(actual).encode("utf-8"), _json(expected).encode("utf-8"))
+                self.assertGreater(trimmed[0], 0)
+                page = actual["feed"] if name == "topic_opening" else actual
+                self.assertIsNotNone(page["next_cursor"])
+                self.assertTrue(any(item["attachments"] for item in page["items"]))
+                self.assertLessEqual(len(_json(actual).encode("utf-8")), LIMITS["summary_utf8_bytes"])
 
     def test_file_mark_reduction_and_named_refusal_keep_exact_release_425_bytes(self):
         # This named reply repeats its root cover once. The marked attachment

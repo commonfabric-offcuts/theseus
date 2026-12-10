@@ -268,6 +268,10 @@ Reads:
   `placed`, `name` (`{text, by, at_ms}`, with `minted: true` for a minted
   name, or null) and `joined`
   (`{into, by, at_ms}` or null), each with its revision.
+  For readers that request `root-table-v1`, the response budget counts each
+  retained dossier position once, including its cover. Named reads return all
+  requested messages or refuse the batch. The page can retry an oversized
+  batch in smaller groups and keeps the same admission checks.
 - `message_acts {topic_id, cursor?, limit?}` pages the topic's messages that
   have any act, newest first, with `version`, the newest act the reader hears
   of. The page reads it when an `acts` change arrives.

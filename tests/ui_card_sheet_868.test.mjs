@@ -95,14 +95,16 @@ async function sheet(t) {
   const dialog=doc.byId('new-message-sheet');dialog.close=()=>{dialog.open=false;};dialog.show=dialog.showModal=()=>{dialog.open=true;};
   const pages=[];
   const s=new NotebookSheet({doc,fullHref:()=>'/p',openStack:async()=>true,goBack(){},feed:{topicId:'t',read:async()=>({items:[],next_cursor:null}),open(){}},
-    make:(id,host)=>{const page={item:id,host,mode:'cards',text:doc.createElement('textarea'),sheetTitle:doc.createElement('span'),views:doc.createElement('div'),draft:doc.createElement('button'),more:doc.createElement('button'),pageNotice:doc.createElement('p'),status:doc.createElement('p'),bar:doc.createElement('div'),count:doc.createElement('span'),list:doc.createElement('ol'),load:async()=>true,show(){},paint(){},close(){},writing:{journalPending:false,flush:async()=>{}}};
+    make:(id,host,header)=>{const page={item:id,host,header,mode:'cards',text:doc.createElement('textarea'),views:doc.createElement('div'),draft:doc.createElement('button'),more:doc.createElement('button'),pageNotice:doc.createElement('p'),status:doc.createElement('p'),bar:doc.createElement('div'),count:doc.createElement('span'),list:doc.createElement('ol'),keys:doc.createElement('div'),listening:new AbortController(),load:async()=>true,show(){},paint(){},close(){},writing:{journalPending:false,flush:async()=>{}}};
       page.status.setAttribute('role','status');page.status.textContent='Saved to Theseus';page.bar.className='deck-bar';page.list.className='deck-cards';host.append(page.bar,page.list);pages.push(page);return page;}});
   t.after(()=>s.retire());await s.open('one');return {s,doc,pages};
 }
 test('868 only title and glyphs stay outside the active page scroller in modal and docked modes',async t=>{
   const {s,pages}=await sheet(t),page=pages[0],head=s.title.parentElement;
   assert.deepEqual(head.children,[s.title,s.saved,s.renameButton,s.starButton]);
-  assert.deepEqual(s.actions.children,[s.newButton,s.dockButton,page.more,s.closer]);
+  const actions = [s.newButton, s.dockButton, s.popButton, page.more, s.closer];
+  assert.equal(s.actions.children.length, actions.length);
+  assert.ok(s.actions.children.every((control, index) => control === actions[index]));
   for(const docked of [true,false]) {
     s.setDocked(docked);
     //1096 "Choose dossier…" leaves the page menu and NotebookDossiers has no caller.

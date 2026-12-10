@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 
-from . import machine_health
+from . import machine_health, queue_wake
 from .contract import Refusal, _json
 from .cover_echo import has_cover_steps, write_cover_steps
 from .cover_values import STANDS_CHARS, has_cover_words, stored_value
+from .delivery import _now_ms
 from .health import HEALTH_ACTOR, MINUTE_MS, RELEASE_GAP_MS
 from .release_chart import HEALTH_WARNING, RELEASE_STATUS, WAIT_WORDS, _schema_step, snapshot, update_stands
 from .releases import COMMIT, DEPLOYMENT_ORDER
@@ -87,6 +88,17 @@ class DayCover:
                                  + DEPLOYMENT_ORDER + " LIMIT 1").fetchone()
             self._day_cover_release = cached = (count, release)
         return cached[1]
+
+    def _day_cover_observed_release(self, db, runner, recorded):
+        routes = queue_wake._record(db, queue_wake.ROUTES_KEY)
+        if not routes or routes.get("runner_token") != runner["runner_token"] or not routes.get("live_revision"):
+            return None
+        # A web-only deploy can keep a runner that started on the preceding
+        # release. Only a newer acquisition can establish a code-only rollback.
+        if recorded is not None and runner["runner_started_ms"] <= recorded["deployed_ms"]:
+            return recorded
+        return db.execute("SELECT number,commit_sha,deployed_ms,source FROM releases WHERE commit_sha=?",
+                          (routes["live_revision"],)).fetchone()
 
     def _day_cover_pipeline(self, db, actor, workspace_id, *, steer=False):
         workspace = (self._steerer if steer else self._workspace)(db, actor, workspace_id)
@@ -256,6 +268,9 @@ class DayCover:
 
     def _day_cover_live_words(self, db, workspace, release, selection):
         now_steps, next_step = self._day_cover_forecast(db, workspace, selection)
+        runner = self._runner_state(db)
+        if runner["state"] == "running" and runner["lease_until_ms"] > _now_ms():
+            release = self._day_cover_observed_release(db, runner, release) or release
         last_gap = selection.get("last_gap")
         # A delayed landing refresh updates the forecast and keeps a later gap observation.
         newer_status = last_gap and last_gap[0] == release["number"] and last_gap[2]
@@ -346,6 +361,9 @@ class DayCover:
             chart = stands, asks
         self._write_day_cover(db, message, status, steps, workspace_id=workspace["id"],
                               chart=chart, chart_actor=selection["registered_by"])
+        if status is not None:
+            # A status written by the landing refresh gets checked against the next runner observation.
+            selection.pop("running_release", None)
         _save(db, workspace["id"], dict(selection, last_refresh=release["number"]))
         return {"status": "refreshed"}, []
 
@@ -361,7 +379,8 @@ class DayCover:
                 # The pending handoff is still retained for the next cover refresh.
                 pass
 
-    def _tick_day_cover(self, db, now, refused=0):
+    def _tick_day_cover(self, db, now, refused=0, *, runner):
+        self._day_cover_pruning = False
         row = db.execute("SELECT workspace_id FROM pipelines WHERE enabled=1 AND ships_in_releases=1").fetchone()
         if row is None:
             return
@@ -369,27 +388,35 @@ class DayCover:
         previous = _selection(db, workspace_id)
         if not previous.get("message_id") or self._closed(db, workspace_id):
             return
+        self._day_cover_pruning = True
         selection = dict(previous)
         disk = machine_health.disk_warning(machine_health.read(db), now, include_cleanup=True)
-        busy = None
-        if refused:
-            reads = "read" if refused == 1 else "reads"
-            busy = f"The database was briefly busy: {refused} {reads} turned away."
+        busy = "The database was busy in the past minute, so some pages may not have loaded." if refused else None
         warning = " ".join(words for words in (disk, busy) if words is not None)
-        release = self._day_cover_latest_release(db)
+        recorded = self._day_cover_latest_release(db)
+        running = self._day_cover_observed_release(db, runner, recorded)
+        release = running or recorded
+        changed_release = running is not None and running["number"] != selection.get("running_release")
+        rolled_back = running is not None and running["number"] != recorded["number"]
         last_gap = selection.get("last_gap")
         elapsed = 0 if release is None else now - release["deployed_ms"]
-        if elapsed <= RELEASE_GAP_MS and not warning and not selection.get("health_warning") and not last_gap:
+        gap_possible = elapsed > RELEASE_GAP_MS and not rolled_back
+        if not (changed_release or gap_possible or warning or selection.get("health_warning") or last_gap):
             return
         workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
         message = self._bound_day_cover(db, workspace, selection)
         if message is None:
             return
-        gap = self._release_gap(db, workspace_id, elapsed) if elapsed > RELEASE_GAP_MS else None
+        gap = self._release_gap(db, workspace_id, elapsed) if gap_possible else None
         status = None
         gap_due = gap is not None and (
             not last_gap or last_gap[0] != release["number"] or now - last_gap[1] >= GAP_INTERVAL_MS)
-        if gap_due:
+        if changed_release:
+            status = f"Release {running['number']} is Live."
+            selection["running_release"] = running["number"]
+            if rolled_back or (last_gap and last_gap[0] != running["number"]):
+                selection.pop("last_gap", None)
+        elif gap_due:
             recent_edit = db.execute(
                 "SELECT 1 FROM message_acts WHERE message_id=? AND kind='cover' AND owner='' AND at_ms>? AND actor_id<>? LIMIT 1",
                 (message["id"], now - EDIT_GRACE_MS, HEALTH_ACTOR),
@@ -411,14 +438,14 @@ class DayCover:
             self._write_day_cover(db, message, status, workspace_id=workspace_id, warning=warning)
         except Refusal:
             # A blocked cover backs off on the same cadence without holding the runner's lease.
-            if gap is not None and status is not None:
+            if gap_due and not changed_release and status is not None:
                 _save(db, workspace_id, dict(selection, last_gap=[release["number"], now, False]))
             return
         if warning:
             selection["health_warning"] = True
         else:
             selection.pop("health_warning", None)
-        if gap is not None and status is not None:
+        if gap_due and not changed_release and status is not None:
             selection["last_gap"] = [release["number"], now, True]
         if selection != previous:
             _save(db, workspace_id, selection)

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-"""Lossless response-local wire packing, after authoritative read selection (1271)."""
+"""Lossless response-local wire packing for authorized message rows."""
 
 FORMAT = "root-table-v1"
 
 
-def pack_positions(answer, args, *, byte_limit=None):
+def pack_positions(answer, args):
     if args.get("position_format") != FORMAT:
         return answer
     rows, positions = [], {}
@@ -23,12 +23,4 @@ def pack_positions(answer, args, *, byte_limit=None):
             del row["acts"]["cover"]
             row["acts"]["cover_ref"] = root
         rows.append(row)
-    packed = dict(answer, items=rows, position_format=FORMAT, positions=positions)
-    if byte_limit is not None:
-        # Keep selected rows/cursors and markers. A one-row table can cost more
-        # than the legacy shape; its overhead must not break the existing bound.
-        from .contract import _json
-        from .message_edit import plain
-        if len(_json(plain(packed)).encode("utf-8")) > byte_limit:
-            return answer
-    return packed
+    return dict(answer, items=rows, position_format=FORMAT, positions=positions)

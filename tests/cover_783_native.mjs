@@ -27,7 +27,7 @@ export function fixture783({seed, control, facts}) {
     // Both private actors are real synthetic members; the viewer is outside the pair.
     await act(topic, 'stack.name', ids.root, { name: 'Literal dossier 783' });
     await act(topic, 'stack.cover', ids.root, inputLF783(ids.answer));
-    await act(topic, 'stack.cover', ids.lone, { nature: 'Tracking', payload: { text: 'Singleton payload', message_id: ids.lone } });
+    await act(topic, 'stack.cover', ids.lone, { nature: 'Tracking', payload: { text: 'Singleton payload', message_id: ids.lone } }, 'aim-ux');
     await act(topic, 'message.star', ids.older, { starred: true }, facts.actor);
     for (const actor of ['fixture-other-person', 'aim-ux']) {
       const privateSource = await control({method:'agent_view', actor, name:'source', args:{source_ref:{kind:'message',id:ids.private}}});

@@ -10138,14 +10138,14 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       ['bareReply', { sender: 'aim-ux', reply_to: 'bare', addressees: [facts.actor], body: 'And its one reply.' }],
       ['lone', { sender: other, addressees: [facts.actor], body: 'A message on its own, with its answer in it: the lake opens in May.' }],
     ]);
-    const write = async (id, args, op) => {
-      const answer = await control({ method: 'stack_act', sender: other, kind: 'stack.cover', message_id: id, operation_id: `${topic}-${op}`, args });
+    const write = async (id, args, op, sender = other) => {
+      const answer = await control({ method: 'stack_act', sender, kind: 'stack.cover', message_id: id, operation_id: `${topic}-${op}`, args });
       assert.equal(answer.status, 'committed', JSON.stringify(answer));
       return answer.result;
     };
     await write(ids.root, { nature: 'Question', stands: 'Answered: the second weekend, with the lake open', waiting: [{ text: 'Book the cabin for that weekend?', default: 'booked on Friday if nothing is said' }],
       payload: { text: 'The second weekend', message_id: ids.answer, kind: 'answer' } }, 'cover');
-    await write(ids.lone, { nature: 'Question', stands: 'Answered in the message itself', payload: { text: 'The lake opens in May', message_id: ids.lone } }, 'lone');
+    await write(ids.lone, { nature: 'Question', stands: 'Answered in the message itself', payload: { text: 'The lake opens in May', message_id: ids.lone } }, 'lone', 'aim-ux');
     return ids;
   };
   // Item 769: source/whitespace assertions are separate from painted line geometry.
@@ -10418,7 +10418,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         assert.equal(answer.result.cover_revision, revision);
       };
       await write(ids.root, { nature: 'Question', stands: 'The long dossier stands answered', payload: { text: 'Reply 30 says it', message_id: ids.r30, kind: 'answer' } }, 'cover', 1);
-      await write(ids.other, { nature: 'Question', stands: 'The other dossier stands too', payload: { text: 'Its answer', message_id: ids.other } }, 'other', 1);
+      await write(ids.other, { nature: 'Question', stands: 'The other dossier stands too', payload: { text: 'Its answer', message_id: ids.otherReply } }, 'other', 1);
       const p = await open(topic, device, topic, ids.r34);
       const look = () => p.evaluate(`(()=>{const covers=[...document.querySelectorAll('#messages .dossier-cover')];
         return {roots:${JSON.stringify([ids.other, ids.root])}.filter(id=>document.querySelector('#messages [data-id='+JSON.stringify(id)+']')).length,

@@ -22,6 +22,11 @@ class TeamAgentCardWaitsCase(ReaderCase):
                               "reason": None if options else "This is a go-ahead."},
                          ]})
 
+    def deliver_preview(self, text):
+        root = self.post("A preview for review", actor="owner")
+        preview = self.post(text, reply_to=root, reply_without_quote="The preview delivers the requested work.")
+        return root, preview
+
     def team(self, actor="owner", **args):
         reply = self.store.view(actor, "workspace_team", {"workspace_id": "w1", **args})
         self.assertNotIn("error", reply, reply)
@@ -63,10 +68,10 @@ class TeamAgentCardWaitsCase(ReaderCase):
         other = self.ask("Check the release?", actor="agent-b")
         second = self.ask("Go ahead with the release?", go_ahead=True)
         self.ask("Question for somebody else", recipient="other-reader")
-        preview = self.post("A preview", divergence_reason="The preview is a separate dossier.")
+        _, preview = self.deliver_preview("A preview")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
         self.committed(self.command("stack.cover",
-                                    {"payload": {"text": "Review this preview", "kind": "preview", "message_id": preview},
+                                    {"nature": "Build", "payload": {"text": "Review this preview", "kind": "preview", "message_id": preview},
                                      "waiting": [{"text": "Review this preview", "default": "Wait for feedback", "message_id": preview}]},
                                     target={"message_id": cover["root_id"]},
                                     expected={"cover_revision": cover["cover_revision"]}, actor="agent-a"))
@@ -103,11 +108,82 @@ class TeamAgentCardWaitsCase(ReaderCase):
         self.assertNotIn("agent-a", waits())
         self.assertEqual(waits()["agent-b"]["first"]["ask_id"], other)
 
+    def test_archiving_a_dossier_quiets_the_payload_until_a_new_delivery_or_bring_back(self):
+        root = self.post("Check the cabin dates", actor="owner")
+        answer = self.post("The second weekend is clear", reply_to=root,
+                           reply_without_quote="The root describes the work.")
+
+        def write_payload(source, revision, kind):
+            self.committed(self.command("stack.cover", {
+                **({"nature": "Build"} if revision == 0 else {}),
+                "payload": {"text": "For your acceptance", "kind": kind, "message_id": source},
+                "waiting": [{"text": "Check the delivery", "default": "Wait for approval", "message_id": source}],
+            }, target={"message_id": root}, expected={"cover_revision": revision}, actor="agent-a"))
+
+        def check(count):
+            fields = {"questions": 0, "to_accept": count}
+            result = self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})
+            self.assertEqual(result["counts"]["wait_counts"], fields)
+            waits = self.team(workspace_waits=True).get("waiting_on_you", {})
+            self.assertEqual(waits.get("agent-a", {}).get("count", 0), count)
+
+        write_payload(answer, 0, "answer")
+        check(1)
+        seq = self.sql("SELECT seq FROM messages WHERE id=?", (answer,))[0][0]
+
+        def archive(through, revision):
+            self.committed(self.command("stack.aside", {"through": through}, target={"message_id": root},
+                                        expected={"aside_revision": revision}))
+
+        archive(seq, 0)
+        check(0)
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertEqual((cover["payload"]["message_id"], cover["payload"]["done"]), (answer, None))
+        archive(None, 1)
+        check(1)
+        archive(seq, 2)
+        check(0)
+
+        preview = self.post("A new preview", reply_to=root, reply_without_quote="New work on the same dates.")
+        write_payload(preview, 1, "preview")
+        check(1)
+        self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": preview},
+                                    expected={"thumb_revision": 0}))
+        check(0)
+
+    def test_trashed_dossier_keeps_its_payload_and_quiets_only_its_readers_wait(self):
+        root, preview = self.deliver_preview("A preview for acceptance")
+        self.committed(self.command("stack.cover", {
+            "nature": "Design",
+            "payload": {"text": "Review the preview", "kind": "preview", "message_id": preview},
+            "waiting": [{"text": "Review the preview", "default": "Wait", "message_id": preview}],
+        }, target={"message_id": root}, expected={"cover_revision": 0}, actor="agent-a"))
+
+        def counts():
+            topics = self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
+            topic = next(row for row in topics if row["id"] == "t1")
+            agents = self.team(topic_id="t1").get("waiting_on_you", {})
+            return topic["wait_counts"]["to_accept"], topic["cover_waiting"], agents.get("agent-a", {}).get("count", 0)
+
+        def trash(trashed, revision, actor="owner"):
+            self.committed(self.command("stack.trash", {"trashed": trashed},
+                target={"message_id": root}, expected={"trash_revision": revision}, actor=actor))
+
+        self.assertEqual(counts(), (1, 1, 1))
+        trash(True, 0, actor="agent-b")
+        self.assertEqual(counts(), (1, 1, 1))
+        trash(True, 0)
+        self.assertEqual(counts(), (0, 0, 0))
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertEqual((cover["payload"]["message_id"], cover["payload"]["done"]), (preview, None))
+        trash(False, 1)
+        self.assertEqual(counts(), (1, 1, 1))
+
     def test_payload_only_preview_counts_on_both_surfaces_and_clears_on_accept(self):
-        preview = self.post("A preview without a separate wait", divergence_reason="A separate preview.")
+        root, preview = self.deliver_preview("A preview without a separate wait")
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": preview})
         self.committed(self.command("stack.cover",
-                                    {"payload": {"text": "Review the preview", "kind": "preview", "message_id": preview}},
+                                    {"nature": "Build", "payload": {"text": "Review the preview", "kind": "preview", "message_id": preview}},
                                     target={"message_id": cover["root_id"]},
                                     expected={"cover_revision": cover["cover_revision"]}, actor="agent-a"))
 
@@ -115,7 +191,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
             return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]["waiting_by_author"]
 
         before = self.team(topic_id="t1")["waiting_on_you"]["agent-a"]
-        self.assertEqual(counts()["agent-a"], {"count": 1, "first": preview, "first_message_id": preview, "first_is_question": False, "wait_counts": {"questions": 0, "to_accept": 1}})
+        self.assertEqual(counts()["agent-a"], {"count": 1, "first": root, "first_message_id": preview, "first_is_question": False, "wait_counts": {"questions": 0, "to_accept": 1}})
         self.assertEqual((before["count"], before["first"]["kind"], before["first"]["message_id"]), (1, "preview", preview))
         day = self.store.view("owner", "workspace_team_agent_dossiers",
                               {"workspace_id": "w1", "topic_id": "t1", "actor_id": "agent-a"})
@@ -184,22 +260,22 @@ class TeamAgentCardWaitsCase(ReaderCase):
         with patch.object(self.store, "_check_ask_wait", return_value=None):
             legacy = self.post("Older question", intent="ask", addressees=["owner"],
                                divergence_reason="A separate question.")
-        payloads = [self.post(f"Preview {n}", divergence_reason="A separate preview.") for n in range(3)]
+        previews = [self.deliver_preview(f"Preview {n}") for n in range(3)]
         mixed_preview = self.post("A different agent's preview", actor="agent-b", reply_to=first,
                                   reply_without_quote="A preview for the same decision.")
         mixed_cover = self.store.view("agent-b", "dossier_cover", {"message_id": mixed_preview})
         self.committed(self.command("stack.cover",
             {"payload": {"text": "A second agent's preview", "kind": "preview", "message_id": mixed_preview}},
             target={"message_id": first}, expected={"cover_revision": mixed_cover["cover_revision"]}, actor="agent-b"))
-        for source in payloads:
+        for root, source in previews:
             cover = self.store.view("agent-a", "dossier_cover", {"message_id": source})
             self.committed(self.command("stack.cover",
-                {"payload": {"text": "For your approval", "kind": "preview", "message_id": source}},
-                target={"message_id": cover["root_id"]}, expected={"cover_revision": cover["cover_revision"]},
+                {"nature": "Build", "payload": {"text": "For your approval", "kind": "preview", "message_id": source}},
+                target={"message_id": root}, expected={"cover_revision": cover["cover_revision"]},
                 actor="agent-a"))
 
         self.committed(PipelineCase.on(self, ships_in_releases=True))
-        shipped = PipelineCase.add(self, "Ship a preview", size="small", sources=[{"message_id": payloads[0]}])
+        shipped = PipelineCase.add(self, "Ship a preview", size="small", sources=[{"message_id": previews[0][1]}])
 
         def check(questions, accepts):
             split = {"questions": questions, "to_accept": accepts}
@@ -245,7 +321,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
         })["recorded"])
         check(2, 2)
         listing = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
-        released = next(row for row in listing if row["root_id"] == payloads[0])
+        released = next(row for row in listing if row["root_id"] == previews[0][0])
         self.assertEqual((released["waits"], released["stage"]), (False, "Live in Release 9"))
         for ask in (first, second):
             self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": ask},

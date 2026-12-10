@@ -84,7 +84,7 @@ class TeamOutputCase(unittest.TestCase):
         revision = self.store.view("agent-a", "dossier_cover", {"message_id": mid})["cover_revision"]
         cover = self.write("stack.cover",
                            {"nature": "Build", "payload": {"text": "A result", "message_id": mid, "kind": "answer"}},
-                           {"message_id": mid}, {"cover_revision": revision})
+                           {"message_id": mid}, {"cover_revision": revision}, actor="owner")
         result = self.calendar(("agent-a", "agent-b"))
         for day, expected in (("2026-12-05", 0), ("2026-12-06", 1), ("2026-12-07", 3), ("2026-12-08", 0)):
             self.assertEqual(result["agent-a"][day]["output_count"], expected, day)
@@ -193,7 +193,7 @@ class TeamOutputCase(unittest.TestCase):
         mid = self.write("message.post", {"body": "File", "attachments": [{"id": media_id}]}, {"topic_id": "t1"})["message_id"]
         cover = self.store.view("agent-a", "dossier_cover", {"message_id": mid})
         result = self.write("stack.cover", {"nature": "Build", "payload": {"text": "A result", "message_id": mid, "kind": "answer"}},
-                            {"message_id": mid}, {"cover_revision": cover["cover_revision"]})
+                            {"message_id": mid}, {"cover_revision": cover["cover_revision"]}, actor="owner")
         first = self.history(limit=1)
         row, = first["outputs"]
         self.assertEqual(row["kind"], "file")
@@ -298,7 +298,8 @@ class TeamOutputCase(unittest.TestCase):
 
     def test_visible_results_continue_past_small_file_and_payload_lookups(self):
         self.create_topic()
-        private_topic = self.write("workspace.create", {"id": "private", "title": "Private"}, {})["conversation_id"]
+        private_topic = self.write("workspace.create", {"id": "private", "title": "Private", "team": ["agent-b"]},
+                                   {})["conversation_id"]
         self.page("first", "Earlier page", at=NOW - 1000)
         media_id, _ = self.publish_file()
 
@@ -308,7 +309,7 @@ class TeamOutputCase(unittest.TestCase):
             current = self.store.view("agent-a", "dossier_cover", {"message_id": mid})
             self.write("stack.cover", {"nature": "Build",
                                       "payload": {"text": f"Payload {count}", "message_id": mid, "kind": "answer"}},
-                       {"message_id": mid}, {"cover_revision": current["cover_revision"]})
+                       {"message_id": mid}, {"cover_revision": current["cover_revision"]}, actor="agent-b")
             return mid
 
         with construction_batch(self.path):
