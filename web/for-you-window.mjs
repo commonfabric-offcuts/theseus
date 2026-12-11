@@ -932,16 +932,7 @@ export class ForYouWindow {
   drawRow(item) {
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
-    const asker = nameOf(wait.author_id) ?? '';
-    const pill = node(doc, 'span', 'for-you-agent', asker);
-    // Keep the first fourteen visible characters independent of the ellipsized tail.
-    let length = 0;
-    for (const { index } of askerCharacters.segment(asker)) {
-      if (length++ < 14) continue;
-      pill.textContent = asker.slice(0, index);
-      pill.append(node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
-      break;
-    }
+    const pill = node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
     const color = this.colorOf(wait.author_id);
     if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
     const dot = node(doc, 'span', 'for-you-dot');
@@ -953,6 +944,17 @@ export class ForYouWindow {
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
+    if (!release) {
+      // Keep fourteen visible characters separate from the ellipsized tail.
+      const asker = pill.textContent;
+      let length = 0;
+      for (const { index } of askerCharacters.segment(asker)) {
+        if (length++ < 14) continue;
+        pill.textContent = asker.slice(0, index);
+        pill.append(node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
+        break;
+      }
+    }
     const entry = { item, element, result: false };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
