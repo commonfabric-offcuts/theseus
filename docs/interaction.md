@@ -457,28 +457,28 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
+- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
   or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
   focused row or its selected set. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the right
-  rail’s Open dossiers section, press ⇧↓ on its feed title to select that
-  row and the next.
+  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  on its feed title to select that row and the next.
 - **Put a dossier aside.** On a laptop, swipe right with two fingers on
   its title in the feed. The dossier archives as the swipe passes 80 pixels
   across. On a phone, swipe the title at least 80 pixels to the right and
-  lift. Rows in Open dossiers swipe right too, on either device. A kept
+  lift. Rows in the Dock swipe right too, on either device. A closed
   row only flashes.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
-  Keep in Open dossiers is available in the dossier tools and on the
-  message hover bar, with or without a star. Back to feed on a kept row in
-  Open dossiers restores it. ⌘Z undoes the last action. In the Reader the archive button beside the star
-  is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
+  ✕ Close is the last control in the dossier tools and on the message hover
+  bar, with or without a star. It is also available in the dossier's ⋯ menu.
+  Back to feed on a closed row in the Dock restores it. ⌘Z undoes the last
+  action. In the Reader the archive button beside the star is the same act,
+  labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). Your own replies leave it there; a new reply from
   someone else brings it back. Other messages still swipe to fold individually.
   In a topic, an archived dossier with any starred message stays listed
-  under Open dossiers. Removing the last star moves it to Archived if it
+  in the Dock. Removing the last star moves it to Archived if it
   was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
@@ -525,8 +525,8 @@ rule above. (`web/arrow-reach.mjs`)
   at the page's end.
   On a message's bar ← and → move along its buttons, and ↑ and ↓ go on to the
   message above or below, as from the message. On a dossier's title bar glyphs
-  ← and → move along the title bar, from ⋯ to Keep in Open dossiers, Reply and the
-  chevron, and past its end on to the pane beside; ↑ and ↓ stay the messages'
+  ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
+  Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
 - **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that
