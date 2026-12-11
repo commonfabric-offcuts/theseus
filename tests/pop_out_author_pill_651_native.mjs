@@ -96,7 +96,7 @@ try {
       await card.getByRole('button', { name: 'Agent view ›', exact: true }).click();
       await page.locator('[data-agent-view="agent-a"]').waitFor();
       await card.waitFor({ state: 'detached' });
-      await page.getByRole('button', { name: '‹ Feed', exact: true }).last().click();
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
 
       const latest = await fixture.control({ method: 'agent-card-written-waits' });
       await pill.click();

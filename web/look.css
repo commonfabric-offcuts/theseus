@@ -140,6 +140,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   --count-ink-dark: #d0d0d0;
   --count-bg: var(--count-bg-dark);
   --count-ink: var(--count-ink-dark);
+  --black-tab-selected-fill: #262626;
+  --black-tab-selected-edge: #737373;
   --stack-folder: #1b1b1b;
   --stack-folder-deep: #262626;
   --stack-folder-ink: #ececec;
@@ -212,12 +214,28 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     background-color: var(--chip-fill);
     border-color: var(--chip-edge);
   }
-  :is(button.primary, button[role=tab][aria-selected=true]) {
-    background-color: #ececec;
-    border-color: #ececec;
-    color: #000;
+  button.topic-header-tab {
+    border: 0;
+    background-color: transparent;
+    color: #8e8e8e;
+    &[aria-selected=true] { color: #ececec; }
+    &[aria-selected=true]::after { background-color: #ececec; }
   }
-  button[role=tab]:not([aria-selected=true]) { background-color: #1b1b1b; }
+  button[role=tab]:not(.topic-header-tab) {
+    background-color: transparent;
+    &[aria-selected=true] {
+      background-color: var(--black-tab-selected-fill);
+      border: 1px solid var(--black-tab-selected-edge);
+      color: #ececec;
+    }
+  }
+  button.primary {
+    background-color: #1b1b1b;
+    border-color: transparent;
+    box-shadow: inset 0 0 0 1.5px #ececec;
+    color: #ececec;
+  }
+  :is(.for-you-chip, .topic-header-wait) { --highlight-text: #f0cf8e; }
   .team-agent-card[data-card-look=agent] {
     --ink: #ececec;
     --muted: #b7b7b7;
