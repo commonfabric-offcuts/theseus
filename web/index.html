@@ -30,6 +30,7 @@
   <link rel="stylesheet" href="/paper-flight.css">
   <link rel="stylesheet" href="/archive-shelf.css">
   <link rel="stylesheet" href="/moved-dossiers.css">
+  <link rel="stylesheet" href="/card-design-picker.css">
   <script type="module" src="/look.mjs"></script>
   <script type="module" src="/app.mjs"></script>
 </head>
@@ -144,8 +145,11 @@
         <div class="compose-head">
           <button id="inline-who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this message"></button>
           <div class="save-status"><span id="inline-save-state" role="status" tabindex="-1"></span></div>
+          <div id="inline-design-mobile" class="design-picker-mobile" hidden></div>
+          <div id="inline-design-options" class="design-picker" aria-label="Card designs" role="group" hidden></div>
           <div class="compose-actions">
             <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
+            <button id="inline-design" type="button" class="design-picker-toggle" aria-pressed="false" aria-controls="inline-design-options" hidden>✦ Design</button>
             <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>
           </div>
           <div class="review-chips"><div id="inline-pending" class="pending-submissions" aria-label="Submitted writing"></div><button id="inline-review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
@@ -215,6 +219,7 @@
         </div>
         <span id="inline-writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
       </section>
+      <aside id="inline-design-preview" class="design-picker-beside" aria-label="Selected card design" hidden></aside>
       </dialog>
       </section>
       <div id="message-windows" aria-label="Floating windows"></div>
