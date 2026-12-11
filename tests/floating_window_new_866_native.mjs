@@ -22,6 +22,8 @@ try {
     return receipt.result.message_id;
   };
   const root = await send('root', { sender: 'person', whole_topic: true, body: 'The workshop agenda.' });
+  const secondRoot = trigger === 'multiple'
+    ? await send('second-root', { sender: 'person', whole_topic: true, body: 'The rehearsal agenda.' }) : null;
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
   const faults = [], read = [];
@@ -35,60 +37,103 @@ try {
   await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
   await page.goto(origin + '/?topic=' + topic);
   await page.locator('body[data-ready=true]').waitFor();
-  const source = page.locator(`#messages .message-card[data-id="${root}"]`);
-  await source.hover();
-  await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
-  const panel = page.locator(`[data-window-message="${root}"]`);
-  const title = panel.locator('.message-window-title');
-  await title.press('Enter');
-  assert.equal(await panel.getAttribute('data-folded'), 'true');
-  const arrival = await send('arrival', { sender: agent, join: true, reply_to: root, addressees: [actor],
-    reply_without_quote: 'This update applies to the whole agenda.', body: 'The rehearsal starts at noon.' });
-  const entry = panel.locator(`[data-floating-entry][data-id="${arrival}"]`);
-  const card = panel.locator(`.message-card[data-id="${arrival}"]`);
-  await entry.waitFor({ state: 'attached' });
-  await panel.getByText('↩ 1', { exact: true }).waitFor();
+  const popFolded = async id => {
+    const source = page.locator(`#messages .message-card[data-id="${id}"]`);
+    await source.hover();
+    await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
+    const panel = page.locator(`[data-window-message="${id}"]`);
+    const title = panel.locator('.message-window-title');
+    await title.press('Enter');
+    assert.equal(await panel.getAttribute('data-folded'), 'true');
+    return { id, panel, title };
+  };
+  const first = await popFolded(root);
+  const second = secondRoot && await popFolded(secondRoot);
+  const pending = new Map();
+  for (const [position, window] of [first, second].filter(Boolean).entries()) {
+    const arrival = await send('arrival-' + position, { sender: agent, join: true, reply_to: window.id,
+      addressees: [actor], reply_without_quote: 'This update applies to the whole agenda.',
+      body: position ? 'The rehearsal is in the side room.' : 'The rehearsal starts at noon.' });
+    const entry = window.panel.locator(`[data-floating-entry][data-id="${arrival}"]`);
+    await entry.waitFor({ state: 'attached' });
+    await window.panel.getByText('↩ 1', { exact: true }).waitFor();
+    pending.set(arrival, { ...window, entry, revision: 1, card: window.panel.locator(`.message-card[data-id="${arrival}"]`) });
+  }
+  const [initial] = pending.values();
+  const { title, panel, entry } = initial;
+  if (trigger === 'dossier' && look === 'black') {
+    const [id] = pending.keys();
+    const source = await control({ method: 'agent_view', actor: agent, name: 'source',
+      args: { source_ref: { kind: 'message', id } } });
+    assert.ok(source.body.includes('The rehearsal starts at noon.'));
+    const edit = await control({ method: 'agent_edit', sender: agent, message_id: id, revision: 1,
+      operation_id: topic + '-correct-arrival',
+      body: source.body.replace('The rehearsal starts at noon.', 'The rehearsal starts at one.') });
+    assert.equal(edit.status, 'committed', JSON.stringify(edit));
+    initial.revision = 2;
+    await initial.card.locator('.message-preview').filter({ hasText: 'The rehearsal starts at one.' }).waitFor({ state: 'attached' });
+  }
   const before = {
     header: await title.getAttribute('aria-label'),
     cardNew: await entry.locator('.cover-window-new-label:not([hidden])').count(),
     folded: await panel.getAttribute('data-folded'),
-    read: read.some(seen => seen?.[arrival]),
+    read: read.some(seen => [...pending.keys()].some(id => seen?.[id])),
   };
-  await page.screenshot({ path: join(output, engine + '-' + look + '-folded.png') });
-  await writeFile(join(output, engine + '-' + look + '.json'), JSON.stringify(before, null, 2) + '\n');
+  const label = [engine, look, trigger].join('-');
+  await page.screenshot({ path: join(output, label + '-folded.png') });
+  const record = facts => writeFile(join(output, label + '.json'), JSON.stringify(facts, null, 2) + '\n');
+  await record({ before });
   assert.deepEqual(before, { header: 'Expand message window · 1 new', cardNew: 1, folded: 'true', read: false });
 
   const chosen = trigger === 'dossier' ? '#messages .stack-new-action:visible' : '.new-below:visible, .new-above:visible';
   const signal = page.locator(chosen).first();
-  await signal.waitFor();
-  const spoken = await signal.getAttribute('aria-label') ?? await signal.textContent();
-  const position = await page.evaluate(() => scrollY);
-  const readArrival = page.waitForResponse(async response => {
-    const request = response.request();
-    if (!request.url().endsWith('/api/command') || request.method() !== 'POST') return false;
-    const command = request.postDataJSON();
-    if (command.kind !== 'topic.read_through' || command.args.seen_revisions?.[arrival] !== 1) return false;
-    const receipt = await response.json();
-    return receipt.status === 'committed' && receipt.result?.seen_revisions?.[arrival] === 1;
-  });
-  await signal.click();
-  try {
-    await card.and(page.locator('.waiting-landing:focus')).waitFor();
-  } catch (error) {
-    const state = await page.evaluate(() => ({
-      active: document.activeElement?.outerHTML.slice(0, 260),
-      folded: [...document.querySelectorAll('.message-window')].map(node => node.dataset.folded),
-      scrollY, pending: [...document.querySelectorAll('.new-above, .new-below, .stack-new-action')]
-        .map(node => [node.getClientRects().length > 0, node.textContent]),
-    }));
-    throw Error(JSON.stringify({ chosen, spoken, position, state, read, faults }), { cause: error });
+  let order = [...pending.keys()];
+  if (second) {
+    await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
+    await page.waitForFunction(() => document.querySelector('#messages').getBoundingClientRect().bottom <= innerHeight + 1);
+    const references = await page.locator('#messages [data-window-reference=reply]').evaluateAll(nodes =>
+      nodes.map(node => node.dataset.id));
+    order = references.filter(id => pending.has(id));
+    assert.equal(order.length, pending.size);
+    await signal.filter({ hasText: /^↑ 2 new$/ }).waitFor();
   }
-  assert.equal(await panel.getAttribute('data-folded'), 'false');
-  assert.equal(await page.evaluate(() => scrollY), position, 'the feed stays at its reading place');
-  await readArrival;
-  await entry.locator('.cover-window-new-label:not([hidden])').waitFor({ state: 'hidden' });
-  assert.ok(read.some(seen => seen?.[arrival]), 'the shared read receipt includes the focused reply');
+  const landings = [];
+  for (const arrival of order) {
+    const target = pending.get(arrival);
+    await signal.waitFor();
+    const spoken = await signal.getAttribute('aria-label') ?? await signal.textContent();
+    const position = await page.evaluate(() => scrollY);
+    const readArrival = page.waitForResponse(async response => {
+      const request = response.request();
+      if (!request.url().endsWith('/api/command') || request.method() !== 'POST') return false;
+      const command = request.postDataJSON();
+      if (command.kind !== 'topic.read_through' || command.args.seen_revisions?.[arrival] !== target.revision) return false;
+      const receipt = await response.json();
+      return receipt.status === 'committed' && receipt.result?.seen_revisions?.[arrival] === target.revision;
+    }).then(() => null, error => error);
+    await signal.click();
+    try {
+      await target.card.and(page.locator('.waiting-landing:focus')).waitFor();
+    } catch (error) {
+      const state = await page.evaluate(() => ({
+        active: document.activeElement?.closest('[data-id]')?.dataset.id,
+        folded: [...document.querySelectorAll('.message-window')].map(node => node.dataset.folded),
+        scrollY, pending: [...document.querySelectorAll('.new-above, .new-below, .stack-new-action')]
+          .map(node => [node.getClientRects().length > 0, node.textContent]),
+      }));
+      throw Error(JSON.stringify({ chosen, spoken, position, state, order, arrival, read, faults }), { cause: error });
+    }
+    assert.equal(await target.panel.getAttribute('data-folded'), 'false');
+    const y = await page.evaluate(() => scrollY);
+    assert.equal(y, position, 'the feed stays at its reading place when the New count changes');
+    const readError = await readArrival;
+    if (readError) throw readError;
+    await target.entry.locator('.cover-window-new-label:not([hidden])').waitFor({ state: 'hidden' });
+    assert.ok(read.some(seen => seen?.[arrival]), 'the shared read receipt includes the focused reply');
+    landings.push({ arrival, spoken, position, y, revision: target.revision });
+  }
   await signal.waitFor({ state: 'hidden' });
+  await record({ before, order, landings });
   assert.deepEqual(faults, []);
 } finally {
   await browser?.close();

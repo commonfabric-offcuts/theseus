@@ -2323,6 +2323,7 @@ function releaseTopArrivals(absorb = false) {
     anchorDepth--;
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
+  return true;
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
@@ -2440,11 +2441,9 @@ function jumpToNewAbove(list, entry) {
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
   if (messageWindows?.isMoved(id)) {
-    const card = messageWindows.land(id);
-    if (!card) return;
-    card.focus({ preventScroll: true });
-    lightWaitingCard(card);
-    if (card === document.activeElement) {
+    if (focusWindowArrival(id, card => !retired && topic === currentTopic &&
+        views.messages.get(id) === message && list.isConnected && !list.hidden &&
+        cardIn(messageEntries.get(id)) === card)) {
       newAbove.delete(id);
       newBelow.delete(id);
       paintNewAbove(); paintNewBelow();
@@ -2533,8 +2532,13 @@ function nextNewArrival(list) {
   // The feed can end before the document does, and the dock changes the
   // document height. Use the feed's bottom edge to choose the direction.
   const atEnd = !onAgents && list.getBoundingClientRect().bottom <= innerHeight + 1;
+  const windows = !onAgents && messageWindows?.hasWindows ? messageWindows : null;
   let below, visible, above;
   let count = 0, inWindow = false;
+  let first;
+  const rememberFirst = (arrival, direction, upper = false) => {
+    if (windows && (!first || arrivalEarlier(arrival, first.arrival))) first = { arrival, direction, upper };
+  };
   for (const id of newBelow.keys()) {
     const entry = messageEntries.get(id), item = views.messages.get(id);
     const readingHere = newBelow.get(id)?.revision === revisionOf(item);
@@ -2543,16 +2547,18 @@ function nextNewArrival(list) {
       continue;
     }
     if (onAgents && newAbove.has(id)) continue;
-    if (!onAgents && messageWindows?.isMoved(id)) inWindow = true;
+    if (windows?.isMoved(id)) inWindow = true;
     count++;
     const arrival = arrivalPosition(id, item, entry, !onAgents), { box } = arrival;
-    if (!onAgents && (atEnd || box.top < top - 1)) {
+    const isAbove = !onAgents && (atEnd || box.top < top - 1);
+    rememberFirst(arrival, isAbove ? 'above' : 'below');
+    if (isAbove) {
       if (!above || !arrivalEarlier(arrival, above)) above = arrival;
     } else if (onAgents || box.bottom > innerHeight) {
       if (!below || arrivalEarlier(arrival, below)) below = arrival;
     } else if (!visible || arrivalEarlier(arrival, visible)) visible = arrival;
   }
-  const windowAbove = !onAgents && messageWindows?.hasWindows && [...newAbove].some(id => messageWindows.isMoved(id));
+  const windowAbove = windows && [...newAbove].some(id => windows.isMoved(id));
   if (onAgents || (below || visible) && !inWindow && !windowAbove)
     return { arrival: below ?? visible, direction: 'below', count };
   let combined = 0, merged = false, upper = false;
@@ -2563,6 +2569,7 @@ function nextNewArrival(list) {
       merged = true;
       if (!newBelow.has(id)) combined++;
       const arrival = arrivalPosition(id, item, entry);
+      rememberFirst(arrival, 'above', true);
       if (!above || arrivalEarlier(above, arrival)) {
         above = arrival;
         upper = true;
@@ -2571,10 +2578,7 @@ function nextNewArrival(list) {
   }
   if (inWindow || windowAbove) {
     // Each window card keeps its reading position in the feed by its reference.
-    const first = [above, visible, below].filter(Boolean)
-      .reduce((oldest, arrival) => !oldest || arrivalEarlier(arrival, oldest) ? arrival : oldest, null);
-    return { arrival: first, direction: first === above ? 'above' : 'below',
-      count: newBelow.size + combined, merged, upper: first === above && upper };
+    return { ...first, count: newBelow.size + combined, merged };
   }
   return { arrival: above, direction: 'above', count: newBelow.size + combined, merged, upper };
 }
@@ -2596,6 +2600,23 @@ function setNewArrivalRoom(room) {
     else main.style.removeProperty('--arrival-room');
     newBelowRoom = room;
   }
+}
+
+function arrivalFocused(card, body, top) {
+  const box = card.getBoundingClientRect();
+  return box.height > 0 && box.top >= top - 1 && card.contains(document.activeElement) &&
+    screenExposes({ left: box.left, right: box.right, top: box.top, bottom: box.top + 1, height: 1 },
+      body, floatingReadingPanels(), top);
+}
+
+function focusWindowArrival(id, current) {
+  const card = messageWindows.land(id);
+  const body = card?.closest('.message-window-body');
+  if (!body || !current(card)) return false;
+  card.focus({ preventScroll: true });
+  lightWaitingCard(card);
+  const top = Math.max(0, body.getBoundingClientRect().top + body.clientTop);
+  return current(card) && arrivalFocused(card, body, top);
 }
 
 function jumpToNewArrival(list) {
@@ -2624,20 +2645,8 @@ function jumpToNewArrival(list) {
     const present = messageEntries.get(id);
     return current() && present?.isConnected && cardIn(present) === card;
   };
-  const arrived = (card, body, top) => {
-    const box = card.getBoundingClientRect();
-    return box.height > 0 && box.top >= top - 1 && card.contains(document.activeElement) &&
-      screenExposes({ left: box.left, right: box.right, top: box.top, bottom: box.top + 1, height: 1 },
-        body, floatingReadingPanels(), top);
-  };
   if (messageWindows?.isMoved(id)) {
-    const card = messageWindows.land(id);
-    const body = card?.closest('.message-window-body');
-    if (!body || !currentCard(card)) return;
-    card.focus({ preventScroll: true });
-    lightWaitingCard(card);
-    const top = Math.max(0, body.getBoundingClientRect().top + body.clientTop);
-    if (arrived(card, body, top)) clearArrival();
+    if (focusWindowArrival(id, currentCard)) clearArrival();
     paintNewBelow();
     return;
   }
@@ -2668,7 +2677,7 @@ function jumpToNewArrival(list) {
     if (newBelowJump !== jump) return;
     began ??= now;
     if (currentCard(card) && list.contains(card) && drawn(list, id)) {
-      if (Math.abs(window.scrollY - destination) <= 1 && arrived(card, null, readingFeedTop())) {
+      if (Math.abs(window.scrollY - destination) <= 1 && arrivalFocused(card, null, readingFeedTop())) {
         clearArrival();
       } else if (now - began < 1000) {
         requestAnimationFrame(settle);
@@ -2819,23 +2828,24 @@ function afterRecordArrival(saved) {
   for (const root of saved.roots) for (const id of state.arrivalFolds.get(root)?.ids ?? []) {
     if (!saved.prior.has(id)) folded.add(id);
   }
-  const arrivals = [...saved.ids].flatMap(id => {
+  const feedArrivals = [];
+  for (const id of saved.ids) {
     const item = views.messages.get(id), entry = messageEntries.get(id);
-    return item && item.author_id !== bootstrap.actor && entry?.isConnected &&
-      (messageWindows?.isMoved(id) || drawn(list, id)) ? [entry] : [];
-  });
-  const newest = arrivals.filter(entry => !messageWindows?.isMoved(entry.dataset.id))
-    .sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
+    if (!item || item.author_id === bootstrap.actor || !entry?.isConnected) continue;
+    if (messageWindows?.isMoved(id)) {
+      // An ordinary arrival in the same paint can auto-follow. Window
+      // arrivals still need a feed offer while that thread stays folded.
+      if (!newAbove.has(id) && !newBelow.has(id) && dossierForYou(item)) newBelow.set(id, null);
+    } else if (drawn(list, id)) feedArrivals.push(entry);
+  }
+  const newest = feedArrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
   const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
-    for (const entry of arrivals) {
-      const id = entry.dataset.id, item = views.messages.get(id);
-      if (!item || newAbove.has(id) || messageEntries.get(id) !== entry) continue;
-      const floating = messageWindows?.isMoved(id);
-      const offer = floating ? dossierForYou(item) : list.contains(entry) && drawn(list, id) &&
-        (topicAgents || entry === covered || entry.getBoundingClientRect().bottom > innerHeight);
-      if (offer) {
+    for (const entry of feedArrivals) {
+      const id = entry.dataset.id;
+      if (newAbove.has(id) || messageEntries.get(id) !== entry || !list.contains(entry) || !drawn(list, id)) continue;
+      if (topicAgents || entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
         if (!newBelow.has(id)) newBelow.set(id, null);
       }
     }
@@ -4277,16 +4287,23 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   const authority = { authority_id: registry.runtime.current.authority_id, authority_epoch: registry.runtime.current.authority_epoch };
   const current = () => selection === dossierNewSelection && epoch === listAccessEpoch && topic?.id === topicId && !topicUnavailable && !registry.disposed &&
     !authorityReviewPending() && !$('reader').open && !$('main').inert && document.visibilityState === 'visible' && document.hasFocus();
-  // New explicitly chooses a reading destination, including arrivals waiting
-  // above this dossier. Rebuild its current stack before selecting the newest.
-  releaseTopArrivals();
-  // Use the current stack, not a header closure from before a join or a read.
-  const now = stackState($('messages')).stacks.find(each => each.id === stack.id);
+  // Resolve the current dossier rather than the version captured by the header.
+  const findDossier = () => stackState($('messages')).stacks.find(each => each.id === stack.id);
+  const selectNew = dossier => {
+    const fresh = messageWindows?.hasWindows ? [dossier.head, ...dossier.replies].filter(unread) : null;
+    return fresh?.some(item => messageWindows.isMoved(item.id))
+      ? fresh.reduce((first, item) => item.seq < first.seq ? item : first)
+      : newestNew(dossier, unread);
+  };
+  let now = findDossier();
   if (!now) return;
-  const fresh = messageWindows?.hasWindows ? [now.head, ...now.replies].filter(unread) : null;
-  const selected = fresh?.some(item => messageWindows.isMoved(item.id))
-    ? fresh.reduce((first, item) => item.seq < first.seq ? item : first)
-    : newestNew(now, unread);
+  let selected = selectNew(now);
+  // Feed landings also admit arrivals held above the visible page.
+  if ((!selected || !messageWindows?.isMoved(selected.id)) && releaseTopArrivals()) {
+    now = findDossier();
+    if (!now) return;
+    selected = selectNew(now);
+  }
   if (!selected) { await checkDossierNew($('messages'), now, mark); return; }
   const item = views.messages.get(selected.id);
   if (!item) return;

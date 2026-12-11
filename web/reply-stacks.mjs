@@ -1454,13 +1454,19 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const repliers = head.repliers.length ? piece('repliers', () => element(doc, 'span', 'stack-repliers')) : null;
   if (repliers) detailText(repliers, ` · ${head.repliers.map(nameOf).join(', ')}`);
   const checking = state.checking.get(stack.id);
-  const forYou = state.headerUnread ? [stack.head, ...stack.replies].filter(state.headerUnread).length : null;
+  const cards = [stack.head, ...stack.replies];
+  const forYouCards = state.headerUnread ? cards.filter(state.headerUnread) : null;
+  const forYou = forYouCards?.length ?? null;
   const newMark = (className, words) => {
     const mark = checking?.node ?? piece(className, () => act('new', className + ' stack-new-action', undefined, 'Open and read the newest new message'));
     detailText(mark, words);
     mark.setAttribute('role', 'button'); mark.tabIndex = 0;
+    const windowNew = state.on?.floatingEntry &&
+      (forYouCards ?? cards).some(item => (forYouCards || unread(item)) && state.on.floatingEntry(item.id));
+    const order = windowNew ? 'next' : 'newest';
+    mark.title = `Open and read the ${order} new message`;
     mark.setAttribute('aria-label', checking ? 'Checked; no new messages'
-      : forYou !== null ? 'Open and read the newest message for you' : 'Open and read the newest new message');
+      : forYou !== null ? `Open and read the ${order} message for you` : mark.title);
     // Binding is refreshed independently of DOM identity. Retired controls
     // cannot act, and current owners still decide permission/refusal.
     mark.onclick = event => {
