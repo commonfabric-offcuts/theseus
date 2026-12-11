@@ -1680,7 +1680,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 @media(max-width:760px),(hover:none),(pointer:coarse){
   .stack-tools>.message-pop-out{display:none}
 }
-[data-touch-card-tools] .stack-tools>.message-pop-out{display:none}
+[data-touch-card-tools] :is(.stack-tools>.message-pop-out,.cover-window-tools>.cover-pop-out){display:none}
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* Contain at the surface edge. Clipped text inside a window must pass the
    wheel up to its scrollable body. The inline Reader belongs to the feed. */

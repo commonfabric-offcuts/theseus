@@ -79,26 +79,35 @@ try {
         await pop.scrollIntoViewIfNeeded();
         assert.equal(await page.evaluate(() => matchMedia('(hover:hover) and (pointer:fine)').matches), true);
         const cdp = await context.newCDPSession(page);
-        const touchPop = async () => {
-          await pop.focus();
-          const box = await pop.boundingBox();
+        const touchPop = async (button, fallback) => {
+          await button.focus();
+          const box = await button.boundingBox();
           assert.ok(box);
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{
             x: box.x + box.width / 2, y: box.y + box.height / 2,
           }] });
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
           assert.equal(await page.locator('html[data-touch-card-tools]').count(), 1);
-          assert.equal(await pop.isVisible(), false);
+          assert.equal(await button.isVisible(), false);
           assert.equal(await panel.count(), 0);
-          const replyButton = covered.getByRole('button', { name: 'Ask about this dossier' });
-          assert.equal(await replyButton.evaluate(el => document.activeElement === el), true);
+          assert.equal(await fallback.evaluate(el => document.activeElement === el), true);
         };
+        const replyButton = covered.getByRole('button', { name: 'Ask about this dossier' });
+        const sheet = page.locator(`[data-cover-window-source="${root}"]`);
+        const coverPop = sheet.getByRole('button', { name: 'Pop out cover', exact: true });
+        const coverMore = sheet.locator('.message-window-more');
         try {
-          await touchPop();
+          await touchPop(pop, replyButton);
           await page.keyboard.press('Tab');
           await pop.waitFor();
           assert.equal(await page.locator('html[data-touch-card-tools]').count(), 0);
-          await touchPop();
+          await coverPop.scrollIntoViewIfNeeded();
+          await page.mouse.move(30, 90);
+          await touchPop(coverPop, coverMore);
+          assert.equal(await pop.isVisible(), false);
+          const coverArea = await sheet.boundingBox();
+          await page.screenshot({ path: join(output, 'cover-pop-out-after-touch.png'),
+            clip: { x: coverArea.x, y: coverArea.y, width: coverArea.width, height: coverArea.height } });
         } finally { await cdp.detach(); }
         await page.mouse.move(35, 400);
         await covered.getByRole('button', { name: 'Ask about this dossier' }).hover();

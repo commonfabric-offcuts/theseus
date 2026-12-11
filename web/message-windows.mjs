@@ -462,7 +462,7 @@ export class MessageWindows {
       const pop = element(this.doc, 'button', 'stack-tool cover-pop-out message-pop-out', '⧉');
       pop.title = 'Pop out (drag the header too)';
       pop.setAttribute('aria-label', 'Pop out cover');
-      pop.onclick = () => this.openCover(sheet);
+      pop.onclick = () => this.openCover(sheet, { opener: pop });
       const more = this.moreButton(rootId);
       more.classList.add('stack-tool');
       actions.append(pop, more);

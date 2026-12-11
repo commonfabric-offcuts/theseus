@@ -70,7 +70,7 @@ function pressOf(doc) {
 }
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
-const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out';
+const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
 export class MessageMenu {
   // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
@@ -102,7 +102,9 @@ export class MessageMenu {
       // One mode change covers the loaded cards and their floating copies.
       if (touch) {
         const pop = doc.activeElement?.closest?.(POP_OUT_TOOL);
-        const target = pop?.closest('.message-card') ?? pop?.parentElement.querySelector('[data-tool=reply]');
+        const target = pop?.closest('.message-card')
+          ?? pop?.parentElement?.querySelector('[data-tool=reply], .message-window-more:enabled')
+          ?? pop?.closest('.dossier-cover')?.querySelector('.cover-ask-field:enabled');
         target?.focus({ preventScroll: true });
       }
       doc.documentElement.toggleAttribute('data-touch-card-tools', touch);
