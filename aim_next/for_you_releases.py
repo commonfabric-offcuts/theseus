@@ -39,9 +39,9 @@ def _notice_sources(db, actor, selected, **params):
         "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
         "LEFT JOIN workspaces ship ON ship.id=coalesce(json_extract(n.value,'$[3]'),"
         " (SELECT workspace_id FROM pipelines WHERE ships_in_releases=1)) "
-        "LEFT JOIN pipeline_items i ON i.workspace_id=ship.id AND i.number=json_extract(n.value,'$[0]') "
         " AND (ship.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members wm "
         " WHERE wm.workspace_id=ship.id AND wm.actor_id=:actor)) "
+        "LEFT JOIN pipeline_items i ON i.workspace_id=ship.id AND i.number=json_extract(n.value,'$[0]') "
         "WHERE t.replaced_by IS NULL AND " + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
         " ORDER BY r.number,item,source.key",
         dict(params, actor=actor)).fetchall()

@@ -63,10 +63,22 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
         await title.click();
         await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
         assert.equal(await notice.count(), 0);
+        const omitReleaseTitle = async route => {
+          const read = route.request().postDataJSON();
+          if (read?.name !== 'for_you' || read.args.workspace_id) return route.continue();
+          const response = await route.fetch();
+          const answer = await response.json();
+          const row = answer.items?.find(item => item.release?.item === seed.item);
+          if (row) delete row.release.title;
+          return route.fulfill({ response, json: answer });
+        };
+        await page.route('**/api/view', omitReleaseTitle);
         await scopeLink.click();
         await notice.getByText('Release 9', { exact: true }).waitFor();
+        await notice.getByText(`Live: item ${seed.item}`, { exact: true }).waitFor();
+        await page.unroute('**/api/view', omitReleaseTitle);
         await loadDocument(() => page.goto(origin + '/?topic=t1'));
-        await title.getByText(`— Ship the Design work is live (${seed.item})`, { exact: true }).waitFor();
+        await title.getByText(`— Live: Ship the Design work (${seed.item})`, { exact: true }).waitFor();
         await title.click();
         await notice.waitFor();
         assert.equal(await notice.locator('.for-you-topic').textContent(), 'Build topic');

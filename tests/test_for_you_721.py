@@ -423,13 +423,13 @@ class ForYouCase(ReaderCase):
         self.assertNotIn("w1", str(outside))
         self.assertNotIn("Another outcome’s dossier", str(outside))
         personal = self.release_rows("other-reader", workspace_id="personal")
-        self.assertEqual(personal["items"], [])
+        self.assertEqual({row["release"]["item"] for row in personal["items"]}, {unrelated, together, from_member})
         self.assertEqual((personal["count"], personal["elsewhere"]), (0, 0))
-        self.assertEqual(personal["elsewhere_releases"], 4)
+        self.assertEqual(personal["elsewhere_releases"], 1)
         # The reader can still scope to a participated topic in the shipping
         # outcome, even without membership in the outcome itself.
         shipping = self.release_rows("other-reader", workspace_id="w1")
-        self.assertEqual({row["release"]["item"] for row in shipping["items"]}, {unrelated, hidden, together, from_member})
+        self.assertEqual([row["release"]["item"] for row in shipping["items"]], [hidden])
         self.committed(self.acknowledge(unrelated, 43, actor="other-reader"))
         self.assertEqual({row["release"]["item"] for row in self.release_rows("other-reader")["items"]},
                          {hidden, together, from_member})

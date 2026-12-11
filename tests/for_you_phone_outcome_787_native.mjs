@@ -84,7 +84,7 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
           await page.locator('#rail-open').evaluate(button => getComputedStyle(button).backgroundColor));
         await openSheet();
         const notice = sheet.locator(`[data-release-item="${seed.item}"]`);
-        await notice.getByText(`Ship the Design work is live (${seed.item})`, { exact: true }).waitFor();
+        await notice.getByText(`Live: Ship the Design work (${seed.item})`, { exact: true }).waitFor();
         assert.equal(await notice.locator('.for-you-agent').textContent(), 'Release 9');
         await snap('release-shipping-outcome');
         await close();

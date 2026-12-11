@@ -30,7 +30,7 @@ const rowId = item => item.release
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
 function noticeHeading(release) {
-  return release.title ? `${release.title} is live (${release.item})` : `${release.item} is live`;
+  return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
 }
 
 function dossierTarget(item) {

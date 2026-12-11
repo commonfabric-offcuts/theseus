@@ -54,7 +54,7 @@ for (const { theme, engine, scheme, phone } of cases) {
     await panel.getByText('Review the revised mock', { exact: true }).waitFor();
     assert.equal(await release.count(), 0);
     assert.equal((await fixture.control({ method: 'record-dossier-preview-release', item })).recorded, true);
-    const releaseHeading = `Ship the revised mock is live (${item})`;
+    const releaseHeading = `Live: Ship the revised mock (${item})`;
     await release.getByText(releaseHeading, { exact: true }).waitFor();
     assert.equal(await release.count(), 1);
     const pill = release.locator('.for-you-agent');

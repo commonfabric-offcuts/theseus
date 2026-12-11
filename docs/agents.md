@@ -776,10 +776,12 @@ has `item`, `number`, and an optional `title`. Its `root_id`, `topic_id`,
 An Ask and a release can appear for the same dossier. The count includes
 only waits, as does `elsewhere`. Scoped reads, including
 `exclude_workspace_id` and `elsewhere_releases`, place release notices in
-the outcome whose pipeline shipped them. They honor `exclude_root` for
-the source dossier. The window and sheet show the release number in a
-neutral pill and the work title in the heading when available, with the
-item number as the fallback. Release rows share the same paged list. With release rows
+the outcome whose pipeline shipped them when the reader can read it. For
+other readers, the notice stays in the source topic's outcome. These reads
+honor `exclude_root` for the source dossier. The window and sheet show the
+release number in a neutral pill. The heading starts with “Live” and shows
+the work title and item number, or just the item number when the title is
+unavailable. Release rows share the same paged list. With release rows
 enabled, pass the returned three-number cursor back as-is. Other reads keep
 their wait rows and integer cursors.
 
