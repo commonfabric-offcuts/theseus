@@ -54,14 +54,14 @@ from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
 from tools import backup_retention, release_speed, release_speed_seed
-from tools.landing import backup_space
+from tools.landing import backup_space, config as landing_config
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
 PYTHON = "/usr/bin/python3"
 Config = collections.namedtuple(
     "Config", "live instance python server_profile port tailnet_origin runner_profile runner_id routes outcome reporter_profile "
-    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port speed_seed_dir",
-    defaults=(None, None, None, None, None, None, None))
+    "release_branch repository pipeline_outcome pipeline_instance pipeline_broker pipeline_profile seat_template people_port speed_seed_dir backup_root",
+    defaults=(None, None, None, None, None, None, None, None))
 REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile", "runner_id", "routes")
 # outcome: the outcome whose checks this deploy measures (docs/targets.md); reporter_profile: the profile of a member, not
 # its coordinator, that reads them, opens fix topics, writes the candidate's run and moves the release piece (D27).
@@ -70,7 +70,7 @@ REQUIRED_KEYS = ("live", "instance", "server_profile", "port", "runner_profile",
 # release_branch is also fast-forwarded on the live checkout's origin and read back from that remote.
 OPTIONAL_KEYS = ("python", "tailnet_origin", "outcome", "reporter_profile", "release_branch", "repository",
                  "pipeline_outcome", "pipeline_instance", "pipeline_broker", "pipeline_profile", "seat_template", "people_port",
-                 "speed_seed_dir")
+                 "speed_seed_dir", "backup_root")
 
 
 class Refused(Exception):
@@ -132,7 +132,7 @@ def load_config(path):
             raise Refused("deploy config: use a canonical HTTPS tailnet origin") from error
     require('seat_template' not in raw or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', raw['seat_template']),
             'deploy config: seat_template must name an existing actor')
-    for key in ("live", "instance", "python", "speed_seed_dir"):
+    for key in ("live", "instance", "python", "speed_seed_dir", "backup_root"):
         if key not in raw:
             continue
         require(os.path.isabs(raw[key]), "deploy config: %s must be an absolute path" % key)
@@ -160,7 +160,7 @@ def load_config(path):
                   pipeline_broker=Path(raw['pipeline_broker']) if raw.get('pipeline_broker') else None,
                   pipeline_profile=Path(raw['pipeline_profile']) if raw.get('pipeline_profile') else None,
                   seat_template=raw.get('seat_template'), people_port=raw.get('people_port'),
-                  speed_seed_dir=raw.get("speed_seed_dir"))
+                  speed_seed_dir=raw.get("speed_seed_dir"), backup_root=raw.get("backup_root"))
 
 
 def server_argv(config):
@@ -1168,14 +1168,15 @@ def settle_mail_watcher(config, watcher):
 
 
 def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, live_since=None, known_reds=None,
-           train=None, github=None, revert=()):
+           train=None, github=None, revert=(), *, after_checks=None):
     seed_directory = None if dry else getattr(config, "speed_seed_dir", None)
     with release_speed_seed.for_deploy(seed_directory) as seeds:
         return _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds,
-                       train, github, revert, seeds)
+                       train, github, revert, seeds, after_checks=after_checks)
 
 
-def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
+def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds,
+            *, after_checks=None):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
     evidence.mkdir(parents=True, exist_ok=True)
@@ -1352,19 +1353,24 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     if keep_host:
         kept_runner(config, host_policy, held_owner, runner_pids)
 
+    # At this point all timed comparisons and their verdict have finished.
+    if planned is not None and after_checks is not None:
+        after_checks()
+
     # 2. Take the last slow step while HTTP still serves a compatible schema.
-    backup_dir = config.instance / "backups" / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
-    require(not os.path.lexists(backup_dir), "the backup destination already exists; nothing was stopped")
     verify_backup = planned is not None and config.release_branch
     try:
         database = backup_database(config)
-        disk = backup_space.guard(config.instance, database=database)
+        disk = backup_space.guard(config.instance, database=database, backup_root=config.backup_root, create=True)
     except backup_space.InsufficientSpace as error:
         record(evidence, '04-backup-admission', error.reading)
         raise Refused(str(error)) from error
     except (OSError, ValueError) as error:
         raise Refused('the backup volume could not be checked: %s' % error) from error
     record(evidence, '04-backup-admission', disk)
+    backup_root = recheck_backup_volume(config, disk)
+    backup_dir = backup_root / ("pre-deploy-" + datetime.datetime.now().strftime("%Y%m%dT%H%M%S"))
+    require(not os.path.lexists(backup_dir), "the backup destination already exists; nothing was stopped")
     attempt = take_backup(config, backup_dir, verify_backup, candidate=sha, database=database)
     online_evidence = backup_evidence(backup_dir, attempt, "online", None, snapshot_to_stop_seconds=None)
     try:
@@ -1393,6 +1399,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             recheck_scoped_live(config, trained)
         if keep_host:
             kept_runner(config, host_policy, held_owner, runner_pids)
+        recheck_backup_volume(config, disk)
         for name, pids in (("server", server_pids),) if keep_host else (("runner", stop), ("server", server_pids)):
             for pid in pids:
                 require(identity(pid) == captured[pid], 'the live %s changed before stop' % name)
@@ -1424,6 +1431,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             "the runner did not stop cleanly; its last line: %s" % final)
 
     if not online:
+        recheck_backup_volume(config, disk)
         probe = take_backup(config, backup_dir, verify_backup, database=database)
         record(evidence, "04-backup", backup_evidence(backup_dir, probe, "stopped", fallback_reason,
                                                       snapshot_to_stop_seconds=None))
@@ -1552,6 +1560,16 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             keep_deploy_backups(config, backup_dir, train, evidence)
 
 
+def recheck_backup_volume(config, reading):
+    try:
+        folder = landing_config.backup_directory(config.instance, config.backup_root)
+        require(folder == Path(reading['backup_directory']) and folder.stat().st_dev == reading['backup_device'],
+                'the backup volume changed after admission')
+    except (OSError, ValueError) as error:
+        raise Refused(str(error)) from error
+    return folder
+
+
 def keep_deploy_backups(config, fresh, train, evidence):
     work = None
     if train is not None:
@@ -1559,6 +1577,13 @@ def keep_deploy_backups(config, fresh, train, evidence):
         if backup_retention.LANDING_NAME.fullmatch(landing.name) and (landing / 'SPEC.json').is_file():
             record(evidence, '13-backup-retention', {'deferred': 'verified landing publication', 'removed': []})
             return
+    if config.backup_root is not None:
+        # Only the publication records can establish replacement order and
+        # prove that replacement bundles still match their saved digests.
+        record(evidence, '13-backup-retention', {
+            'deferred': 'verified publication receipts are required for SSD backup retirement', 'removed': [],
+        })
+        return
     try:
         settings = os.environ.get('THESEUS_LANDING_CONFIG')
         if work is None and settings:

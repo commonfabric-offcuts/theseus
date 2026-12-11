@@ -68,6 +68,37 @@
    If deployment succeeded and publication failed, resume with
    `tools/landing/publish.sh ITEM ATTEMPT`.
 
+### Preparing one ordinary carry ahead
+
+With the matching landing kit and deploy guard installed, an ordinary
+landing can prepare the first approved ordinary single item behind it.
+Preparation starts after the preceding release's timed comparisons have
+finished and passed. It uses the exact merged commit as the proposed
+predecessor and prepares the approved head in disposable worktrees. The
+worker inherits the landing lease while it runs the Node comparison. Its
+temporary comparison results stay private until the predecessor is
+verified Live. The preceding release continues through backup, deploy,
+and verification while the worker prepares the carry. A failed deploy stops
+the preparation worker and its children so recovery can take the landing
+lease, and marks its receipts as discarded.
+
+Run the next item's normal carry command on the actual Live commit. It
+reuses a prepared carry only when the verified release number and commit,
+the checkout, and the exact source approval match. A hold, rollback,
+changed head or mismatched predecessor falls through to a normal carry.
+The normal preflight, Node comparison, viewport phase and deploy checks
+still run. The Node comparison can reuse validated results for the exact
+trees from the matching preparation. Deploy checks the serving predecessor
+again before starting. Each successful release can prepare one successor
+after its own timed checks have finished.
+
+Review `ordinary-ahead.out` and `ordinary-ahead/` in the preceding landing
+folder for the preparation and Node receipts. The kit records the actual
+time between verified releases for the first ten queued landings with a
+preparation in `ordinary-ahead/first-ten.json` under the configured scratch
+folder. Each row names the predecessor, the prepared item, whether the next
+landing reused it, and the predecessor's deploy-to-verification time.
+
 ### Ordinary carries with an archive conflict
 
 When `web/startup-modules.json.gz` is the sole conflict, the carry tool
@@ -95,9 +126,22 @@ Create their group
 folder with `tools/landing/new_folder.sh FIRST-SECOND`. In its specification,
 keep the two numbers and source piece IDs in the same order. Set `piece`
 to the first source piece and fill in the landing topic, release number, PR,
-title, file count, live base, candidate and tree. The candidate is the clean
-merge of the two exact carries in that order. Prepare one release dossier
-for the group, one card per item, and a merge body with both Pipeline numbers.
+title, file count, live base, candidate and tree. Merge the two exact carries
+in that order. If the startup archive is the sole conflict, run the following
+command from the in-progress group merge checkout before committing that merge.
+
+```sh
+/usr/bin/python3 -I /path/to/landing-kit/startup_archive_carry.py prepare-group FIRST_CARRY SECOND_CARRY LIVE
+```
+
+The command regenerates and stages the archive with the bundler pinned by
+Live. All other paths must match Git's merge. The sealed group comparison
+records `group_startup_archive` with the archive and module digests, the
+bundler tree, the ordered carries, the live base, and the compared commit and
+tree. Admission and publication both check the packed contents with the
+pinned bundler and bind the digest of the committed archive. A source
+conflict or mismatched packed contents stops the group. Prepare one release dossier for
+the group, one card per item, and a merge body with both Pipeline numbers.
 
 Run the group command directly.
 
@@ -195,18 +239,36 @@ still needed by a publication retry and records any active evidence it could
 not retire. Legacy evidence without the stronger verification receipt still
 follows the older-deployment archive window.
 
-The same pass removes the pre-merge bundle named by the verified landing.
-It keeps the newest receipt-backed pre-deploy bundle whose database and
-media match the backup manifest. Superseded verified bundles go under
-`release-backups/` on `archive_root`, where their checksummed copies expire
-after 24 hours. If a configured drive is unavailable, the local originals
-stay in place. Without an overflow setting, the pass removes superseded
-verified bundles locally. Unverified and in-use bundles stay available.
+Set `backup_root` in the coordinator’s `deploy-trains.json` to put both
+pre-merge and pre-deploy bundles on the same SSD. The configured parent
+directory must already exist. The writers create the private backup directory
+if needed. A missing mount under `/Volumes` stops the landing with
+`SSD not attached` before it writes a backup, merges, or stops Live.
+Keep existing backup receipts and bundles at their recorded absolute paths.
+To inspect or make a recovery copy, use the bundle path and digest saved in
+`deploy/04-backup.json` or `BACKUP-VERIFIED.json`. A code-only rollback uses
+the existing database after checking predecessor and schema compatibility.
 
-Both backup entry points estimate space for the snapshot before writing it.
-Below 50 GB projected free they retire eligible released work, then measure
-again. Below 47 GB projected free they refuse and report space used by the
-largest known release directories on that volume.
+After verifying publication, cleanup removes the pre-merge bundle named by the
+landing. It keeps the two newest receipt-backed pre-deploy bundles in the
+configured backup directory, verified against their manifests and ordered by
+release number. The legacy `instance/backups` layout continues to keep one
+verified rollback in this pass. Superseded verified bundles go under
+`release-backups/` on `archive_root`, where their checksummed copies expire
+after 24 hours. If the archive is unavailable, those bundles stay in place.
+Without an archive setting, the pass removes superseded verified bundles.
+Unverified and in-use bundles stay available.
+Direct deploys using a configured backup directory defer SSD retention and
+record that verified publication receipts are required. The publication pass
+uses those receipts to establish release order and verify the replacement
+bundles before retiring any older SSD backup.
+
+Both backup entry points report free space on the database volume and the
+backup volume. Below 50 GB projected free on the database volume, or when a
+bundle cannot fit, the guard retires eligible released work and measures again.
+It warns below 47 GB projected free on the database volume and refuses below
+40 GB or when the bundle still cannot fit. It charges the bundle’s estimated
+bytes to the destination volume.
 
 After a source freeze is accepted, the CLI records the hosted checkout and
 Git ref for that piece. Pass `--work-copy PATH` to register

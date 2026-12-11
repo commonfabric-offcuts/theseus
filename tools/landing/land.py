@@ -2,6 +2,7 @@ from __future__ import annotations
 import time
 import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
+from functools import partial
 from pathlib import Path
 
 # land.py FOLDER [--preflight]: the landing of one approved head, from the landing folder FOLDER (SPEC.json,
@@ -75,6 +76,8 @@ def require_free_group_gate(observed):
 
 def before_merge(attempt):
     global pair_offer_message, group_offer
+    if backup_root is not None:
+        config.backup_directory(INSTANCE, backup_root)
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
@@ -121,6 +124,8 @@ def stage(name, argv):
 phase='preflight'
 group_runner_hold = ExitStack()
 waited_before_merge = False
+ahead_worker = None
+ahead_verified = False
 try:
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
@@ -254,6 +259,7 @@ try:
         land_detached.require_detached(OUT)
     # Export and verify source before the outer wait; legacy/runtime/schema changes still wait.
     deploy_config=deployment.load_config(str(CO/'deploy-trains.json'))
+    backup_root = config.backup_setting(SETTINGS)
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
@@ -302,6 +308,8 @@ try:
     if KIND == 'judged-first' and WT == WT.resolve() and Path(SETTINGS['worktrees']).resolve() in WT.parents:
         run([sys.executable, '-I', '-B', str(KIT / 'cleanup_released_work.py'),
              '--record-judged-carry', str(OUT), str(WT)])
+    if backup_root is not None:
+        config.backup_directory(INSTANCE, backup_root)
     if not (OUT/'BACKUP-VERIFIED.json').exists():
         # The backup copies the live database page by page and gives up when a writer keeps it busy (DATABASE_BUSY,
         # retryable); with six seats writing, three tries a few seconds apart are what a quiet moment costs.
@@ -443,6 +451,11 @@ try:
                        else decisions.ordinary_pair_transfer_refusal(current, SPEC, merge, pair_offer_message))
             if refusal or (current.get('stage') or {}).get('stage_id') != 'checks':
                 raise RuntimeError(refusal or 'The release left Checks before deploy')
+        if KIND == 'ordinary':
+            import ordinary_ahead
+            from landing_path_reading import Recorder as AheadRecorder
+            if SPEC.get('ordinary_ahead') and not ordinary_ahead.serving_predecessor(SETTINGS, AheadRecorder(SETTINGS), RELEASE, BASE):
+                raise RuntimeError('Prepared carry lost its verified predecessor; carry again on Live')
         phase='deploy'
         deploy_start = {'at': now(), 'release': RELEASE, 'merge': merge, 'source': SOURCE, 'base': BASE, 'tree': TREE}
         if GROUP_ORDINARY:
@@ -450,8 +463,20 @@ try:
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
-        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
+        deploy_release = partial(deployment.deploy, deploy_config, merge, OUT/'deploy', None, False, number=RELEASE,
+                                 train=OUT/'TRAIN.json', github=github)
+        if KIND == 'ordinary':
+            ahead_worker = ordinary_ahead.deploy_with_preparation(deploy_release, SETTINGS, OUT,
+                                                                  release_piece if PIECE else None, RELEASE, merge)
+        else:
+            deploy_release()
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
+        ahead_verified = True
+        if KIND == 'ordinary':
+            try:
+                ordinary_ahead.record_verified(SETTINGS, SPEC, merge)
+            except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+                print(f'Ordinary landing timing could not be recorded: {error}', flush=True)
     group_runner_hold.close()
     try:
         refreshed = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'), 'refresh'],
@@ -471,3 +496,8 @@ except BaseException as error:
     raise
 finally:
     group_runner_hold.close()
+    if ahead_worker is not None:
+        if ahead_verified:
+            ahead_worker.wait()
+        else:
+            ordinary_ahead.cancel(ahead_worker, OUT)
