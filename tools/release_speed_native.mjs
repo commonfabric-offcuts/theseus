@@ -11,6 +11,7 @@ const fixtureScript = fileURLToPath(new URL('./release_speed_fixture.py', import
 const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slice(2);
 const repetitions = quick ? 1 : 3;
 async function fixture(checkout, name) {
+  const { scopedChangesPage: validateChangesPage } = await import(pathToFileURL(join(checkout, 'web/freshness.mjs')));
   const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
   if (tempLease !== undefined) assert.match(tempLease, /^(?:[3-9]|[1-9]\d+)$/);
   const fixtureStdio = ['pipe', 'pipe', 'pipe', ...(tempLease === undefined ? [] : [Number(tempLease)])];
@@ -28,6 +29,7 @@ async function fixture(checkout, name) {
   try {
     return {
       ...await read(),
+      validateChangesPage,
       async commitWindowEdit() {
         const answer = read();
         child.stdin.write('window commit\n');

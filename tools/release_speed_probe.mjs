@@ -12,7 +12,22 @@ export function instrument({ instance, actor, delayed, outlineExpanded = true, o
     const payload = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
     const open = payload?.kind === 'performance.record' && payload.args.records.find(record => record.kind === 'topic_open');
     if (open) trace.opens.push(open);
-    if (!payload?.name) return send(url, init);
+    if (!payload?.name) {
+      if (outcomeWorkspace === null || typeof url !== 'string' || url.split('?')[0] !== '/api/bootstrap') {
+        return send(url, init);
+      }
+      const response = await send(url, init);
+      const decode = response.json.bind(response);
+      response.json = async () => {
+        const answer = await decode();
+        if (response.ok && answer?.instance_id === instance && answer.actor === actor && !answer.error) {
+          const { authority_id, authority_epoch } = answer.authority ?? {};
+          trace.bootstrap = { instance_id: instance, actor, authority: { authority_id, authority_epoch } };
+        }
+        return answer;
+      };
+      return response;
+    }
     const editorDelay = delayed && trace.action?.kind === 'reader' && payload.name === 'editor_state' &&
       payload.args?.source_ref?.id === trace.action.id ? 80 : 0;
     const row = { name: payload.name, args: payload.args, started: performance.now(), editorDelay };
@@ -31,18 +46,15 @@ export function instrument({ instance, actor, delayed, outlineExpanded = true, o
         const decode = response.json.bind(response);
         response.json = async () => {
           const answer = await decode();
-          let accepted = response.ok && answer?.instance_id === instance && !answer.error && Array.isArray(answer.items);
-          if (accepted && baseline) {
-            const { checkpoint, covered_versions: versions } = answer;
-            const matches = scope => scope?.kind === 'workspace' && scope.id === outcomeWorkspace;
-            const integer = value => Number.isSafeInteger(value) && value >= 0;
-            accepted = answer.baseline === true && matches(answer.scope) && answer.items.length === 0 &&
-              answer.has_more === false && answer.continuation === null && checkpoint?.v === 1 &&
-              checkpoint.kind === 'checkpoint' && checkpoint.instance_id === instance && checkpoint.actor_id === actor &&
-              matches(checkpoint.scope) && integer(checkpoint.after_seq) &&
-              versions && integer(versions.workspace) && integer(versions.notebook);
+          const decodedAt = performance.now();
+          if (response.ok && answer?.instance_id === instance && !answer.error) {
+            if (baseline) {
+              row.baselineAnswer = answer;
+              row.decodedAt = decodedAt;
+            } else if (Array.isArray(answer.items)) {
+              row.acceptedAt = decodedAt;
+            }
           }
-          if (accepted) row.acceptedAt = performance.now();
           return answer;
         };
       }
@@ -304,14 +316,24 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
       const end = Math.max(times.firstCard, times.ready);
       await page.waitForFunction(end => window.speedTrace.reads
         .every(read => read.started > end || read.finished != null), end);
-      const reads = await page.evaluate(end => window.speedTrace.reads
-        .filter(read => read.started <= end)
-        .map(({ name, args, started, finished, status, acceptedAt }) => {
-          const workspace = args?.scope?.kind === 'workspace' ? args.scope.id : null;
-          return { name, workspaceId: args?.workspace_id ?? workspace,
-            baseline: name === 'changes' && workspace !== null && !args.cursor, started, finished, status,
-            ...(acceptedAt !== undefined && { acceptedAt }) };
-        }), end);
+      const { bootstrap, observed } = await page.evaluate(end => ({
+        bootstrap: window.speedTrace.bootstrap,
+        observed: window.speedTrace.reads.filter(read => read.started <= end),
+      }), end);
+      const scope = { kind: 'workspace', id: workspaceId };
+      const reads = observed.map(({ name, args, started, finished, status, acceptedAt, baselineAnswer, decodedAt }) => {
+        const workspace = args?.scope?.kind === 'workspace' ? args.scope.id : null;
+        const baseline = name === 'changes' && workspace !== null && !args.cursor;
+        if (baselineAnswer && bootstrap?.authority.authority_id && bootstrap.authority.authority_epoch != null) {
+          try {
+            // Use the sampled build's validator after paint, before including the receipt in evidence.
+            server.validateChangesPage(baselineAnswer, bootstrap, scope);
+            acceptedAt = decodedAt;
+          } catch { /* A refused receipt still marks an attempted read. */ }
+        }
+        return { name, workspaceId: args?.workspace_id ?? workspace, baseline, started, finished, status,
+          ...(acceptedAt !== undefined && { acceptedAt }) };
+      });
       const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
       const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;
       return { ...times, workspaceId, burst, afterReads: Math.max(0, times.firstCard - burst), reads };
