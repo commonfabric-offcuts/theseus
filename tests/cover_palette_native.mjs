@@ -52,7 +52,8 @@ try {
     return root;
   };
   const colored = await seed('agent', author);
-  const neutral = await seed('neutral', actor);
+  const neutral = await seed('neutral', 'fixture-other-person');
+  const own = await seed('own', actor);
 
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME, headless: true } : { headless: true });
   report.browserVersion = browser.version();
@@ -69,6 +70,7 @@ try {
       const message = id => stack(id).locator(`.message-card[data-id="${id}"] .message-preview`);
       await cover(colored).waitFor();
       await cover(neutral).waitFor();
+      await cover(own).waitFor();
       assert.notEqual(await stack(neutral).getAttribute('data-color'), 'agent');
       const recolor = async hue => {
         await page.locator(`#participants .pill-name[title="Change ${author}'s color"]`).click();
@@ -104,7 +106,12 @@ try {
             const ranges = [...(CSS.highlights.get(name) ?? [])];
             if (!ranges.some(range => node.contains(range.startContainer) && range.toString() === sentence)) return null;
             const style = getComputedStyle(node, '::highlight(' + name + ')');
-            return { field: style.backgroundColor, words: style.color };
+            const host = node.closest('.dossier-cover, .message-card');
+            const boxes = [host, node, ...node.querySelectorAll('*')];
+            for (let parent = node.parentElement; parent && parent !== host; parent = parent.parentElement) boxes.push(parent);
+            const images = boxes.map(box => getComputedStyle(box).backgroundImage).join(';');
+            const field = images.match(/linear-gradient\(((?:rgba?|color)\([^)]*\))/)?.[1] ?? style.backgroundColor;
+            return { field, words: style.color };
           }, { name, sentence: text });
           if (painted) return painted;
         }
@@ -190,6 +197,7 @@ try {
         const blue = await check(colored, 'blue-' + variant, neutralCover);
         const plain = await check(neutral, 'neutral-' + variant, neutralCover);
         if (neutralCover) {
+          await check(own, 'own-' + variant, true);
           if (!choices[0]) vividBlue = blue;
           if (blue === plain) report.mismatches.push({ scheme, variant, blue, neutral: plain });
         }

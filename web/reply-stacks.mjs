@@ -926,6 +926,8 @@ function paintFolderColor(section, stack, colorOf) {
   for (const name of AGENT_PALETTE) section.classList.toggle(`agent-${name}`, name === color);
   const shown = color === null ? '' : 'agent';
   if (section.dataset.color !== shown) section.dataset.color = shown;
+  if (color && stack.head?.author_kind === 'agent') section.dataset.agentTint = '';
+  else delete section.dataset.agentTint;
 }
 
 // Each drawn dossier's folder in the colour the reader now sees its first
@@ -980,6 +982,8 @@ function paintEchoColor(echo, colorOf) {
   const color = parent ? colorOf(parent) : null;
   for (const name of AGENT_PALETTE) echo.classList.toggle(`agent-${name}`, name === color);
   echo.dataset.color = color ? 'agent' : '';
+  if (color && parent.author_kind === 'agent') echo.dataset.agentTint = '';
+  else delete echo.dataset.agentTint;
 }
 
 function makeEchoButton(doc) {

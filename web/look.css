@@ -237,7 +237,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   .agent-card .message-author .delegated-for,
   .agent-card .folded-author:not(:has(.delegated-for)),
   .agent-card .folded-author > .delegated-for,
-  .reply-echo[data-color=agent] .reply-echo-author,
+  .reply-echo[data-agent-tint] .reply-echo-author,
   .team-agent-card[data-card-look=agent] .person-pill
 ) {
   background: var(--grey-pill, #323c3f);
@@ -245,7 +245,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 }
 
 :root[data-agent-cards=grey] {
-  :is(.message-card.agent-card, .message-pane.agent-pane, .reply-echo[data-color=agent]) {
+  :is(.message-card.agent-card, .message-pane.agent-pane, .reply-echo[data-agent-tint]) {
     --agent-card: var(--grey-card, #252e31);
     --agent-hover: var(--grey-card-hover, #313a3d);
     --ink: #e0e8e5;
@@ -255,11 +255,11 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   }
   .message-card.agent-card[data-read] { --read-tint: 100%; }
   .agent-pane .reader-end .end-step { color: var(--muted); }
-  .reply-echo[data-color=agent] {
+  .reply-echo[data-agent-tint] {
     --echo-fill: var(--agent-card);
     --echo-hover: var(--agent-hover);
   }
-  .reply-stack[data-color=agent] {
+  .reply-stack[data-agent-tint] {
     --stack-folder: var(--grey-card, #252e31);
     --stack-folder-deep: var(--grey-card, #252e31);
     --stack-folder-ink: #e0e8e5;

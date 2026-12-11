@@ -25,10 +25,22 @@ const paint = locator => locator.evaluate(node => {
 });
 const viewport = width => ({ width, height: 844 });
 const open = async (page, url, phone) => {
+  await page.waitForFunction(() => !window.appearanceReads);
   await page.goto(url);
   await page.locator('body[data-ready=true]').waitFor();
   if (phone) await page.locator('#rail-open').tap();
 };
+// Settle the fixture's in-flight reads before navigation so WebKit does not
+// report an aborted read from the previous page as a startup error.
+const trackReads = page => page.addInitScript(() => {
+  window.appearanceReads = 0;
+  const fetchPage = window.fetch;
+  window.fetch = async function (...args) {
+    window.appearanceReads += 1;
+    try { return await fetchPage.apply(this, args); }
+    finally { window.appearanceReads -= 1; }
+  };
+});
 const installSample = (page) => page.evaluate(() => {
   const sample = document.createElement('div');
   sample.id = 'appearance-sample';
@@ -36,11 +48,17 @@ const installSample = (page) => page.evaluate(() => {
   sample.innerHTML = `
     <span class="person-pill agent-pill agent-rose">Agent</span>
     <span class="person-pill own-pill">You</span>
-    <div class="reply-stack agent-rose" data-color="agent">
+    <div class="reply-stack agent-rose" data-color="agent" data-agent-tint>
       <article class="message-card agent-card agent-rose" data-read>
         <header class="message-author"><span class="author-name">Agent</span></header>
       </article>
     </div>
+    <button class="reply-echo agent-rose" data-color="agent" data-agent-tint>
+      <span class="reply-echo-author">Agent</span>
+    </button>
+    <button class="reply-echo agent-rose" data-color="agent">
+      <span class="reply-echo-author">Person</span>
+    </button>
     <article class="message-card plain-card" data-read><span class="muted">Read</span></article>
     <div class="message-pane reading-pane neutral-pane">
       <div class="reader-end"><button class="end-step">Previous</button></div>
@@ -94,6 +112,8 @@ async function measure(page) {
       own: colors('.own-pill'),
       author: colors('.author-name'),
       folder: fill('.reply-stack'),
+      agentEcho: [fill('.reply-echo[data-agent-tint]'), colors('.reply-echo[data-agent-tint] .reply-echo-author')],
+      personEcho: [fill('.reply-echo:not([data-agent-tint])'), colors('.reply-echo:not([data-agent-tint]) .reply-echo-author')],
       card: fill('.message-card.agent-card'),
       readCard: [fill('.plain-card'), sample('.plain-card .muted').color],
       neutralPane: [fill('.neutral-pane'), sample('.neutral-pane .end-step').color],
@@ -128,6 +148,7 @@ try {
         report.push({ label, pageErrors, measurements });
         page.on('pageerror', error => pageErrors.push(error.message));
         try {
+          await trackReads(page);
           await open(page, url, phone);
           await installSample(page);
           await select(page, 'look', 'black').waitFor({ timeout: 8000 });
@@ -152,6 +173,7 @@ try {
             assert.equal(await setting(page, 'bench').isVisible(), look !== 'black');
             for (const vivid of ['', 'vivid']) {
               await click(select(page, 'agentColors', vivid));
+              let coloredCard;
               for (const cards of ['', 'grey']) {
                 await click(select(page, 'agentCards', cards));
                 let inColor;
@@ -186,11 +208,16 @@ try {
                   if (pills) {
                     assert.deepEqual(picked.pill, look === 'black' ? [rgb('#2a2a2a'), rgb('#e6e6e6')] : [rgb('#323c3f'), rgb('#e0e8e5')]);
                     assert.deepEqual(picked.author, picked.pill);
+                    assert.deepEqual(picked.agentEcho[1], picked.pill);
+                    assert.equal(picked.agentEcho[0], inColor.agentEcho[0]);
                     assert.deepEqual([picked.card, picked.folder, picked.own], [inColor.card, inColor.folder, inColor.own]);
                   } else inColor = picked;
+                  if (!cards && !pills) coloredCard = picked;
+                  assert.deepEqual(picked.personEcho, coloredCard.personEcho);
                   if (cards) {
+                    assert.equal(picked.agentEcho[1][0], (pills ? picked.pill : coloredCard.agentEcho[1])[0]);
                     const grey = look === 'black' ? rgb('#181818') : rgb('#252e31');
-                    assert.deepEqual([picked.card, picked.folder], [grey, grey]);
+                    assert.deepEqual([picked.card, picked.folder, picked.agentEcho[0]], [grey, grey, grey]);
                     assert.deepEqual(picked.agentPane.slice(0, 2),
                       (look === 'black' ? ['#222222', '#b3bfbd'] : ['#313a3d', '#b3bfbd']).map(rgb));
                   } else {
@@ -270,6 +297,7 @@ try {
           const blockedErrors = [];
           blocked.on('pageerror', error => blockedErrors.push(error.message));
           report.at(-1).blockedErrors = blockedErrors;
+          await trackReads(blocked);
           await blocked.addInitScript(() => Object.defineProperty(window, 'localStorage', {
             get() { throw new DOMException('Storage disabled', 'SecurityError'); },
           }));
