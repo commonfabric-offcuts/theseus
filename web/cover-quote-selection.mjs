@@ -1,10 +1,10 @@
 // A cover selection opens the existing reply under the dossier's root.
 import { DossierSelectionQuote } from './dossier-selection-quote.mjs';
 import { coverPeekSpan, coverQuoteSource } from './dossier-cover.mjs';
-import { passageAt } from './feed-passages.mjs';
+import { paintLitField, passageAt } from './feed-passages.mjs';
 import { drawnText, sourcePosition, tableSourceSpan } from './message-format.mjs';
 import { LightTableRows } from './light-table-rows.mjs';
-import { clearLitField, paintLitField } from './lit-field.mjs';
+import { clearLitField, lineDistance } from './lit-field.mjs';
 import { observePointerLight, pointerLight } from './pointer-light.mjs';
 import { chartQuoteMark, releaseChartQuoteSpan } from './release-chart.mjs';
 import { copyKey, onMac } from './writing-input.mjs';
@@ -54,8 +54,7 @@ function pointed(words, target, doc, x, y) {
   if (span) {
     const range = doc.createRange();
     range.selectNodeContents(words);
-    return [...range.getClientRects()].some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)
-      ? { span, range } : null;
+    return Number.isFinite(lineDistance(range, words, x, y)) ? { span, range } : null;
   }
   if (target.closest('summary')) return null;
   const shape = target.closest(SHAPED_ROW);
@@ -149,6 +148,11 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
   let lit = null, fielded = [], paintedRow = null, shiftPress = false;
   const tableLight = new LightTableRows();
   const changes = new win.MutationObserver(() => clear());
+  const sizes = new win.ResizeObserver(() => paintBand());
+  function paintBand() {
+    clearLitField(fielded, doc, LIGHT);
+    if (lit?.band) fielded = paintLitField(lit.range, lit.words, LIGHT);
+  }
   function clear() {
     if (!lit) return;
     lit = null;
@@ -156,9 +160,10 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
     tableLight.clear();
     clearPaint();
     changes.disconnect();
+    sizes.disconnect();
   }
   function clearPaint() {
-    clearLitField(fielded);
+    clearLitField(fielded, doc, LIGHT);
     paintedRow?.classList.remove('cover-light-row');
     paintedRow = null;
   }
@@ -204,17 +209,17 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
       changes.observe(cover, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'data-cover-quote-revision'] });
       changes.observe(cover.parentElement, { childList: true, attributes: true, attributeFilter: ['open', 'data-cover-closed', 'hidden', 'inert'] });
     }
-    lit = { cover, words, anchor, range, target, excerpt: { start, end: start + text.length, text,
+    lit = { cover, words, anchor, range, target, band: !hit.shape && !row, excerpt: { start, end: start + text.length, text,
       revision: source.revision, section: selectionSection(words, range) } };
     tableLight.paint(words, lit.excerpt);
     clearPaint();
     if (hit.shape) {
       paintedRow = hit.shape;
       paintedRow.classList.add('cover-light-row');
-    } else if (!row) {
-      const box = win.getComputedStyle(words).display === 'inline' ? words.parentElement : words;
-      fielded = paintLitField(range, box);
-    }
+    } else paintBand();
+    sizes.disconnect();
+    sizes.observe(words);
+    sizes.observe(cover);
     highlights.set(LIGHT, new win.Highlight(range));
     return Boolean(row);
   }
@@ -228,8 +233,7 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
     const inside = lit && event.pointerType !== 'touch' && event.button === 0 &&
       !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey &&
       target?.closest(FIELD + ',' + PEEK) === lit.words && !target.closest(RETURN_CONTROL) &&
-      [...lit.range.getClientRects()].some(box => event.clientX >= box.left && event.clientX <= box.right &&
-        event.clientY >= box.top && event.clientY <= box.bottom);
+      Number.isFinite(lineDistance(lit.range, lit.words, event.clientX, event.clientY));
     if (!inside) clear();
   }, true);
   doc.addEventListener('click', event => {
@@ -244,7 +248,7 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
   doc.addEventListener('visibilitychange', clear);
   doc.addEventListener('selectionchange', () => { if (doc.getSelection()?.isCollapsed === false) clear(); });
   win.addEventListener('blur', clear);
-  win.addEventListener('resize', clear);
+  win.addEventListener('resize', paintBand);
 
   doc.addEventListener('keydown', event => {
     const returning = event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;

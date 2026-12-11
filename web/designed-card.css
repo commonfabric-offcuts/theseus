@@ -22,10 +22,14 @@
   background-color: var(--design-ink);
 }
 #source-body [data-designed-words]::highlight(reader-designed-passage),
-#source-body [data-designed-words] ::highlight(reader-designed-passage) {
+#source-body [data-designed-words] ::highlight(reader-designed-passage),
+#source-body [data-designed-words]::highlight(reader-designed-passage-ink),
+#source-body [data-designed-words] ::highlight(reader-designed-passage-ink),
+#source-body [data-designed-words]::highlight(reader-designed-passage-quote),
+#source-body [data-designed-words] ::highlight(reader-designed-passage-quote) {
   color: var(--design-ground);
-  background-color: var(--design-ink);
 }
+#source-body .designed-card { --pointer-lit-field: var(--design-ink); }
 
 /* Chrome and other engines with beforematch can also reveal the plain source
    through their native Find. Take up zero room until the browser reveals it. */
