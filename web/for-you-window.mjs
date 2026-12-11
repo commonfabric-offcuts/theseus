@@ -18,6 +18,7 @@ const initialTopicPages = 2;
 const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
+const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const dockMargin = 12;
 const composerGap = 8;
 const dockMinimumWidth = 280;
@@ -29,7 +30,8 @@ const rowId = item => item.release
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-function noticeHeading(release) {
+function noticeHeading({ release, wait }) {
+  if (release.items) return wait.text;
   return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
 }
 
@@ -783,7 +785,7 @@ export class ForYouWindow {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
-      const peek = first?.release ? noticeHeading(first.release)
+      const peek = first?.release ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
@@ -921,11 +923,22 @@ export class ForYouWindow {
     dot.setAttribute('aria-hidden', 'true');
     if (AGENT_PALETTE.includes(item.outcome_color)) dot.classList.add('agent-' + item.outcome_color);
     place.append(pill, dot, node(doc, 'span', 'for-you-topic', item.topic_title));
-    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(release) : wait.text }, null, place);
+    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text }, null, place);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
+    if (!release) {
+      // Keep fourteen visible characters separate from the ellipsized tail.
+      const asker = pill.textContent;
+      let length = 0;
+      for (const { index } of askerCharacters.segment(asker)) {
+        if (length++ < 14) continue;
+        pill.textContent = asker.slice(0, index);
+        pill.append(node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
+        break;
+      }
+    }
     const entry = { item, element, result: false };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,

@@ -3613,7 +3613,7 @@ function feedOf() {
       return () => serial === windowReadSerial && access === listAccessEpoch;
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
-    popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
+    openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     heldReply: () => {
       const place = activeWritingPlace();
@@ -10597,8 +10597,10 @@ async function openForYouWindow() {
     navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
     accept: topic ? (item, button) =>
       acceptCoverPayload(sourceOf(item), item.topic_id, button, { topicId: topic.id, workspaceId: item.workspace_id, current }) : null,
-    acknowledge: async ({ item, number }, operation) => {
-      const receipt = await pipelineSend('for_you.release_ack', { item, release: number }, {}, {}, operation);
+    acknowledge: async ({ item, number, group }, operation) => {
+      const target = { item, release: number };
+      if (group !== undefined) target.group = group;
+      const receipt = await pipelineSend('for_you.release_ack', target, {}, {}, operation);
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
     },
