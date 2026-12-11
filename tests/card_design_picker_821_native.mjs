@@ -61,7 +61,7 @@ try {
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
       const options = sheet.locator('.design-picker-option');
       const families = () => options.locator('.designed-card').evaluateAll(nodes => nodes.map(node => node.dataset.family));
-      const offered = await families();
+      let offered = await families();
       assert.equal(offered.length, mode === '--frame-only' ? 1 : 6);
       assert.equal(new Set(offered).size, offered.length);
       assert.equal(await options.locator('.designed-card > div').count(), offered.length);
@@ -80,6 +80,8 @@ try {
         return face.width > 5 && face.height > 5 && face.left >= tile.left - 1 && face.right <= tile.right + 1 &&
           face.top >= tile.top - 1 && face.bottom <= tile.bottom + 1;
       }));
+      offered = await families();
+      assert.equal(new Set(offered).size, offered.length);
       await page.screenshot({ path: join(output, 'design-options-' + width + '.png') });
       const select = options.last().getByRole('button');
       await select.click();

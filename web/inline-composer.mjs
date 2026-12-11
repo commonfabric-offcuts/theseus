@@ -805,10 +805,10 @@ export class InlineComposer {
       return;
     }
     const { editor } = this;
-    const attachments = currentImages(editor).map(image => ({
+    const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,
-      content_type: image.file?.type ?? image.ready_descriptor?.content_type,
+      content_type: image.ready_descriptor?.content_type ?? image.file?.type,
     })).filter(isPictureAttachment);
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
     this.designPicker.update({ editor, recipients, readOnly, item,

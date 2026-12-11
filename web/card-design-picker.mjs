@@ -1,6 +1,6 @@
-import { cardDesignFamilies, paintDesignedCard } from './designed-card.mjs';
+import { cardDesignFamilies, isCardDesign, paintDesignedCard } from './designed-card.mjs';
 import { dropCardImages } from './card-images.mjs';
-import { DESIGN_FAMILY_WORDS, DESIGN_STEERS, rollCardDesigns } from './card-design-roll.mjs';
+import { DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, rollCardDesigns } from './card-design-roll.mjs';
 
 const cropWords = { whole: 'Whole image', photo: 'Photo crop', headline: 'Headline crop' };
 const faceWords = face => face.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
@@ -24,11 +24,8 @@ export class CardDesignPicker {
     Object.assign(this, { toggle, panel, preview });
     const doc = panel.ownerDocument;
     this.storage = new Map();
-    try {
-      const storage = doc.defaultView.localStorage;
-      this.readPreference = key => storage.getItem(key);
-      this.writePreference = (key, enabled) => storage.setItem(key, String(enabled));
-    } catch {}
+    this.imageReads = new Map();
+    try { this.local = doc.defaultView.localStorage; } catch {}
     this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
     this.wide.addEventListener('change', this.placePreview);
     this.mobile = node(doc, 'div', 'design-picker-mobile');
@@ -62,24 +59,30 @@ export class CardDesignPicker {
       const enabled = this.toggle.getAttribute('aria-pressed') !== 'true';
       for (const key of this.current.preferenceKeys) {
         this.storage.set(key, enabled);
-        try { this.writePreference?.(key, enabled); } catch {}
+        try { this.local?.setItem(key, String(enabled)); } catch {}
       }
       this.show();
     };
     toggle.addEventListener('click', this.flip);
     const controls = node(doc, 'div', 'design-picker-controls');
-    this.reroll = button(doc, '⟳ Six more', () => this.recompute());
+    this.reroll = button(doc, '⟳ Six more', () => {
+      this.state.customized = true;
+      this.recompute();
+    });
     this.familyLock = button(doc, '🔒 This design', () => {
+      this.state.customized = true;
       this.state.lockFamily = !this.state.lockFamily;
       this.show();
     });
     this.paletteLock = button(doc, '🔒 Colours', () => {
+      this.state.customized = true;
       this.state.lockPalette = !this.state.lockPalette;
       this.show();
     });
     this.dial = node(doc, 'input');
     Object.assign(this.dial, { type: 'range', min: '0', max: '2', step: '1', ariaLabel: 'Design loudness' });
     this.dial.addEventListener('input', () => {
+      this.state.customized = true;
       this.state.loudness = Number(this.dial.value);
       this.recompute();
     });
@@ -91,6 +94,7 @@ export class CardDesignPicker {
     steer.setAttribute('aria-label', 'Steer the designs');
     this.steers = DESIGN_STEERS.map(option => {
       const control = button(doc, option.label, () => {
+        this.state.customized = true;
         this.state.steer = this.state.steer === option.id ? null : option.id;
         if (this.state.steer && option.loudness !== undefined) this.state.loudness = option.loudness;
         this.recompute();
@@ -134,20 +138,33 @@ export class CardDesignPicker {
     current.preferenceKeys = recipients.map(id => 'theseus-design-preference:' +
       JSON.stringify([editor.context.instanceId, editor.context.actor, id]));
     this.item = item;
-    this.context = context;
     if (this.editor !== editor || this.cycle !== editor.clientCycleId) {
       this.editor = editor;
       this.cycle = editor.clientCycleId;
-      this.state = { index: 0, loudness: 1, steer: null, lockFamily: false, lockPalette: false,
+      this.imageReads.clear();
+      this.state = this.recoveredDesign(editor) ?? { index: 0, loudness: 1, steer: null, lockFamily: false, lockPalette: false,
         choices: null, writtenAt: Date.now() };
     }
+    const subject = [isNewsDraft(item.body), item.attachments.length > 0].join(':');
+    if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
+    this.state.subject = subject;
+    const ids = new Set(item.attachments.map(file => file.id));
+    for (const id of this.imageReads.keys()) if (!ids.has(id)) this.imageReads.delete(id);
+    const cycle = this.cycle;
+    this.context = { ...context, loadImage: file => {
+      if (!this.current || editor !== this.editor || cycle !== this.cycle ||
+          !this.item.attachments.some(currentFile => currentFile.id === file.id)) return null;
+      // Every variant has the same draft image, including the large preview.
+      if (!this.imageReads.has(file.id)) this.imageReads.set(file.id, Promise.resolve().then(() => context.loadImage(file)));
+      return this.imageReads.get(file.id);
+    } };
     this.show();
   }
 
   enabled() {
     return this.current.preferenceKeys.every(key => {
       if (this.storage.has(key)) return this.storage.get(key);
-      try { return this.readPreference?.(key) !== 'false'; }
+      try { return this.local?.getItem(key) !== 'false'; }
       catch { return true; }
     });
   }
@@ -161,6 +178,7 @@ export class CardDesignPicker {
     this.panel.hidden = !enabled;
     this.placePreview();
     if (!enabled) {
+      this.imageReads.clear();
       if (this.last != null) {
         this.thumbnails.disconnect();
         for (const option of this.grid.children) this.clear(option.firstElementChild);
@@ -180,6 +198,7 @@ export class CardDesignPicker {
         const preview = this.previewSlot(doc);
         preview.setAttribute('aria-hidden', 'true');
         const select = button(doc, DESIGN_FAMILY_WORDS[design.family].name, () => {
+          this.state.customized = true;
           this.state.index = slot;
           this.show();
         });
@@ -215,6 +234,34 @@ export class CardDesignPicker {
       control.disabled = this.readOnly;
     }
     for (const option of this.steers) option.control.setAttribute('aria-pressed', String(option.id === steer));
+    this.rememberDesign();
+  }
+
+  recoveredDesign(editor) {
+    if (!editor.draft?.generation) return null;
+    try {
+      const saved = JSON.parse(this.local?.getItem('theseus-design-draft:' + editor.key) ?? 'null');
+      if (saved?.id !== editor.draft.id || saved?.generation !== editor.draft.generation) return null;
+      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized } = saved.state;
+      if (!Array.isArray(choices) || !choices.length || choices.length > 6 ||
+          !choices.every(isCardDesign) || !Number.isInteger(index) || !choices[index] ||
+          ![0, 1, 2].includes(loudness)) return null;
+      return { choices, index, loudness, steer: DESIGN_STEERS.some(option => option.id === steer) ? steer : null,
+        lockFamily: lockFamily === true, lockPalette: lockPalette === true, writtenAt: Date.now(),
+        subject, customized: customized === true };
+    } catch { return null; }
+  }
+
+  rememberDesign() {
+    const editor = this.editor;
+    if (!editor.draft?.generation) return;
+    const key = 'theseus-design-draft:' + editor.key;
+    const value = JSON.stringify({ id: editor.draft.id, generation: editor.draft.generation, state: this.state });
+    if (this.savedDesign?.key === key && this.savedDesign.value === value) return;
+    try {
+      this.local?.setItem(key, value);
+      this.savedDesign = { key, value };
+    } catch {}
   }
 
   paint(host, design, key) {

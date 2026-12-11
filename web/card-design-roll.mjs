@@ -1,11 +1,11 @@
 const CROPS = ['whole', 'photo', 'headline'];
 
 const PALETTES = [
-  { colors: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' }, warm: true },
-  { colors: { ground: '#e66c44', ink: '#2b1513', accent: '#64261d' }, red: true, warm: true },
-  { colors: { ground: '#161315', ink: '#f5efe7', accent: '#ff8e8c' }, red: true },
+  { colors: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' }, warm: true, quiet: true },
+  { colors: { ground: '#e66c44', ink: '#2b1513', accent: '#64261d' }, red: true, warm: true, loud: true },
+  { colors: { ground: '#161315', ink: '#f5efe7', accent: '#ff8e8c' }, red: true, loud: true },
   { colors: { ground: '#d7ad75', ink: '#34241c', accent: '#862920' }, warm: true },
-  { colors: { ground: '#edf1f0', ink: '#182626', accent: '#225e54' } },
+  { colors: { ground: '#edf1f0', ink: '#182626', accent: '#225e54' }, quiet: true },
   { colors: { ground: '#192432', ink: '#f5f0e4', accent: '#cce08b' } },
 ];
 
@@ -35,17 +35,24 @@ function weightedFamily(remaining, weight, random) {
   return remaining.find(entry => (draw -= weight(entry.family)) < 0) ?? remaining.at(-1);
 }
 
+export const isNewsDraft = body => /(?:https?:\/\/|\b(?:news|headline|report|article)\b)/i.test(body);
+
 export function rollCardDesigns(families, { body, image, steer, loudness, lockedFamily, lockedPalette }, random = Math.random) {
   const directive = DESIGN_STEERS.find(option => option.id === steer);
   const available = families.filter(entry => entry.faces.length);
   const locked = available.find(entry => entry.family === lockedFamily);
   const remaining = [...available];
-  const news = /(?:https?:\/\/|\b(?:news|headline|report|article)\b)/i.test(body);
+  const news = isNewsDraft(body);
+  const dialSteer = loudness === 0 ? DESIGN_STEERS[1] : loudness === 2 ? DESIGN_STEERS[0] : null;
   const weight = family => 1
     + (directive?.families?.includes(family) ? 9 : 0)
+    + (dialSteer?.families?.includes(family) ? 3 : 0)
     + (news && ['broadsheet', 'poster'].includes(family) ? 5 : 0)
     + (image && ['clipping', 'night', 'editorial'].includes(family) ? 2 : 0);
-  const palettes = directive?.palette ? PALETTES.filter(palette => palette[directive.palette]) : PALETTES;
+  const paletteFilter = directive?.palette ?? (loudness === 0 ? 'quiet' : loudness === 2 ? 'loud' : null);
+  const palettes = paletteFilter ? PALETTES.filter(palette => palette[paletteFilter]) : PALETTES;
+  const crops = image ? CROPS : ['whole', 'headline'];
+  const cropChoices = loudness === 0 ? [...crops, 'whole'] : loudness === 2 ? [...crops, 'headline'] : crops;
   const designs = [];
   const count = locked ? 6 : Math.min(6, remaining.length);
   for (let index = 0; index < count; index++) {
@@ -55,7 +62,7 @@ export function rollCardDesigns(families, { body, image, steer, loudness, locked
       family: entry.family,
       palette: { ...(lockedPalette ?? pick(palettes, random).colors) },
       face: pick(entry.faces, random),
-      crop: pick(image ? CROPS : ['whole', 'headline'], random),
+      crop: pick(cropChoices, random),
       loudness,
       seed: Math.floor(random() * 0x80000000),
     });
