@@ -128,7 +128,13 @@ try {
           const sheet = page.locator('#new-message-sheet[open]');
           const dossier = sheet.locator('#inline-kind-message[aria-selected=true]');
           await dossier.waitFor();
-          await sheet.locator('#inline-writing-body').fill('Drafting the next workshop note.');
+          const writing = sheet.locator('#inline-writing-body');
+          if (black) {
+            await writing.clear();
+            await sheet.locator('#inline-send:disabled').waitFor();
+            await shot('writing-disabled');
+          }
+          await writing.fill('Drafting the next workshop note.');
           const writingTab = await style(dossier);
           const unselectedWritingTab = await style(sheet.locator('#inline-kind-note-card'));
           const send = await style(sheet.locator('#inline-send'));
