@@ -596,11 +596,11 @@ class Drafts:
                     (actor, key, args["topic_id"])).fetchone():
                 page["discarded_reply"] = True
         if unsent and "source_ref" in args:
-            human = self._actor_kind(db, actor) == "human"
             # The writing's replies set aside and not sent, oldest first, each
             # with its words and whether they went back into the writing: a
             # page keeps them in reach on their lines (item 548), after a
             # reload and on another device too.
+            human = self._actor_kind(db, actor) == "human"
             page["aside"] = []
             used = len(_json(page).encode("utf-8")) if byte_budget is not None else 0
             for row in db.execute(
