@@ -1432,8 +1432,37 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 [data-rails] #main .phone-header-controls #rail-open .outcome-light {
   position: absolute;
-  inset: auto auto 1px 1px;
+  inset: -3px -3px auto auto;
+  box-sizing: border-box;
+  inline-size: auto;
+  min-inline-size: 18px;
+  block-size: 18px;
   margin: 0;
+  padding-inline: 4px;
+  border-radius: 1rem;
+  color: var(--highlight-ink);
+  box-shadow: none;
+  font-size: .72rem;
+  font-weight: 650;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: none;
+}
+[data-rails] #main .phone-header-controls #rail-open .outcome-light::before {
+  content: attr(data-count);
+}
+[data-rails] #main .phone-header-controls #rail-open .unread-count {
+  inset: 2px 2px auto auto;
+  inline-size: 8px;
+  min-inline-size: 0;
+  block-size: 8px;
+  padding: 0;
+  background: var(--muted);
+  font-size: 0;
+  pointer-events: none;
+}
+[data-rails] #main .phone-header-controls #rail-open:has(.outcome-light:not([hidden])) .unread-count {
+  display: none;
 }
 .phone-header-controls:not([hidden]) + .eyebrow-row { margin-block-start: 4px; }
 

@@ -3122,7 +3122,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       operation_id: operation, body: words, topic_id: 'rail-head-t',
       divergence_reason: 'Separate fixture message for measuring the header.', ...options });
     const news = async (from, to) => {
-      for (let n = from; n < to; n++) await send(`rail-head-${n}`, `News ${n} for the header`);
+      for (let n = from; n < to; n++) await send(`rail-head-${n}`, `News ${n} for the header`, { addressees: [facts.actor] });
     };
     const ask = (operation, words, read = false) => send(operation, words, { whole_topic: true, read,
       post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,
@@ -3176,7 +3176,13 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const part=e=>{if(!e||!e.getClientRects().length)return null;const b=e.getBoundingClientRect();
         return {left:b.left,right:b.right,top:Math.round(b.top),bottom:Math.round(b.bottom),mid:Math.round(b.top+b.height/2),
           width:b.width,half:b.height/2,clipped:e.scrollWidth>e.clientWidth+1,lines:lines(e)};};
-      return {count:Number(c.querySelector('.unread-count:not([hidden])')?.textContent??0),light:Boolean(c.querySelector('.outcome-light:not([hidden])')),
+      const badge=c.querySelector('.unread-count'), lamp=c.querySelector('.outcome-light');
+      const line=el('outline-elsewhere');
+      return {fresh:Number(document.querySelector('#outline-only-new .n')?.textContent??0),
+        waiting:Number(document.querySelector('#outline-only-waiting .n')?.textContent??0),
+        dot:part(badge), dotTextSize:badge&&getComputedStyle(badge).fontSize,
+        waitBadge:part(lamp), waitText:lamp&&getComputedStyle(lamp,'::before').content,
+        label:c.getAttribute('aria-label'), elsewhere:line&&!line.hidden?line.textContent:'',
         rows:[...document.querySelectorAll('#outline .ol-outcome')].map(li=>li.dataset.workspaceId),
         outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),
         phoneRow:part(document.querySelector('.phone-header-controls')),scroll:document.documentElement.scrollWidth,width:innerWidth};})()`);
@@ -3195,8 +3201,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       for (const size of [320, 375, 390, 1024, 'laptop']) for (const theme of ['light', 'dark']) {
         const at = `${state}, ${size} ${theme}`, phone = SIZE_HEAD[size].mobile;
         const p = await openHead(`rail-head-${state.replace(/\W+/g, '-')}-${size}-${theme}`, size, theme);
-        // The count and the light on "☰ Outcomes" are painted at every width (it only shows on a phone), and on a
-        // middle or phone width "Pipeline & pages" is in the header before the row is measured.
+        // Wait for the expanded counts before checking the compact badge.
         let last = null;
         const seen = await until(async () => { const h = last = await header(p); return is(h) && rows.every(id => h.rows.includes(id)) && (size === 'laptop' || h.pages) && h; }, `${at}: "☰ Outcomes" shows ${state}, and the header is drawn`)
           .catch(error => { throw Error(`${error.message} (last drawn: ${JSON.stringify(last)})`); });
@@ -3214,6 +3219,15 @@ export async function railChecks({ check, page, until, control, view, facts, sho
             }
             assert.equal(outcomes.mid, pages.mid, `${at}: both rail buttons stay on the same line (${drawn})`);
             assert.ok(phoneRow.bottom <= name.top, `${at}: the outcome name is below the controls (${drawn})`);
+            const { fresh, waiting, dot, dotTextSize, waitBadge, waitText, label, elsewhere } = seen;
+            assert.equal(Boolean(waitBadge), waiting > 0, `${at}: waiting shows its count`);
+            assert.equal(Boolean(dot), fresh > 0 && waiting === 0, `${at}: New shows its dot when nothing waits`);
+            if (waitBadge) assert.equal(waitText, JSON.stringify(String(waiting)), `${at}: the badge prints the waiting count`);
+            if (dot) assert.deepEqual([dot.width, dot.half * 2, dotTextSize], [8, 8, '0px'], `${at}: the New mark is an unnumbered dot`);
+            assert.equal(label, ['Outcomes and topics', fresh ? `${fresh} new` : '', waiting ? `${waiting} waiting on you` : '']
+              .filter(Boolean).join(', '), `${at}: the accessible name includes both counts`);
+            if (fresh) assert.ok(elsewhere.includes(`${fresh} new in`), `${at}: the line retains the New count`);
+            if (waiting) assert.ok(elsewhere.includes(`${waiting} waiting on you`), `${at}: the line retains the waiting count`);
           } else if (size === 1024) {
             assert.equal(seen.outcomes, null, `${at}: no "☰ Outcomes" with the outline beside the page (${drawn})`);
             assert.ok(seen.pages.right <= screen && !seen.pages.clipped && seen.pages.lines === 1 && sameLine(seen.pages, seen.name), `${at}: "Pipeline & pages" is whole on the name's line (${drawn})`);
@@ -3233,21 +3247,42 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
     };
     await settle();
-    await measure({ state: 'nothing', is: h => h.count === 0 && !h.light, rows: ['w1'] });
+    await measure({ state: 'nothing', is: h => h.fresh === 0 && h.waiting === 0, rows: ['w1'] });
     await control({ method: 'light_outcome', outcome: 'rail-head-o', title: 'Header outcome', topic: { id: 'rail-head-t', title: 'Header topic' } });
     await news(0, 3);
-    await measure({ state: 'a count', is: h => h.count >= 1 && h.count <= 9 && !h.light });
+    await measure({ state: 'New alone', is: h => h.fresh >= 1 && h.fresh <= 9 && h.waiting === 0 });
     const question = await ask('rail-head-ask', 'Which header do we keep?');
-    await measure({ state: 'a count and the light', is: h => h.count >= 1 && h.count <= 9 && h.light });
+    await measure({ state: 'New and waiting', is: h => h.fresh >= 1 && h.fresh <= 9 && h.waiting === 1 });
     await news(3, 10);
-    await measure({ state: 'two digits and the light', is: h => h.count >= 10 && h.count <= 99 && h.light });
+    await measure({ state: 'two digits of New and waiting', is: h => h.fresh >= 10 && h.fresh <= 99 && h.waiting === 1 });
     await answer('rail-head-answer', 'This one.', question);
-    await measure({ state: 'two digits without the light', is: h => h.count >= 10 && h.count <= 99 && !h.light });
+    await measure({ state: 'two digits of New alone', is: h => h.fresh >= 10 && h.fresh <= 99 && h.waiting === 0 });
     // A second question, which the person reads through and has not answered: the light with the count hidden.
     const readQuestion = await ask('rail-head-ask-read', 'And which footer?', true);
-    await measure({ state: 'the light alone', is: h => h.count === 0 && h.light });
-    // It is answered, so the checks after this one start with nothing new and no light this one lit.
+    await measure({ state: 'waiting alone', is: h => h.fresh === 0 && h.waiting === 1 });
+    const livePhone = await openHead('rail-head-live-badge', 390, 'light');
+    await news(10, 11);
+    const both = await until(async () => {
+      const h = await header(livePhone);
+      return h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
+    }, 'a directed message updates New while the waiting badge stays visible');
+    assert.equal(both.label, 'Outcomes and topics, 1 new, 1 waiting on you');
+    await tap(livePhone, '#rail-open');
+    await until(async () => (await drawer(livePhone)).open, 'the outline opens with both counts');
+    assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-new').textContent.trim()`), '1 new');
+    assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-waiting').textContent.trim()`), '1 waiting on you');
     await answer('rail-head-answer-read', 'The short one.', readQuestion);
+    await until(async () => {
+      const h = await header(livePhone);
+      return h.fresh === 1 && h.waiting === 0 && h.dot && !h.waitBadge;
+    }, 'answering the Ask reveals the New dot without reopening the page');
+    await send('rail-head-live-clear', 'Read, thanks.', { sender: 'person', whole_topic: true, read: true });
+    await until(async () => {
+      const h = await header(livePhone);
+      return h.fresh === 0 && h.waiting === 0 && !h.dot && !h.waitBadge;
+    }, 'reading the message clears the dot without reopening the page');
+    assert.deepEqual(livePhone.errors, []);
+    await livePhone.close();
     assert.equal(failed.length, 0, `${failed.length} of 60 measurements failed:\n${failed.join('\n')}`);
   });
 
@@ -3840,15 +3875,15 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.deepEqual(p.errors, []); await p.close();
   });
 
-  // The phone's header with two-digit counts (docs/rails.md, "The right
-  // rail"): ☰ Outcomes carries everything new and the light of what waits on
-  // the person, and "Pipeline & pages" what is new in the outcome's Build
-  // topics. re-plain's ten new messages, one of them a question to the person,
-  // make the first two digits and light it; re-build's make the second one
-  // digit, then two.
+  // The outline's waiting mark takes precedence over New. The right rail's
+  // Build count still needs room for one digit and then two.
   const edgePipe = (operation, kind, target, args) => control({ method: 'pipeline', kind, operation_id: 'rail-edge-' + operation, target, workspace_id: 'rail-edge-o', args });
   const edgeNews = async (topic, from, to) => {
-    for (let at = from; at < to; ++at) await control({ method: 'agent_message', operation_id: `rail-edge-${topic}-${at}`, sender: BUILD_AGENT, topic_id: topic, whole_topic: true, body: `News ${at}` });
+    for (let at = from; at < to; ++at) await control({
+      method: 'agent_message', operation_id: `rail-edge-${topic}-${at}`, sender: BUILD_AGENT,
+      topic_id: topic, whole_topic: true, body: `News ${at}`,
+      post_args: { addressees: [facts.actor], intent: 'tell', divergence_reason: 'Separate news for measuring the header.' },
+    });
   };
   // The header as drawn: each count, and every part of it that runs past the phone's edge.
   const headerEdge = (p, edge) => p.evaluate(`(()=>{const shown=e=>e.checkVisibility();
@@ -3856,20 +3891,29 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const box=e=>{const r=e?.getBoundingClientRect();return r?[Math.round(r.left*100)/100,Math.round(r.right*100)/100,Math.round(r.top)]:null};
     const header=document.querySelector('#main .topic-header');
     const lamp=document.querySelector('#rail-open .outcome-light');
-    return {outcomes:badge('rail-open'),lit:Boolean(lamp&&shown(lamp)),things:badge('things-open'),scroll:document.documentElement.scrollWidth,
+    return {outcomes:badge('rail-open'),waiting:lamp&&shown(lamp)?lamp.dataset.count:'',things:badge('things-open'),scroll:document.documentElement.scrollWidth,
       boxes:Object.fromEntries(['rail-open','workspace-name','things-open'].map(id=>[id,box(document.getElementById(id))])),
       past:[...header.querySelectorAll('*')].filter(shown).map(e=>[(e.id?'#'+e.id:'')+(typeof e.className==='string'&&e.className?'.'+e.className.split(' ').join('.'):'')||e.tagName.toLowerCase(),
         Math.round(e.getBoundingClientRect().right*100)/100]).filter(([,right])=>right>${edge})}})()`);
 
-  await check('rail on a phone at 320 375 390, with two-digit counts on ☰ Outcomes and on "Pipeline & pages" or one, nothing in the header runs past the page\'s edge', async () => {
+  await check('rail on a phone at 320 375 390, with the outline waiting badge and a count on "Pipeline & pages", nothing in the header runs past the page\'s edge', async () => {
     await control({ method: 'navigation_workspaces', workspaces: [{ id: 'rail-edge-o', title: 'Edge of the phone', team: [BUILD_AGENT] }] });
-    await control({ method: 'navigation_topics', topics: [{ id: 're-build', title: 'Built at the edge', workspace_id: 'rail-edge-o' }, { id: 're-plain', title: 'Plain at the edge', workspace_id: 'rail-edge-o' }] });
+    await control({ method: 'navigation_topics', topics: [
+      { id: 're-build', title: 'Built at the edge', workspace_id: 'rail-edge-o', sender: BUILD_AGENT },
+      { id: 're-plain', title: 'Plain at the edge', workspace_id: 'rail-edge-o' },
+    ] });
     await edgePipe('on', 'pipeline.configure', { workspace_id: 'rail-edge-o' }, { enabled: true });
     await edgePipe('stages', 'pipeline.stages_set', { workspace_id: 'rail-edge-o' }, { stages: [{ stage_id: 'build', name: 'Build' }] });
     const { result: { number } } = await edgePipe('item', 'pipeline.item_add', { workspace_id: 'rail-edge-o' }, { title: 'Item at the edge', section: 'now', size: 'small', sources: [{ note: 'the check' }] });
     await edgePipe('start', 'pipeline.piece_start', { workspace_id: 'rail-edge-o' }, { numbers: [number], topic_id: 're-build', stage_id: 'build' });
     await edgeNews('re-plain', 0, 9);
-    await control({ method: 'agent_message', operation_id: 'rail-edge-ask', sender: BUILD_AGENT, topic_id: 're-plain', whole_topic: true, body: 'Which edge?', post_args: { addressees: [facts.actor], intent: 'ask' } });
+    await control({
+      method: 'agent_message', operation_id: 'rail-edge-ask', sender: BUILD_AGENT,
+      topic_id: 're-plain', whole_topic: true, body: 'Which edge?',
+      post_args: { addressees: [facts.actor], intent: 'ask', divergence_reason: 'Separate question for measuring the header.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: 'Which edge?',
+          options: [], default: null, reason: 'The fixture measures a wait for a written reply.' }] } },
+    });
     let sent = 0;
     for (const [built, digits] of [[5, 1], [12, 2]]) {
       await edgeNews('re-build', sent, built);
@@ -3879,9 +3923,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       for (const size of [390, 375, 320]) {
         const at = `${size}, "Pipeline & pages" at ${want}`, edge = SIZE_464[size].width;
         const p = await openAt(`rail-edge-${size}-${digits}`, '/?conversation=rail-edge-o', size, 'light');
-        await phoneUp(p, at + ': the Conversation is up');
         let seen = null;
-        await until(async () => { seen = await headerEdge(p, edge); return seen.things === String(want) && seen.outcomes.length >= 2 && seen.lit; }, at + ': both counts and the light are drawn')
+        await until(async () => { seen = await headerEdge(p, edge); return seen.things === String(want) && seen.waiting === '1' && !seen.outcomes; }, at + ': the rail waits and Build counts are drawn')
           .catch(error => { throw Error(`${error.message} (${JSON.stringify(seen)})`); });
         assert.deepEqual(seen.past, [], `${at}, ☰ Outcomes at ${seen.outcomes}: nothing in the header runs past the ${edge}px edge (${JSON.stringify(seen.boxes)})`);
         assert.ok(seen.scroll <= edge, `${at}: the page does not scroll sideways (${seen.scroll})`);

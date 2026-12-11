@@ -179,8 +179,10 @@ its pencil and its topics, and then the next outcome, for the pointer and the
 keys alike. The outcome's Notebook pages and their pencil are on the outcome's
 own page.
 
-On a phone the outline is a drawer behind "☰ Outcomes", which carries the
-total count and the light. It opens on the row the keys or a tap chose last
+On a phone the outline is a drawer behind "☰ Outcomes". The button shows a
+yellow count when something waits on you, or a grey dot when there is only
+New. Its accessible name gives both counts when present. The drawer also
+shows both counts. It opens on the row the keys or a tap chose last
 there, ringed, while that is the person's last choice; after a move begun
 elsewhere (back, forward, a link in the page, the right rail), or before any
 choice, it opens on the place being read, with no ring.
