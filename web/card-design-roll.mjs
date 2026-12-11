@@ -30,9 +30,10 @@ export const DESIGN_FAMILY_WORDS = {
 
 const pick = (choices, random) => choices[Math.floor(random() * choices.length)];
 
-function weightedFamily(remaining, weight, random) {
-  let draw = random() * remaining.reduce((total, entry) => total + weight(entry.family), 0);
-  return remaining.find(entry => (draw -= weight(entry.family)) < 0) ?? remaining.at(-1);
+function takeWeighted(remaining, weight, random) {
+  let draw = random() * remaining.reduce((total, entry) => total + weight(entry), 0);
+  const index = remaining.findIndex(entry => (draw -= weight(entry)) < 0);
+  return remaining.splice(index, 1)[0];
 }
 
 export const isNewsDraft = body => /(?:https?:\/\/|\b(?:news|headline|report|article)\b)/i.test(body);
@@ -44,28 +45,29 @@ export function rollCardDesigns(families, { body, image, steer, loudness, locked
   const remaining = [...available];
   const news = isNewsDraft(body);
   const dialSteer = loudness === 0 ? DESIGN_STEERS[1] : loudness === 2 ? DESIGN_STEERS[0] : null;
-  const weight = family => 1
+  const weight = ({ family }) => 1
     + (directive?.families?.includes(family) ? 9 : 0)
     + (dialSteer?.families?.includes(family) ? 3 : 0)
     + (news && ['broadsheet', 'poster'].includes(family) ? 5 : 0)
     + (image && ['clipping', 'night', 'editorial'].includes(family) ? 2 : 0);
   const paletteFilter = directive?.palette ?? (loudness === 0 ? 'quiet' : loudness === 2 ? 'loud' : null);
   const palettes = paletteFilter ? PALETTES.filter(palette => palette[paletteFilter]) : PALETTES;
-  const crops = image ? CROPS : ['whole', 'headline'];
-  const cropChoices = loudness === 0 ? [...crops, 'whole'] : loudness === 2 ? [...crops, 'headline'] : crops;
-  const designs = [];
-  const count = locked ? 6 : Math.min(6, remaining.length);
-  for (let index = 0; index < count; index++) {
-    const entry = locked ?? weightedFamily(remaining, weight, random);
-    if (!locked) remaining.splice(remaining.indexOf(entry), 1);
-    designs.push({
-      family: entry.family,
-      palette: { ...(lockedPalette ?? pick(palettes, random).colors) },
-      face: pick(entry.faces, random),
-      crop: pick(cropChoices, random),
-      loudness,
-      seed: Math.floor(random() * 0x80000000),
+  const colors = lockedPalette ? [lockedPalette] : palettes.map(entry => entry.colors);
+  const crops = image ? CROPS : ['whole'];
+  const favoredCrop = loudness === 0 ? 'whole' : loudness === 2 ? 'headline' : null;
+  const record = (family, face, palette, crop) => ({
+    family, palette: { ...palette }, face, crop, loudness, seed: Math.floor(random() * 0x80000000),
+  });
+  if (locked) {
+    const variants = locked.faces.flatMap(face => colors.flatMap(palette => crops.map(crop => ({ face, palette, crop }))));
+    return Array.from({ length: Math.min(6, variants.length) }, () => {
+      const variant = takeWeighted(variants, ({ crop }) => crop === favoredCrop ? 2 : 1, random);
+      return record(locked.family, variant.face, variant.palette, variant.crop);
     });
   }
-  return designs;
+  const cropChoices = crops.includes(favoredCrop) ? [...crops, favoredCrop] : crops;
+  return Array.from({ length: Math.min(6, remaining.length) }, () => {
+    const { family, faces } = takeWeighted(remaining, weight, random);
+    return record(family, pick(faces, random), pick(colors, random), pick(cropChoices, random));
+  });
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CardDesignPicker } from '../web/card-design-picker.mjs';
+import { rollCardDesigns } from '../web/card-design-roll.mjs';
 
 test('the design picker shares one image read within its draft cycle', async () => {
   const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {} });
@@ -43,4 +44,34 @@ test('the design picker restores an explicit choice for the same saved draft', (
   assert.equal(restored.lockPalette, true);
   assert.equal(CardDesignPicker.prototype.recoveredDesign.call({ local },
     { ...editor, draft: { id: 'draft', generation: 'successor' } }), null);
+});
+
+test('failed picker image reads can be retried in the same draft', async () => {
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {} });
+  const editor = { clientCycleId: 'same', context: { instanceId: 'instance', actor: 'writer' } };
+  const file = { id: 'clip' }, blob = new Blob(['recovered']);
+  const answers = [new Error('temporarily unavailable'), null, blob];
+  picker.update({ editor, recipients: ['reader'], item: { attachments: [file] },
+    context: { async loadImage() {
+      const result = answers.shift();
+      if (result instanceof Error) throw result;
+      return result;
+    } },
+  });
+  await assert.rejects(picker.context.loadImage(file), /temporarily unavailable/);
+  assert.equal(await picker.context.loadImage(file), null);
+  assert.equal(await picker.context.loadImage(file), blob);
+  assert.equal(await picker.context.loadImage(file), blob);
+});
+
+test('locked rolls only offer variations that change face, palette or the available photograph', () => {
+  const palette = { ground: '#ffffff', ink: '#333333', accent: '#444444' };
+  const family = { family: 'telegram', faces: ['special-elite'] };
+  const options = { body: 'Words', lockedFamily: family.family, lockedPalette: palette, loudness: 0 };
+  const textOnly = rollCardDesigns([family], options, () => .5);
+  assert.equal(textOnly.length, 1);
+  assert.deepEqual(textOnly[0].palette, palette);
+  const photos = rollCardDesigns([family], { ...options, image: true }, () => .5);
+  assert.deepEqual(new Set(photos.map(record => record.crop)), new Set(['photo', 'whole', 'headline']));
+  assert.ok(photos.every(record => record.family === family.family));
 });

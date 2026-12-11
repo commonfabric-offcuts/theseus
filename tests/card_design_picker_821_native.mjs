@@ -57,7 +57,6 @@ try {
       if (await whoDone.isVisible()) await whoDone.click();
       await chooseRecipient(recipient);
       await design.waitFor();
-      await chooseRecipient(facts.agent);
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
       const options = sheet.locator('.design-picker-option');
       const families = () => options.locator('.designed-card').evaluateAll(nodes => nodes.map(node => node.dataset.family));
@@ -65,7 +64,8 @@ try {
       assert.equal(offered.length, mode === '--frame-only' ? 1 : 6);
       assert.equal(new Set(offered).size, offered.length);
       assert.equal(await options.locator('.designed-card > div').count(), offered.length);
-      const selected = sheet.locator(phone ? '.design-picker-mobile .designed-card' : '#inline-design-preview .designed-card');
+      const previewSelector = phone ? '.design-picker-mobile .designed-card' : '#inline-design-preview .designed-card';
+      const selected = sheet.locator(previewSelector);
       await selected.waitFor();
       await sheet.locator('#inline-plus-button').click();
       const file = page.waitForEvent('filechooser');
@@ -86,17 +86,39 @@ try {
       const select = options.last().getByRole('button');
       await select.click();
       assert.equal(await selected.getAttribute('data-family'), offered.at(-1));
-      const before = () => selected.evaluate(node => ({
+      const snapshot = shown => shown.evaluate(node => ({
         family: node.dataset.family, crop: node.dataset.crop, face: node.dataset.face,
         loudness: node.dataset.loudness, ground: node.style.getPropertyValue('--design-ground'),
         ink: node.style.getPropertyValue('--design-ink'), accent: node.style.getPropertyValue('--design-accent'),
       }));
+      const before = () => snapshot(selected);
       const choice = await before();
       await sheet.locator('#inline-writing-body').press('Escape');
       await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
       await open.click();
       assert.deepEqual(await before(), choice);
       assert.equal(await field.inputValue(), words);
+      const familyLock = sheet.getByRole('button', { name: 'This design', exact: false });
+      const paletteLock = sheet.getByRole('button', { name: 'Colours', exact: false });
+      await familyLock.click();
+      await paletteLock.click();
+      await page.locator('#inline-save-state[data-save="saved"]').waitFor();
+      const restored = await page.context().newPage();
+      const restoredError = error => faults.push(error.message);
+      restored.on('pageerror', restoredError);
+      try {
+        await restored.goto(facts.origin + '/?topic=' + topic);
+        await restored.locator('body[data-ready=true]').waitFor();
+        await restored.locator('#new-message').click();
+        assert.deepEqual(await snapshot(restored.locator(previewSelector)), choice);
+        assert.equal(await restored.getByRole('button', { name: 'This design', exact: false }).getAttribute('aria-pressed'), 'true');
+        assert.equal(await restored.getByRole('button', { name: 'Colours', exact: false }).getAttribute('aria-pressed'), 'true');
+      } finally {
+        restored.off('pageerror', restoredError);
+        await restored.close();
+      }
+      await familyLock.click();
+      await paletteLock.click();
       await design.click();
       assert.equal(await options.first().isVisible(), false);
       await chooseRecipient(recipient);
@@ -112,9 +134,11 @@ try {
       assert.match(await why.textContent(), /^Why /);
       await sheet.getByRole('button', { name: 'This design', exact: false }).click();
       await sheet.getByRole('button', { name: 'Colours', exact: false }).click();
-      const reroll = sheet.getByRole('button', { name: 'Six more', exact: false });
+      const reroll = sheet.getByRole('button', { name: /Six more|Roll again/ });
       await reroll.click();
-      assert.deepEqual(await families(), Array(6).fill(steered.family));
+      const locked = await families();
+      assert.ok(locked.length >= 3 && locked.length <= 6);
+      assert.deepEqual(locked, Array(locked.length).fill(steered.family));
       assert.equal((await before()).ground, steered.ground);
       const dial = sheet.getByRole('slider', { name: 'Design loudness' });
       await dial.focus();

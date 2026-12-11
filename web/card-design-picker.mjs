@@ -32,14 +32,24 @@ export class CardDesignPicker {
     this.large = this.previewSlot(doc);
     this.large.setAttribute('aria-hidden', 'true');
     this.grid = node(doc, 'div', 'design-picker-grid');
+    const fitPending = new Set();
+    const win = doc.defaultView;
     this.thumbnails = new ResizeObserver(entries => {
       for (const { target } of entries) {
-        const host = target.matches('.design-picker-art') ? target : target.parentElement;
-        const frame = host?.querySelector(':scope > .designed-card');
-        if (!frame?.offsetWidth || !frame.offsetHeight) continue;
-        const scale = Math.min(host.clientWidth / frame.offsetWidth, host.clientHeight / frame.offsetHeight);
-        frame.style.setProperty('--design-thumb-scale', scale);
+        fitPending.add(target.matches('.design-picker-art') ? target : target.parentElement);
       }
+      if (this.fitFrame) return;
+      this.fitFrame = win.requestAnimationFrame(() => {
+        this.fitFrame = null;
+        for (const host of fitPending) {
+          if (!host?.isConnected || !this.grid.contains(host)) continue;
+          const frame = host.querySelector(':scope > .designed-card');
+          if (!frame?.offsetWidth || !frame.offsetHeight) continue;
+          const scale = String(Math.min(host.clientWidth / frame.offsetWidth, host.clientHeight / frame.offsetHeight));
+          if (frame.style.getPropertyValue('--design-thumb-scale') !== scale) frame.style.setProperty('--design-thumb-scale', scale);
+        }
+        fitPending.clear();
+      });
     });
     this.reason = node(doc, 'p', 'design-picker-reason');
     this.recompute = () => {
@@ -155,7 +165,14 @@ export class CardDesignPicker {
       if (!this.current || editor !== this.editor || cycle !== this.cycle ||
           !this.item.attachments.some(currentFile => currentFile.id === file.id)) return null;
       // Every variant has the same draft image, including the large preview.
-      if (!this.imageReads.has(file.id)) this.imageReads.set(file.id, Promise.resolve().then(() => context.loadImage(file)));
+      if (!this.imageReads.has(file.id)) {
+        const pending = Promise.resolve().then(() => context.loadImage(file));
+        this.imageReads.set(file.id, pending);
+        const forget = () => {
+          if (this.imageReads.get(file.id) === pending) this.imageReads.delete(file.id);
+        };
+        pending.then(bytes => { if (!bytes) forget(); }, forget);
+      }
       return this.imageReads.get(file.id);
     } };
     this.show();
@@ -230,7 +247,9 @@ export class CardDesignPicker {
     this.paletteLock.setAttribute('aria-pressed', String(lockPalette));
     this.dial.value = String(loudness);
     this.dial.setAttribute('aria-valuetext', ['Quiet', 'Balanced', 'Loud'][loudness]);
-    for (const control of [this.reroll, this.familyLock, this.paletteLock, this.dial, ...this.steers.map(option => option.control)]) {
+    this.reroll.textContent = choices.length === 6 ? '⟳ Six more' : '⟳ Roll again';
+    this.reroll.disabled = this.readOnly;
+    for (const control of [this.familyLock, this.paletteLock, this.dial, ...this.steers.map(option => option.control)]) {
       control.disabled = this.readOnly;
     }
     for (const option of this.steers) option.control.setAttribute('aria-pressed', String(option.id === steer));
@@ -277,6 +296,7 @@ export class CardDesignPicker {
 
   dispose() {
     this.update(null);
+    if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
     this.toggle.removeEventListener('click', this.flip);
     this.wide.removeEventListener('change', this.placePreview);
     this.preview.replaceChildren();
