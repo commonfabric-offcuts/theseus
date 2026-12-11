@@ -12,7 +12,7 @@ const results = [];
 
 for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromium, 'dark']]) {
   const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const fixtureMode of ['four-here', 'mixed', 'release-only']) {
+  for (const fixtureMode of ['four-here', 'mixed', 'release-only', 'release-with-wait']) {
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
     const fixture = fixtureControl(child);
     const options = { viewport: { width, height: 844 }, hasTouch: true, isMobile: true, colorScheme, reducedMotion: 'reduce' };
@@ -60,26 +60,33 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
 
       if (fixtureMode === 'release-only') {
         await open('t1');
-        // The empty scoped response has landed, and there is no chip or header wait.
         await page.waitForFunction(() => document.querySelector('#outline-only-waiting')?.disabled === true);
         assert.equal(await chip.isVisible(), false);
         assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
         const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true });
+        await open('t1');
+        assert.equal(await chip.isVisible(), false, 'a release notice alone does not show the chip');
         await open(seed.other_topic, 'for-you-build');
-        await page.getByRole('button', { name: 'For you: 1 release notice elsewhere', exact: true }).waitFor();
-        assert.equal(await chip.textContent().then(words => words.trim().endsWith('For you')), true);
-        assert.equal(await chip.getAttribute('data-waits'), null);
-        assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
+        assert.equal(await chip.isVisible(), false, 'an outside release notice does not show the chip');
+        results.push({ width, colorScheme, releaseOnlyChipHidden: true, emptyChipHidden: true });
+      } else if (fixtureMode === 'release-with-wait') {
+        const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true, pop_last_local: true });
+        await open(seed.other_topic + '&message=' + seed.note + '&land=dossier', 'for-you-build');
+        await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
         await openSheet();
+        await count(1);
+        await footer.getByRole('button', { name: '1 release notice elsewhere ›', exact: true }).tap();
         await sheet.locator(`[data-release-item="${seed.item}"]`).waitFor();
-        await footer.getByRole('button', { name: 'Only this outcome ›', exact: true }).waitFor();
-        await snap('release-elsewhere');
+        await snap('release-via-sheet');
         await close();
-        results.push({ width, colorScheme, releaseElsewhere: true, empty: true });
+        results.push({ width, colorScheme, releaseInSheet: true, emptyChipHidden: true });
       } else if (fixtureMode === 'mixed') {
         await fixture.control({ method: 'for-you-outcome', phone: true, split: true });
         await open('t1');
-        await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
+        await page.getByRole('button', { name: 'For you · 2', exact: true }).waitFor();
+        await openSheet();
+        await count(2);
+        await close();
         await openSheet();
         await count(2);
         assert.equal(await rows.count(), 2);
@@ -128,30 +135,14 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         await close();
 
         await open('for-you-design-empty');
-        await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
-        await openSheet();
-        await count(4);
-        assert.equal(await sheet.getAttribute('data-topic-scope'), null);
-        assert.equal(await rows.count(), 4);
-        await snap('outcome');
-        await close();
+        assert.equal(await chip.isVisible(), false, 'four sibling waits do not show the chip');
+        await snap('sibling-waits');
 
         await open('for-you-empty-topic', 'for-you-empty');
-        await page.getByRole('button', { name: 'For you: 82 elsewhere', exact: true }).waitFor();
-        assert.equal(await chip.getAttribute('data-waits'), null);
+        assert.equal(await chip.isVisible(), false, 'waits only in other outcomes do not show the chip');
+        await page.locator('#rail-open .outcome-light:visible').waitFor();
         assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
-        await openSheet();
-        await count(82);
-        await footer.getByRole('button', { name: 'Only this outcome ›' }).tap();
-        const emptyWords = footer.getByText('Nothing here needs you', { exact: true });
-        const otherOutcomes = footer.getByRole('button', { name: '82 in other outcomes ›', exact: true });
-        await emptyWords.waitFor();
-        await otherOutcomes.waitFor();
-        const wordsBox = await emptyWords.boundingBox(), linkBox = await otherOutcomes.boundingBox();
-        assert.ok(wordsBox.y + wordsBox.height <= linkBox.y + 1, 'the link follows the empty words on its own line');
-        assert.equal(await rows.count(), 0);
         await snap('other-outcomes');
-        await close();
         results.push({ width, colorScheme, topic: 4, outcome: 4, elsewhere: 78, everywhere: 82 });
       }
       assert.deepEqual(errors, []);
