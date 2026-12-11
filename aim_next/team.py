@@ -609,7 +609,7 @@ class Team(TeamOutputs):
             source, prompt, preview = row["source"]
             text = prompt.get("text") or self._team_wait_row(db, actor, source, prompt, preview)["text"]
             items.append(dict(row["check"], root_id=row["root_id"], topic_id=row["topic_id"],
-                              ask_id=prompt["ask_id"], text=text,
+                              ask_id=prompt["ask_id"], text=text, sent_ms=source["sent_ms"],
                               title=self._team_agent_title(titles[row["root_id"]])))
         return {"checking": items, "checking_count": count,
                 "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
@@ -661,13 +661,17 @@ class Team(TeamOutputs):
                 elif in_scope:
                     checking.append({"root_id": root, "topic_id": topic_id, "source": entry, "check": check,
                                      "position": (check["checked_ms"], entry[0]["seq"])})
-            if not active or root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
+            if not active or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
                 continue
             if not in_scope:
-                elsewhere += 1
+                if root != excluded:
+                    elsewhere += 1
                 continue
             source = max(active, key=lambda entry: wait_order(entry, confirmed))
             confirmation = confirmed.get(source[1].get("ask_id"))
+            # A confirmation can put its dossier under the reader while returning the Ask to For you.
+            if root == excluded and confirmation is None:
+                continue
             when, seq = confirmation or (source[0]["sent_ms"], source[0]["seq"])
             position = (-when, 0, -seq) if releases else (-seq,)
             rows.append({"root_id": root, "topic_id": topic_id, "source": source, "position": position,
@@ -769,6 +773,13 @@ class Team(TeamOutputs):
 
     def _command_for_you_uncheck(self, db, actor, envelope):
         ask_id = self._for_you_check_target(db, actor, envelope)
+        expected = envelope["expected"].get("checking_question_id")
+        if expected is not None:
+            # The command's write transaction keeps this check and its deletion together.
+            checked = checking_records(db, actor, {ask_id})
+            marker = checked.get(ask_id)
+            if marker is None or marker["question_id"] != expected or check_confirmations(db, checked):
+                return {"ask_id": ask_id, "changed": False}, []
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
         return {"ask_id": ask_id, "changed": changed}, []
 
