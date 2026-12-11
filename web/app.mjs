@@ -1,4 +1,4 @@
-import { pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
+import { payloadShipment, pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
@@ -6559,7 +6559,7 @@ function projectOpenDossierWait(row) {
   if (!answered || needsAcceptance || own.some(wait => !waitingAnswered(document, wait)) ||
       pending.some(ask => ask.actor_id === bootstrap.actor && (!root(ask) || root(ask) === row.root_id))) return row;
   const stage = waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
-    : payload?.kind === 'release' ? releasePayloadStage(payload)
+    : payload?.kind === 'release' || payloadShipment(payload) ? releasePayloadStage(payload)
     : payload ? (payload.done ? 'Accepted' : 'Delivered') : cover?.sections ? 'Working' : 'Open';
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }
@@ -7982,6 +7982,7 @@ async function initialize() {
     feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
     agents: openAgentsTab,
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
+    closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
       const topicId = topic?.id, landing = landingSerial;
       const panel = await run(openForYouWindow);
@@ -8006,8 +8007,9 @@ async function initialize() {
   paintPhoneForYou();
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink, placement: { get active() { return desktopTopicBar?.active; },
-      place: (pills, chips, people) => desktopTopicBar?.place(pills, chips, people,
-        dossierPaging ? dossierPaging.agentAttention ?? null : {}) },
+      pickerChanged: open => desktopTopicBar?.pickerChanged(open),
+      place: (pills, chips, people, add) => desktopTopicBar?.place(pills, chips, people,
+        dossierPaging ? dossierPaging.agentAttention ?? null : {}, add) },
     visiting: topicVisitingAgents,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: {

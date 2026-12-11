@@ -83,7 +83,14 @@ try {
       assert.ok(layout.noSideways);
       assert.equal((await visible())[0], most);
       assert.equal(await page.locator('#topic-description').isVisible(), false);
-      assert.equal(await page.locator('#participants .add-chip').isVisible(), false);
+      const add = roster.getByRole('button', { name: '+ Add', exact: true });
+      await add.click();
+      const picker = bar.locator('.topic-add-row');
+      await picker.getByRole('button', { name: 'Relay', exact: true }).waitFor();
+      await page.waitForFunction(() => document.activeElement?.matches('.topic-add-row input'));
+      await page.keyboard.press('Escape');
+      await picker.waitFor({ state: 'hidden' });
+      assert.ok(await add.evaluate(button => button === document.activeElement));
 
       await waiting.click();
       const forYou = page.locator('.for-you-window');

@@ -389,12 +389,29 @@ class PythonFileShards(unittest.TestCase):
                        else config['minutes'][job['steps']])
             expected_cap = (max(30, math.ceil((minutes + config['setup_minutes']) * 2))
                             if job.get('python_shard') else math.ceil((minutes + config['setup_minutes']) * 1.5))
+            if job['steps'] == 'deploy-refusals':
+                expected_cap = max(10, expected_cap)
             self.assertEqual(job['timeout'], expected_cap)
             if job.get('python_shard'):
                 self.assertLess(minutes, 20)
         bins = unit_shards.deal(['a', 'b', 'c', 'new'], {'a': 10, 'b': 8, 'c': 2}, 2)
         self.assertEqual(sorted(f for b in bins for f in b['files']), ['a', 'b', 'c', 'new'])
         self.assertEqual(unit_shards.deal(['new', 'c', 'b', 'a'], {'a': 10, 'b': 8, 'c': 2}, 2), bins)
+
+    def test_full_checks_plan_floors_deploy_refusals_but_keeps_a_higher_estimate(self):
+        from tools import unit_shards
+        weights = json.loads((ROOT / '.github/check-weights.json').read_text())
+        budgets = weights['units']['minutes']
+        weights['units']['setup_minutes'] = 0.9
+        budgets['node-units'] = 2.0
+        for minutes, expected in ((2.0, 10), (9.0, 15)):
+            with self.subTest(minutes=minutes):
+                budgets['deploy-refusals'] = minutes
+                plan = unit_shards.plan(ROOT, 'push', {}, 'a' * 40, weights=weights)
+                self.assertIsNone(plan['scoped'])
+                timeouts = {job['steps']: job['timeout_minutes'] for job in plan['shards']}
+                self.assertEqual(timeouts['deploy-refusals'], expected)
+                self.assertEqual(timeouts['node-units'], 5)
 
     def test_invalid_shards_refuse_before_running(self):
         for shard in ('0/2', '3/2', '1/0', 'x', '1/1/1'):
