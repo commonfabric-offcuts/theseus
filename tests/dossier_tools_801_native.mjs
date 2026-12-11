@@ -36,7 +36,9 @@ try {
   committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.cover',
     message_id: root, operation_id: '801-cover', args: { nature: 'Build', stands: 'The workshop is ready.' } }));
 
-  for (const width of [1280, 390]) {
+  // The desktop reload case adds replies to the shared dossier. Verify the
+  // original latest-reply target on phone before growing that history.
+  for (const width of [390, 1280]) {
     const phone = width === 390;
     const browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
     try {
