@@ -323,6 +323,9 @@ for (const width of [1280, 390]) {
         await page.route('**/api/view', pauseFirstPage);
         try {
           await Promise.all([page.waitForRequest(readsEarlier), earlierMessages.click()]);
+          const loadingHistory = recordRows.getByRole('button', { name: 'Loading…', exact: true });
+          await loadingHistory.waitFor();
+          assert.equal(await loadingHistory.getAttribute('aria-disabled'), 'true');
           const arrival = await post('818-during-history', agent, 'Registration now closes at one.', partial);
           const newest = historyPanel.locator(`.cover-window-messages [data-floating-entry][data-id="${arrival}"]`);
           await newest.waitFor({ state: 'attached' });
@@ -339,7 +342,17 @@ for (const width of [1280, 390]) {
           assert.equal(await historyPanel.locator(`[data-floating-entry][data-id="${older[0]}"]`).count(), 0);
           await historyPanel.locator('.cover-window-record-toggle').click();
           await earlierMessages.scrollIntoViewIfNeeded();
-          await page.screenshot({ path: join(output, '1280-dossier-earlier-control.png') });
+          const row = await earlierMessages.boundingBox();
+          const panelBounds = await historyPanel.boundingBox();
+          const cropTop = Math.floor(Math.max(panelBounds.y, row.y - 48));
+          const clip = {
+            x: Math.floor(panelBounds.x), y: cropTop, width: Math.floor(panelBounds.width),
+            height: Math.ceil(Math.min(panelBounds.y + panelBounds.height, row.y + row.height + 36) - cropTop),
+          };
+          await page.mouse.move(0, 0);
+          await page.screenshot({ path: join(output, '1280-earlier-messages-rest.png'), clip });
+          await earlierMessages.hover();
+          await page.screenshot({ path: join(output, '1280-earlier-messages-hover.png'), clip });
           await earlierMessages.focus();
           await earlierMessages.press('Enter');
           await earlierMessages.waitFor({ state: 'hidden' });
@@ -355,7 +368,7 @@ for (const width of [1280, 390]) {
           await page.screenshot({ path: join(output, '1280-dossier-window-history.png') });
         } finally {
           release();
-          await page.unroute('**/api/view', pauseFirstPage);
+          await page.unrouteAll({ behavior: 'wait' });
         }
       }
       results.push({ width, ask: true, latest: true, selfCoverLatest: true,

@@ -641,7 +641,15 @@ export class MessageWindows {
       const cursor = this.earlier(id);
       index.historyCursor = saved ? saved.historyCursor ?? null : cursor;
       index.recordBefore = saved ? saved.recordBefore ?? null : cursor;
-      index.history = element(doc, 'button', 'message-window-history', 'Earlier messages');
+      index.history = element(doc, 'button', 'message-window-history');
+      index.history.type = 'button';
+      const prefix = element(doc, 'span', 'message-window-history-mark', '···');
+      const chevron = element(doc, 'span', 'message-window-history-mark', '›');
+      prefix.setAttribute('aria-hidden', 'true');
+      chevron.setAttribute('aria-hidden', 'true');
+      index.historyLabel = element(doc, 'span', '', 'Earlier messages');
+      index.historyLabel.setAttribute('aria-live', 'polite');
+      index.history.append(prefix, index.historyLabel, chevron);
       index.history.onclick = () => void this.loadHistory(index, this.earlier(id));
     }
     index.record = new DossierWindowRecord({
@@ -762,6 +770,8 @@ export class MessageWindows {
     index.history.hidden = index.folded || this.earlier(index.dossier) === null;
     if (index.first) {
       index.history.setAttribute('aria-disabled', String(Boolean(index.loading)));
+      const label = index.loading ? 'Loading…' : 'Earlier messages';
+      if (index.historyLabel.textContent !== label) index.historyLabel.textContent = label;
       if (focused && index.history.hidden && !index.folded) index.record.toggle.focus({ preventScroll: true });
     } else index.history.disabled = Boolean(index.loading);
   }
