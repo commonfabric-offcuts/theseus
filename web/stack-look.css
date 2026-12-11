@@ -1793,13 +1793,13 @@ a.cover-wait-source:hover{text-decoration:underline}
   margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--window-cover-muted)
 }
 .message-window-legacy-open+.message-window-body>.dossier-cover{padding-block-start:.38rem}
-.message-window-header button,.message-window-footer>button{
+.message-window-header button,.message-window-footer>button,.cover-window-record>.message-window-history{
   min-height:28px;padding:0 .38rem;border-radius:.35rem;
   border:1px solid transparent;background:transparent;color:inherit;font:inherit
 }
 .message-window-header button,.message-window-footer>.cover-window-open{font-size:.8rem}
-.message-window-header button:hover,.message-window-footer>button:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
-.message-window-header button:focus-visible,.message-window-footer>button:focus-visible{
+.message-window-header button:hover,.message-window-footer>button:hover,.cover-window-record>.message-window-history:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
+.message-window-header button:focus-visible,.message-window-footer>button:focus-visible,.cover-window-record>.message-window-history:focus-visible{
   outline:2px solid var(--focus);outline-offset:1px
 }
 .message-window-controls{display:flex;align-items:center;gap:.2rem;margin-inline-start:auto;flex:none;min-width:0}
@@ -1886,6 +1886,11 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-footer{grid-row:3;padding:.35rem .6rem .55rem;background:#080909;color:#eff2f2}
 .message-window[data-window-message]>.message-window-footer{border-block-start:1px solid #565b5c}
 .message-window-history{margin-bottom:.35rem}
+.cover-window-record>.message-window-history{
+  display:flex;align-items:center;gap:.35rem;min-height:2.75rem;margin:0;padding-inline:0;
+  text-align:start;color:#aab6b8;font-size:.85rem;cursor:pointer
+}
+.cover-window-record>.message-window-history[aria-disabled=true]>.message-window-history-mark{visibility:hidden}
 .message-window-footer-actions:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
 .message-window-footer:not(:has(>:not([hidden]))),.cover-window-message-footer:not(:has(>:not([hidden]))){display:none}
 .message-window-footer:has(>.card-reply-composer:not([hidden]))>.message-window-footer-actions{display:none}

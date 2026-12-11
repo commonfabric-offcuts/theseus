@@ -6618,7 +6618,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
@@ -6640,12 +6640,17 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
           (!background || !wanted) && item.stack_position?.root_id !== root))) return false;
-    const addedPins = [...new Set([root, wanted, pin])].filter(id => id && !windowTargets.has(id));
+    // A restored dossier stops at the saved older boundary even if the server page extends past it.
+    const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
+      ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
+    // Pin the entire in-window page until the window takes it. A trimmed page cannot advance its cursor.
+    const pagePins = keepPage ? admittedPages.flatMap(page => page.items.map(item => item.id)) : [];
+    const addedPins = [...new Set([root, wanted, pin, ...pagePins])].filter(id => id && !windowTargets.has(id));
     for (const id of addedPins) windowTargets.add(id);
     try {
-      for (const { page } of pages) {
+      for (const page of admittedPages) {
         const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
-          draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
+          draw: false, windowReadStart, reserveArrival: keepPage, ...(background ? { windowEpoch: epoch } : {}) });
         if (!applied) return false;
         if (!wanted) paging.replies.set(root, page.next_cursor);
       }
@@ -8643,12 +8648,12 @@ async function initialize() {
         if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, stopAt, keepPage, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
         return loadDossierMembers(dossier, before ?? null, named ? id : null, stillOpen,
-          { background: true, pin: id });
+          { background: true, pin: id, stopAt, keepPage });
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
