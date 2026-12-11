@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { TopicViews } from '../web/topic-views.mjs';
 import { DossierHeads } from '../web/stack-order.mjs';
-import { arrangeStacks, stackState } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, refreshFoldCue } from '../web/reply-stacks.mjs';
 import { cardIn, paintFoldWords } from '../web/fold.mjs';
 import { paintAuthor, carriesOf } from '../web/marks.mjs';
 import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
@@ -113,7 +113,7 @@ function cardEnvironment(t, { views, heads = null, entries = new Map(), registry
     cardIn, clearVisitNew() {}, paintFoldWords, paintAwaiting() {}, paintReactions() {},
     questionOf, questionPill, paintAuthor, delegationLabel, messageWriter, displayActor: id => id, marks: null, wasEdited, carriesOf, paintWithdrawal, paintRemoval,
     here: null, stackFeed: null, messageUpdateHost, messageUpdateActivity: () => null, updateContext: () => ({}),
-    visitNew: null, paintVisitNew() {}, cardObserver: null, middleObserver: null, seenEntries: new Map(), halfShown: new Set(), atMiddle: new Set(),
+    visitNew: null, paintVisitNew() {}, refreshFoldCue, cardObserver: null, middleObserver: null, seenEntries: new Map(), halfShown: new Set(), atMiddle: new Set(),
     menu: { paint() { counts.menu++; } },
     reader: { paintOrigin() { counts.origin++; }, hideUnavailableSource() { counts.hidden++; } },
     revokeMedia() {}, paintReaderMark() {}, paintReaderThumb$() {},

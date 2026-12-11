@@ -38,7 +38,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { showGlyph, tagMark } from './glyphs.mjs';
+import { glyph, showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
@@ -70,6 +70,7 @@ const headRows = new WeakMap();
 const foldedRows = new WeakMap();
 const earlierRows = new WeakMap();
 const foldHeaders = new WeakMap();
+const foldCueLayouts = new WeakMap();
 const coverTools = new WeakMap();
 const replyToolFields = new WeakMap();
 const replyMarkers = new WeakMap();
@@ -622,15 +623,58 @@ function foldHeaderContext(entry) {
   return section?.dataset.single === 'false' && !section.closest('.only-new');
 }
 
-// One drawn, noninteractive chevron lives in the card's padding, outside its
-// author fragments and folded row. Reusing it lets CSS turn it when the saved
-// fold changes; no new focus stop, listener or fold state is introduced (1167).
+function foldCueLayout(doc) {
+  const ViewObserver = doc.defaultView?.ResizeObserver;
+  if (!ViewObserver || !doc.createRange) return null;
+  if (foldCueLayouts.has(doc)) return foldCueLayouts.get(doc);
+  const pending = new Set();
+  const queue = header => {
+    if (!pending.size) queueMicrotask(() => {
+      const changes = [];
+      const words = doc.createRange();
+      for (const header of pending) {
+        const drawn = foldHeaders.get(header.parentElement);
+        if (!header.isConnected || drawn?.header !== header || !drawn.foldGlyph) {
+          sizes.unobserve(header);
+          continue;
+        }
+        const box = header.getBoundingClientRect();
+        const left = box.left + (box.width - Number(drawn.foldGlyph.getAttribute('width'))) / 2;
+        words.selectNodeContents(header);
+        const clear = box.width > 0 && [...words.getClientRects()].every(rect => rect.width === 0 || rect.right <= left - 12);
+        changes.push([drawn.foldGlyph, clear]);
+      }
+      pending.clear();
+      for (const [glyph, clear] of changes) glyph.toggleAttribute('data-byline-clear', clear);
+    });
+    pending.add(header);
+  };
+  const sizes = new ViewObserver(entries => { for (const entry of entries) queue(entry.target); });
+  const layout = { queue, sizes };
+  foldCueLayouts.set(doc, layout);
+  return layout;
+}
+
+// Repainting the byline may change its width without resizing the header.
+export function refreshFoldCue(header) {
+  if (header && foldHeaders.get(header.parentElement)?.foldGlyph) foldCueLayout(header.ownerDocument)?.queue(header);
+}
+
+// The glyphs sit outside the byline so its redraw leaves them intact. The
+// left chevron serves both views, while the center glyph serves open cards.
 function paintFoldHeader(entry, doc) {
   const card = cardIn(entry), header = card.querySelector(':scope > .message-author');
   const eligible = Boolean(header && foldHeaderContext(entry)), prior = foldHeaders.get(card);
+  const open = eligible && card.dataset.folded !== 'true' && card.dataset.earlier !== 'true';
   card.classList.toggle('message-header-foldable', eligible);
   if (prior?.header !== header || !eligible) prior?.header.classList.remove('message-fold-header');
-  if (!eligible) { prior?.chevron.remove(); foldHeaders.delete(card); return; }
+  if (prior?.foldGlyph && (prior.header !== header || !open)) foldCueLayouts.get(doc)?.sizes.unobserve(prior.header);
+  if (!eligible) {
+    prior?.chevron.remove();
+    prior?.foldGlyph?.remove();
+    foldHeaders.delete(card);
+    return;
+  }
   header.classList.add('message-fold-header');
   let chevron = prior?.chevron;
   if (!chevron) {
@@ -643,7 +687,23 @@ function paintFoldHeader(entry, doc) {
     chevron.append(path);
   }
   if (chevron.parentElement !== card) card.append(chevron);
-  foldHeaders.set(card, { header, chevron });
+  let foldGlyph = prior?.foldGlyph;
+  if (!open) {
+    foldGlyph?.remove();
+    foldGlyph = null;
+  } else {
+    if (!foldGlyph) {
+      foldGlyph = glyph('fold', doc, 14);
+      foldGlyph.classList.add('message-header-fold-glyph');
+    }
+    if (foldGlyph.parentElement !== card) card.append(foldGlyph);
+  }
+  foldHeaders.set(card, { header, chevron, foldGlyph });
+  if (foldGlyph) {
+    const layout = foldCueLayout(doc);
+    if (prior?.header !== header || !prior.foldGlyph) layout?.sizes.observe(header);
+    layout?.queue(header);
+  }
 }
 
 // Lets go of the replies kept in view in the stacks where pick(section)
