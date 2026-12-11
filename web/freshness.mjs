@@ -218,10 +218,9 @@ export class Freshness {
         if (item.resource_kind === 'withdrawal' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('withdrawal:' + item.resource_id, item.version);
         if (item.resource_kind === 'removal' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('removal:' + item.resource_id, item.version);
         if (item.resource_kind === 'edit' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('edit:' + item.resource_id, item.version);
-        if (item.resource_kind === 'message_design' && typeof item.resource_id === 'string' && integer(item.version)) {
+        // Design-only changes leave the words and files cached by the rail intact.
+        if (item.resource_kind === 'message_design' && typeof item.resource_id === 'string' && integer(item.version))
           this.invalidate('design:' + item.resource_id, item.version);
-          this.messageChange(item.resource_id, item.seq, item.resource_kind);
-        }
         if (item.resource_kind === 'edit_placement' && typeof item.resource_id === 'string' &&
             item.resource_id.startsWith(this.topicId + '/') && integer(item.version))
           this.invalidate('edit_placement:' + item.resource_id.slice(this.topicId.length + 1), item.version);

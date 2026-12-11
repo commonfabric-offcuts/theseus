@@ -5435,6 +5435,10 @@ function messageEditChoice(item, anchor, { rights = editRights(), inReader = fal
 
 const designWrites = new Map();
 const designWriteKey = id => JSON.stringify([bootstrap.instance_id, bootstrap.actor, id]);
+function designAuthority() {
+  const { authority_id, authority_epoch } = registry?.runtime.current ?? bootstrap.authority;
+  return { authority_id, authority_epoch };
+}
 function canManageCardDesign(item, rights = editRights()) {
   return item?.topic_id === topic?.id && Number.isSafeInteger(item?.design_revision) &&
     item.design_revision > 0 && item.stack_position?.root_id === item.id && mayEdit(item, rights);
@@ -5475,9 +5479,7 @@ function cardDesignChoices(item, anchor) {
 }
 
 async function changeCardDesign(item, design) {
-  const id = item.id, key = designWriteKey(id);
-  const { authority_id, authority_epoch } = registry?.runtime.current ?? bootstrap.authority;
-  const authority = { authority_id, authority_epoch };
+  const id = item.id, key = designWriteKey(id), client = api;
   let write = designWrites.get(key);
   const retry = Boolean(write);
   if (!write) {
@@ -5487,29 +5489,35 @@ async function changeCardDesign(item, design) {
     if (design && revisionOf(current) !== revisionOf(item)) throw Error('The words changed. Open the card menu again.');
     const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
       kind: 'message.design', target: { message_id: id }, args: { design },
-      expected: { design_revision: item.design_revision, authority } };
+      expected: { design_revision: item.design_revision, authority: designAuthority() } };
     write = { envelope, busy: false };
     designWrites.set(key, write);
   }
   const { envelope } = write;
+  const sameSession = () => api === client && key === designWriteKey(id);
+  const current = () => sameSession() && same(envelope.expected.authority, designAuthority());
   if (!same(envelope.args.design, design)) throw Error('The earlier design change is unconfirmed. Retry it from the card menu.');
   if (write.busy) throw Error('The design change is still saving.');
   write.busy = true;
+  const deadline = new Deadline(8000, 'The design change was not confirmed. Retry it from the card menu.');
   try {
     let receipt;
     if (retry) {
-      receipt = checkedView(await api.view('operation', { operation_id: envelope.operation_id },
-        { readClass: 'foreground' }), envelope.instance_id);
+      receipt = checkedView(await deadline.bound(client.view('operation', { operation_id: envelope.operation_id },
+        { readClass: 'foreground', signal: deadline.signal })), envelope.instance_id);
       if (receipt.operation_id !== envelope.operation_id) throw Error('The design change is still unconfirmed.');
       if (receipt.status === 'unknown' && receipt.recorded === false) {
-        if (!same(envelope.expected.authority, authority)) {
-          designWrites.delete(key);
-          throw Error('The earlier design change was not recorded. Open the card menu to start again.');
+        if (!current()) {
+          if (sameSession()) {
+            designWrites.delete(key);
+            throw Error('The earlier design change was not recorded. Open the card menu to start again.');
+          }
+          throw Error('The session changed while checking the design change.');
         }
         receipt = null;
       }
     }
-    receipt ??= await api.command(envelope);
+    receipt ??= await deadline.bound(client.command(envelope, { whileBusy: current, signal: deadline.signal }));
     if (receipt?.operation_id !== envelope.operation_id || receipt.instance_id !== envelope.instance_id ||
         receipt.kind !== envelope.kind) throw Error('The design change was unconfirmed. Retry it from the card menu.');
     if (receipt.status === 'rejected') {
@@ -7333,8 +7341,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       shell.filesChanged(id, seq);
       if (id === topic.id) topicSharedLinks?.refresh();
     },
-    // A design change leaves the words and files cached by the rail intact.
-    messageChange: (id, seq, kind) => { if (kind !== 'message_design') shell.messageEdited(id, seq); },
+    messageChange: (id, seq) => shell.messageEdited(id, seq),
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
     tagChange: (topics, workspaces) => {
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();

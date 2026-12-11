@@ -121,7 +121,7 @@ test('411 a topic-only cursor refusal keeps pending actor edits readable', async
 
 test('822 actor design changes read and repaint only the loaded opening at its new design revision', async () => {
   const { TopicViews } = await import('../web/topic-views.mjs');
-  const paints = [], reads = [], changes = [];
+  const paints = [], reads = [];
   const opening = { id: 'root', topic_id: 't1', author_id: 'author', seq: 3, revision: 19, body: 'Original words',
     stack_position: { root_id: 'root' }, design: { seed: 1 }, design_revision: 1 };
   const views = new TopicViews({ instanceId: 'i1', topicId: 't1', paint: (...args) => paints.push(args),
@@ -139,12 +139,11 @@ test('822 actor design changes read and repaint only the loaded opening at its n
       { resource_kind: 'message_design', resource_id: 'unloaded', version: 7, seq: 5 },
     ]) },
     refresh: (key, version, _read, current) => views.refresh(key, version, read, current),
-    messageChange: (...change) => changes.push(change),
+    messageChange: () => assert.fail('a design change is independent of a word edit'),
   });
   await f.request();
   assert.equal(f.actorCheckpoint.after_seq, 6);
   assert.deepEqual(reads, [['topic_messages', { topic_id: 't1', message_ids: ['root'] }]]);
-  assert.deepEqual(changes, [['root', 4, 'message_design'], ['unloaded', 5, 'message_design']]);
   assert.deepEqual(paints, [['message_design', 'root']]);
   assert.deepEqual([opening.design, opening.design_revision, opening.body, opening.revision],
     [{ seed: 2 }, 2, 'Original words', 19]);
