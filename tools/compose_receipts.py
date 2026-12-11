@@ -8,6 +8,13 @@ PHASES = [f"{phase}:{engine}" for phase in ("run", "runAnswering", "runPencil", 
           for engine in ENGINES]
 CURRENT_FIELDS = {"phaseCleanupEvidence", "pencilInputHashes"}
 MISSING = "none recorded"
+PART_PLAN_REFERENCE = b"new URL('../tools/compose-parts.json', import.meta.url)"
+
+
+def bounded_at(source):
+    """Recognize a checked harness that runs assignments from the reviewed plan."""
+    return PART_PLAN_REFERENCE in source
+
 
 
 def phases_at(source):

@@ -441,7 +441,7 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
             why = scoped['why']
         except (check.Refused, ci_input_reads.Refused, OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError) as error:
             why = 'full run: scope unavailable: %s' % error
-    has_bounded_compose = browser_shards >= 12 and (root / 'tools/compose-parts.json').is_file()
+    has_bounded_compose = (root / 'tools/compose-parts.json').is_file()
     if scoped is not None and compose_parts.MODE in scoped['steps'] and has_bounded_compose:
         scoped, why = None, 'full run: Compose requires complete bounded-job receipts'
     native = scoped['steps'] if scoped is not None else ['native-' + step.name for step in check.NATIVE_STEPS]

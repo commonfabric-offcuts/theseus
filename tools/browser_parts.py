@@ -56,14 +56,19 @@ def case_names(name, part, index):
     return names[:split] if index == 1 else names[split:]
 
 
-def reviewed_cases(name, step, index, native, report, inventory, *, report_bytes=None):
-    """Bind one original producer half to a separately reviewed case list."""
+def check_command(name, step, index, native):
     argv = step.get('argv')
     if (not isinstance(argv, list) or len(argv) != 6 + len(native.flags)
             or argv[1] != native.harness or argv[4:] != [*native.flags, '', str(index)]):
         raise ValueError(name + ': wrong browser partition arguments')
+
+
+def reviewed_cases(name, step, index, native, report, inventory, *, report_bytes=None, read_source=None):
+    """Bind one original producer half to a separately reviewed case list."""
+    check_command(name, step, index, native)
     if name == compose_parts.MODE:
-        rows = compose_parts.read_part(report, step.get('browser_part'), index, report_bytes=report_bytes)
+        rows = compose_parts.read_part(report, step.get('browser_part'), index, report_bytes=report_bytes,
+                                       read_source=read_source)
         reviewed = {row['name']: row for row in inventory}
         if len(reviewed) != len(inventory) or any(row['name'] not in reviewed for row in rows):
             raise ValueError(name + ': unreviewed Compose case')

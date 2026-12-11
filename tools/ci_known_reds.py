@@ -691,9 +691,10 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
                 'Compose validator manifest differs from the event base')
         require(source(candidate_root, commit, manifest) == reviewed_manifest,
                 'Compose assignments differ from the reviewed plan')
-    if compose_parts.MODE in expected and compose_parts.MODE not in split_modes:
-        present = git(candidate_root, 'ls-tree', '--name-only', commit, '--', manifest)
-        require(not present.strip(), 'current Compose requires the original bounded job receipts')
+    if compose_parts.MODE in expected:
+        bounded = compose_receipts.bounded_at(source(candidate_root, commit, release_check.COMPOSE))
+        require((compose_parts.MODE in split_modes) == bounded,
+                'Compose whole or bounded job receipts do not match the checked harness')
     split_results = {name: [] for name in split_modes}
     split_cases = {name: set() for name in split_modes}
     entries = provenance['shards']
@@ -705,6 +706,9 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
     require({p.name for p in Path(shards).iterdir()} == set(artifacts), 'missing or extra downloaded shard')
     observed, ran = [], []
     python_docs, python_receipts, python_cases = [], [], set()
+    def checked_source(path):
+        return source(candidate_root, commit, path)
+
     for entry in entries:
         artifact = entry['artifact']
         out = Path(shards) / artifact
@@ -769,7 +773,7 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
                         report_bytes = report_path.read_bytes()
                         inventory = browser_parts.reviewed_cases(name, step, assignments[name], native,
                                                                   json.loads(report_bytes), inventory,
-                                                                  report_bytes=report_bytes)
+                                                                  report_bytes=report_bytes, read_source=checked_source)
                     except (KeyError, TypeError, ValueError, OSError) as error:
                         raise Refused(str(error)) from error
                     identities = {key(row) for row in inventory}

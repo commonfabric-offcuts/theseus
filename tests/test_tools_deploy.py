@@ -2024,6 +2024,8 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
             def __call__(self, argv, **kwargs):
                 if argv[:1] == ["git"] and argv[3:] == ["ls-tree", "--name-only", SHA, "--", "tools/compose-parts.json"]:
                     return subprocess.CompletedProcess(argv, 0, "tools/compose-parts.json\n", "")
+                if argv[:1] == ["git"] and argv[3:] == ["show", SHA + ":" + release_check.COMPOSE]:
+                    return subprocess.CompletedProcess(argv, 0, "new URL('../tools/compose-parts.json', import.meta.url)", "")
                 return super().__call__(argv, **kwargs)
 
         self.candidate_fails()

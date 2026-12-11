@@ -19,6 +19,7 @@ Item 482: a red's live_summary may instead name an owner's acceptance, which tak
 {"owner_acceptance": true, "cases": [{"step": "native-…", "case": "…"}], "by": "who", "message": "m-…", "why": "…"}
 """
 
+from functools import partial
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -267,12 +268,17 @@ def compose_plan(step, summary, read_source):
         raise Refused(str(error)) from error
 
 
-def joined_compose_cases(summary, out, step, *, expected_tree=None):
+def joined_compose_cases(summary, out, step, *, expected_tree=None, read_source=None):
     """Read an aggregate Compose step's original jobs and verify all assigned cases."""
     native = NATIVE[compose_parts.MODE]
     try:
         if not release_check.ran_whole(step):
             raise ValueError("the Compose aggregate does not cover its assigned parts")
+        if not summary.get('combined_from'):
+            raise ValueError("the Compose aggregate does not name its original job summaries")
+        if read_source is not None and read_source('tools/compose-parts.json') != compose_parts.MANIFEST.read_bytes():
+            raise ValueError("Compose assignments differ from the reviewed plan")
+        jobs = compose_parts.jobs()
         found, run_identity = {}, None
         for part in step["browser_parts"]:
             folder = step_evidence(summary, out, part, "the bounded Compose job")
@@ -289,11 +295,17 @@ def joined_compose_cases(summary, out, step, *, expected_tree=None):
             if run_identity is not None and run_identity != identity:
                 raise ValueError("Compose job receipts belong to different runs, attempts or trees")
             run_identity = identity
+            assignment = part["browser_part"]
+            index = assignment["index"]
+            job = jobs[index - 1]
+            if (receipt.get("shard") != {"name": job["name"], "steps": [compose_parts.MODE]}
+                    or shard.get("only") != [compose_parts.MODE] or shard.get("steps") != [part]):
+                raise ValueError("Compose job does not match its reviewed shard assignment")
+            browser_parts.check_command(compose_parts.MODE, part, index, native)
             report_path = folder / "native" / native.name / native.results
             report_bytes = report_path.read_bytes()
-            assignment = part["browser_part"]
-            rows = compose_parts.read_part(json.loads(report_bytes), assignment, assignment["index"],
-                                           report_bytes=report_bytes)
+            rows = compose_parts.read_part(json.loads(report_bytes), assignment, index,
+                                           report_bytes=report_bytes, read_source=read_source)
             counts, passed = release_check.native_counts(native, report_path.parent)
             if (counts != part["counts"] or part["passed"] is not passed
                     or type(part["exit"]) is not int or part["exit"] != (0 if passed else 1)):
@@ -312,7 +324,8 @@ def joined_compose_cases(summary, out, step, *, expected_tree=None):
 def failed_step_cases(summary, out, step, compose_source, compose_tree, whose, *, before_end_record=False):
     if step["name"] == compose_parts.MODE and "browser_parts" in step:
         return joined_compose_cases(summary, out, step,
-                                    expected_tree=compose_tree(summary["commit"]) if compose_tree else None)
+                                    expected_tree=compose_tree(summary["commit"]) if compose_tree else None,
+                                    read_source=partial(compose_source, summary["commit"]) if compose_source else None)
     return ended_cases(step_evidence(summary, out, step, "%s %s" % (whose, step["name"])), step, whose,
                        before_end_record=before_end_record, compose_phases=compose_plan(step, summary, compose_source),
                        allow_compose_part=False)

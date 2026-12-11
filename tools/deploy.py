@@ -54,7 +54,7 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention, release_speed, release_speed_seed
+from tools import backup_retention, compose_receipts, release_speed, release_speed_seed
 from tools.landing import backup_space
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
@@ -621,13 +621,13 @@ def policy_reds(config, base, sha):
     return None if policy is None else known_reds_check.Admissions(policy, config.live, sha, base)
 
 
-def compose_source(config, commit):
-    """Read the Compose harness at the commit named by the release receipt."""
+def compose_source(config, commit, path=release_check.COMPOSE):
+    """Read a Compose evidence input at the commit named by the receipt."""
     if not isinstance(commit, str) or not release_check.COMMIT.fullmatch(commit):
         raise known_reds_check.Refused("Compose evidence does not name a source commit")
-    shown = run(["git", "-C", str(config.live), "show", commit + ":" + release_check.COMPOSE])
+    shown = run(["git", "-C", str(config.live), "show", commit + ":" + path])
     if shown.returncode:
-        raise known_reds_check.Refused("the Compose harness at %s could not be read" % commit)
+        raise known_reds_check.Refused("the Compose input %s at %s could not be read" % (path, commit))
     return shown.stdout.encode("utf-8")
 
 
@@ -638,7 +638,7 @@ def bounded_compose_source(config, commit):
     listed = run(["git", "-C", str(config.live), "ls-tree", "--name-only", commit, "--", path])
     if listed.returncode:
         raise known_reds_check.Refused("the Compose job plan at %s could not be read" % commit)
-    return path in listed.stdout.splitlines()
+    return path in listed.stdout.splitlines() and compose_receipts.bounded_at(compose_source(config, commit))
 
 
 def compose_tree(config, commit):
@@ -1238,7 +1238,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
             try:
                 if "browser_parts" in step:
                     known_reds_check.joined_compose_cases(report, Path(summary).parent, step,
-                                                         expected_tree=compose_tree(config, report["commit"]))
+                                                         expected_tree=compose_tree(config, report["commit"]),
+                                                         read_source=partial(compose_source, config, report["commit"]))
                 elif "browser_part" in step or bounded_compose_source(config, report["commit"]):
                     raise known_reds_check.Refused("current Compose requires the original bounded job receipts")
             except known_reds_check.Refused as refusal:
@@ -1249,7 +1250,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     if known_reds is not None and not foreign:
         try:
             judge_configured_reds = partial(known_reds_check.judge,
-                                            compose_source=lambda commit: compose_source(config, commit),
+                                            compose_source=partial(compose_source, config),
                                             compose_tree=lambda commit: compose_tree(config, commit))
             known = judge_configured_reds(known_reds, summary, unpassed, lambda: live_head(config),
                                            lambda base: policy_reds(config, base, sha))

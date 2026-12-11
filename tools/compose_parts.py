@@ -19,6 +19,7 @@ PHASE_TOTALS = {'run': 893, 'runAnswering': 2, 'runPencil': 1184, 'runPencilMuta
 PENCIL_CONTROLS = 52
 DIGEST = re.compile(r'[a-f0-9]{64}')
 PENCIL_CASE = re.compile(r'(chromium|webkit) item 673 (mutant|restored) ([a-z0-9-]+): (.+)')
+PENCIL_RULE = re.compile(rb"^\s*\{name:'([a-z0-9-]+)',file:'(web/[a-z0-9.-]+)',from:", re.MULTILINE)
 
 
 
@@ -95,7 +96,34 @@ def size(index, part):
     return sum(group['count'] for group in spec(index, part)['groups'])
 
 
-def verify_mutations(rows, report):
+def verify_mutation_cleanup(report, expected, caught_errors):
+    cleanup = report.get('pencilCleanupEvidence')
+    if not isinstance(cleanup, list):
+        raise ValueError('missing Pencil mutation cleanup')
+    observed = []
+    for row in cleanup:
+        if not isinstance(row, dict) or row.get('cleanup') != []:
+            raise ValueError('Pencil mutation cleanup reported an error')
+        engine, label = row.get('engine'), row.get('label')
+        primary = row.get('primary')
+        outer_mutation = isinstance(label, str) and label.startswith('mutation ')
+        # A nested case records the failing assertion before the mutant catches it.
+        # The outer mutation still has to restore the files and finish cleanly.
+        if primary is not None and (outer_mutation or not isinstance(primary, str) or not primary
+                                    or not any(primary in error for error in caught_errors.get(engine, ()))):
+            raise ValueError('Pencil mutation cleanup reported an unexpected primary error')
+        routes = row.get('routes', [])
+        if not isinstance(routes, list) or any(
+                not isinstance(route, dict) or route.get('settled') is not True or 'error' in route or 'cleanupError' in route
+                for route in routes):
+            raise ValueError('Pencil mutation cleanup reported an error')
+        if outer_mutation:
+            observed.append((engine, label))
+    if set(observed) != expected or len(observed) != len(expected):
+        raise ValueError('missing or duplicated Pencil mutation cleanup')
+
+
+def verify_mutations(rows, report, read_source=None):
     """Check that each planned mutant actually ran against modified served bytes."""
     recorded = report.get('pencilMutations')
     if not isinstance(recorded, list):
@@ -103,7 +131,14 @@ def verify_mutations(rows, report):
     proofs = {proof['case']: proof for proof in recorded}
     if len(proofs) != len(recorded):
         raise ValueError('duplicate Pencil mutation proof')
-    mutants, controls = set(), set()
+    source_files, originals = {}, {}
+    if read_source is not None:
+        rules = PENCIL_RULE.findall(read_source('tests/reader_compose_native.mjs'))
+        source_files = {name.decode(): path.decode() for name, path in rules}
+        if not rules or len(source_files) != len(rules):
+            raise ValueError('the checked Pencil rule files are missing or ambiguous')
+        originals = {path: sha256(read_source(path)).hexdigest() for path in set(source_files.values())}
+    mutants, controls, caught_errors = set(), set(), {}
     for row in rows:
         match = PENCIL_CASE.fullmatch(row['name'])
         if match is None:
@@ -122,6 +157,8 @@ def verify_mutations(rows, report):
                 or entry.get('caught') is not caught or entry.get('applied') is not True
                 or entry.get('engine') != engine or entry.get('name') != rule):
             raise ValueError('Pencil mutant result differs from its observed proof')
+        if caught and isinstance(row.get('error'), str):
+            caught_errors.setdefault(engine, []).append(row['error'])
         proof = entry.get('proof') or {}
         file = entry.get('file')
         original, mutant = proof.get('originalSha256'), proof.get('mutantSha256')
@@ -132,11 +169,14 @@ def verify_mutations(rows, report):
                 or proof.get('servedMutantSha256') != mutant
                 or proof.get('restoredSha256') != original or proof.get('servedRestoredSha256') != original):
             raise ValueError('Pencil proof does not show distinct applied and exact restored source')
+        if read_source is not None and (source_files.get(rule) != file or originals.get(file) != original):
+            raise ValueError('Pencil proof names a different checked rule file or original digest')
     if proofs or mutants != controls:
         raise ValueError('Pencil mutant and restored case inventories differ')
+    verify_mutation_cleanup(report, {(engine, 'mutation ' + rule) for engine, rule, _ in mutants}, caught_errors)
 
 
-def read_part(report, part, index, *, report_bytes=None):
+def read_part(report, part, index, *, report_bytes=None, read_source=None):
     """Return verified case rows for exactly the assigned engine and phase groups."""
     assignment = spec(index, part)
     if not isinstance(report, dict):
@@ -173,5 +213,5 @@ def read_part(report, part, index, *, report_bytes=None):
         if group['select'] == 'mutation-controls' and any(not row['passed'] for row in selected):
             raise ValueError('a Pencil mutation ran after a failed normal control')
         if group['phase'] == 'runPencilMutants':
-            verify_mutations(selected, report)
+            verify_mutations(selected, report, read_source=read_source)
     return rows

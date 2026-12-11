@@ -1371,7 +1371,7 @@ def validate(receipt, git, github, repository, assembly, assembly_tree, expected
 def compose_results(contents, step, case_filter, expected):
     report = b.fields(b.loads(contents['c1/evidence/native.json']),
                       'results browserClosed harnessCompleted plannedPhases completedPhases fixtureExitCode fixtureExitSignal fixtureErrors shortFixture measured shots')
-    b.require(ci.compose_completed(report, ci.PHASES) and report['fixtureErrors'] == '', 'Pool phase or teardown differs')
+    b.require(ci.compose_completed(report) and report['fixtureErrors'] == '', 'Pool phase or teardown differs')
     short = b.fields(report['shortFixture'], 'exitCode exitSignal errors')
     b.require(type(short['exitCode']) is int and short['exitCode'] == 0 and short['exitSignal'] is None
               and short['errors'] == '', 'Pool short fixture teardown differs')

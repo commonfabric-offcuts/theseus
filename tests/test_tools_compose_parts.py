@@ -8,11 +8,31 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools import browser_parts, ci_known_reds, compose_parts, known_reds, release_check
+from tools import base_move, browser_parts, ci_known_reds, compose_parts, compose_receipts, known_reds, own_case_receipt, release_check
 
 
 def json_bytes(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()
+
+
+class HistoricalComposePool(unittest.TestCase):
+    def test_exact_filtered_pool_receipt_keeps_its_historical_phase_plan(self):
+        title = 'item 652 sends the saved message'
+        names = [engine + ' ' + title for engine in compose_receipts.ENGINES]
+        phases = compose_receipts.LEGACY_PHASES
+        native = {'results': [{'name': name, 'passed': True, 'ms': 1} for name in names],
+                  'browserClosed': True, 'harnessCompleted': True, 'plannedPhases': phases, 'completedPhases': phases,
+                  'fixtureExitCode': 0, 'fixtureExitSignal': None, 'fixtureErrors': '',
+                  'shortFixture': {'exitCode': 0, 'exitSignal': None, 'errors': ''}, 'measured': [], 'shots': []}
+        log = '\n'.join(['PASS ' + name for name in names] + ['2 passed, 0 failed']) + '\n'
+        files = {'c1/evidence/native.json': json_bytes(native), 'c1/native-compose.log': log.encode()}
+        step = {'counts': {'tests': 2, 'pass': 2, 'fail': 0, 'failed': [], 'browser_closed': True}}
+        expected = [(compose_parts.MODE, title, None, engine) for engine in compose_receipts.ENGINES]
+        actual, _ = own_case_receipt.compose_results(files, step, 'item 652', expected)
+        self.assertEqual(actual, expected)
+        files['c1/evidence/native.json'] = json_bytes(dict(native, completedPhases=phases[:-1]))
+        with self.assertRaisesRegex(base_move.Refused, 'phase or teardown'):
+            own_case_receipt.compose_results(files, step, 'item 652', expected)
 
 
 class ComposeParts(unittest.TestCase):
@@ -34,22 +54,23 @@ class ComposeParts(unittest.TestCase):
         self.addCleanup(override.stop)
         self.native = ci_known_reds.NATIVE[compose_parts.MODE]
 
-    def receipt(self, index, edit=lambda report: None, tree=None):
+    def receipt(self, index, edit=lambda report: None, tree=None, job_name=None):
         assignment = self.plan[index - 1]
         engine = assignment['engine']
         out = self.root / ('check-%d' % (index - 1))
         path = out / 'native/compose/native.json'
         path.parent.mkdir(parents=True, exist_ok=True)
-        phases = ['run:' + engine]
+        phase = assignment['groups'][0]['phase']
+        phases = [phase + ':' + engine]
         report = {'composePart': {'index': index, 'assignment': assignment['id']}, 'results': [
-            {'name': name, 'passed': nth == 0, 'actionRan': True, 'cleanupComplete': True, 'receiptPhase': 'run'}
+            {'name': name, 'passed': nth == 0, 'actionRan': True, 'cleanupComplete': True, 'receiptPhase': phase}
             for nth, name in enumerate(self.names[index - 1])
         ], 'filter': '', 'partition': None, 'fixtureErrors': '', 'harnessError': None, 'browserClosed': True,
             'harnessCompleted': True, 'fixtureExitSignal': None, 'fixtureExitCode': 0,
             'shortFixture': {'exitCode': 0, 'exitSignal': None, 'errors': ''},
             'plannedPhases': phases, 'completedPhases': phases, 'pencilMutationSkips': [],
             'phaseCleanupEvidence': [
-                {'phase': 'run', 'engine': engine, 'primary': None, 'browserCloseError': None, 'browserClosed': True}
+                {'phase': phase, 'engine': engine, 'primary': None, 'browserCloseError': None, 'browserClosed': True}
             ]}
         edit(report)
         report_bytes = json_bytes(report)
@@ -61,12 +82,13 @@ class ComposeParts(unittest.TestCase):
         ], 'browser_part': part, 'counts': counts, 'passed': good, 'exit': 0 if good else 1,
             'started_at': str(index), 'finished_at': str(index)}
         (out / (compose_parts.MODE + '.log')).write_text('the cases finished\n')
-        raw = json_bytes({'commit': self.commit, 'tree_unchanged': True,
+        raw = json_bytes({'commit': self.commit, 'tree_unchanged': True, 'only': [compose_parts.MODE],
                           'tree_after': {'head': self.commit, 'changes': ''}, 'steps': [result]})
         (out / 'summary.json').write_bytes(raw)
         (out / 'run.json').write_bytes(json_bytes({
             'merge': {'sha': self.commit, 'tree': tree or self.tree}, 'run': {'id': '22', 'attempt': '1'},
-            'summary_sha256': sha256(raw).hexdigest()
+            'summary_sha256': sha256(raw).hexdigest(),
+            'shard': {'name': job_name or 'browser Compose ' + assignment['id'], 'steps': [compose_parts.MODE]}
         }))
         return result, out, report
 
@@ -101,6 +123,28 @@ class ComposeParts(unittest.TestCase):
         self.assertFalse(combined['passed'])
         self.assertEqual(combined['counts']['tests'], 4)
 
+    def test_deploy_refuses_a_part_from_the_wrong_job(self):
+        one, _, _ = self.receipt(1, job_name='browser Compose webkit')
+        two, _, _ = self.receipt(2)
+        combined = browser_parts.join(compose_parts.MODE, [one, two])
+        with self.assertRaisesRegex(known_reds.Refused, 'reviewed shard assignment'):
+            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
+                                            combined, expected_tree=self.tree)
+
+    def test_deploy_refuses_bad_cleanup_even_when_its_receipt_is_freshly_digested(self):
+        one, _, _ = self.receipt(1, lambda report: report['phaseCleanupEvidence'][0].update(browserClosed=False))
+        two, _, _ = self.receipt(2)
+        combined = browser_parts.join(compose_parts.MODE, [one, two])
+        with self.assertRaisesRegex(known_reds.Refused, 'ordered Compose phase cleanup'):
+            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
+                                            combined, expected_tree=self.tree)
+
+    def test_failed_normal_control_never_attests_pencil_mutation_gating(self):
+        self.plan[0]['groups'][0].update(phase='runPencil', select='mutation-controls')
+        step, _, report = self.receipt(1)
+        with self.assertRaisesRegex(ValueError, 'failed normal control'):
+            compose_parts.read_part(report, step['browser_part'], 1)
+
     def test_ci_cases_refuse_unrun_duplicate_and_out_of_order_rows(self):
         for edit in (lambda r: r['results'][0].update(actionRan=False),
                      lambda r: r['results'][1].update(name=r['results'][0]['name']),
@@ -128,3 +172,97 @@ class ComposeParts(unittest.TestCase):
         with self.assertRaisesRegex(known_reds.Refused, 'producer summary digest'):
             known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
                                             combined, expected_tree=self.tree)
+
+
+class PencilProof(unittest.TestCase):
+    def test_checked_source_and_mutation_cleanup_are_required(self):
+        css = 'web/aim.css'
+        composer = 'web/inline-composer.mjs'
+        inputs = {'tests/reader_compose_native.mjs': b"  {name:'blur',file:'web/aim.css',from:'a',to:'b'},",
+                  css: b'original checked css', composer: b'original checked composer'}
+        original = sha256(inputs[css]).hexdigest()
+        mutant = sha256(b'mutated css').hexdigest()
+        name = 'webkit item 673 mutant blur: floats at the bottom'
+        rows = [{'name': name, 'passed': True, 'expectedFailure': True, 'mutationCaught': True, 'observedPassed': False},
+                {'name': name.replace(' mutant ', ' restored '), 'passed': True}]
+        proof = {'engine': 'webkit', 'name': 'blur', 'file': css,
+                 'originalSha256': original, 'mutantSha256': mutant, 'servedMutantSha256': mutant,
+                 'restoredSha256': original, 'servedRestoredSha256': original}
+        report = {'pencilInputHashes': {css: original, composer: sha256(inputs[composer]).hexdigest()},
+                  'pencilMutations': [{'engine': 'webkit', 'name': 'blur', 'case': name, 'file': css,
+                                       'applied': True, 'caught': True, 'proof': proof}],
+                  'pencilCleanupEvidence': [{'label': 'page routes', 'engine': 'webkit', 'routes': [{'settled': True}],
+                                             'cleanup': []},
+                                            {'label': 'mutation blur', 'engine': 'webkit', 'primary': None, 'cleanup': []}]}
+        compose_parts.verify_mutations(rows, report, read_source=inputs.__getitem__)
+        with self.assertRaisesRegex(ValueError, 'original digest'):
+            compose_parts.verify_mutations(rows, report, read_source=dict(inputs, **{css: b'other tree'}).__getitem__)
+        cross_file = deepcopy(report)
+        entry = cross_file['pencilMutations'][0]
+        cross_original = report['pencilInputHashes'][composer]
+        entry['file'] = composer
+        entry['proof'].update(file=composer, originalSha256=cross_original,
+                              restoredSha256=cross_original, servedRestoredSha256=cross_original)
+        with self.assertRaisesRegex(ValueError, 'checked rule file'):
+            compose_parts.verify_mutations(rows, cross_file, read_source=inputs.__getitem__)
+        bad_restoration = deepcopy(report)
+        bad_restoration['pencilMutations'][0]['proof']['servedRestoredSha256'] = mutant
+        with self.assertRaisesRegex(ValueError, 'exact restored source'):
+            compose_parts.verify_mutations(rows, bad_restoration, read_source=inputs.__getitem__)
+        with self.assertRaisesRegex(ValueError, 'missing Pencil mutation proofs'):
+            compose_parts.verify_mutations(rows, dict(report, pencilMutations=None), read_source=inputs.__getitem__)
+        with self.assertRaisesRegex(ValueError, 'missing or duplicated'):
+            compose_parts.verify_mutations(rows, dict(report, pencilCleanupEvidence=[]),
+                                           read_source=inputs.__getitem__)
+        caught_assertion = 'AssertionError: the checked mutation produced the expected failure'
+        nested = deepcopy(report)
+        nested['pencilCleanupEvidence'].append({'label': 'late agent menu', 'engine': 'webkit',
+                                                'primary': caught_assertion, 'cleanup': []})
+        with self.assertRaisesRegex(ValueError, 'unexpected primary'):
+            compose_parts.verify_mutations(rows, nested, read_source=inputs.__getitem__)
+        rows[0]['error'] = 'AggregateError: ' + caught_assertion
+        compose_parts.verify_mutations(rows, nested, read_source=inputs.__getitem__)
+        nested['pencilCleanupEvidence'][-1]['engine'] = 'chromium'
+        with self.assertRaisesRegex(ValueError, 'unexpected primary'):
+            compose_parts.verify_mutations(rows, nested, read_source=inputs.__getitem__)
+        outer = deepcopy(report)
+        outer['pencilCleanupEvidence'][1]['primary'] = caught_assertion
+        with self.assertRaisesRegex(ValueError, 'unexpected primary'):
+            compose_parts.verify_mutations(rows, outer, read_source=inputs.__getitem__)
+        unclean = deepcopy(report)
+        unclean['pencilCleanupEvidence'][0]['routes'][0]['settled'] = False
+        with self.assertRaisesRegex(ValueError, 'cleanup reported an error'):
+            compose_parts.verify_mutations(rows, unclean, read_source=inputs.__getitem__)
+
+
+class PythonPartitionProof(unittest.TestCase):
+    def test_partition_log_binds_timing_and_check_count_to_assigned_files(self):
+        with TemporaryDirectory() as folder:
+            out = Path(folder)
+            tests = 'tests/test_sample.py'
+            name = 'test_one (test_sample.Sample)'
+            plan = {'name': 'python units 1 of 2', 'python_shard': '1/2', 'files': [tests]}
+            identity = {'index': 1, 'total': 2, 'files': [tests]}
+            raw = {'checkout': folder, 'python_shard': identity}
+            receipt = {'shard': {'name': plan['name']}}
+            argv = ['/python', folder + '/tools/unit_shards.py', '--root', folder, '--shard', '1/2']
+            log = out / 'python-units.log'
+
+            def write(case_log, timing, count):
+                counts, _ = release_check.python_counts(case_log, allow_empty=True)
+                log.write_text(case_log + json.dumps({
+                    'unit_shards': 1, 'tests': count, 'python_shard': identity, 'timing': timing}) + '\n')
+                return {'name': 'python-units', 'argv': argv, 'counts': counts, 'timing': timing,
+                        'python_shard': identity}
+
+            text = name + ' ... ok\n\nRan 1 test in 0.01s\n\nOK\n'
+            timing = {'wall_seconds': 0.02, 'files': {tests: 0.01}, 'slowest_tests': []}
+            step = write(text, timing, 1)
+            self.assertEqual(ci_known_reds.python_partition(step, raw, plan, receipt, out),
+                             {ci_known_reds.key({'name': name})})
+            step = write(text, dict(timing, files={'tests/test_unassigned.py': 0.01}), 1)
+            with self.assertRaisesRegex(ci_known_reds.Refused, 'wrong Python partition log metadata'):
+                ci_known_reds.python_partition(step, raw, plan, receipt, out)
+            step = write('\nRan 0 tests in 0.00s\n\nOK\n', dict(timing, files={}), 1)
+            with self.assertRaisesRegex(ci_known_reds.Refused, 'wrong Python partition log metadata'):
+                ci_known_reds.python_partition(step, raw, plan, receipt, out)

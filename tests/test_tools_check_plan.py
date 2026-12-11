@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from tools import unit_shards as check_plan, ci_known_reds as ci, release_check, ci_input_reads
+from tools import browser_parts, ci_input_reads, ci_known_reds as ci, compose_parts, release_check, unit_shards as check_plan
 import test_tools_release_check as fixtures
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +31,7 @@ class Plan(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True, capture_output=True)
         files = {path: (ROOT / path).read_text() for path in (
             'tools/release_check.py', 'tools/unit_shards.py', 'tools/browser_parts.py', 'tools/steps_for.py',
-            'tools/ci_input_reads.py', '.github/check-weights.json')}
+            'tools/ci_input_reads.py', 'tools/compose_parts.py', 'tools/compose_receipts.py', '.github/check-weights.json')}
         files['tools/ci-input-reads.json'] = '{}'
         files.update({path: '// synthetic harness\n' for path in release_check.harnesses()})
         files['tests/only.test.mjs'] = 'export const x = 1;\n'
@@ -86,6 +86,16 @@ class Plan(unittest.TestCase):
             self.assertIsNone(self.plan()['scoped'])
         # The legacy local small-fix bound is still a separate supported format.
         self.assertTrue(release_check.small_fix_problems(['docs/%d.md' % n for n in range(6)]))
+
+    def test_compose_plan_stays_bounded_with_few_browser_shards(self):
+        self.change({'tools/compose-parts.json': json.dumps(compose_parts.plan())})
+        for event in ('pull_request', 'push'):
+            with self.subTest(event=event):
+                result = self.plan(event)
+                self.assertIsNone(result['scoped'])
+                self.assertEqual(browser_parts.planned_parts(result['shards']), {compose_parts.MODE})
+                compose = [job for job in result['shards'] if compose_parts.MODE in job['steps'].split(',')]
+                self.assertEqual(compose, compose_parts.jobs())
 
     def workflow(self, event_name='pull_request'):
         event = self.folder / 'event.json'; event.write_text(json.dumps(self.event))
