@@ -9904,8 +9904,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(() => foldedRow(p, ids.short), `${device}: the message shows as its folded row`);
       await until(async () => await barFacts(p) === null, `${device}: a dossier row has no message bar`);
       const row = card(ids.short) + ' > .message-folded > .folded-words';
-      await centre(p, row);
-      if (device === 'laptop') await light(p, device, ids.short);
+      await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center',behavior:'instant'})`);
       await press(p, device, row);
       await until(async () => (await actsOf(topic, ids.short))?.folded === false, `${device}: the row unfolds in Core`);
       await until(async () => !await foldedRow(p, ids.short), `${device}: the message reads whole again`);
@@ -9945,8 +9944,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       }
       await shot(p, `message-bar-${device}-long`);
       const height = await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.long))}).getBoundingClientRect().height`);
-      if (device === 'phone') await centre(p, full);
-      await press(p, device, full);
+      if (device === 'phone') {
+        await p.evaluate(`document.querySelector(${JSON.stringify(full)}).scrollIntoView({block:'center',behavior:'instant'})`);
+        await tap(p, full, 'centre');
+      } else {
+        await press(p, device, full);
+      }
       await until(() => p.evaluate(`(c=>c.dataset.full==='shown'&&c.scrollHeight-c.clientHeight<=1&&c.getBoundingClientRect().height>${height}+100)(document.querySelector(${JSON.stringify(card(ids.long))}))`), `${device}: the card shows the whole message`);
       await until(async () => !await hasFull(), `${device}: the whole card hides Show all`);
       assert.equal(await readerOn(p), null, `${device}: no Reader opened`);

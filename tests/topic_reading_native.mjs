@@ -1020,7 +1020,17 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         await frames(p);
         assert.ok((await lit(p)).includes(id), `${device}: the message keeps its light`);
       };
-      const lightAsk = id => light(p, device, id, true, () => centre(p, card(id) + ' > .message-author'));
+      const lightAsk = id => {
+        const author = card(id) + ' > .message-author';
+        const target = device === 'phone' ? words(id) : author;
+        return light(p, device, id, true, () => until(async () => {
+          await p.evaluate(`document.querySelector(${JSON.stringify(author)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+          await frames(p);
+          return p.evaluate(`(()=>{const element=document.querySelector(${JSON.stringify(target)}),r=element?.getBoundingClientRect();
+            if(!r?.width||!r.height)return false; const x=r.x+Math.min(12,r.width/2),y=r.y+Math.min(12,r.height/2);
+            return x>0&&x<innerWidth&&y>0&&y<innerHeight&&element.contains(document.elementFromPoint(x,y));})()`);
+        }, `${device}: the ask is in view after the feed settles`));
+      };
       const widths = device === 'phone' ? [390, 375, 320] : [DEVICES.laptop.width];
       for (const width of widths) {
         if (width !== DEVICES[device].width) await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES[device], width });
