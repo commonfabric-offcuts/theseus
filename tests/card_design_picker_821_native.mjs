@@ -7,11 +7,24 @@ import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, mode] = process.argv.slice(2);
+const frameOnly = mode === '--frame-only';
+const checkStandaloneLink = !frameOnly && mode !== '--before-standalone-links';
+const chrome = process.env.AIM_CHROME_FOR_TESTING;
 assert.ok(output);
+assert.ok(chrome, 'Set AIM_CHROME_FOR_TESTING to the Chrome for Testing executable.');
 await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
-const words = 'The end of a terrible era.\nI hope.\n\nhttps://www.bbc.com/news';
+const standaloneUrl = 'https://www.bbc.com/news';
+const words = 'The end of a terrible era.\nI hope.\n\n' + standaloneUrl;
+
+async function assertDesignLink(frame) {
+  const link = frame.locator(`a[href="${standaloneUrl}"]`);
+  assert.equal(await link.count(), 1, 'the design has one link for the standalone URL');
+  assert.match((await link.textContent()).trim(), /^(?:bbc\.com|BBC News)(?:\s*↗)?$/i,
+    'the link shows its site or saved title');
+  assert.ok(!(await frame.textContent()).includes(standaloneUrl), 'the raw URL leaves the designed words');
+}
 
 try {
   const facts = await control({ method: 'ready' });
@@ -24,7 +37,7 @@ try {
       sender: facts.agent, join: true, member: true, source: 'topic', whole_topic: true,
       body: 'Here is a fixture opener.', post_args: { divergence_reason: 'Start an isolated preview fixture.' } });
     assert.equal(offeredAgent.status, 'committed', JSON.stringify(offeredAgent));
-    const browser = await engine.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
+    const browser = await engine.launch(phone ? {} : { executablePath: chrome });
     try {
       const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone });
       const page = await context.newPage();
@@ -63,7 +76,7 @@ try {
       const options = sheet.locator('.design-picker-option');
       const families = () => options.locator('.designed-card').evaluateAll(nodes => nodes.map(node => node.dataset.family));
       let offered = await families();
-      assert.equal(offered.length, mode === '--frame-only' ? 1 : 6);
+      assert.equal(offered.length, frameOnly ? 1 : 6);
       assert.equal(new Set(offered).size, offered.length);
       assert.equal(await options.locator('.designed-card > div').count(), offered.length);
       const previewSelector = phone ? '.design-picker-mobile .designed-card' : '#inline-design-preview .designed-card';
@@ -85,6 +98,12 @@ try {
       }));
       offered = await families();
       assert.equal(new Set(offered).size, offered.length);
+      if (checkStandaloneLink) {
+        await assertDesignLink(selected);
+        for (const thumbnail of await options.locator('.designed-card').all()) {
+          await assertDesignLink(thumbnail);
+        }
+      }
       await page.screenshot({ path: join(output, 'design-options-' + width + '.png') });
       const select = options.last().getByRole('button');
       await select.click();
@@ -129,6 +148,7 @@ try {
       assert.equal(await plainPreview.isVisible(), true);
       assert.equal(await plainPreview.locator('.message-preview').evaluate(async node =>
         (await import('/message-format.mjs')).drawnText(node)), words);
+      assert.equal(await plainPreview.locator(`a[href="${standaloneUrl}"]`).textContent(), standaloneUrl);
       await plainPreview.locator('img.image-thumb:not([hidden])').waitFor();
       await page.screenshot({ path: join(output, 'design-off-' + width + '.png') });
       await chooseRecipient(recipient);
@@ -164,7 +184,7 @@ try {
       assert.deepEqual(geometry, { optionsBelowSend: false, outside: false, wide: false });
       await design.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, 'design-' + width + '.png') });
-      if (mode !== '--frame-only') {
+      if (!frameOnly) {
         const submit = async () => {
           const kind = (request, command) => request.method() === 'POST' &&
             request.url().endsWith('/api/command') && request.postDataJSON()?.kind === command;
@@ -183,6 +203,7 @@ try {
         const painted = card.locator('.designed-card[data-family="' + steered.family + '"]');
         await painted.waitFor();
         await painted.locator('img.image-thumb:not([hidden])').first().waitFor();
+        if (checkStandaloneLink) await assertDesignLink(painted);
         assert.equal(await card.locator(':scope > .message-preview').evaluate(async node =>
           (await import('/message-format.mjs')).drawnText(node)), words);
         await open.click();
@@ -195,7 +216,7 @@ try {
         assert.equal(await plain.card.locator('.designed-card').count(), 0);
       }
       assert.deepEqual(faults, []);
-      console.log(JSON.stringify({ width, families: offered, frameOnly: mode === '--frame-only' }));
+      console.log(JSON.stringify({ width, families: offered, frameOnly, standaloneLink: checkStandaloneLink }));
     } finally { await browser.close(); }
   }
 } finally {
