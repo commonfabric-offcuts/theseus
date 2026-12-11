@@ -18,6 +18,7 @@ const initialTopicPages = 2;
 const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
+const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const dockMargin = 12;
 const composerGap = 8;
 const dockMinimumWidth = 280;
@@ -926,6 +927,17 @@ export class ForYouWindow {
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
+    if (!release) {
+      // Keep fourteen visible characters separate from the ellipsized tail.
+      const asker = pill.textContent;
+      let length = 0;
+      for (const { index } of askerCharacters.segment(asker)) {
+        if (length++ < 14) continue;
+        pill.textContent = asker.slice(0, index);
+        pill.append(node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
+        break;
+      }
+    }
     const entry = { item, element, result: false };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
