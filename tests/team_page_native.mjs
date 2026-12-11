@@ -48,7 +48,7 @@ try {
     if (width !== 390) await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
-    const fromTopic = page.getByRole('button', { name: 'Agents', exact: true });
+    const fromTopic = page.getByRole('tab', { name: 'Agents', exact: true });
     const memberPill = page.locator('#participants [data-topic-team=agent-a]');
     const visitorPill = page.locator('#participants').getByRole('button', { name: 'Visiting agent', exact: true });
     await fromTopic.waitFor();
@@ -106,7 +106,7 @@ try {
       await page.evaluate(color => { document.documentElement.dataset.agentColors = color; }, palette);
       await page.screenshot({ path: join(output, `609-scope-${width}-${colorScheme}-${palette}.png`) });
     }
-    await page.getByRole('button', { name: '‹ Feed', exact: true }).click();
+    await page.getByRole('tab', { name: 'Feed', exact: true }).click();
     assert.equal(await topicAdd.evaluate(button => button === document.activeElement), true);
     assert.equal(await picker.isVisible(), false);
     await follow(topicAdd);
@@ -175,7 +175,7 @@ try {
     assert.equal(await page.locator('#messages').isVisible(), false);
     assert.equal(await card.locator('.person-pill button').textContent(), topicOnly ? 'smarter-agent' : 'Builder');
     assert.equal(await card.locator('.agent-calendar-day').count(), 14);
-    const feed = page.getByRole('button', { name: '‹ Feed', exact: true });
+    const feed = page.getByRole('tab', { name: 'Feed', exact: true });
     const newAgent = page.getByRole('button', { name: 'New agent…', exact: true });
     await newAgent.waitFor();
     const location = card.locator('.agent-card-location');
@@ -220,9 +220,9 @@ try {
     await follow(memberPill);
     const day = page.locator('[data-agent-view=agent-a]');
     await day.waitFor();
-    const dayBack = day.getByRole('button', { name: '‹ Feed', exact: true });
-    assert.equal(await dayBack.evaluate(node => node === document.activeElement), true);
-    await follow(dayBack);
+    assert.equal(await day.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
+    assert.equal(await fromTopic.evaluate(node => node === document.activeElement), true);
+    await follow(feed);
     assert.equal(await memberPill.evaluate(node => node === document.activeElement), true);
     if (topicOnly) {
       const visiting = await fixture.control({ method: 'topic-visitor-post' });

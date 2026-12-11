@@ -8292,7 +8292,11 @@ async function initialize() {
   desktopTopicBar = new TopicHeaderBar({
     header: $('topic-title').closest('.topic-header'), title: $('topic-title'), people: $('topic-people'), team: teamLink,
     reader: bootstrap.actor,
-    feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
+    feed: () => {
+      const opener = topicAgents?.opener;
+      if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
+      else if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' });
+    },
     agents: openAgentsTab,
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
     closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
@@ -10599,6 +10603,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   const { host } = showing, topicId = topic.id, workspace = topic.workspace_id;
   const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting } = options;
   const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
+  const agentTab = () => desktopTopicBar?.visible ? $('topic-team-link') : null;
   const openingNote = node('p', 'Opening Agents…', 'team-note');
   openingNote.setAttribute('role', 'status');
   host.replaceChildren(openingNote);
@@ -10611,7 +10616,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       showTeamLoadFailure(notice, {
         updated: error.updated, words: 'Agents could not open.',
         back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
-        backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+        backLabel: returnToTeam ? '‹ Team' : '‹ Feed', feedBack: !returnToTeam,
         retry: () => run(() => loadTopicAgents(showing, options, current, undoCurrent)),
         reload: () => reloadAgents(topic.id, { ...options, gridMember: showing.gridMember }),
       });
@@ -10669,7 +10674,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         },
       },
       back: returnToTeam ? () => run(reopenTeam) : () => closeTopicAgents(),
-      backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+      backLabel: returnToTeam ? '‹ Team' : '‹ Feed', feedBack: !returnToTeam,
+      backFocus: returnToTeam ? null : agentTab,
       missingAgent: returnToTeam ? () => {
         const fallback = node('div');
         const notice = node('p', 'This agent is unavailable.', 'team-note');
@@ -10697,7 +10703,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           dayOptions = { ...dayOptions, waiting };
           if (returnToAgents) {
             const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
-            dayOptions.opener = card?.querySelector('.pill-name') ?? page.back;
+            dayOptions.opener = card?.querySelector('.pill-name') ?? page.backTarget();
           }
         }
         return run(() => showing.openAgent(row, dayOptions));
@@ -10720,7 +10726,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         showTeamLoadFailure(notice, {
           updated: error.updated, words: 'The agent’s day could not open.',
           back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
-          backLabel: returnToTeam ? '‹ Team' : '‹ Feed',
+          backLabel: returnToTeam ? '‹ Team' : '‹ Feed', feedBack: !returnToTeam,
           retry: () => run(() => showing.openAgent(row, { setup: editing, waiting, opener: fromList })),
           reload: () => reloadAgents(topic.id, { member: row.actor_id, setup: editing, outside: page.outside,
             returnToAgents: Boolean(fromList), returnToTeam, waiting }),
@@ -10749,7 +10755,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       list.hidden = false;
       delete document.body.dataset.agentDay;
       page.topicRoster?.paintFirst();
-      const focus = fromList.isConnected ? fromList : page.back;
+      const focus = fromList.isConnected ? fromList : page.backTarget();
       focus.focus({ preventScroll: true });
     };
     const openDayDossier = (targetTopic, message, anchor, land = 'dossier') => run(() => {
@@ -10764,6 +10770,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const day = showing.day = new TeamAgentDay({
       host, actor: id, viewer: bootstrap.actor, current: still, nameOf: displayActor, colorOf: colorShown,
       back: goBack, backLabel: fromList ? '‹ Agents' : returnToTeam ? '‹ Team' : '‹ Feed',
+      feedBack: !fromList && !returnToTeam, backFocus: !fromList && !returnToTeam ? agentTab : null,
       onFirstRead: waiting ? () => {
         const card = day.landWaiting(waiting, { exact: returnToTeam });
         if (card) lightWaitingCard(card);
