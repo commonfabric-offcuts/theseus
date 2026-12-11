@@ -755,6 +755,15 @@ In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
+After the timing samples, **Desktop incoming message** opens the candidate's
+busy topic with live updates and expands For you. The fixture posts one
+reply from another person to a dossier below the viewport. The same tab
+must show the message and its new-below jump, keep the topic and window
+open, and paint within one second when asked immediately after the commit
+and at each of the following ten seconds. A failure stops the speed gate
+and names the check. The message ID, probe timings and any failure are in
+`speed.json`.
+
 Each measure has three samples per tree. Measurements shows the median and
 keeps the first and replay samples from both sides. When the application,
 web and tools Git trees and their archived contents match Live, the deploy

@@ -3,7 +3,7 @@ from __future__ import annotations
 """Serve a disposable production-shaped speed fixture with one checkout's Core and web."""
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import BytesIO
@@ -15,7 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 HARNESS = Path(__file__).resolve().parents[1]
 STARS = (890, 2752)
@@ -123,6 +123,69 @@ def main():
     with host_work.test_environment() as (env, _), \
             TemporaryDirectory(prefix="release-speed-fixture-", dir=env["TMPDIR"]) as scratch:
         return run_fixture(checkout, Path(scratch) / "fixture", args)
+
+
+@contextmanager
+def serve(create_server, factory, instance, checkout, *, live=None):
+    server = create_server(factory, instance, "reader", checkout / "web", token="isolated-release-speed", live=live)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        if live is not None and server.live_feed is None:
+            raise RuntimeError("The live speed fixture could not start its commit feed")
+        yield server.origin
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+        if thread.is_alive():
+            raise RuntimeError("The speed fixture server did not close")
+
+
+def serve_arrival(create_server, factory, instance, checkout, binding, fixture, history, authority):
+    if not (request := sys.stdin.buffer.readline()):
+        return
+    if request.strip() != b"prepare-arrival":
+        raise ValueError("Unknown speed fixture action")
+    store = factory()
+    def command(actor, kind, target, args, expected=None):
+        receipt = store.command(actor, {
+            "v": 1, "instance_id": instance, "operation_id": str(uuid4()),
+            "kind": kind, "target": target, "args": args,
+            "expected": dict(expected or {}, authority={key: binding[key] for key in ("authority_id", "authority_epoch")}),
+        })
+        if receipt["status"] != "committed":
+            raise ValueError(f"The speed fixture could not run {kind}: {receipt}")
+        return receipt["result"]
+
+    topic = fixture["target_topic"]
+    target = {"topic_id": topic}
+    latest = next(row["seq"] for row in reversed(history) if row["id"] == fixture["link"])
+    command("reader", "topic.read_through", target, {"seq": latest})
+    command("owner", "message.post", {"topic_id": fixture["medium_topic"]}, {
+        "body": "Speed fixture: please check the field report.", "intent": "ask", "addressees": ["reader"],
+    })
+    with serve(create_server, factory, instance, checkout, live=(store.path, (authority,))) as origin:
+        print(json.dumps({"origin": origin}), flush=True)
+        if not (request := sys.stdin.buffer.readline()):
+            return
+        action, *arguments = request.decode("ascii").split()
+        if action != "post-arrival" or len(arguments) != 1:
+            raise ValueError("Unknown speed fixture action")
+        parent = arguments[0]
+        if not any(row["id"] == parent and row["topic_id"] == topic and row["reply_to"] is None for row in history):
+            raise ValueError("The arrival needs a dossier from the fixture's busy topic")
+        positions = store.view("reader", "stack_positions", {"topic_id": topic, "message_ids": [parent]})
+        position = positions["items"][0]["stack_position"]
+        # Keep the same rank on older builds where activity lifts a dossier.
+        command("reader", "stack.place", {"message_id": parent}, {"key": position["order_key"]},
+                {"place_revision": position["place_revision"]})
+        posted = command("owner", "message.post", target, {
+            "body": "Speed fixture: the field report arrived.", "reply_to": parent,
+            "reply_without_quote": "Report delivery in the fixture dossier.",
+        })
+        print(json.dumps({"id": posted["message_id"]}), flush=True)
+        sys.stdin.buffer.read()
 
 
 def run_fixture(checkout, root, args):
@@ -384,18 +447,10 @@ def run_fixture(checkout, root, args):
 
     instance, binding = ledger["instance_id"], ledger["binding"]
     factory = lambda: Store(store.path, instance, expected_binding=binding, tools=root / "empty-tools")
-    server = create_server(factory, instance, "reader", checkout / "web", token="isolated-release-speed")
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        print(json.dumps({"origin": server.origin, "actor": "reader", "instance": instance, **fixture}), flush=True)
-        sys.stdin.buffer.read()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
-        if thread.is_alive():
-            raise RuntimeError("The speed fixture server did not close")
+    with serve(create_server, factory, instance, checkout) as origin:
+        print(json.dumps({"origin": origin, "actor": "reader", "instance": instance, **fixture}), flush=True)
+        serve_arrival(create_server, factory, instance, checkout, binding, fixture, ledger["messages"],
+                      root / "control" / "authority.json")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
@@ -141,11 +142,95 @@ async function action(page, kind, id, button, { topic = null, keyboard = false }
 export async function sample(browser, server, delayed = false) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { ...server, close: undefined, delayed });
+    const { instance, actor } = server;
+    await context.addInitScript(instrument, { instance, actor, delayed });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
     return await samplePage(page, server, delayed);
   } finally { await context.close(); }
+}
+
+async function withinSecond(work, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      work,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} did not respond within one second`)), 1000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function paintWithinSecond(page, args, label) {
+  return withinSecond(page.evaluate(({ topic, id }) => new Promise(resolve => requestAnimationFrame(() => {
+    const message = id && document.querySelector(`#messages .message-card[data-id="${CSS.escape(id)}"]`);
+    resolve({
+      topic: new URLSearchParams(location.search).get('topic') === topic,
+      open: Boolean(document.querySelector('.for-you-window:not([hidden]) .floating-window-title[aria-expanded=true]')),
+      arrived: Boolean(message && message.getBoundingClientRect().height > 0),
+      jump: Boolean(document.querySelector('.new-below:not([hidden])')),
+    });
+  })), args), label);
+}
+
+export async function desktopArrival(browser, server, reading) {
+  const started = performance.now();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
+  try {
+    const { origin } = await server.post('prepare-arrival');
+    const page = await context.newPage();
+    await page.goto(origin + '/?topic=' + server.target_topic, { timeout: 15000 });
+    await page.locator('body[data-ready=true]').waitFor({ timeout: 15000 });
+    const title = page.locator('.for-you-window .floating-window-title');
+    await title.waitFor({ timeout: 15000 });
+    if (await title.getAttribute('aria-expanded', { timeout: 1000 }) !== 'true') {
+      await title.click({ timeout: 1000 });
+    }
+    // Read earlier in the topic so the incoming message displays the new-below
+    // button, whose placement updates the For you window.
+    await withinSecond(page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' })), 'Scrolling the topic');
+    const parent = await withinSecond(page.evaluate(() => {
+      const sections = [...document.querySelectorAll('#messages > .reply-stack[data-stack]')];
+      const target = sections.find(section => {
+        const box = section.getBoundingClientRect();
+        return box.height > 0 && box.top > innerHeight * 2 && section.querySelector('.message-card');
+      });
+      return target?.dataset.stack;
+    }), 'Choosing a dossier below the viewport');
+    assert.ok(parent, 'The topic must have a visible dossier below the viewport');
+    reading.dossier_id = parent;
+    const topic = server.target_topic;
+    const before = await paintWithinSecond(page, { topic }, 'The page before the post');
+    assert.ok(before.topic && before.open, 'The topic and For you window must be open before the post');
+    assert.equal(before.jump, false, 'The new arrival must create the jump');
+
+    const { id } = await server.post('post-arrival', parent);
+    reading.message_id = id;
+    const posted = performance.now();
+    reading.message_seen = false;
+    reading.jump_seen = false;
+    const probe = async label => {
+      const started = performance.now();
+      const state = await paintWithinSecond(page, { topic, id }, label);
+      reading.message_seen ||= state.arrived;
+      reading.jump_seen ||= state.jump;
+      assert.ok(state.topic && state.open, `The topic and For you window must stay open. ${label}: ${JSON.stringify(state)}`);
+      return Math.round(performance.now() - started);
+    };
+    reading.first_probe_ms = await probe('Immediately after the post');
+    for (let second = 1; second <= 10; second++) {
+      await delay(Math.max(0, posted + 1000 * second - performance.now()));
+      reading.probes_ms.push(await probe(`Second ${second} after the post`));
+    }
+    assert.ok(reading.message_seen, 'The committed message did not arrive in the open topic');
+    assert.ok(reading.jump_seen, 'The incoming message did not show the new-below jump');
+  } finally {
+    reading.elapsed_ms = Math.round(performance.now() - started);
+    await context.close();
+  }
 }
 
 export async function samplePage(page, server, delayed, { keyboardJump = false } = {}) {
