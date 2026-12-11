@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TopicRail, questionOf } from '../web/topic-navigation.mjs';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import { firstActiveQuestionOf, TopicRail, questionOf } from '../web/topic-navigation.mjs';
 import { presses, QuestionPresses, questionTarget } from '../web/waiting-questions.mjs';
 
 test('item 372 topic painting never advances and same-page presses reach both questions then wrap', () => {
@@ -50,4 +52,38 @@ test('item 372 Conversation inspection retains another actor destination without
   const checking = { ...item, asks: [checked, ...item.asks] };
   assert.equal(questionOf(checking, 'observer'), 'other-ask');
   assert.equal(questionOf({ ...checking, wait_counts: { questions: 0, to_accept: 1 } }, 'observer'), null);
+});
+
+test('a stale waiting badge rereads the personal wait after its Ask moves into Checking', async () => {
+  const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
+  const handler = app.slice(app.indexOf('async function landOnTopicWait('), app.indexOf('// The header New act'));
+  const opened = [];
+  const topic = { id: 'example', kind: 'topic', asks: [
+    { actor_id: 'reader', message_id: 'checked', since_ms: 5, checking: true },
+  ] };
+  const context = vm.createContext({
+    topic, bootstrap: { actor: 'reader', instance_id: 'fixture' },
+    landingSerial: 0, listAccessEpoch: 1, reader: null, retired: false, topicUnavailable: false,
+    authorityReviewPending: () => false, shell: {}, $() {}, showLine() {},
+    stayedWhy(error) { throw error.cause ?? error; },
+    firstActiveQuestionOf, topicQuestionOf: questionOf,
+    views: { dossierPaging: { agentAttention: {
+      waiting_by_author: { agent: { first_message_id: 'checked', first_is_question: true } },
+    } } },
+    registry: { disposed: false, cleanup: { list: read => read({}) } },
+    api: { view(name, args) {
+      opened.push([name, args.topic_id]);
+      return { waiting_by_author: { agent: { first: 'dossier', first_message_id: 'preview' } } };
+    } },
+    checkedView: value => value, validDossierCounts: value => value,
+    landOnMessage(id) { opened.push(id); return true; },
+    messageWindows: { restoreForLanding() {}, landCoverWait(root, source) {
+      opened.push([root, source]);
+      return { focus() {} };
+    } },
+    lightWaitingCard() {},
+  });
+  vm.runInContext(handler, context);
+  assert.equal(await context.landOnTopicWait('checked'), true);
+  assert.deepEqual(opened, [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
 });

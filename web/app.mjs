@@ -4163,7 +4163,7 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
   }
   return true;
 }
-// An unlinked Conversation wait needs a bounded summary on the explicit jump.
+// An explicit wait jump can need the current bounded summary.
 async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader = false } = {}) {
   const id = topic.id, access = listAccessEpoch;
   const current = () => !retired && !topicUnavailable && !registry.disposed && !authorityReviewPending() &&
@@ -4174,10 +4174,13 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     if (shell.drawer?.isOpen()) shell.drawer.close();
     showLine($('topic-navigation-status'), '');
     let waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
-    const coverWait = message && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
-    const checking = message && topic.asks?.some(ask => ask.message_id === message && ask.checking);
+    const isChecking = id => topic.asks?.some(ask => ask.message_id === id && ask.checking);
+    const checking = message && isChecking(message);
+    const coverWait = message && !checking && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
     let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
-    if (!ask && !coverWait && topic.kind === 'conversation') {
+    // The topic can reread before the waiting projection. Resolve that badge
+    // against the current waits when its cached source has moved into Checking.
+    if (!ask && !coverWait && (topic.kind === 'conversation' || waits.some(wait => isChecking(wait.first_message_id)))) {
       const answer = checkedView(await registry.cleanup.list(options =>
         api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
       if (!current()) return false;
