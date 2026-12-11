@@ -39,9 +39,10 @@ selects1. The rail menu uses the same choice writer.
   On a lit message the passage under the pointer lights too, as in the Reader,
   on a topic's card and a dossier's alike: a sentence of a paragraph, or a
   heading, a list item, a quote, a code block or a table, read as the Reader
-  reads them (`passageSpans` in `web/message-format.mjs`). Off the words
-  (between lines, beside a short line, on the author's line) the passage lit
-  last stays lit. Moving with Shift held, or a Shift-click, grows the light
+  reads them (`passageSpans` in `web/message-format.mjs`). The empty space
+  beside a short line takes the same light up to the edge of its words block.
+  In a paragraph gap or on the author's line, the passage lit last stays lit.
+  Moving with Shift held, or a Shift-click, grows the light
   from the passage lit first to the one under the pointer, from words dragged
   over when there are some, and opens nothing; a Shift-click on a link in the
   words is the browser's, which opens the link in a new window as it always

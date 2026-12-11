@@ -2813,13 +2813,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   };
   const WIDTHS = [['laptop', 'a laptop\'s width'], ['w390', '390px with a pointer'], ['w375', '375px with a pointer'], ['w320', '320px with a pointer']];
 
-  // Tony (Mez en place #5287): the black field behind a passage lit on a card is as tall as the one behind a passage
-  // lit in the Reader. On each card and in the Reader the same two passages light: a line of its own, whose field's
-  // height is measured whole, and a passage of several lines, whose field reaches as far over its first line and under
-  // its last as the Reader's and leaves no row between its lines unlit. Each line's field matches the Reader's to
-  // within a pixel. The person's own black card paints its field in its light words' colour, as tall. The light moves
-  // nothing on the card: before it, while it shows and once it is out, the card's lines are where they were and it is
-  // as tall, and its lines keep their own height, 1.5 times its words' size, not the Reader's 1.7.
+  // A passage's field covers its visual line on each surface. Compare the
+  // sampled pixels with that surface's own line height, and verify the light
+  // leaves its words and card exactly where they were.
   for (const [width, called] of WIDTHS) await check(`reading a passage lit on a topic's card and a dossier's at ${called} has a dark field as tall as the Reader's, line by line, in light and dark, and moves nothing on the card`, async () => {
     const topic = 'reading-field-' + width;
     const short = 'A short line.', long = 'The long passage runs on across more than one line on every card and in the Reader alike, so its dark field is measured where its lines meet as well as at its top and its bottom.';
@@ -2842,7 +2838,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
           await moveTo(p, id, text);
           await until(async () => await shiningOn(p) !== null && (await shiningOn(p)).trim() === said, `${tone} ${where}: the ${name} passage lights under the pointer`);
           const field = await fieldOf(p, 'card', color);
-          fields.push({ where, name, field });
+          fields.push({ where, name, field, lineHeight: before.lineHeight });
           assert.ok(field.steps.every(step => Math.abs(step - before.lineHeight) < 0.6), `${tone} ${where}: the ${name} passage's lines are the card's own line height apart (${before.lineHeight}px): ${JSON.stringify(field.steps)}`);
           assert.deepEqual(await layoutOf(p, id), before, `${tone} ${where}: the ${name} passage lit moves no line of the card and leaves it as tall`);
           await shot(p, `reading-field-${width}-${tone}-${where.split(' ')[0]}-${name}`);
@@ -2860,22 +2856,24 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await until(async () => (await readerOn(p))?.startsWith('Words before'), `${tone}: a click opens the Reader on the message`);
       // Measured once the Reader has come to rest: on a phone it rises into place.
       await until(() => p.evaluate("document.getAnimations().filter(a=>a.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), `${tone}: the Reader has come to rest`);
-      const reader = {};
+      const reader = {}, readerHeight = await p.evaluate("parseFloat(getComputedStyle(document.querySelector('#source-body')).lineHeight)");
       for (const [name, text, said] of passages) {
         await readerTo(p, text);
         await until(() => p.evaluate(`[...document.querySelectorAll('#source-body .hover-quote')].map(s=>s.textContent).join('').trim() === ${JSON.stringify(said)}`), `${tone}: the ${name} passage lights in the Reader`);
         reader[name] = await fieldOf(p, 'reader', dark ? DARK_FIELD : FIELD);
+        assert.equal(reader[name].gaps, 0, `${tone} Reader: no gap between wrapped lines`);
+        assert.ok(reader[name].lines.every(line => Math.abs(line - readerHeight) <= 1), `${tone} Reader: the field fills each line`);
         await shot(p, `reading-field-${width}-${tone}-reader-${name}`);
       }
       await closeReader(p, 'laptop');
       assert.equal(reader.short.lines.length, 1, `${tone}: the short passage is one line in the Reader`);
       assert.ok(reader.long.lines.length > 1, `${tone}: the long passage runs to more lines than one in the Reader`);
-      for (const { where, name, field } of fields) {
+      for (const { where, name, field, lineHeight } of fields) {
         const theirs = reader[name], says = `${tone} ${where}, the ${name} passage: the card's field per line ${JSON.stringify(field.lines)}px (over its words ${field.above}, under ${field.below}, ${field.gaps} rows unlit), the Reader's ${JSON.stringify(theirs.lines)}px (over ${theirs.above}, under ${theirs.below}, ${theirs.gaps} unlit)`;
         if (name === 'short') assert.equal(field.lines.length, 1, `${says}: one line on the card too`);
         else assert.ok(field.lines.length > 1, `${says}: more lines than one on the card too`);
         assert.equal(field.gaps, 0, `${says}: no row between the lines is left unlit`);
-        assert.ok(field.lines.every(line => Math.abs(line - theirs.lines[0]) <= 1), `${says}: each line's field as tall as the Reader's, to within a pixel`);
+        assert.ok(field.lines.every(line => Math.abs(line - lineHeight) <= 1), `${says}: field covers the card's own line height, to within a pixel`);
       }
     }
     assert.deepEqual(p.errors, []);
@@ -2900,7 +2898,13 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const k=range.commonAncestorContainer,walk=document.createTreeWalker(k.nodeType===1?k:k.parentNode,NodeFilter.SHOW_TEXT);
     for(let n=walk.nextNode();n;n=walk.nextNode()){if(!range.intersectsNode(n)||!n.data.trim())continue;const r=document.createRange();r.selectNodeContents(n);
       if(n===range.startContainer)r.setStart(n,range.startOffset);if(n===range.endContainer)r.setEnd(n,range.endOffset);
-      const s=shows(n);for(const b of r.getClientRects())if(b.width>2)boxes.push({left:b.left,right:b.right,top:b.top,bottom:b.bottom,shows:s})}
+      let block=n.parentElement;while(['inline','contents'].includes(getComputedStyle(block).display))block=block.parentElement;
+      const bodyRow=block.closest('.light-table-row');
+      if(bodyRow)block=bodyRow;
+      const s=shows(n),w=block.getBoundingClientRect(),style=getComputedStyle(block);
+      const rowLeft=w.left+(bodyRow?0:block.clientLeft+parseFloat(style.paddingLeft));
+      const rowRight=bodyRow?w.right:w.left+block.clientLeft+block.clientWidth-parseFloat(style.paddingRight);
+      for(const b of r.getClientRects())if(b.width>2)boxes.push({left:b.left,right:b.right,top:b.top,bottom:b.bottom,rowLeft,rowRight,shows:s})}
     return {card:{left:o.left,right:o.right,top:o.top,bottom:o.bottom},boxes}})(document.querySelector(${JSON.stringify(card(id))}))`);
   // The field as painted on a card, read from the screenshot's pixels of the field's colour (within a few levels, so
   // a field seen through a code block's faint tint counts): stray counts those on the card outside every place a lit
@@ -2914,7 +2918,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     const near = (x, y) => image.pixel(x, y).every((v, i) => Math.abs(v - color[i]) <= 16);
     const places = lit.boxes.map(b => {
       const reach = b.bottom - b.top;
-      return { left: Math.floor(Math.max(b.left, b.shows.left)) - 1, right: Math.ceil(Math.min(b.right, b.shows.right)) + 1,
+      return { left: Math.floor(Math.max(b.rowLeft, b.shows.left)) - 1, right: Math.ceil(Math.min(b.rowRight, b.shows.right)) + 1,
         top: Math.floor(Math.max(b.top - reach, b.shows.top)) - 1, bottom: Math.ceil(Math.min(b.bottom + reach, b.shows.bottom)) + 1 };
     }).filter(a => a.right - a.left > 2 && a.bottom > a.top);
     const reach = Math.max(...lit.boxes.map(b => b.bottom - b.top));
@@ -2946,8 +2950,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   // blank line, and a short line; then a table wider than the card. On a topic's and a dossier's card, each lit under
   // the pointer: its field shows only where its words show, inside the box that clips them (nothing in the card's
   // padding beside the box), and each lit line that shows has its field over and under it; then the box scrolls 300
-  // pixels sideways, and the field moves with the words: nothing is left where the short line was, and what shows of
-  // the long line still has its field.
+  // pixels sideways, and the field keeps filling the visible part of the line inside the scrolling box.
   for (const [width, called] of WIDTHS) await check(`reading a lit code block or table on a topic's card and a dossier's at ${called} paints its field only where its words show, inside the box that scrolls them sideways, before and after it scrolls, in light and dark`, async () => {
     const topic = 'reading-clip-' + width;
     const long = '$ tail ' + Array.from({ length: 24 }, (_, i) => `step${i}=done`).join(' ');

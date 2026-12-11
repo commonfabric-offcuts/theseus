@@ -1,0 +1,200 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+import { pngPixels } from './png-bands.mjs';
+
+const [output] = process.argv.slice(2);
+assert.ok(output);
+await mkdir(output, { recursive: true });
+const engines = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+let browser;
+const short = 'I recommend yes.';
+const noteTail = 'Bring a field guide.';
+const wrapped = 'Start with a trail map and a printed handout for each group, ' +
+  'then make sure everyone knows where to meet at the start of the walk and how to find the trail again at the end.';
+const body = [short, wrapped, '- The first list item.\n- The second list item.',
+  '| Area | Result |\n| --- | --- |\n| North | Ready |\n| South | Ready |', '> Keep the path clear.'].join('\n\n');
+
+try {
+  const { origin, actor, agent } = await control({ method: 'ready' });
+  const topic = 'pointer-light-row';
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Pointer light' }] });
+  const commit = async envelope => {
+    const receipt = await control(envelope);
+    assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+    return receipt.result;
+  };
+  const post = (operation, sender, text, args) => commit({ method: 'agent_message', topic_id: topic, source: 'topic',
+    operation_id: 'row-799-' + operation, sender, body: text, read: true, ...args });
+  const { message_id: cardId } = await post('message', agent, body, { join: true, divergence_reason: 'Pointer light fixture' });
+  const { message_id: coverId } = await post('root', actor, 'Pointer light cover', { divergence_reason: 'Cover fixture' });
+  const { message_id: reply } = await post('reply', agent, 'Ready for review.', { reply_to: coverId, reply_without_quote: 'Fixture setup' });
+  await commit({ method: 'stack_act', kind: 'stack.birth', operation_id: 'row-799-birth', sender: agent, message_id: coverId,
+    args: { reply_id: reply, nature: 'Fix', stands: short, done_when: 'The light reaches the row edge.' } });
+  const note = await control({ method: 'agent_view', name: 'memory_current', args: { item_id: 'fixture-notebook' } });
+  await commit({ method: 'memory_revise', operation_id: 'row-799-note', item_id: 'fixture-notebook',
+    expected_revision: note.source_ref.revision, title: 'Pointer light notebook', body: '## Card\n\n' + short + ' ' + noteTail });
+  for (const engine of (process.env.POINTER_LIGHT_ENGINES ?? 'chromium,webkit').split(',')) {
+    browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    for (const scheme of ['light', 'dark']) {
+      const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: scheme, reducedMotion: 'reduce' });
+      const page = await context.newPage();
+      page.setDefaultTimeout(6000);
+      const faults = [];
+      page.on('pageerror', error => faults.push(error.message));
+      const key = `${engine}-${scheme}`;
+      try {
+        await page.goto(origin + '/?topic=' + topic);
+        await page.locator('body[data-ready=true]').waitFor();
+        const card = page.locator(`#messages .message-card[data-id="${cardId}"]`);
+        const preview = card.locator(':scope > .message-preview');
+        const cover = page.locator(`#messages > .reply-stack[data-stack="${coverId}"] > .dossier-cover`);
+        const lit = name => page.evaluate(name => [...(CSS.highlights.get(name) ?? [])].map(range => range.toString().trim()), name);
+        const positions = async line => {
+          await line.scrollIntoViewIfNeeded();
+          return line.evaluate(block => {
+            const walk = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            let text;
+            while ((text = walk.nextNode()) && !text.data.trim()) { /* first visible words */ }
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const lines = [...range.getClientRects()].filter(rect => rect.width > 0);
+            while (getComputedStyle(block).display === 'inline') block = block.parentElement;
+            const box = block.getBoundingClientRect(), style = getComputedStyle(block);
+            const left = box.left + block.clientLeft + parseFloat(style.paddingLeft);
+            const edge = box.left + block.clientLeft + block.clientWidth - parseFloat(style.paddingRight);
+            return { left, edge, lines: lines.map(rect => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom })) };
+          });
+        };
+        const midpoint = line => (line.top + line.bottom) / 2;
+        const tail = async (line, at = 0) => {
+          const geometry = await positions(line), rect = geometry.lines.at(at);
+          assert.ok(geometry.edge - 5 > rect.right, JSON.stringify({ geometry, rect }));
+          await page.mouse.move(geometry.edge - 5, midpoint(rect));
+          return geometry;
+        };
+        const pixel = (image, x, y) => image.pixel(Math.floor(x), Math.floor(y));
+        const field = scheme === 'dark' ? [94, 97, 96] : [0, 0, 0];
+        const screenshot = async name => pngPixels(await page.screenshot({ path: join(output, `${key}-${name}.png`) }));
+        const band = (image, geometry) => {
+          // Some lines use the entire measure. Sample the last columns so
+          // antialiasing on a letter at the edge cannot hide the field.
+          const reachesEdge = y => [1, 2, 3].some(inset =>
+            pixel(image, geometry.edge - inset, y).every((channel, i) => channel === field[i]));
+          for (let y = Math.ceil(midpoint(geometry.lines[0])); y <= Math.floor(midpoint(geometry.lines.at(-1))); y++) {
+            assert.ok(reachesEdge(y), `field reaches the far edge at row ${y}`);
+          }
+        };
+        const first = preview.locator('.md-p').first(), second = preview.locator('.md-p').nth(1);
+        const firstGeometry = await tail(first);
+        assert.deepEqual(await lit('lit-passage'), [short], `${key} feed whitespace`);
+        band(await screenshot('feed'), firstGeometry);
+        const wrap = await positions(second);
+        assert.ok(wrap.lines.length >= 2);
+        const gap = (firstGeometry.lines[0].bottom + wrap.lines[0].top) / 2;
+        await page.mouse.move(firstGeometry.edge - 5, gap);
+        assert.deepEqual(await lit('lit-passage'), [short], 'a paragraph gap keeps the existing light');
+        const gapImage = await screenshot('paragraph-gap');
+        assert.notDeepEqual(pixel(gapImage, firstGeometry.edge - 5, gap), field, 'the gap receives no paint');
+        await page.keyboard.down('Shift');
+        await tail(second, -1);
+        await page.keyboard.up('Shift');
+        assert.deepEqual(await lit('lit-passage'), [short + wrapped], 'Shift includes both passages in source order');
+        const wrappedGeometry = await tail(second, -1);
+        await page.mouse.move(wrappedGeometry.edge - 10, midpoint(wrappedGeometry.lines.at(-1)));
+        assert.deepEqual(await lit('lit-passage'), [wrapped]);
+        band(await screenshot('wrapped'), wrappedGeometry);
+        await page.setViewportSize({ width: 850, height: 900 });
+        const resized = await positions(second);
+        assert.notEqual(resized.edge - resized.left, wrap.edge - wrap.left, 'the browser reflowed the passage');
+        assert.deepEqual(await lit('lit-passage'), [wrapped], 'resize keeps the lit passage');
+        band(await screenshot('resized'), resized);
+        await page.setViewportSize({ width: 1280, height: 900 });
+
+        const list = preview.locator('.md-item').first();
+        await list.hover({ position: { x: (await list.boundingBox()).width - 5, y: 10 } });
+        assert.ok(await list.evaluate(row => row.classList.contains('light-list-item')), 'the whole list row still lights');
+        const tableRow = preview.locator('.md-table tbody tr').first();
+        await tableRow.locator('td').last().hover();
+        assert.ok(await tableRow.evaluate(row => row.classList.contains('light-table-row')), 'the whole table row still lights');
+        const quote = preview.locator('.md-quote .md-p');
+        const quoteGeometry = await tail(quote);
+        assert.deepEqual(await lit('lit-passage'), ['Keep the path clear.']);
+        band(await screenshot('quote'), quoteGeometry);
+
+        await page.goto(origin + '/?topic=' + topic + '&message=' + cardId);
+        const source = page.locator('#reader[open] #source-body');
+        await source.waitFor();
+        const readerLine = source.locator(':scope > [data-start]').filter({ hasText: short });
+        const readerGeometry = await tail(readerLine);
+        assert.deepEqual(await lit('reader-lit-passage'), [short], 'Reader whitespace');
+        band(await screenshot('reader'), readerGeometry);
+        await page.locator('#reader-close').click();
+
+        await cover.locator('.cover-stands').scrollIntoViewIfNeeded();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        const coverGeometry = await tail(cover.locator('.cover-stands'));
+        assert.deepEqual(await lit('cover-lit-passage'), [short], 'cover whitespace');
+        band(await screenshot('cover'), coverGeometry);
+        await card.locator('.message-author').hover();
+        await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
+        const window = page.locator(`[data-window-message="${cardId}"]`);
+        const windowGeometry = await tail(window.locator('.message-preview .md-p').first());
+        assert.deepEqual(await lit('lit-passage'), [short], 'message window whitespace');
+        band(await screenshot('window'), windowGeometry);
+        await window.locator('.message-window-close').click();
+
+        await page.goto(origin + '/?cards=fixture-notebook&view=cards');
+        await page.locator('body[data-ready=true]').waitFor();
+        const notebook = page.locator('.deck-card.notebook-reading-words .deck-words').filter({ hasText: short });
+        const noteLine = notebook.locator('.md-p'), noteGeometry = await positions(noteLine);
+        const glyph = noteGeometry.lines[0];
+        await page.mouse.move(glyph.left + 3, midpoint(glyph));
+        assert.deepEqual(await lit('notebook-lit-passage'), [short], 'the glyph selects the first sentence');
+        assert.deepEqual(await lit('notebook-lit-passage-ink'), [noteTail], 'the next sentence has separate ink on the shared row');
+        assert.deepEqual(await lit('notebook-lit-passage-quote'), [short], 'the quoted words stay visibly distinct');
+        await tail(noteLine);
+        assert.deepEqual(await lit('notebook-lit-passage'), [noteTail], 'space at the end of the line selects its last sentence');
+        assert.deepEqual(await lit('notebook-lit-passage-ink'), [short], 'the first sentence keeps legible ink');
+        await screenshot('notebook');
+        await page.evaluate(() => { document.documentElement.dataset.pointerLight = 'off'; });
+        await tail(noteLine);
+        assert.deepEqual(await lit('notebook-lit-passage'), [], 'Light off clears the row');
+        assert.deepEqual(faults, []);
+        console.log('PASS', key);
+      } catch (error) {
+        await page.screenshot({ path: join(output, `${key}-failure.png`) }).catch(() => {});
+        throw error;
+      } finally {
+        await context.close();
+      }
+    }
+    const touch = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await touch.newPage();
+      page.setDefaultTimeout(6000);
+      await page.addInitScript(() => {
+        window.lightPresses = [];
+        document.addEventListener('pointerdown', event => window.lightPresses.push([event.pointerType, event.isTrusted]), true);
+      });
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const preview = page.locator(`#messages .message-card[data-id="${cardId}"] > .message-preview .md-p`).first();
+      await preview.tap();
+      assert.deepEqual(await page.evaluate(() => window.lightPresses), [['touch', true]]);
+      assert.equal(await page.evaluate(() => [...CSS.highlights.values()].reduce((sum, highlight) => sum + highlight.size, 0)), 0,
+        'a native tap does not paint Pointer Light');
+    } finally { await touch.close(); }
+    await browser.close();
+    browser = null;
+  }
+} finally {
+  await browser?.close();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
+}
+assert.equal(errors(), '');

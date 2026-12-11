@@ -22,7 +22,7 @@ import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs'
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
-import { passageAt } from './feed-passages.mjs';
+import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
 import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
@@ -33,8 +33,8 @@ import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from
 import { paintWithdrawal } from './question-withdrawal.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { LightTableRows, rowAnchor, tableRowAt } from './light-table-rows.mjs';
-import { overhang } from './lit-field.mjs';
+import { LightTableRows, rowAnchor } from './light-table-rows.mjs';
+import { clearLitField } from './lit-field.mjs';
 import { coverSheet, coverKey, coverStatus, coverSummary, payloadPill, structuredCover } from './dossier-cover.mjs';
 import { paintReleaseCard, disposeReleaseCard } from './release-card.mjs';
 import { pointerLight, observePointerLight } from './pointer-light.mjs';
@@ -43,6 +43,7 @@ const STEP_WAITS = 'Another message is still opening. Your writing is kept; imag
 const CLOSING = 'This reply is closing, so the image was not added.';
 const QUOTE_STOPS = 'button,a,input,select,summary,[role="separator"]';
 const DESIGNED_PASSAGE = 'reader-designed-passage';
+const READER_PASSAGE = 'reader-lit-passage';
 // What offers Quote selection: the pill, the ⋯ and +. A press on one moves
 // the focus and can let the selection go, so what it would quote is taken as
 // it is pressed (Reader.hold); what the ⋯ or + then opens is where it is used.
@@ -110,6 +111,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
+    this.passageField = [];
     this.sourcePictures = node('div', undefined, 'reader-pictures');
     this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
@@ -182,7 +184,11 @@ export class Reader {
     // lines wrapping anew. A scroll of the message the Reader did not make is
     // the person's, however made (a wheel, a finger, the keys, a drag of its
     // scrollbar), and from then the message is theirs to place (scrolled).
-    new ResizeObserver(() => { if (this.dialog.open) this.alignKept(); }).observe(this.sourceBody);
+    new ResizeObserver(() => {
+      if (!this.dialog.open) return;
+      this.alignKept();
+      this.paintPassageField();
+    }).observe(this.sourceBody);
     for (const forget of ['wheel', 'touchmove', 'keydown']) this.sourceBody.addEventListener(forget, () => { this.kept = null; }, { passive: true });
     this.sourceBody.addEventListener('scroll', () => this.scrolled(), { passive: true });
     // ↑ Previous · ↓ Next at the end of the message, where a thumb reaches on a
@@ -293,7 +299,7 @@ export class Reader {
       // A link is only a link: pressing it lights no passage to quote.
       if (event.target.closest?.('a,button,.reader-end')) return;
       this.sourceBody.focus({ preventScroll: true });
-      if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
+      if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event, true);
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -608,15 +614,6 @@ export class Reader {
     this.$('reader-divider').setAttribute('aria-valuetext', `${Math.round(share * 100)} percent writing space`);
     this.restoreVisiblePlace(place);
     this.compose?.fit();
-    // Native selection paints the line box, while an inline background paints
-    // the glyph box. Extend only the paint, using this source's actual metrics,
-    // to whole pixels: a selection paints every pixel its line box touches, at
-    // whatever fraction of a pixel the line starts.
-    const glyphHeight = (this.sourceBody.querySelector(':scope > span:not(.md-block)') ?? this.sourceBody.firstElementChild)?.getClientRects()[0]?.height;
-    const lineHeight = parseFloat(getComputedStyle(this.sourceBody).lineHeight);
-    if (glyphHeight > 0 && Number.isFinite(lineHeight)) {
-      this.sourceBody.style.setProperty('--quote-overhang', `${overhang(glyphHeight, lineHeight)}px`);
-    }
   }
 
   captureVisiblePlace() {
@@ -667,6 +664,7 @@ export class Reader {
   // lines show their images, read through the page (page-image.mjs, docs/decks.md "Images in a card"). A message's
   // words its agent author changed after this person read them show struck through where they stood (item 614).
   drawSource(body) {
+    if (this.hover) this.disarm();
     const source = this.source, page = source?.source_ref?.kind === 'memory' && this.callbacks.pageImage;
     const editablePlain = Boolean(this.callbacks.editableSource?.(source));
     this.sourceBody.classList.toggle('edit-own-source', editablePlain);
@@ -707,7 +705,7 @@ export class Reader {
     const current = { x: event.clientX, y: event.clientY };
     if (this.pointer && Math.hypot(current.x - this.pointer.x, current.y - this.pointer.y) < 2) return;
     this.pointer = current;
-    this.light(event.target, event.shiftKey, false, event);
+    this.light(event);
   }
 
   // Return quotes from anywhere in the reader except the writing and its
@@ -717,39 +715,67 @@ export class Reader {
     return !!at && this.dialog.contains(at) && at !== this.field && !at.closest(QUOTE_STOPS);
   }
 
-  light(target, extend, pressed = false, point = null) {
+  light(event, pressed = false) {
     if (!pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document)) { this.disarm(); return; }
+    const { target, shiftKey: extend, clientX, clientY } = event;
     const designWords = target.closest('[data-designed-words]');
-    let bounds;
-    if (designWords) {
-      bounds = point && passageAt(designWords, this.sourceBody.ownerDocument, point.clientX, point.clientY, target)?.span;
-    } else {
-      const row = tableRowAt(this.sourceBody, target), span = target.closest('[data-start]');
-      if (row || (span && this.sourceBody.contains(span) && !target.closest('.md-table-wrap'))) {
-        bounds = row ?? { start: Number(span.dataset.start), end: Number(span.dataset.end) };
-      }
-    }
+    const words = designWords ?? this.sourceBody;
+    const whole = !designWords && target.closest(':is(.md-list-passage,.md-image,.md-rule,.md-fence,.md-pre)[data-start]');
+    // The Reader draws its passages as direct children, including all their
+    // source boundaries. Check the caret's passage and its neighbours.
+    const spansAt = designWords ? undefined : node => {
+      let part = node.parentElement;
+      while (part && part.parentElement !== words) part = part.parentElement;
+      return [part?.previousElementSibling, part, part?.nextElementSibling]
+        .filter(part => part?.hasAttribute('data-start'))
+        .map(part => ({ start: Number(part.dataset.start), end: Number(part.dataset.end) }));
+    };
+    const hit = whole ? null : passageAt(words, words.ownerDocument, clientX, clientY, target, spansAt);
+    const bounds = whole ? { start: Number(whole.dataset.start), end: Number(whole.dataset.end) } : hit?.span;
     if (!bounds) return;
     if (extend) this.adoptSelection(designWords);
-    const { start, end } = bounds;
-    const previous = extend && this.hover?.designWords === designWords ? this.hover : null;
-    const anchor = previous?.anchor ?? { start, end };
-    const lit = { anchor, designWords, start: Math.min(anchor.start, start), end: Math.max(anchor.end, end), pressed: pressed || Boolean(previous?.pressed) };
-    if (designWords && crossesRelocatedLink(designWords, lit.start, lit.end)) {
+    const before = this.hover, previous = extend && before?.designWords === designWords ? before : null;
+    const anchor = previous?.anchor ?? bounds;
+    const start = Math.min(anchor.start, bounds.start), end = Math.max(anchor.end, bounds.end);
+    pressed ||= Boolean(previous?.pressed);
+    if (before?.range && before.designWords === designWords && before.start === start && before.end === end &&
+        before.anchor.start === anchor.start && before.anchor.end === anchor.end && before.pressed === pressed) return;
+    if (designWords && crossesRelocatedLink(designWords, start, end)) {
       this.disarm();
       return;
     }
-    this.hover = lit;
-    const mark = designWords && rangeOf(designWords, this.hover.start, this.hover.end);
-    if (mark) globalThis.CSS?.highlights?.set(DESIGNED_PASSAGE, new Highlight(mark));
-    else globalThis.CSS?.highlights?.delete(DESIGNED_PASSAGE);
+    const range = hit && start === bounds.start && end === bounds.end ? hit.range : rangeOf(words, start, end);
+    this.hover = { anchor, designWords, start, end, pressed, range };
     this.tableLight ??= new LightTableRows();
-    this.tableLight.paint(designWords ?? this.sourceBody, this.hover);
+    this.tableLight.paint(words, this.hover);
     for (const part of this.sourceBody.children) {
-      const lit = Number(part.dataset.start) < this.hover.end && Number(part.dataset.end) > this.hover.start;
-      part.classList.toggle('hover-quote', lit && !part.matches('.md-table-wrap') && !this.tableLight.whole);
+      const within = Number(part.dataset.start) < end && Number(part.dataset.end) > start;
+      part.classList.toggle('hover-quote', within && !part.matches('.md-table-wrap') && !this.tableLight.whole);
     }
+    const win = words.ownerDocument.defaultView, highlights = win.CSS?.highlights;
+    this.sourceBody.classList.toggle('reader-line-field', Boolean(highlights && typeof win.Highlight === 'function'));
+    const name = designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
+    highlights?.delete(designWords ? READER_PASSAGE : DESIGNED_PASSAGE);
+    if (range && this.sourceBody.classList.contains('reader-line-field')) highlights.set(name, new win.Highlight(range));
+    else highlights?.delete(name);
+    this.paintPassageField();
     this.paintQuote();
+  }
+
+  clearPassageField() {
+    const doc = this.sourceBody.ownerDocument;
+    clearLitField(this.passageField, doc, READER_PASSAGE);
+    const highlights = doc.defaultView.CSS?.highlights;
+    highlights?.delete(DESIGNED_PASSAGE + '-ink');
+    highlights?.delete(DESIGNED_PASSAGE + '-quote');
+  }
+
+  paintPassageField() {
+    this.clearPassageField();
+    const lit = this.hover;
+    if (!lit?.range || this.tableLight?.whole || !this.sourceBody.classList.contains('reader-line-field')) return;
+    const words = lit.designWords ?? this.sourceBody, name = lit.designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
+    this.passageField = paintLitField(lit.range, words, name);
   }
 
   // Something to quote: words selected in the message, or a passage pressed
@@ -821,6 +847,8 @@ export class Reader {
   disarm() {
     this.hover = null;
     this.pointer = null;
+    this.clearPassageField();
+    globalThis.CSS?.highlights?.delete(READER_PASSAGE);
     globalThis.CSS?.highlights?.delete(DESIGNED_PASSAGE);
     for (const span of this.sourceBody.querySelectorAll('.hover-quote')) span.classList.remove('hover-quote');
     this.tableLight?.clear();

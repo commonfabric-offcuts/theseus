@@ -1178,7 +1178,8 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   --lit-field: inherit;
   --pointer-lit-field: inherit;
 }
-.dossier-cover *::highlight(cover-lit-passage) { background-color:var(--pointer-lit-field,var(--lit-field)); color:var(--light-words,#fff); }
+.dossier-cover *::highlight(cover-lit-passage),
+.dossier-cover *::highlight(cover-lit-passage-ink) { color:var(--light-words,#fff); }
 .dossier-cover .cover-light-row {
   background-color: var(--pointer-lit-field,var(--lit-field));
   color: var(--light-words,#fff);
