@@ -1,6 +1,8 @@
 import { cardImages, paintCardImages } from './card-images.mjs';
 
 const sheets = new WeakSet();
+const layoutStyle = 'designed-card-layouts-826.css';
+const frameStyle = 'link[rel~="stylesheet"][href$="/designed-card.css"]';
 const svgNamespace = 'http://www.w3.org/2000/svg';
 let inkFilterId = 0;
 const pressDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
@@ -16,11 +18,16 @@ function element(doc, tag, className, words) {
 
 function layout(doc, family) {
   if (!sheets.has(doc)) {
-    const stylesheet = doc.createElement('link');
-    stylesheet.rel = 'stylesheet';
-    const frameStylesheet = doc.querySelector('link[href$="/designed-card.css"]');
-    stylesheet.href = new URL('designed-card-layouts-826.css', frameStylesheet?.href ?? doc.baseURI).href;
-    doc.head.append(stylesheet);
+    const supplied = [...doc.querySelectorAll('link[rel~="stylesheet"][href]')].some(link =>
+      link.href.split(/[?#]/, 1)[0].split('/').pop() === layoutStyle);
+    if (!supplied) {
+      const stylesheet = doc.createElement('link');
+      stylesheet.rel = 'stylesheet';
+      const frame = doc.querySelector(frameStyle) ?? globalThis.document?.querySelector(frameStyle);
+      const base = frame?.href || globalThis.document?.baseURI || doc.baseURI;
+      stylesheet.href = URL.canParse(layoutStyle, base) ? new URL(layoutStyle, base).href : layoutStyle;
+      doc.head.append(stylesheet);
+    }
     sheets.add(doc);
   }
   return element(doc, 'div', `designed-edition designed-${family}`);
