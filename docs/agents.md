@@ -735,6 +735,29 @@ The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+`for_you.check` takes target `{ask_id}` and empty arguments. A person can
+check the public Ask shown for a dossier in their For you. One transaction
+posts a question back to the asker and records a marker for the reader and
+the original Ask. A repeat check reuses the marker and its question ID.
+The original Ask continues waiting on that reader. An ordinary reply that
+asks a question back creates no marker. Status checks and ordinary
+questions can each wait on their own replies in the same dossier.
+
+A marked open Ask appears in `checking`, with `root_id`, `topic_id`,
+`ask_id`, `question_id`, `title`, `text` and `checked_ms`. The other
+open waits in its dossier remain eligible for For you. `checking_count`
+gives the total for the selected outcome scope, and
+`checking_next_cursor` is the `[checked_ms, source_seq]` value to pass as
+`checking_cursor` for the next page. Current-dossier and dismissed-cover
+exclusions apply to the main list. Release-only reads have an empty
+Checking list.
+
+`for_you.uncheck` takes the same target and clears the reader’s marker.
+The original Ask can appear in For you again. Both receipts give the
+original `ask_id` and whether the operation `changed` Checking. A check
+receipt also gives the `question_id` and `checked_ms`. A withdrawn or
+closed Ask leaves both lists when its wait ends.
+
 An optional `workspace_id` limits the page to dossiers whose topics are in that
 outcome. The read keeps the same topic visibility rules. `count` counts
 the reader's waits in the selected outcome, and `elsewhere` counts their waits

@@ -25,6 +25,7 @@ COMMANDS = {
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
     "for_you.release_ack": "_command_for_you_release_ack",
+    "for_you.check": "_command_for_you_check", "for_you.uncheck": "_command_for_you_uncheck",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
@@ -230,6 +231,8 @@ EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
+EXPECTED["for_you.check"] = set()
+EXPECTED["for_you.uncheck"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
@@ -310,7 +313,7 @@ VIEWS = {
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "exclude_root", "dismissed", "window", "releases", "release_only"},
+    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
