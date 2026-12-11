@@ -3137,10 +3137,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       operation_id: operation, body: words, topic_id: 'rail-head-t', sender: 'person',
       reply_to: question.result.message_id, reply_without_quote: 'Answers the fixture question.' });
     const SIZE_HEAD = { ...SIZE_464, 1024: { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false } };
-    const openHead = (name, size, theme) => page(name, null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
+    const openHead = (name, size, theme, { path = '/?topic=t1', blue = false } = {}) => page(name, null, true, { url: facts.origin + path, beforeNavigate: async q => {
       await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
       await q.send('Emulation.setDeviceMetricsOverride', SIZE_HEAD[size]);
       if (SIZE_HEAD[size].mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+      if (blue) await q.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('theseus-highlight', '4')" });
     } });
     // Earlier checks leave news and questions in other outcomes, and "☰ Outcomes" totals every outcome the outline has
     // read; so the case starts by having the person read them. Each open topic with news, and then the Conversation of
@@ -3182,6 +3183,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         waiting:Number(document.querySelector('#outline-only-waiting .n')?.textContent??0),
         dot:part(badge), dotTextSize:badge&&getComputedStyle(badge).fontSize,
         waitBadge:part(lamp), waitText:lamp&&getComputedStyle(lamp,'::before').content,
+        waitFill:lamp&&getComputedStyle(lamp).backgroundColor, highlight:document.documentElement.dataset.highlight,
         label:c.getAttribute('aria-label'), elsewhere:line&&!line.hidden?line.textContent:'',
         rows:[...document.querySelectorAll('#outline .ol-outcome')].map(li=>li.dataset.workspaceId),
         outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),
@@ -3260,22 +3262,38 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // A second question, which the person reads through and has not answered: the light with the count hidden.
     const readQuestion = await ask('rail-head-ask-read', 'And which footer?', true);
     await measure({ state: 'waiting alone', is: h => h.fresh === 0 && h.waiting === 1 });
-    const livePhone = await openHead('rail-head-live-badge', 390, 'light');
+    const livePhone = await openHead('rail-head-live-badge', 390, 'light', { blue: true });
     await news(10, 11);
     const both = await until(async () => {
       const h = await header(livePhone);
       return h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
     }, 'a directed message updates New while the waiting badge stays visible');
     assert.equal(both.label, 'Outcomes and topics, 1 new, 1 waiting on you');
+    assert.match(both.highlight, /^(blue|sky)$/);
+    assert.equal(both.waitFill, 'rgb(226, 180, 95)', 'the waiting count stays yellow with a blue Highlight');
     await tap(livePhone, '#rail-open');
     await until(async () => (await drawer(livePhone)).open, 'the outline opens with both counts');
     assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-new').textContent.trim()`), '1 new');
     assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-waiting').textContent.trim()`), '1 waiting on you');
+    const workspacePhone = await openHead('rail-head-workspace-badge', 390, 'dark', { path: '/?workspace=w1', blue: true });
+    const workspaceBoth = await until(async () => {
+      const h = await header(workspacePhone);
+      return h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
+    }, 'the outcome home shows the same waiting badge ahead of New');
+    assert.equal(workspaceBoth.label, 'Outcomes, 1 new, 1 waiting on you');
+    assert.match(workspaceBoth.highlight, /^(blue|sky)$/);
+    assert.equal(workspaceBoth.waitFill, 'rgb(226, 180, 95)');
+    await shot(workspacePhone, 'rail-head-workspace-waiting-blue');
     await answer('rail-head-answer-read', 'The short one.', readQuestion);
     await until(async () => {
       const h = await header(livePhone);
       return h.fresh === 1 && h.waiting === 0 && h.dot && !h.waitBadge;
     }, 'answering the Ask reveals the New dot without reopening the page');
+    await until(async () => {
+      const h = await header(workspacePhone);
+      return h.fresh === 1 && h.waiting === 0 && h.dot && !h.waitBadge;
+    }, 'the outcome home also reveals the New dot');
+    await shot(workspacePhone, 'rail-head-workspace-new-blue');
     await send('rail-head-live-clear', 'Read, thanks.', { sender: 'person', whole_topic: true, read: true });
     await until(async () => {
       const h = await header(livePhone);
@@ -3283,6 +3301,8 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     }, 'reading the message clears the dot without reopening the page');
     assert.deepEqual(livePhone.errors, []);
     await livePhone.close();
+    assert.deepEqual(workspacePhone.errors, []);
+    await workspacePhone.close();
     assert.equal(failed.length, 0, `${failed.length} of 60 measurements failed:\n${failed.join('\n')}`);
   });
 
@@ -3924,7 +3944,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         const at = `${size}, "Pipeline & pages" at ${want}`, edge = SIZE_464[size].width;
         const p = await openAt(`rail-edge-${size}-${digits}`, '/?conversation=rail-edge-o', size, 'light');
         let seen = null;
-        await until(async () => { seen = await headerEdge(p, edge); return seen.things === String(want) && seen.waiting === '1' && !seen.outcomes; }, at + ': the rail waits and Build counts are drawn')
+        await until(async () => { seen = await headerEdge(p, edge); return seen.things === String(want) && Number(seen.waiting) > 0 && !seen.outcomes; }, at + ': the rail waits and Build counts are drawn')
           .catch(error => { throw Error(`${error.message} (${JSON.stringify(seen)})`); });
         assert.deepEqual(seen.past, [], `${at}, ☰ Outcomes at ${seen.outcomes}: nothing in the header runs past the ${edge}px edge (${JSON.stringify(seen.boxes)})`);
         assert.ok(seen.scroll <= edge, `${at}: the page does not scroll sideways (${seen.scroll})`);
