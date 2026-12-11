@@ -19,6 +19,10 @@ const palettes = {
 const rgb = hex => 'rgb(' + hex.slice(1).match(/../g).map(channel => parseInt(channel, 16)).join(', ') + ')';
 const select = (page, name, value) => page.locator(`.rail-foot [data-switch="${name}"] button[data-value="${value}"]`);
 const setting = (page, name) => page.locator(`.rail-foot [data-switch="${name}"]`);
+const paint = locator => locator.evaluate(node => {
+  const style = getComputedStyle(node);
+  return [style.backgroundColor, style.color];
+});
 const viewport = width => ({ width, height: 844 });
 const open = async (page, url, phone) => {
   await page.goto(url);
@@ -36,6 +40,13 @@ const installSample = (page) => page.evaluate(() => {
       <article class="message-card agent-card agent-rose" data-read>
         <header class="message-author"><span class="author-name">Agent</span></header>
       </article>
+    </div>
+    <article class="message-card plain-card" data-read><span class="muted">Read</span></article>
+    <div class="message-pane reading-pane neutral-pane">
+      <div class="reader-end"><button class="end-step">Previous</button></div>
+    </div>
+    <div class="message-pane reading-pane agent-pane agent-rose">
+      <div class="reader-end"><button class="end-step">Previous</button></div>
     </div>
     <span class="chip">Chip</span><span class="unread-count">3</span>
     <button role="tab" aria-selected="true">Selected tab</button><button role="tab">Other tab</button>
@@ -83,7 +94,11 @@ async function measure(page) {
       own: colors('.own-pill'),
       author: colors('.author-name'),
       folder: fill('.reply-stack'),
-      card: fill('.message-card'),
+      card: fill('.message-card.agent-card'),
+      readCard: [fill('.plain-card'), sample('.plain-card .muted').color],
+      neutralPane: [fill('.neutral-pane'), sample('.neutral-pane .end-step').color],
+      agentPane: [fill('.agent-pane'), sample('.agent-pane .end-step').color,
+        sample('.agent-pane').getPropertyValue('--agent-deep').trim()],
       chip: [fill('.chip'), sample('.chip').borderTopColor],
       count: colors('.unread-count'),
       selectedTab: colors('[role=tab][aria-selected=true]'),
@@ -176,6 +191,8 @@ try {
                   if (cards) {
                     const grey = look === 'black' ? rgb('#181818') : rgb('#252e31');
                     assert.deepEqual([picked.card, picked.folder], [grey, grey]);
+                    assert.deepEqual(picked.agentPane.slice(0, 2),
+                      (look === 'black' ? ['#222222', '#b3bfbd'] : ['#313a3d', '#b3bfbd']).map(rgb));
                   } else {
                     const grey = look === 'black' ? rgb('#181818') : rgb('#252e31');
                     assert.notEqual(picked.card, grey);
@@ -188,6 +205,9 @@ try {
                     assert.deepEqual(picked.count, ['#262626', '#d0d0d0'].map(rgb));
                     assert.deepEqual(picked.selectedTab, ['#ececec', '#000000'].map(rgb));
                     assert.deepEqual(picked.send, picked.selectedTab);
+                    assert.deepEqual(picked.readCard, ['#000000', '#8e8e8e'].map(rgb));
+                    assert.deepEqual(picked.neutralPane, ['#000000', '#8e8e8e'].map(rgb));
+                    if (!cards) assert.equal(picked.agentPane[1], rgb('#8e8e8e'));
                   }
                   assert.ok(picked.extent <= 230, label + ' rail extent ' + picked.extent);
                 }
@@ -216,12 +236,40 @@ try {
             await click(select(page, 'look', look));
             assert.equal(await select(page, 'bench', bench).getAttribute('aria-pressed'), 'true');
           }
+          await click(select(page, 'look', 'black'));
+          await click(select(page, 'agentCards', ''));
+          if (phone) {
+            await open(page, origin + '/?workspace=w1', false);
+            const tabs = page.locator('#outcome-page .outcome-tabs');
+            const topics = tabs.getByRole('tab', { name: /^Topics/ });
+            const agents = tabs.getByRole('tab', { name: /^Agents/ });
+            await topics.waitFor();
+            assert.deepEqual(await paint(topics), ['#ececec', '#000000'].map(rgb));
+            assert.deepEqual(await paint(agents), ['#1b1b1b', '#ececec'].map(rgb));
+            const count = topics.locator('.outcome-tab-count');
+            assert.deepEqual(await paint(count), ['#262626', '#d0d0d0'].map(rgb));
+            await agents.tap();
+            assert.deepEqual(await paint(agents), ['#ececec', '#000000'].map(rgb));
+          }
+          await open(page, origin + '/?team=w1', false);
+          const builder = page.locator('#team-page [data-team-actor=agent-a]');
+          const builderPill = builder.locator('.person-pill');
+          await builderPill.waitFor();
+          assert.equal((await paint(builder))[1], rgb('#ececec'));
+          assert.deepEqual(await paint(builderPill), ['#2a2a2a', '#e6e6e6'].map(rgb));
+          await click(builderPill.getByRole('button', {name: 'Builder', exact: true}));
+          const dayPill = page.locator('.agent-day-pill');
+          await dayPill.waitFor();
+          assert.deepEqual(await paint(dayPill), ['#2a2a2a', '#e6e6e6'].map(rgb));
           assert.deepEqual(pageErrors, []);
         } finally {
           await page.close();
         }
         const blocked = await browser.newPage({ viewport: viewport(width), hasTouch: phone, colorScheme });
         try {
+          const blockedErrors = [];
+          blocked.on('pageerror', error => blockedErrors.push(error.message));
+          report.at(-1).blockedErrors = blockedErrors;
           await blocked.addInitScript(() => Object.defineProperty(window, 'localStorage', {
             get() { throw new DOMException('Storage disabled', 'SecurityError'); },
           }));
@@ -233,6 +281,7 @@ try {
           assert.equal(await setting(blocked, 'bench').isVisible(), false);
           await open(blocked, url, phone);
           assert.equal(await select(blocked, 'look', '').getAttribute('aria-pressed'), 'true');
+          assert.deepEqual(blockedErrors, []);
         } finally {
           await blocked.close();
         }

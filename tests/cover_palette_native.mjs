@@ -29,7 +29,7 @@ const contrast = (a, b) => {
 };
 
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, actor } = await control({ method: 'ready' });
   const topic = 'cover-palette-sample';
   const author = 'aim-lead';
   const sentence = 'These quiet words show the passage color.';
@@ -52,7 +52,7 @@ try {
     return root;
   };
   const colored = await seed('agent', author);
-  const neutral = await seed('neutral', 'fixture-other-person');
+  const neutral = await seed('neutral', actor);
 
   browser = await driver.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME, headless: true } : { headless: true });
   report.browserVersion = browser.version();
@@ -175,6 +175,7 @@ try {
           assert.ok(coverRow.paint.every(cell => cell.field === neutralFill));
           assert.equal(measured.how.field, neutralFill);
           assert.equal(measured.how.width, '1px');
+          assert.equal(measured.how.ring, 'rgb(141, 152, 150)');
         } else if (JSON.stringify(coverWords) !== JSON.stringify(messageWords) ||
             JSON.stringify(coverRow.paint) !== JSON.stringify(messageRow.paint)) report.mismatches.push(measured);
         return messageWords.field;

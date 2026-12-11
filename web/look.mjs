@@ -70,7 +70,7 @@ const paint = s => {
   if (s === highlight && s.el) {
     const labels = palette();
     const family = labels === HIGHLIGHTS.soft ? 'Soft · with grey pills' : 'Strong · with agent pills';
-    s.el.querySelector('.highlight-palette-label').textContent = `Highlight · ${family}`;
+    s.paletteLabel.textContent = `Highlight · ${family}`;
     s.el.setAttribute('aria-label', `Highlight, ${family}`);
     s.el.querySelectorAll('button').forEach((button, index) => {
       const label = labels[index];
@@ -127,6 +127,7 @@ function mount() {
         label.setAttribute('aria-hidden', 'true');
         buttons = document.createElement('span');
         buttons.className = 'highlight-palette-swatches';
+        s.paletteLabel = label;
         s.el.append(label, buttons);
       }
       for (const [value, label, tip] of s.choices) {

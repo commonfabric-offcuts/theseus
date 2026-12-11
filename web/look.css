@@ -146,8 +146,10 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   --stack-meta-ink: #8e8e8e;
   --stack-cover-accent: #ececec;
   --stack-sheet: #000;
-  --stack-read-sheet: #000;
-  --stack-read-hover: #1a1d1e;
+  --read-card: #000;
+  --read-hover: #1b1b1b;
+  --stack-read-sheet: var(--read-card);
+  --stack-read-hover: var(--read-hover);
   --stack-sheet-edge: #2a2a2a;
   --stack-input-edge: #8e8e8e;
   --stack-read-ink: #8e8e8e;
@@ -162,7 +164,6 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   --grey-pill-ink: #e6e6e6;
   --grey-card: #181818;
   --grey-card-hover: #222;
-  --grey-card-deep: #101010;
   &,
   :is(.rail, #things, dialog.notebook-sheet-dialog),
   dialog.composer-home:not(.notebook-mode),
@@ -195,21 +196,33 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     --deck-fill: #000;
     --deck-edge: #2a2a2a;
   }
-  :is(.message-card.agent-card, .message-card.person-card) {
+  :is(.message-card.agent-card, .message-card.person-card, .message-card[data-read]) {
     --muted: var(--stack-read-ink);
     --accent: #ececec;
   }
+  .message-card:not(.own-message, .agent-card, .person-card):hover {
+    --muted: var(--stack-read-ink);
+    --accent: #ececec;
+    background: var(--read-hover);
+  }
+  .reading-pane:not(.agent-pane, .person-pane) { background: var(--panel); }
+  .reading-pane .reader-end .end-step { color: var(--muted); }
   :is(.chip, .choice-chip, .row-pill):not([aria-pressed=true], .addressed, [data-tone]) {
     background-color: var(--chip-fill);
     border-color: var(--chip-edge);
   }
-  :is(button.primary, button[role=tab][aria-selected=true], .outcome-tabs button[aria-selected=true]) {
+  :is(button.primary, button[role=tab][aria-selected=true]) {
     background-color: #ececec;
     border-color: #ececec;
     color: #000;
   }
-  :is(button[role=tab], .outcome-tabs button):not([aria-selected=true]) { background-color: #1b1b1b; }
-  .outcome-tabs .outcome-tab-count { background: var(--count-bg); color: var(--count-ink); }
+  button[role=tab]:not([aria-selected=true]) { background-color: #1b1b1b; }
+  .team-agent-card[data-card-look=agent] {
+    --ink: #ececec;
+    --muted: #b7b7b7;
+    --accent: #ececec;
+    --soft: #1b1b1b;
+  }
 }
 :root[data-look=black] .reply-stack[data-color=agent] {
   --stack-folder-ink: #ececec;
@@ -224,6 +237,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   .agent-card .message-author .delegated-for,
   .agent-card .folded-author:not(:has(.delegated-for)),
   .agent-card .folded-author > .delegated-for,
+  .reply-echo[data-color=agent] .reply-echo-author,
   .team-agent-card[data-card-look=agent] .person-pill
 ) {
   background: var(--grey-pill, #323c3f);
@@ -234,16 +248,16 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   :is(.message-card.agent-card, .message-pane.agent-pane, .reply-echo[data-color=agent]) {
     --agent-card: var(--grey-card, #252e31);
     --agent-hover: var(--grey-card-hover, #313a3d);
-    --agent-deep: var(--grey-card-deep, #1a2225);
+    --ink: #e0e8e5;
     --muted: #b3bfbd;
     --accent: #e0e8e5;
-    color: #e0e8e5;
+    color: var(--ink);
   }
   .message-card.agent-card[data-read] { --read-tint: 100%; }
+  .agent-pane .reader-end .end-step { color: var(--muted); }
   .reply-echo[data-color=agent] {
     --echo-fill: var(--agent-card);
     --echo-hover: var(--agent-hover);
-    --echo-tag: var(--agent-card);
   }
   .reply-stack[data-color=agent] {
     --stack-folder: var(--grey-card, #252e31);
@@ -422,7 +436,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 :root[data-light-colour] :is(.message-card,.message-pane,.notebook-reading-words,.dossier-cover){--pointer-lit-field:var(--light-field)}
 :root[data-light-colour] :is(.message-card.own-message,.message-pane.own-message-pane){--pointer-lit-field:var(--light-own-field,var(--light-field))}
 :root[data-agent-colors=vivid][data-light-colour=darker] :is(.message-card.agent-card,.message-card.person-card,.message-pane.agent-pane,.message-pane.person-pane){--pointer-lit-field:var(--agent-deep,var(--light-field))}
-:root[data-agent-colors=vivid][data-light-colour=darker] :is(.dossier-cover, #reader-cover > .dossier-cover){--pointer-lit-field:#1a1d1e}
+:root[data-agent-colors=vivid][data-light-colour=darker] :is(.dossier-cover, #reader-cover > .dossier-cover){--pointer-lit-field:#1a1d1e;--cover-light-ring:#8d9896}
 
 /* Type (item 480). Only Editorial text can request the bundled Newsreader faces. */
 /* Newsreader by Production Type, SIL Open Font License 1.1.

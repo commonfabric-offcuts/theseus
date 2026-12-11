@@ -48,7 +48,7 @@
   }
 }
 @media (prefers-color-scheme:light){
-  :root:not([data-look=black])[data-agent-colors=vivid]{
+  :root:where(:not([data-look=black]))[data-agent-colors=vivid]{
     .agent-green{--agent-card:#d6f1e2;--agent-tag:#a9dbbf;--agent-hover:#cdecda;--agent-deep:#003c1a}
     .agent-blue{--agent-card:#d9ecff;--agent-tag:#aed2f7;--agent-hover:#d0e6fd;--agent-deep:#002e5e}
     .agent-indigo{--agent-card:#e4e8ff;--agent-tag:#c5caf8;--agent-hover:#dde1fe;--agent-deep:#26245f}
@@ -58,10 +58,10 @@
     .agent-cyan{--agent-card:#d0f1f3;--agent-tag:#9bdbde;--agent-hover:#c5eced;--agent-deep:#003b42}
     .agent-olive{--agent-card:#e7edd3;--agent-tag:#c9d4a4;--agent-hover:#e0e7c9;--agent-deep:#2a3300}
   }
-  :root[data-look=black]:not([data-agent-colors=vivid]) :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
+  :root:where([data-look=black]):not([data-agent-colors=vivid]) :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
     --agent-card: var(--quiet-card); --agent-tag: var(--quiet-tag); --agent-hover: var(--quiet-hover);
   }
-  :root[data-look=black][data-agent-colors=vivid] :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
+  :root:where([data-look=black])[data-agent-colors=vivid] :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
     --agent-card: var(--vivid-card); --agent-tag: var(--vivid-tag); --agent-hover: var(--vivid-hover); --agent-deep: var(--vivid-deep);
   }
 }

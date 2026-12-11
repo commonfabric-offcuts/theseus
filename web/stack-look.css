@@ -1186,7 +1186,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   background-color: var(--pointer-lit-field,var(--lit-field));
   color: var(--light-words,#fff);
   border-radius: 0;
-  outline: 1px solid var(--muted);
+  outline: 1px solid var(--cover-light-ring,var(--muted));
   outline-offset: -1px;
 }
 .dossier-cover .cover-light-row :is(.md-cell, a) { color: inherit; }
