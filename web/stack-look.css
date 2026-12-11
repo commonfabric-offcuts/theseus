@@ -2390,6 +2390,11 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .for-you-dossier{display:flex;align-items:baseline;gap:.22rem;flex:1;min-width:0;color:var(--muted);text-decoration:none}
 .for-you-dossier-cue,.for-you-pop,.for-you-dismiss{flex:none}
 .for-you-dossier:hover{text-decoration:underline}
+.for-you-open-now{display:none;color:var(--muted);font-size:.78rem}
+.for-you-list-row[data-open-now] .for-you-open-now{display:inline}
+.for-you-list-row[data-open-now] :is(.agent-card-wait-actions,.for-you-reply,.for-you-check-corner,.for-you-pop,.for-you-dismiss){display:none}
+.for-you-list-row[data-open-now] .agent-card-wait-row,
+.for-you-window .for-you-list-row[data-open-now]:not([data-release-item]) .agent-card-wait-meta{cursor:pointer;touch-action:auto;user-select:auto;-webkit-user-select:auto}
 .for-you-pop,.for-you-dismiss,.for-you-more{border:0;background:transparent;color:inherit;padding:.28rem .38rem;border-radius:.3rem}
 .for-you-pop:hover,.for-you-dismiss:hover,.for-you-more:hover{background:var(--row-hover)}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-row:has(>.for-you-check-corner){

@@ -555,16 +555,21 @@ test('a refreshed list can restore the wait after Undo even when the topic still
   env.fy.dispose();
 });
 
-test('opening a dossier adjusts the count while its excluding read is held', async () => {
+test('the open dossier keeps its waiting row and count across a list refresh', async () => {
   const items = sampleItems();
   const env = makeEnv(items);
   await env.fy.load();
+  const row = env.fy.rows.get('r1').element;
   env.fy.setCurrent('r1');
-  assert.equal(env.fy.rows.get('r1').element.hidden, true);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
-  env.setAnswer({ count: 1, next_cursor: null, items: [items[1]] });
+  assert.equal(row.hidden, false);
+  assert.equal(row.hasAttribute('data-open-now'), true);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(Object.hasOwn(env.fy.readArgs(null), 'exclude_root'), false);
   await env.fy.load();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.rows.get('r1').element, row);
+  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  env.fy.setCurrent('r3');
+  assert.equal(row.hasAttribute('data-open-now'), false);
   env.fy.dispose();
 });
 
