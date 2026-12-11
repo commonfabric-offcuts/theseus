@@ -42,7 +42,12 @@ import { cardEditor652 } from './card_editor_652.mjs';
 import { composerWidthCases } from './composer_width_native.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const [chrome, evidence, filter = ''] = process.argv.slice(2);
+const [chrome, evidence, filter = '', partNumber] = process.argv.slice(2);
+const partPlan = partNumber === undefined ? null
+  : JSON.parse(await readFile(new URL('../tools/compose-parts.json', import.meta.url), 'utf8'));
+const partIndex = /^[1-9]\d*$/.test(partNumber ?? '') ? Number(partNumber) : 0;
+const composePart = partPlan?.[partIndex - 1] ?? null;
+assert.ok(partNumber === undefined || composePart && !filter, 'an assigned Compose part cannot use a case filter');
 const partition = pencilPartition(filter);
 assert.ok(chrome && path.isAbsolute(chrome), 'an absolute Chrome for Testing');
 assert.ok(evidence && path.isAbsolute(evidence), 'an absolute evidence directory');
@@ -245,8 +250,20 @@ const noticeWords = p => p.evaluate(() => document.querySelector('#reader-notice
 // The case that ended with the drafts not reset, so the next case resets them
 // before it runs.
 let unreset = null;
+let activeGroup, caseIndex = 0;
+const mutantControls = new Set();
+
+function inAssignedGroup(full) {
+  if (activeGroup.select === 'all') return true;
+  if (activeGroup.select === 'mutation-controls') return mutantControls.has(full);
+  if (activeGroup.phase === 'runPencil' && mutantControls.has(full)) return false;
+  const index = caseIndex++;
+  return index >= activeGroup.start && index < activeGroup.start + activeGroup.count;
+}
+
 async function check(name, action) {
   const full = `${engine} ${pencilPhase ? `item 673 ${pencilPhase}: ` : ''}${name}`;
+  if (composePart && !inAssignedGroup(full)) return;
   if (partition ? !selectedNativeCase(filter, engine, name, full) : filter && !filter.split('|').some(part => full.includes(part))) return;
   if (!pencilPhase && name.startsWith('item 673')) pencilCases.set(name, action);
   const failures = [], say = error => error.stack ?? String(error);
@@ -258,13 +275,16 @@ async function check(name, action) {
     try { await control({ method: 'reset_drafts' }); unreset = null; }
     catch (error) { failures.push(`Drafts not reset after "${unreset}": ${say(error)}`); }
   }
-  if (!unreset) {
+  const actionRan = !unreset;
+  let cleanupComplete = actionRan;
+  if (actionRan) {
     const started = Date.now();
     // The admitted reds' fingerprints name this line as their runner frame
     // (.github/check-baseline.json): it stays as it reads. A pass it records
     // is taken back below when ending the case fails.
     try { await action(); results.push({ name: full, passed: true, ms: Date.now() - started }); console.log(`PASS ${full}`); }
-    catch (error) { failures.push(say(error)); }
+    catch (error) { failures.push(say(error)); cleanupComplete = !error.cleanupErrors?.length; }
+    const beforeCleanup = failures.length;
     // The case ends with every page closed, each on its own so that one that
     // throws leaves none open to save into later cases, and the drafts reset.
     for (const context of contexts) {
@@ -274,11 +294,13 @@ async function check(name, action) {
     contexts.clear();
     try { await control({ method: 'reset_drafts' }); }
     catch (error) { failures.push(`Ending the case, the drafts were not reset: ${say(error)}`); unreset = full; }
+    cleanupComplete &&= beforeCleanup === failures.length;
   }
   if (failures.length) {
     if (results.at(-1)?.name === full) results.pop();
     results.push({ name: full, passed: false, primaryError: failures[0], cleanupErrors: failures.slice(1), error: failures.join('\nthen, ') }); console.log(`FAIL ${full}\n${failures.join('\nthen, ')}`);
   }
+  if (composePart) Object.assign(results.at(-1), { receiptPhase: activeGroup.phase, actionRan, cleanupComplete });
   // A fixture that has exited answers nothing more: the run stops here, its
   // evidence written, rather than failing every case left.
   if (fixture.exitCode !== null || fixture.signalCode !== null) throw Error(`The fixture exited during "${full}": ${fixtureErrors()}`);
@@ -1520,7 +1542,15 @@ async function run() {
     const usual = browser;
     if (barred) browser = barred;
     try { await scrollLetsGo(); }
-    finally { browser = usual; if (barred) { for (const context of barred.contexts()) contexts.delete(context); await barred.close(); } }
+    finally {
+      browser = usual;
+      if (barred) {
+        const ownedContexts = barred.contexts();
+        try { await barred.close(); }
+        catch (error) { throw Object.assign(error, { cleanupErrors: [error.stack ?? String(error)] }); }
+        for (const context of ownedContexts) contexts.delete(context);
+      }
+    }
   });
   async function scrollLetsGo() {
     const p = await page('stacked', 'light', '/?topic=compose-wrap');
@@ -3191,7 +3221,7 @@ async function runPencil() {
 // Break one production rule at a time, run the same native gestures, restore
 // the exact bytes, and rerun those controls. Only this piece's cases run here.
 async function runPencilMutants() {
-  if (!pencilMutantsEnabled(filter)) return;
+  if (!composePart && !pencilMutantsEnabled(filter)) return;
   if (results.some(r => r.expectedFailure ? !r.mutationCaught : !r.passed)) { pencilMutationSkips.push({engine,reason:'normal or earlier mutation/control failure; unrun is not passing'});return; }
   const rules = [
     {name:'blur',file:'web/aim.css',from:'::backdrop{background:transparent;backdrop-filter:none}',to:'::backdrop{background:#17252666;backdrop-filter:blur(2px)}',case:'floats at the bottom',expected:'the pencil backdrop does not blur'},
@@ -3253,12 +3283,18 @@ async function runPencilMutants() {
 // then closed, in order; harnessCompleted, set only once every planned phase returned; and the fixture's own exit code
 // and signal, held from its launch, with the short dossier's fixture's beside them (shortFixture). Cleanup runs after an
 // interruption too and writes native.json, but leaves harnessCompleted false and the run's own error in place.
-const ENGINES = partition ? [partition.engine] : ['chromium', 'webkit'];
+const ENGINES = composePart ? [composePart.engine] : partition ? [partition.engine] : ['chromium', 'webkit'];
 async function runWidthAdmission() {
   await composerWidthCases({ check, page, press, until, picture, close, control, root, evidence, engine, second, HEIC, admissionOnly: true });
 }
 const PHASES = filter.startsWith('item 650 admission') ? [[runWidthAdmission]] : partition ? [[runPencil, async () => { pencilConversation=await control({ method: 'coordinator', operation_id: 'compose-coordinator', coordinator: agent, team: ANSWERING }); }], [runPencilMutants]] : [[run], [runAnswering, async () => { pencilConversation=await control({ method: 'coordinator', operation_id: 'compose-coordinator', coordinator: agent, team: ANSWERING }); }], [runPencil], [runPencilMutants], [runSending]];
-const plannedPhases = PHASES.flatMap(([phase]) => ENGINES.map(name => `${phase.name}:${name}`)), completedPhases = [];
+const executionPhases = composePart
+  ? composePart.groups.map(group => {
+    const entry = PHASES.find(([phase]) => phase.name === group.phase);
+    assert.ok(entry, 'an assigned phase is defined by the harness');
+    return entry;
+  }) : PHASES;
+const plannedPhases = executionPhases.flatMap(([phase]) => ENGINES.map(name => `${phase.name}:${name}`)), completedPhases = [];
 let pencilAcceptancePlan=null,pencilInputHashes={};
 const pencilInputFiles = ['tests/pencil-inventory.mjs','tests/reader_compose_native.mjs','tests/pencil-states.mjs','tests/pencil-selection.mjs','tests/pencil-layout.mjs','web/app.mjs','web/inline-composer.mjs','web/aim.css','web/session.mjs','web/app-session.mjs','tests/fixtures/ui_http.py'];
 
@@ -3267,9 +3303,26 @@ try {
   pencilAcceptancePlan=await pencilInventory(await readFile(path.join(root,'tests/reader_compose_native.mjs'),'utf8'),partition?filter:'item 673');
   pencilInputHashes=Object.fromEntries(await Promise.all(pencilInputFiles.map(async file=>[file,createHash('sha256').update(await readFile(path.join(root,file))).digest('hex')])));
   await seed();
-  for (const [phase, before] of PHASES) {
+  if (composePart) {
+    await mkdir(path.join(evidence, composePart.engine), { recursive: true });
+    for (const row of pencilAcceptancePlan.cases) {
+      if (row.phase === 'normal' || row.engine !== composePart.engine) continue;
+      const prefix = `${row.engine} item 673 ${row.phase} ${row.mutation}: `;
+      assert.ok(row.name.startsWith(prefix), 'the mutation identifies its original normal case');
+      mutantControls.add(`${row.engine} ${row.name.slice(prefix.length)}`);
+    }
+    if (!executionPhases.some(([phase]) => phase === runAnswering) && executionPhases.some(([phase]) => phase === runPencil)) {
+      const [, prepare] = PHASES.find(([phase]) => phase === runAnswering);
+      await prepare();
+      await pencilContext();
+    }
+  }
+  for (const [phase, before] of executionPhases) {
     if (before) await before();
+    if (composePart) activeGroup = composePart.groups.find(group => group.phase === phase.name);
+    caseIndex = 0;
     for (engine of ENGINES) {
+      const firstResult = results.length;
       browserClosed = false;
       browser = engine === 'chromium' ? await playwright.chromium.launch({ executablePath: chrome, headless: true }) : await playwright.webkit.launch({ headless: true });
       let primary=null,closing=null;
@@ -3277,6 +3330,12 @@ try {
       try { await browser.close(); browserClosed = true; } catch(error) { closing=error; }
       phaseCleanupEvidence.push({phase:phase.name,engine,primary:primary?.stack??null,browserCloseError:closing?.stack??null,browserClosed});
       if(primary||closing)throw new AggregateError([primary,closing].filter(Boolean),[primary?.stack,closing?'Browser.close: '+closing.stack:null].filter(Boolean).join('\n'));
+      if (composePart) {
+        const rows = results.slice(firstResult);
+        const digest = createHash('sha256').update(JSON.stringify(rows.map(row => row.name))).digest('hex');
+        assert.ok(rows.length === activeGroup.count && digest === activeGroup.sha256, 'executed Compose cases match the ordered assignment');
+        assert.ok(rows.every(row => row.actionRan && row.cleanupComplete), 'every assigned Compose case ran and cleaned up');
+      }
       completedPhases.push(`${phase.name}:${engine}`);
     }
   }
@@ -3287,7 +3346,7 @@ try {
   const [{ code: fixtureExitCode, signal: fixtureExitSignal }, { code: shortExitCode, signal: shortExitSignal }] = await Promise.all([fixtureExit, shortExit]);
   await mkdir(evidence, { recursive: true });
   await writeFile(path.join(evidence, 'native.json'), JSON.stringify({ hashes, results, fixtureOrigins:[facts?.origin,shortFacts?.origin].filter(Boolean), browserClosed, harnessCompleted, plannedPhases, completedPhases,
-    partition, filter, pencilInputHashes, pencilAcceptancePlan, missingOwnedCases:(pencilAcceptancePlan?.cases??[]).filter(c=>!results.some(r=>r.name===c.name)), registeredNormals:[...pencilCases.keys()], executedCases:results.map(r=>r.name), missingNormals:(pencilAcceptancePlan?.cases??[]).filter(c=>c.phase==='normal'&&!results.some(r=>r.name===c.name)),
+    partition, filter, ...(composePart ? { composePart: { index: partIndex, assignment: composePart.id } } : {}), pencilInputHashes, pencilAcceptancePlan, missingOwnedCases:(pencilAcceptancePlan?.cases??[]).filter(c=>!results.some(r=>r.name===c.name)), registeredNormals:[...pencilCases.keys()], executedCases:results.map(r=>r.name), missingNormals:(pencilAcceptancePlan?.cases??[]).filter(c=>c.phase==='normal'&&!results.some(r=>r.name===c.name)),
     pencilMutations, pencilMutationSkips, pencilCleanupEvidence, phaseCleanupEvidence, harnessError, fixtureExitCode, fixtureExitSignal, fixtureErrors: fixtureErrors(), shortFixture: { exitCode: shortExitCode, exitSignal: shortExitSignal, errors: shortErrors() }, measured, shots }, null, 2));
   const failed = results.filter(r => r.expectedFailure ? !r.mutationCaught : !r.passed);
   console.log(`${results.length - failed.length} passed, ${failed.length} failed`);

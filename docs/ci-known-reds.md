@@ -230,13 +230,16 @@ It must remain red: no checks ran. This fixture is not a claim that the entire
 historical run has been replayed through a provenance contract it predates.
 
 Compose requires native.json fields browserClosed and harnessCompleted true,
-fixtureExitCode exactly integer 0, fixtureExitSignal null, and plannedPhases and
-completedPhases equal this ordered plan: run:chromium, run:webkit,
-runAnswering:chromium, runAnswering:webkit, runSending:chromium, runSending:webkit.
-Completion is recorded only after the phase and browser close succeed. Cleanup
-on an exceptional path is not completion. Both sides of a Compose admission
-must carry this attestation; the eight historical Compose failures remain
-unexpected until then. Other harnesses retain their existing end-of-run checks.
+fixtureExitCode exactly integer 0, fixtureExitSignal null, and matching
+plannedPhases and completedPhases. The plan runs each phase in Chromium and
+WebKit, in that order. Historical whole-mode receipts have the run,
+runAnswering, and runSending phases. The harness with Pencil has runPencil
+and runPencilMutants between runAnswering and runSending. Its report also
+requires ordered phase cleanup records, empty fixture error outputs, and a
+clean exit from the short-dossier fixture. The CI reader selects the plan
+from the harness at the verified source commit. Completion is recorded after
+each phase and browser close succeed. Other harnesses retain their existing
+end-of-run checks.
 
 ## The quarantine
 
@@ -313,3 +316,10 @@ the existing policy classification. Unrun modes are neither passed nor healed.
 The release-89 tree contains Checks but no Verdict workflow. The protected
 controller must use this revised base validator before it judges scoped PRs;
 this change does not authorize candidate code as a trusted validator.
+
+Bounded Compose parts use a checked-in plan derived from the original case
+registration order. A part is a single-engine job with an exact assignment.
+The run and Pencil phases are split into case ranges. Pencil mutation cases
+run with the normal cases they re-use, and those normal cases are assigned
+only to that job. The producer records which cases actually ran and completed
+cleanup. The combined evidence keeps the logical phase order above.

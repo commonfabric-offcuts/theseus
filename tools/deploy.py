@@ -30,6 +30,7 @@ lacks that the system can know; a deploy of the live commit is a restart and
 writes no record of its own. docs/tools.md describes the config.
 """
 
+from functools import partial
 import collections
 import datetime
 import json
@@ -620,6 +621,27 @@ def policy_reds(config, base, sha):
     return None if policy is None else known_reds_check.Admissions(policy, config.live, sha, base)
 
 
+def compose_source(config, commit):
+    """Read the Compose harness at the commit named by the release receipt."""
+    if not isinstance(commit, str) or not release_check.COMMIT.fullmatch(commit):
+        raise known_reds_check.Refused("Compose evidence does not name a source commit")
+    shown = run(["git", "-C", str(config.live), "show", commit + ":" + release_check.COMPOSE])
+    if shown.returncode:
+        raise known_reds_check.Refused("the Compose harness at %s could not be read" % commit)
+    return shown.stdout.encode("utf-8")
+
+
+def compose_tree(config, commit):
+    """Resolve the tested tree by commit for original bounded browser receipts."""
+    if not isinstance(commit, str) or not release_check.COMMIT.fullmatch(commit):
+        raise known_reds_check.Refused("Compose evidence does not name a source commit")
+    shown = run(["git", "-C", str(config.live), "rev-parse", commit + "^{tree}"])
+    tree = shown.stdout.strip()
+    if shown.returncode or not release_check.COMMIT.fullmatch(tree):
+        raise known_reds_check.Refused("the Compose tree at %s could not be read" % commit)
+    return tree
+
+
 def steps_beyond_policy(config, live):
     """Item 553: the record's word on the required steps this release check runs that the policy at LIVE, the live
     commit, does not review, for the next policy to cover, whatever the deploy takes (a merged train, a summary that
@@ -1198,12 +1220,24 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                                                      lambda commit: judged.append(judged_tree(config, sha, commit)))
                          if trained is None else ([], []))
     judged = judged[0] if judged and not foreign else None
+    if trained is None and not foreign:
+        report = json.loads(Path(summary).read_text())
+        for step in report.get("steps", []):
+            if step.get("name") == "native-compose" and "browser_parts" in step:
+                try:
+                    known_reds_check.joined_compose_cases(report, Path(summary).parent, step,
+                                                         expected_tree=compose_tree(config, report["commit"]))
+                except known_reds_check.Refused as refusal:
+                    foreign.append(str(refusal))
     reasons = foreign + unpassed
     # Item 178: failed browser cases the live commit fails too, each listed, are known reds; they stay failures.
     known = None
     if known_reds is not None and not foreign:
         try:
-            known = known_reds_check.judge(known_reds, summary, unpassed, lambda: live_head(config),
+            judge_configured_reds = partial(known_reds_check.judge,
+                                            compose_source=lambda commit: compose_source(config, commit),
+                                            compose_tree=lambda commit: compose_tree(config, commit))
+            known = judge_configured_reds(known_reds, summary, unpassed, lambda: live_head(config),
                                            lambda base: policy_reds(config, base, sha))
         except known_reds_check.Refused as refusal:
             known = {"file": str(known_reds), "refused": str(refusal)}

@@ -119,6 +119,8 @@ class FakeHost:
                 out, code = out
         elif argv[0] == "git" and "ls-tree" in argv and argv[-1] == POLICY:
             out = POLICY + "\n" if self.policy_at(argv[-3]) is not None else ""
+        elif argv[0] == "git" and "show" in argv and argv[-1].endswith(":" + release_check.COMPOSE):
+            out = "const PHASES = [[run], [runAnswering], [runSending]];\n"
         elif argv[0] == "git" and "show" in argv and argv[-1].endswith(":" + POLICY):
             found = self.policy_at(argv[-1][:-len(":" + POLICY)])
             out, code = ("", 128) if found in ("unreadable", None) else (json.dumps(found), 0)

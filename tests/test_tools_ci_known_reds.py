@@ -35,7 +35,8 @@ class Evidence(unittest.TestCase):
         self.repo.mkdir()
         self.command('init', '-q')
         paths = set(release_check.harnesses()) | {'tests/reader_inline_native.mjs', 'tools/ci_known_reds.py',
-                                                'tools/known_reds.py', 'tools/release_check.py',
+                                                'tools/known_reds.py', 'tools/release_check.py', 'tools/browser_parts.py',
+                                                'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/compose-parts.json', 'tools/unit_shards.py',
                                                 'tests/test_example.py', 'tests/fixtures/at_names.json', 'docs/tools.md',
                                                 'tools/ci_input_reads.py', 'tools/ci-input-reads.json', 'tools/steps_for.py', ci.PRODUCER_WORKFLOW}
         for path in paths:
@@ -367,6 +368,30 @@ class Evidence(unittest.TestCase):
                 bad = dict(report, **{field: value})
                 write(path, bad)
                 self.refused('phases or fixture cleanup unattested')
+
+    def test_current_compose_plan_requires_ordered_cleanup_of_both_fixtures(self):
+        from tools import compose_receipts
+        path = self.out / 'native/compose/native.json'
+        step = next(s for s in self.steps if s['name'] == 'native-compose')
+        report = ci.read_json(path)
+        expected = [ci.identity(row) for row in report['results']]
+        phases = compose_receipts.PHASES
+        with self.assertRaisesRegex(ci.Refused, 'plannedPhases'):
+            ci.cases(step, self.out, expected, compose_phases=phases)
+        report.update(plannedPhases=phases, completedPhases=phases, fixtureErrors='', harnessError=None,
+                      filter='', partition=None, shortFixture={'exitCode': 0, 'exitSignal': None, 'errors': ''},
+                      phaseCleanupEvidence=[
+                          {'phase': phase, 'engine': engine, 'primary': None, 'browserCloseError': None, 'browserClosed': True}
+                          for phase, engine in (label.split(':') for label in phases)
+                      ])
+        write(path, report)
+        self.assertEqual(ci.cases(step, self.out, expected, compose_phases=phases), report['results'])
+        for field, value in [('phaseCleanupEvidence', report['phaseCleanupEvidence'][:-1]),
+                             ('shortFixture', None), ('harnessError', 'interrupted')]:
+            with self.subTest(field=field):
+                write(path, dict(report, **{field: value}))
+                with self.assertRaisesRegex(ci.Refused, 'phases or fixture cleanup unattested'):
+                    ci.cases(step, self.out, expected, compose_phases=phases)
 
     def test_counts_cannot_disagree_with_evidence(self):
         self.steps[9]['counts']['tests'] += 1
