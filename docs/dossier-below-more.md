@@ -64,7 +64,12 @@ different dossier. Retry uses the same operation identity; ordinary act revision
 fencing prevents a late Undo from reversing another device's change.
 
 `stack_positions`, args `{topic_id, message_ids:[up to 100 ids]}`, returns
-`items:[{message_id, stack_position}]`. Topic-message pages also carry
+`items:[{message_id, stack_position}]`. When capabilities list
+`dossier-reading-v1` in `read_formats.dossier_reading`, a person can pass `reading: true`
+to include `for_reader` and `unread` on each item. These are the New
+eligibility and pending-delivery facts after the current joins, so the feed
+can update them as it reads positions. Personal marks remain separate.
+Topic-message pages also carry
 `stack_position: {order_key, order_tie, order_entry_key, root_id, through, aside_revision, below, name, name_revision, join_revision, placed, place_revision, places, cover, cover_revision, starred, at:{messages,acts}}`,
 where `name` and `name_revision` are the dossier's short name as its first
 message holds it (docs/reply-stacks.md), so a page holding only replies shows it,
