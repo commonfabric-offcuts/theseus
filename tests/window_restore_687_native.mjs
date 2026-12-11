@@ -33,7 +33,7 @@ async function fixture(checkout, label) {
     // A plain topic reopen can follow its oldest unread dossier before the
     // pop-outs start. Settle the fixture topic's deliveries so no sample
     // accidentally opens one of the saved roots through that other path.
-    const headers = { Authorization: 'Bearer isolated-release-speed', 'Content-Type': 'application/json' };
+    const headers = { Authorization: 'Bearer isolated-release-speed', 'Content-Type': 'application/json', Origin: info.origin };
     const bootstrap = await fetch(info.origin + '/api/bootstrap', { headers }).then(response => response.json());
     assert.equal(bootstrap.actor, info.actor);
     const { authority_id, authority_epoch } = bootstrap.authority;

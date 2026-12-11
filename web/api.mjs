@@ -260,7 +260,7 @@ async function attempted(api, attempt, signal, read = null) {
 
 // Count actual transports, including their wait on the server. Reserve room
 // for overlapping work without sending past the server's bounded queue.
-function readLane(limit) {
+function readLane(limit, defer) {
   const waiting = [];
   let active = 0, activeBatch = null;
   const drain = () => {
@@ -287,8 +287,10 @@ function readLane(limit) {
       if (!active) activeBatch = batch;
       started = true;
       active++;
-      // Departure may have happened while this request waited for capacity.
-      Promise.resolve().then(stayed).then(job).then(resolve, reject).finally(() => {
+      // Foreground jobs may have waited inside attempted(). Background jobs
+      // enter attempted() on grant, where departure is already checked.
+      const response = defer ? Promise.resolve().then(stayed).then(job) : job();
+      response.then(resolve, reject).finally(() => {
         if (!--active) activeBatch = null;
         drain();
       });
@@ -303,8 +305,8 @@ function readLane(limit) {
 
 // Leave spare places in the foreground server queue. The background lane
 // has one active read and two waiters.
-const foregroundRead = readLane(4);
-const backgroundRead = readLane(3);
+const foregroundRead = readLane(4, true);
+const backgroundRead = readLane(3, false);
 
 const BUSY_BACKOFF_MS = [250, 750, 1500];
 function orderedViewArgs(_key, value) {
