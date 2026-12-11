@@ -70,13 +70,16 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         assert.equal(await chip.isVisible(), false, 'an outside release notice does not show the chip');
         results.push({ width, colorScheme, releaseOnlyChipHidden: true, emptyChipHidden: true });
       } else if (fixtureMode === 'release-with-wait') {
-        const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true, pop_last_local: true });
+        const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true, pop_last_local: true,
+          external_release_source: true });
         await open(seed.other_topic + '&message=' + seed.note + '&land=dossier', 'for-you-build');
         await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
         await openSheet();
         await count(1);
         await footer.getByRole('button', { name: '1 release notice elsewhere ›', exact: true }).tap();
-        await sheet.locator(`[data-release-item="${seed.item}"]`).waitFor();
+        const notice = sheet.locator(`[data-release-item="${seed.item}"]`);
+        await notice.getByText(`Live: Ship the Design work (${seed.item})`, { exact: true }).waitFor();
+        assert.equal(await notice.locator('.for-you-agent').textContent(), 'Release 9');
         await snap('release-via-sheet');
         await close();
         results.push({ width, colorScheme, releaseInSheet: true, emptyChipHidden: true });

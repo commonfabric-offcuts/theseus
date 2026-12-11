@@ -458,7 +458,7 @@ class ForYouCase(ReaderCase):
         released = {row["release"]["item"]: row for row in page["items"] if "release" in row}
         self.assertEqual(set(released), {first, second})
         first_row = released[first]
-        self.assertEqual(first_row["release"], {"item": first, "number": 42})
+        self.assertEqual(first_row["release"], {"item": first, "number": 42, "title": "Implement it"})
         self.assertEqual(first_row["root_id"], root)
         self.assertEqual(first_row["wait"]["message_id"], root)
         self.assertEqual(first_row["wait"]["text"], "%d is live in Release 42" % first)
@@ -541,6 +541,7 @@ class ForYouCase(ReaderCase):
         personal = self.release_rows("other-reader", workspace_id="personal")
         self.assertEqual({row["release"]["item"] for row in personal["items"]}, {unrelated, together, from_member})
         self.assertEqual((personal["count"], personal["elsewhere"]), (0, 0))
+        self.assertEqual(personal["elsewhere_releases"], 1)
         # The reader can still scope to a participated topic in the shipping
         # outcome, even without membership in the outcome itself.
         shipping = self.release_rows("other-reader", workspace_id="w1")
@@ -575,9 +576,11 @@ class ForYouCase(ReaderCase):
         shared = self.file("Sources in both outcomes", outside, root)
         self.ship(43, shared)
         local = self.release_rows(workspace_id="w1")
-        self.assertNotIn(shared, [row["release"]["item"] for row in local["items"]])
-        elsewhere, = self.release_rows(workspace_id="w2")["items"]
-        self.assertEqual((elsewhere["release"]["item"], elsewhere["root_id"]), (shared, outside))
+        notice = local["items"][0]
+        self.assertEqual(notice["release"], {"item": shared, "number": 43, "title": "Sources in both outcomes"})
+        self.assertEqual((notice["workspace_id"], notice["topic_id"], notice["root_id"]), ("w2", another_topic, outside))
+        outside_scope = self.release_rows(workspace_id="w2")
+        self.assertEqual((outside_scope["items"], outside_scope["elsewhere_releases"]), ([], 8))
 
         # The caller can still offer Everywhere when the only newer activity
         # is a release notice filed in another outcome.
@@ -589,7 +592,9 @@ class ForYouCase(ReaderCase):
             self.ask("A newer outside question %d" % index, topic=another_topic)
         release_only = self.release_rows(exclude_workspace_id="w1", release_only=True)
         self.assertEqual((release_only["count"], release_only["items"], release_only["next_cursor"]),
-                         (0, [elsewhere], None))
+                         (0, [], None))
+        outside_source = self.release_rows(exclude_workspace_id="w2", release_only=True)
+        self.assertEqual(outside_source["items"][0], notice)
         invalid = self.store.view("owner", "for_you", {"release_only": True})
         self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
         without_outside = self.release_rows(workspace_id="empty-outcome", exclude_root=outside)
@@ -612,3 +617,23 @@ class ForYouCase(ReaderCase):
         after, large = self.measured_read(window=True, releases=True)
         self.assertEqual(after, before)
         self.assertLessEqual(large, small + 20, (small, large))
+
+    def test_release_notices_keep_the_shipping_scope_and_read_old_pending_keys(self):
+        from aim_next.for_you_releases import _prefix
+
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.conversation("source-outcome")
+        root = self.post("A note from a different outcome", topic=topic, actor="owner")
+        current = self.file("Current notice", root)
+        legacy = self.file("Earlier notice", root)
+        self.ship(42, current, legacy)
+        self.sql("UPDATE metadata SET value=json_remove(value,'$[3]') WHERE key=?", (_prefix("owner") + str(legacy),))
+        scoped = self.release_rows(workspace_id="w1")
+        self.assertEqual([row["release"]["title"] for row in scoped["items"]], ["Earlier notice", "Current notice"])
+
+        self.committed(self.on(ships_in_releases=False))
+        recorded, = self.release_rows(workspace_id="w1")["items"]
+        self.assertEqual(recorded["release"], {"item": current, "number": 42, "title": "Current notice"})
+        inherited, = self.release_rows(workspace_id="source-outcome")["items"]
+        self.assertEqual(inherited["release"], {"item": legacy, "number": 42})
+        self.assertTrue(self.committed(self.acknowledge(legacy, 42))["changed"])

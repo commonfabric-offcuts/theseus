@@ -637,9 +637,10 @@ class Team(TeamOutputs):
         elsewhere_releases = 0
         if releases:
             for notice in release_notices(db, actor):
-                if notice["root_id"] == excluded or notice["workspace_id"] == excluded_workspace:
+                scope = notice["shipping_workspace_id"] or notice["workspace_id"]
+                if notice["root_id"] == excluded or scope == excluded_workspace:
                     continue
-                if workspace is not None and notice["workspace_id"] != workspace:
+                if workspace is not None and scope != workspace:
                     elsewhere_releases += 1
                     continue
                 rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
@@ -658,6 +659,8 @@ class Team(TeamOutputs):
             item["wait"].update(author_id=source["author_id"], sent_ms=source["sent_ms"])
             if row.get("notice"):
                 item["release"] = {"item": source["item"], "number": source["release"]}
+                if source["item_title"]:
+                    item["release"]["title"] = source["item_title"]
             elif row["source"][2] is not None:
                 item["wait"]["payload_kind"] = row["source"][2].get("kind")
 
