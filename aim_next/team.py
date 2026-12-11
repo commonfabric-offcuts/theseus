@@ -18,6 +18,7 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page
 from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .dossier_feed import dossier_title, public_open_roots
+from .for_you_checks import checking_key, checking_records, wait_order
 from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import mark, plain, revision, withheld, words
@@ -595,6 +596,23 @@ class Team(TeamOutputs):
                 "next_cursor": list(candidates[len(items) - 1]["position"])
                 if items and len(items) < len(candidates) else None}
 
+    def _for_you_checking_page(self, db, actor, rows, cursor):
+        count = len(rows)
+        if cursor is not None:
+            rows = [row for row in rows if row["position"] < cursor]
+        rows = nsmallest(7, rows, key=lambda row: tuple(-value for value in row["position"]))
+        page = rows[:6]
+        titles = self._team_agent_titles(db, actor, list({row["root_id"] for row in page})) if page else {}
+        items = []
+        for row in page:
+            source, prompt, preview = row["source"]
+            text = prompt.get("text") or self._team_wait_row(db, actor, source, prompt, preview)["text"]
+            items.append(dict(row["check"], root_id=row["root_id"], topic_id=row["topic_id"],
+                              ask_id=prompt["ask_id"], text=text,
+                              title=self._team_agent_title(titles[row["root_id"]])))
+        return {"checking": items, "checking_count": count,
+                "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
+
     def _view_for_you(self, db, actor, args):
         window = args.get("window", False)
         if type(window) is not bool:
@@ -616,23 +634,38 @@ class Team(TeamOutputs):
         workspace = args.get("workspace_id")
         if workspace is not None and excluded_workspace is not None:
             raise Refusal("INVALID_ARGUMENT", "Choose an outcome to include or exclude")
+        check_cursor = args.get("checking_cursor")
+        if "checking_cursor" in args:
+            if (not isinstance(check_cursor, list) or len(check_cursor) != 2
+                    or any(type(value) is not int or not 0 <= value < 2**63 for value in check_cursor)):
+                raise Refusal("INVALID_ARGUMENT", "Pass the cursor from Checking")
+            check_cursor = tuple(check_cursor)
         elsewhere = 0
-        rows = []
+        rows, checking = [], []
         dossiers = () if release_only else self._waiting_dossiers(db, actor)
-        for dossier, authors, _ in dossiers:
-            if dossier["workspace_id"] == excluded_workspace:
+        groups = [(dossier, [entry for waits in authors.values() for entry in waits.values()])
+                  for dossier, authors, _ in dossiers if dossier["workspace_id"] != excluded_workspace]
+        checked = checking_records(db, actor, {entry[1]["ask_id"] for _, entries in groups for entry in entries
+                                               if entry[1].get("ask_id")})
+        for dossier, entries in groups:
+            root, topic_id = dossier["message_id"], dossier["topic_id"]
+            in_scope = workspace is None or dossier["workspace_id"] == workspace
+            active = []
+            for entry in entries:
+                check = checked.get(entry[1].get("ask_id"))
+                if check is None:
+                    active.append(entry)
+                elif in_scope:
+                    checking.append({"root_id": root, "topic_id": topic_id, "source": entry, "check": check,
+                                     "position": (check["checked_ms"], entry[0]["seq"])})
+            if not active or root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
                 continue
-            root = dossier["message_id"]
-            if root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
-                continue
-            if workspace is not None and dossier["workspace_id"] != workspace:
+            if not in_scope:
                 elsewhere += 1
                 continue
-            source = max((entry for waits in authors.values() for entry in waits.values()),
-                         key=lambda entry: (entry[0]["seq"], bool(entry[1].get("ask_id")), entry[2] is not None))
+            source = max(active, key=wait_order)
             position = (-source[0]["sent_ms"], 0, -source[0]["seq"]) if releases else (-source[0]["seq"],)
-            rows.append({"root_id": root, "topic_id": dossier["topic_id"],
-                         "source": source, "position": position})
+            rows.append({"root_id": root, "topic_id": topic_id, "source": source, "position": position})
         wait_count = len(rows)
         elsewhere_releases = 0
         if releases:
@@ -676,10 +709,54 @@ class Team(TeamOutputs):
             page["elsewhere"] = elsewhere
             if releases:
                 page["elsewhere_releases"] = elsewhere_releases
+        page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         return dict(page, instance_id=self.instance_id)
 
     def _command_for_you_release_ack(self, db, actor, envelope):
         return acknowledge_release(self, db, actor, envelope)
+
+    def _for_you_check_target(self, db, actor, envelope):
+        if set(envelope["target"]) != {"ask_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Name one Ask in For you")
+        if self._actor_kind(db, actor) != "human":
+            raise Refusal("FORBIDDEN", "Checking belongs to the person who received the Ask")
+        return _identifier(envelope["target"]["ask_id"], "ask_id")
+
+    def _command_for_you_check(self, db, actor, envelope):
+        ask_id = self._for_you_check_target(db, actor, envelope)
+        ask = self._message_access(db, actor, ask_id)
+        if ask["private_to"] is not None:
+            raise Refusal("ASK_NOT_WAITING", "Checking is for public Asks in For you", recorded=False)
+        for _, authors, _ in self._waiting_dossiers(db, actor, topic_id=ask["topic_id"]):
+            entries = [entry for waits in authors.values() for entry in waits.values()]
+            asks = {entry[1]["ask_id"] for entry in entries if entry[1].get("ask_id")}
+            if ask_id not in asks:
+                continue
+            checked = checking_records(db, actor, asks)
+            prior = checked.get(ask_id)
+            if prior is not None:
+                return dict(prior, ask_id=ask_id, changed=False), []
+            active = max((entry for entry in entries if entry[1].get("ask_id") not in checked),
+                         key=wait_order)
+            if active[1].get("ask_id") == ask_id:
+                break
+        else:
+            raise Refusal("ASK_NOT_WAITING", "This Ask is not the current wait in For you", recorded=False)
+        name = self._actor(db, actor)["name"]
+        body = f"Is this still needed? Reply to keep it in {name}'s For you, or withdraw the Ask if it isn't."
+        snapshot = self._writing({"body": body, "reply_to": ask_id, "intent": "ask",
+                                  "addressees": [ask["author_id"]],
+                                  "reply_without_quote": "The reader requested a check on the whole Ask."})
+        posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
+                                         supersede_questions=False)
+        marker = {"question_id": posted["message_id"], "checked_ms": _now_ms()}
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (checking_key(actor, ask_id), _json(marker)))
+        return dict(marker, ask_id=ask_id, changed=True), affected
+
+    def _command_for_you_uncheck(self, db, actor, envelope):
+        ask_id = self._for_you_check_target(db, actor, envelope)
+        changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
+        return {"ask_id": ask_id, "changed": changed}, []
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")
