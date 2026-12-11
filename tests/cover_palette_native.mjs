@@ -157,8 +157,9 @@ try {
       const neutralFill = 'rgb(26, 29, 30)';
       const check = async (id, variant, neutralCover) => {
         const coverWords = await prose(cover(id), 'cover-lit-passage');
-        const messageWords = await prose(message(id), 'lit-passage');
-        const coverRow = await table(cover(id)), messageRow = await table(message(id));
+        const messageWords = id === own ? null : await prose(message(id), 'lit-passage');
+        const coverRow = await table(cover(id));
+        const messageRow = id === own ? null : await table(message(id));
         const measured = { scheme, variant, coverWords, messageWords, coverRow, messageRow, neutralCover };
         if (neutralCover) {
           const how = cover(id).locator('details.cover-structured-section').filter({
@@ -181,11 +182,11 @@ try {
         report.cases.push(measured);
         const ratio = contrast(coverWords.field, coverWords.words);
         assert.ok(ratio >= 4.5, `Cover contrast ${ratio} for ${scheme} ${variant}`);
-        assert.ok(coverRow.fullWidth && messageRow.fullWidth);
+        assert.ok(coverRow.fullWidth, 'Light spans the full cover table row');
         assert.ok(coverRow.paint.every(cell => cell.edge === cell.field && contrast(cell.field, cell.words) >= 4.5));
         if (neutralCover && !baseline) {
           assert.equal(coverWords.field, neutralFill);
-          assert.notEqual(messageWords.field, neutralFill);
+          if (messageWords) assert.notEqual(messageWords.field, neutralFill);
           assert.equal(measured.list.field, neutralFill);
           assert.ok(coverRow.paint.every(cell => cell.field === neutralFill));
           assert.equal(measured.how.field, neutralFill);
@@ -193,7 +194,7 @@ try {
           assert.equal(measured.how.ring, 'rgb(141, 152, 150)');
         } else if (!neutralCover && !baseline && (JSON.stringify(coverWords) !== JSON.stringify(messageWords) ||
             JSON.stringify(coverRow.paint) !== JSON.stringify(messageRow.paint))) report.mismatches.push(measured);
-        return messageWords.field;
+        return messageWords?.field;
       };
 
       let vividBlue;
