@@ -8,7 +8,7 @@ from collections import Counter
 
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
-from .topic_reading import ADDRESSED, SUBSCRIBED, unread_delivery, unread_groups
+from .topic_reading import ADDRESSED, SUBSCRIBED, sent_to_person, unread_delivery, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
 from .removal import ACTIVE
 
@@ -317,20 +317,29 @@ class Delivery:
         if topics is None:
             scope, direct_scope = scope + " AND t.archived=0", direct_scope + " AND " + NAMED_OUTSIDE_LISTS
             mark_scope += " AND t.archived=0"
-        pending = "g.pending_count"
-        if self._actor_kind(db, actor) == "human":
-            # Between-others deliveries were settled at send (and for older
-            # messages by migration). In a topic the reader started all other
-            # pending subscription deliveries count without walking the rows.
-            pending = ("CASE WHEN t.creator_id=g.recipient_id THEN g.pending_count ELSE ("
-                       "SELECT count(*) FROM deliveries d INDEXED BY pending_group_deliveries "
-                       "CROSS JOIN messages m ON m.id=d.message_id WHERE d.group_id=g.id AND d.state='pending'"
-                       + unread_delivery("g.recipient_id", human=True, creator="t.creator_id") + ") END")
         index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
-        subscriptions = db.execute(
-            "SELECT g.topic_id,t.workspace_id,SUM(" + pending + ") AS pending FROM delivery_groups g INDEXED BY " + index
-            + " CROSS JOIN topics t ON t.id=g.topic_id WHERE " + SUBSCRIBED + " AND g.pending_count>0"
-            + scope + " GROUP BY g.topic_id HAVING pending>0", (actor,) + values)
+        listeners = (
+            "FROM delivery_groups g INDEXED BY " + index + " CROSS JOIN topics t ON t.id=g.topic_id "
+            "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope
+        )
+        if self._actor_kind(db, actor) == "human":
+            # Classify each topic once, then resolve actual ancestry only for
+            # pending rows whose parent does not settle the question.
+            sent_to_reader = sent_to_person(
+                "g.recipient_id", creator="g.creator_id", parent="p", simple_ancestry="NOT g.has_joins")
+            subscriptions = db.execute(
+                "WITH listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
+                " t.workspace_id,t.creator_id,EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_acts "
+                " WHERE a.topic_id=t.id AND a.kind='join') AS has_joins " + listeners + ") "
+                "SELECT g.topic_id,g.workspace_id,SUM(CASE WHEN g.creator_id=g.recipient_id "
+                " THEN g.pending_count ELSE (SELECT count(*) FROM deliveries d INDEXED BY pending_group_deliveries "
+                " CROSS JOIN messages m ON m.id=d.message_id LEFT JOIN messages p ON p.id=m.reply_to "
+                " WHERE d.group_id=g.id AND d.state='pending' AND " + sent_to_reader + ") END) AS pending "
+                "FROM listeners g GROUP BY g.topic_id HAVING pending>0", (actor,) + values)
+        else:
+            subscriptions = db.execute(
+                "SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending " + listeners +
+                " GROUP BY g.topic_id", (actor,) + values)
         for row in subscriptions:
             counts[row["topic_id"]] = [row["pending"], 0, row["workspace_id"]]
         for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "

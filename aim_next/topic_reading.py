@@ -40,39 +40,44 @@ SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
 
 
-def sent_to_person(reader, *, message="m", root=None, creator=None):
+def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None, simple_ancestry=None):
     """SQL for a named recipient, a reply to their post, or their own space's broadcast."""
     if creator is None:
         creator = f"(SELECT creator_id FROM topics WHERE id={message}.topic_id)"
     if root is None:
-        joined = (
-            "EXISTS (SELECT 1 FROM message_acts a "
-            f"WHERE a.message_id={message}.id AND a.kind='join' AND a.owner='')"
-        )
-        plain_parent = (
-            "EXISTS (SELECT 1 FROM messages p "
-            f"WHERE p.id={message}.reply_to AND p.reply_to IS NULL "
-            "AND NOT EXISTS (SELECT 1 FROM message_acts a "
-            "WHERE a.message_id=p.id AND a.kind='join' AND a.owner=''))"
-        )
-        # A top-level message from another person cannot be rooted in the
-        # reader's dossier unless it joined one. A direct reply to somebody
-        # else's unjoined top-level message has the same answer. A reply to
-        # the reader was already counted by the earlier parent-author test.
-        root_author = (
-            f"CASE WHEN ({message}.reply_to IS NULL OR {plain_parent}) AND NOT {joined} "
-            "THEN 0 ELSE "
+        ordinary = (
             f"dossier_author({reader},{message}.id,(SELECT value FROM metadata WHERE key='commit_seq'))"
-            f"={reader} END"
+            f"={reader}"
+        )
+        if simple_ancestry is None:
+            simple_ancestry = (
+                f"NOT EXISTS (SELECT 1 FROM message_acts a WHERE a.message_id={message}.id "
+                "AND a.kind='join' AND a.owner='')"
+            )
+            plain_parent = (
+                "EXISTS (SELECT 1 FROM messages p "
+                f"WHERE p.id={message}.reply_to AND p.reply_to IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM message_acts a "
+                "WHERE a.message_id=p.id AND a.kind='join' AND a.owner=''))"
+            )
+        else:
+            plain_parent = f"{parent}.reply_to IS NULL"
+        # A top-level message from another person and a direct reply to
+        # their unjoined root cannot be rooted in the reader's dossier.
+        root_author = (
+            f"CASE WHEN ({message}.reply_to IS NULL OR {plain_parent}) AND {simple_ancestry} "
+            f"THEN 0 ELSE {ordinary} END"
         )
     else:
         root_author = f"EXISTS (SELECT 1 FROM messages r WHERE r.id={root} AND r.author_id={reader})"
+    replies_to_reader = (f"{parent}.author_id={reader}" if parent else
+                         f"EXISTS (SELECT 1 FROM messages p WHERE p.id={message}.reply_to AND p.author_id={reader})")
     return (
         f"(CASE WHEN {message}.author_id={reader} THEN 0 "
         f"WHEN {message}.addressees<>'[]' AND EXISTS "
         f"(SELECT 1 FROM message_addressees a WHERE a.topic_id={message}.topic_id "
         f"AND a.actor_id={reader} AND a.seq={message}.seq) THEN 1 "
-        f"WHEN EXISTS (SELECT 1 FROM messages p WHERE p.id={message}.reply_to AND p.author_id={reader}) THEN 1 "
+        f"WHEN {replies_to_reader} THEN 1 "
         f"WHEN {message}.addressees<>'[]' THEN 0 "
         f"WHEN {creator}={reader} THEN 1 ELSE {root_author} END)"
     )
