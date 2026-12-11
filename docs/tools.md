@@ -791,26 +791,31 @@ original local release-check summary. The browser trace and tools are in deploy 
 under `release-speed/`, referenced by `02-speed.json`. A refused or incomplete
 browser run stops deployment before the live processes are stopped.
 
-With `speed_seed_dir`, the gate takes the candidate seed before starting
-Chrome. After a new release verifies and is recorded, deploy atomically
-replaces that instance's retained seed. Temporary databases and unverified
-seeds are discarded when the run exits normally. A forcibly terminated
-deploy can leave a `speed-seed-*` staging directory. After confirming the
-deploy has stopped, reclaim that staging directory from the private cache.
-The retained seed names its exact checkout, archive digest and fixture
-recipe. A missing or invalid cache uses a fresh seed.
+With `speed_seed_dir`, the gate saves freshly seeded boards before Chrome
+opens them. A verified, recorded release may atomically replace the retained
+candidate seed. If the candidate used the retained seed, deploy records the
+reuse and keeps the bundle in place. Temporary databases and unverified seeds
+are discarded on normal exit. A forcibly terminated deploy can leave a
+`speed-seed-*` directory in the private cache. Confirm the deploy has stopped
+before reclaiming that directory.
 
-For each recipe, the first reuse comparison measures both freshly seeded
-boards, then compares those readings with independent copies of the retained
-Live seed and the staged candidate seed. The release-speed timing floor applies
-in both directions relative to the fresh sample set. The ordinary release
-comparison still evaluates read counts. A verified ship records successful
-qualification for the next landing. Subsequent landings copy only the Live
-seed into fresh scratch with a new binding and seed the candidate afresh.
-Qualification and retention run for new releases with a paired speed check
-outside dry runs. Set the optional config key after installing and verifying
-the guard that supports it.
-Remove it before reverting to an older guard or to return to fresh pairs.
+A cache match requires the same archived `aim_next/` paths, modes and bytes
+and the same fixture recipe. A missing or invalid retained seed falls back
+to checking freshly seeded inputs. Every copied fixture receives independent
+storage and a fresh authority. The browser receives each side's full archive
+and the gate records those archive identities separately from the seed key.
+
+The first comparison for a recipe uses freshly seeded boards and tests
+independent copies of their staged snapshots. The speed timing floor applies
+in both directions against the fresh samples. The ordinary release
+comparison still evaluates read counts. A verified ship records a successful
+qualification for the next landing. After qualification, both sides may copy
+the retained seed when their seed inputs match. Confirmation can reuse
+snapshots staged in the first comparison, including after a Core change.
+Qualification and retention apply to recorded releases with a paired speed
+check. Set the optional config key after installing and verifying the guard
+that supports it. Remove it before reverting to an older guard or to return
+to fresh pairs.
 
 Land the speed rule through the installed predecessor guard. Install the
 reviewed guard after the matching Core is live so the release check and

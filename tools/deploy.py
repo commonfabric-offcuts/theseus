@@ -1538,10 +1538,14 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     # Retain only the seed of a verified, recorded new release. Remote publication can
     # fail independently of what is already live, so it does not decide which seed to keep.
     seed = written.get("speed_seed") if record_times is not None else None
-    if planned is not None and seeds is not None and seed is not None and "capture_ms" in seed["boards"]["candidate"]:
+    if planned is not None and seeds is not None and seed is not None:
+        board = seed["boards"]["candidate"]
         try:
-            seeds.publish(planned["commit"], seed["candidate_key"], seed.get("qualification_proof"))
-            record(evidence, "12-speed-seed", {"commit": planned["commit"], "retained": True})
+            if "capture_ms" in board:
+                seeds.publish(planned["commit"], seed["candidate_key"], seed.get("qualification_proof"))
+                record(evidence, "12-speed-seed", {"commit": planned["commit"], "retained": True})
+            elif board.get("source") == "retained":
+                record(evidence, "12-speed-seed", {"commit": planned["commit"], "retained": True, "reused": True})
         except (OSError, ValueError) as error:
             print("The verified release could not complete speed seed publication: %s" % error)
 

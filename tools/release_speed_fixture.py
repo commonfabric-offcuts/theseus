@@ -127,7 +127,6 @@ def main():
 
 def run_fixture(checkout, root, args):
     from aim_next import Store, store as core
-    from aim_next.server import create_server
     from fixtures.scale_1250 import Seed, copy_seed, open_seed
     from fixtures.scale_history import History, Shape, notes
 
@@ -381,6 +380,8 @@ def run_fixture(checkout, root, args):
     if args.seed_only:
         print(json.dumps(fixture), flush=True)
         return
+
+    from aim_next.server import create_server
 
     instance, binding = ledger["instance_id"], ledger["binding"]
     factory = lambda: Store(store.path, instance, expected_binding=binding, tools=root / "empty-tools")
