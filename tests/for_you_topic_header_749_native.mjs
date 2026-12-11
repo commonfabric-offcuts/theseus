@@ -13,6 +13,8 @@ const cases = [
   ['paper-dark', chromium, 1280, 'dark'],
   ['phone-light', webkit, 390, 'light'],
   ['phone-dark', webkit, 390, 'dark'],
+  ['open-row-desktop', chromium, 1280, 'light'],
+  ['open-row-phone', webkit, 390, 'dark'],
   ['short-dock', chromium, 1280, 'light'],
   ['partial-count', chromium, 1280, 'light'],
   ['moved-reply', chromium, 1280, 'light'],
@@ -58,6 +60,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       }
       return route.continue();
     });
+    const openRow = label.startsWith('open-row-');
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     const surface = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
@@ -83,6 +86,25 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     else await trigger.getByText('2', { exact: true }).waitFor();
     const topic = (await page.locator('#topic-title').textContent()).trim();
     const rows = () => surface.locator('.for-you-list-row:visible').evaluateAll(nodes => nodes.map(node => node.dataset.dossier));
+    if (openRow) {
+      const current = page.locator(`#messages .reply-stack[data-dossier="${here.at(-1)}"]`);
+      await current.evaluate(section => scrollBy(0, section.getBoundingClientRect().top - innerHeight / 4));
+      await activate(trigger);
+      const row = surface.locator('.for-you-list-row[data-open-now]:visible');
+      await row.getByText('open now', { exact: true }).waitFor();
+      const root = await row.getAttribute('data-dossier');
+      assert.ok(here.includes(root));
+      assert.deepEqual((await rows()).sort(), [...here].sort());
+      assert.equal(await row.getByRole('button', { name: 'Reply…', exact: true }).count(), 0);
+      assert.ok(reads.length > 0 && reads.every(args => !Object.hasOwn(args, 'exclude_root')));
+      await page.screenshot({ path: join(output, label + '.png') });
+      await activate(row.locator('.agent-card-wait-source'));
+      await page.locator(`#messages [data-question-source="${root}"]:focus, #messages [data-id="${root}"]:focus`).waitFor();
+      if (phone) assert.equal(await surface.isVisible(), false);
+      assert.deepEqual(errors, []);
+      results.push({ label, keptOpenRow: true, landedInFeed: true });
+      continue;
+    }
     if (kept) {
       await page.locator('#outcome-kept').waitFor();
       await activate(trigger);
