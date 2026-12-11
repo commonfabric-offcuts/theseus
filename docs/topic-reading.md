@@ -390,8 +390,9 @@ card and dossier controls. The Broadsheet renderer consumes a palette
 Absent, unrecognized and removed designs use the ordinary card. Core owns which
 messages carry a design and who can read it.
 
-The masthead, headline, caption and source link come from the existing author,
-dossier, attachment and message. The card uses the regular message-authorized
+The masthead, headline and source link come from the existing author, dossier
+and message. When there is a picture, the caption uses the author's first name
+and the message time. The card uses the regular message-authorized
 image read. At container widths below 430 px, the image and margin stack and
 the type scales down. Text colors that miss 4.5:1 on the selected ground move
 toward black or white until the rendered hex color meets the ratio. Broadsheet

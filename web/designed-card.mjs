@@ -69,10 +69,12 @@ function firstExternalLink(prose) {
 function drawBroadsheet(doc, item, { title, author, loadImage }) {
   const paper = text(doc, 'div', 'broadsheet');
   const masthead = text(doc, 'header', 'broadsheet-masthead');
-  const surname = author.trim().split(/\s+/u).at(-1);
+  const names = author.trim().split(/\s+/u);
+  const surname = names.at(-1);
+  const sentTime = Number.isFinite(item.sent_ms) ? time.format(item.sent_ms) : null;
   masthead.append(text(doc, 'span', 'broadsheet-name', surname ? `The Evening ${surname}` : 'The Evening'));
-  if (Number.isFinite(item.sent_ms)) {
-    const stamp = text(doc, 'time', 'broadsheet-edition', `${date.format(item.sent_ms)} · ${time.format(item.sent_ms)}`);
+  if (sentTime) {
+    const stamp = text(doc, 'time', 'broadsheet-edition', `${date.format(item.sent_ms)} · ${sentTime}`);
     stamp.dateTime = new Date(item.sent_ms).toISOString();
     masthead.append(stamp);
   }
@@ -97,7 +99,8 @@ function drawBroadsheet(doc, item, { title, author, loadImage }) {
   if (picture) {
     const figure = text(doc, 'figure', 'broadsheet-photo');
     paintCardImages(figure, { ...item, attachments: [picture] }, loadImage);
-    if (picture.name) figure.append(text(doc, 'figcaption', '', picture.name));
+    const caption = `As ${names[0] || 'the author'} saw it`;
+    figure.append(text(doc, 'figcaption', '', sentTime ? `${caption} · ${sentTime}` : caption));
     columns.append(figure);
   }
   const margin = text(doc, 'div', 'broadsheet-margin');

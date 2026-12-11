@@ -145,6 +145,7 @@
   border: 1px solid var(--press-rule);
   border-radius: 0;
 }
+.broadsheet-photo .card-image:not(:has(> img)) > .card-image-name { display: none; }
 .broadsheet-photo .card-image img.image-thumb { object-fit: contain; }
 .designed-card[data-crop=photo] .broadsheet-photo .card-image img.image-thumb { object-fit: cover; }
 .designed-card[data-crop=headline] .broadsheet-photo .card-image { aspect-ratio: 2 / 1; }

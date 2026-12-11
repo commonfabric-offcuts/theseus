@@ -130,7 +130,10 @@ try {
           assert.match(await frame.locator('.broadsheet-name').textContent(), /^The Evening \S/);
           assert.ok(await frame.locator('time').getAttribute('datetime'));
           assert.match(await frame.locator('.broadsheet-rule').textContent(), /World.*From .*bbc\.com/i);
-          assert.equal(await frame.locator('figcaption').textContent(), 'News screenshot.png');
+          const author = await card.locator(':scope > .message-author .author-name').textContent();
+          const sentTime = (await frame.locator('time').textContent()).split(' · ').at(-1);
+          assert.equal(await frame.locator('figcaption').textContent(), `As ${author.trim().split(/\s+/u)[0]} saw it · ${sentTime}`);
+          assert.doesNotMatch(await frame.locator('figcaption').textContent(), /\.png/i);
           const photo = frame.locator('img.image-thumb');
           await photo.waitFor();
           await photo.evaluate(image => image.decode());
