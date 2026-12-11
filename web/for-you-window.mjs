@@ -215,13 +215,23 @@ export class ForYouWindow {
   answeredRow(item) {
     if (item.release) return false;
     const id = waitSource(item);
-    if (answerFeedback(this.doc, id, this.reader, item.wait.revision)?.phase === 'saved') return true;
+    const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
+    if (this.showingAnswer(item, feedback)) return false;
+    if (feedback?.phase === 'saved') return true;
     const thumb = this.thumbState(item);
     if (thumb?.thumbed && (item.wait.ask_id ? thumb.answered : true)) return true;
     // Undo invalidates the cached thumb, while a separate answer still stands.
     const ignoreThumb = thumb?.thumbed === false;
     const listReadPending = ignoreThumb && thumb.epoch > this.readEpoch;
     return Boolean(this.isAnswered(item, { ignoreThumb, listReadPending }));
+  }
+
+  showingAnswer(item, feedback) {
+    if (item.release || !item.wait) return false;
+    feedback ??= answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision);
+    const origin = feedback?.origin?.deref();
+    return Boolean(origin && (feedback.phase === 'sending' || feedback.showingSaved) &&
+      this.rows.get(rowId(item))?.element.contains(origin));
   }
 
   excludedRow(item) {
@@ -401,7 +411,7 @@ export class ForYouWindow {
     }
     for (const [id, row] of this.rows) {
       if (next.has(id)) continue;
-      if (row.result) next.set(id, row);
+      if (row.result || this.showingAnswer(row.item)) next.set(id, row);
       else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(row, true);
         next.set(id, row);
@@ -937,9 +947,9 @@ export class ForYouWindow {
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
-      committing: () => receipt => this.settle(entry, receipt.result.choice.option),
-      answering: () => (receipt, answer) => {
-        if (receipt?.status === 'committed') this.settle(entry, answer === 'yes' ? 'Go ahead' : 'Don’t');
+      committing: () => () => this.settle(entry, '', 'chip'),
+      answering: () => receipt => {
+        if (receipt?.status === 'committed') this.settle(entry, '', 'chip');
       },
     };
     const body = wait.ask_context?.body?.trim();
@@ -1024,7 +1034,7 @@ export class ForYouWindow {
         if (context.current()) this.keepReply(item).then(kept => {
           if (!kept || !context.current()) return;
           this.dismissed.set(item.root_id, item.cover_revision);
-          this.settle(entry, '', false);
+          this.settle(entry, '', 'none');
         }).catch(error => { status.textContent = error.message; });
       };
       footer.append(dismiss);
@@ -1136,7 +1146,7 @@ export class ForYouWindow {
     }
   }
 
-  async settle(row, words, showReceipt = true) {
+  async settle(row, words, receipt = 'row') {
     if (!row.element.isConnected || row.result || this.fenced) return;
     try {
       if (!row.item.release && !await this.keepReply(row.item)) return;
@@ -1146,11 +1156,13 @@ export class ForYouWindow {
     }
     if (!row.element.isConnected || row.result || this.fenced) return;
     row.result = true;
-    if (!row.item.release) this.count = Math.max(0, this.count - 1);
-    const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
-    status.setAttribute('role', 'status');
+    if (!row.item.release && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
     const focus = row.element.contains(this.doc.activeElement);
-    row.element.replaceChildren(status);
+    if (receipt !== 'chip') {
+      const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
+      status.setAttribute('role', 'status');
+      row.element.replaceChildren(status);
+    }
     if (focus) (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
     this.paint();
     const collapse = () => {
@@ -1163,7 +1175,7 @@ export class ForYouWindow {
         this.refresh(0);
       }, this.motion.matches ? 0 : settleTime);
     };
-    this.win.setTimeout(collapse, showReceipt ? 650 : 0);
+    this.win.setTimeout(collapse, receipt === 'row' ? 650 : 0);
   }
 
   showPhoneOutcome() {

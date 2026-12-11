@@ -5667,7 +5667,7 @@ test('860 source-only Reader preserves refused or lost answers in words and lear
     assert.equal(d.commands.length, 1); assert.equal(d.commands[0].expected.answer_revision, 7);
     assert.equal(d.answer('no').disabled, false); assert.equal(d.closes, outcome === 'committed' ? 1 : 0); assert.equal(f.editor.draft.body, 'kept');
     const decisionStatus = f.get('reader-reactions').querySelector(':scope > .cover-answer-status');
-    if (outcome === 'lost') assert.match(decisionStatus.textContent, /Connection interrupted.*whether that was saved is unknown/);
+    if (outcome === 'lost') assert.equal(decisionStatus.textContent, 'Answer unconfirmed. Press the same option again to check.');
     if (outcome === 'refused') assert.equal(decisionStatus.textContent, "That didn't save.");
     if (outcome === 'committed') assert.equal(d.answer('no').getAttribute('aria-pressed'), 'true');
   }
@@ -6062,7 +6062,11 @@ async function decisionPage889(options) {
     configureCover() {
       coverDoc.defaultView = {};
       const create = coverDoc.createElement;
-      coverDoc.createElement = tag => Object.defineProperty(create(tag), 'childNodes', { get() { return this.children; } });
+      coverDoc.createElement = tag => Object.defineProperties(create(tag), {
+        childNodes: { get() { return this.children; } },
+        ownerDocument: { value: coverDoc },
+        contains: { value(node) { return node === this || Array.from(this.descendants()).includes(node); } },
+      });
       coverDoc.querySelectorAll = selector => coverDoc.byId('reader-cover').querySelectorAll(selector);
       const reactions = f.runObservation('reactions');
       reactions.doc = coverDoc;
@@ -6249,7 +6253,7 @@ test('889 refused and lost Reader answers keep the Reader and writing with their
     await d.answer('no').onclick(); await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
     assert.equal(d.f.reader.dialog.open, true); assert.equal(d.f.editor.draft.body, 'unsent exact words');
     assert.match(d.f.get('reader-reactions').querySelector(':scope > .cover-answer-status').textContent,
-      kind === 'lost' ? /Connection interrupted/ : /^That didn't save\.$/);
+      kind === 'lost' ? /^Answer unconfirmed\. Press the same option again to check\.$/ : /^That didn't save\.$/);
   }
 });
 test('889 local-save failure or a held image keeps a successfully answered Reader open', async () => {
@@ -6298,7 +6302,8 @@ test('889 Waiting-on refusal and lost answer retain their status and a late succ
       if (kind === 'lost') held.reject(new AttemptError('Connection interrupted.'));
       else held.resolve(decisionReceipt(d.commands.at(-1), kind === 'refused' ? 'Not your choice' : null));
       await sent; await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.f.reader.dialog.open, true);
-      if (kind !== 'late') assert.match(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent, kind === 'lost' ? /Connection interrupted/ : /^That didn't save\.$/);
+      if (kind !== 'late') assert.equal(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent,
+        kind === 'lost' ? 'Answer unconfirmed. Press the same option again to check.' : "That didn't save.");
     } finally { configureCoverAnswers(null); }
   }
 });
