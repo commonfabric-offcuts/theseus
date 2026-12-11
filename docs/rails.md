@@ -56,16 +56,21 @@ press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
 browser").
 
-Seven topic rows stay fully visible, followed by a fading eighth when more
-are available. On a hovering pointer, the fade plus one row above it reveals
-the whole list. That reveal stays open through hovering and scrolling; the
-next click or key press anywhere on the page, including either side rail,
-closes it without consuming the action, and so does a sideways trackpad swipe
-outside the list, such as swiping a dossier to archive. When the current
-topic occupies the faded slot, it stays there through a desktop press so
-the click reaches that topic. Its focus ring appears as the list opens.
-Keyboard navigation opens the clip immediately so each focused row and its
-full focus ring are visible.
+Seven topic rows stay visible by default, chosen in list order so nothing
+needing the reader folds: every topic that waits on the reader (the yellow `?`
+mark), has unread messages, or is the open page is always visible, with any
+remaining slots up to seven filled by quiet topics from the top of the list (if
+more than seven need the reader, all of them show and only quiet ones fold).
+When topics fold, a `"＋ N more topics"` button (`"＋ 1 more topic"` when one is
+folded, `aria-expanded="false"`) sits after the visible rows in the rail's key
+tree. Pressing it opens every topic in place in list order and turns the button
+at the list's end into `"− Show fewer"` (`aria-expanded="true"`), keeping focus
+on the button and remembering the open choice per outcome in local storage
+until `"− Show fewer"` is pressed. Outcomes with seven or fewer topics show no
+button. Starred dossier rows fold and unfold with their topic, the Done and
+Archived foot stays unchanged, and changes to which topics need the reader wait
+until neither the pointer nor focus is inside that outcome's list so no row
+vanishes under the hand.
 
 - **Pencils.** A pencil means "new", the same glyph as New message and a new
   Notebook page (item 305). A quiet pencil beside an outcome's name starts a
