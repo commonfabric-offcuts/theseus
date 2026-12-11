@@ -1682,7 +1682,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-window-tools{display:none}
 @media(min-width:761px) and (hover:hover) and (pointer:fine){
   :is(.message-author,[data-cover-window-handle]){cursor:grab}
-  .reply-stack:has(>.stack-tools>.message-pop-out){--stack-base-tools:4}
+  html:not([data-touch-card-tools]) .reply-stack:has(>.stack-tools>.message-pop-out){--stack-base-tools:4}
   .cover-window-tools{display:flex;gap:.25rem;opacity:0;pointer-events:none}
   .cover-window-tools .stack-tool{color:inherit}
   .cover-window-tools .stack-tool:hover{background:color-mix(in srgb,currentColor 12%,transparent)}
@@ -1691,6 +1691,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 @media(max-width:760px),(hover:none),(pointer:coarse){
   .stack-tools>.message-pop-out{display:none}
 }
+[data-touch-card-tools] :is(.stack-tools>.message-pop-out,.cover-window-tools>.cover-pop-out){display:none}
 #message-windows{position:fixed;inset:0;z-index:60;pointer-events:none}
 /* Contain at the surface edge. Clipped text inside a window must pass the
    wheel up to its scrollable body. The inline Reader belongs to the feed. */
