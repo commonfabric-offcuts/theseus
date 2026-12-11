@@ -6,30 +6,49 @@
    - Vivid: lighter, more colourful tints, a step above the folder in the dark and stronger in the light.
    These override the palette in aim.css by specificity (:root before the class), so a person's own colour choices
    (colors.mjs) still pick which family member an agent gets. */
-@media (prefers-color-scheme:dark){
-  :root:not([data-agent-colors=vivid]){
-    .agent-green{--agent-card:#102319;--agent-tag:#28523c;--agent-hover:#14281d}
-    .agent-blue{--agent-card:#121f2d;--agent-tag:#2e4a67;--agent-hover:#172432}
-    .agent-indigo{--agent-card:#1b1c2d;--agent-tag:#414468;--agent-hover:#202132}
-    .agent-violet{--agent-card:#231a29;--agent-tag:#533e5f;--agent-hover:#281e2e}
-    .agent-rose{--agent-card:#2a181f;--agent-tag:#613a49;--agent-hover:#2f1c24}
-    .agent-peach{--agent-card:#2a1a0f;--agent-tag:#613f27;--agent-hover:#2f1f14}
-    .agent-cyan{--agent-card:#082324;--agent-tag:#145154;--agent-hover:#0d2729}
-    .agent-olive{--agent-card:#1d200e;--agent-tag:#454c25;--agent-hover:#212513}
+/* Black uses the dark tints even when the rest of the system is light. */
+.agent-green {
+  --quiet-card: #102319; --quiet-tag: #28523c; --quiet-hover: #14281d;
+  --vivid-card: #2f4b3c; --vivid-tag: #406f56; --vivid-hover: #365243; --vivid-deep: #00341b;
+}
+.agent-blue {
+  --quiet-card: #121f2d; --quiet-tag: #2e4a67; --quiet-hover: #172432;
+  --vivid-card: #32465a; --vivid-tag: #466687; --vivid-hover: #394c61; --vivid-deep: #032a4c;
+}
+.agent-indigo {
+  --quiet-card: #1b1c2d; --quiet-tag: #414468; --quiet-hover: #202132;
+  --vivid-card: #3f415a; --vivid-tag: #5c5f88; --vivid-hover: #464861; --vivid-deep: #23234d;
+}
+.agent-violet {
+  --quiet-card: #231a29; --quiet-tag: #533e5f; --quiet-hover: #281e2e;
+  --vivid-card: #4b3d54; --vivid-tag: #70587e; --vivid-hover: #52445b; --vivid-deep: #351c43;
+}
+.agent-rose {
+  --quiet-card: #2a181f; --quiet-tag: #613a49; --quiet-hover: #2f1c24;
+  --vivid-card: #563a45; --vivid-tag: #815465; --vivid-hover: #5d414b; --vivid-deep: #44162a;
+}
+.agent-peach {
+  --quiet-card: #2a1a0f; --quiet-tag: #613f27; --quiet-hover: #2f1f14;
+  --vivid-card: #553e2e; --vivid-tag: #80593f; --vivid-hover: #5d4434; --vivid-deep: #441c00;
+}
+.agent-cyan {
+  --quiet-card: #082324; --quiet-tag: #145154; --quiet-hover: #0d2729;
+  --vivid-card: #264b4c; --vivid-tag: #2e6e72; --vivid-hover: #2d5153; --vivid-deep: #003338;
+}
+.agent-olive {
+  --quiet-card: #1d200e; --quiet-tag: #454c25; --quiet-hover: #212513;
+  --vivid-card: #41472d; --vivid-tag: #60683d; --vivid-hover: #484e33; --vivid-deep: #262d00;
+}
+@media (prefers-color-scheme:dark) {
+  :root:not([data-agent-colors=vivid]) :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
+    --agent-card: var(--quiet-card); --agent-tag: var(--quiet-tag); --agent-hover: var(--quiet-hover);
   }
-  :root[data-agent-colors=vivid]{
-    .agent-green{--agent-card:#2f4b3c;--agent-tag:#406f56;--agent-hover:#365243;--agent-deep:#00341b}
-    .agent-blue{--agent-card:#32465a;--agent-tag:#466687;--agent-hover:#394c61;--agent-deep:#032a4c}
-    .agent-indigo{--agent-card:#3f415a;--agent-tag:#5c5f88;--agent-hover:#464861;--agent-deep:#23234d}
-    .agent-violet{--agent-card:#4b3d54;--agent-tag:#70587e;--agent-hover:#52445b;--agent-deep:#351c43}
-    .agent-rose{--agent-card:#563a45;--agent-tag:#815465;--agent-hover:#5d414b;--agent-deep:#44162a}
-    .agent-peach{--agent-card:#553e2e;--agent-tag:#80593f;--agent-hover:#5d4434;--agent-deep:#441c00}
-    .agent-cyan{--agent-card:#264b4c;--agent-tag:#2e6e72;--agent-hover:#2d5153;--agent-deep:#003338}
-    .agent-olive{--agent-card:#41472d;--agent-tag:#60683d;--agent-hover:#484e33;--agent-deep:#262d00}
+  :root[data-agent-colors=vivid] :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
+    --agent-card: var(--vivid-card); --agent-tag: var(--vivid-tag); --agent-hover: var(--vivid-hover); --agent-deep: var(--vivid-deep);
   }
 }
 @media (prefers-color-scheme:light){
-  :root[data-agent-colors=vivid]{
+  :root:not([data-look=black])[data-agent-colors=vivid]{
     .agent-green{--agent-card:#d6f1e2;--agent-tag:#a9dbbf;--agent-hover:#cdecda;--agent-deep:#003c1a}
     .agent-blue{--agent-card:#d9ecff;--agent-tag:#aed2f7;--agent-hover:#d0e6fd;--agent-deep:#002e5e}
     .agent-indigo{--agent-card:#e4e8ff;--agent-tag:#c5caf8;--agent-hover:#dde1fe;--agent-deep:#26245f}
@@ -38,5 +57,11 @@
     .agent-peach{--agent-card:#fde4d4;--agent-tag:#f0c3a6;--agent-hover:#f9ddca;--agent-deep:#531900}
     .agent-cyan{--agent-card:#d0f1f3;--agent-tag:#9bdbde;--agent-hover:#c5eced;--agent-deep:#003b42}
     .agent-olive{--agent-card:#e7edd3;--agent-tag:#c9d4a4;--agent-hover:#e0e7c9;--agent-deep:#2a3300}
+  }
+  :root[data-look=black]:not([data-agent-colors=vivid]) :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
+    --agent-card: var(--quiet-card); --agent-tag: var(--quiet-tag); --agent-hover: var(--quiet-hover);
+  }
+  :root[data-look=black][data-agent-colors=vivid] :is(.agent-green, .agent-blue, .agent-indigo, .agent-violet, .agent-rose, .agent-peach, .agent-cyan, .agent-olive) {
+    --agent-card: var(--vivid-card); --agent-tag: var(--vivid-tag); --agent-hover: var(--vivid-hover); --agent-deep: var(--vivid-deep);
   }
 }
