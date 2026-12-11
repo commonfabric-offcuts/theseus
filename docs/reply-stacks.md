@@ -921,14 +921,16 @@ taller than the window.
 
 ### The title bar and the message bar (item 473)
 
-A dossier's title bar, its tab, shows three glyphs at its right, on the paper
-beside the tab, where the tab never reaches:
+The dossier's title bar puts its tools beside the tab, in this order:
 
-- Reply (an arrow turning back): the Reader on the dossier's first message,
-  the cursor in its reply, as Return on that message does.
+- Reply focuses the cover's Ask field when available and otherwise opens a
+  reply to the latest message. More offers the same action on a narrow page.
 - Move below More (a tray, the arrow going down), or Bring back above More
   (the arrow coming up) once the dossier is below More; none on a dossier
   Core has no place for yet.
+- Pop out opens the existing cover window for a covered dossier. Like the
+  card's pop-out, a finger press hides it, and mouse or keyboard use
+  restores it on desktop.
 - ⋯: the menu a right-click on the first message gives, opened under it.
   Item1091 gives it the same message palette: marks, action rows, separate
   Topic/Dossier starts, the offered destructive action and grouped key

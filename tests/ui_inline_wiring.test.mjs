@@ -5101,10 +5101,11 @@ test('a covered dossier keeps its first sheet above every message through an edi
   f.views.messages.set('m1', { ...root, acts: { ...root.acts, cover: { ...root.acts.cover, stands: 'Ready for Saturday' }, cover_revision: 2 } });
   f.paintViews('messages'); await settle();
   checkParts('Ready for Saturday');
-  f.runObservation('replyInCard = async id => { globalThis.latestReply907 = id; }');
-  parts()[3].children[0].onclick(); await settle();
-  const latest = list.find(item => item.id === 'm5'); // newest nested reply in m1's dossier
-  assert.equal(f.runObservation('latestReply907'), latest.id, 'Reply opens the latest message in this dossier');
+  const ask = parts()[0].querySelector('.cover-ask-field');
+  let focused = false;
+  ask.focus = () => { focused = true; };
+  parts()[3].children[0].onclick();
+  assert.equal(focused, true, 'Reply focuses the saved cover’s Ask field');
 });
 
 test('on the conversation page replies stack under the message they answer, as in any topic, and its own marks reach every stacked message while closed replies are disclosed', async () => {
