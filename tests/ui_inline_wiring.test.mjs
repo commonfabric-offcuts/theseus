@@ -3570,7 +3570,9 @@ test('the topic participants’ names target their Team cards and retain their p
   assert.equal(typeof names[1].oncontextmenu, 'function', 'the agent pill offers setup');
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
-  assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
+  assert.deepEqual(chips.map(chip => chip.className), [
+    'person-pill', 'person-pill agent-pill agent-green', 'person-pill own-pill',
+  ], 'only the agent pill can opt out of its agent color');
   assert.equal(names[0]['aria-haspopup'], 'dialog');
   assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
   assert.deepEqual(opened, []);

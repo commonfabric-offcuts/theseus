@@ -4384,7 +4384,8 @@ function paintTopicAgentAttention(name, counts) {
 function participantPill(person) {
   if (person.actor_id === bootstrap.actor) return 'own-pill';
   const color = colorShown(person.actor_id, person.kind);
-  return color ? `agent-${color}` : '';
+  const tint = color ? `agent-${color}` : '';
+  return person.kind === 'agent' ? ['agent-pill', tint].filter(Boolean).join(' ') : tint;
 }
 function askRevision(id) {
   const loaded = views?.messages.get(id) ?? (views && feedMessages().get(id));
