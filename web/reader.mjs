@@ -738,9 +738,9 @@ export class Reader {
     if (!this.source || p?.sourceUnavailable || p?.availabilityUnconfirmed) return false;
     if (this.card) return Boolean(this.callbacks.cardSelection?.(this.card));
     const selection = window.getSelection();
-    const selected = selection?.rangeCount && !selection.isCollapsed &&
-      this.sourceBody.contains(selection.getRangeAt(0).commonAncestorContainer) && this.selectedRange();
-    return Boolean(selected || this.hover?.pressed);
+    if (selection?.rangeCount && !selection.isCollapsed &&
+        this.sourceBody.contains(selection.getRangeAt(0).commonAncestorContainer)) return Boolean(this.selectedRange());
+    return Boolean(this.hover?.pressed);
   }
   // Quote selection, in the ⋯ and in +: what is chosen now, or what was
   // chosen as the ⋯ or + was pressed.
@@ -857,9 +857,15 @@ export class Reader {
     const excerpt = this.selectedPassage();
     if (excerpt) {
       if (!copySelectedText(event, excerpt)) this.notice(SELECTION_COPY_REFUSED);
-    } else if (this.sourceBody.dataset?.designed && this.sourceBody.querySelector(':scope > .designed-card')?.contains(range.startContainer)) {
+    } else if (this.designFrameIn(range)) {
       event.preventDefault();
     }
+  }
+
+  designFrameIn(range) {
+    if (!this.sourceBody.dataset?.designed) return null;
+    const frame = this.sourceBody.querySelector(':scope > .designed-card');
+    return frame && range.intersectsNode(frame) ? frame : null;
   }
 
   // The source's own words a selection covers, never what the page shows for
@@ -873,6 +879,14 @@ export class Reader {
     if (selection?.rangeCount && !selection.isCollapsed) {
       const range = selection.getRangeAt(0);
       if (this.sourceBody.contains(range.startContainer) && this.sourceBody.contains(range.endContainer)) {
+        const frame = this.designFrameIn(range);
+        if (frame) {
+          // A relocated link can be displayed after prose that follows it in
+          // the source. Map one authored surface at a time, as the feed does.
+          const start = range.startContainer;
+          const words = (start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement)?.closest('[data-designed-words]');
+          if (!words || !frame.contains(words) || !words.contains(range.endContainer)) return null;
+        }
         const from = this.sourceOffset(range.startContainer, range.startOffset), to = this.sourceOffset(range.endContainer, range.endOffset, true);
         if (Number.isInteger(from) && Number.isInteger(to) && to > from) return { start: from, end: to };
         return null;

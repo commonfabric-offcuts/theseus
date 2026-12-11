@@ -13,6 +13,7 @@ const { control, exit, errors } = fixtureControl(fixture);
 const title = 'Netanyahu is officially kaput';
 const body = 'Two lines of commentary for the front page.\nKeep the originally written words.\n\n[BBC News](https://www.bbc.com/news)';
 const afterLink = 'Here are the words after the link.';
+const readerBody = body + '\n\n' + afterLink;
 const formattedBody = '> A quoted source\n\n- [x] The checked detail\n\nAn `inline note` stays readable.' +
   '\n\nhttps://www.bbc.com/news\n\n' + afterLink;
 const topics = [{ id: 'broadsheet-fixture', title: 'Front page fixture' }, { id: 'plain-fixture', title: 'Plain fixture' },
@@ -58,7 +59,8 @@ try {
         divergence_reason: 'Isolated waiting design fixture.',
         ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: actor,
           text: 'Can you confirm the packet for Tuesday?', options: ['Yes', 'Later'], default: 'Later', reason: null }] } } }),
-      body: waiting ? waitingWords : topic === topics[2] ? formattedBody : topic === topics[5] ? coverBody : body,
+      body: waiting ? waitingWords : topic === topics[2] ? formattedBody :
+        topic === topics[3] ? readerBody : topic === topics[5] ? coverBody : body,
       divergence_reason: 'Isolated Broadsheet fixture.', attachments: [{ name: 'News screenshot.png', image: 'screen.png' }] });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     roots[topic.id] = receipt.result.message_id;
@@ -430,7 +432,7 @@ try {
           else await fullReader.getByRole('button', { name: 'See the plain message' }).click();
           await readerWords.waitFor();
           const readText = await readerSource.evaluate(async article => (await import('/message-format.mjs')).drawnText(article));
-          assert.equal(readText, body);
+          assert.equal(readText, readerBody);
           await activate(fullReader.getByRole('button', { name: 'Hide the plain message' }));
           assert.equal(await readerWords.isVisible(), false);
           await readerDesign.screenshot({ path: join(directory, label + '-reader-design.png') });
@@ -463,11 +465,25 @@ try {
             await page.evaluate(() => navigator.clipboard.writeText('Clipboard before copying'));
             await page.keyboard.press('Meta+c');
             assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Clipboard before copying');
+            await readerDesign.evaluate(frame => {
+              const prose = frame.querySelector('.broadsheet-prose'), link = frame.querySelector('a.design-story-link');
+              const range = document.createRange();
+              range.setStart(prose, 0);
+              range.setEndAfter(link);
+              getSelection().removeAllRanges();
+              getSelection().addRange(range);
+            });
+            assert.match(await page.evaluate(() => getSelection().toString()), /Here are the words after the link\.[\s\S]*BBC News/);
+            await page.keyboard.press('Meta+c');
+            assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Clipboard before copying');
+            await page.keyboard.press('Enter');
+            assert.equal(await writing.inputValue(), '');
+            row.mixedDesignSelectionDeclined = true;
             await readerSource.focus();
             await page.keyboard.press('Meta+a');
             const selection = await page.evaluate(() => getSelection().toString());
             assert.match(selection, /^Two lines of commentary/);
-            assert.match(selection, /BBC News$/);
+            assert.ok(selection.endsWith(afterLink));
             assert.doesNotMatch(selection, /The Evening|See the plain message/i);
             await page.keyboard.press('Enter');
             assert.match(await fullReader.locator('#writing-body').inputValue(), /^> Two lines of commentary/);

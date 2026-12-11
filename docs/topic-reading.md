@@ -421,6 +421,7 @@ authored words in the design also support selection and Quote. They use the
 original source offsets and revision, including when a standalone link is
 drawn away from the prose. Generated headlines, mastheads and captions are
 outside the authored words. Copy and Quote still use the canonical message.
+Use the plain message to select across prose and a link displayed separately.
 Reactions, replies, stars, Archive and Select use the ordinary card tools. Editing
 opens the original words and redraws the design after saving. The existing
 byline shows the revision and its Changes control. Dossier and message windows
