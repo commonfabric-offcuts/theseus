@@ -44,7 +44,7 @@ for (const { theme, engine, scheme, phone } of cases) {
     if (theme === 'Paper') await page.getByRole('button', { name: 'Paper', exact: true }).click();
     const press = target => phone ? target.tap() : target.click();
     const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
-    const heading = phone ? page.locator('.for-you-chip') : panel.locator('.floating-window-title');
+    const heading = phone ? page.locator('.for-you-chip[aria-haspopup="dialog"]') : panel.locator('.floating-window-title');
     const name = phone ? panel.getByRole('heading') : panel.locator('.floating-window-name');
     const peek = panel.locator('.floating-window-byline');
     const list = panel.locator('.for-you-list-row');
