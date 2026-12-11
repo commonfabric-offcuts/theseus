@@ -79,7 +79,7 @@ try {
           assert.deepEqual(rail.mark, ['"?"', '15px', ink, fill]);
           assert.ok(rail.titleEnds <= rail.starts, label + ' title leaves room for the badge');
           if (rail.unreadStarts !== undefined) assert.ok(Math.abs(rail.unreadStarts - rail.ends) <= 5,
-            label + ' wait and unread counters share the trailing edge');
+            `${label} wait and unread counters share the trailing edge: ${JSON.stringify(rail)}`);
           await page.screenshot({ path: join(output, label + '-rail.png') });
 
           // Colours on transient surfaces are checked with their actual stylesheets

@@ -242,9 +242,9 @@
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,
    so its sheets still read on it, with the tab's words kept at 4.5:1 or better on it and under the pointer. */
 .reply-stack[data-color=agent]{--stack-folder:color-mix(in srgb,var(--agent-tag) 70%,var(--agent-card));--stack-folder-deep:var(--agent-tag);
-  --stack-folder-ink:#2f363b;--stack-meta-ink:#4a545b;--stack-star:#6b4b12}
+  --stack-folder-ink:#2f363b;--stack-meta-ink:#4a545b;--stack-star:#6b4b12;--stack-new:#9f1f15}
 @media(prefers-color-scheme:dark){.reply-stack[data-color=agent]{--stack-folder:color-mix(in srgb,var(--agent-card) 70%,#0b1113);--stack-folder-deep:var(--agent-card);
-  --stack-folder-ink:#d3dcd9;--stack-meta-ink:#a8b8b5;--stack-star:#e8c67f}}
+  --stack-folder-ink:#d3dcd9;--stack-meta-ink:#a8b8b5;--stack-star:#e8c67f;--stack-new:#ff8a80}}
 /* Where the tab meets the body, a concave fillet: tab and body are one cut. The ring follows it. The focus ring's tab
    part is a layer under the tab that runs past the seam and drops its own bottom edge, so its sides run on into the
    body's. Both hang off the tab's box. */
