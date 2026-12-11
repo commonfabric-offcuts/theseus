@@ -139,7 +139,7 @@ try {
     await page.evaluate(() => scrollTo(0, 140));
     await settled();
     await wheel(shortWindow.locator('.message-window-body'), 0, 200, 'short message does not pass the wheel through');
-    await wheel(shortWindow.locator('.message-window-body'), -180, 0, 'short message sideways swipe folds nothing');
+    await wheel(shortWindow.locator('.message-window-body'), 180, 0, 'short message left swipe folds nothing');
     await shortWindow.locator('.message-preview').hover();
     const windowBar = page.locator('.message-bar[data-window-controls]:visible');
     await wheel(windowBar, 0, 180, 'floating message toolbar contains a wheel');
