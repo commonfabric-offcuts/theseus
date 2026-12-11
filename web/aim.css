@@ -3,8 +3,10 @@
 :root {
   --highlight: #e2b45f;
   --highlight-ink: #1b1404;
-  --highlight-text: #805b19;
-  --highlight-soft: #fff4d9;
+  --highlight-text: var(--highlight-text-light);
+  --highlight-soft: var(--highlight-soft-light);
+  --highlight-text-light: #805b19;
+  --highlight-soft-light: #fff4d9;
   --highlight-text-dark: #f0cf8e;
   --highlight-soft-dark: #3d3420;
   --count-bg: #e7e8e8;
@@ -248,7 +250,7 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .message-answered-in time{flex:none}
 /* A message between others (docs/attention.md): one quiet line, a button that opens its card below it. The line never widens the page: it ends in an ellipsis instead. */
 .message-fold{margin-bottom:.75rem}.fold-line{display:block;width:100%;contain:inline-size;min-height:2.75rem;padding:.3rem 1.15rem;border:0;border-radius:.75rem;background:none;color:var(--muted);font-size:.85rem;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fold-line:hover{background:var(--soft);color:var(--ink)}.fold-line[aria-expanded=true]{color:var(--ink)}.fold-author{font-weight:650}.message-fold>.message-card{margin:.25rem 0 0}
-/* The New line: red (--alert), just below the oldest message the reader has not read. */
+/* The New line sits just below the oldest message the reader has not read. */
 .new-line{display:flex;align-items:center;gap:.6rem;margin:-.25rem 0 .85rem;color:var(--highlight-text);font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.2}
 .new-line::before{content:"";flex:1;height:2px;border-radius:1px;background:var(--highlight)}
 /* However little of the page follows it, the New line can be scrolled to the top of the window, its unread messages wholly above: after everything in main, room as tall as what the window lacks below the line's top (--line-room, web/line-room.mjs), in the page's flow so the rails reach its end. Once no line shows, only what the view still reaches of it, gone as the person scrolls up. Nothing in the feed moves. */
@@ -1564,7 +1566,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-card.deck-tinted[aria-current=true]{background:var(--card-tint-hover,var(--agent-hover));border-color:transparent}
 .deck-card.deck-tinted.deck-selected{background:color-mix(in srgb,var(--ink) 8%,var(--card-tint,var(--agent-card)));border-color:var(--select-edge)}
 .deck-ask{opacity:0}:where(.deck-pointing) .deck-card:hover .deck-ask,.deck-card[aria-current=true] .deck-ask,.deck-ask:focus{opacity:1}.deck-editing .deck-ask{display:none}
-.deck-unread,.deck-unread:hover{color:var(--accent);font-weight:600}.deck-unread svg{fill:currentColor}.deck-unread::after{content:'';width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}
+.deck-unread,.deck-unread:hover{color:var(--highlight-text);font-weight:600}.deck-unread svg{fill:currentColor}.deck-unread::after{content:'';width:.5rem;height:.5rem;border-radius:50%;background:var(--highlight)}
 /* A card's images (item 321), under its words: each as tall as it needs up to a line of cards, never wider than the card. Its name shows until it loads, or with what it waits on; once it shows, screen readers alone hear the name. */
 /* × stands beside its image, never over it; a small image still shows at a thumb's size. */
 .deck-images{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}.deck-image{display:flex;align-items:flex-start;gap:.3rem;margin:0;min-width:0;max-width:100%}

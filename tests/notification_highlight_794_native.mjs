@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
-const [output] = process.argv.slice(2);
+const [output, mode] = process.argv.slice(2);
 const fixture = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
 const { control, exit } = fixtureControl(fixture);
 const results = [];
 const fill = 'rgb(226, 180, 95)';
 const ink = 'rgb(27, 20, 4)';
+const lightText = 'rgb(128, 91, 25)';
+const darkText = 'rgb(240, 207, 142)';
 
 function contrast(left, right) {
   const luminance = color => {
@@ -24,6 +26,43 @@ function contrast(left, right) {
   return (light + 0.05) / (dark + 0.05);
 }
 
+async function checkReviewSignals(page, label) {
+  const signals = await page.evaluate(() => {
+    const sample = document.createElement('div');
+    sample.innerHTML = `
+      <div class="message-window" data-window-cover>
+        <div class="cover-window-messages">
+          <article class="message-card" data-cover-window-new><span class="cover-window-new-label">new</span></article>
+        </div>
+      </div>
+      <aside class="rail"><section class="archive-shelf"><span class="shelf-new">3 new</span></section></aside>
+      <div class="notebook-window"><div class="notebook-window-page">
+        <a href="#" class="deck-bubble deck-unread">2</a>
+      </div></div>`;
+    document.body.append(sample);
+    const style = (selector, pseudo) => getComputedStyle(sample.querySelector(selector), pseudo);
+    const deck = () => [style('.deck-unread').color, style('.deck-unread', '::after').backgroundColor,
+      style('.notebook-window-page').backgroundColor];
+    const root = document.documentElement;
+    const bookends = deck();
+    root.dataset.look = 'paper';
+    const paper = deck();
+    delete root.dataset.look;
+    const cover = [style('.cover-window-new-label').color, style('.message-card').outlineColor,
+      style('.message-window').backgroundColor];
+    const shelf = [style('.shelf-new').color, style('.rail').backgroundColor];
+    sample.remove();
+    return { cover, shelf, bookends, paper };
+  });
+  const { cover, shelf, bookends, paper } = signals;
+  assert.deepEqual([cover.slice(0, 2), shelf[0], bookends.slice(0, 2), paper.slice(0, 2)],
+    [[darkText, fill], darkText, [darkText, fill], [lightText, fill]], label + ' review signals');
+  for (const colors of [cover, shelf, bookends, paper]) {
+    assert.ok(contrast(colors[0], colors.at(-1)) >= 4.5, label + ' review contrast');
+  }
+  return signals;
+}
+
 await mkdir(output, { recursive: true });
 try {
   const { origin } = await control({ method: 'ready' });
@@ -35,7 +74,7 @@ try {
       for (const colorScheme of ['light', 'dark']) {
         const label = `${width}-${colorScheme}`;
         const dark = colorScheme === 'dark';
-        const text = dark ? 'rgb(240, 207, 142)' : 'rgb(128, 91, 25)';
+        const text = dark ? darkText : lightText;
         const soft = dark ? 'rgb(61, 52, 32)' : 'rgb(255, 244, 217)';
         const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme,
           hasTouch: phone, reducedMotion: 'reduce' });
@@ -45,6 +84,12 @@ try {
           page.on('pageerror', error => errors.push(error.message));
           await page.goto(origin + '/?topic=t1');
           await page.locator('body[data-ready=true]').waitFor();
+          const reviewSignals = await checkReviewSignals(page, label);
+          if (mode === 'review-only') {
+            assert.deepEqual(errors, []);
+            results.push({ label, reviewSignals });
+            continue;
+          }
           const trigger = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
           await trigger.waitFor();
           const shown = await trigger.evaluate((button, onPhone) => {
@@ -73,7 +118,7 @@ try {
           });
           assert.equal(rail.count, '7', label + ' rail wait count');
           assert.match(rail.label, /7 questions/);
-          assert.equal(rail.color, 'rgb(240, 207, 142)', label + ' Bookends rail uses the dark palette');
+          assert.equal(rail.color, darkText, label + ' Bookends rail uses the dark palette');
           assert.ok(contrast(rail.color, rail.background) >= 4.5);
           assert.equal(rail.border, '0px');
           assert.deepEqual(rail.mark, ['"?"', '15px', ink, fill]);
@@ -129,7 +174,7 @@ try {
           assert.equal(styles.light, fill);
           assert.equal(styles.current[0], text);
           assert.equal(styles.line, fill);
-          assert.deepEqual(styles.newTags.map(tag => tag[0]), [text, text, 'rgb(240, 207, 142)', text]);
+          assert.deepEqual(styles.newTags.map(tag => tag[0]), [text, text, darkText, text]);
           for (const tag of styles.newTags.slice(0, 2)) {
             assert.deepEqual(tag, [text, soft]);
             assert.ok(contrast(...tag) >= 4.5);
@@ -144,7 +189,7 @@ try {
           assert.ok(contrast(...styles.agent) >= 4.5);
           assert.ok(contrast(...styles.count) >= 4.5);
           assert.deepEqual(errors, []);
-          results.push({ label, rail, styles, contrast: { filled: contrast(ink, fill), soft: contrast(text, soft) } });
+          results.push({ label, rail, styles, reviewSignals, contrast: { filled: contrast(ink, fill), soft: contrast(text, soft) } });
         } finally { await page.close(); }
       }
     } finally { await browser.close(); }

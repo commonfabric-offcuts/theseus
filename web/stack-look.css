@@ -1964,10 +1964,10 @@ a.cover-wait-source:hover{text-decoration:underline}
 :is(.cover-window-messages,.cover-window-record,.cover-window-record-exchange)>[data-cover-window-reply]{margin-inline-start:.65rem}
 :is(.cover-window-messages,.cover-window-record) .message-card[data-reply-parent-visible]>.message-reply-to{display:none}
 .cover-window-messages :is(.message-card[data-cover-window-new],[data-cover-window-new]>.message-card){
-  outline:1px solid var(--alert);outline-offset:-1px
+  outline:1px solid var(--highlight);outline-offset:-1px
 }
 [data-cover-window-entry] .message-visit-new{display:none}
-.cover-window-new-label{color:var(--alert);font-size:.72rem}
+.cover-window-new-label{color:var(--highlight-text);font-size:.72rem}
 .cover-window-message-footer{padding:.24rem .4rem}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),
@@ -2332,6 +2332,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .notebook-window .floating-window-body{display:flex;min-height:0;overflow:hidden}
 .notebook-window[data-folded="true"]>.floating-window-body{display:none}
 .notebook-window-page,.notebook-window-first{
+  --highlight-text:var(--highlight-text-dark);--highlight-soft:var(--highlight-soft-dark);
   --paper:#000;--panel:#111;--ink:#eff2f2;--muted:#afb7b7;--line:#303536;--soft:#253132;
   --deck-fill:#0f1213;--deck-edge:#1c2224;--deck-current:#000;
   background:var(--paper);color:var(--ink)
@@ -2342,6 +2343,7 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .notebook-window-page>.deck-bar{padding:0}
 .notebook-window-page .deck-count{text-align:start}
 :root[data-look=paper] .notebook-window :is(.notebook-window-page,.notebook-window-first){
+  --highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light);
   --paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#635d53;--line:#dfd8ca;--soft:#e8e2d4;
   --deck-fill:#f7f3ea;--deck-edge:#e0dacd;--deck-current:#fdf8ef
 }

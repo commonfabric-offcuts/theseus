@@ -62,6 +62,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     main#main{background:var(--look-floor);border-radius:1.1rem;margin-block:.5rem;min-height:calc(100dvh - 1rem)}
     &{--stack-ring-gap:var(--look-floor);}
     dialog.notebook-sheet-dialog{--paper:#f2eee5;--panel:#f2eee5;--ink:#27241f;--muted:#7a7468;--line:#e0dacd;--soft:#e8e2d4;
+      --highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light);
       --accent:#3d7a62;--focus:#54504b;--row-hover:#ebe7de;--row-current:#e9e3d5;--select-fill:#e2ded5;--select-edge:#827f78;--text-select:#c5c2b9;
       --deck-fill:transparent;--deck-edge:transparent;--deck-bottom:#e2dccf;--deck-current:#e9e3d5;--deck-radius:0;--deck-active-radius:.4rem;color:var(--ink);background:#f2eee5;border-radius:.45rem;overflow:hidden;
       box-shadow:0 34px 70px -24px rgb(0 0 0/.85),0 2px 0 #d6cfc0}
