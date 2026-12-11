@@ -10897,6 +10897,15 @@ async function openForYouWindow() {
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
     },
+    checkAsk: async (askId, operation) => {
+      const receipt = await pipelineSend('for_you.check', { ask_id: askId }, {}, {}, operation);
+      if (receipt?.status !== 'committed') {
+        const error = Error(receipt?.error?.message ?? 'The Ask could not be checked.');
+        error.recorded = receipt?.recorded === true;
+        throw error;
+      }
+      return true;
+    },
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
       const owns = () => current() && host.isConnected;

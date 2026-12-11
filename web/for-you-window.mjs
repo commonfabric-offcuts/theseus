@@ -1,4 +1,4 @@
-import { answerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -24,7 +24,48 @@ const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
 const scopedMinimumHeight = 220;
+const checkFreshLimit = 4 * 60 * 60 * 1000;
+const checkDayLimit = 24 * 60 * 60 * 1000;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
+
+function askSinceMs(wait) {
+  return Number.isFinite(wait?.edited_ms) ? wait.edited_ms : wait?.sent_ms;
+}
+
+function askCheckTier(item, now) {
+  if (item?.release || !item?.wait?.ask_id) return null;
+  const since = askSinceMs(item.wait);
+  const age = Number.isFinite(since) ? Math.max(0, now - since) : 0;
+  if (age < checkFreshLimit) return 'fresh';
+  return age < checkDayLimit ? 'outlined' : 'yellow';
+}
+
+function optionChipsOf(element) {
+  return [...element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
+    .filter(chip => !chip.classList.contains('ask-choice-other') && !chip.classList.contains('for-you-still-needed'));
+}
+
+function sameAskWait(previous, next) {
+  return Boolean(previous?.wait?.ask_id &&
+    previous.wait.ask_id === next?.wait?.ask_id &&
+    previous.wait.revision === next?.wait?.revision);
+}
+
+function sameWaitTarget(previous, next) {
+  if (!previous || !next) return false;
+  if (previous.release || next.release) {
+    return Boolean(previous.release && next.release &&
+      previous.release.item === next.release.item &&
+      previous.release.number === next.release.number);
+  }
+  if (previous.wait?.ask_id || next.wait?.ask_id) {
+    return sameAskWait(previous, next);
+  }
+  return previous.cover_revision === next.cover_revision &&
+    previous.wait?.kind === next.wait?.kind &&
+    previous.wait?.message_id === next.wait?.message_id &&
+    previous.wait?.revision === next.wait?.revision;
+}
 const rowId = item => item.release
   ? `release:${item.release.item}`
   : item.root_id;
@@ -127,10 +168,10 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
     readSource, watchSourceChanges }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, now,
       reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice, readSource });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
@@ -173,7 +214,10 @@ export class ForYouWindow {
     this.win.addEventListener('resize', () => this.place(), options);
     this.win.addEventListener('scroll', () => this.schedulePlace(), { ...options, passive: true });
     this.doc.addEventListener('visibilitychange', () => {
-      if (this.doc.visibilityState === 'visible') this.refresh();
+      if (this.doc.visibilityState === 'visible') {
+        this.redrawAgedRows();
+        this.refresh();
+      }
     }, options);
     this.doc.addEventListener('pointermove', event => this.moveTear(event), options);
     for (const kind of ['pointerup', 'pointercancel']) {
@@ -422,6 +466,7 @@ export class ForYouWindow {
   }
 
   replyChanged(id) {
+    this.redrawAgedRows();
     if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
   }
 
@@ -468,9 +513,11 @@ export class ForYouWindow {
       this.openedThrough = after;
       this.allPagesOpen = after == null;
     }
+    const now = (this.now ?? Date.now)();
     const held = refreshing ? this.holdReadingRow() : null;
     const next = refreshing ? new Map() : new Map(this.rows);
     const readRows = refreshing ? new Map() : new Map(this.readRows);
+    let restoredFocus = null;
     for (const item of items) {
       const id = rowId(item);
       // Core scoped release rows by their shipping outcome. The row's
@@ -482,23 +529,32 @@ export class ForYouWindow {
         old.listTopic = item.topic_id;
         old.listWorkspace = listWorkspace;
       }
-      if (old?.result) {
+      if (old?.result || old?.checking || (old && this.showingAnswer(old.item))) {
         next.set(id, old);
         continue;
       }
-      const unchanged = old && JSON.stringify(old.item) === JSON.stringify(item);
+      const tier = askCheckTier(item, now);
+      const itemSame = old && JSON.stringify(old.item) === JSON.stringify(item);
+      const unchanged = itemSame && old.checkTier === tier;
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
-        this.keepRow(old, !unchanged);
+        this.keepRow(old, !itemSame);
         next.set(id, old);
       } else {
-        const row = this.drawRow(item);
+        const savedFocus = this.captureRowFocus(old);
+        const row = this.drawRow(item, tier);
+        if (old?.checkOperation && sameAskWait(old.item, item)) {
+          row.checkOperation = old.checkOperation;
+          if (itemSame && old.status?.textContent) row.status.textContent = old.status.textContent;
+        }
+        row.listTopic = item.topic_id;
         row.listWorkspace = listWorkspace;
         next.set(id, row);
+        if (savedFocus) restoredFocus = [row, savedFocus];
       }
     }
     for (const [id, row] of this.rows) {
       if (next.has(id)) continue;
-      if (row.result || this.showingAnswer(row.item)) next.set(id, row);
+      if (row.result || row.checking || this.showingAnswer(row.item)) next.set(id, row);
       else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(row, true);
         next.set(id, row);
@@ -534,8 +590,123 @@ export class ForYouWindow {
     this.readFailed = false;
     this.loaded = true;
     this.paint();
+    if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
+    this.scheduleAgeRefresh();
     held?.();
     return true;
+  }
+
+  captureRowFocus(row) {
+    const active = this.doc?.activeElement;
+    if (!active || !row?.element.contains(active)) return null;
+    if (active === row.checkControl) return { kind: 'check', item: row.item };
+    if (active === row.replyButton) return { kind: 'reply', item: row.item };
+    if (active.classList?.contains('cover-answer') && active.dataset?.answer)
+      return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
+    const choices = optionChipsOf(row.element);
+    const choiceIndex = choices.indexOf(active);
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title, item: row.item };
+    for (const cls of [
+      'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
+      'ask-choice-reopen', 'for-you-dismiss',
+    ]) {
+      if (active.classList?.contains(cls)) return { kind: 'committing-class', cls, item: row.item };
+    }
+    if (active.classList?.contains('for-you-dossier')) return { kind: 'dossier', item: row.item };
+    if (active.classList?.contains('for-you-pop')) return { kind: 'pop', item: row.item };
+    if (active.localName === 'a' || active.tagName === 'A') {
+      const href = active.getAttribute?.('href') || active.href;
+      return href ? { kind: 'link', href, item: row.item } : { kind: 'dossier', item: row.item };
+    }
+    return { kind: 'dossier', item: row.item };
+  }
+
+  restoreRowFocus(row, saved) {
+    if (!row || !saved) return;
+    const sameWait = sameWaitTarget(saved.item, row.item);
+    let target = null;
+    if (sameWait) {
+      if (saved.kind === 'check') {
+        target = row.checkControl;
+      } else if (saved.kind === 'reply') {
+        target = row.replyButton;
+      } else if (saved.kind === 'cover-answer') {
+        target = [...row.element.querySelectorAll('button.cover-answer')]
+          .find(btn => btn.dataset?.answer === saved.answer) ?? null;
+      } else if (saved.kind === 'choice') {
+        const choices = optionChipsOf(row.element);
+        const exact = choices[saved.index];
+        target = exact && exact.title === saved.title
+          ? exact
+          : choices.find(chip => chip.title === saved.title) ?? null;
+      } else if (saved.kind === 'committing-class') {
+        target = row.element.querySelector('.' + saved.cls);
+      }
+    }
+    if (saved.kind === 'dossier') {
+      target = row.element.querySelector('.for-you-dossier');
+    } else if (saved.kind === 'pop' && sameWait) {
+      target = row.element.querySelector('.for-you-pop');
+    } else if (saved.kind === 'link' && saved.href) {
+      target = [...row.element.querySelectorAll('a')]
+        .find(el => !el.classList?.contains('for-you-dossier') &&
+          (el.getAttribute?.('href') || el.href) === saved.href) ?? null;
+    }
+    if (target?.disabled) target = null;
+    (target ?? row.element.querySelector('.for-you-dossier') ??
+      (this.sheet?.open ? this.sheetTitle : this.frame?.title))?.focus({ preventScroll: true });
+  }
+
+  scheduleAgeRefresh() {
+    this.win?.clearTimeout?.(this.ageTimer);
+    this.ageTimer = null;
+    if (!this.win?.setTimeout || this.fenced || !this.available()) return;
+    const now = (this.now ?? Date.now)();
+    let earliest = Infinity;
+    for (const row of this.rows.values()) {
+      if (row.result || row.item.release || !row.item.wait?.ask_id) continue;
+      const since = askSinceMs(row.item.wait);
+      if (!Number.isFinite(since)) continue;
+      const nextEdge = now < since + checkFreshLimit ? since + checkFreshLimit
+        : now < since + checkDayLimit ? since + checkDayLimit : Infinity;
+      if (nextEdge < earliest) earliest = nextEdge;
+    }
+    if (Number.isFinite(earliest)) {
+      this.ageTimer = this.win.setTimeout(() => {
+        this.ageTimer = null;
+        this.redrawAgedRows();
+      }, Math.min(0x7fffffff, Math.max(16, earliest - now)));
+    }
+  }
+
+  redrawAgedRows() {
+    if (this.fenced || !this.available()) return;
+    const now = (this.now ?? Date.now)();
+    let held = null, restoredFocus = null;
+    for (const [id, row] of this.rows) {
+      if (row.result || row.checking || row.superseded || this.tear?.entry === row ||
+          row.item.release || !row.item.wait?.ask_id || this.showingAnswer(row.item)) continue;
+      if (row.element.querySelector('.card-reply-composer:not([hidden])')) continue;
+      const tier = askCheckTier(row.item, now);
+      if (tier === row.checkTier) continue;
+      held ??= this.holdReadingRow() ?? (() => {});
+      const savedFocus = this.captureRowFocus(row);
+      const next = this.drawRow(row.item, tier);
+      if (row.checkOperation) {
+        next.checkOperation = row.checkOperation;
+        if (row.status?.textContent) next.status.textContent = row.status.textContent;
+      }
+      next.listTopic = row.listTopic;
+      next.listWorkspace = row.listWorkspace;
+      this.rows.set(id, next);
+      if (savedFocus) restoredFocus = [next, savedFocus];
+    }
+    if (held) {
+      this.paint();
+      held();
+      if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
+    }
+    this.scheduleAgeRefresh();
   }
 
   holdReadingRow() {
@@ -566,6 +737,7 @@ export class ForYouWindow {
     if (Boolean(row.superseded) === superseded) return;
     row.superseded = superseded;
     row.actions.inert = superseded;
+    if (row.corner) row.corner.disabled = superseded;
     row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
   }
 
@@ -1072,10 +1244,11 @@ export class ForYouWindow {
   }
 
   key(item) {
-    return item.release ? rowId(item) : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision]);
+    return item.release ? rowId(item)
+      : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null]);
   }
 
-  drawRow(item) {
+  drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
     const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
@@ -1104,7 +1277,7 @@ export class ForYouWindow {
         break;
       }
     }
-    const entry = { item, element, result: false };
+    const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
@@ -1157,10 +1330,101 @@ export class ForYouWindow {
         : choiceControls(doc, { ...wait, can_close_stale: false }, context);
       if (answers) actions.append(answers);
     }
-    if (!release && !actions.querySelector('.ask-choice-other')) {
-      const reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
+    const runCheck = button => async () => {
+      if (!context.current() || button.disabled || entry.checking || !this.checkAsk) return;
+      const feedback = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+      if (feedback && feedback.phase !== 'refused') return;
+      const hadFocus = element.contains(doc.activeElement);
+      entry.checking = true;
+      element.toggleAttribute('data-checking', true);
+      button.disabled = true;
+      actions.inert = true;
+      if (entry.pop) entry.pop.disabled = true;
+      status.textContent = '';
+      let settled = false;
+      try {
+        if (!await this.keepReply(item) || !context.current()) return;
+        const checked = await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID());
+        if (checked) {
+          settled = true;
+          if (hadFocus && doc.activeElement === doc.body) {
+            (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+          }
+          await this.settle(entry, `Asked ${nameOf(wait.author_id)} if it's still needed`);
+        }
+      } catch (error) {
+        if (error?.recorded) entry.checkOperation = null;
+        if (element.isConnected) status.textContent = error.message;
+        if (!this.readRows.has(rowId(item))) this.refresh(0);
+      } finally {
+        entry.checking = false;
+        element.removeAttribute('data-checking');
+        if (!entry.result) {
+          const activeFeedback = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+          const lockedByAnswer = Boolean(activeFeedback && activeFeedback.phase !== 'refused');
+          button.disabled = Boolean(entry.superseded || lockedByAnswer);
+          actions.inert = Boolean(entry.superseded);
+          if (entry.pop) entry.pop.disabled = false;
+          if (!settled && hadFocus && !entry.superseded && !lockedByAnswer && button.isConnected &&
+              this.available() && !this.fenced && (doc.activeElement === doc.body || doc.activeElement === button)) {
+            button.focus({ preventScroll: true });
+          }
+        }
+      }
+    };
+    let checkControl = null;
+    if (checkTier === 'fresh') {
+      const corner = node(doc, 'button', 'for-you-check-corner', '✕');
+      corner.setAttribute('aria-label', 'Ask if still needed');
+      corner.title = 'Still needed?';
+      corner.onclick = runCheck(corner);
+      card.querySelector('.agent-card-wait-meta')?.after(corner);
+      entry.corner = corner;
+      checkControl = corner;
+    }
+    let reply = actions.querySelector('.ask-choice-other');
+    if (!release && !reply) {
+      reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
       reply.onclick = () => openReply(reply);
       actions.append(reply);
+    }
+    entry.replyButton = reply;
+    if (checkTier === 'outlined' || checkTier === 'yellow') {
+      const classes = checkTier === 'yellow'
+        ? 'ask-choice-chip for-you-still-needed for-you-still-needed-aged'
+        : 'ask-choice-chip for-you-still-needed';
+      const check = node(doc, 'button', classes, 'Still needed?');
+      check.onclick = runCheck(check);
+      if (reply) reply.after(check);
+      else actions.append(check);
+      checkControl = check;
+      const choiceGroup = check.closest('.ask-choice-group');
+      if (choiceGroup) {
+        const groupChips = [...choiceGroup.querySelectorAll('button.ask-choice-chip')];
+        for (const chip of groupChips) {
+          chip.onkeydown = event => {
+            event.stopPropagation();
+            const direction = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+            if (!direction) return;
+            event.preventDefault();
+            const enabled = groupChips.filter(each => !each.disabled);
+            const cursor = enabled.indexOf(chip);
+            if (cursor >= 0) enabled[(cursor + direction + enabled.length) % enabled.length].focus();
+          };
+        }
+      }
+    }
+    entry.checkControl = checkControl;
+    if (checkControl && wait.ask_id) {
+      watchAnswerFeedback(checkControl, () => {
+        const fb = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+        const answering = Boolean(fb && fb.phase !== 'refused');
+        if (checkControl.classList.contains('for-you-still-needed')) {
+          if (answering) checkControl.dataset.result = 'other';
+          else delete checkControl.dataset.result;
+        }
+        checkControl.disabled = Boolean(entry.checking || entry.superseded || answering);
+      });
     }
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
@@ -1188,25 +1452,28 @@ export class ForYouWindow {
         pop.title = 'Pop out (drag the header too)';
         pop.setAttribute('aria-label', 'Pop out message');
         pop.onclick = () => {
-          if (!context.current() || pop.disabled) return;
+          if (!context.current() || pop.disabled || entry.checking) return;
           pop.disabled = true;
           status.textContent = '';
           this.peel(entry, { opener: pop })
             .catch(error => { if (element.isConnected) status.textContent = error.message; })
             .finally(() => { pop.disabled = false; });
         };
+        entry.pop = pop;
         footer.append(pop);
       }
-      const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
-      dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
-      dismiss.onclick = () => {
-        if (context.current()) this.keepReply(item).then(kept => {
-          if (!kept || !context.current()) return;
-          this.dismissed.set(item.root_id, item.cover_revision);
-          this.settle(entry, '', 'none');
-        }).catch(error => { status.textContent = error.message; });
-      };
-      footer.append(dismiss);
+      if (!wait.ask_id) {
+        const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
+        dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
+        dismiss.onclick = () => {
+          if (context.current()) this.keepReply(item).then(kept => {
+            if (!kept || !context.current()) return;
+            this.dismissed.set(item.root_id, item.cover_revision);
+            this.settle(entry, '', 'none');
+          }).catch(error => { status.textContent = error.message; });
+        };
+        footer.append(dismiss);
+      }
     }
     card.append(actions, status, host, footer);
     return entry;
@@ -1214,7 +1481,7 @@ export class ForYouWindow {
 
   async peel(entry, { point = null, opener = null } = {}) {
     const { item, element } = entry;
-    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.superseded || !this.popOut) return false;
+    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.checking || entry.superseded || !this.popOut) return false;
     const rect = element.getBoundingClientRect();
     const fromPanel = this.frame && !this.frame.panel.hidden ? this.frame.panel.getBoundingClientRect() : null;
     return this.popOut(item, { point, rect, fromPanel, opener: opener ?? element });
@@ -1227,7 +1494,7 @@ export class ForYouWindow {
     if (!meta || !this.list?.contains(meta) || event.target.closest('a, button, input, textarea, [contenteditable]')) return;
     const rowElement = meta.closest('.for-you-list-row');
     const entry = rowElement && this.rows.get(rowElement.dataset.dossier);
-    if (!entry || entry.item.release || entry.element !== rowElement || entry.result || entry.superseded || rowElement.hidden) return;
+    if (!entry || entry.item.release || entry.element !== rowElement || entry.result || entry.checking || entry.superseded || rowElement.hidden) return;
     const box = rowElement.getBoundingClientRect();
     this.tear = {
       pointerId: event.pointerId,
@@ -1248,7 +1515,7 @@ export class ForYouWindow {
   moveTear(event) {
     const tear = this.tear;
     if (!tear || tear.pointerId !== event.pointerId) return;
-    if (!this.available() || !tear.row.isConnected || tear.entry.result || tear.entry.superseded ||
+    if (!this.available() || !tear.row.isConnected || tear.entry.result || tear.entry.checking || tear.entry.superseded ||
         !this.frame || this.frame.panel.hidden) {
       this.cancelTear();
       return;
@@ -1385,6 +1652,8 @@ export class ForYouWindow {
   fence() {
     this.fenced = true;
     ++this.serial;
+    this.win?.clearTimeout?.(this.ageTimer);
+    this.ageTimer = null;
     this.thumbAnswers.clear();
     this.sourceChanged(null);
     this.finishScope();
@@ -1401,6 +1670,7 @@ export class ForYouWindow {
     this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
     this.win.clearTimeout(this.emptyTimer);
+    this.win.clearTimeout(this.ageTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
     this.sizes?.disconnect();
     this.stopOutsideSheet?.();

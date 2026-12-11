@@ -47,7 +47,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     if (phone) {
       let replyReveal = null;
       const chip = page.locator('.phone-header-controls .for-you-chip');
-      await page.getByRole('button', { name: 'For you · 5', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
       assert.equal(await panel.count(), 0, 'touch uses the sheet even above 760 pixels');
       const chipBox = await chip.boundingBox();
@@ -185,12 +185,12 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
         .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
       await answer(go, /Go ahead/, 'For you · 4');
-      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'For you · 3', exact: true }).waitFor();
       await page.screenshot({ path: join(output, label + '-four.png') });
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');
       await answer(distant.root, /Accept/, 'For you · 1');
-      await answer(other, /Hide this dossier/, 'For you');
+      await answer(other, /Ask if still needed|Still needed\?/, 'For you');
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();
@@ -348,7 +348,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await page.screenshot({ path: join(output, label + '-opened.png') });
     const choice = row(first);
     assert.equal(await choice.getByRole('button', { name: 'Close as stale', exact: true }).count(), 0);
-    await choice.getByRole('button', { name: 'Hide this dossier until its cover changes' }).waitFor();
+    await choice.getByRole('button', { name: 'Ask if still needed' }).waitFor();
     if (label === 'bookends-light') await choice.screenshot({ path: join(output, 'choice-row.png') });
 
     const handle = await title.boundingBox();
@@ -469,7 +469,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const fresh = await fixture.control({ method: 'agent-card-waits' });
     await count(4);
     await title.click();
-    await row(fresh.go).getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
+    await row(fresh.go).getByRole('button', { name: 'Ask if still needed' }).click();
     await row(fresh.go).waitFor({ state: 'detached' });
     await count(3);
     await fixture.control({ method: 'agent-card-preview-with-question', first: fresh.go });
