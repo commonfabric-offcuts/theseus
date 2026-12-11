@@ -1,0 +1,324 @@
+import { cardDesignFamilies, isCardDesign, paintDesignedCard } from './designed-card.mjs';
+import { dropCardImages, paintCardImages } from './card-images.mjs';
+import { paintCardWords } from './message-card-content.mjs';
+import { DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, rollCardDesigns } from './card-design-roll.mjs';
+
+const cropWords = { whole: 'Whole image', photo: 'Photo crop', headline: 'Headline crop' };
+const faceWords = face => face.split('-').map(word => word[0].toUpperCase() + word.slice(1)).join(' ');
+
+function node(doc, tag, className, words) {
+  const element = doc.createElement(tag);
+  if (className) element.className = className;
+  if (words) element.textContent = words;
+  return element;
+}
+
+function button(doc, label, act) {
+  const element = node(doc, 'button', '', label);
+  element.type = 'button';
+  element.addEventListener('click', act);
+  return element;
+}
+
+export class CardDesignPicker {
+  constructor({ toggle, panel, mobile, preview }) {
+    Object.assign(this, { toggle, panel, mobile, preview });
+    const doc = panel.ownerDocument;
+    this.storage = new Map();
+    this.imageReads = new Map();
+    try { this.local = doc.defaultView.localStorage; } catch {}
+    this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
+    this.wide.addEventListener('change', this.placePreview);
+    this.large = this.previewSlot(doc);
+    this.plain = node(doc, 'div', 'design-picker-plain');
+    this.previewArt = node(doc, 'div', 'design-picker-current');
+    this.previewArt.inert = true;
+    this.previewArt.setAttribute('aria-hidden', 'true');
+    this.previewArt.append(this.large, this.plain);
+    this.grid = node(doc, 'div', 'design-picker-grid');
+    const fitPending = new Set();
+    const win = doc.defaultView;
+    this.thumbnails = new ResizeObserver(entries => {
+      for (const { target } of entries) fitPending.add(target);
+      if (this.fitFrame) return;
+      this.fitFrame = win.requestAnimationFrame(() => {
+        this.fitFrame = null;
+        for (const host of fitPending) {
+          if (!host?.isConnected || !this.grid.contains(host)) continue;
+          const frame = host.querySelector(':scope > .designed-card');
+          if (!frame?.offsetWidth) continue;
+          const scale = String(host.clientWidth / frame.offsetWidth);
+          if (frame.style.getPropertyValue('--design-thumb-scale') !== scale) frame.style.setProperty('--design-thumb-scale', scale);
+        }
+        fitPending.clear();
+      });
+    });
+    this.reason = node(doc, 'p', 'design-picker-reason');
+    this.recompute = () => {
+      this.state.choices = rollCardDesigns(cardDesignFamilies(), {
+        body: this.item.body,
+        image: this.item.attachments.length > 0,
+        steer: this.state.steer,
+        loudness: this.state.loudness,
+        lockedFamily: this.state.lockFamily ? this.selected?.family : null,
+        lockedPalette: this.state.lockPalette ? this.selected?.palette : null,
+      });
+      this.state.index = 0;
+      this.show();
+    };
+    this.flip = () => {
+      if (!this.current || this.readOnly) return;
+      const enabled = this.toggle.getAttribute('aria-pressed') !== 'true';
+      for (const key of this.current.preferenceKeys) {
+        this.storage.set(key, enabled);
+        try { this.local?.setItem(key, String(enabled)); } catch {}
+      }
+      this.show();
+    };
+    toggle?.addEventListener('click', this.flip);
+    const controls = node(doc, 'div', 'design-picker-controls');
+    this.reroll = button(doc, '⟳ Six more', () => {
+      this.state.customized = true;
+      this.recompute();
+    });
+    this.familyLock = button(doc, '🔒 This design', () => {
+      this.state.customized = true;
+      this.state.lockFamily = !this.state.lockFamily;
+      this.show();
+    });
+    this.paletteLock = button(doc, '🔒 Colours', () => {
+      this.state.customized = true;
+      this.state.lockPalette = !this.state.lockPalette;
+      this.show();
+    });
+    this.dial = node(doc, 'input');
+    Object.assign(this.dial, { type: 'range', min: '0', max: '2', step: '1', ariaLabel: 'Design loudness' });
+    this.dial.addEventListener('input', () => {
+      this.state.customized = true;
+      this.state.loudness = Number(this.dial.value);
+      this.recompute();
+    });
+    const loudness = node(doc, 'label', 'design-picker-dial');
+    loudness.append('Quiet', this.dial, 'Loud');
+    controls.append(this.reroll, this.familyLock, this.paletteLock, loudness);
+    const steer = node(doc, 'div', 'design-picker-controls');
+    steer.setAttribute('role', 'group');
+    steer.setAttribute('aria-label', 'Steer the designs');
+    this.steers = DESIGN_STEERS.map(option => {
+      const control = button(doc, option.label, () => {
+        this.state.customized = true;
+        this.state.steer = this.state.steer === option.id ? null : option.id;
+        if (this.state.steer && option.loudness !== undefined) this.state.loudness = option.loudness;
+        this.recompute();
+      });
+      steer.append(control);
+      return { ...option, control };
+    });
+    panel.append(this.grid, this.reason, controls, steer);
+  }
+
+  previewSlot(doc) {
+    const host = node(doc, 'div', 'design-picker-art');
+    const words = node(doc, 'div', 'message-preview');
+    words.id = 'design-preview-' + crypto.randomUUID();
+    host.inert = true;
+    host.append(words);
+    return host;
+  }
+
+  placePreview = () => {
+    const host = this.wide.matches ? this.preview : this.mobile;
+    if (this.previewArt.parentElement !== host) host.append(this.previewArt);
+    this.preview.hidden = !this.wide.matches || !this.current;
+    this.mobile.hidden = this.wide.matches || !this.current;
+  };
+
+  get selected() { return this.state?.choices?.[this.state.index]; }
+
+  value(editor, recipients) {
+    const offeredTo = this.current?.recipients;
+    if (this.panel.hidden || editor !== this.editor || editor.clientCycleId !== this.cycle ||
+        !offeredTo || !recipients.length || recipients.length !== offeredTo.length ||
+        recipients.some(id => !offeredTo.includes(id))) return undefined;
+    return this.selected;
+  }
+
+  update(current) {
+    this.current = current;
+    this.readOnly = current?.readOnly ?? true;
+    if (!current) { this.show(); return; }
+    const { editor, recipients, item, context } = current;
+    current.preferenceKeys = editor ? recipients.map(id => 'theseus-design-preference:' +
+      JSON.stringify([editor.context.instanceId, editor.context.actor, id])) : [];
+    this.item = item;
+    if (!this.state || this.editor !== editor || this.cycle !== editor?.clientCycleId) {
+      this.editor = editor;
+      this.cycle = editor?.clientCycleId;
+      this.imageReads.clear();
+      this.state = (editor && this.recoveredDesign(editor)) ?? { index: 0, loudness: item.design?.loudness ?? 1,
+        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now() };
+    }
+    const subject = [isNewsDraft(item.body), item.attachments.length > 0].join(':');
+    if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
+    this.state.subject = subject;
+    const ids = new Set(item.attachments.map(file => file.id));
+    for (const id of this.imageReads.keys()) if (!ids.has(id)) this.imageReads.delete(id);
+    const cycle = this.cycle;
+    this.context = { ...context, loadImage: file => {
+      if (!this.current || editor !== this.editor || cycle !== this.cycle ||
+          !this.item.attachments.some(currentFile => currentFile.id === file.id)) return null;
+      // Every variant has the same draft image, including the large preview.
+      if (!this.imageReads.has(file.id)) {
+        const pending = Promise.resolve().then(() => context.loadImage(file));
+        this.imageReads.set(file.id, pending);
+        const forget = () => {
+          if (this.imageReads.get(file.id) === pending) this.imageReads.delete(file.id);
+        };
+        pending.then(bytes => { if (!bytes) forget(); }, forget);
+      }
+      return this.imageReads.get(file.id);
+    } };
+    this.show();
+  }
+
+  enabled() {
+    return this.current.preferenceKeys.every(key => {
+      if (this.storage.has(key)) return this.storage.get(key);
+      try { return this.local?.getItem(key) !== 'false'; }
+      catch { return true; }
+    });
+  }
+
+  show() {
+    const active = Boolean(this.current);
+    const enabled = active && this.enabled();
+    if (this.toggle) {
+      this.toggle.hidden = !active;
+      this.toggle.disabled = this.readOnly;
+      this.toggle.setAttribute('aria-pressed', String(enabled));
+      const label = enabled ? '✦ Design: on' : '✦ Design: off';
+      if (this.toggle.textContent !== label) this.toggle.textContent = label;
+    }
+    this.panel.hidden = !enabled;
+    this.large.hidden = !enabled;
+    this.plain.hidden = !active || enabled;
+    this.preview.setAttribute('aria-label', enabled ? 'Selected card design' : 'Plain card preview');
+    this.placePreview();
+    if (!enabled) {
+      if (this.last != null) {
+        this.thumbnails.disconnect();
+        for (const option of this.grid.children) this.clear(option.firstElementChild);
+        this.clear(this.large);
+      }
+      this.last = null;
+      if (active) {
+        paintCardWords(this.plain, this.item);
+        if (this.item.attachments.length) paintCardImages(this.plain, this.item, this.context.loadImage, false);
+        else dropCardImages(this.plain);
+      } else {
+        this.imageReads.clear();
+        dropCardImages(this.plain);
+        this.plain.replaceChildren();
+      }
+      return;
+    }
+    dropCardImages(this.plain);
+    if (!this.state.choices) { this.recompute(); return; }
+    const { choices, index, lockFamily, lockPalette, loudness, steer } = this.state;
+    const doc = this.panel.ownerDocument;
+    if (this.drawnChoices !== choices) {
+      this.thumbnails.disconnect();
+      dropCardImages(this.grid);
+      this.grid.replaceChildren(...choices.map((design, slot) => {
+        const layout = node(doc, 'div', 'design-picker-option');
+        const preview = this.previewSlot(doc);
+        preview.setAttribute('aria-hidden', 'true');
+        const select = button(doc, DESIGN_FAMILY_WORDS[design.family].name, () => {
+          this.state.customized = true;
+          this.state.index = slot;
+          this.show();
+        });
+        layout.append(preview, select);
+        return layout;
+      }));
+      this.drawnChoices = choices;
+    }
+    const inputs = [this.item.body, this.item.attachments, this.context.title, this.context.author];
+    const key = JSON.stringify(inputs);
+    for (const [slot, option] of [...this.grid.children].entries()) {
+      const [render, select] = option.children;
+      select.disabled = this.readOnly;
+      select.setAttribute('aria-pressed', String(slot === index));
+      if (render.design !== choices[slot] || render.key !== key || this.last === null) {
+        this.paint(render, choices[slot], key);
+        this.thumbnails.observe(render);
+      }
+    }
+    if (this.large.design !== this.selected || this.large.key !== key || this.last === null) {
+      this.paint(this.large, this.selected, key);
+    }
+    this.last = key;
+    const { name, why } = DESIGN_FAMILY_WORDS[this.selected.family];
+    const { face, crop } = this.selected;
+    this.reason.textContent = `Why ${name}? ${why} ${faceWords(face)} · ${cropWords[crop]}`;
+    this.familyLock.setAttribute('aria-pressed', String(lockFamily));
+    this.paletteLock.setAttribute('aria-pressed', String(lockPalette));
+    this.dial.value = String(loudness);
+    this.dial.setAttribute('aria-valuetext', ['Quiet', 'Balanced', 'Loud'][loudness]);
+    this.reroll.textContent = choices.length === 6 ? '⟳ Six more' : '⟳ Roll again';
+    this.reroll.disabled = this.readOnly;
+    for (const control of [this.familyLock, this.paletteLock, this.dial, ...this.steers.map(option => option.control)]) {
+      control.disabled = this.readOnly;
+    }
+    for (const option of this.steers) option.control.setAttribute('aria-pressed', String(option.id === steer));
+    this.rememberDesign();
+  }
+
+  recoveredDesign(editor) {
+    if (!editor.draft?.generation) return null;
+    try {
+      const saved = JSON.parse(this.local?.getItem('theseus-design-draft:' + editor.key) ?? 'null');
+      if (saved?.id !== editor.draft.id || saved?.generation !== editor.draft.generation) return null;
+      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized } = saved.state;
+      if (!Array.isArray(choices) || !choices.length || choices.length > 6 ||
+          !choices.every(isCardDesign) || !Number.isInteger(index) || !choices[index] ||
+          ![0, 1, 2].includes(loudness)) return null;
+      return { choices, index, loudness, steer: DESIGN_STEERS.some(option => option.id === steer) ? steer : null,
+        lockFamily: lockFamily === true, lockPalette: lockPalette === true, writtenAt: Date.now(),
+        subject, customized: customized === true };
+    } catch { return null; }
+  }
+
+  rememberDesign() {
+    const editor = this.editor;
+    if (!editor?.draft?.generation) return;
+    const key = 'theseus-design-draft:' + editor.key;
+    const value = JSON.stringify({ id: editor.draft.id, generation: editor.draft.generation, state: this.state });
+    if (this.savedDesign?.key === key && this.savedDesign.value === value) return;
+    try {
+      this.local?.setItem(key, value);
+      this.savedDesign = { key, value };
+    } catch {}
+  }
+
+  paint(host, design, key) {
+    host.design = design;
+    host.key = key;
+    paintDesignedCard(host, { ...this.item, preview: false, sent_ms: this.state.writtenAt, design }, this.context);
+  }
+
+  clear(host) {
+    paintDesignedCard(host, { design: null }, {});
+    host.design = null;
+  }
+
+  dispose() {
+    this.update(null);
+    if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
+    this.toggle?.removeEventListener('click', this.flip);
+    this.wide.removeEventListener('change', this.placePreview);
+    this.mobile.replaceChildren();
+    this.preview.replaceChildren();
+    this.panel.replaceChildren();
+  }
+}
