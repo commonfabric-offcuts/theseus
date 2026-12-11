@@ -4180,7 +4180,8 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
     // The topic can reread before the waiting projection. Resolve that badge
     // against the current waits when its cached source has moved into Checking.
-    if (!ask && !coverWait && (topic.kind === 'conversation' || waits.some(wait => isChecking(wait.first_message_id)))) {
+    if (!ask && !coverWait && (topic.kind === 'conversation' || !waits.length ||
+        isChecking(waits[0].first_message_id))) {
       const answer = checkedView(await registry.cleanup.list(options =>
         api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
       if (!current()) return false;

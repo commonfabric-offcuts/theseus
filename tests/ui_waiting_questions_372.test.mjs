@@ -61,15 +61,14 @@ test('a stale waiting badge rereads the personal wait after its Ask moves into C
   const topic = { id: 'example', kind: 'topic', asks: [
     { actor_id: 'reader', message_id: 'checked', since_ms: 5, checking: true },
   ] };
+  const attention = { waiting_by_author: {} };
   const context = vm.createContext({
     topic, bootstrap: { actor: 'reader', instance_id: 'fixture' },
     landingSerial: 0, listAccessEpoch: 1, reader: null, retired: false, topicUnavailable: false,
     authorityReviewPending: () => false, shell: {}, $() {}, showLine() {},
     stayedWhy(error) { throw error.cause ?? error; },
     firstActiveQuestionOf, topicQuestionOf: questionOf,
-    views: { dossierPaging: { agentAttention: {
-      waiting_by_author: { agent: { first_message_id: 'checked', first_is_question: true } },
-    } } },
+    views: { dossierPaging: { agentAttention: attention } },
     registry: { disposed: false, cleanup: { list: read => read({}) } },
     api: { view(name, args) {
       opened.push([name, args.topic_id]);
@@ -84,6 +83,9 @@ test('a stale waiting badge rereads the personal wait after its Ask moves into C
     lightWaitingCard() {},
   });
   vm.runInContext(handler, context);
-  assert.equal(await context.landOnTopicWait('checked'), true);
-  assert.deepEqual(opened, [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
+  for (const waits of [{ agent: { first_message_id: 'checked', first_is_question: true } }, {}]) {
+    attention.waiting_by_author = waits;
+    assert.equal(await context.landOnTopicWait('checked'), true);
+    assert.deepEqual(opened.splice(0), [['topic_dossier_counts', topic.id], ['dossier', 'preview']]);
+  }
 });
