@@ -125,6 +125,25 @@ try {
       await choices.first().waitFor();
       assert.equal(await choices.count(), 6);
       assert.equal(await choices.locator('.designed-card > div').count(), 6);
+      const geometry = await picker.evaluate(dialog => {
+        const title = dialog.querySelector('h2').getBoundingClientRect();
+        const choices = dialog.querySelector('.design-picker').getBoundingClientRect();
+        const footer = dialog.querySelector('footer').getBoundingClientRect();
+        const preview = dialog.querySelector('.design-picker-mobile').getBoundingClientRect();
+        const primary = getComputedStyle(dialog.querySelector('footer .primary'));
+        return { dark: getComputedStyle(dialog).backgroundColor === 'rgb(0, 0, 0)',
+          accent: getComputedStyle(dialog.querySelector('input[type=range]')).accentColor,
+          compact: choices.top - title.bottom < 16, footerHeight: footer.height,
+          previewAbove: preview.bottom <= choices.top, footerUnderOptions: footer.top >= choices.bottom,
+          footerInsideOptions: Math.abs(footer.right - choices.right) < 2,
+          primaryInk: primary.color, primaryGround: primary.backgroundColor };
+      });
+      assert.equal(geometry.dark, true);
+      assert.equal(geometry.accent, 'rgb(95, 174, 150)');
+      assert.ok(geometry.footerHeight <= 48 && geometry.footerInsideOptions && geometry.footerUnderOptions);
+      assert.equal(geometry.primaryInk, 'rgb(11, 32, 25)');
+      assert.equal(geometry.primaryGround, 'rgb(95, 174, 150)');
+      assert.equal(phone ? geometry.previewAbove : geometry.compact, true);
       const alternative = choices.filter({ hasNot: authorPage.locator('[data-family="broadsheet"]') }).first();
       const family = await alternative.locator('.designed-card').getAttribute('data-family');
       await press(alternative.getByRole('button'));
