@@ -3614,6 +3614,8 @@ function feedOf() {
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
+    canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
+    openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     heldReply: () => {
       const place = activeWritingPlace();

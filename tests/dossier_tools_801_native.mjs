@@ -26,6 +26,9 @@ try {
   const nested = await post('801-nested', agent, 'Room two now has a projector.', direct);
   const plain = await post('801-plain', 'person', 'Registration closes at noon.');
   const latest = await post('801-latest', agent, 'The registration desk will stay open until lunch.', plain);
+  const nestedPlain = await post('817-nested', 'fixture-outside-agent', 'Additional tickets are ready.', latest, true);
+  const partial = await post('817-partial', 'person', 'A longer dossier has earlier pages.');
+  for (let i = 0; i < 6; i++) await post('817-earlier-' + i, agent, 'Earlier registration reply ' + i, partial);
   const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
   const ownLatest = await post('801-own-latest', agent, 'Print two extra copies for the presenters.', own);
   committed(await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
@@ -124,13 +127,17 @@ try {
       }
       await arrowLabel('Ask about this dossier');
       await reply(plain, 'Reply to the latest message');
-      const writing = page.locator(`#reply-${latest}-writing-body`);
+      const writing = page.locator(`#reply-${nestedPlain}-writing-body`);
       await writing.waitFor();
       await focus(await writing.elementHandle());
       await writing.press('Escape');
       await writing.waitFor({ state: 'hidden' });
-      assert.equal(await coverless.locator('.message-pop-out').count(), 0);
+      const popPlain = coverless.getByRole('button', { name: 'Pop out dossier', exact: true });
+      const popPartial = tools(partial).locator('.message-pop-out');
+      await stack(partial).waitFor();
+      assert.equal(await popPartial.count(), 0, 'an earlier page is still missing');
       if (phone) {
+        assert.equal(await popPlain.count(), 0);
         assert.equal(await pop.count(), 0);
       } else {
         const panel = page.locator(`.message-window[data-window-cover="${root}"]`);
@@ -193,8 +200,61 @@ try {
           assert.equal(await pop.evaluate(el => document.activeElement === el), true);
         }
       }
+      if (!phone) {
+        await coverless.getByRole('button', { name: 'Reply to the latest message' }).hover();
+        await popPlain.click();
+        const panel = page.locator(`[data-window-dossier="${plain}"]`);
+        const windowEntry = id => panel.locator(`[data-floating-entry][data-id="${id}"]`);
+        await panel.waitFor();
+        await panel.locator(`.dossier-window-first [data-id="${plain}"]`).waitFor();
+        for (const id of [latest, nestedPlain]) await windowEntry(id).waitFor({ state: 'attached' });
+        assert.equal(await page.locator(`[data-window-message="${plain}"]`).count(), 0);
+        const member = await post('817-joined', agent, 'A note that belongs with registration.');
+        committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.join',
+          message_id: member, operation_id: '817-join-note', args: { into: plain } }));
+        await windowEntry(member).waitFor({ state: 'attached' });
+        await page.screenshot({ path: join(output, '1280-coverless-window.png') });
+        const record = panel.locator('.cover-window-record-toggle');
+        if (!(await windowEntry(member).isVisible())) await record.click();
+        const author = windowEntry(member).locator('.message-author');
+        const aim = await author.evaluate(async row => {
+          row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const box = row.getBoundingClientRect();
+          const hits = [];
+          for (let y = box.top + 4; y < box.bottom; y += 4) {
+            for (let x = box.right - 8; x > box.left + 8; x -= 8) {
+              const at = document.elementFromPoint(x, y);
+              const control = at?.closest('a, button, input, textarea, [contenteditable], [role=button]');
+              if (row.contains(at) && !row.contains(control)) return { point: { x, y } };
+              if (hits.length < 6) hits.push(at?.outerHTML.slice(0, 180));
+            }
+          }
+          return { box: box.toJSON(), hits, html: row.outerHTML.slice(0,400) };
+        });
+        assert.ok(aim.point, JSON.stringify(aim));
+        const { x, y } = aim.point;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - 80, y + 35, { steps: 8 });
+        await page.mouse.up();
+        const separate = page.locator(`[data-window-message="${member}"]`);
+        await separate.waitFor();
+        await windowEntry(member).waitFor({ state: 'detached' });
+        assert.equal(await page.locator(`[data-floating-entry][data-id="${member}"]`).count(), 1);
+        await separate.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+        await windowEntry(member).waitFor({ state: 'attached' });
+        await page.reload();
+        await panel.waitFor();
+        await windowEntry(member).waitFor({ state: 'attached' });
+        committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.join',
+          message_id: member, operation_id: '817-split-note', args: { into: null } }));
+        await windowEntry(member).waitFor({ state: 'detached' });
+        await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+        await panel.waitFor({ state: 'detached' });
+      }
       results.push({ width, ask: true, latest: true, selfCoverLatest: true,
-        changingAsk: true, coverlessPop: false, mixedInput: !phone });
+        changingAsk: true, coverlessPop: !phone, mixedInput: !phone });
       await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
       console.log(width + ': dossier Reply and Pop out checks passed');
     } finally { await browser.close(); }
