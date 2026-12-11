@@ -1451,6 +1451,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     text-align: center;
     pointer-events: none;
   }
+  [data-rails]:where([data-highlight=red]) #main #rail-open .outcome-light { color: #1b1404; }
   [data-rails] #main #rail-open .outcome-light::before { content: attr(data-count); }
   [data-rails] #main #rail-open .unread-count {
     position: absolute;

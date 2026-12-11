@@ -3308,7 +3308,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         return h.highlight === name && h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
       }, `the outcome home shows its ${name} waiting badge`);
       assert.equal(seen.waitFill, seen.railWaitFill, `${name} matches the waiting light in the rail`);
-      assert.equal(seen.waitInk, name === 'red' ? 'rgb(255, 255, 255)' : 'rgb(27, 20, 4)', `${name} uses its Highlight ink`);
+      assert.equal(seen.waitInk, 'rgb(27, 20, 4)', `${name} has legible waiting badge digits`);
       observations.push({ name: 'phone outline waiting badge', highlight: name, fill: seen.waitFill, ink: seen.waitInk });
       if (name === 'butter' || name === 'red' || name === 'white') await shot(swatch, `rail-head-workspace-waiting-${name}`);
       assert.deepEqual(swatch.errors, []);
