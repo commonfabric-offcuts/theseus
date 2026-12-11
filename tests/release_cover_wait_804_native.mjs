@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output] = process.argv.slice(2);
+const [output, mode] = process.argv.slice(2);
+const itemPayload = mode === 'item-payload';
 await mkdir(output, { recursive: true });
 const receipts = [];
 for (const [label, engine, width, colorScheme] of [
@@ -20,7 +21,9 @@ for (const [label, engine, width, colorScheme] of [
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
-    const seed = await fixture.control({ method: 'release-cover-wait', accepted: label.endsWith('dark') });
+    const seed = await fixture.control({
+      method: 'release-cover-wait', accepted: label.endsWith('dark'), item_payload: itemPayload,
+    });
     const page = await browser.newPage({ viewport: { width, height: 844 }, colorScheme,
       hasTouch: width < 400, reducedMotion: 'reduce' });
     const errors = [];
@@ -33,6 +36,9 @@ for (const [label, engine, width, colorScheme] of [
     await live.waitFor({ timeout: 15000 });
     assert.equal(await live.getAttribute('href'), `?topic=${seed.release_topic}&message=${seed.card}`);
     assert.equal(await delivery.getByText('Print edition in Release 9').count(), 1);
+    if (itemPayload) {
+      assert.equal(await delivery.getByRole('link', { name: 'Print edition in Release 9' }).getAttribute('href'), seed.delivery_link);
+    }
     assert.equal(await delivery.getByRole('button', { name: 'Accept', exact: true }).count(), 0);
     assert.equal(await delivery.getByText(/Accepted/).count(), Number(label.endsWith('dark')));
     const statusBox = await live.boundingBox();
