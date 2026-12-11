@@ -10913,24 +10913,24 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const member = showing.gridMember;
     showing.gridMember = null;
     if (!page.focusAgent(member) && !page.topicRoster.focusChoice(member))
-      page.back.focus({ preventScroll: true });
+      page.backTarget().focus({ preventScroll: true });
   };
   showing.refresh = followTeamCommits({ load: async () => {
     const loaded = await page.load();
     if (loaded) {
       showing.directMember = null;
       page.topicRoster?.paintFirst();
-      if (document.activeElement === page.back) showing.focusGridMember();
+      if (document.activeElement === page.backTarget()) showing.focusGridMember();
       else showing.gridMember = null;
     }
     if (current() && showing.day && (loaded || !page.answer)) await showing.day.load(page.answer?.items.find(row =>
       row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
     return loaded;
   }, live, onError: failed });
-  page.back.focus({ preventScroll: true });
+  page.backTarget().focus({ preventScroll: true });
   await showing.refresh.refresh();
   if (outside && current() && page.answer) {
-    if (document.activeElement === page.back) page.topicRoster.focus();
+    if (document.activeElement === page.backTarget()) page.topicRoster.focus();
     void page.showOutside(true);
   }
   if (creation && current()) await page.openCreation();

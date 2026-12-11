@@ -148,6 +148,15 @@ for (const width of [1280, 390, 320]) {
       await page.close();
       page = null;
     }
+    await open(origin + '/?topic=add-crowd-4');
+    await press(page.getByRole('button', { name: 'Add to this topic', exact: true }));
+    await press(page.getByRole('button', { name: 'Someone else? All agents ›', exact: true }));
+    const gallery = page.locator('.topic-agents-list .team-grid');
+    await gallery.waitFor();
+    await page.locator('.topic-agent-roster button:focus').waitFor();
+    await page.close();
+    page = null;
+
     const readonly = await reader.control({ method: 'ready' });
     await open(readonly.origin + '/?topic=t1');
     const readonlyRoster = page.locator('.topic-header-roster');

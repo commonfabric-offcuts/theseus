@@ -107,7 +107,7 @@ export class TopicAgentRoster {
   }
 
   focus() {
-    (this.other.hidden ? this.page.back : this.other).focus({ preventScroll: true });
+    (this.other.hidden ? this.page.backTarget() : this.other).focus({ preventScroll: true });
   }
 
   focusChoice(member) {
