@@ -10834,6 +10834,10 @@ async function openForYouWindow() {
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
+    readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
+    watchSourceChanges: changed => shell.follow({
+      messageEdited: changed, filesChanged: id => { if (id === null) changed(null); },
+    }),
     boundary: () => {
       const inline = $('inline-composer'), column = $('messages');
       const box = inline.getBoundingClientRect();
