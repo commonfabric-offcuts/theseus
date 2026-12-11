@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ from aim_next.cli_outcome import PipelineVerbs
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools' / 'landing'))
 import cleanup_released_work as cleanup  # noqa: E402
 import test_landing_kit as kit_fixture  # noqa: E402
+import test_recovery_activation  # noqa: E402
 
 
 class ReleasedWork(unittest.TestCase):
@@ -597,7 +599,8 @@ class PublishedWork(kit_fixture.Seat):
             'print("verified published release fixture")\n')
         binding = {'instance_id': 'landing-fixture', 'actor_id': 'tester'}
         releases = [
-            {'release': number, 'items': [item], 'source': 'deploy', 'commit': head}
+            {'release': number, 'items': [item], 'source': 'deploy', 'commit': head,
+             'evidence': str(Path(self.settings['work']) / f'{item}-land' / 'deploy')}
             for number, item in [*releases_ahead, (9, 1300)]
         ]
         (live / 'bin' / 'aim-next').write_text(
@@ -643,6 +646,88 @@ class PublishedWork(kit_fixture.Seat):
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         latest = json.loads((seat_work / '.released-work.jsonl').read_text().splitlines()[-1])
         self.assertEqual(latest['disk-freed'], reading)
+
+    def test_publication_finishes_cleanup_when_the_backup_mount_is_detached(self):
+        folder, attempt, checkout, _, seat_work = self.published_fixture(releases_ahead=((10, 1301),))
+        shutil.copyfile(kit_fixture.ROOT / 'tools' / 'backup_retention.py', self.kit.parent / 'backup_retention.py')
+        instance = Path(self.settings['instance'])
+        instance.mkdir()
+        volumes = self.root / 'volumes'
+        mount = volumes / 'backup-ssd'
+        backups = mount / 'backups'
+        backups.mkdir(mode=0o700, parents=True)
+        legacy = instance / 'backups' / 'pre-deploy-20261208T120000' / 'manifest.json'
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text('legacy rollback fixture')
+        mounted = self.root / 'mounted'
+        # Simulate mount state only in the isolated copy of the landing kit.
+        config_path = self.kit / 'config.py'
+        config_source = config_path.read_text()
+        config_path.write_text(
+            config_source.replace("volumes = Path('/Volumes')", f'volumes = Path({str(volumes)!r})', 1)
+                         .replace('if not os.path.ismount(mount):', f'if not Path({str(mounted)!r}).exists():', 1))
+        deploy = Path(self.settings['coordinator']) / 'deploy-trains.json'
+        deploy.write_text(json.dumps({'instance': str(instance), 'backup_root': str(backups)}))
+        source = test_recovery_activation.RecoveryActivationCase(methodName='runTest')
+        self.addCleanup(source.doCleanups)
+        source.setUp()
+
+        def write_bundles(landing, item, day):
+            premerge = source.backup(name=backups / f'pre-merge-{item}-202612{day:02}T120000')
+            rollback = source.backup(name=backups / f'pre-deploy-202612{day:02}T120000')
+            (landing / 'BACKUP-VERIFIED.json').write_text(json.dumps(dict(premerge, verified=True)))
+            (landing / 'deploy').mkdir()
+            (landing / 'deploy' / '04-backup.json').write_text(json.dumps({
+                'exit': 0, 'path': rollback['bundle_path'], 'stdout': json.dumps(rollback),
+            }))
+            return Path(premerge['bundle_path']), Path(rollback['bundle_path'])
+
+        live_head = cleanup.command(['git', '-C', self.settings['live'], 'rev-parse', 'HEAD']).strip()
+        (self.kit / 'verify_published_release.py').write_text(
+            'import json, sys\nfrom pathlib import Path\n'
+            "proof = {'instance_id': 'landing-fixture', 'items': [int(sys.argv[2])], "
+            f"'release': int(sys.argv[3]), 'commit': {live_head!r}}}\n"
+            'Path(sys.argv[4]).write_text(json.dumps(proof))\n'
+            'print("verified published release fixture")\n')
+        premerge, rollback = write_bundles(folder, 1300, 9)
+
+        result = self.run_kit('publish.sh', '1300', attempt)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        phases, = folder.glob('publish-*/phases.txt')
+        self.assertEqual(phases.read_text().splitlines()[-2:], ['verify exit 0', 'cleanup exit 0'])
+        self.assertFalse(checkout.exists())
+        record = json.loads((seat_work / '.released-work.jsonl').read_text())
+        self.assertEqual(record['disk-freed']['release'], 9)
+        self.assertEqual(record['backups']['retained'], [
+            {'path': str(backups), 'reason': f'SSD not attached: {mount}'},
+        ])
+        self.assertTrue(premerge.is_dir())
+        self.assertTrue(rollback.is_dir())
+        self.assertEqual(legacy.read_text(), 'legacy rollback fixture')
+
+        mounted.touch()
+        following = self.folder('1301')
+        spec_path = following / 'SPEC.json'
+        spec_path.write_text(json.dumps(dict(json.loads(spec_path.read_text()), release=10)))
+        (Path(self.settings['posts']) / 'release-10.post.txt').write_text('Evidence: synthetic\n')
+        following_attempt = following / 'attempts' / '1'
+        following_attempt.mkdir(parents=True)
+        (following_attempt / 'land.exit').write_text('0\n')
+        _, newest_rollback = write_bundles(following, 1301, 10)
+        attached = self.run_kit('publish.sh', '1301', following_attempt)
+
+        cleanup_log = ''.join(path.read_text() for path in following.glob('publish-*/cleanup.out'))
+        self.assertEqual(attached.returncode, 0, attached.stdout + attached.stderr + cleanup_log)
+        record = json.loads((seat_work / '.released-work.jsonl').read_text().splitlines()[-1])
+        self.assertEqual(record['disk-freed']['release'], 10)
+        self.assertEqual(record['backups']['rollback'], str(newest_rollback))
+        self.assertIn(str(premerge), record['backups']['removed'])
+        self.assertFalse(premerge.exists())
+        self.assertTrue((folder / 'PREMERGE-MANIFEST.json').is_file())
+        self.assertTrue(rollback.is_dir())
+        self.assertTrue(newest_rollback.is_dir())
+        self.assertEqual(legacy.read_text(), 'legacy rollback fixture')
 
     def test_a_landing_without_optional_cleanup_roots_still_records_disk_space(self):
         _, attempt, checkout, _, _ = self.published_fixture()

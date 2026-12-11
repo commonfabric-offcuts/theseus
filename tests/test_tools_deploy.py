@@ -22,7 +22,7 @@ from unittest import mock
 from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
 from aim_next.profile import profile_bytes
-from tools import deploy, known_reds, release_check, releases
+from tools import ci_known_reds, deploy, known_reds, release_check, releases
 import test_agent_cli
 from test_pipeline_steering import PipelineCase
 import test_targets
@@ -798,6 +798,28 @@ class Restarting(DeployCase):
 
 
 class FullDeploy(Restarting):
+    def test_predeploy_uses_the_configured_directory_and_records_the_actual_path(self):
+        root = self.instance.parent.resolve() / 'ssd-backups'
+        self.config = self.config._replace(backup_root=str(root))
+        host = FakeHost(self.config)
+        self.run_deploy(host)
+        receipt = ci_known_reds.read_json(self.evidence / '04-backup-admission.json')
+        recorded = ci_known_reds.read_json(self.evidence / '04-backup.json')
+        self.assertEqual(receipt['backup_directory'], str(root))
+        self.assertEqual(Path(recorded['path']).parent, root)
+        self.assertIn(repr(recorded['path']), host.ran('-c')[0][-1])
+        self.assertFalse((self.instance / 'backups').exists())
+
+    def test_predeploy_missing_ssd_refuses_before_backup_or_stop(self):
+        self.config = self.config._replace(backup_root='/Volumes/theseus-unmounted-test-volume/backups')
+        host = FakeHost(self.config)
+        with mock.patch.object(deploy.landing_config.os.path, 'ismount', return_value=False):
+            with self.assertRaisesRegex(deploy.Refused, 'SSD not attached'):
+                self.run_deploy(host)
+        self.assertEqual(self.kills, [])
+        self.assertEqual(host.ran('-c'), [])
+        self.assertEqual(host.ran('merge'), [])
+
     def test_predeploy_refuses_when_the_profile_database_exceeds_the_space_floor(self):
         database = self.instance / "workspace.sqlite3"
         with database.open("wb") as stream:
@@ -805,14 +827,14 @@ class FullDeploy(Restarting):
         self.assertFalse((self.instance / "data.sqlite3").exists())
         self.server_database(database)
         with mock.patch.object(deploy.backup_space.shutil, "disk_usage",
-                               return_value=SimpleNamespace(free=49_000_000_000)), \
+                               return_value=SimpleNamespace(free=42_000_000_000)), \
                 mock.patch.object(deploy.backup_space, "landing_settings", return_value=None), \
                 mock.patch.object(deploy.backup_space.host_work, "sweep_test_temp", return_value={}) as prune, \
                 mock.patch.object(deploy, "take_backup", side_effect=AssertionError("must refuse before the backup")):
             with self.assertRaisesRegex(deploy.Refused, "Backup disk guard"):
                 self.run_deploy(FakeHost(self.config))
         receipt = json.loads((self.evidence / "04-backup-admission.json").read_text())
-        self.assertEqual(receipt["projected_free"], 46_000_000_000)
+        self.assertEqual(receipt["projected_free"], 39_000_000_000)
         self.assertIn(str(database.resolve()), receipt["largest_folders_bytes"])
         self.assertEqual(self.kills, [])
         prune.assert_called_once_with(self.instance.resolve())
@@ -924,6 +946,49 @@ class FullDeploy(Restarting):
                     self.assertEqual(deploy.settle_mail_watcher(self.config, plan), dict(expected, status=after))
                     self.assertEqual(restart.call_count, int(before == 'pending'))
                 self.assertEqual(json.loads(path.read_text()), dict(expected, status=after))
+
+    def test_direct_deploy_defers_ssd_retirement_without_verified_publication(self):
+        from aim_next import backup
+        from test_recovery_activation import RecoveryActivationCase
+
+        root = self.instance.parent.resolve() / 'ssd-backups'
+        root.mkdir(mode=0o700)
+        self.config = self.config._replace(release_branch='release/fixture', backup_root=str(root))
+        fixture = RecoveryActivationCase(methodName='runTest')
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        # Release order is older, predecessor, damaged, then this deploy.
+        # A clock correction makes the predecessor's folder sort earliest.
+        older = fixture.backup(name=root / 'pre-deploy-20990101T120000')
+        prior = fixture.backup(name=root / 'pre-deploy-20000101T110000')
+        damaged = fixture.backup(name=root / 'pre-deploy-20990101T130000')
+        corrupt = Path(damaged['bundle_path'])
+        (corrupt / 'data.sqlite3').write_bytes(b'damaged after the manifest was published')
+        backup.read_manifest(corrupt, require_writer_record=True)
+        with self.assertRaises(backup.RecoveryError):
+            backup.inspect(str(corrupt), expected_digest=damaged['bundle_digest'])
+        fresh = []
+
+        def take(_config, destination, verify, candidate=None, *, database=None):
+            self.assertTrue(verify)
+            if candidate is not None:
+                return subprocess.CompletedProcess([], 0, '{"skip":"schema_change"}', '')
+            made = fixture.backup(name=destination)
+            fresh.append(made)
+            return subprocess.CompletedProcess([], 0, json.dumps(made), '')
+
+        with mock.patch.object(deploy, 'take_backup', take), \
+                mock.patch.object(deploy, 'publish_release_branch') as publish:
+            self.run_deploy(FakeHost(self.config))
+        publish.assert_called_once()
+        receipt = ci_known_reds.read_json(self.evidence / '13-backup-retention.json')
+        self.assertEqual(receipt['removed'], [])
+        self.assertEqual(receipt['deferred'], 'verified publication receipts are required for SSD backup retirement')
+        self.assertTrue(corrupt.is_dir())
+        self.assertEqual(len(fresh), 1)
+        for recorded in (older, prior, *fresh):
+            self.assertEqual(Path(recorded['bundle_path']).parent, root)
+            backup.inspect(recorded['bundle_path'], expected_digest=recorded['bundle_digest'])
 
     def test_a_verified_deploy_records_retention_after_the_release_branch_step(self):
         self.config = self.config._replace(release_branch='release/fixture')
@@ -3106,6 +3171,48 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             with self.assertRaisesRegex(deploy.Refused, "different tools"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
 
+    def test_preparation_starts_only_after_the_identical_speed_gate_readings(self):
+        class ReachedBackup(Exception):
+            pass
+
+        timing = speed_checks.definitions()[0]
+        values = {timing["source"]: [100, 110, 120]}
+        report = self.pair(values, values)
+        view = dict(live_view(), checks=[timing], readings={})
+        events = []
+
+        def measure(*args, **kwargs):
+            events.append("speed")
+            return report
+
+        def prepare():
+            self.assertTrue((self.evidence / "02-run.json").is_file())
+            events.append("prepare")
+
+        def backup(*args, **kwargs):
+            events.append("backup")
+            raise ReachedBackup
+
+        readings = []
+        for hook in (None, prepare):
+            self.evidence = self.evidence.with_name("with-preparation" if hook else "without-preparation")
+            host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+            with mock.patch.object(deploy, "take_train", return_value={"live": HEAD, "items": []}), \
+                    mock.patch.object(deploy, "admit", return_value={}), \
+                    mock.patch.object(deploy, "run", host), \
+                    mock.patch.object(deploy.os, "kill", side_effect=AssertionError("cannot stop a live process")), \
+                    mock.patch.object(deploy, "backup_database", side_effect=backup), \
+                    mock.patch.object(deploy, "release_plan", return_value=({"release": 20}, [], [], None)), \
+                    mock.patch.object(deploy.releases, "train_measurements", return_value={}), \
+                    mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                    mock.patch.object(deploy.release_speed, "measure", side_effect=measure):
+                with self.assertRaises(ReachedBackup):
+                    deploy.deploy(self.config, SHA, self.evidence, None, False, train={}, after_checks=hook)
+            readings.append(host.recorded_runs[0]["readings"])
+        self.assertEqual(events, ["speed", "backup", "speed", "prepare", "backup"])
+        self.assertEqual(readings[0], readings[1])
+        self.assertEqual(readings[1][0]["detail"]["runs"], [100, 110, 120])
+
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
         at = "2026-11-07T05:00:00-08:00"
@@ -3123,7 +3230,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
                 mock.patch.object(deploy.release_speed, "measure", return_value=speed) as compare:
             with self.assertRaisesRegex(deploy.Refused, "got worse in every run"):
-                deploy.deploy(self.config, SHA, self.evidence, None, False, train={})
+                deploy.deploy(self.config, SHA, self.evidence, None, False, train={},
+                              after_checks=mock.Mock(side_effect=AssertionError("cannot prepare on a held release")))
             self.assertEqual(compare.call_args.args[:3], (self.config.live, HEAD, SHA))
             self.assertEqual(compare.call_count, 2)
         [run] = host.recorded_runs
