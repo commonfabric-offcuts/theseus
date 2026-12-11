@@ -127,8 +127,9 @@ fenced on the move's own answer, as on a loaded root.
 
 Archive and stars are personal and independent. Archive accepts a dossier
 with a starred message. Starring or unstarring an archived message leaves
-the saved boundary and its revision alone. A newer visible reply and an
-explicit Bring back still return the dossier under the existing rules.
+the saved boundary and its revision alone. A newer visible message that names
+the reader or answers one of their messages returns the dossier. The reader
+can also choose Bring back to return it.
 
 Core positions include the reader's visible starred message IDs for the
 dossier, including messages outside the loaded page. In a topic, an archive

@@ -218,7 +218,7 @@ try {
       }
       if (attempt === 4) {
         const reply = await control({ method: 'agent_message', topic_id, sender: agent,
-          operation_id: topic_id + '-late-reply', reply_to: root.message_id,
+          operation_id: topic_id + '-late-reply', reply_to: root.message_id, addressees: [actor],
           reply_without_quote: 'A reply arriving after the Archive selection read.', body: 'A late field report.' });
         assert.equal(reply.status, 'committed', JSON.stringify(reply));
         lateReply = reply.result;

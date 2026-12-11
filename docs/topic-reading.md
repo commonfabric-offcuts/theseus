@@ -639,8 +639,9 @@ archive boundary as the feed. `counts.open` is the feed total and
 dossiers kept outside the feed. An archived dossier with a reader's star
 is kept, as is a dossier hidden by that reader's aside act with
 `keep: true`. When no dossiers are kept, the rail uses `counts.open`.
-The hidden dossier returns at the existing archive boundary when a newer
-eligible message by someone else arrives.
+For a person, a closed or archived dossier returns when a newer message from
+someone else names the reader or replies to one of their messages. Other
+messages leave it in place. The row follows the usual New rules.
 Joined-away roots and trashed dossiers do not contribute.
 `topic_dossier_counts {topic_id}`
 refreshes these exact counts without reading previews. Core visits indexed
