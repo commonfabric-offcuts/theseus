@@ -160,10 +160,10 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
-import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
-import { newestNew } from './stack-order.mjs';
+import { newestNew, rowFolded } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -3728,6 +3728,7 @@ function feedOf() {
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
+    floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
       const place = activeWritingPlace();
       return place?.body ? null : writtenMessageId(place);
@@ -6124,7 +6125,8 @@ async function editMessageInCard(id, point = null) {
     host.setAttribute('aria-label', 'Edit your message');
     keepListAnchor(() => {
       const entry = messageEntries.get(id);
-      if (!messageWindows?.isMoved(id) && !revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
+      if (messageWindows?.isMoved(id)) messageWindows.sync();
+      else if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
       card = opened(messageEntries.get(id));
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
@@ -8494,6 +8496,7 @@ async function initialize() {
       captureDossierSend, sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
     changed: id => {
       messageWindows?.writingChanged(id);
+      if (id && messageWindows?.isMoved(id)) messageWindows.sync();
       forYouWindow?.replyChanged(id);
       const feed = stackFeed;
       // The Fold action arranges immediately after keeping its draft. Other
@@ -8634,7 +8637,7 @@ async function initialize() {
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
         if (entry?.isConnected && views.messages.has(id)) observeReadEntry(entry);
-        stackFeed?.state.peeked.add(id);
+        if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
       load: ({ id, dossier, cursor, named, current: stillOpen }) => {
@@ -8652,6 +8655,39 @@ async function initialize() {
         placeDesignedCard(card);
         paintCardAuthor(card.querySelector(':scope > .message-author'), item);
       },
+      paintFold: (entry, item) => {
+        const feed = feedOf(), card = cardIn(entry);
+        const shown = { ...item, acts: feed.actsOf(item.id, item) };
+        const starred = String(Boolean(shown.acts?.starred));
+        if (card.dataset.starred !== starred) card.dataset.starred = starred;
+        feed.paintStar(card.querySelector(':scope > .message-author'), shown);
+        const folded = !cardReplies.shown(item.id) && messageEdit?.id !== item.id &&
+          rowFolded(shown, { peeked: each => feed.state.peeked.has(each.id) });
+        paintFloatingFolded(entry, shown, folded, {
+          nameOf: id => id === bootstrap.actor ? 'You' : displayActor(id),
+          doc: document,
+        });
+        feed.paintFoldedThumb(card, shown);
+      },
+      foldMessage: (id, options) => {
+        const item = feedMessages().get(id);
+        if (current() && item) return feedOf().toggleFold(item, options);
+      },
+      peekMessage: id => {
+        if (stackFeed?.actsOf(id)?.folded && !stackFeed.state.peeked.has(id)) {
+          stackFeed.state.peeked.add(id);
+          messageWindows?.sync();
+        }
+      },
+      starredFoldDrag: (id, card) => {
+        const item = feedMessages().get(id);
+        return current() && item ? feedOf().starredDrag(item, null, card) : null;
+      },
+      clearStarredFold: scope => {
+        const row = stackFeed?.starredFoldFeedback?.active?.row;
+        if (row && (!scope || scope.contains(row))) stackFeed.starredFoldFeedback.clear();
+      },
+      undo: () => current() && Boolean(stackFeed?.undo()),
       paintAgentPill: wireWindowAgentPill,
       closeAgentCard: closeWindowAgentCard,
     });

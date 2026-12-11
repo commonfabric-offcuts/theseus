@@ -493,6 +493,7 @@ export class MessageMenu {
   // its light and keyboard actions. Only new shows messages outside the folder.
   barless(entry = this.lit) {
     const card = entry && cardIn(entry), section = card?.closest('.reply-stack');
+    if (card?.closest('.message-window') && card.dataset.folded === 'true') return true;
     if (!section || card.closest('.only-new')) return false;
     if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
     return card.classList.contains('stack-head-card') && section.dataset.headOpen === 'false';
@@ -582,7 +583,7 @@ export class MessageMenu {
     return width;
   }
   cardEntries() {
-    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]') ?? [])];
+    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
   paint() {
