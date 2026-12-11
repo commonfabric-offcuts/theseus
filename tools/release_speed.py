@@ -406,7 +406,8 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
                                            **{key: copied["speed_seed"][key] for key in ("boards", "pair_ms")}}
                 if not differences:
                     detail["qualification_proof"] = proof
-            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError,
+                    release_check.Refused) as error:
                 detail["qualification"] = {"status": "unavailable", "reason": str(error)}
         detail["elapsed_ms"] = elapsed_ms(started)
     return result

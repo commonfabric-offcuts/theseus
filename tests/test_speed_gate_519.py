@@ -533,12 +533,15 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                                            for side in ("base", "candidate")}}}
         seeds = mock.Mock()
         seeds.proof.return_value = None
-        with patch.object(release_speed, "measure", side_effect=[first, subprocess.TimeoutExpired("probe", 1)]) as measure, \
-                patch.object(release_speed, "runtime_trees", return_value={"web": "same"}):
-            result = release_speed.confirm(Path("."), "base", "candidate", Path("test-evidence"), [check], seeds=seeds)
-        self.assertEqual(measure.call_count, 2)
-        self.assertEqual(result["speed_seed"]["qualification"]["status"], "unavailable")
-        self.assertNotIn("qualification_proof", result["speed_seed"])
+        failures = (subprocess.TimeoutExpired("probe", 1), release_speed.release_check.Refused("Browser unavailable"))
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__), \
+                    patch.object(release_speed, "measure", side_effect=[deepcopy(first), failure]) as measure, \
+                    patch.object(release_speed, "runtime_trees", return_value={"web": "same"}):
+                result = release_speed.confirm(Path("."), "base", "candidate", Path("test-evidence"), [check], seeds=seeds)
+            self.assertEqual(measure.call_count, 2)
+            self.assertEqual(result["speed_seed"]["qualification"]["status"], "unavailable")
+            self.assertNotIn("qualification_proof", result["speed_seed"])
 
     def test_a_damaged_retained_seed_falls_back_to_fresh_boards(self):
         with TemporaryDirectory(prefix="speed-seed-miss-") as folder:
