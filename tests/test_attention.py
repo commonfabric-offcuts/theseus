@@ -537,6 +537,76 @@ class AttentionCase(AgentLoopCase):
         self.assertEqual(self.counts(reader)[0]["t-other2"], (0, 0))
         self.assertEqual(self.counts(reader)[0]["t-reader"], (0, 0))
 
+    def test_directed_reads_stay_bounded_with_unrelated_agent_work_moves_removals_and_quiet_history(self):
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        def post(body, actor="agent-a", topic="t1", **args):
+            fields = post_fields(self, actor, dict(body=body, topic=topic, **args))
+            fields.pop("topic", None)
+            return self.committed(self.post(topic=topic, actor=actor, **fields))["message_id"]
+
+        my_root = post("Reader dossier", actor=reader)
+        mid = post("Intermediate reply", reply_to=my_root, actor="owner")
+        deep = post("Deep reply in reader dossier", reply_to=mid, actor="agent-b")
+        other_root = post("Quiet dossier")
+
+        page = lambda: self.store.view(reader, "workspace_topics", {"workspace_id": "w1", "limit": 1})
+        unread_line = lambda: self.store.view(reader, "topic_unread", {"topic_id": "t1"})
+        res_page_before, page_steps_before = self.measured(page)
+        res_line_before, line_steps_before = self.measured(unread_line)
+        self.assertEqual(res_page_before["items"][0]["unread"], 2)
+        self.assertEqual(res_line_before["oldest_unread"]["id"], mid)
+
+        # Populate thousands of unrelated pending agent deliveries (unjoined_for_reader IS NULL),
+        # unrelated dossier_moves, unrelated message_removals, and quiet pending human deliveries in t1.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO workspaces VALUES ('w-bulk','owner','Bulk','',NULL,0)")
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t-bulk-a','w-bulk','A','owner',0)")
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t-bulk-b','w-bulk','B','owner',0)")
+            db.execute("INSERT INTO delivery_groups(id,recipient_id,kind,topic_id,participant_epoch,active,pending_count,first_pending_seq) "
+                       "VALUES (9001,'agent-a','subscription','t-bulk-a',1,1,2000,1)")
+            reader_group = db.execute(
+                "SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id='t1' AND active=1",
+                (reader,)).fetchone()[0]
+            for n in range(1500):
+                mid_bulk = f"m-bulk-{n}"
+                db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id,sent_ms) "
+                           "VALUES (?,'t-bulk-a','owner','bulk','[]','[]','[]',NULL,?,1)", (mid_bulk, f"op-b-{n}"))
+                db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,unjoined_for_reader) "
+                           "VALUES (?,?,'agent-a',9001,'t-bulk-a','pending',1,NULL)", (f"d-ag-{n}", mid_bulk))
+                if n < 500:
+                    db.execute("INSERT INTO dossier_moves(root_id,from_topic_id,topic_id,actor_id,operation_id,revision,at_ms) "
+                               "VALUES (?,'t-bulk-a','t-bulk-b','owner',?,1,1)", (mid_bulk, f"op-mv-{n}"))
+                    db.execute("INSERT INTO message_removals(message_id,kind,by,at_ms,operation_id) "
+                               "VALUES (?,'retracted','owner',1,?)", (mid_bulk, f"op-rm-{n}"))
+                mid_quiet = f"m-quiet-{n}"
+                parent_quiet = other_root if n == 0 else f"m-quiet-{n - 1}"
+                db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id,sent_ms) "
+                           "VALUES (?,'t1','agent-a','quiet','[]','[]','[]',?,?,1)", (mid_quiet, parent_quiet, f"op-q-{n}"))
+                db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,unjoined_for_reader) "
+                           "VALUES (?,?,?,?,'t1','pending',1,0)", (f"d-q-{n}", mid_quiet, reader, reader_group))
+            db.execute("UPDATE delivery_groups SET pending_count=pending_count+1500 WHERE id=?", (reader_group,))
+
+        res_page_after, page_steps_after = self.measured(page)
+        res_line_after, line_steps_after = self.measured(unread_line)
+        self.assertEqual(res_page_after["items"][0]["unread"], 2)
+        self.assertEqual(res_line_after["oldest_unread"]["id"], mid)
+        self.assertLess(page_steps_after, page_steps_before + 300, (page_steps_before, page_steps_after))
+        self.assertLess(line_steps_after, line_steps_before + 300, (line_steps_before, line_steps_after))
+
+        # Raw-SQL force-unsending an ancestor with replies fires unsent_reply_ancestry and severs deep's ancestry.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE deliveries SET state='cancelled' WHERE message_id=?", (mid,))
+            db.execute("INSERT INTO message_removals(message_id,kind,by,at_ms,operation_id) VALUES (?,'unsent','owner',2,'op-force-unsend')",
+                       (mid,))
+        self.assertEqual(self.counts(reader)[0]["t1"], (0, 0))
+        self.assertIsNone(self.store.view(reader, "topic_unread", {"topic_id": "t1"})["oldest_unread"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -208,9 +208,14 @@ DIRECTED_DELIVERY_FRESH = [
     "CREATE INDEX pending_directed_group_deliveries ON deliveries(group_id,seq) WHERE state='pending' AND unjoined_for_reader=1",
     "CREATE INDEX pending_unscored_group_deliveries ON deliveries(group_id) WHERE state='pending' AND unjoined_for_reader IS NULL",
     "CREATE INDEX topic_join_acts ON message_acts(topic_id) WHERE kind='join'",
+    "CREATE TRIGGER unsent_reply_ancestry AFTER INSERT ON message_removals "
+    "WHEN NEW.kind='unsent' AND EXISTS (SELECT 1 FROM messages INDEXED BY message_reply_links WHERE reply_to=NEW.message_id) "
+    "BEGIN UPDATE deliveries SET unjoined_for_reader=NULL "
+    "WHERE topic_id=(SELECT topic_id FROM messages WHERE id=NEW.message_id) AND unjoined_for_reader IS NOT NULL; END",
 ]
 DIRECTED_DELIVERY_UP = [DIRECTED_DELIVERY_FRESH[0], backfill_directed_deliveries] + DIRECTED_DELIVERY_FRESH[1:]
 DIRECTED_DELIVERY_DOWN = (
+    "DROP TRIGGER unsent_reply_ancestry",
     "DROP INDEX topic_join_acts",
     "DROP INDEX pending_unscored_group_deliveries",
     "DROP INDEX pending_directed_group_deliveries",
@@ -481,22 +486,17 @@ class Delivery:
             sent_to_reader = sent_to_person("g.recipient_id", creator="g.creator_id", parent="p",
                                            simple_ancestry=unjoined, starter_test=starter_test)
             exact = db.execute(
-                "WITH unsent_topics AS MATERIALIZED ("
-                " SELECT DISTINCT rm.topic_id FROM message_removals r"
-                " CROSS JOIN messages rm ON rm.id=r.message_id WHERE r.kind='unsent'), "
-                "moved_topics AS MATERIALIZED ("
-                " SELECT from_topic_id AS topic_id FROM dossier_moves"
-                " UNION SELECT topic_id FROM dossier_moves), "
-                "unscored_groups AS MATERIALIZED ("
-                " SELECT DISTINCT group_id FROM deliveries INDEXED BY pending_unscored_group_deliveries"
-                " WHERE state='pending' AND unjoined_for_reader IS NULL), "
-                "listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
-                " t.workspace_id,t.creator_id,EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_join_acts "
-                " WHERE a.topic_id=t.id AND a.kind='join') AS has_joins,"
-                " (t.id IN (SELECT topic_id FROM unsent_topics)"
-                "  OR t.id IN (SELECT topic_id FROM moved_topics)"
-                "  OR g.id IN (SELECT group_id FROM unscored_groups)"
-                " ) AS needs_live_ancestry " + listeners + "), "
+                "WITH listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
+                " t.workspace_id,t.creator_id,"
+                " CASE WHEN t.creator_id=g.recipient_id THEN 0"
+                "      ELSE EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_join_acts "
+                "                   WHERE a.topic_id=t.id AND a.kind='join') END AS has_joins,"
+                " CASE WHEN t.creator_id=g.recipient_id THEN 0"
+                "      ELSE (EXISTS (SELECT 1 FROM dossier_moves mv INDEXED BY moves_from_topic WHERE mv.from_topic_id=t.id)"
+                "            OR EXISTS (SELECT 1 FROM dossier_moves mv INDEXED BY moves_to_topic WHERE mv.topic_id=t.id)"
+                "            OR EXISTS (SELECT 1 FROM deliveries u INDEXED BY pending_unscored_group_deliveries"
+                "                       WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL))"
+                "      END AS needs_live_ancestry " + listeners + "), "
                 "qualified AS MATERIALIZED ("
                 " SELECT g.topic_id,g.workspace_id,m.id," + sent_to_reader + " AS eligible "
                 " FROM listeners g CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
@@ -569,11 +569,34 @@ class Delivery:
         out (on the actor's own messages, or on a message a delivery above
         counts already); the topic's history and other topics are never read."""
         groups = unread_groups(db, actor, topic_id)
-        delivery = unread_delivery("d.recipient_id", human=self._actor_kind(db, actor) == "human")
-        rows = [db.execute("SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_group_topic_deliveries "
-                           "CROSS JOIN messages m ON m.id=d.message_id "
-                           "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending'" + delivery + " ORDER BY d.seq LIMIT 1",
-                           (group, topic_id)).fetchone() for group in groups]
+        human = self._actor_kind(db, actor) == "human"
+        fast_group = None
+        if human and groups:
+            fast_row = db.execute(
+                "SELECT g.id FROM topics t CROSS JOIN delivery_groups g ON g.topic_id=t.id "
+                "WHERE t.id=? AND t.creator_id<>? AND g.recipient_id=? AND g.kind='subscription' AND g.active=1 "
+                "AND NOT EXISTS (SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=t.id AND kind='join') "
+                "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=t.id) "
+                "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=t.id) "
+                "AND NOT EXISTS (SELECT 1 FROM deliveries u INDEXED BY pending_unscored_group_deliveries "
+                "                WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL)",
+                (topic_id, actor, actor)).fetchone()
+            if fast_row is not None:
+                fast_group = fast_row[0]
+        delivery = unread_delivery("d.recipient_id", human=human)
+        rows = [
+            db.execute(
+                "SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_directed_group_deliveries "
+                "CROSS JOIN messages m ON m.id=d.message_id "
+                "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending' AND d.unjoined_for_reader=1 ORDER BY d.seq LIMIT 1",
+                (group, topic_id)).fetchone()
+            if group == fast_group else
+            db.execute("SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+                       "CROSS JOIN messages m ON m.id=d.message_id "
+                       "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending'" + delivery + " ORDER BY d.seq LIMIT 1",
+                       (group, topic_id)).fetchone()
+            for group in groups
+        ]
         # The marks the counts count (MARKED): one whose message a pending delivery counts already is found above.
         rows.append(db.execute("SELECT k.seq,k.message_id AS id,m.sent_ms FROM message_marks k INDEXED BY reader_marks "
                            "CROSS JOIN topics t ON t.id=k.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "

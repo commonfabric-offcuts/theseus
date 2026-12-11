@@ -718,11 +718,9 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
             "SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=? AND kind='join' LIMIT 1",
             (topic_id,)).fetchone()
         fast = simple and not db.execute(
-            "SELECT 1 WHERE EXISTS (SELECT 1 FROM message_removals r CROSS JOIN messages rm ON rm.id=r.message_id "
-            "WHERE r.kind='unsent' AND rm.topic_id=?) "
-            "OR EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=?) "
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=?) "
             "OR EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=?)",
-            (topic_id, topic_id, topic_id)).fetchone()
+            (topic_id, topic_id)).fetchone()
         fallback = sent_to_person(":actor", creator="t.creator_id", parent="p",
                                   simple_ancestry=":simple", starter_test="NULL")
         eligibility = (
