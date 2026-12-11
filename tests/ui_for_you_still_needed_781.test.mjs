@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { configureAskChoices, AskChoices } from '../web/ask-choice-controls.mjs';
 import { startAnswerFeedback, finishAnswerFeedback } from '../web/answer-feedback.mjs';
+import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { ForYouWindow } from '../web/for-you-window.mjs';
 import { escapeDocument } from './fixtures/escape_keeps_1172_dom.mjs';
 
@@ -44,6 +45,7 @@ function setupEnv(items, { reducedMotion = false, initialNow = BASE_NOW } = {}) 
     authority: () => ({ authority_id: 'a1', authority_epoch: 1 }),
   });
   configureAskChoices(() => choices);
+  configureCoverAnswers(() => ({ reactions: { answer: async () => ({ status: 'committed' }) }, changed() {} }));
 
   const layer = doc.createElement('div');
   layer.id = 'message-windows';
@@ -346,4 +348,178 @@ test('781: racing load() while for_you.check is in flight preserves receipt, ans
   await checkPromise;
   assert.equal(liveRow.querySelector('.for-you-result')?.textContent, "✓ Asked Builder if it's still needed");
 });
+
+test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer choice, or check control and carry pending retry operation_id', async t => {
+  const mkChoice = (id, sentMs) => makeAsk(id, { sentMs });
+  const mkGoAhead = (id, sentMs) => ({
+    root_id: 'root-' + id,
+    topic_id: 't1',
+    topic_title: 'Topic',
+    workspace_id: 'ws',
+    title: 'Go-ahead ' + id,
+    cover_revision: 1,
+    outcome_color: 'cobalt',
+    wait: {
+      kind: 'question',
+      actor_id: 'tony',
+      author_id: 'agent-a',
+      ask_id: id,
+      message_id: id,
+      text: 'Proceed with deploy?',
+      options: [],
+      default: null,
+      reason: 'Go-ahead required.',
+      go_ahead: true,
+      go_ahead_changed: false,
+      answer_revision: 0,
+      revision: 1,
+      sent_ms: sentMs,
+      edited_ms: null,
+      can_choose: false,
+      can_close_stale: true,
+    },
+  });
+
+  // 1. Focus Reply… on fresh (<4h) Ask -> crosses 4h -> stays on Reply… -> crosses 24h -> stays on Reply…
+  {
+    const item = mkChoice('a-focus-reply', BASE_NOW - (4 * HOUR - 50));
+    const env = setupEnv([item]);
+    t.after(() => env.fy.dispose());
+    await env.fy.load();
+    env.fy.frame.state.folded = false;
+    env.fy.paint();
+
+    const r0 = env.fy.rows.get('root-a-focus-reply');
+    r0.replyButton.focus();
+    assert.equal(env.doc.activeElement, r0.replyButton);
+
+    env.setNow(BASE_NOW + 100);
+    env.fy.redrawAgedRows();
+    const r4 = env.fy.rows.get('root-a-focus-reply');
+    assert.equal(r4.checkTier, 'outlined');
+    assert.equal(env.doc.activeElement, r4.replyButton, 'Reply… keeps focus across 4h boundary');
+    assert.notEqual(env.doc.activeElement, r4.checkControl);
+
+    env.setNow(BASE_NOW + 20 * HOUR + 200);
+    env.fy.redrawAgedRows();
+    const r24 = env.fy.rows.get('root-a-focus-reply');
+    assert.equal(r24.checkTier, 'yellow');
+    assert.equal(env.doc.activeElement, r24.replyButton, 'Reply… keeps focus across 24h boundary');
+  }
+
+  // 2. Focus an answer choice (multi-option chip and Go-ahead cover answer) across 4h and 24h boundaries
+  {
+    const choiceItem = mkChoice('a-focus-choice', BASE_NOW - (4 * HOUR - 50));
+    const goItem = mkGoAhead('a-focus-go', BASE_NOW - (4 * HOUR - 50));
+    const env = setupEnv([choiceItem, goItem]);
+    t.after(() => env.fy.dispose());
+    await env.fy.load();
+    env.fy.frame.state.folded = false;
+    env.fy.paint();
+
+    // Focus second option ('Hold') on choiceItem across 4h & 24h
+    const hold0 = [...env.fy.rows.get('root-a-focus-choice').element.querySelectorAll('.ask-choice-group button.ask-choice-chip')][1];
+    hold0.focus();
+    env.setNow(BASE_NOW + 100);
+    env.fy.redrawAgedRows();
+    const hold4 = [...env.fy.rows.get('root-a-focus-choice').element.querySelectorAll('.ask-choice-group button.ask-choice-chip')][1];
+    assert.equal(hold4.title, 'Hold');
+    assert.equal(env.doc.activeElement, hold4, 'selected option chip keeps focus across 4h boundary');
+
+    env.setNow(BASE_NOW + 20 * HOUR + 200);
+    env.fy.redrawAgedRows();
+    const hold24 = [...env.fy.rows.get('root-a-focus-choice').element.querySelectorAll('.ask-choice-group button.ask-choice-chip')][1];
+    assert.equal(env.doc.activeElement, hold24, 'selected option chip keeps focus across 24h boundary');
+
+    // Focus Go-ahead ('no') button on goItem across background load() age change
+    const goItem2 = mkGoAhead('a-focus-go-2', BASE_NOW - (4 * HOUR - 50));
+    env.setNow(BASE_NOW);
+    env.setAnswer({ count: 1, next_cursor: null, items: [goItem2] });
+    await env.fy.load();
+    const noBtn0 = [...env.fy.rows.get('root-a-focus-go-2').element.querySelectorAll('button.cover-answer')]
+      .find(b => b.dataset.answer === 'no');
+    noBtn0.focus();
+    env.setNow(BASE_NOW + 100);
+    await env.fy.load();
+    const noBtn4 = [...env.fy.rows.get('root-a-focus-go-2').element.querySelectorAll('button.cover-answer')]
+      .find(b => b.dataset.answer === 'no');
+    assert.equal(env.doc.activeElement, noBtn4, 'cover-answer button keeps focus across load() age change');
+  }
+
+  // 3. Focus old check control (corner ✕) -> moves to replacement Still needed? across 4h & 24h, and carries uncertain operation_id
+  {
+    const item = mkChoice('a-focus-check', BASE_NOW - (4 * HOUR - 50));
+    const env = setupEnv([item]);
+    t.after(() => env.fy.dispose());
+    await env.fy.load();
+    env.fy.frame.state.folded = false;
+    env.fy.paint();
+
+    const ops = [];
+    let shouldFail = true;
+    env.setCheck(async (_id, op) => {
+      ops.push(op);
+      if (shouldFail) throw Error('Connection lost.');
+      return true;
+    });
+
+    const r0 = env.fy.rows.get('root-a-focus-check');
+    r0.checkControl.focus();
+    await r0.checkControl.onclick();
+    assert.equal(ops.length, 1);
+    assert.equal(r0.status.textContent, 'Connection lost.');
+    assert.equal(env.doc.activeElement, r0.checkControl);
+
+    // Cross 4h boundary via timer redraw
+    env.setNow(BASE_NOW + 100);
+    env.fy.redrawAgedRows();
+    const r4 = env.fy.rows.get('root-a-focus-check');
+    assert.equal(r4.checkTier, 'outlined');
+    assert.equal(env.doc.activeElement, r4.checkControl, 'focus moves from corner ✕ to outlined Still needed?');
+    assert.equal(r4.status.textContent, 'Connection lost.');
+
+    // Cross 24h boundary via background load()
+    env.setNow(BASE_NOW + 20 * HOUR + 200);
+    await env.fy.load();
+    const r24 = env.fy.rows.get('root-a-focus-check');
+    assert.equal(r24.checkTier, 'yellow');
+    assert.equal(env.doc.activeElement, r24.checkControl, 'focus moves from outlined to yellow Still needed?');
+
+    // Retry on the yellow pill reuses the exact operation_id from the fresh <4h attempt
+    shouldFail = false;
+    await r24.checkControl.onclick();
+    assert.equal(ops.length, 2);
+    assert.equal(ops[1], ops[0], 'pending uncertain operation_id survives 4h and 24h age redraws');
+  }
+
+  // 4. Edited Ask revision does NOT carry stale checkOperation
+  {
+    const item = mkChoice('a-rev-change', BASE_NOW - (4 * HOUR - 50));
+    const env = setupEnv([item]);
+    t.after(() => env.fy.dispose());
+    await env.fy.load();
+    env.fy.frame.state.folded = false;
+    env.fy.paint();
+
+    const ops = [];
+    let failFirst = true;
+    env.setCheck(async (_id, op) => {
+      ops.push(op);
+      if (failFirst) { failFirst = false; throw Error('Timeout.'); }
+      return true;
+    });
+    await env.fy.rows.get('root-a-rev-change').checkControl.onclick();
+    env.setNow(BASE_NOW + 100);
+    env.setAnswer({
+      count: 1,
+      next_cursor: null,
+      items: [{ ...item, wait: { ...item.wait, revision: 2, edited_ms: BASE_NOW + 50 } }],
+    });
+    await env.fy.load();
+    await env.fy.rows.get('root-a-rev-change').checkControl.onclick();
+    assert.equal(ops.length, 2);
+    assert.notEqual(ops[1], ops[0], 'edited Ask revision mints a new operation_id');
+  }
+});
+
 

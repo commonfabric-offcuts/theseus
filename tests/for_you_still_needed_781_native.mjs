@@ -229,8 +229,135 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
     assert.equal(checkCommands.length, 3, 'preview ✕ never calls for_you.check');
     await surface.getByText('Nothing here needs you', { exact: true }).waitFor();
 
+    // 7. Age-boundary focus preservation (4h and 24h) + retry operation_id preservation across age redraw!
+    // 7a. Focus Reply… across 4h and 24h boundaries -> stays on Reply…
+    for (const [edge, pillSelector] of [['4h', '.for-you-still-needed'], ['24h', '.for-you-still-needed-aged']]) {
+      const { root } = await control({
+        method: 'for-you-still-needed-781-boundary',
+        edge,
+        lead_ms: 850,
+        text: `Reply focus across ${edge} (${label})?`,
+      });
+      const r = row(root);
+      await r.waitFor({ state: 'visible' });
+      await r.locator('.ask-choice-other').focus();
+      assert.equal(await r.locator('.ask-choice-other').evaluate(el => document.activeElement === el), true);
+      await r.locator(pillSelector).waitFor({ state: 'visible' });
+      assert.equal(
+        await r.locator('.ask-choice-other').evaluate(el => document.activeElement === el),
+        true,
+        `${label}: Reply… preserved focus across ${edge} boundary`
+      );
+      await press(r.getByRole('button', { name: /Approve/ }));
+      await r.waitFor({ state: 'detached' });
+    }
+
+    // 7b. Focus an answer choice ('Hold') across 4h and 24h boundaries -> stays on 'Hold'
+    for (const [edge, pillSelector] of [['4h', '.for-you-still-needed'], ['24h', '.for-you-still-needed-aged']]) {
+      const { root } = await control({
+        method: 'for-you-still-needed-781-boundary',
+        edge,
+        lead_ms: 850,
+        text: `Choice focus across ${edge} (${label})?`,
+      });
+      const r = row(root);
+      await r.waitFor({ state: 'visible' });
+      const holdBtn = r.getByRole('button', { name: 'Hold', exact: true });
+      await holdBtn.focus();
+      assert.equal(await holdBtn.evaluate(el => document.activeElement === el), true);
+      await r.locator(pillSelector).waitFor({ state: 'visible' });
+      assert.equal(
+        await r.getByRole('button', { name: 'Hold', exact: true }).evaluate(el => document.activeElement === el),
+        true,
+        `${label}: answer choice preserved focus across ${edge} boundary`
+      );
+      await press(r.getByRole('button', { name: 'Hold', exact: true }));
+      await r.waitFor({ state: 'detached' });
+    }
+
+    // 7c. Focus check control + uncertain network error before 4h -> focus moves to replacement Still needed? AND retry keeps operation_id!
+    {
+      const { root } = await control({
+        method: 'for-you-still-needed-781-boundary',
+        edge: '4h',
+        lead_ms: 1100,
+        text: `Check focus and retry op across 4h (${label})?`,
+      });
+      const r = row(root);
+      await r.waitFor({ state: 'visible' });
+      const seenOps = [];
+      let failOnce = true;
+      const intercept = async route => {
+        const req = route.request();
+        if (req.method() === 'POST' && req.postDataJSON()?.kind === 'for_you.check') {
+          seenOps.push(req.postDataJSON().operation_id);
+          if (failOnce) {
+            failOnce = false;
+            await route.abort('failed');
+            return;
+          }
+        }
+        await route.continue();
+      };
+      await page.route('**/api/command', intercept);
+      try {
+        const corner = r.locator('.for-you-check-corner');
+        await corner.focus();
+        await press(corner);
+        await page.waitForFunction(
+          sel => Boolean(document.querySelector(sel)?.querySelector('.cover-answer-status')?.textContent),
+          `.for-you-list-row[data-dossier="${root}"]`
+        );
+        // Re-focus corner in case tap on touch didn't focus before boundary
+        await corner.focus();
+        const outlined = r.locator('.for-you-still-needed');
+        await outlined.waitFor({ state: 'visible' });
+        assert.equal(
+          await outlined.evaluate(el => document.activeElement === el),
+          true,
+          `${label}: focus moved from corner ✕ to replacement Still needed?`
+        );
+        await press(outlined);
+        await r.waitFor({ state: 'detached' });
+        assert.equal(seenOps.length, 2);
+        assert.ok(seenOps[0]);
+        assert.equal(seenOps[1], seenOps[0], `${label}: retry after 4h redraw reused exact operation_id`);
+      } finally {
+        await page.unroute('**/api/command', intercept);
+      }
+    }
+    {
+      const { root } = await control({
+        method: 'for-you-still-needed-781-boundary',
+        edge: '24h',
+        lead_ms: 850,
+        text: `Check focus across 24h (${label})?`,
+      });
+      const r = row(root);
+      await r.waitFor({ state: 'visible' });
+      await r.locator('.for-you-still-needed:not(.for-you-still-needed-aged)').focus();
+      const yellow = r.locator('.for-you-still-needed-aged');
+      await yellow.waitFor({ state: 'visible' });
+      assert.equal(
+        await yellow.evaluate(el => document.activeElement === el),
+        true,
+        `${label}: focus moved from outlined Still needed? to yellow Still needed?`
+      );
+      await press(yellow);
+      await r.waitFor({ state: 'detached' });
+    }
+
     assert.deepEqual(pageErrors, []);
-    reports.push({ label, width, scheme, look, checked: checkCommands.length, status: 'passed' });
+    reports.push({
+      label,
+      width,
+      scheme,
+      look,
+      checked: checkCommands.length,
+      boundaryFocusPreserved: true,
+      retryOperationPreserved: true,
+      status: 'passed',
+    });
     await context.close();
   } finally {
     await browser.close();

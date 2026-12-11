@@ -39,6 +39,17 @@ function askCheckTier(item, now) {
   if (age < checkFreshLimit) return 'fresh';
   return age < checkDayLimit ? 'outlined' : 'yellow';
 }
+
+function optionChipsOf(element) {
+  return [...element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
+    .filter(chip => !chip.classList.contains('ask-choice-other') && !chip.classList.contains('for-you-still-needed'));
+}
+
+function sameAskWait(previous, next) {
+  return Boolean(previous?.wait?.ask_id &&
+    previous.wait.ask_id === next?.wait?.ask_id &&
+    previous.wait.revision === next?.wait?.revision);
+}
 const rowId = item => item.release
   ? `release:${item.release.item}`
   : item.root_id;
@@ -490,6 +501,7 @@ export class ForYouWindow {
     const held = refreshing ? this.holdReadingRow() : null;
     const next = refreshing ? new Map() : new Map(this.rows);
     const readRows = refreshing ? new Map() : new Map(this.readRows);
+    let restoredFocus = null;
     for (const item of items) {
       const id = rowId(item);
       // Core scoped release rows by their shipping outcome. The row's
@@ -512,9 +524,16 @@ export class ForYouWindow {
         this.keepRow(old, !itemSame);
         next.set(id, old);
       } else {
+        const savedFocus = this.captureRowFocus(old);
         const row = this.drawRow(item, tier);
+        if (old?.checkOperation && sameAskWait(old.item, item)) {
+          row.checkOperation = old.checkOperation;
+          if (itemSame && old.status?.textContent) row.status.textContent = old.status.textContent;
+        }
+        row.listTopic = item.topic_id;
         row.listWorkspace = listWorkspace;
         next.set(id, row);
+        if (savedFocus) restoredFocus = [row, savedFocus];
       }
     }
     for (const [id, row] of this.rows) {
@@ -555,9 +574,62 @@ export class ForYouWindow {
     this.readFailed = false;
     this.loaded = true;
     this.paint();
+    if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     this.scheduleAgeRefresh();
     held?.();
     return true;
+  }
+
+  captureRowFocus(row) {
+    const active = this.doc?.activeElement;
+    if (!active || !row?.element.contains(active)) return null;
+    if (active === row.checkControl) return { kind: 'check' };
+    if (active === row.replyButton) return { kind: 'reply' };
+    if (active.classList?.contains('cover-answer') && active.dataset?.answer)
+      return { kind: 'cover-answer', answer: active.dataset.answer };
+    const choices = optionChipsOf(row.element);
+    const choiceIndex = choices.indexOf(active);
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title };
+    for (const cls of [
+      'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
+      'ask-choice-reopen', 'for-you-dossier', 'for-you-pop', 'for-you-dismiss',
+    ]) {
+      if (active.classList?.contains(cls)) return { kind: 'class', cls };
+    }
+    const links = [...row.element.querySelectorAll('a')];
+    const linkIndex = links.indexOf(active);
+    if (linkIndex >= 0) return { kind: 'link', index: linkIndex, href: active.href || active.getAttribute?.('href') };
+    const buttons = [...row.element.querySelectorAll('button')];
+    const buttonIndex = buttons.indexOf(active);
+    if (buttonIndex >= 0) return { kind: 'button', index: buttonIndex };
+    return { kind: 'row' };
+  }
+
+  restoreRowFocus(row, saved) {
+    if (!row || !saved) return;
+    let target = null;
+    if (saved.kind === 'check') {
+      target = row.checkControl;
+    } else if (saved.kind === 'reply') {
+      target = row.replyButton;
+    } else if (saved.kind === 'cover-answer') {
+      target = [...row.element.querySelectorAll('button.cover-answer')]
+        .find(btn => btn.dataset?.answer === saved.answer) ?? null;
+    } else if (saved.kind === 'choice') {
+      const choices = optionChipsOf(row.element);
+      target = choices[saved.index] ?? choices.find(chip => chip.title === saved.title) ?? null;
+    } else if (saved.kind === 'class') {
+      target = row.element.querySelector('.' + saved.cls);
+    } else if (saved.kind === 'link') {
+      const links = [...row.element.querySelectorAll('a')];
+      target = (saved.href ? links.find(el => (el.href || el.getAttribute?.('href')) === saved.href) : null) ??
+        links[saved.index] ?? null;
+    } else if (saved.kind === 'button') {
+      target = [...row.element.querySelectorAll('button')][saved.index] ?? null;
+    }
+    if (target?.disabled) target = null;
+    (target ?? row.replyButton ?? row.element.querySelector('.for-you-dossier') ??
+      (this.sheet?.open ? this.sheetTitle : this.frame?.title))?.focus({ preventScroll: true });
   }
 
   scheduleAgeRefresh() {
@@ -585,7 +657,7 @@ export class ForYouWindow {
   redrawAgedRows() {
     if (this.fenced || !this.available()) return;
     const now = (this.now ?? Date.now)();
-    let held = null, focusRow = null;
+    let held = null, restoredFocus = null;
     for (const [id, row] of this.rows) {
       if (row.result || row.checking || row.superseded || this.tear?.entry === row ||
           row.item.release || !row.item.wait?.ask_id || this.showingAnswer(row.item)) continue;
@@ -593,20 +665,21 @@ export class ForYouWindow {
       const tier = askCheckTier(row.item, now);
       if (tier === row.checkTier) continue;
       held ??= this.holdReadingRow() ?? (() => {});
-      const hadFocus = row.element.contains(this.doc.activeElement);
+      const savedFocus = this.captureRowFocus(row);
       const next = this.drawRow(row.item, tier);
+      if (row.checkOperation) {
+        next.checkOperation = row.checkOperation;
+        if (row.status?.textContent) next.status.textContent = row.status.textContent;
+      }
       next.listTopic = row.listTopic;
       next.listWorkspace = row.listWorkspace;
       this.rows.set(id, next);
-      if (hadFocus) focusRow = next;
+      if (savedFocus) restoredFocus = [next, savedFocus];
     }
     if (held) {
       this.paint();
       held();
-      if (focusRow) {
-        (focusRow.element.querySelector('.for-you-still-needed, .ask-choice-other, .for-you-dossier') ??
-          (this.sheet?.open ? this.sheetTitle : this.frame?.title))?.focus({ preventScroll: true });
-      }
+      if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
     }
     this.scheduleAgeRefresh();
   }
@@ -1290,6 +1363,7 @@ export class ForYouWindow {
       reply.onclick = () => openReply(reply);
       actions.append(reply);
     }
+    entry.replyButton = reply;
     if (checkTier === 'outlined' || checkTier === 'yellow') {
       const classes = checkTier === 'yellow'
         ? 'ask-choice-chip for-you-still-needed for-you-still-needed-aged'
@@ -1315,6 +1389,7 @@ export class ForYouWindow {
         }
       }
     }
+    entry.checkControl = checkControl;
     if (checkControl && wait.ask_id) {
       watchAnswerFeedback(checkControl, () => {
         const fb = answerFeedback(doc, wait.ask_id, reader, wait.revision);

@@ -936,6 +936,23 @@ def main():
                     view = case.store.view("owner", "for_you", {"window": True})
                     answer = {"count": view["count"], "checking_count": view["checking_count"],
                               "checking": [row["ask_id"] for row in view["checking"]]}
+                elif request["method"] == "for-you-still-needed-781-boundary":
+                    now = int(time.time() * 1000)
+                    hour = 60 * 60 * 1000
+                    day = 24 * hour
+                    lead = int(request.get("lead_ms", 700))
+                    edge = 4 * hour if request.get("edge", "4h") == "4h" else day
+                    text = request["text"]
+                    options = request.get("options", ["Approve", "Hold"])
+                    ask_id = case.post(text, ms=now - (edge - lead), actor="agent-a",
+                                       addressees=["owner"], intent="ask",
+                                       divergence_reason=f"781 boundary: {text} @ {now}",
+                                       go_ahead=not bool(options),
+                                       ask_wait={"root_id": None, "cover_revision": 0,
+                                           "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                               "default": options[0] if options else None,
+                                               "reason": None if options else "This asks for a go-ahead."}]})
+                    answer = {"root": ask_id}
                 else:
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
