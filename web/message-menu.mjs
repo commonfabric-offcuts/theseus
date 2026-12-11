@@ -312,9 +312,8 @@ export class MessageMenu {
       more: make('more', '⋯', 'More for this message'),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
-    showGlyph(this.buttons.reply, 'reply', doc);
     showGlyph(this.buttons.keep, 'dossier', doc);
-    bar.append(...Object.values(this.buttons));
+    showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;
   }
