@@ -1233,7 +1233,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     if trained is None and not foreign:
         report = json.loads(Path(summary).read_text())
         for step in report.get("steps", []):
-            if step.get("name") != "native-compose":
+            if not isinstance(step, dict) or step.get("name") != "native-compose":
                 continue
             try:
                 if "browser_parts" in step:
