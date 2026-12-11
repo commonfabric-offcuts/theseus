@@ -1823,10 +1823,11 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 .message-window-new{display:none;flex:none;margin-inline-start:auto;color:var(--highlight-text)}
 .message-window-actions{display:flex;gap:.15rem;white-space:nowrap}
-.message-window-header :is(.message-window-close,.message-window-more,.message-window-update,.cover-refresh-glyph){
+.message-window-header :is(.message-window-close,.message-window-more,.message-window-star,.message-window-update,.cover-refresh-glyph){
   min-inline-size:28px;padding:0;font-size:1rem;flex:none
 }
-.message-window-header :is(.message-window-close,.message-window-more){inline-size:28px}
+.message-window-header :is(.message-window-close,.message-window-more,.message-window-star){inline-size:28px}
+.dossier-window-first .card-star{display:none}
 .message-window-header :is(.message-window-update,.cover-refresh-glyph)[title="Asked just now"]{
   padding-inline:.25rem;font-size:.72rem
 }
@@ -1863,7 +1864,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   inline-size:auto;margin-inline:.45rem
 }
 .message-window-body .message-card{margin:0;max-width:none;color:var(--ink)}
-.message-window[data-window-cover] .message-window-body .message-card.own-message{border:1px solid #565b5c}
+.message-window:is([data-window-cover],[data-window-dossier]) .message-window-body .message-card.own-message{border:1px solid #565b5c}
 .message-window[data-window-message]>.message-window-body .message-card{border:0}
 .message-window[data-window-message]>.message-window-body>:is(.message-card[data-floating-root],[data-floating-root]>.message-card){
   border-radius:0
@@ -1975,7 +1976,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window .cover-window-tools{display:none}
 .message-window-body>.dossier-cover{padding:.6rem;min-inline-size:0;max-height:none;overflow:visible}
 .cover-window-since{margin:.15rem .6rem 0;color:#eff2f2;font-size:.8rem;font-weight:600}
-.message-window[data-window-cover]>.message-window-body{overflow-anchor:none}
+.message-window:is([data-window-cover],[data-window-dossier])>.message-window-body{overflow-anchor:none}
 .cover-window-record-toggle{margin-inline:.6rem;width:calc(100% - 1.2rem);flex:none;color:#c4cfd0}
 .cover-window-record-toggle:hover{background:color-mix(in srgb,currentColor 9%,transparent);color:#eff2f2}
 .cover-window-record-exchange{display:grid;gap:.45rem;min-inline-size:0}
@@ -2017,8 +2018,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   display:inline-block;min-inline-size:0;max-inline-size:100%;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle
 }
-.message-window[data-window-cover] .message-window-footer{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;min-width:0}
-.message-window[data-window-cover] .message-window-footer[hidden]{display:none}
+.message-window:is([data-window-cover],[data-window-dossier]) .message-window-footer{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;min-width:0}
+.message-window:is([data-window-cover],[data-window-dossier]) .message-window-footer[hidden]{display:none}
 .cover-window-newest{display:flex;flex-wrap:wrap;gap:.18rem;flex:1 1 max-content;min-inline-size:0;align-items:baseline;
   font-size:.8rem;color:#c2cdce}
 .cover-window-writer{display:flex;gap:.18rem;align-items:baseline;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
