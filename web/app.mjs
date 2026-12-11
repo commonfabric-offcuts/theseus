@@ -643,6 +643,7 @@ async function showCorrection(editor, item, opener, presentation = presentationF
 // (docs/replies-in-doubt.md).
 const restoredSendViews = new WeakSet();
 const sendWindows = new WeakMap();
+const settledPageSends = new WeakSet();
 const releasedWritingRooms = new Map();
 let writingPlace = null;
 
@@ -666,10 +667,39 @@ function clearWritingPlace(afterPress = false) {
   else release();
 }
 
+function pageSendPlaced({ body, item }) {
+  if (body || item?.status !== 'confirmed' || item.detached) return false;
+  // A later live paint can place the receipt if the foreground read failed.
+  return settledPageSends.has(item) || (!registry.placingSubmissions.has(item) &&
+    drawnSubmitted(item.receipt.result.message_id) && !pendingSendCard(item.id));
+}
+
 function trimWritingRooms(retiring = false) {
   for (const [room, place] of releasedWritingRooms) {
     const { port, startRoom, endRoom } = place;
     const discard = retiring || !room.isConnected;
+    if (!discard && pageSendPlaced(place)) {
+      if (pressHold.down) {
+        if (!place.releaseQueued) {
+          place.releaseQueued = true;
+          void pressHold.over().then(() => {
+            place.releaseQueued = false;
+            if (releasedWritingRooms.get(room) === place) trimWritingRooms();
+          });
+        }
+        continue;
+      }
+      releasedWritingRooms.delete(room);
+      if (!startRoom && !endRoom) continue;
+      // Measure the real shift, including the list gap beside its spacer.
+      const anchor = startRoom && [...room.children].find(node => node.getClientRects().length);
+      const before = anchor && anchor.getBoundingClientRect().top;
+      setWritingRoom(room, 'start', 0);
+      setWritingRoom(room, 'end', 0);
+      if (anchor) port.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: 'instant' });
+      if (place.current()) rememberListAnchor(true);
+      continue;
+    }
     const offset = port.scrollTop;
     const start = discard ? startRoom : Math.min(startRoom, Math.floor(offset));
     const endOutside = port.scrollHeight - port.clientHeight - offset >= endRoom;
@@ -734,6 +764,10 @@ function settleWritingPlace() {
   if (anchorDepth) return;
   const place = activeWritingPlace();
   if (!place) return;
+  if (pageSendPlaced(place)) {
+    clearWritingPlace(true);
+    return;
+  }
   if (place.body) {
     writingPlaceScrolled(place.port);
     if (writingPlace !== place) return;
@@ -922,13 +956,21 @@ function captureDossierSend(card, field) {
       sendWindows.set(item, place.body);
       paintSubmittedWriting();
     } else settleWritingPlace();
-    if (!root) return;
-    dossierSends.set(item, (id, current) => {
-      if (!current() || feed !== stackFeed || !place.current() || registry.current || registry.pendingOpen) return;
+    const fold = (id, current) => {
+      if (!root || !current() || feed !== stackFeed || !place.current() || registry.current || registry.pendingOpen) return;
       const active = document.activeElement;
       if (active !== document.body && !card.contains(active) && !pendingSendCard(item.id)?.contains(active) &&
           !messageEntries.get(id)?.contains(active)) return;
       feed.foldAfterSend(id, root, settleWritingPlace);
+    };
+    dossierSends.set(item, (id, current) => {
+      fold(id, current);
+      if (place.body) return;
+      // Once the receipt and any fold are drawn, only the page's natural
+      // scroll range should hold the sent message in place.
+      settledPageSends.add(item);
+      if (writingPlace?.item === item) clearWritingPlace(true);
+      else trimWritingRooms();
     });
   };
 }
@@ -987,7 +1029,7 @@ function placeSubmittedWriting(editor, item) {
   task.then(placed => {
     if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
     registry.placingSubmissions.delete(item);
-    if (!placed && current() && pendingSendCard(item.id)) paintSubmittedWriting();
+    if (!placed && current() && (pendingSendCard(item.id) || dossierSends.has(item))) paintSubmittedWriting();
   });
   return task;
 }

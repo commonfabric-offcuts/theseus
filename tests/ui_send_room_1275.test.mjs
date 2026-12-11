@@ -174,3 +174,63 @@ test('413 a focused submission outside the viewport does not own placement compe
   keepPendingSendPlace(f.list,()=>{f.move(-100);f.doc.activeElement=f.doc.body;});
   assert.equal(f.doc.activeElement,f.card);assert.deepEqual(f.scrolls,[]);
 });
+
+function pageSendRoom({ offset = 0, current = true } = {}) {
+  const f = fixture({ y: offset });
+  const item = { id: 'A', status: 'confirmed', receipt: { result: { message_id: 'canonical' } } };
+  const place = { port: f.win, room: f.list, item, startRoom: 100, endRoom: 0, current: () => current };
+  const flags = { drawn: false, pending: true }, anchorResets = [];
+  let endPress;
+  const pressHold = { down: false, over: () => new Promise(resolve => { endPress = resolve; }) };
+  const edge = '--sent-room-start';
+  f.style.setProperty(edge, '100px');
+  Object.defineProperty(f.win, 'scrollTop', { get: () => f.win.scrollY });
+  f.list.children = [{
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ top: f.top() + (f.style.getPropertyValue(edge) ? 112 : 0) }),
+  }];
+  const placingSubmissions = new Set([item]);
+  Object.assign(f.c, {
+    releasedWritingRooms: new Map([[f.list, place]]), settledPageSends: new WeakSet(), pressHold,
+    drawnSubmitted: () => flags.drawn, pendingSendCard: () => flags.pending,
+    registry: { placingSubmissions }, rememberListAnchor: reset => anchorResets.push(reset),
+  });
+  for (const name of ['setWritingRoom', 'pageSendPlaced', 'trimWritingRooms'])
+    vm.runInContext(actual(name), f.c, { filename: 'actual-app:' + name });
+  return {
+    ...f, item, flags, placingSubmissions, pressHold, anchorResets,
+    space: () => f.style.getPropertyValue(edge),
+    finishPress: async () => { pressHold.down = false; endPress(); await Promise.resolve(); },
+  };
+}
+
+test('838 a later canonical paint releases room after failed foreground placement', () => {
+  const f = pageSendRoom();
+  f.call('trimWritingRooms');
+  assert.equal(f.space(), '100px');
+  f.placingSubmissions.delete(f.item);
+  f.flags.drawn = true;
+  f.call('trimWritingRooms');
+  assert.equal(f.space(), '100px', 'a local card is still being shown');
+  f.flags.pending = false;
+  f.call('trimWritingRooms');
+  assert.equal(f.space(), '');
+  assert.equal(f.win.scrollY, 0);
+  assert.deepEqual(f.anchorResets, [true]);
+});
+
+test('838 a settled send waits for a newer held press before releasing its room', async () => {
+  const f = pageSendRoom({ offset: 280, current: false });
+  f.flags.drawn = true;
+  f.flags.pending = false;
+  f.placingSubmissions.delete(f.item);
+  f.pressHold.down = true;
+  f.call('trimWritingRooms');
+  f.call('trimWritingRooms');
+  assert.equal(f.space(), '100px');
+  assert.equal(f.win.scrollY, 280, 'held control stays in place');
+  await f.finishPress();
+  assert.equal(f.space(), '');
+  assert.equal(f.win.scrollY, 168, 'restore the exact displacement including the list gap');
+  assert.deepEqual(f.anchorResets, [], 'retain the newer reading anchor');
+});
