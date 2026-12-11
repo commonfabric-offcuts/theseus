@@ -9905,6 +9905,11 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(async () => await barFacts(p) === null, `${device}: a dossier row has no message bar`);
       const row = card(ids.short) + ' > .message-folded > .folded-words';
       await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center',behavior:'instant'})`);
+      await until(() => p.evaluate('window.fetchesOut === 0'), `${device}: the fold refresh has settled before unfolding`);
+      if (device === 'laptop') {
+        await p.point(row, 'move');
+        await p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+      }
       await press(p, device, row);
       await until(async () => (await actsOf(topic, ids.short))?.folded === false, `${device}: the row unfolds in Core`);
       await until(async () => !await foldedRow(p, ids.short), `${device}: the message reads whole again`);
@@ -9922,6 +9927,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.match(await p.evaluate("document.querySelector('.message-menu-list [data-menu-key=fold]')?.dataset.menuLabel ?? ''"),
         /^Fold — Starred messages stay in view/);
       await p.key('Escape');
+      await until(() => p.evaluate("!document.querySelector('.message-menu-list') && window.fetchesOut === 0"),
+        `${device}: the starred menu has closed before targeting the long card`);
       await lightMiddle(ids.long);
       const full = card(ids.long) + ' .message-reactions [data-card-tool=full]';
       const hasFull = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(full)})?.getClientRects().length)`);

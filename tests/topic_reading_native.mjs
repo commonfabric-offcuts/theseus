@@ -1070,8 +1070,24 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       for (const id of [ids.long, ids.short]) {
         const name = id === ids.long ? 'long' : 'short';
         if (!(await lit(p)).includes(id)) await lightAsk(id);
-        await until(() => p.evaluate(`new Promise(done=>{const at=()=>JSON.stringify(document.querySelector('${BAR} [data-act=yes]')?.getBoundingClientRect()??null),first=at();requestAnimationFrame(()=>requestAnimationFrame(()=>done(first!=='null'&&first===at())))})`), `${device}: the ${name} ask's ✅ holds its place`);
-        await press(p, device, `${BAR} [data-act=yes]`);
+        const yes = `${BAR} [data-act=yes]`;
+        if (device === 'phone') {
+          const author = card(id) + ' > .message-author';
+          await p.evaluate(`document.querySelector(${JSON.stringify(author)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+          await until(async () => {
+            await frames(p);
+            return p.evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(yes)}),box=button?.getBoundingClientRect();
+              return Boolean(box?.width && box.height &&
+                button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)));})()`);
+          }, `${device}: the ${name} ask's ✅ is exposed after the previous answer`);
+          await tap(p, yes, 'centre');
+        } else {
+          await until(() => p.evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(yes)});
+            if(!button||button.hidden||button.disabled)return false;
+            button.focus({preventScroll:true});
+            return document.activeElement===button;})()`), `${device}: the ${name} ask's ✅ takes focus`);
+          await p.key('Enter');
+        }
         await until(async () => (await reactions(id)).answers.some(a => a.actor_id === facts.actor && a.answer === 'yes'), `${device}: Core holds ✅ on the ${name} ask`);
         const reply = await until(async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 10 })).items.find(item => item.reply_to === id && item.author_id === facts.actor)?.id, `${device}: the ${name} ask's answer is a reply`);
         await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${reply}"]')) && window.fetchesOut === 0`), `${device}: the page shows the ${name} ask's answer`);
