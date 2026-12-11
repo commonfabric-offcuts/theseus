@@ -145,6 +145,26 @@ class ForYouCase(ReaderCase):
         self.assertIsNone(cover["payload"]["done"])
         self.assertEqual([row["root_id"] for row in self.for_you()["items"]], [root])
 
+    def test_a_changed_go_ahead_answer_can_settle_a_new_preview(self):
+        root = self.post("Prepare the handout")
+        ask = self.ask("May I prepare it?", root=root, go_ahead=True)
+
+        def answer(value, revision, at):
+            with patch("aim_next.conversation._now_ms", return_value=at), patch("aim_next.reactions._now_ms", return_value=at):
+                return self.committed(self.command("message.answer", {"answer": value}, target={"message_id": ask},
+                                                   expected={"answer_revision": revision}, actor="owner"))["reply_id"]
+
+        answer("yes", 0, 1000)
+        with patch("aim_next.conversation._now_ms", return_value=2000):
+            preview = self.post("The revised handout", reply_to=root)
+        self.cover(root, payload={"kind": "preview", "message_id": preview, "text": "The revised handout"})
+        self.assertEqual(self.for_you()["count"], 1)
+        new_answer = answer("no", 1, 3000)
+        done = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["payload"]["done"]
+        self.assertIsNotNone(done)
+        self.assertEqual((done["message_id"], done["at_ms"]), (new_answer, 3000))
+        self.assertEqual(self.for_you()["count"], 0)
+
     def test_a_private_answer_has_no_link_for_a_reader_outside_the_whisper(self):
         root, _ = self.preview("A shared preview", "The preview can be shared")
         ask = self.ask("Should we try this?", root=root)
