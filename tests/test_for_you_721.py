@@ -73,6 +73,122 @@ class ForYouCase(ReaderCase):
                               "default": opts[0] if opts else None, "reason": None if opts else "Go ahead."}
                          ]})
 
+    def check_ask(self, ask, **kwargs):
+        return self.command("for_you.check", target={"ask_id": ask}, **kwargs)
+
+    def test_check_posts_once_and_pull_back_restores_the_open_ask(self):
+        ask = self.ask("Choose the review date")
+        self.assertEqual(self.for_you()["count"], 1)
+        receipt = self.check_ask(ask, op="first-check")
+        checked = self.committed(receipt)
+        self.assertTrue(checked["changed"])
+        self.assertEqual(self.check_ask(ask, op="first-check"), receipt)
+        replay = self.committed(self.check_ask(ask))
+        self.assertEqual(replay, dict(checked, changed=False))
+        question = checked["question_id"]
+        source = self.store.view("agent-a", "source", {"kind": "message", "id": question})
+        self.assertEqual((source["reply_to"], source["author"], source["intent"], source["addressees"]),
+                         (ask, "owner", "ask", ["agent-a"]))
+        self.assertIn("Is this still needed?", source["body"])
+        self.assertIn("withdraw the Ask", source["body"])
+        self.assertEqual(source["question"]["waiting_on"], ["agent-a"])
+        self.assertEqual(self.store.view("owner", "source", {"kind": "message", "id": ask})
+                         ["question"]["waiting_on"], ["owner"])
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=?", (ask,)), [(question,)])
+        page = self.for_you(window=True, exclude_root=ask)
+        self.assertEqual((page["count"], page["checking_count"]), (0, 1))
+        row, = page["checking"]
+        self.assertEqual(row, {"ask_id": ask, "question_id": question, "root_id": ask, "topic_id": "t1",
+                               "title": "Context for Choose the review date", "text": "Choose the review date",
+                               "checked_ms": checked["checked_ms"]})
+        self.assertIsNone(page["checking_next_cursor"])
+        undone = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
+        self.assertEqual(undone, {"ask_id": ask, "changed": True})
+        repeated = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
+        self.assertEqual(repeated, {"ask_id": ask, "changed": False})
+        page = self.for_you()
+        self.assertEqual((page["count"], page["checking_count"], page["checking"]), (1, 0, []))
+        self.assertEqual(page["items"][0]["wait"]["ask_id"], ask)
+        self.assertEqual(self.check_ask(ask, op="first-check"), receipt)
+        self.assertEqual(self.for_you()["checking"], [])
+
+    def test_check_rolls_back_the_question_if_the_marker_cannot_be_written(self):
+        ask = self.ask("Which draft?")
+        page = self.for_you()
+        deliveries = self.sql("SELECT count(*) FROM deliveries")
+        self.sql("CREATE TRIGGER refuse_check_marker BEFORE INSERT ON metadata "
+                 "WHEN NEW.key LIKE 'for_you.checking.v1:%' "
+                 "BEGIN SELECT RAISE(ABORT, 'Fixture refuses the Checking marker'); END")
+        failed = self.check_ask(ask, op="retry-check")
+        self.assertEqual((failed["status"], failed["recorded"]), ("rejected", False))
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=?", (ask,)), [])
+        self.assertEqual(self.sql("SELECT count(*) FROM deliveries"), deliveries)
+        self.assertEqual(self.for_you(), page)
+        self.sql("DROP TRIGGER refuse_check_marker")
+        self.assertTrue(self.committed(self.check_ask(ask, op="retry-check"))["changed"])
+
+    def test_typed_question_back_does_not_check_and_withdrawal_removes_a_checked_ask(self):
+        ask = self.ask("Should I send this?")
+        clarification = self.post("What will you send?", actor="owner", reply_to=ask, intent="ask",
+                                  addressees=["agent-a"])
+        self.assertEqual((self.for_you()["count"], self.for_you()["checking_count"]), (1, 0))
+        question = self.committed(self.check_ask(ask))["question_id"]
+
+        def question_state(message):
+            return self.store.view("agent-a", "source", {"kind": "message", "id": message})["question"]
+
+        self.assertEqual(question_state(clarification)["waiting_on"], ["agent-a"])
+        later = self.post("What format?", actor="owner", reply_to=ask, intent="ask", addressees=["agent-a"])
+        self.assertEqual(question_state(clarification)["superseded_by"], later)
+        self.assertEqual(question_state(question)["waiting_on"], ["agent-a"])
+        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+        self.assertEqual((self.for_you()["count"], self.for_you()["checking_count"]), (0, 0))
+        self.rejected(self.check_ask(ask), "ASK_NOT_WAITING")
+
+    def test_check_is_reader_scoped_and_requires_the_current_for_you_ask(self):
+        self.participation("other-reader", True)
+        ask = self.post("Will you review this?", intent="ask", addressees=["owner", "other-reader"],
+                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [
+                            {"actor_id": reader, "text": "Will you review this?", "options": ["Now", "Later"],
+                             "default": "Now", "reason": None} for reader in ["owner", "other-reader"]]})
+        self.rejected(self.check_ask(ask, actor="outsider"), "FORBIDDEN")
+        self.rejected(self.check_ask(ask, actor="agent-a"), "FORBIDDEN")
+        newer = self.ask("One more question", root=ask, author="agent-b")
+        self.rejected(self.check_ask(ask), "ASK_NOT_WAITING")
+        self.committed(self.check_ask(newer))
+        self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], ask)
+        self.assertEqual([row["ask_id"] for row in self.for_you()["checking"]], [newer])
+        self.assertEqual(self.for_you("other-reader")["checking"], [])
+        self.assertEqual(self.for_you("other-reader")["items"][0]["wait"]["ask_id"], ask)
+
+    def test_checking_pages_independently_within_the_selected_outcome(self):
+        outside = self.conversation("w2")
+        other = self.ask("Outside question", topic=outside)
+        local = [self.ask("Local question %d" % index) for index in range(7)]
+        for ask in [other] + local:
+            self.committed(self.check_ask(ask))
+        first = self.for_you(workspace_id="w1", window=True, releases=True)
+        self.assertEqual((first["count"], first["elsewhere"], first["checking_count"]), (0, 0, 7))
+        self.assertEqual([row["ask_id"] for row in first["checking"]], list(reversed(local[1:])))
+        second = self.for_you(workspace_id="w1", window=True, releases=True,
+                              checking_cursor=first["checking_next_cursor"])
+        self.assertEqual([row["ask_id"] for row in second["checking"]], local[:1])
+        self.assertIsNone(second["checking_next_cursor"])
+        everywhere = self.for_you(exclude_workspace_id="w1")
+        self.assertEqual([row["ask_id"] for row in everywhere["checking"]], [other])
+
+    def test_checking_read_cost_follows_open_asks_and_not_inactive_marker_history(self):
+        ask = self.ask("A current question")
+        self.committed(self.check_ask(ask))
+        before, ticks = self.measured_read()
+        self.sql(
+            "WITH RECURSIVE old(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM old WHERE n<2000) "
+            "INSERT INTO metadata(key,value) SELECT ?||n,? FROM old",
+            ('for_you.checking.v1:"owner":retired-', '{"question_id":"former","checked_ms":1}'))
+        after, after_ticks = self.measured_read()
+        self.assertEqual(after, before)
+        self.assertLessEqual(after_ticks, ticks + 30, (ticks, after_ticks))
+
     def test_oldest_wait_fallback_includes_covers_and_stays_in_the_outcome(self):
         outside = self.conversation("w2")
         outside_ask = self.ask("Older question in another outcome", topic=outside)
