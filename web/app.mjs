@@ -174,7 +174,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
@@ -5179,7 +5179,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
 }
 
 const rowChoiceSends = new Set();
-async function sendCoverChoices({ wait, topicId }, body, opener, current) {
+async function sendCoverChoices({ wait, topicId }, body, opener, current, submission) {
   const id = wait.ask_id;
   if (!current() || !coverActionAvailable(topicId) || rowChoiceSends.has(id)) return;
   rowChoiceSends.add(id);
@@ -5196,7 +5196,7 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current) {
       reader.notice('This Ask changed. Return to the cover for the current choices.');
       return;
     }
-    await reader.sendCoverChoices(ref, body);
+    return await reader.sendCoverChoices(ref, body, submission);
   } finally {
     rowChoiceSends.delete(id);
   }
@@ -8284,6 +8284,10 @@ async function initialize() {
     } });
   marks.listen(paintMarks);
   const reactionPage = shell.page, reactionRegistry = registry;
+  const refreshReactionViews = () => {
+    forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh();
+    if (commitReload) run(commitReload);
+  };
   reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority: () => reactionRegistry.runtime.current,
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed,
     changed: (id, timing, endpoint) => paintThumbMessage(id, true, timing, endpoint),
@@ -8312,7 +8316,12 @@ async function initialize() {
     committed: (receipt, item) => {
       if (receipt.kind === 'message.thumb') forYouWindow?.noteThumb(receipt.result, revisionOf(item));
     },
-    recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); }, reading: id => reading('reaction:' + id) });
+    recorded: refreshReactionViews,
+    resolved: (_id, origin) => {
+      refreshAnswerCover(origin);
+      freshness?.invalidate('acts', 0, true); freshness?.request();
+      refreshReactionViews();
+    }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),

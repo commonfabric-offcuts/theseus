@@ -716,6 +716,32 @@ test('cover choices keep the current selection and use the newest Ask once per c
 });
 
 
+test('a cover table stays open when a read removes the wait during its send', async () => {
+  let finish;
+  configureCoverActions({ sendChoices: () => new Promise(resolve => { finish = resolve; }) });
+  try {
+    const { doc, paint } = fixture();
+    const section = { key: 'what', text: rowChoiceFixtures[0].markdown.join('\n') };
+    const open = { ...cover, sections: [section], waiting: [rowChoiceWait] };
+    const sheet = paint('', context, open);
+    const details = sheet.querySelector('.cover-structured-section');
+    const pick = sheet.querySelector('.cover-row-choice-group').children[0];
+    const event = { stopPropagation() {} };
+    pick.onclick(event);
+    const sending = sheet.querySelector('.cover-answer').onclick(event);
+    assert.equal(coverSheet(doc, { ...open, waiting: [] }, context, sheet), sheet);
+    assert.equal(details.open, true);
+    assert.equal(pick.getAttribute('aria-pressed'), 'true');
+    assert.equal(pick.dataset.answerMark, undefined);
+    assert.ok(pick.querySelector('.answer-mark'));
+    finish();
+    await sending;
+    assert.equal(details.open, false);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('736 an open receipt decision becomes quotable on the first eligible cover write', t => {
   const { doc, paint } = fixture();
   doc.getSelection = () => null;
