@@ -17,7 +17,7 @@ const noteTail = 'Bring a field guide.';
 const wrapped = 'Start with a trail map and a printed handout for each group, ' +
   'then make sure everyone knows where to meet at the start of the walk and how to find the trail again at the end.';
 const body = [short, wrapped, '- The first list item.\n- The second list item.',
-  '| Area | Result |\n| --- | --- |\n| North | Ready |\n| South | Ready |', '> Keep the path clear.'].join('\n\n');
+  '| Area | Result |\n| --- | --- |\n| North | Ready |\n| South | Ready |', '> Keep the path clear.', '---'].join('\n\n');
 
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
@@ -133,6 +133,10 @@ try {
         const readerGeometry = await tail(readerLine);
         assert.deepEqual(await lit('reader-lit-passage'), [short], 'Reader whitespace');
         band(await screenshot('reader'), readerGeometry);
+        const rule = source.locator('.md-rule');
+        await rule.hover();
+        assert.ok(await rule.evaluate(node => node.classList.contains('hover-quote')), 'Reader still lights a non-prose passage');
+        assert.deepEqual(await lit('reader-lit-passage'), [], 'the old prose quote is cleared at the rule');
         await page.locator('#reader-close').click();
 
         await cover.locator('.cover-stands').scrollIntoViewIfNeeded();
@@ -160,7 +164,21 @@ try {
         await tail(noteLine);
         assert.deepEqual(await lit('notebook-lit-passage'), [noteTail], 'space at the end of the line selects its last sentence');
         assert.deepEqual(await lit('notebook-lit-passage-ink'), [short], 'the first sentence keeps legible ink');
-        await screenshot('notebook');
+        const glyphBoxes = await page.evaluate(() => ['notebook-lit-passage', 'notebook-lit-passage-ink'].map(name => {
+          const rect = [...CSS.highlights.get(name)][0].getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        }));
+        const notebookImage = await screenshot('notebook');
+        for (const box of glyphBoxes) {
+          let visible = false;
+          for (let y = Math.ceil(box.top + 2); y < Math.floor(box.bottom - 2) && !visible; y++) {
+            const background = pixel(notebookImage, noteGeometry.edge - 5, y);
+            for (let x = Math.ceil(box.left + 1); x < Math.floor(box.right - 1) && !visible; x++) {
+              visible = pixel(notebookImage, x, y).every((channel, i) => Math.abs(channel - background[i]) > 95);
+            }
+          }
+          assert.ok(visible, 'the quoted and adjacent words both have readable ink in the screenshot');
+        }
         await page.evaluate(() => { document.documentElement.dataset.pointerLight = 'off'; });
         await tail(noteLine);
         assert.deepEqual(await lit('notebook-lit-passage'), [], 'Light off clears the row');
@@ -189,6 +207,21 @@ try {
       assert.equal(await page.evaluate(() => [...CSS.highlights.values()].reduce((sum, highlight) => sum + highlight.size, 0)), 0,
         'a native tap does not paint Pointer Light');
     } finally { await touch.close(); }
+    if (engine === 'chromium') {
+      const fallback = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
+      try {
+        await fallback.addInitScript(() => Object.defineProperty(CSS, 'highlights', { value: undefined }));
+        const page = await fallback.newPage();
+        await page.goto(origin + '/?topic=' + topic + '&message=' + cardId);
+        const first = page.locator('#reader[open] #source-body > [data-start]').filter({ hasText: short });
+        await first.hover();
+        const colors = await first.evaluate(node => {
+          const style = getComputedStyle(node);
+          return { ink: style.color, fill: style.backgroundColor, lineField: node.parentElement.classList.contains('reader-line-field') };
+        });
+        assert.deepEqual(colors, { ink: 'rgb(255, 255, 255)', fill: 'rgb(0, 0, 0)', lineField: false });
+      } finally { await fallback.close(); }
+    }
     await browser.close();
     browser = null;
   }

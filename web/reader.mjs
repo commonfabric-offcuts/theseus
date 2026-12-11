@@ -44,6 +44,7 @@ const CLOSING = 'This reply is closing, so the image was not added.';
 const QUOTE_STOPS = 'button,a,input,select,summary,[role="separator"]';
 const DESIGNED_PASSAGE = 'reader-designed-passage';
 const READER_PASSAGE = 'reader-lit-passage';
+const WHOLE_PASSAGE = ':is(.md-list-passage,.md-image,.md-rule,.md-fence,.md-pre,.html-source,.html-block)[data-start]';
 // What offers Quote selection: the pill, the ⋯ and +. A press on one moves
 // the focus and can let the selection go, so what it would quote is taken as
 // it is pressed (Reader.hold); what the ⋯ or + then opens is where it is used.
@@ -299,7 +300,7 @@ export class Reader {
       // A link is only a link: pressing it lights no passage to quote.
       if (event.target.closest?.('a,button,.reader-end')) return;
       this.sourceBody.focus({ preventScroll: true });
-      if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event, true);
+      if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -705,7 +706,7 @@ export class Reader {
     const current = { x: event.clientX, y: event.clientY };
     if (this.pointer && Math.hypot(current.x - this.pointer.x, current.y - this.pointer.y) < 2) return;
     this.pointer = current;
-    this.light(event);
+    this.light(event.target, event.shiftKey, false, event);
   }
 
   // Return quotes from anywhere in the reader except the writing and its
@@ -715,12 +716,11 @@ export class Reader {
     return !!at && this.dialog.contains(at) && at !== this.field && !at.closest(QUOTE_STOPS);
   }
 
-  light(event, pressed = false) {
+  light(target, extend, pressed = false, point = null) {
     if (!pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document)) { this.disarm(); return; }
-    const { target, shiftKey: extend, clientX, clientY } = event;
     const designWords = target.closest('[data-designed-words]');
     const words = designWords ?? this.sourceBody;
-    const whole = !designWords && target.closest(':is(.md-list-passage,.md-image,.md-rule,.md-fence,.md-pre)[data-start]');
+    const whole = !designWords && target.closest(point ? WHOLE_PASSAGE : '[data-start]');
     // The Reader draws its passages as direct children, including all their
     // source boundaries. Check the caret's passage and its neighbours.
     const spansAt = designWords ? undefined : node => {
@@ -730,8 +730,9 @@ export class Reader {
         .filter(part => part?.hasAttribute('data-start'))
         .map(part => ({ start: Number(part.dataset.start), end: Number(part.dataset.end) }));
     };
-    const hit = whole ? null : passageAt(words, words.ownerDocument, clientX, clientY, target, spansAt);
-    const bounds = whole ? { start: Number(whole.dataset.start), end: Number(whole.dataset.end) } : hit?.span;
+    const hit = !whole && point && passageAt(words, words.ownerDocument, point.clientX, point.clientY, target, spansAt);
+    const bounds = whole && words.contains(whole)
+      ? { start: Number(whole.dataset.start), end: Number(whole.dataset.end) } : hit?.span;
     if (!bounds) return;
     if (extend) this.adoptSelection(designWords);
     const before = this.hover, previous = extend && before?.designWords === designWords ? before : null;
@@ -744,7 +745,10 @@ export class Reader {
       this.disarm();
       return;
     }
-    const range = hit && start === bounds.start && end === bounds.end ? hit.range : rangeOf(words, start, end);
+    const win = words.ownerDocument?.defaultView, highlights = win?.CSS?.highlights;
+    const lineField = Boolean(highlights && typeof win.Highlight === 'function');
+    let range = null;
+    if (lineField) range = hit && start === bounds.start && end === bounds.end ? hit.range : rangeOf(words, start, end);
     this.hover = { anchor, designWords, start, end, pressed, range };
     this.tableLight ??= new LightTableRows();
     this.tableLight.paint(words, this.hover);
@@ -752,26 +756,17 @@ export class Reader {
       const within = Number(part.dataset.start) < end && Number(part.dataset.end) > start;
       part.classList.toggle('hover-quote', within && !part.matches('.md-table-wrap') && !this.tableLight.whole);
     }
-    const win = words.ownerDocument.defaultView, highlights = win.CSS?.highlights;
-    this.sourceBody.classList.toggle('reader-line-field', Boolean(highlights && typeof win.Highlight === 'function'));
+    this.sourceBody.classList?.toggle('reader-line-field', lineField);
     const name = designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
     highlights?.delete(designWords ? READER_PASSAGE : DESIGNED_PASSAGE);
-    if (range && this.sourceBody.classList.contains('reader-line-field')) highlights.set(name, new win.Highlight(range));
+    if (range) highlights.set(name, new win.Highlight(range));
     else highlights?.delete(name);
     this.paintPassageField();
     this.paintQuote();
   }
 
-  clearPassageField() {
-    const doc = this.sourceBody.ownerDocument;
-    clearLitField(this.passageField, doc, READER_PASSAGE);
-    const highlights = doc.defaultView.CSS?.highlights;
-    highlights?.delete(DESIGNED_PASSAGE + '-ink');
-    highlights?.delete(DESIGNED_PASSAGE + '-quote');
-  }
-
   paintPassageField() {
-    this.clearPassageField();
+    clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
     const lit = this.hover;
     if (!lit?.range || this.tableLight?.whole || !this.sourceBody.classList.contains('reader-line-field')) return;
     const words = lit.designWords ?? this.sourceBody, name = lit.designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
@@ -847,7 +842,7 @@ export class Reader {
   disarm() {
     this.hover = null;
     this.pointer = null;
-    this.clearPassageField();
+    clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
     globalThis.CSS?.highlights?.delete(READER_PASSAGE);
     globalThis.CSS?.highlights?.delete(DESIGNED_PASSAGE);
     for (const span of this.sourceBody.querySelectorAll('.hover-quote')) span.classList.remove('hover-quote');

@@ -182,12 +182,14 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @media (prefers-color-scheme: dark) {
   .reading-pane { background: #252b2e; }
 }
-#source-body .hover-quote,
-#source-body::highlight(reader-lit-passage),
-#source-body *::highlight(reader-lit-passage),
-#source-body::highlight(reader-lit-passage-ink),
-#source-body *::highlight(reader-lit-passage-ink) { color: var(--light-words,var(--reader-lit-ink,#fff)); }
-#source-body .hover-quote:is(.md-list-passage,.md-rule,.md-image),
+/* Keep the Reader fallback independent of the Custom Highlight selectors. */
+#source-body .hover-quote { color: var(--light-words,var(--reader-lit-ink,#fff)); }
+:is(#source-body,#source-body *)::highlight(reader-lit-passage),
+:is(#source-body,#source-body *)::highlight(reader-lit-passage-ink),
+:is(#source-body,#source-body *)::highlight(reader-lit-passage-quote) {
+  color: var(--light-words,var(--reader-lit-ink,#fff));
+}
+#source-body .hover-quote:is(.md-list-passage,.md-rule,.md-image,.html-source,.html-block),
 #source-body:not(.reader-line-field) .hover-quote {
   background-color: var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)));
 }
@@ -209,11 +211,13 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .message-preview { --passage-ink:var(--light-words,#fff); }
 .own-message > .message-preview { --passage-ink:var(--light-words,var(--ink)); }
 :is(.message-preview,.message-preview *)::highlight(lit-passage),
-:is(.message-preview,.message-preview *)::highlight(lit-passage-ink) { color:var(--passage-ink); }
+:is(.message-preview,.message-preview *)::highlight(lit-passage-ink),
+:is(.message-preview,.message-preview *)::highlight(lit-passage-quote) { color:var(--passage-ink); }
 /* Notebook display shares the passage paint, scoped away from messages. */
 .notebook-reading-words { --lit-field:var(--ink); --notebook-lit-ink:var(--panel); }
 :is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage),
-:is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage-ink){color:var(--light-words,var(--notebook-lit-ink))}
+:is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage-ink),
+:is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage-quote){color:var(--light-words,var(--notebook-lit-ink))}
 .notebook-reading-words::selection,.notebook-reading-words *::selection{background-color:var(--lit-field);color:var(--notebook-lit-ink)}
 .notebook-title-words>.md-block{display:inline;margin:0;font:inherit}
 .notebook-title-words>.md-pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}

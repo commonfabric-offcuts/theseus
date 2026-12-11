@@ -204,10 +204,12 @@ export function litFieldLayers(range, words) {
     ink: [...neighbouringInk(range, painted, 'start'), ...neighbouringInk(range, painted, 'end')] };
 }
 
-export function clearLitField(boxes, doc, name) {
-  const highlights = doc?.defaultView.CSS?.highlights;
-  highlights?.delete(name + '-ink');
-  highlights?.delete(name + '-quote');
+export function clearLitField(boxes = [], doc, ...names) {
+  const highlights = doc?.defaultView?.CSS?.highlights;
+  for (const name of names) {
+    highlights?.delete(name + '-ink');
+    highlights?.delete(name + '-quote');
+  }
   for (const box of boxes.splice(0)) for (const name of ['background-image', 'background-position', 'background-size',
     'background-repeat', 'background-attachment']) box.style.removeProperty(name);
 }
