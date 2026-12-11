@@ -27,8 +27,22 @@ async function fixture(checkout, label) {
     })]);
     const info = JSON.parse(line);
     const { messages } = JSON.parse(await readFile(join(directory, 'ledger.json'), 'utf8'));
-    const roots = messages.filter(row => row.topic_id === info.target_topic && row.reply_to === null);
+    const topicMessages = messages.filter(row => row.topic_id === info.target_topic);
+    const roots = topicMessages.filter(row => row.reply_to === null);
     assert.ok(roots.length >= 12);
+    // A plain topic reopen can follow its oldest unread dossier before the
+    // pop-outs start. Settle the fixture topic's deliveries so no sample
+    // accidentally opens one of the saved roots through that other path.
+    const headers = { Authorization: 'Bearer isolated-release-speed', 'Content-Type': 'application/json' };
+    const bootstrap = await fetch(info.origin + '/api/bootstrap', { headers }).then(response => response.json());
+    assert.equal(bootstrap.actor, info.actor);
+    const { authority_id, authority_epoch } = bootstrap.authority;
+    const mark = await fetch(info.origin + '/api/command', { method: 'POST', headers, body: JSON.stringify({
+      v: 1, instance_id: info.instance, operation_id: 'restore-687-settle-fixture', kind: 'topic.read_through',
+      target: { topic_id: info.target_topic }, args: { seq: Math.max(...topicMessages.map(row => row.seq)) },
+      expected: { authority: { authority_id, authority_epoch } },
+    }) }).then(response => response.json());
+    assert.equal(mark.status, 'committed', JSON.stringify(mark));
     const layout = roots.slice(6, 9).map(({ id }, index) => ({
       id, dossier: id, x: 24 + index * 405, y: 84 + index * 72, width: 385, height: 340, folded: false,
     }));
