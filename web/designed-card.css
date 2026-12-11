@@ -430,14 +430,14 @@
 
 .design-editorial .design-family-photo {
   aspect-ratio: 4 / 5;
-  padding: .35rem;
-  border: 1px solid var(--design-ink);
-  box-sizing: border-box;
+  box-shadow: 0 0 0 .28rem var(--design-ground),
+    0 0 0 calc(.28rem + 1px) var(--design-ink);
 }
 
 .design-editorial .design-family-photo img {
   block-size: 100%;
   object-fit: cover;
+  object-position: center;
 }
 
 .design-editorial .design-family-copy {
@@ -459,16 +459,12 @@
   color: var(--ink);
 }
 
-.designed-card[data-crop='whole'] .design-family-photo img {
+.designed-card[data-crop='whole'] :is(.design-poster, .design-clipping) .design-family-photo img {
   object-fit: contain;
 }
 
 .designed-card[data-crop='headline'] :is(.design-poster, .design-clipping) .design-family-photo {
   aspect-ratio: 2 / 1;
-}
-
-.designed-card[data-crop='headline'] .design-editorial .design-family-photo img {
-  object-position: center top;
 }
 
 .design-editorial-byline {

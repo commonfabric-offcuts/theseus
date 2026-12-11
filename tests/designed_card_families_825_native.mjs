@@ -158,6 +158,17 @@ try {
             assert.equal(await layout.locator('.design-editorial-kicker').textContent(), 'World · bbc.com');
             assert.equal(await layout.locator('.design-editorial-headline').textContent(), title);
             assert.equal(await layout.locator('.design-editorial-byline time').count(), 1);
+            const crop = await image.evaluate(node => {
+              const box = node.closest('figure').getBoundingClientRect();
+              const photo = node.getBoundingClientRect();
+              const style = getComputedStyle(node);
+              return { ratio: box.width / box.height, filled: Math.abs(box.width - photo.width) < 1 &&
+                Math.abs(box.height - photo.height) < 1, fit: style.objectFit, position: style.objectPosition };
+            });
+            assert.ok(Math.abs(crop.ratio - 4 / 5) < .015, JSON.stringify(crop));
+            assert.equal(crop.filled, true, JSON.stringify(crop));
+            assert.equal(crop.fit, 'cover');
+            assert.equal(crop.position, '50% 50%');
             if (!phone && theme === 'light') {
               // A complete edit can contain exactly the words the previous
               // feed preview showed, with a URL ending at that boundary.
