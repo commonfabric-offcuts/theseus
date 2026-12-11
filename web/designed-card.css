@@ -325,6 +325,8 @@
 
 .design-clipping .design-family-photo img { object-fit: cover; }
 
+.design-clipping .design-family-photo .card-image-name { background-color: var(--design-ground); }
+
 .design-clipping .card-image:has(> .image-thumb:not([hidden])) {
   box-sizing: border-box;
   background: #f2e2bb;

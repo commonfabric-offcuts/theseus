@@ -28,6 +28,8 @@ const extraChecks = [
     design: { ...designs[0], palette: { ground: '#000000', ink: '#eeeeee', accent: '#eeeeee' } } },
   { key: 'clipping-missing-image', body: words, missingImage: true,
     design: { ...designs[1], palette: { ground: '#241c12', ink: '#eeeeee', accent: '#eeeeee' } } },
+  { key: 'clipping-missing-image-threshold', body: words, missingImage: true,
+    design: { ...designs[1], palette: { ground: '#ffffff', ink: '#767676', accent: '#767676' } } },
 ];
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
@@ -86,7 +88,8 @@ try {
     const browser = await engine.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
     try {
       for (const theme of ['light', 'dark']) for (const [topic, { id, key, body, missingImage, design }] of roots) {
-        if (key !== design.family && (phone || theme !== 'dark')) continue;
+        const checkThreshold = key === 'clipping-missing-image-threshold';
+        if (key !== design.family && !checkThreshold && (phone || theme !== 'dark')) continue;
         const page = await browser.newPage({ viewport: { width, height: 875 }, isMobile: phone,
           hasTouch: phone, colorScheme: theme, reducedMotion: 'reduce' });
         page.setDefaultTimeout(9000);
@@ -125,6 +128,18 @@ try {
             await fallback.waitFor();
             assert.equal(await fallback.textContent(), 'Story screenshot.png');
             assert.equal(await figure.evaluate(node => getComputedStyle(node, '::after').content), 'none');
+            if (checkThreshold) {
+              const backing = await fallback.evaluate(node => {
+                const label = getComputedStyle(node);
+                const card = getComputedStyle(node.closest('.design-clipping'));
+                return { color: label.color, ground: label.backgroundColor, texture: label.backgroundImage,
+                  paperTexture: card.backgroundImage };
+              });
+              assert.match(backing.paperTexture, /repeating-linear-gradient/);
+              assert.equal(backing.color, 'rgb(118, 118, 118)');
+              assert.equal(backing.ground, 'rgb(255, 255, 255)', 'the label has its own opaque palette ground');
+              assert.equal(backing.texture, 'none');
+            }
           } else {
             await image.waitFor();
             await image.evaluate(node => node.decode());
