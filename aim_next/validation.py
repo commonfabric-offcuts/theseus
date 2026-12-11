@@ -232,7 +232,7 @@ EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
 EXPECTED["for_you.release_ack"] = set()
 EXPECTED["for_you.check"] = set()
-EXPECTED["for_you.uncheck"] = set()
+EXPECTED["for_you.uncheck"] = {"checking_question_id"}
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
@@ -402,7 +402,7 @@ def _command_envelope(envelope):
         raise Refusal("INVALID_ARGUMENT", "An explicit %s is required" % required)
     for key, value in expected.items():
         # topic.update may be fenced on field values instead (topic_state._fenced checks them).
-        if (kind, key) == ("stack.move", "source_topic_id"):
+        if (kind, key) in {("stack.move", "source_topic_id"), ("for_you.uncheck", "checking_question_id")}:
             _identifier(value, key)
             continue
         if key == "authority" or (kind, key) == ("topic.update", "topic_fields"):

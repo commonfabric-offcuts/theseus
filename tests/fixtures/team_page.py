@@ -906,6 +906,96 @@ def main():
                     version = case.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']['version']
                     answer = case.committed(case.command('workspace.member_set', {'actor_id': 'visitor', 'present': False},
                                             {'workspace_id': 'w1'}, {'workspace_revision': version}))
+                elif request["method"] == "for-you-still-needed-781":
+                    now = int(time.time() * 1000)
+                    hour = 60 * 60 * 1000
+                    day = 24 * hour
+
+                    def aged_ask(actor, text, sent_ms, options, go_ahead=False):
+                        return case.post(text, ms=sent_ms, actor=actor, addressees=["owner"], intent="ask",
+                                         divergence_reason=f"781 fixture: {text}",
+                                         go_ahead=go_ahead, ask_wait={"root_id": None, "cover_revision": 0,
+                                             "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                                 "default": options[0] if options else None,
+                                                 "reason": None if options else "This asks for a go-ahead."}]})
+
+                    two_day = aged_ask("agent-a", "Keep the earlier migration script?", now - 2 * day, ["Keep", "Drop"])
+                    day_preview = case.post("Day-old layout preview", ms=now - (day + 6 * hour),
+                                            divergence_reason="781 day-old preview dossier")
+                    delivered = case.post("Revised day-old mock", ms=now - (day + 5 * hour), actor="agent-b",
+                                          reply_to=day_preview, reply_without_quote="Deliverable for review.")
+                    prev_cover = case.store.view("agent-b", "dossier_cover", {"message_id": day_preview})
+                    case.committed(case.command("stack.cover",
+                        {"nature": "Design", "payload": {"text": "Review the day-old mock", "kind": "preview",
+                                                        "message_id": delivered}},
+                        {"message_id": day_preview}, {"cover_revision": prev_cover["cover_revision"]}, actor="owner"))
+                    six_hour = aged_ask("agent-b", "Ship the lighter border on cards?", now - 6 * hour, ["Ship", "Hold"])
+                    fresh = aged_ask("agent-a", "Ready to run the smoke check?", now - 15 * 60 * 1000, ["Run", "Wait"])
+                    answer = {"fresh": fresh, "six_hour": six_hour, "two_day": two_day, "preview": day_preview}
+                elif request["method"] == "for-you-checking-783":
+                    case.topic("t-checking-empty", "Topic with no active Ask")
+                    now = int(time.time() * 1000)
+                    sent_ms = now - 6 * 60 * 60 * 1000
+                    asks = {}
+                    for name, text in (("pull", "Keep the earlier migration script?"),
+                                       ("confirm", "Ship the lighter border on cards?"),
+                                       ("withdraw", "Ready to run the smoke check?")):
+                        asks[name] = case.post(text, ms=sent_ms, actor="agent-a", addressees=["owner"], intent="ask",
+                                              divergence_reason="Checking fixture: " + name,
+                                              ask_wait={"root_id": None, "cover_revision": 0,
+                                                  "questions": [{"actor_id": "owner", "text": text,
+                                                      "options": ["Yes", "No"], "default": "Yes", "reason": None}]})
+                    answer = {"asks": asks, "sent_ms": sent_ms}
+                elif request["method"] == "for-you-checking-response-783":
+                    ask = request["ask"]
+                    if request["withdraw"]:
+                        answer = case.committed(case.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+                    else:
+                        view = case.store.view("owner", "for_you", {"window": True})
+                        check = next(row for row in view["checking"] if row["ask_id"] == ask)
+                        sent_ms = int(time.time() * 1000)
+                        case.post("Yes, I still need your answer.", ms=sent_ms, actor="agent-a",
+                                  reply_to=check["question_id"], reply_without_quote="This answers the whole check.",
+                                  intent="tell", addressees=["owner"])
+                        answer = {"sent_ms": sent_ms}
+                elif request["method"] == "for-you-checking-page-783":
+                    for ask in request["asks"]:
+                        case.committed(case.command("for_you.check", target={"ask_id": ask}))
+                    answer = {"count": len(request["asks"])}
+                elif request["method"] == "for-you-checking-781":
+                    view = case.store.view("owner", "for_you", {"window": True})
+                    answer = {"count": view["count"], "checking_count": view["checking_count"],
+                              "checking": [row["ask_id"] for row in view["checking"]]}
+                elif request["method"] == "for-you-still-needed-781-boundary":
+                    now = int(time.time() * 1000)
+                    hour = 60 * 60 * 1000
+                    day = 24 * hour
+                    lead = int(request.get("lead_ms", 700))
+                    edge = 4 * hour if request.get("edge", "4h") == "4h" else day
+                    text = request["text"]
+                    options = request.get("options", ["Approve", "Hold"])
+                    ask_id = case.post(text, ms=now - (edge - lead), actor="agent-a",
+                                       addressees=["owner"], intent="ask",
+                                       divergence_reason=f"781 boundary: {text} @ {now}",
+                                       go_ahead=not bool(options),
+                                       ask_wait={"root_id": None, "cover_revision": 0,
+                                           "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                               "default": options[0] if options else None,
+                                               "reason": None if options else "This asks for a go-ahead."}]})
+                    answer = {"root": ask_id}
+                elif request["method"] == "for-you-still-needed-781-replace-ask":
+                    now = int(time.time() * 1000)
+                    root = request["root"]
+                    text = request["text"]
+                    options = request["options"]
+                    cover_rev = case.store.view("agent-b", "dossier_cover", {"message_id": root})["cover_revision"]
+                    reply_id = case.post(text, ms=now, actor="agent-b", reply_to=root,
+                                         reply_without_quote="Follow-up Ask in the same dossier.",
+                                         addressees=["owner"], intent="ask",
+                                         ask_wait={"root_id": root, "cover_revision": cover_rev,
+                                             "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                                 "default": options[0], "reason": None}]})
+                    answer = {"ask_id": reply_id}
                 else:
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)

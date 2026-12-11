@@ -1,4 +1,4 @@
-import { answerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
@@ -10,6 +10,7 @@ import { refreshesContent, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { openMessageMenu } from './message-menu.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { timeNode } from './times.mjs';
 
 const desktop = '(min-width: 761px) and (pointer: fine)';
 const phone = '(max-width: 760px), (pointer: coarse)';
@@ -24,7 +25,50 @@ const composerGap = 8;
 const dockMinimumWidth = 280;
 const dockWidth = 344;
 const scopedMinimumHeight = 220;
+const checkFreshLimit = 4 * 60 * 60 * 1000;
+const checkDayLimit = 24 * 60 * 60 * 1000;
 const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
+const excludesCurrent = (item, root) => item.root_id === root && !Number.isFinite(item.wait.confirmed_ms);
+
+function askSinceMs(wait) {
+  if (Number.isFinite(wait?.confirmed_ms)) return wait.confirmed_ms;
+  return Number.isFinite(wait?.edited_ms) ? wait.edited_ms : wait?.sent_ms;
+}
+
+function askCheckTier(item, now) {
+  if (item?.release || !item?.wait?.ask_id) return null;
+  const since = askSinceMs(item.wait);
+  const age = Number.isFinite(since) ? Math.max(0, now - since) : 0;
+  if (age < checkFreshLimit) return 'fresh';
+  return age < checkDayLimit ? 'outlined' : 'yellow';
+}
+
+function optionChipsOf(element) {
+  return [...element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
+    .filter(chip => !chip.classList.contains('ask-choice-other') && !chip.classList.contains('for-you-still-needed'));
+}
+
+function sameAskWait(previous, next) {
+  return Boolean(previous?.wait?.ask_id &&
+    previous.wait.ask_id === next?.wait?.ask_id &&
+    previous.wait.revision === next?.wait?.revision);
+}
+
+function sameWaitTarget(previous, next) {
+  if (!previous || !next) return false;
+  if (previous.release || next.release) {
+    return Boolean(previous.release && next.release &&
+      previous.release.item === next.release.item &&
+      previous.release.number === next.release.number);
+  }
+  if (previous.wait?.ask_id || next.wait?.ask_id) {
+    return sameAskWait(previous, next);
+  }
+  return previous.cover_revision === next.cover_revision &&
+    previous.wait?.kind === next.wait?.kind &&
+    previous.wait?.message_id === next.wait?.message_id &&
+    previous.wait?.revision === next.wait?.revision;
+}
 const rowId = item => item.release
   ? `release:${item.release.item}`
   : item.root_id;
@@ -127,10 +171,10 @@ function forYouContext(doc, wait, heading, title) {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
     reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
     readSource, watchSourceChanges }) {
-    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, uncheckAsk, now,
       reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice, readSource });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
@@ -140,6 +184,9 @@ export class ForYouWindow {
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
+    this.checkingRows = new Map();
+    this.checkingCount = 0;
+    this.checkingPages = 1;
     this.linkReads = new Map();
     this.thumbAnswers = new Map();
     this.actionEpoch = 0;
@@ -160,6 +207,10 @@ export class ForYouWindow {
         this.refreshPending = false;
         await this.load();
       }
+      if (this.wantsCheckingMore) {
+        this.wantsCheckingMore = false;
+        await this.loadMoreChecking();
+      }
       while (this.needsTopicPage() && this.refreshTimer == null) {
         const cursor = this.cursor;
         --this.scope.searchPages;
@@ -173,7 +224,10 @@ export class ForYouWindow {
     this.win.addEventListener('resize', () => this.place(), options);
     this.win.addEventListener('scroll', () => this.schedulePlace(), { ...options, passive: true });
     this.doc.addEventListener('visibilitychange', () => {
-      if (this.doc.visibilityState === 'visible') this.refresh();
+      if (this.doc.visibilityState === 'visible') {
+        this.redrawAgedRows();
+        this.refresh();
+      }
     }, options);
     this.doc.addEventListener('pointermove', event => this.moveTear(event), options);
     for (const kind of ['pointerup', 'pointercancel']) {
@@ -255,6 +309,7 @@ export class ForYouWindow {
     this.pages = 1;
     this.cursor = this.openedThrough = null;
     this.allPagesOpen = this.wantsMore = false;
+    this.checkingPages = 1;
     this.elsewhere = this.elsewhereReleases = 0;
     this.loaded = false;
     if (this.list?.parentElement) this.list.parentElement.scrollTop = 0;
@@ -319,7 +374,7 @@ export class ForYouWindow {
   }
 
   hiddenRow(item) {
-    return item.root_id === this.root || this.excludedRow(item);
+    return excludesCurrent(item, this.root) || this.excludedRow(item);
   }
 
   syncPoppedOut() {
@@ -422,6 +477,7 @@ export class ForYouWindow {
   }
 
   replyChanged(id) {
+    this.redrawAgedRows();
     if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
   }
 
@@ -430,7 +486,7 @@ export class ForYouWindow {
     const serial = ++this.serial, root = this.root, startedEpoch = this.actionEpoch;
     const workspace = this.readWorkspace();
     const items = [], refreshing = cursor === null;
-    let answer, after = cursor, pages = 0;
+    let answer, checking, after = cursor, pages = 0;
     // A committed thumb can change the total while earlier pages still contain the answered wait.
     const same = () => serial === this.serial && this.available() && root === this.root &&
       workspace === this.readWorkspace() &&
@@ -447,6 +503,7 @@ export class ForYouWindow {
         return;
       }
       if (!same() || !Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
+      if (!pages && refreshing) checking = answer;
       items.push(...answer.items);
       if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return;
       after = answer.next_cursor;
@@ -468,9 +525,29 @@ export class ForYouWindow {
       this.openedThrough = after;
       this.allPagesOpen = after == null;
     }
+    let checkingPages = 1;
+    if (Array.isArray(checking?.checking)) {
+      if (this.checking?.open && this.hasChecking && this.checkingPages > 1) {
+        const rows = [...checking.checking];
+        let next = checking.checking_next_cursor;
+        while (next && checkingPages < this.checkingPages && this.checking.open) {
+          const page = await this.readChecking(next, false, same);
+          if (!same()) return;
+          if (!page) break;
+          rows.push(...page.checking);
+          next = page.checking_next_cursor;
+          checkingPages++;
+        }
+        checking = { ...checking, checking: rows, checking_next_cursor: next };
+      }
+      this.applyChecking(checking, false);
+      this.checkingPages = checkingPages;
+    }
+    const now = (this.now ?? Date.now)();
     const held = refreshing ? this.holdReadingRow() : null;
     const next = refreshing ? new Map() : new Map(this.rows);
     const readRows = refreshing ? new Map() : new Map(this.readRows);
+    let restoredFocus = null;
     for (const item of items) {
       const id = rowId(item);
       // Core scoped release rows by their shipping outcome. The row's
@@ -482,23 +559,32 @@ export class ForYouWindow {
         old.listTopic = item.topic_id;
         old.listWorkspace = listWorkspace;
       }
-      if (old?.result) {
+      if (old?.result || old?.checking || (old && this.showingAnswer(old.item))) {
         next.set(id, old);
         continue;
       }
-      const unchanged = old && JSON.stringify(old.item) === JSON.stringify(item);
+      const tier = askCheckTier(item, now);
+      const itemSame = old && JSON.stringify(old.item) === JSON.stringify(item);
+      const unchanged = itemSame && old.checkTier === tier;
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
-        this.keepRow(old, !unchanged);
+        this.keepRow(old, !itemSame);
         next.set(id, old);
       } else {
-        const row = this.drawRow(item);
+        const savedFocus = this.captureRowFocus(old);
+        const row = this.drawRow(item, tier);
+        if (old?.checkOperation && sameAskWait(old.item, item)) {
+          row.checkOperation = old.checkOperation;
+          if (itemSame && old.status?.textContent) row.status.textContent = old.status.textContent;
+        }
+        row.listTopic = item.topic_id;
         row.listWorkspace = listWorkspace;
         next.set(id, row);
+        if (savedFocus) restoredFocus = [row, savedFocus];
       }
     }
     for (const [id, row] of this.rows) {
       if (next.has(id)) continue;
-      if (row.result || this.showingAnswer(row.item)) next.set(id, row);
+      if (row.result || row.checking || this.showingAnswer(row.item)) next.set(id, row);
       else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(row, true);
         next.set(id, row);
@@ -534,8 +620,248 @@ export class ForYouWindow {
     this.readFailed = false;
     this.loaded = true;
     this.paint();
+    if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
+    this.scheduleAgeRefresh();
     held?.();
     return true;
+  }
+
+  get hasChecking() {
+    return this.checkingCount > 0 && this.loadedWorkspace === this.readWorkspace();
+  }
+
+  applyChecking(answer, append = false) {
+    if (!Array.isArray(answer.checking) || !Number.isSafeInteger(answer.checking_count)) return;
+    const rows = append ? new Map(this.checkingRows) : new Map();
+    for (const item of answer.checking) {
+      const old = this.checkingRows.get(item.question_id);
+      const row = old ?? this.drawChecking(item);
+      if (!old || old.item.text !== item.text || old.item.sent_ms !== item.sent_ms) {
+        row.words.replaceChildren(...forYouWords(this.doc, item.text, { partial: true }));
+        if (Number.isFinite(item.sent_ms)) row.words.append(' · asked ', timeNode(item.sent_ms, this.doc));
+      }
+      row.item = item;
+      rows.set(item.question_id, row);
+    }
+    this.checkingRows = rows;
+    this.checkingCount = answer.checking_count;
+    this.checkingCursor = answer.checking_next_cursor;
+  }
+
+  async readChecking(cursor, foreground, same) {
+    try {
+      const answer = await this.read({ ...this.readArgs(null), checking_cursor: cursor },
+        this.listeners.signal, foreground, same);
+      if (same() && Array.isArray(answer.checking) &&
+          (answer.checking_next_cursor == null || beforeCursor(answer.checking_next_cursor, cursor))) return answer;
+    } catch (error) {
+      if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
+      else if (same() && foreground) this.notice(error);
+    }
+  }
+
+  async loadMoreChecking() {
+    if (!this.hasChecking || !this.checking?.open || !this.checkingCursor || !this.available() || this.fenced) return;
+    const serial = this.serial;
+    const same = () => serial === this.serial && this.available() && !this.fenced && this.checking.open;
+    const answer = await this.readChecking(this.checkingCursor, true, same);
+    if (!answer || !same()) return;
+    this.applyChecking(answer, true);
+    this.checkingPages++;
+    this.paint();
+  }
+
+  drawChecking(item) {
+    const { doc } = this;
+    const element = node(doc, 'li', 'for-you-checking-row');
+    const words = node(doc, 'div', 'for-you-checking-words');
+    const pullBack = node(doc, 'button', 'ask-choice-chip', 'Pull back');
+    const status = node(doc, 'span', 'cover-answer-status');
+    status.setAttribute('role', 'status');
+    element.append(words, pullBack, status);
+    let operation;
+    pullBack.onclick = async () => {
+      if (!this.available() || this.fenced || !this.hasChecking || pullBack.disabled ||
+          this.checkingRows.get(item.question_id)?.element !== element) return;
+      const hadFocus = this.doc.activeElement === pullBack;
+      pullBack.disabled = true;
+      status.textContent = '';
+      try {
+        await this.uncheckAsk(item.ask_id, item.question_id, operation ??= crypto.randomUUID());
+        if (hadFocus && doc.activeElement === doc.body && pullBack.isConnected)
+          this.checkingLabel.focus({ preventScroll: true });
+        this.win.clearTimeout(this.refreshTimer);
+        this.refreshTimer = null;
+        this.refreshPending = true;
+        await this.reload();
+      } catch (error) {
+        if (error?.recorded) operation = null;
+        if (element.isConnected) status.textContent = error.message;
+      } finally {
+        pullBack.disabled = false;
+        if (hadFocus && doc.activeElement === doc.body && pullBack.isConnected)
+          pullBack.focus({ preventScroll: true });
+      }
+    };
+    return { item, element, words };
+  }
+
+  paintChecking(footer, heading) {
+    if (!this.checking && !this.hasChecking) return;
+    const { doc } = this;
+    if (!this.checking) {
+      this.checking = node(doc, 'details', 'for-you-checking');
+      this.checking.addEventListener('toggle', () => this.schedulePlace(), { signal: this.listeners.signal });
+      this.checkingLabel = node(doc, 'summary', 'for-you-checking-label');
+      this.checkingList = node(doc, 'ul', 'for-you-checking-list');
+      this.checkingMore = node(doc, 'button', 'for-you-more', 'Show more checking');
+      this.checkingMore.onclick = async () => {
+        const hadFocus = this.checkingMore === doc.activeElement;
+        this.checkingMore.disabled = true;
+        this.wantsCheckingMore = true;
+        try { await this.reload(); }
+        finally {
+          this.checkingMore.disabled = false;
+          if (hadFocus && (doc.activeElement === doc.body ||
+              (this.checkingMore.hidden && doc.activeElement === this.checkingMore)))
+            (this.hasChecking ? this.checkingLabel : this.checkingHeading)?.focus({ preventScroll: true });
+        }
+      };
+      this.checking.append(this.checkingLabel, this.checkingList, this.checkingMore);
+    }
+    this.checkingHeading = heading;
+    const focused = this.checking.contains(doc.activeElement);
+    if (!this.hasChecking) {
+      this.checking.hidden = true;
+      this.checking.open = false;
+      if (focused) heading.focus({ preventScroll: true });
+      return;
+    }
+    if (this.checking.parentNode !== footer) footer.append(this.checking);
+    this.checking.hidden = false;
+    const label = `Checking · ${this.checkingCount}`;
+    if (this.checkingLabel.textContent !== label) this.checkingLabel.textContent = label;
+    const rows = [...this.checkingRows.values()].map(row => row.element);
+    for (const [index, row] of rows.entries()) {
+      const before = this.checkingList.children[index];
+      if (row !== before) this.checkingList.insertBefore(row, before ?? null);
+    }
+    while (this.checkingList.children.length > rows.length) this.checkingList.lastElementChild.remove();
+    this.checkingMore.hidden = this.checkingCursor == null;
+    if (focused && !this.checking.contains(doc.activeElement)) this.checkingLabel.focus({ preventScroll: true });
+  }
+
+  captureRowFocus(row) {
+    const active = this.doc?.activeElement;
+    if (!active || !row?.element.contains(active)) return null;
+    if (active === row.checkControl) return { kind: 'check', item: row.item };
+    if (active === row.replyButton) return { kind: 'reply', item: row.item };
+    if (active.classList?.contains('cover-answer') && active.dataset?.answer)
+      return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
+    const choices = optionChipsOf(row.element);
+    const choiceIndex = choices.indexOf(active);
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title, item: row.item };
+    for (const cls of [
+      'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
+      'ask-choice-reopen', 'for-you-dismiss',
+    ]) {
+      if (active.classList?.contains(cls)) return { kind: 'committing-class', cls, item: row.item };
+    }
+    if (active.classList?.contains('for-you-dossier')) return { kind: 'dossier', item: row.item };
+    if (active.classList?.contains('for-you-pop')) return { kind: 'pop', item: row.item };
+    if (active.localName === 'a' || active.tagName === 'A') {
+      const href = active.getAttribute?.('href') || active.href;
+      return href ? { kind: 'link', href, item: row.item } : { kind: 'dossier', item: row.item };
+    }
+    return { kind: 'dossier', item: row.item };
+  }
+
+  restoreRowFocus(row, saved) {
+    if (!row || !saved) return;
+    const sameWait = sameWaitTarget(saved.item, row.item);
+    let target = null;
+    if (sameWait) {
+      if (saved.kind === 'check') {
+        target = row.checkControl;
+      } else if (saved.kind === 'reply') {
+        target = row.replyButton;
+      } else if (saved.kind === 'cover-answer') {
+        target = [...row.element.querySelectorAll('button.cover-answer')]
+          .find(btn => btn.dataset?.answer === saved.answer) ?? null;
+      } else if (saved.kind === 'choice') {
+        const choices = optionChipsOf(row.element);
+        const exact = choices[saved.index];
+        target = exact && exact.title === saved.title
+          ? exact
+          : choices.find(chip => chip.title === saved.title) ?? null;
+      } else if (saved.kind === 'committing-class') {
+        target = row.element.querySelector('.' + saved.cls);
+      }
+    }
+    if (saved.kind === 'dossier') {
+      target = row.element.querySelector('.for-you-dossier');
+    } else if (saved.kind === 'pop' && sameWait) {
+      target = row.element.querySelector('.for-you-pop');
+    } else if (saved.kind === 'link' && saved.href) {
+      target = [...row.element.querySelectorAll('a')]
+        .find(el => !el.classList?.contains('for-you-dossier') &&
+          (el.getAttribute?.('href') || el.href) === saved.href) ?? null;
+    }
+    if (target?.disabled) target = null;
+    (target ?? row.element.querySelector('.for-you-dossier') ??
+      (this.sheet?.open ? this.sheetTitle : this.frame?.title))?.focus({ preventScroll: true });
+  }
+
+  scheduleAgeRefresh() {
+    this.win?.clearTimeout?.(this.ageTimer);
+    this.ageTimer = null;
+    if (!this.win?.setTimeout || this.fenced || !this.available()) return;
+    const now = (this.now ?? Date.now)();
+    let earliest = Infinity;
+    for (const row of this.rows.values()) {
+      if (row.result || row.item.release || !row.item.wait?.ask_id) continue;
+      const since = askSinceMs(row.item.wait);
+      if (!Number.isFinite(since)) continue;
+      const nextEdge = now < since + checkFreshLimit ? since + checkFreshLimit
+        : now < since + checkDayLimit ? since + checkDayLimit : Infinity;
+      if (nextEdge < earliest) earliest = nextEdge;
+    }
+    if (Number.isFinite(earliest)) {
+      this.ageTimer = this.win.setTimeout(() => {
+        this.ageTimer = null;
+        this.redrawAgedRows();
+      }, Math.min(0x7fffffff, Math.max(16, earliest - now)));
+    }
+  }
+
+  redrawAgedRows() {
+    if (this.fenced || !this.available()) return;
+    const now = (this.now ?? Date.now)();
+    let held = null, restoredFocus = null;
+    for (const [id, row] of this.rows) {
+      if (row.result || row.checking || row.superseded || this.tear?.entry === row ||
+          row.item.release || !row.item.wait?.ask_id || this.showingAnswer(row.item)) continue;
+      if (row.element.querySelector('.card-reply-composer:not([hidden])')) continue;
+      const tier = askCheckTier(row.item, now);
+      if (tier === row.checkTier) continue;
+      held ??= this.holdReadingRow() ?? (() => {});
+      const savedFocus = this.captureRowFocus(row);
+      const next = this.drawRow(row.item, tier);
+      if (row.checkOperation) {
+        next.checkOperation = row.checkOperation;
+        if (row.status?.textContent) next.status.textContent = row.status.textContent;
+      }
+      next.listTopic = row.listTopic;
+      next.listWorkspace = row.listWorkspace;
+      this.rows.set(id, next);
+      if (savedFocus) restoredFocus = [next, savedFocus];
+    }
+    if (held) {
+      this.paint();
+      held();
+      if (restoredFocus) this.restoreRowFocus(restoredFocus[0], restoredFocus[1]);
+    }
+    this.scheduleAgeRefresh();
   }
 
   holdReadingRow() {
@@ -566,6 +892,7 @@ export class ForYouWindow {
     if (Boolean(row.superseded) === superseded) return;
     row.superseded = superseded;
     row.actions.inert = superseded;
+    if (row.corner) row.corner.disabled = superseded;
     row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
   }
 
@@ -764,11 +1091,13 @@ export class ForYouWindow {
     this.sheetEmptyLead.hidden = !emptyHere;
     if (this.sheetScopeButton.textContent !== footer) this.sheetScopeButton.textContent = footer;
     if (!footer && this.doc.activeElement === this.sheetScopeButton) this.sheetTitle.focus({ preventScroll: true });
-    this.sheetFooter.hidden = !footer;
+    this.sheetScopeButton.hidden = !footer;
+    this.paintChecking(this.sheetFooter, this.sheetTitle);
+    this.sheetFooter.hidden = !footer && !this.hasChecking;
     this.paintRows(first, visible, shownCount);
-    const emptyWithLink = emptyHere && Boolean(footer) && !this.empty.hidden;
-    this.sheet.toggleAttribute('data-empty-outcome', emptyWithLink);
-    if (emptyWithLink) this.empty.hidden = true;
+    const compactEmpty = emptyHere && Boolean(footer || this.hasChecking) && !this.empty.hidden;
+    this.sheet.toggleAttribute('data-empty-outcome', compactEmpty);
+    if (compactEmpty) this.empty.hidden = true;
   }
 
   dockBounds() {
@@ -814,12 +1143,13 @@ export class ForYouWindow {
     if (this.fenced || !this.available()) return;
     const workspace = this.readWorkspace();
     const activeRows = [...this.rows.values()].filter(row =>
-      !row.result && row.item.root_id !== this.root && this.inWorkspace(row, workspace));
+      !row.result && !excludesCurrent(row.item, this.root) && this.inWorkspace(row, workspace));
     const unansweredRows = activeRows.filter(row => !this.answeredRow(row.item));
     const visible = unansweredRows.filter(row => row.item.release || !this.isPoppedOut(row.item));
     // The total still includes a just-opened dossier until its excluded read lands.
     const currentRow = this.rows.get(this.root);
-    const newlyExcluded = this.root !== this.readRoot && currentRow && !currentRow.result && this.readRows.has(this.root) ? 1 : 0;
+    const newlyExcluded = this.root !== this.readRoot && currentRow && !currentRow.result &&
+      excludesCurrent(currentRow.item, this.root) && this.readRows.has(this.root) ? 1 : 0;
     // The Core total already dropped a draft that the latest read omitted.
     const projected = activeRows.filter(row => this.readRows.has(rowId(row.item)) && this.excludedRow(row.item)).length;
     const excludedCount = projected + newlyExcluded;
@@ -837,22 +1167,24 @@ export class ForYouWindow {
       return;
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere && (this.elsewhere > 0 || this.elsewhereReleases > 0);
-    if (this.closed && ((!unansweredRows.length && !more && !elsewhere) ||
-        visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
-    if ((first || elsewhere) && this.closed) return;
+    const checking = this.hasChecking;
+    if (this.closed && ((!unansweredRows.length && !more && !elsewhere && !checking) ||
+        visible.some(row => !this.closed.has(this.key(row.item))) ||
+        (checking && [...this.checkingRows.keys()].some(id => !this.closed.has(id))))) this.closed = null;
+    if ((first || elsewhere || checking) && this.closed) return;
     if (!this.scope && !first && !settling && excludedCount > 0 && more && !this.autoPaging) {
       this.autoPaging = true;
       this.wantsMore = true;
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
     }
-    if (!this.scope && !first && !elsewhere && !settling && poppedCount > 0 && !more && !keepWriting &&
+    if (!this.scope && !first && !elsewhere && !checking && !settling && poppedCount > 0 && !more && !keepWriting &&
         !activeRows.some(row => row.superseded && this.showsRow(row))) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       if (this.frame && !this.frame.panel.hidden) this.hideWindow();
       return;
     }
-    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere) return;
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere && !checking) return;
     const frame = this.frame ?? this.create();
     const role = this.scope ? 'dialog' : 'group';
     if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
@@ -864,7 +1196,7 @@ export class ForYouWindow {
     }
     const emptyOutcome = !first && elsewhere && !count;
     frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
-    if (first || this.scope || elsewhere) {
+    if (first || this.scope || elsewhere || checking) {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
@@ -883,16 +1215,18 @@ export class ForYouWindow {
     }
     this.mountRows(frame.body);
     this.paintRows(first || (!this.scope && (more || (poppedCount && !elsewhere))), visible, shownCount);
+    this.paintChecking(frame.footer, frame.title);
+    frame.footer.hidden = !checking && (!this.outcomeScopeButton || this.outcomeScopeButton.hidden);
     this.place();
-    if (!this.scope && !elsewhere && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
+    if (!this.scope && !elsewhere && !checking && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
       this.emptyTimer = this.win.setTimeout(() => {
         this.emptyTimer = null;
-        if (this.empty.hidden || !this.frame) return;
+        if (this.empty.hidden || this.hasChecking || !this.frame) return;
         frame.state.folded = true;
         frame.place();
         if (this.motion.matches) this.hideWindow();
         else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
-          .then(() => { if (!this.empty.hidden) this.hideWindow(); }, () => {});
+          .then(() => { if (!this.empty.hidden && !this.hasChecking) this.hideWindow(); }, () => {});
       }, emptyTime);
     }
   }
@@ -947,7 +1281,7 @@ export class ForYouWindow {
       const label = desktopOutcome ? this.outcomeScopeLabel(visible, shownCount) : '';
       if (this.outcomeScopeButton.textContent !== label) this.outcomeScopeButton.textContent = label;
       if (!label && this.doc.activeElement === this.outcomeScopeButton) this.frame.title.focus({ preventScroll: true });
-      this.frame.footer.hidden = !label;
+      this.outcomeScopeButton.hidden = !label;
     }
     if (this.cursor == null && this.doc.activeElement === this.moreRows)
       (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
@@ -1072,10 +1406,11 @@ export class ForYouWindow {
   }
 
   key(item) {
-    return item.release ? rowId(item) : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision]);
+    return item.release ? rowId(item)
+      : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision, item.wait.confirmed_ms ?? null]);
   }
 
-  drawRow(item) {
+  drawRow(item, checkTier = askCheckTier(item, (this.now ?? Date.now)())) {
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
     const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
@@ -1104,7 +1439,7 @@ export class ForYouWindow {
         break;
       }
     }
-    const entry = { item, element, result: false };
+    const entry = { item, element, result: false, checkTier };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
       current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
@@ -1114,6 +1449,11 @@ export class ForYouWindow {
       },
     };
     const heading = card.querySelector('.agent-card-wait-source');
+    if (Number.isFinite(wait.confirmed_ms)) {
+      const confirmed = node(doc, 'span', 'for-you-confirmed', 'Still needed · confirmed ');
+      confirmed.append(timeNode(wait.confirmed_ms, doc));
+      heading.before(confirmed);
+    }
     const summary = forYouContext(doc, wait, heading, title);
     if (this.readSource && hasUnconfirmedTail(doc, heading, wait))
       entry.linkPreview = { heading, visibleLinks: linkCount(heading), attempt: null, strip: null };
@@ -1157,10 +1497,101 @@ export class ForYouWindow {
         : choiceControls(doc, { ...wait, can_close_stale: false }, context);
       if (answers) actions.append(answers);
     }
-    if (!release && !actions.querySelector('.ask-choice-other')) {
-      const reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
+    const runCheck = button => async () => {
+      if (!context.current() || button.disabled || entry.checking || !this.checkAsk) return;
+      const feedback = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+      if (feedback && feedback.phase !== 'refused') return;
+      const hadFocus = element.contains(doc.activeElement);
+      entry.checking = true;
+      element.toggleAttribute('data-checking', true);
+      button.disabled = true;
+      actions.inert = true;
+      if (entry.pop) entry.pop.disabled = true;
+      status.textContent = '';
+      let settled = false;
+      try {
+        if (!await this.keepReply(item) || !context.current()) return;
+        const checked = await this.checkAsk(wait.ask_id, entry.checkOperation ??= crypto.randomUUID());
+        if (checked) {
+          settled = true;
+          if (hadFocus && doc.activeElement === doc.body) {
+            (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+          }
+          await this.settle(entry, `Asked ${nameOf(wait.author_id)} if it's still needed`);
+        }
+      } catch (error) {
+        if (error?.recorded) entry.checkOperation = null;
+        if (element.isConnected) status.textContent = error.message;
+        if (!this.readRows.has(rowId(item))) this.refresh(0);
+      } finally {
+        entry.checking = false;
+        element.removeAttribute('data-checking');
+        if (!entry.result) {
+          const activeFeedback = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+          const lockedByAnswer = Boolean(activeFeedback && activeFeedback.phase !== 'refused');
+          button.disabled = Boolean(entry.superseded || lockedByAnswer);
+          actions.inert = Boolean(entry.superseded);
+          if (entry.pop) entry.pop.disabled = false;
+          if (!settled && hadFocus && !entry.superseded && !lockedByAnswer && button.isConnected &&
+              this.available() && !this.fenced && (doc.activeElement === doc.body || doc.activeElement === button)) {
+            button.focus({ preventScroll: true });
+          }
+        }
+      }
+    };
+    let checkControl = null;
+    if (checkTier === 'fresh') {
+      const corner = node(doc, 'button', 'for-you-check-corner', '✕');
+      corner.setAttribute('aria-label', 'Ask if still needed');
+      corner.title = 'Still needed?';
+      corner.onclick = runCheck(corner);
+      card.querySelector('.agent-card-wait-meta')?.after(corner);
+      entry.corner = corner;
+      checkControl = corner;
+    }
+    let reply = actions.querySelector('.ask-choice-other');
+    if (!release && !reply) {
+      reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
       reply.onclick = () => openReply(reply);
       actions.append(reply);
+    }
+    entry.replyButton = reply;
+    if (checkTier === 'outlined' || checkTier === 'yellow') {
+      const classes = checkTier === 'yellow'
+        ? 'ask-choice-chip for-you-still-needed for-you-still-needed-aged'
+        : 'ask-choice-chip for-you-still-needed';
+      const check = node(doc, 'button', classes, 'Still needed?');
+      check.onclick = runCheck(check);
+      if (reply) reply.after(check);
+      else actions.append(check);
+      checkControl = check;
+      const choiceGroup = check.closest('.ask-choice-group');
+      if (choiceGroup) {
+        const groupChips = [...choiceGroup.querySelectorAll('button.ask-choice-chip')];
+        for (const chip of groupChips) {
+          chip.onkeydown = event => {
+            event.stopPropagation();
+            const direction = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+            if (!direction) return;
+            event.preventDefault();
+            const enabled = groupChips.filter(each => !each.disabled);
+            const cursor = enabled.indexOf(chip);
+            if (cursor >= 0) enabled[(cursor + direction + enabled.length) % enabled.length].focus();
+          };
+        }
+      }
+    }
+    entry.checkControl = checkControl;
+    if (checkControl && wait.ask_id) {
+      watchAnswerFeedback(checkControl, () => {
+        const fb = answerFeedback(doc, wait.ask_id, reader, wait.revision);
+        const answering = Boolean(fb && fb.phase !== 'refused');
+        if (checkControl.classList.contains('for-you-still-needed')) {
+          if (answering) checkControl.dataset.result = 'other';
+          else delete checkControl.dataset.result;
+        }
+        checkControl.disabled = Boolean(entry.checking || entry.superseded || answering);
+      });
     }
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
@@ -1188,25 +1619,28 @@ export class ForYouWindow {
         pop.title = 'Pop out (drag the header too)';
         pop.setAttribute('aria-label', 'Pop out message');
         pop.onclick = () => {
-          if (!context.current() || pop.disabled) return;
+          if (!context.current() || pop.disabled || entry.checking) return;
           pop.disabled = true;
           status.textContent = '';
           this.peel(entry, { opener: pop })
             .catch(error => { if (element.isConnected) status.textContent = error.message; })
             .finally(() => { pop.disabled = false; });
         };
+        entry.pop = pop;
         footer.append(pop);
       }
-      const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
-      dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
-      dismiss.onclick = () => {
-        if (context.current()) this.keepReply(item).then(kept => {
-          if (!kept || !context.current()) return;
-          this.dismissed.set(item.root_id, item.cover_revision);
-          this.settle(entry, '', 'none');
-        }).catch(error => { status.textContent = error.message; });
-      };
-      footer.append(dismiss);
+      if (!wait.ask_id) {
+        const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
+        dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
+        dismiss.onclick = () => {
+          if (context.current()) this.keepReply(item).then(kept => {
+            if (!kept || !context.current()) return;
+            this.dismissed.set(item.root_id, item.cover_revision);
+            this.settle(entry, '', 'none');
+          }).catch(error => { status.textContent = error.message; });
+        };
+        footer.append(dismiss);
+      }
     }
     card.append(actions, status, host, footer);
     return entry;
@@ -1214,7 +1648,7 @@ export class ForYouWindow {
 
   async peel(entry, { point = null, opener = null } = {}) {
     const { item, element } = entry;
-    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.superseded || !this.popOut) return false;
+    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.checking || entry.superseded || !this.popOut) return false;
     const rect = element.getBoundingClientRect();
     const fromPanel = this.frame && !this.frame.panel.hidden ? this.frame.panel.getBoundingClientRect() : null;
     return this.popOut(item, { point, rect, fromPanel, opener: opener ?? element });
@@ -1227,7 +1661,7 @@ export class ForYouWindow {
     if (!meta || !this.list?.contains(meta) || event.target.closest('a, button, input, textarea, [contenteditable]')) return;
     const rowElement = meta.closest('.for-you-list-row');
     const entry = rowElement && this.rows.get(rowElement.dataset.dossier);
-    if (!entry || entry.item.release || entry.element !== rowElement || entry.result || entry.superseded || rowElement.hidden) return;
+    if (!entry || entry.item.release || entry.element !== rowElement || entry.result || entry.checking || entry.superseded || rowElement.hidden) return;
     const box = rowElement.getBoundingClientRect();
     this.tear = {
       pointerId: event.pointerId,
@@ -1248,7 +1682,7 @@ export class ForYouWindow {
   moveTear(event) {
     const tear = this.tear;
     if (!tear || tear.pointerId !== event.pointerId) return;
-    if (!this.available() || !tear.row.isConnected || tear.entry.result || tear.entry.superseded ||
+    if (!this.available() || !tear.row.isConnected || tear.entry.result || tear.entry.checking || tear.entry.superseded ||
         !this.frame || this.frame.panel.hidden) {
       this.cancelTear();
       return;
@@ -1370,6 +1804,7 @@ export class ForYouWindow {
       if (!row.item.release && !await this.keepReply(row.item)) return;
     }
     this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
+    for (const id of this.checkingRows.keys()) this.closed.add(id);
     this.hideWindow();
     this.finishScope(true);
   }
@@ -1385,6 +1820,8 @@ export class ForYouWindow {
   fence() {
     this.fenced = true;
     ++this.serial;
+    this.win?.clearTimeout?.(this.ageTimer);
+    this.ageTimer = null;
     this.thumbAnswers.clear();
     this.sourceChanged(null);
     this.finishScope();
@@ -1401,6 +1838,7 @@ export class ForYouWindow {
     this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
     this.win.clearTimeout(this.emptyTimer);
+    this.win.clearTimeout(this.ageTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
     this.sizes?.disconnect();
     this.stopOutsideSheet?.();

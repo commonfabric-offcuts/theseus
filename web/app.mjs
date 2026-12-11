@@ -3734,6 +3734,8 @@ function feedOf() {
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
+    canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
+    openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
@@ -4395,7 +4397,8 @@ function paintTopicAgentAttention(name, counts) {
 function participantPill(person) {
   if (person.actor_id === bootstrap.actor) return 'own-pill';
   const color = colorShown(person.actor_id, person.kind);
-  return color ? `agent-${color}` : '';
+  const tint = color ? `agent-${color}` : '';
+  return person.kind === 'agent' ? ['agent-pill', tint].filter(Boolean).join(' ') : tint;
 }
 function askRevision(id) {
   const loaded = views?.messages.get(id) ?? (views && feedMessages().get(id));
@@ -6628,7 +6631,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
@@ -6650,12 +6653,17 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
           (!background || !wanted) && item.stack_position?.root_id !== root))) return false;
-    const addedPins = [...new Set([root, wanted, pin])].filter(id => id && !windowTargets.has(id));
+    // A restored dossier stops at the saved older boundary even if the server page extends past it.
+    const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
+      ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
+    // Pin the entire in-window page until the window takes it. A trimmed page cannot advance its cursor.
+    const pagePins = keepPage ? admittedPages.flatMap(page => page.items.map(item => item.id)) : [];
+    const addedPins = [...new Set([root, wanted, pin, ...pagePins])].filter(id => id && !windowTargets.has(id));
     for (const id of addedPins) windowTargets.add(id);
     try {
-      for (const { page } of pages) {
+      for (const page of admittedPages) {
         const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
-          draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
+          draw: false, windowReadStart, reserveArrival: keepPage, ...(background ? { windowEpoch: epoch } : {}) });
         if (!applied) return false;
         if (!wanted) paging.replies.set(root, page.next_cursor);
       }
@@ -8665,12 +8673,12 @@ async function initialize() {
         if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, stopAt, keepPage, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
         return loadDossierMembers(dossier, before ?? null, named ? id : null, stillOpen,
-          { background: true, pin: id });
+          { background: true, pin: id, stopAt, keepPage });
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
@@ -8694,6 +8702,11 @@ async function initialize() {
         });
         feed.paintFoldedThumb(card, shown);
       },
+      starMessage: id => {
+        const item = feedMessages().get(id);
+        if (current() && item) feedOf().star(item);
+      },
+      messageStarred: item => Boolean(feedOf().actsOf(item.id, item).starred),
       foldMessage: (id, options) => {
         const item = feedMessages().get(id);
         if (current() && item) return feedOf().toggleFold(item, options);
@@ -10832,8 +10845,10 @@ function paintPhoneForYou() {
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
-  chip.hidden = count === 0;
-  if (phoneSheetAvailable()) {
+  const sheetAvailable = phoneSheetAvailable();
+  const checking = sheetAvailable && forYouWindow.hasChecking;
+  chip.hidden = count === 0 && !checking;
+  if (sheetAvailable) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
       chip.setAttribute('aria-expanded', 'false');
@@ -10844,15 +10859,15 @@ function paintPhoneForYou() {
     for (const attribute of ['aria-haspopup', 'aria-controls', 'aria-expanded']) chip.removeAttribute(attribute);
   }
   const tally = chip.querySelector('.for-you-chip-count');
-  const number = String(count);
-  const name = `For you · ${count}`;
+  const number = count ? String(count) : '';
+  const name = count ? `For you · ${count}` : 'For you';
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
 }
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || !phoneTopicWaits) return;
+  if (!record || (!phoneTopicWaits && !forYouWindow?.hasChecking)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow;
@@ -10886,6 +10901,16 @@ async function openForYouWindow() {
   const openWait = (item, opener) => openDestination({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
+  const changeAskCheck = async (action, askId, operation, expected = {}) => {
+    const receipt = await pipelineSend(`for_you.${action}`, { ask_id: askId }, {}, expected, operation);
+    if (receipt?.status !== 'committed') {
+      const error = Error(receipt?.error?.message ?? (action === 'check'
+        ? 'The Ask could not be checked.' : 'The Ask could not be pulled back.'));
+      error.recorded = receipt?.recorded === true;
+      throw error;
+    }
+    return true;
+  };
   let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
@@ -10915,6 +10940,9 @@ async function openForYouWindow() {
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
     },
+    checkAsk: (askId, operation) => changeAskCheck('check', askId, operation),
+    uncheckAsk: (askId, questionId, operation) =>
+      changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
       const owns = () => current() && host.isConnected;
