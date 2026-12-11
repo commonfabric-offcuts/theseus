@@ -495,15 +495,20 @@ export class MessageMenu {
     if (clip) top = Math.max(clip.top, top);
     const topEdge = Math.max(dockTop, floor, clip?.top ?? 4);
     const card = cardIn(this.lit);
-    const avoid = kept => {
+    const avoid = (kept, allowBelow = true) => {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {
-        top = mark.top - height - 2 >= topEdge ? mark.top - height - 2 : floor > 4 ? Math.max(dockTop, box.bottom + 2) : mark.bottom + 2;
+        const above = mark.top - height - 2;
+        if (above >= topEdge) top = above;
+        else if (allowBelow) top = floor > 4 ? Math.max(dockTop, box.bottom + 2) : mark.bottom + 2;
       }
     };
     for (const kept of [card.querySelector(':scope > .message-author .replied-mark'), card.querySelector(':scope > .message-folded > .folded-thumb')]) {
       avoid(kept);
     }
+    // A wide toolbar can reach the header's center on a phone. Keep that
+    // cue clear when the toolbar can still fit above it in the viewport.
+    avoid(card.querySelector(':scope > .message-header-fold-glyph'), false);
     const windowControls = card.querySelector(':scope > .message-author.message-window-header > .message-window-controls');
     if (windowControls) {
       const panel = body.closest('.message-window').getBoundingClientRect();

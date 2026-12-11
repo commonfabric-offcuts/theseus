@@ -169,7 +169,7 @@ import { parseDeck } from './deck.mjs';
 import { cardDetails } from './card-details.mjs';
 import { PressHold } from './press-hold.mjs';
 import { readerSteps } from './stack-order.mjs';
-import { headerClick } from './reply-stacks.mjs';
+import { headerClick, refreshFoldCue } from './reply-stacks.mjs';
 import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
@@ -3788,6 +3788,7 @@ function paintCardReading(id = null, messages = views?.messages) {
     const quiet = agentTalk(item, bootstrap.actor, bootstrap.actor_kind, kindOf);
     entry.dataset.talk = quiet ? 'agents' : '';
     paintReading(card, item, { read: cardRead(item), quiet, go: goToMessage });
+    refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
     paintAwaiting(card, item);
     paintOwnNoteFold(entry, item);
     // The shortcut is the card's last act, after its words and controls.
@@ -4317,6 +4318,7 @@ function paintMessageUpdates(ids = null) {
       const host = entry !== card && card.hidden ? entry.querySelector(':scope > .fold-line')
         : author.classList.contains('stack-tab-details') ? card.querySelector(':scope > .message-author') : author;
       paintVisitNew(entry, host, Boolean(visitNew?.has(id)));
+      refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
     }
   }
   if (reader?.source?.source_ref.kind === 'message') {
@@ -4397,7 +4399,7 @@ function paintCardAuthor(author, item) {
   paintRemoval(author, item, document);
   author.parentElement?.classList.toggle('retracted-message', item.removal?.kind === 'retracted');
   if (item.whisper) paintWhisperAuthor(author, item, bootstrap.actor, document, displayActor);
-  if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
+  if (here?.conversation && !item.withdrawal && !item.removal) paintAsksYou(author, item, here.view?.waits, bootstrap.actor, document, refreshFoldCue);
   else author.querySelector(':scope > .asks-you')?.remove();
   // The star in its header, put back as the line is painted again (StackFeed.paintStar).
   stackFeed?.paintStar(author, item);
@@ -4406,6 +4408,7 @@ function paintCardAuthor(author, item) {
   const host = retained ? messageUpdateHost(cardIn(retained), retained) ?? author : author;
   if (update && update.parentElement !== host) host.append(update);
   paintVisitNew(author, author, Boolean(visitNew?.has(item.id)));
+  refreshFoldCue(author);
 }
 // Who the composers may whisper to, and who everyone in this topic is: the
 // topic's participants and the outcome's team, by kind, never the reader.
@@ -9240,7 +9243,10 @@ function paintMessageContext() {
     if (!item) continue;
     paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
     const author = card.querySelector('.message-author');
-    if (author && here?.conversation) paintAsksYou(author, item, here.view?.waits, bootstrap.actor);
+    if (author && here?.conversation) {
+      paintAsksYou(author, item, here.view?.waits, bootstrap.actor, document, refreshFoldCue);
+      refreshFoldCue(author);
+    }
   }
 }
 // "Answered by [fable] [warp] [aim-ux] [Someone else]": the team's names tapped
