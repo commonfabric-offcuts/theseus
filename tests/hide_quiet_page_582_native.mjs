@@ -8,21 +8,28 @@ import { readingSeed } from './topic_reading_native.mjs';
 const output = process.argv[2];
 assert.ok(output, 'Provide a directory for browser evidence');
 await mkdir(output, { recursive: true });
-const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit } = fixtureControl(fixture);
 const report = [];
 const reducedMotion = process.argv.includes('--motion') ? 'no-preference' : 'reduce';
+const dockMatrix = process.argv.includes('--dock-matrix');
+const useWebKit = process.argv.includes('--webkit');
+const matrix = dockMatrix
+  ? ['bookends', 'paper', 'black'].flatMap(look => ['light', 'dark'].map(colorScheme =>
+    [useWebKit ? 390 : 1280, look, colorScheme]))
+  : [1280, 390].flatMap(width => ['bookends', 'paper'].map(look => [width, look, 'light']));
 let browser;
 
 try {
   const { actor, agent, origin } = await control({ method: 'ready' });
   const dossier = body => ({ sender: agent, body, join: true, addressees: [actor], read: true,
     divergence_reason: 'A separate field observation.' });
-  browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  for (const width of [1280, 390]) for (const look of ['bookends', 'paper']) {
+  browser = useWebKit ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
+  for (const [width, look, colorScheme] of matrix) {
     const phone = width === 390;
-    const topic = `hide-quiet-${width}-${look}`;
+    const cell = `${width}-${look}-${colorScheme}`;
+    const topic = `hide-quiet-${cell}`;
     const { kept, shown, starred, waiting, unread } = await readingSeed(control)(topic, [
       ['waiting', dossier('Which trail should we take?')],
       ['kept', dossier('Past trail survey')],
@@ -47,10 +54,10 @@ try {
     assert.equal(wait.status, 'committed', JSON.stringify(wait));
     const context = await browser.newContext({
       viewport: { width, height: phone ? 844 : 900 },
-      isMobile: phone, hasTouch: phone, reducedMotion,
+      isMobile: phone, hasTouch: phone, reducedMotion, colorScheme,
     });
     try {
-      await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
+      if (look !== 'bookends') await context.addInitScript(look => localStorage.setItem('theseus-look', look), look);
       await context.addInitScript(() => {
         const animate = Element.prototype.animate;
         window.quietFrames = [];
@@ -77,19 +84,37 @@ try {
       });
       await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(await page.locator('html').getAttribute('data-look'), look === 'bookends' ? null : look);
       await page.locator(`#messages [data-stack="${shown}"]`).waitFor();
       assert.equal(await page.locator(`#messages [data-stack="${kept}"]`).count(), 0);
-      const end = page.getByRole('button', { name: '1 open dossier not in the feed · in Open dossiers →', exact: true });
+      const end = page.getByRole('button', { name: '1 closed · in the Dock →', exact: true });
       await end.waitFor();
       assert.equal(await end.evaluate(button => button.closest('nav').nextElementSibling?.id), 'new-message-sheet');
+      if (dockMatrix) {
+        await end.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(output, `feed-${cell}.png`) });
+      }
+      const count = page.locator('#open-dossiers-count');
+      assert.match(await count.getAttribute('aria-label'), /^Dock, \d+ dossiers$/);
+      assert.equal(await count.getAttribute('title'), await count.getAttribute('aria-label'));
+      const assertDockHeading = async heading => {
+        assert.equal(await heading.textContent(), 'Dock');
+        const folder = heading.locator(':scope > svg[data-glyph=dossier]');
+        assert.equal(await folder.evaluate(icon => icon.parentElement.firstElementChild === icon), true);
+        assert.equal(await folder.getAttribute('aria-hidden'), 'true');
+        const size = await folder.boundingBox();
+        assert.deepEqual([size.width, size.height], [13, 13]);
+        assert.equal(await folder.locator('path').getAttribute('stroke-width'), '1.8');
+      };
       const initialReads = [...reads];
       if (phone) {
         await end.tap();
-        const popup = page.locator('#open-dossiers-popup');
+        const popup = page.getByRole('dialog', { name: 'Dock', exact: true });
         await popup.waitFor();
         assert.equal(await popup.evaluate(dialog => dialog.matches(':modal')), true);
+        await assertDockHeading(popup.getByRole('heading', { name: 'Dock', exact: true }));
         await popup.locator(`[data-open-dossier="${kept}"][data-kept]`).waitFor();
-        await page.screenshot({ path: join(output, `end-${width}-${look}.png`) });
+        await page.screenshot({ path: join(output, `end-${cell}.png`) });
         await page.keyboard.press('Escape');
         await popup.waitFor({ state: 'hidden' });
         assert.equal(await end.evaluate(button => document.activeElement === button), true);
@@ -99,7 +124,45 @@ try {
         await row.waitFor();
         await page.waitForFunction(() => document.activeElement?.matches('#things [data-open-dossier][data-kept]'));
         assert.equal(await row.evaluate(button => document.activeElement === button), true);
-        await page.screenshot({ path: join(output, `end-${width}-${look}.png`) });
+        await page.screenshot({ path: join(output, `end-${cell}.png`) });
+      }
+      if (dockMatrix) {
+        if (phone) await page.locator('#things-open').tap();
+        const rail = page.locator('#things details[data-key=dossiers]');
+        await assertDockHeading(rail.locator(':scope > summary .things-section-name'));
+        const fold = rail.getByRole('button', { name: 'Fold Dock', exact: true });
+        if (phone) await fold.tap(); else await fold.click();
+        const expand = rail.getByRole('button', { name: 'Open Dock', exact: true });
+        if (phone) await expand.tap(); else await expand.click();
+        await fold.waitFor();
+        await rail.locator(`[data-open-dossier="${kept}"][data-kept]`).waitFor();
+        await page.screenshot({ path: join(output, `rail-${cell}.png`) });
+        if (look === 'paper' && colorScheme === 'light') {
+          const railRow = id => rail.locator(`[data-open-dossier="${id}"]`);
+          const select = id => railRow(id).click({ modifiers: ['Meta'] });
+          await railRow(shown).click({ modifiers: ['Shift'] });
+          await select(starred);
+          await railRow(starred).press('Shift+F10');
+          const closed = page.getByRole('menu', { name: '2 dossiers selected', exact: true });
+          await closed.getByRole('menuitem', { name: 'Close 2', exact: true })
+            .locator('svg[data-glyph=close]').waitFor();
+          await page.screenshot({ path: join(output, `batch-close-${cell}.png`) });
+          await page.keyboard.press('Escape');
+          await closed.waitFor({ state: 'hidden' });
+
+          await select(starred);
+          await select(waiting);
+          await select(unread);
+          await railRow(unread).press('Shift+F10');
+          const mixed = page.getByRole('menu', { name: '3 dossiers selected', exact: true });
+          await mixed.getByRole('menuitem', { name: 'Archive 2, close 1', exact: true })
+            .locator('svg[data-glyph=archive]').waitFor();
+          await page.screenshot({ path: join(output, `batch-mixed-${cell}.png`) });
+        }
+        assert.deepEqual(errors, []);
+        report.push({ width, look, colorScheme, dock: true, feedLink: true, disclosure: true });
+        console.log(`${cell}: Dock rail, count name, and feed link passed`);
+        continue;
       }
       const press = locator => phone ? locator.tap() : locator.click();
       const popup = page.locator('#open-dossiers-popup');

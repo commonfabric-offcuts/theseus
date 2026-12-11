@@ -172,7 +172,7 @@ try {
       assert.ok(Number.parseInt(partial) < total);
       await press(title);
       await box.waitFor();
-      await box.getByText('Loading open dossiers…').waitFor();
+      await box.getByText('Loading the Dock…').waitFor();
       if (!phone && colorScheme === 'light' && look === 'bookends') await snap('initial-loading');
       head.release();
       head = null;
@@ -190,7 +190,7 @@ try {
         const more = box.getByRole('button', { name: `Show ${total - 40} more` });
         failHead = true;
         await react(checked);
-        await box.getByText('Could not load open dossiers.').waitFor();
+        await box.getByText('Could not load the Dock.').waitFor();
         assert.equal(await box.locator('button[data-open-dossier]').count(), 40);
         failHead = false;
         await box.getByRole('button', { name: 'Try again' }).click();

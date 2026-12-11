@@ -20,7 +20,7 @@ const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
 const flashKeptRow = row => flashAttention(row, 'kept-row', 1100);
-const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
+const dockLabel = count => count === undefined ? 'Dock' : `Dock, ${count} ${count === 1 ? 'dossier' : 'dossiers'}`;
 
 function element(doc, tag, className) {
   const node = doc.createElement(tag);
@@ -90,9 +90,9 @@ export class OpenDossiers {
     this.button.setAttribute('aria-controls', 'open-dossiers-popup');
     this.popup = element(doc, 'dialog', 'open-dossiers-popup');
     this.popup.id = 'open-dossiers-popup';
-    this.popup.setAttribute('aria-label', 'Open dossiers');
-    const heading = this.heading = element(doc, 'h2');
-    heading.textContent = 'Open dossiers';
+    this.popup.setAttribute('aria-label', 'Dock');
+    const heading = this.heading = element(doc, 'h2', 'dock-heading');
+    heading.append(glyph('dossier', doc, 13), 'Dock');
     heading.tabIndex = -1;
     this.popList = this.list();
     this.said = this.speech();
@@ -430,8 +430,9 @@ export class OpenDossiers {
     if (!heading || this.doc.activeElement !== heading) {
       // The last archive can settle before the header's first count arrives.
       if (this.button.hidden) {
-        this.button.textContent = 'Open dossiers';
-        this.button.setAttribute('aria-label', 'Open dossiers');
+        this.button.textContent = 'Dock';
+        this.button.setAttribute('aria-label', 'Dock');
+        this.button.title = 'Dock';
         this.button.hidden = false;
       }
       this.button.focus(focus);
@@ -517,9 +518,10 @@ export class OpenDossiers {
     this.countAt = at;
     this.count = count;
     this.button.hidden = false;
-    const words = `(${count})`, label = `${count} ${noun(count)}, show them`;
+    const words = `(${count})`, label = dockLabel(count);
     if (this.button.textContent !== words) this.button.textContent = words;
     if (this.button.getAttribute('aria-label') !== label) this.button.setAttribute('aria-label', label);
+    if (this.button.title !== label) this.button.title = label;
     this.paint(hold);
   }
 
@@ -962,7 +964,7 @@ export class OpenDossiers {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
     const count = page.tag ? page.listCount : this.count;
-    const label = `Open dossiers${count === undefined ? '' : ', ' + count}`;
+    const label = dockLabel(count);
     const before = this.doc.activeElement;
     let lostFocus = false;
     if (list.getAttribute('aria-label') !== label) list.setAttribute('aria-label', label);
@@ -1024,9 +1026,9 @@ export class OpenDossiers {
     const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !page.error;
     const loadingFirst = !page.items.size && count !== 0 && (page.busy || count === undefined);
-    const empty = page.tag ? noTagMatches(page.tag) : 'No open dossiers.';
-    const words = page.error ? 'Could not load open dossiers.' : loadingMore ? `Loading ${remaining} more…` :
-      loadingFirst ? 'Loading open dossiers…' : !page.items.size && count === 0 ? empty : '';
+    const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers in the Dock.';
+    const words = page.error ? 'Could not load the Dock.' : loadingMore ? `Loading ${remaining} more…` :
+      loadingFirst ? 'Loading the Dock…' : !page.items.size && count === 0 ? empty : '';
     if (view.words !== words) { view.words = words; showLine(note, words); }
     more.hidden = loadingMore || !page.error && page.cursor === null;
     const moreWords = page.error ? 'Try again' : `Show ${remaining} more`;

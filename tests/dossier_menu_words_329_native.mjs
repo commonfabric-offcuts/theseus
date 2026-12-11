@@ -210,7 +210,7 @@ try {
     await row(c).click({ modifiers: ['Meta'] });
     await row(c).press('Shift+F10');
     const setMenu = page.getByRole('menu', { name: '3 dossiers selected', exact: true });
-    const choice = setMenu.getByRole('menuitem', { name: 'Archive 2, keep 1', exact: true });
+    const choice = setMenu.getByRole('menuitem', { name: 'Archive 2, close 1', exact: true });
     await choice.waitFor();
     await setMenu.getByRole('menuitem', { name: 'Move 3 to Trash', exact: true }).waitFor();
     await snap('mixed-set-menu');
