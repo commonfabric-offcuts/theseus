@@ -5451,6 +5451,7 @@ function cardDesignChoices(item, anchor) {
   if (pending) return [{ label: 'Retry design change', glyph: 'pencil',
     act: () => run(() => changeCardDesign(item, pending.envelope.args.design)) }];
   if (!item.design) return [];
+  const removalSource = { ...item };
   return [
     { label: 'Redesign…', glyph: 'pencil', act: () => run(async () => {
       const shown = current(), page = shell.page;
@@ -5462,19 +5463,20 @@ function cardDesignChoices(item, anchor) {
         if (full.source_ref?.kind !== 'message' || full.source_ref.id !== shown.id || full.topic_id !== shown.topic_id ||
             full.removal || full.withdrawal || full.withheld || typeof full.body !== 'string')
           throw Error('The full message could not be read.');
-        if (revisionOf(full) !== revisionOf(shown)) throw Error('The words changed. Open the card menu again.');
+        if (revisionOf(full) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
         copy = { ...copy, body: full.body, attachments: full.attachments ?? copy.attachments, preview: false };
       }
       const latest = current();
-      if (page !== shell.page || !canRedesign(latest) || latest.design_revision !== shown.design_revision ||
+      if (page !== shell.page || !canRedesign(latest) || latest.design_revision !== copy.design_revision ||
           document.querySelector('.card-redesign[open]')) return;
-      if (revisionOf(latest) !== revisionOf(shown)) throw Error('The words changed. Open the card menu again.');
+      if (revisionOf(latest) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
       const name = shown.acts?.name?.text;
       openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
         title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
-      design => changeCardDesign(shown, design));
+      // Feed freshness can advance its design revision while this picker is open.
+      design => changeCardDesign(copy, design));
     }) },
-    { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(item, null)) },
+    { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(removalSource, null)) },
   ];
 }
 

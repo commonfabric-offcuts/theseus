@@ -36,7 +36,8 @@ try {
     assert.ok(firstForYou.items.some(row => row.root_id === id), 'the persisted Ask is already in For you');
     const browser = await engine.launch({ timeout: 25000, ...(phone ? {} : { executablePath: chrome }) });
     try {
-      const authorPage = await browser.newPage({ viewport: { width, height: 880 }, isMobile: phone, hasTouch: phone });
+      const authorContext = await browser.newContext({ viewport: { width, height: 880 }, isMobile: phone, hasTouch: phone });
+      const authorPage = await authorContext.newPage();
       const readerPage = await browser.newPage({ viewport: { width, height: 880 }, isMobile: phone, hasTouch: phone });
       const faults = [];
       for (const page of [authorPage, readerPage]) {
@@ -73,13 +74,25 @@ try {
       assert.equal(await design(readerPage).getAttribute('data-family'), initial.family);
       await card(readerPage).evaluate(element => { window.originalDesignedCard = element; });
       const press = locator => phone ? locator.tap() : locator.click();
-      const openMenu = async () => {
-        const message = card(authorPage);
+      const openMenu = async (page = authorPage) => {
+        const message = card(page);
         if (phone) await message.click({ button: 'right' });
         else {
           await message.hover({ position: { x: 24, y: 18 } });
-          await authorPage.getByRole('button', { name: 'More for this message', exact: true }).click();
+          await page.getByRole('button', { name: 'More for this message', exact: true }).click();
         }
+      };
+      const openPicker = async page => {
+        await openMenu(page);
+        await press(page.getByRole('menuitem', { name: 'Redesign…', exact: true }));
+        return page.getByRole('dialog', { name: 'Redesign this card' });
+      };
+      const choose = async (picker, ...exclude) => {
+        const layouts = exclude.map(family => `[data-family="${family}"]`).join(', ');
+        const choice = picker.locator('.design-picker-option').filter({ hasNot: picker.page().locator(layouts) }).first();
+        const family = await choice.locator('.designed-card').getAttribute('data-family');
+        await press(choice.getByRole('button'));
+        return family;
       };
       const write = async (action, revision, family, loseReply = false) => {
         let intercepted;
@@ -118,9 +131,39 @@ try {
         assert.deepEqual(await control({ method: 'second_reader_for_you' }), firstForYou);
         return request.operation_id;
       };
-      await openMenu();
-      await press(authorPage.getByRole('menuitem', { name: 'Redesign…', exact: true }));
-      const picker = authorPage.getByRole('dialog', { name: 'Redesign this card' });
+      let savedFamily = initial.family, savedRevision = 1;
+      if (!phone) {
+        const stalePicker = await openPicker(authorPage);
+        const staleFamily = await choose(stalePicker, savedFamily);
+        const secondTab = await authorContext.newPage();
+        secondTab.setDefaultTimeout(9000);
+        try {
+          await secondTab.goto(origin + '/?topic=' + topic);
+          await design(secondTab).waitFor();
+          const secondPicker = await openPicker(secondTab);
+          savedFamily = await choose(secondPicker, savedFamily, staleFamily);
+          const response = secondTab.waitForResponse(reply => designCommand(reply.request()));
+          await press(secondPicker.getByRole('button', { name: 'Use design', exact: true }));
+          const receipt = await (await response).json();
+          assert.equal(receipt.status, 'committed');
+          assert.equal(receipt.result.design_revision, ++savedRevision);
+          const visibleFamily = page => design(page).and(card(page).locator(`[data-family="${savedFamily}"]`));
+          await visibleFamily(authorPage).waitFor();
+          await visibleFamily(readerPage).waitFor();
+          const result = Promise.race([
+            authorPage.waitForRequest(designCommand).then(() => 'sent a stale change'),
+            stalePicker.getByText('The design changed. Open the card menu again.', { exact: true })
+              .waitFor().then(() => 'kept the newer design'),
+          ]);
+          await press(stalePicker.getByRole('button', { name: 'Use design', exact: true }));
+          assert.equal(await result, 'kept the newer design');
+          assert.equal(commands.length, 0);
+          await visibleFamily(readerPage).waitFor();
+          await press(stalePicker.getByRole('button', { name: 'Cancel', exact: true }));
+          await stalePicker.waitFor({ state: 'detached' });
+        } finally { await secondTab.close(); }
+      }
+      const picker = await openPicker(authorPage);
       const choices = picker.locator('.design-picker-option');
       await choices.first().waitFor();
       assert.equal(await choices.count(), 6);
@@ -144,15 +187,13 @@ try {
       assert.equal(geometry.primaryInk, 'rgb(11, 32, 25)');
       assert.equal(geometry.primaryGround, 'rgb(95, 174, 150)');
       assert.equal(phone ? geometry.previewAbove : geometry.compact, true);
-      const alternative = choices.filter({ hasNot: authorPage.locator('[data-family="broadsheet"]') }).first();
-      const family = await alternative.locator('.designed-card').getAttribute('data-family');
-      await press(alternative.getByRole('button'));
+      const family = await choose(picker, savedFamily);
       await authorPage.screenshot({ path: join(output, 'redesign-' + width + '.png'), timeout: 7000 });
-      const replace = await write(picker.getByRole('button', { name: 'Use design' }), 1, family);
+      const replace = await write(picker.getByRole('button', { name: 'Use design' }), savedRevision, family);
       await picker.waitFor({ state: 'detached' });
       await design(authorPage).and(card(authorPage).locator(`[data-family="${family}"]`)).waitFor();
       await openMenu();
-      const remove = await write(authorPage.getByRole('menuitem', { name: 'Remove design', exact: true }), 2, null, !phone);
+      const remove = await write(authorPage.getByRole('menuitem', { name: 'Remove design', exact: true }), savedRevision + 1, null, !phone);
       assert.notEqual(remove, replace);
       await design(authorPage).waitFor({ state: 'detached' });
       if (!phone) {
@@ -164,14 +205,14 @@ try {
         await press(authorPage.getByRole('menuitem', { name: 'Retry design change' }));
         const recovered = await (await recovery).json();
         assert.equal(recovered.operation_id, remove);
-        assert.equal(recovered.result.design_revision, 3);
+        assert.equal(recovered.result.design_revision, savedRevision + 2);
         assert.deepEqual(commands.map(command => command.operation_id), [replace, remove]);
       }
       const plain = card(readerPage).locator(':scope > .message-preview');
       assert.equal(await plain.evaluate(async node => (await import('/message-format.mjs')).drawnText(node)), words);
       assert.deepEqual(faults, []);
       console.log(JSON.stringify({ width, family, replaced: true, removed: true, sameCard: true, sidebarReads: 0,
-        lostRemovalRecovered: !phone }));
+        lostRemovalRecovered: !phone, stalePickerRefused: !phone }));
     } catch (error) {
       console.error({ width, error: error.message });
       for (const page of browser.contexts().flatMap(context => context.pages())) {
