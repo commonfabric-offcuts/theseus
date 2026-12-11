@@ -9,13 +9,15 @@
   --highlight-soft-dark: #3d3420;
   --count-bg: #e7e8e8;
   --count-ink: #384247;
+  --count-bg-dark: #2c3538;
+  --count-ink-dark: #cfd6d3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --highlight-text: var(--highlight-text-dark);
     --highlight-soft: var(--highlight-soft-dark);
-    --count-bg: #2c3538;
-    --count-ink: #cfd6d3;
+    --count-bg: var(--count-bg-dark);
+    --count-ink: var(--count-ink-dark);
   }
 }
 *{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit;color:inherit}button,select{min-height:2.75rem}button{border:1px solid var(--line);border-radius:.5rem;padding:.4rem .8rem;background:var(--panel);cursor:pointer;white-space:nowrap}button:hover{background:var(--soft)}button:disabled,button[aria-disabled=true]{opacity:.5;cursor:default}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{filter:brightness(1.08)}button.quiet{border-color:transparent;background:transparent}/* The page itself takes focus only when what held it is gone: no ring around the whole page; nor around its heading, where a move in place puts the focus as a load leaves it on the page. */

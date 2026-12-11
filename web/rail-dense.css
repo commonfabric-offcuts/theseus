@@ -171,6 +171,11 @@
   content:"?";display:grid;place-items:center;width:15px;height:15px;border-radius:50%;
   background:var(--highlight);color:var(--highlight-ink);font-size:10px;font-weight:900
 }
+@media(prefers-color-scheme:light){
+  :root[data-look=paper] a.nav-item:is(:hover,[aria-current=page])>.topic-rail-title~.topic-state.mine:not(:empty){
+    background:var(--highlight-soft);border-radius:999px
+  }
+}
 :is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title)>.unread-count{
   grid-area:1/3;position:relative;inset:auto;transform:none;margin:0;
   background:var(--count-bg);color:var(--count-ink)
