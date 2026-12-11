@@ -981,7 +981,7 @@ tooltip and its 44px, and its menu offers Reply to the latest message and Close.
 Archive is in ⋯ at every width and ⌘→ still archives.
 Close uses the ✕ glyph on both the dossier tools and the card hover bar.
 It leaves a starred or unstarred dossier in the Dock as the feed closes
-the gap. Back to feed restores a kept row. Close is available in topics.
+the gap. Back to feed restores a closed row. Close is available in topics.
 Each menu choice does what its glyph does, by touch and by
 the keys (Tab reaches ⋯ alone, Return opens its menu on Reply). The tab is
 never narrower at rest than once selected: the two glyphs folded into ⋯

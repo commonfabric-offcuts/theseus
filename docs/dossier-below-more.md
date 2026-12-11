@@ -3,13 +3,13 @@
 Swipe right on a dossier title to put the whole dossier below More messages
 for you. On a laptop, a two-finger trackpad swipe archives as it passes 80
 pixels across. On a phone, swipe the title at least 80 pixels to the right
-and lift. Rows in the Dock also swipe right to archive. A kept row
+and lift. Rows in the Dock also swipe right to archive. A closed row
 flashes on a right swipe and returns to the feed and lands at its title on
 a left swipe of at least 80 pixels. An open row springs back after a left swipe.
 
 Click or press Return on a Dock row to reach its title. When the
 title is already fully visible below the pinned header, the press quiets the
-dossier for you, keeping its row in the Dock. A press on the kept row
+dossier for you, keeping its row in the Dock. A press on the closed row
 brings the dossier back and lands at its title. A popup covering the feed
 closes for the jump or return. The unread count still lands at the oldest
 unread message. Quiet and Bring back update the feed and row before the

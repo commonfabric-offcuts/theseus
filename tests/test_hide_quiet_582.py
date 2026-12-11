@@ -32,7 +32,7 @@ class HideQuietCase(StackCase):
                  "Hide quiet belongs to the Dock in a topic"),
                 (self.command("stack.aside", {"through": through, "keep": True},
                               {"message_id": root}, {"aside_revision": 0}),
-                 "A hidden dossier belongs to the Dock in a topic"),
+                 "A closed dossier belongs to the Dock in a topic"),
             ):
                 with self.subTest(words=words):
                     self.rejected(receipt, "INVALID_ARGUMENT")

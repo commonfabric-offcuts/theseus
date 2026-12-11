@@ -467,12 +467,12 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
 - **Put a dossier aside.** On a laptop, swipe right with two fingers on
   its title in the feed. The dossier archives as the swipe passes 80 pixels
   across. On a phone, swipe the title at least 80 pixels to the right and
-  lift. Rows in the Dock swipe right too, on either device. A kept
+  lift. Rows in the Dock swipe right too, on either device. A closed
   row only flashes.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
-  Back to feed on a kept row in the Dock restores it. ⌘Z undoes the last
+  Back to feed on a closed row in the Dock restores it. ⌘Z undoes the last
   action. In the Reader the archive button beside the star is the same act,
   labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). Your own replies leave it there; a new reply from

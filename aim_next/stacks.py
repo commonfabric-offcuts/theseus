@@ -1107,7 +1107,7 @@ class Stacks:
         args = envelope["args"]
         value = _value(kind, args)
         if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "A hidden dossier belongs to the Dock in a topic")
+            raise Refusal("INVALID_ARGUMENT", "A closed dossier belongs to the Dock in a topic")
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")
