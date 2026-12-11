@@ -10,6 +10,7 @@ const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
 import { paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
+import { openCardRedesign } from './card-redesign.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -3073,6 +3074,14 @@ function paintMessageEntry(entry, item, messages) {
 
 function paintViews(kind, reactionId = null) {
   if (kind === 'reactions' && reactionId !== null) { paintThumbMessage(reactionId, false); return; }
+  if (kind === 'message_design') {
+    const id = reactionId;
+    if (pressHold.down) { pressHold.after('design:' + id, () => paintViews(kind, id)); return; }
+    const item = feedMessages().get(id), entry = messageEntries.get(id);
+    const card = entry && cardIn(entry);
+    if (item && card) keepListAnchor(() => paintFeedDesign(card, item));
+    return;
+  }
   if (questionStates) for (const item of feedMessages().values()) questionStates.of(item);
   // Notebook pages remain admitted in TopicViews for reads and links. Their
   // visible list belongs to the right rail, so a memory update moves no feed.
@@ -5380,6 +5389,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   const edit = messageEditChoice(item, anchor, { rights, inReader, remote });
   if (edit) items.push(edit);
+  if (!inReader && !remote && anchor && canManageCardDesign(item, rights)) items.push(...cardDesignChoices(item, anchor));
   if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
     const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
     items.push(
@@ -5422,6 +5432,106 @@ function messageEditChoice(item, anchor, { rights = editRights(), inReader = fal
       return editMessage(item.id, inReader ? anchor : editOpener(item, anchor));
     }) };
 }
+
+const designWrites = new Map();
+const designWriteKey = id => JSON.stringify([bootstrap.instance_id, bootstrap.actor, id]);
+function canManageCardDesign(item, rights = editRights()) {
+  return item?.topic_id === topic?.id && Number.isSafeInteger(item?.design_revision) &&
+    item.design_revision > 0 && item.stack_position?.root_id === item.id && mayEdit(item, rights);
+}
+const canRedesign = item => canManageCardDesign(item) && Boolean(item.design);
+
+function cardDesignChoices(item, anchor) {
+  const current = () => feedMessages().get(item.id);
+  const pending = designWrites.get(designWriteKey(item.id));
+  if (pending) return [{ label: 'Retry design change', glyph: 'pencil',
+    act: () => run(() => changeCardDesign(item, pending.envelope.args.design)) }];
+  if (!item.design) return [];
+  return [
+    { label: 'Redesign…', glyph: 'pencil', act: () => run(async () => {
+      const shown = current(), page = shell.page;
+      if (!canRedesign(shown) || document.querySelector('.card-redesign[open]')) return;
+      let copy = { ...shown, attachments: shown.attachments ?? [] };
+      if (shown.preview) {
+        const full = checkedView(await api.view('source', { source_ref: { kind: 'message', id: shown.id } },
+          { readClass: 'foreground' }), bootstrap.instance_id);
+        if (full.source_ref?.kind !== 'message' || full.source_ref.id !== shown.id || full.topic_id !== shown.topic_id ||
+            full.removal || full.withdrawal || full.withheld || typeof full.body !== 'string')
+          throw Error('The full message could not be read.');
+        if (revisionOf(full) !== revisionOf(shown)) throw Error('The words changed. Open the card menu again.');
+        copy = { ...copy, body: full.body, attachments: full.attachments ?? copy.attachments, preview: false };
+      }
+      const latest = current();
+      if (page !== shell.page || !canRedesign(latest) || latest.design_revision !== shown.design_revision ||
+          document.querySelector('.card-redesign[open]')) return;
+      if (revisionOf(latest) !== revisionOf(shown)) throw Error('The words changed. Open the card menu again.');
+      const name = shown.acts?.name?.text;
+      openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
+        title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
+      design => changeCardDesign(shown, design));
+    }) },
+    { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(item, null)) },
+  ];
+}
+
+async function changeCardDesign(item, design) {
+  const id = item.id, key = designWriteKey(id);
+  const { authority_id, authority_epoch } = registry?.runtime.current ?? bootstrap.authority;
+  const authority = { authority_id, authority_epoch };
+  let write = designWrites.get(key);
+  const retry = Boolean(write);
+  if (!write) {
+    const current = feedMessages().get(id);
+    if (!canRedesign(current) || current.design_revision !== item.design_revision)
+      throw Error('The design changed. Open the card menu again.');
+    if (design && revisionOf(current) !== revisionOf(item)) throw Error('The words changed. Open the card menu again.');
+    const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+      kind: 'message.design', target: { message_id: id }, args: { design },
+      expected: { design_revision: item.design_revision, authority } };
+    write = { envelope, busy: false };
+    designWrites.set(key, write);
+  }
+  const { envelope } = write;
+  if (!same(envelope.args.design, design)) throw Error('The earlier design change is unconfirmed. Retry it from the card menu.');
+  if (write.busy) throw Error('The design change is still saving.');
+  write.busy = true;
+  try {
+    let receipt;
+    if (retry) {
+      receipt = checkedView(await api.view('operation', { operation_id: envelope.operation_id },
+        { readClass: 'foreground' }), envelope.instance_id);
+      if (receipt.operation_id !== envelope.operation_id) throw Error('The design change is still unconfirmed.');
+      if (receipt.status === 'unknown' && receipt.recorded === false) {
+        if (!same(envelope.expected.authority, authority)) {
+          designWrites.delete(key);
+          throw Error('The earlier design change was not recorded. Open the card menu to start again.');
+        }
+        receipt = null;
+      }
+    }
+    receipt ??= await api.command(envelope);
+    if (receipt?.operation_id !== envelope.operation_id || receipt.instance_id !== envelope.instance_id ||
+        receipt.kind !== envelope.kind) throw Error('The design change was unconfirmed. Retry it from the card menu.');
+    if (receipt.status === 'rejected') {
+      designWrites.delete(key);
+      if (receipt.error?.code === 'REVISION_CONFLICT') {
+        freshness?.invalidate('design:' + id, envelope.expected.design_revision + 1);
+        freshness?.request();
+      }
+      throw Error(receipt.error?.message || 'The design change was refused.');
+    }
+    const revision = receipt.result?.design_revision;
+    if (receipt.status !== 'committed' || receipt.result?.message_id !== id ||
+        !Number.isSafeInteger(revision) || revision !== envelope.expected.design_revision + 1)
+      throw Error('The design change was unconfirmed. Retry it from the card menu.');
+    designWrites.delete(key);
+    if (topic?.id === item.topic_id && key === designWriteKey(id)) {
+      freshness?.invalidate('design:' + id, revision);
+      freshness?.request();
+    }
+  } finally { write.busy = false; }
+}
+
 async function readDossierTagNames(workspaceId, id, prefix) {
   return checkedView(await api.view('dossier_tag_names', {
     workspace_id: workspaceId, message_id: id, prefix,
@@ -7223,7 +7333,8 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       shell.filesChanged(id, seq);
       if (id === topic.id) topicSharedLinks?.refresh();
     },
-    messageChange: (id, seq) => shell.messageEdited(id, seq),
+    // A design change leaves the words and files cached by the rail intact.
+    messageChange: (id, seq, kind) => { if (kind !== 'message_design') shell.messageEdited(id, seq); },
     fileWorkspaceChange: (id, seq) => shell.fileWorkspaceChanged(id, seq),
     tagChange: (topics, workspaces) => {
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();

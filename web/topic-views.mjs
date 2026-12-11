@@ -9,6 +9,13 @@ const yoursVersion = yours => (Number.isSafeInteger(yours?.version) ? yours.vers
 const carried = yours => [yours?.note === true, yours?.reply === true];
 
 const integer = n => Number.isSafeInteger(n) && n >= 0;
+const designRevision = item => integer(item?.design_revision) ? item.design_revision : 0;
+function takeDesign(item, source) {
+  if (designRevision(source) <= designRevision(item)) return false;
+  item.design = source.design;
+  item.design_revision = source.design_revision;
+  return true;
+}
 // What places a dossier for the reader (docs/dossier-below-more.md): its first
 // message, through, below and the revision of the act that set them, and the
 // Revisions of the dossier's name, cover and personal place, its historical
@@ -224,6 +231,7 @@ export class TopicViews {
     if (known.acts) item.acts = laterActs(known.acts, item.acts);
     item.yours = this.laterYours(known, item);
     item.stack_position = laterPosition(known.stack_position, item.stack_position);
+    if (item.stack_position?.root_id === item.id) takeDesign(item, known);
     this.messages.set(item.id, item); this.revised.add(item.id);
     this.requote(item);
     return true;
@@ -381,12 +389,14 @@ export class TopicViews {
           known.withdrawal ??= item.withdrawal;
           known.removal ??= item.removal;
           known.yours = this.laterYours(known, item);
+          if (known.stack_position?.root_id === known.id) takeDesign(known, item);
         }
         this.runs.set(item.id, runs?.get(item.id) ?? run); continue;
       }
       if (known?.acts) item.acts = laterActs(known.acts, item.acts);
       item.yours = this.laterYours(known, item);
       item.stack_position = laterPosition(known?.stack_position, item.stack_position);
+      if (item.stack_position?.root_id === item.id) takeDesign(item, known);
       this.messages.set(item.id, item); this.runs.set(item.id, runs?.get(item.id) ?? run);
     }
     this.learnPositions(answer.items.map(item => ({ message_id: item.id, stack_position: item.stack_position })));
@@ -886,6 +896,24 @@ export class TopicViews {
         throw invalid('The answer link is for another message.');
       known.answered_in = item.answered_in;
       this.paint('answered_in', id);
+      return true;
+    }
+    if (key.startsWith('design:')) {
+      const id = key.slice('design:'.length);
+      const loaded = () => this.messages.get(id) ?? this.actMessages?.().get(id);
+      const before = loaded();
+      if (!before || before.removal || before.stack_position?.root_id !== id || designRevision(before) >= version) return true;
+      const answer = await this.named(id, read, current);
+      if (typeof answer === 'boolean') return answer;
+      if (!Array.isArray(answer.items) || answer.items.length > 1) throw invalid('The design answer is malformed.');
+      const item = answer.items[0], known = loaded();
+      if (!item || !known || known.removal || known.stack_position?.root_id !== id) return true;
+      if (item.id !== id || item.seq !== known.seq ||
+          item.topic_id !== this.topicId || item.author_id !== known.author_id)
+        throw invalid('The design answer is for another message.');
+      if (item.removal || item.withheld || item.stack_position?.root_id !== id) return true;
+      if (!integer(item.design_revision) || !Object.hasOwn(item, 'design') || item.design_revision < version) throw behind();
+      if (takeDesign(known, item)) this.paint('message_design', id);
       return true;
     }
     if (key.startsWith('edit:')) {
