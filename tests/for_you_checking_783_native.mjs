@@ -39,7 +39,7 @@ for (const phone of [false, true]) {
           if (!request.url().endsWith('/api/command')) return;
           const command = request.postDataJSON();
           if (['for_you.check', 'for_you.uncheck'].includes(command?.kind))
-            decisions.push([command.kind, command.target.ask_id]);
+            decisions.push([command.kind, command.target.ask_id, command.expected?.checking_question_id]);
         });
         await page.goto(`${origin}/?topic=t1`);
         await page.locator('body[data-ready=true]').waitFor();
@@ -104,16 +104,31 @@ for (const phone of [false, true]) {
         assert.match(await confirmed.textContent(), /^Still needed · confirmed /);
         assert.equal(await confirmed.locator('time').getAttribute('datetime'), new Date(confirmedMs).toISOString());
         assert.equal(await confirmed.evaluate(element => element.nextElementSibling.matches('.agent-card-wait-source')), true);
-        assert.equal(await confirmed.evaluate(element => getComputedStyle(element).backgroundColor ===
-          'rgba(0, 0, 0, 0)'), false);
+        const confirmationColors = () => confirmed.evaluate(element => {
+          const { backgroundColor, color } = getComputedStyle(element);
+          return [backgroundColor, color];
+        });
+        const lightYellow = ['rgb(255, 244, 217)', 'rgb(128, 91, 25)'];
+        const darkYellow = ['rgb(61, 52, 32)', 'rgb(240, 207, 142)'];
+        assert.deepEqual(await confirmationColors(), colorScheme === 'light' ? lightYellow : darkYellow);
+        if (!phone && colorScheme === 'light') {
+          await page.locator('.rail-foot [data-switch="look"] button[data-value="black"]').click();
+          await page.locator('html[data-look="black"]').waitFor();
+          assert.deepEqual(await confirmationColors(), darkYellow);
+          await screenshot('black-confirmation');
+        }
         await summary.filter({ hasText: /^Checking · 1$/ }).waitFor();
         await screenshot('confirmed');
 
         await control({ method: 'for-you-checking-response-783', ask: asks.withdraw, withdraw: true });
         await checking.waitFor({ state: 'hidden' });
         assert.equal(await ready(asks.withdraw).count(), 0);
-        assert.deepEqual(decisions.filter(([, id]) => id === asks.pull).map(([kind]) => kind),
+        const pullCommands = decisions.filter(([, id]) => id === asks.pull);
+        assert.deepEqual(pullCommands.map(([kind]) => kind),
           ['for_you.check', 'for_you.uncheck', 'for_you.check', 'for_you.uncheck']);
+        assert.match(pullCommands[1][2], /^m-/);
+        assert.match(pullCommands[3][2], /^m-/);
+        assert.notEqual(pullCommands[1][2], pullCommands[3][2]);
         let paged = false;
         if (!phone && colorScheme === 'light') {
           const backlog = [];

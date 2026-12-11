@@ -2285,8 +2285,10 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 .for-you-confirmed {
   padding: .2rem .4rem;
   border-radius: .3rem;
-  background: var(--warn-bg);
-  color: var(--warn);
+  background: #fff4d9;
+  background: light-dark(#fff4d9, #3d3420);
+  color: #805b19;
+  color: light-dark(#805b19, #f0cf8e);
   font-size: .78rem;
   font-weight: 650;
 }

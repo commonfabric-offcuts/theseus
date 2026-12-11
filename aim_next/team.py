@@ -773,6 +773,13 @@ class Team(TeamOutputs):
 
     def _command_for_you_uncheck(self, db, actor, envelope):
         ask_id = self._for_you_check_target(db, actor, envelope)
+        expected = envelope["expected"].get("checking_question_id")
+        if expected is not None:
+            # The command's write transaction keeps this check and its deletion together.
+            checked = checking_records(db, actor, {ask_id})
+            marker = checked.get(ask_id)
+            if marker is None or marker["question_id"] != expected or check_confirmations(db, checked):
+                return {"ask_id": ask_id, "changed": False}, []
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
         return {"ask_id": ask_id, "changed": changed}, []
 

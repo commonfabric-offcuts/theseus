@@ -10871,8 +10871,8 @@ async function openForYouWindow() {
   const openWait = (item, opener) => openDestination({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
-  const changeAskCheck = async (action, askId, operation) => {
-    const receipt = await pipelineSend(`for_you.${action}`, { ask_id: askId }, {}, {}, operation);
+  const changeAskCheck = async (action, askId, operation, expected = {}) => {
+    const receipt = await pipelineSend(`for_you.${action}`, { ask_id: askId }, {}, expected, operation);
     if (receipt?.status !== 'committed') {
       const error = Error(receipt?.error?.message ?? (action === 'check'
         ? 'The Ask could not be checked.' : 'The Ask could not be pulled back.'));
@@ -10911,7 +10911,8 @@ async function openForYouWindow() {
       return true;
     },
     checkAsk: (askId, operation) => changeAskCheck('check', askId, operation),
-    uncheckAsk: (askId, operation) => changeAskCheck('uncheck', askId, operation),
+    uncheckAsk: (askId, questionId, operation) =>
+      changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
       const owns = () => current() && host.isConnected;

@@ -687,7 +687,7 @@ export class ForYouWindow {
       pullBack.disabled = true;
       status.textContent = '';
       try {
-        await this.uncheckAsk(item.ask_id, operation ??= crypto.randomUUID());
+        await this.uncheckAsk(item.ask_id, item.question_id, operation ??= crypto.randomUUID());
         if (hadFocus && doc.activeElement === doc.body && pullBack.isConnected)
           this.checkingLabel.focus({ preventScroll: true });
         this.win.clearTimeout(this.refreshTimer);

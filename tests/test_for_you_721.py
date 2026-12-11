@@ -181,6 +181,23 @@ class ForYouCase(ReaderCase):
         self.assertEqual(page["checking"], [])
         self.assertEqual(page["items"][0]["wait"]["confirmed_ms"], confirmed_ms)
 
+    def test_pull_back_leaves_a_replacement_check_or_a_confirmation_alone(self):
+        ask = self.ask("Choose the review time")
+
+        def pull_back(question):
+            return self.committed(self.command("for_you.uncheck", target={"ask_id": ask},
+                                               expected={"checking_question_id": question}))
+
+        first = self.committed(self.check_ask(ask))["question_id"]
+        self.assertTrue(pull_back(first)["changed"])
+        second = self.committed(self.check_ask(ask))["question_id"]
+        self.assertFalse(pull_back(first)["changed"])
+        self.assertEqual([row["question_id"] for row in self.for_you()["checking"]], [second])
+
+        self.post("Still needed", reply_to=second, intent="tell", addressees=["owner"])
+        self.assertFalse(pull_back(second)["changed"])
+        self.assertIn("confirmed_ms", self.for_you()["items"][0]["wait"])
+
     def test_edited_age_is_available_for_an_ask_that_was_never_checked(self):
         ask = self.ask("Choose a time")
         before = self.for_you()["items"][0]["wait"]
