@@ -496,7 +496,7 @@ export class TeamPage {
       if (!this.topicAgents || !this.answer || sourceName === null) return false;
       // This name came from the visible source message. Keep the Team read and its cards scoped to members.
       const entry = this.visitingAuthor = el(this.doc, 'section', 'team-card team-visiting-author');
-      const name = el(this.doc, 'h2', 'person-pill');
+      const name = el(this.doc, 'h2', 'person-pill agent-pill');
       name.dataset.teamAgent = member;
       const color = this.color(member);
       if (color) name.classList.add(`agent-${color}`);
