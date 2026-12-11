@@ -399,8 +399,22 @@ toward black or white until the rendered hex color meets the ratio. Broadsheet
 requests only the Latin webfonts it uses. The license for each self-hosted
 family sits beside the font under `web/fonts`.
 
-**See the plain message** reveals the original source in the same card. Copy
-and Quote still use the canonical message and source revision. Reactions,
+Poster (825) draws the title's last word in Anton, tints the lead picture
+with its palette, and keeps the message and its links in the footer.
+Clipping draws the lead picture as a taped clipping and the same source
+words on a Caveat note. Its stamp takes the last two words of the title.
+Editorial pairs a Fraunces or Playfair headline with the message's words
+and a picture that fills a 4:5 frame through a centered crop. Its kicker takes the site from a written link, and
+its byline uses the existing author and sent time. The narrower frame stacks
+both families' columns. None of these renderers changes the source words,
+links or attachments, and they use the same frame and plain-message control.
+
+**See the plain message** reveals the original source in the same card. The
+authored words in the design also support selection and Quote. They use the
+original source offsets and revision, including when a standalone link is
+drawn away from the prose. Generated headlines, mastheads and captions are
+outside the authored words. Copy and Quote still use the canonical message.
+Reactions,
 replies, stars, Archive and Select use the ordinary card tools. Editing
 opens the original words and redraws the design after saving. The existing
 byline shows the revision and its Changes control. The Reader,
@@ -556,9 +570,10 @@ The directional new-message pill uses the arrivals already offered in this
 feed. A press goes to the first counted arrival below in feed order. When the
 next arrival is above, including at the end of the feed, the arrow points up.
 The feed brings the first lines into view with 12 pixels of clearance and
-uses instant motion when the reader asks for reduced motion. It opens the
-loaded Record at a folded arrival or raises and focuses its existing message
-window. Opening a loaded arrival adds no history read.
+uses instant motion when the reader asks for reduced motion. A jump into a
+closed dossier shows the arrival in place and keeps the dossier and its
+Record closed. If the arrival is in a message window, the pill raises and
+focuses that window. Showing a loaded arrival adds no history read.
 
 The count loses an individual arrival when its top is reached in a jump or
 when the usual reading rule sees it. The pill stays centred above the

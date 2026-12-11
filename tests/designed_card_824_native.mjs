@@ -12,7 +12,9 @@ const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '-
 const { control, exit, errors } = fixtureControl(fixture);
 const title = 'Netanyahu is officially kaput';
 const body = 'Two lines of commentary for the front page.\nKeep the originally written words.\n\n[BBC News](https://www.bbc.com/news)';
-const formattedBody = '> A quoted source\n\n- [x] The checked detail\n\nAn `inline note` stays readable.';
+const afterLink = 'Here are the words after the link.';
+const formattedBody = '> A quoted source\n\n- [x] The checked detail\n\nAn `inline note` stays readable.' +
+  '\n\nhttps://www.bbc.com/news\n\n' + afterLink;
 const topics = [{ id: 'broadsheet-fixture', title: 'Front page fixture' }, { id: 'plain-fixture', title: 'Plain fixture' },
   { id: 'broadsheet-contrast', title: 'Contrast fixture' }];
 const activityTopics = Object.fromEntries([1280, 390].map(width => [width, {
@@ -245,6 +247,55 @@ try {
           assert.ok(corrected.parts.length >= 3);
           for (const part of corrected.parts) assert.ok(contrast(part.ink, part.ground) >= 4.5, part.klass);
           assert.equal(await exact(restyled), formattedBody);
+          const authored = restyled.locator('.broadsheet-prose');
+          const lastLine = authored.getByText(afterLink, { exact: true });
+          const dimensions = await lastLine.evaluate(async line => {
+            const { drawnText, drawnRevision, sourcePosition } = await import('/message-format.mjs');
+            const words = line.closest('.broadsheet-prose');
+            const last = line.firstChild;
+            const quote = words.querySelector('.md-quote').querySelector('.md-p').firstChild;
+            const caption = words.closest('.broadsheet').querySelector('figcaption').firstChild;
+            return { body: drawnText(words), revision: drawnRevision(words),
+              before: sourcePosition(quote, 2), after: sourcePosition(last, 0),
+              caption: sourcePosition(caption, 0) };
+          });
+          assert.deepEqual(dimensions, { body: formattedBody, revision: 1,
+            before: formattedBody.indexOf('quoted'), after: formattedBody.indexOf(afterLink), caption: null });
+          const hiddenPlain = restyled.locator(':scope > .message-preview');
+          assert.equal(await hiddenPlain.getAttribute('hidden'), 'until-found');
+          await lastLine.scrollIntoViewIfNeeded();
+          const selectionPoints = await lastLine.evaluate(line => {
+            const range = document.createRange();
+            const node = line.firstChild;
+            range.setStart(node, 0);
+            range.setEnd(node, 1);
+            const first = range.getBoundingClientRect();
+            range.setStart(node, node.length - 1);
+            range.setEnd(node, node.length);
+            const last = range.getBoundingClientRect();
+            return [first, last].map(box => ({ x: box.x, y: box.y + box.height / 2, width: box.width }));
+          });
+          if (phone) {
+            await lastLine.evaluate(line => {
+              const range = document.createRange();
+              range.selectNodeContents(line.firstChild);
+              getSelection().removeAllRanges();
+              getSelection().addRange(range);
+            });
+            await page.locator('#dossier-quote-selection').tap();
+          } else {
+            const [first, last] = selectionPoints;
+            await page.mouse.move(first.x + .2, first.y);
+            await page.mouse.down();
+            await page.mouse.move(last.x + last.width - .2, last.y, { steps: 12 });
+            await page.mouse.up();
+            assert.equal(await page.evaluate(() => getSelection().toString()), afterLink);
+            await page.keyboard.press('Enter');
+          }
+          const directQuote = page.locator('#reader[open] #writing-body');
+          await directQuote.waitFor();
+          assert.equal((await directQuote.inputValue()).split('\n')[0], '> ' + afterLink);
+          row.directQuote = { ...dimensions, text: afterLink, plainClosed: true };
           for (const family of ['unifrakturmaguntia', 'playfair-display', 'caveat', 'dm-serif-display']) {
             assert.ok(row.requests.some(name => name.includes('/' + family + '/')), family + ' was served locally');
           }

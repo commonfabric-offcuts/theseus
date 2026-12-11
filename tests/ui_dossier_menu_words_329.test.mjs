@@ -22,6 +22,20 @@ test('a dossier menu names Archive, Keep and Trash without changing the action',
   }
 });
 
+test('a topic dossier offers Keep separately from Archive at both layouts', () => {
+  for (const phone of [false, true]) {
+    const calls = [];
+    const { first } = stackMenuItems({ position: true, keepDossier: true, phone }, (...args) => calls.push(args));
+    const keep = first.find(item => item.key === 'keep-dossier');
+    const archive = first.find(item => item.key === 'aside');
+    assert.deepEqual([keep.label, keep.glyph, keep.showLabel], ['Keep in Open dossiers', 'dossier', phone]);
+    assert.deepEqual([archive.label, archive.glyph, archive.keys], ['Archive', 'archive', '⌘→']);
+    keep.act();
+    archive.act();
+    assert.deepEqual(calls, [['keep-dossier'], ['aside', true]]);
+  }
+});
+
 test('a set menu counts the stars read for that set while keeping one archive batch', () => {
   for (const [stars, label] of [
     [[false, false, false], 'Archive 3'],
