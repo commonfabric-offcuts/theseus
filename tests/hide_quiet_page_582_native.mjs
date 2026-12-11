@@ -137,6 +137,26 @@ try {
         await fold.waitFor();
         await rail.locator(`[data-open-dossier="${kept}"][data-kept]`).waitFor();
         await page.screenshot({ path: join(output, `rail-${cell}.png`) });
+        if (look === 'paper' && colorScheme === 'light') {
+          const railRow = id => rail.locator(`[data-open-dossier="${id}"]`);
+          const select = id => railRow(id).click({ modifiers: ['Meta'] });
+          await railRow(shown).click({ modifiers: ['Shift'] });
+          await select(starred);
+          await railRow(starred).press('Shift+F10');
+          const closed = page.getByRole('menu', { name: '2 dossiers selected', exact: true });
+          await closed.getByRole('menuitem', { name: 'Close 2', exact: true }).waitFor();
+          await page.screenshot({ path: join(output, `batch-close-${cell}.png`) });
+          await page.keyboard.press('Escape');
+          await closed.waitFor({ state: 'hidden' });
+
+          await select(starred);
+          await select(waiting);
+          await select(unread);
+          await railRow(unread).press('Shift+F10');
+          const mixed = page.getByRole('menu', { name: '3 dossiers selected', exact: true });
+          await mixed.getByRole('menuitem', { name: 'Archive 2, close 1', exact: true }).waitFor();
+          await page.screenshot({ path: join(output, `batch-mixed-${cell}.png`) });
+        }
         assert.deepEqual(errors, []);
         report.push({ width, look, colorScheme, dock: true, feedLink: true, disclosure: true });
         console.log(`${cell}: Dock rail, count name, and feed link passed`);

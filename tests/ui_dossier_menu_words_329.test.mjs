@@ -39,8 +39,8 @@ test('a topic dossier offers Keep separately from Archive at both layouts', () =
 test('a set menu counts the stars read for that set while keeping one archive batch', () => {
   for (const [stars, label] of [
     [[false, false, false], 'Archive 3'],
-    [[true, false, false], 'Archive 2, keep 1'],
-    [[true, true, true], 'Keep 3 in the Dock'],
+    [[true, false, false], 'Archive 2, close 1'],
+    [[true, true, true], 'Close 3'],
   ]) {
     const menu = new DossierSetMenu({});
     const calls = [];

@@ -246,7 +246,7 @@ export class DossierSetMenu {
     const kept = handles.topic.kind === 'topic' ? state.items.filter(item => item.starred).length : 0;
     const archived = size - kept;
     const archiveLabel = kept === 0 ? `Archive ${size}` :
-      archived === 0 ? `Keep ${kept} in the Dock` : `Archive ${archived}, keep ${kept}`;
+      archived === 0 ? `Close ${kept}` : `Archive ${archived}, close ${kept}`;
     const starred = !state.items.every(item => item.starred);
     const run = (act, options, targets, key) => () => {
       if (!session.current()) return;
