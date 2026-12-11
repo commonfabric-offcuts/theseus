@@ -90,6 +90,10 @@ def done_words(done, owner):
         return "Live in Release %d" % done["release"]
     if done["how"] == "thumb":
         return "done: %s's 👍 at %s" % (done["by"], _at(done["at_ms"]))
+    if done["how"] == "answer":
+        source = done.get("message_id") or done.get("ask_id")
+        return "done: %s's %s%s at %s" % (done["by"], "👍 on the question" if done.get("thumb") else "answer",
+                                         " (%s)" % source if source else "", _at(done["at_ms"]))
     return "done: %s's word%s at %s" % (done["by"], " (%s)" % done["message_id"] if done.get("message_id") else "", _at(done["at_ms"]))
 
 

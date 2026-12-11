@@ -197,7 +197,7 @@ const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
-let phoneOutcomeWaits = 0, phoneTopicWaits = 0, phoneAttention = {};
+let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
 const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
@@ -8771,10 +8771,6 @@ async function initialize() {
     topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,
-    outcomeWaitCount: count => {
-      phoneOutcomeWaits = count;
-      paintPhoneForYou();
-    },
     // A second move may already be owed while recovery still owns this run.
     starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
     topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topicWithWaitCounts(topic), askRevision, askDossier,
@@ -10521,26 +10517,22 @@ function watchForYouViewport() {
 
 function fenceForYou() {
   forYouWindow?.fence();
-  phoneAttention = {};
   const chip = $('phone-for-you');
   if (chip) chip.hidden = true;
 }
 
-function phoneSheetAvailable(local) {
+function phoneSheetAvailable() {
   const panel = forYouWindow;
-  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && (!local || !panel.readFailed) &&
+  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && !panel.readFailed &&
     typeof window.HTMLDialogElement?.prototype.showModal === 'function';
 }
 
 function paintPhoneForYou() {
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
-  const count = Math.max(phoneOutcomeWaits, phoneTopicWaits);
-  const { elsewhere = 0, releases = 0, elsewhereReleases = 0 } = phoneAttention;
-  const releaseCount = releases + elsewhereReleases;
-  chip.hidden = !(count || elsewhere || releaseCount);
-  chip.toggleAttribute('data-waits', count > 0);
-  if (phoneSheetAvailable(count)) {
+  const count = phoneTopicWaits;
+  chip.hidden = count === 0;
+  if (phoneSheetAvailable()) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
       chip.setAttribute('aria-expanded', 'false');
@@ -10550,40 +10542,27 @@ function paintPhoneForYou() {
   } else if (chip.getAttribute('aria-expanded') !== 'true') {
     for (const attribute of ['aria-haspopup', 'aria-controls', 'aria-expanded']) chip.removeAttribute(attribute);
   }
-  const [mark, tally, words] = chip.children;
-  mark.hidden = tally.hidden = !count;
+  const tally = chip.querySelector('.for-you-chip-count');
   const number = String(count);
-  const label = count ? 'for you' : 'For you';
-  const releaseWords = `For you: ${releaseCount} release notice${releaseCount === 1 ? '' : 's'}${!releases ? ' elsewhere' : ''}`;
-  const name = count ? `For you · ${count}` : elsewhere ? `For you: ${elsewhere} elsewhere` :
-    releaseCount ? releaseWords : 'For you';
+  const name = `For you · ${count}`;
   if (tally.textContent !== number) tally.textContent = number;
-  if (words.textContent !== label) words.textContent = label;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
 }
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record) return;
-  const local = Math.max(phoneOutcomeWaits, phoneTopicWaits);
+  if (!record || !phoneTopicWaits) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow;
-  if (phoneSheetAvailable(local)) {
+  if (phoneSheetAvailable()) {
     const opened = await run(() => {
       panel.setTopic(record.id, record.title, phoneTopicWaits);
-      return panel.openPhone(opener, !local);
+      return panel.openTopic(opener);
     });
     if (opened || !current()) return;
   }
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
-  if (!phoneOutcomeWaits) return panel?.openQuietWork(opener, phoneAttention, current);
-  const answer = checkedView(await api.view('outcome_light', { workspace_id: record.workspace_id, oldest_wait: true },
-    { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-  if (!current()) return;
-  const wait = answer.oldest_wait;
-  if (!wait) return status('Nothing is waiting on you in this outcome now.');
-  return openDestination(topicTarget(wait.topic_id, wait.message_id, 'waiting'), wait.title, opener);
 }
 
 async function openForYouWindow() {
@@ -10608,10 +10587,7 @@ async function openForYouWindow() {
   }, item.title, opener);
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAttention: attention => {
-      if (attention) phoneAttention = attention;
-      paintPhoneForYou();
-    }, live, current, reader: bootstrap.actor,
+    layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
@@ -10627,8 +10603,10 @@ async function openForYouWindow() {
     navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
     accept: topic ? (item, button) =>
       acceptCoverPayload(sourceOf(item), item.topic_id, button, { topicId: topic.id, workspaceId: item.workspace_id, current }) : null,
-    acknowledge: async ({ item, number }, operation) => {
-      const receipt = await pipelineSend('for_you.release_ack', { item, release: number }, {}, {}, operation);
+    acknowledge: async ({ item, number, group }, operation) => {
+      const target = { item, release: number };
+      if (group !== undefined) target.group = group;
+      const receipt = await pipelineSend('for_you.release_ack', target, {}, {}, operation);
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
     },
