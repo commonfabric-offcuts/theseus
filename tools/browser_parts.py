@@ -35,6 +35,8 @@ def planned_parts(plan):
         selected = assignment(job.get('browser_parts', {}), steps)
         whole.update(set(steps) - set(selected))
         for name, index in selected.items():
+            if name == compose_parts.MODE and job != compose_parts.jobs()[index - 1]:
+                raise ValueError('Compose job differs from the reviewed dedicated shard')
             parts.setdefault(name, []).append(index)
     if set(parts) & whole or any(sorted(observed) != indices(name) for name, observed in parts.items()):
         raise ValueError('browser mode needs exactly its planned parts')

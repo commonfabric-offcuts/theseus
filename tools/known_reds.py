@@ -285,8 +285,11 @@ def joined_compose_cases(summary, out, step, *, expected_tree=None, read_source=
             shard_bytes = (folder / "summary.json").read_bytes()
             shard = json.loads(shard_bytes)
             receipt = json.loads((folder / "run.json").read_bytes())
-            merge = receipt["merge"]
-            identity = (merge["sha"], merge["tree"], receipt["run"]["id"], receipt["run"]["attempt"])
+            merge, run = receipt["merge"], receipt["run"]
+            if any(not isinstance(run.get(field), str) or not re.fullmatch(r"[1-9][0-9]*", run[field])
+                   for field in ("id", "attempt")):
+                raise ValueError("Compose job receipt does not identify its run and attempt")
+            identity = (merge["sha"], merge["tree"], run["id"], run["attempt"])
             if (merge["sha"] != summary["commit"] or expected_tree is not None and merge["tree"] != expected_tree
                     or shard.get("tree_unchanged") is not True
                     or shard.get("tree_after") != {"head": summary["commit"], "changes": ""}

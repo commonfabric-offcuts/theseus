@@ -102,6 +102,9 @@ class ComposeParts(unittest.TestCase):
         for broken in (plan[:-1], plan + plan[:1]):
             with self.assertRaisesRegex(ValueError, 'exactly its planned parts'):
                 browser_parts.planned_parts(broken)
+        for edits in ({'name': 'arbitrary job'}, {'steps': 'native-compose,native-rail'}, {'timeout_minutes': 100}):
+            with self.subTest(edits=edits), self.assertRaisesRegex(ValueError, 'reviewed dedicated shard'):
+                browser_parts.planned_parts([dict(plan[0], **edits), *plan[1:]])
 
     def test_local_quarantine_reads_only_the_bound_part(self):
         step, out, _ = self.receipt(1)

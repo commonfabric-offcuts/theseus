@@ -36,7 +36,8 @@ class Evidence(unittest.TestCase):
         self.command('init', '-q')
         paths = set(release_check.harnesses()) | {'tests/reader_inline_native.mjs', 'tools/ci_known_reds.py',
                                                 'tools/known_reds.py', 'tools/release_check.py', 'tools/browser_parts.py',
-                                                'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/unit_shards.py',
+                                                'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/compose-parts.json',
+                                                'tools/unit_shards.py',
                                                 'tests/test_example.py', 'tests/fixtures/at_names.json', 'docs/tools.md',
                                                 'tools/ci_input_reads.py', 'tools/ci-input-reads.json', 'tools/steps_for.py', ci.PRODUCER_WORKFLOW}
         for path in paths:
@@ -386,6 +387,15 @@ class Evidence(unittest.TestCase):
                       ])
         write(path, report)
         self.assertEqual(ci.cases(step, self.out, expected, compose_phases=phases), report['results'])
+        # The reader's independently reviewed assignment file can be present
+        # while the unchanged producer still runs the current whole harness.
+        (self.repo / release_check.COMPOSE).write_text(
+            'const PHASES = [[run], [runAnswering], [runPencil], [runPencilMutants], [runSending]];\n')
+        self.advance_candidate('current whole Compose harness')
+        self.install_trusted_policy(dict(self.policy, transitions=[
+            {'review': 'whole-harness-review', 'plan': self.candidate_plan()}
+        ]))
+        self.assertTrue(self.validate()['passed'])
         for field, value in [('phaseCleanupEvidence', report['phaseCleanupEvidence'][:-1]),
                              ('shortFixture', None), ('harnessError', 'interrupted')]:
             with self.subTest(field=field):
