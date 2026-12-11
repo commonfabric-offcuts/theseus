@@ -404,12 +404,13 @@ authored words in the design also support selection and Quote. They use the
 original source offsets and revision, including when a standalone link is
 drawn away from the prose. Generated headlines, mastheads and captions are
 outside the authored words. Copy and Quote still use the canonical message.
-Reactions,
-replies, stars, Archive and Select use the ordinary card tools. Editing
+Reactions, replies, stars, Archive and Select use the ordinary card tools. Editing
 opens the original words and redraws the design after saving. The existing
-byline shows the revision and its Changes control. The Reader,
-dossier and message windows, search results, and other excerpt surfaces
-continue to draw the ordinary source.
+byline shows the revision and its Changes control. Dossier and message windows
+keep the design when a card moves into the window. The Reader uses the same
+frame when reading a designed opening, with the original message available
+through its source toggle. Search results and other excerpt surfaces continue
+to draw the ordinary source.
 
 ## Formatted words (11)
 

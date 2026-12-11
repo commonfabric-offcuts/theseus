@@ -113,8 +113,8 @@ function drawBroadsheet(doc, item, { title, author, loadImage }) {
 
 export function placeDesignedCard(card) {
   const state = states.get(card);
-  if (!state) return;
-  if (card.closest('[data-floating-entry]') || Object.hasOwn(card.dataset, 'designedPlain')) {
+  if (!state?.words) return;
+  if (Object.hasOwn(card.dataset, 'designedPlain')) {
     if (state.words.getAttribute('hidden') === 'until-found') state.words.removeAttribute('hidden');
   } else state.words.setAttribute('hidden', 'until-found');
 }
@@ -126,44 +126,52 @@ function showPlain(card, state, shown) {
   state.toggle.textContent = shown ? 'Hide the plain message' : 'See the plain message';
 }
 
-// Called only by the feed. Existing window, Reader and excerpt renderers still
-// use the original message and its own source revision.
+export function clearDesignedCard(card) {
+  const state = states.get(card);
+  if (!state) return false;
+  showPlain(card, state, true);
+  delete card.dataset.designed;
+  delete card.dataset.designedPlain;
+  dropCardImages(state.frame);
+  state.frame.remove();
+  state.toggle.remove();
+  state.words?.removeEventListener('beforematch', state.match);
+  states.delete(card);
+  return false;
+}
+
+// The opening's frame and source toggle share one rendering contract in the
+// feed, message windows, and the Reader's scrolling source article.
 export function paintDesignedCard(card, item, context) {
   let state = states.get(card);
   const record = item.design;
   if (!state && !record) return false;
   const family = families.get(record?.family);
   const design = !item.withheld && !item.removal && !item.withdrawal && !item.reply_to && appearance(record, family);
-  if (!design) {
-    if (!state) return false;
-    showPlain(card, state, true);
-    delete card.dataset.designed;
-    delete card.dataset.designedPlain;
-    dropCardImages(state.frame);
-    state.frame.remove();
-    state.toggle.remove();
-    state.words.removeEventListener('beforematch', state.match);
-    states.delete(card);
-    return false;
+  if (!design) return clearDesignedCard(card);
+  const plain = state?.id === item.id && Object.hasOwn(card.dataset, 'designedPlain');
+  if (state && (state.id !== item.id || state.frame.parentElement !== card)) {
+    clearDesignedCard(card);
+    state = null;
   }
   const revision = revisionOf(item);
   const key = JSON.stringify([record, item.body, revision, item.sent_ms, item.attachments, context.title, context.author]);
   if (state?.key === key) return false;
   if (!state) {
-    const words = card.querySelector(':scope > .message-preview');
-    if (!words) return false;
+    const words = context.reader ? null : card.querySelector(':scope > .message-preview');
+    if (!words && !context.reader) return false;
     const doc = card.ownerDocument;
     const frame = text(doc, 'section', 'designed-card');
     const toggle = text(doc, 'button', 'designed-card-toggle');
     toggle.type = 'button';
-    words.id ||= `plain-message-${item.id}`;
-    toggle.setAttribute('aria-controls', words.id);
-    state = { words, frame, toggle };
+    if (words) words.id ||= `plain-message-${item.id}`;
+    toggle.setAttribute('aria-controls', words?.id ?? card.id);
+    state = { id: item.id, words, frame, toggle };
     state.match = () => {
       showPlain(card, state, true);
       state.loadPlain?.();
     };
-    words.addEventListener('beforematch', state.match);
+    words?.addEventListener('beforematch', state.match);
     toggle.addEventListener('click', event => {
       event.stopPropagation();
       const reveal = !Object.hasOwn(card.dataset, 'designedPlain');
@@ -173,9 +181,10 @@ export function paintDesignedCard(card, item, context) {
     frame.addEventListener('click', event => {
       if (event.target.closest('a, button, .card-image') || !doc.getSelection()?.isCollapsed) event.stopPropagation();
     });
-    words.before(frame, toggle);
+    if (words) words.before(frame, toggle);
+    else card.prepend(frame, toggle);
     states.set(card, state);
-    showPlain(card, state, false);
+    showPlain(card, state, plain);
   }
   const frame = state.frame;
   card.dataset.designed = design.family;

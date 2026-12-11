@@ -9,7 +9,7 @@ const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
-import { paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
+import { clearDesignedCard, paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -177,7 +177,7 @@ import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords,
 import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -3044,7 +3044,12 @@ function exchangePlaceholder(item) {
 
 function paintFeedDesign(card, item) {
   if (bootstrap.actor_kind !== 'human' || (!item.design && !card.hasAttribute('data-designed'))) return;
-  const drawn = paintDesignedCard(card, item, {
+  const preview = item.preview && card.dataset.whole === 'shown'
+    ? card.querySelector(':scope > .message-preview') : null;
+  const whole = preview && drawnText(preview);
+  const presented = typeof whole === 'string'
+    ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
+  const drawn = paintDesignedCard(card, presented, {
     title: item.acts?.name?.text || messagePreview(item) || 'Dossier',
     author: displayActor(item.author_id),
     loadImage: cardImageBytes(item.id),
@@ -3057,6 +3062,70 @@ function paintFeedDesign(card, item) {
     }),
   });
   if (drawn) bindCardImageMenus(card, item);
+}
+
+const confirmedReaderDesignItems = new WeakMap();
+
+function readableDesignRoot(source) {
+  return bootstrap.actor_kind === 'human' && source?.source_ref?.kind === 'message' &&
+    source.dossier?.root_id === source.source_ref.id && !source.withheld &&
+    !source.removal && !source.withdrawal && !source.whisper && !source.reply_to;
+}
+
+function matchingDesignItem(source, item) {
+  const id = source.source_ref.id;
+  return item?.id === id && item.topic_id === source.topic_id &&
+    item.stack_position?.root_id === id && !item.stack_position.trashed &&
+    revisionOf(item) === revisionOf(source) &&
+    !item.withheld && !item.removal && !item.withdrawal && !item.whisper;
+}
+
+function paintReaderDesign(host, source) {
+  if (!readableDesignRoot(source)) return clearDesignedCard(host);
+  const id = source.source_ref.id;
+  const displayed = feedMessages().get(id);
+  const loaded = confirmedReaderDesignItems.get(source)?.item;
+  const item = matchingDesignItem(source, displayed) ? displayed :
+    matchingDesignItem(source, loaded) ? loaded : null;
+  const design = Object.hasOwn(source, 'design') ? source.design : item?.design;
+  if (!design) return clearDesignedCard(host);
+  const name = item ? item.stack_position.name?.text : source.dossier?.name?.text;
+  return paintDesignedCard(host, { ...source, id, design }, {
+    reader: true,
+    title: name || messagePreview(source) || 'Dossier',
+    titleFromWords: !name,
+    author: displayActor(source.author) ?? '',
+    loadImage: cardImageBytes(id),
+  });
+}
+
+async function readReaderDesign(host, source, presentation) {
+  if (!readableDesignRoot(source) || Object.hasOwn(source, 'design')) return;
+  const id = source.source_ref.id, revision = revisionOf(source);
+  if (matchingDesignItem(source, feedMessages().get(id))) return;
+  const previous = confirmedReaderDesignItems.get(source);
+  if (previous?.revision === revision && previous.presentation === presentation) return;
+  // Paint the ordinary authorized source first. This bounded read supplies only
+  // the optional design for the same opening in the still-current Reader.
+  const current = () => !retired && !shell.peopleFenced && !authorityReviewPending() &&
+    reader.dialog.open && !reader.card && !reader.editing && !reader.pendingSource &&
+    reader.source === source && revisionOf(source) === revision && reader.presentation === presentation && registry.isCurrent(presentation) &&
+    !presentation.sourceUnavailable && !presentation.availabilityUnconfirmed;
+  if (!current()) return;
+  const request = { revision, presentation, item: null };
+  confirmedReaderDesignItems.set(source, request);
+  try {
+    const answer = checkedView(await api.view('topic_messages',
+      { topic_id: source.topic_id, message_ids: [id] }, { readClass: 'background', whileBusy: current }), bootstrap.instance_id);
+    const item = answer.items?.[0];
+    if (!current() || answer.items?.length !== 1 || !matchingDesignItem(source, item)) return;
+    request.item = item;
+    const selection = document.getSelection();
+    if (selection && !selection.isCollapsed && host.contains(selection.anchorNode)) return;
+    paintReaderDesign(host, source);
+  } catch {
+    // The authorized plain message stays available if the optional read is refused.
+  }
 }
 
 function paintMessageEntry(entry, item, messages) {
@@ -8157,6 +8226,8 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
+    paintDesign: (host, source) => paintReaderDesign(host, source),
+    readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
     images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules, editableSource: editableReaderSource,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
@@ -8448,7 +8519,10 @@ async function initialize() {
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
-  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => {
+      paintCardAuthor(card.querySelector(':scope > .message-author'), item);
+      if (card.dataset?.designed) paintFeedDesign(card, item);
+    },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
