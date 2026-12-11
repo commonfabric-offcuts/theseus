@@ -271,6 +271,7 @@ export class OutlineRail {
     this.dossiers.begin();
     this.notebookStars.begin();
     this.run += 1; this.handles = null;
+    this.sidebarChanges = null;
     this.resumeOutline = null;
     this.warmOutlineScopes = null;
     this.unlisten?.(); this.unlisten = null;
@@ -311,7 +312,7 @@ export class OutlineRail {
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
-      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint });
+      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint, onMemoryStars: handles.onMemoryStars });
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;

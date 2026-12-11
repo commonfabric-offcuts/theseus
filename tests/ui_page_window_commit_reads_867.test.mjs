@@ -2,10 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NotebookWindows } from '../web/notebook-windows.mjs';
 import { NotebookPage } from '../web/notebook-page.mjs';
+import { NotebookSheet } from '../web/notebook-sheet.mjs';
+import { NotebookRailMenu } from '../web/notebook-rail-menu.mjs';
+import { RecordedActionChanges } from '../web/recorded-refresh.mjs';
+import { SidebarChanges } from '../web/sidebar-refresh.mjs';
+import { OutcomeChanges } from '../web/outcome-refresh.mjs';
 import { deckBody } from '../web/deck.mjs';
 import { miniDocument, matches } from './fixtures/mini_dom.mjs';
 
-function setupEnv(t) {
+function setupEnv(t, { admission = false, externalStarChanges = false } = {}) {
   const doc = miniDocument(), saved = new Map();
   const set = (name, value) => {
     saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -30,6 +35,19 @@ function setupEnv(t) {
     };
     n.setSelectionRange = (start, end) => { n.selectionStart = start; n.selectionEnd = end; };
     n.select = () => { n.selectionStart = 0; n.selectionEnd = (n.value ?? '').length; };
+    n.cloneNode = deep => {
+      const clone = doc.createElement(tag);
+      clone.className = n.className; clone.textContent = n.textContent;
+      for (const [key, value] of Object.entries(n.attributes)) clone.setAttribute(key, value);
+      if (deep) clone.append(...n.children.map(c => typeof c === 'object' ? c.cloneNode(true) : c));
+      return clone;
+    };
+    if (tag === 'dialog') {
+      n.open = false;
+      n.close = () => { n.open = false; n.removeAttribute('open'); };
+      n.showModal = () => { n.open = true; n.modal = true; n.setAttribute('open', ''); };
+      n.show = () => { n.open = true; n.modal = false; n.setAttribute('open', ''); };
+    }
     n.querySelectorAll = selector => {
       const own = /^:scope\s*>\s*(.+)$/.exec(selector), parts = (own?.[1] ?? selector).split(/\s*>\s*/);
       const admits = (el, simple) => {
@@ -48,7 +66,10 @@ function setupEnv(t) {
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
   doc.body = doc.createElement('body'); doc.body.root = true; doc.activeElement = doc.body;
   doc.documentElement = doc.createElement('html');
-  doc.getElementById = id => doc.byId(id);
+  doc.getElementById = id => doc.body.querySelector('#' + id) ?? doc.byId(id);
+  const pencil = doc.createElement('svg'); pencil.setAttribute('viewBox', '0 0 24 24'); pencil.setAttribute('data-pencil-glyph', '');
+  const pencilPath = doc.createElement('path'); pencilPath.setAttribute('d', 'M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4');
+  pencil.append(pencilPath); doc.byId('new-message').append(pencil);
   doc.querySelector = selector => doc.body.querySelector(selector);
   doc.getSelection = () => ({ isCollapsed: true });
   doc.visibilityState = 'visible';
@@ -110,6 +131,10 @@ function setupEnv(t) {
   set('document', doc);
   set('window', win);
   set('location', new URL('https://fixture.invalid/?topic=t-open'));
+  set('scrollX', 0);
+  set('scrollY', 0);
+  set('scrollTo', () => {});
+  set('getComputedStyle', win.getComputedStyle);
   set('addEventListener', () => {});
   set('removeEventListener', () => {});
   set('sessionStorage', sessionStorage);
@@ -126,6 +151,16 @@ function setupEnv(t) {
     instance_id: 'i-867',
     actor: 'reader',
     authority: { authority_id: 'auth-867', authority_epoch: 'epoch-867' },
+    ...(admission ? {
+      transport: {
+        read_admission: {
+          version: 1,
+          header: 'X-AIM-Read-Class',
+          foreground: { slots: 1, max_waiters: 8, queue_timeout_ms: 5000 },
+          background: { slots: 1, max_waiters: 2, queue_timeout_ms: 500 },
+        },
+      },
+    } : {}),
   };
 
   const notebooks = new Map();
@@ -133,8 +168,23 @@ function setupEnv(t) {
   const rooms = new Map();
   const reads = [];
   const commands = [];
+  const changeRows = [];
+  let changeSeq = 0;
 
-  function definePage(id, topicId, { title = `Page ${id}`, body = `## First\n\nBody of ${id}\n`, draft = false, agents = [], reader_may_write = true } = {}) {
+  function recordChange(scopeKind, scopeId, resourceKind, resourceId, version) {
+    changeSeq += 1;
+    changeRows.push({ seq: changeSeq, scope_kind: scopeKind, scope_id: scopeId, resource_kind: resourceKind, resource_id: resourceId, version });
+  }
+
+  function externalStar(id, starred) {
+    const p = pages.get(id);
+    p.starred = Boolean(starred);
+    p.star_revision += 1;
+    recordChange('actor', bootstrap.actor, 'memory_star', id, p.star_revision);
+    return p.star_revision;
+  }
+
+  function definePage(id, topicId, { title = `Page ${id}`, body = `## First\n\nBody of ${id}\n`, draft = false, starred = true, star_revision = starred ? 1 : 0, agents = [], reader_may_write = true } = {}) {
     if (!notebooks.has(topicId)) notebooks.set(topicId, { version: 1, reader_may_write });
     rooms.set(topicId, { topicId, agents: [...agents] });
     pages.set(id, {
@@ -146,8 +196,8 @@ function setupEnv(t) {
       body,
       draft,
       deleted: false,
-      starred: true,
-      star_revision: 1,
+      starred,
+      star_revision,
       attachments: [],
       references: [],
       reader_may_write,
@@ -196,6 +246,30 @@ function setupEnv(t) {
       const r = rooms.get(args.topic_id);
       return { participants: r.agents.map(actor_id => ({ actor_id, kind: 'agent', enabled: true })) };
     }
+    if (name === 'changes') {
+      const { scope, cursor = null } = args;
+      const head = changeSeq;
+      const covered_versions = scope.kind === 'actor' ? {}
+        : scope.kind === 'workspace' ? { workspace: 1, notebook: notebooks.get(scope.id)?.version ?? 0 }
+        : { topic: 1, notebook: notebooks.get(scope.id)?.version ?? 0 };
+      const checkpoint = {
+        v: 1,
+        kind: 'checkpoint',
+        instance_id: bootstrap.instance_id,
+        actor_id: bootstrap.actor,
+        authority_id: bootstrap.authority.authority_id,
+        authority_epoch: bootstrap.authority.authority_epoch,
+        scope: structuredClone(scope),
+        after_seq: head,
+      };
+      if (!cursor) {
+        return { instance_id: bootstrap.instance_id, scope: structuredClone(scope), baseline: true, items: [], has_more: false, continuation: null, checkpoint, covered_versions };
+      }
+      const items = changeRows
+        .filter(r => r.scope_kind === scope.kind && r.scope_id === scope.id && r.seq > cursor.after_seq && r.seq <= head)
+        .map(({ seq, resource_kind, resource_id, version }) => ({ seq, resource_kind, resource_id, version }));
+      return { instance_id: bootstrap.instance_id, scope: structuredClone(scope), baseline: false, items, has_more: false, continuation: null, checkpoint, covered_versions };
+    }
     throw Error(`Unexpected view ${name}`);
   };
 
@@ -237,6 +311,7 @@ function setupEnv(t) {
         }
         p.starred = Boolean(envelope.args.starred);
         p.star_revision += 1;
+        recordChange('actor', bootstrap.actor, 'memory_star', p.source_ref.id, p.star_revision);
         return {
           instance_id: bootstrap.instance_id,
           operation_id: envelope.operation_id,
@@ -261,6 +336,7 @@ function setupEnv(t) {
     bootstrap,
     scope: JSON.stringify(['topic', 't-open', null]),
     current: () => true,
+    externalStarChanges: () => externalStarChanges,
     openFull: () => {},
     openMobile: () => {},
     open: () => {},
@@ -281,8 +357,10 @@ function setupEnv(t) {
     }),
   });
 
+  const extraCleanups = [];
   t.after(async () => {
     try {
+      for (const fn of extraCleanups) fn();
       windows.dispose();
       await Promise.all(lifetimes);
     } finally {
@@ -294,7 +372,8 @@ function setupEnv(t) {
   });
 
   return {
-    windows, definePage, pages, notebooks, rooms, reads, commands,
+    doc, bootstrap, api, view, askIn, windows, definePage, externalStar, recordChange, pages, notebooks, rooms, reads, commands,
+    onCleanup: fn => extraCleanups.push(fn),
     setFailNextRoom: tid => { failNextRoomFor = tid; },
     setHoldNextRevise: promise => { holdNextRevise = promise; },
   };
@@ -538,4 +617,229 @@ test('867 page move clears stale room on failed destination read, probes destina
   await page.pageAction('memory.star', { starred: true });
   assert.equal(page.writing.pageState.starred, true);
   assert.equal(page.writing.pageState.star_revision, 5);
+});
+
+test('867 cross-tab or batch memory_star change updates only the affected page menu Star <-> Unstar via existing actor changes without pressing first', async t => {
+  const env = setupEnv(t, { admission: true, externalStarChanges: true });
+  env.notebooks.set('w-open', { version: 1, reader_may_write: true });
+  env.notebooks.set('t-open', { version: 1, reader_may_write: true });
+  env.definePage('p1', 't-star-1', { starred: false, star_revision: 0, agents: [] });
+  env.definePage('p2', 't-star-2', { starred: false, star_revision: 0, agents: [] });
+  env.definePage('s1', 't-star-1', { starred: false, star_revision: 0, agents: [] });
+
+  // Mount NotebookSheet alongside floating NotebookWindows, fed by the shell's RecordedActionChanges
+  const sheet = new NotebookSheet({
+    doc: env.doc,
+    read: env.view,
+    fullHref: id => '/?page=' + id,
+    openStack: async () => false,
+    goBack: () => {},
+    make: (id, host, header, suffix) => new NotebookPage({
+      doc: env.doc, host, header, item: id, mode: 'cards', api: env.api, bootstrap: env.bootstrap,
+      read: env.view, send: () => { throw Error('Unexpected send'); }, askIn: env.askIn,
+      place: async scope => ({ href: '/?topic=' + scope.id, title: 'Place ' + scope.id }),
+      viewPreference: { get: () => 'cards', set() {} }, idSuffix: suffix,
+    }),
+  });
+  env.onCleanup(() => sheet.retire());
+
+  const observeStars = stars => Promise.all([
+    env.windows.observeMemoryStars(stars),
+    sheet.observeMemoryStars(stars),
+  ]);
+  const recorded = new RecordedActionChanges({
+    bootstrap: env.bootstrap,
+    workspaceId: 'w-open',
+    topicId: 't-open',
+    read: env.view,
+    current: () => true,
+    onMemoryStars: observeStars,
+  });
+  await recorded.baseline();
+
+  assert.equal(await env.windows.open('p1'), true);
+  assert.equal(await env.windows.open('p2'), true);
+  await sheet.open('s1');
+  const w1 = env.windows.windows.get('p1').page;
+  const w2 = env.windows.windows.get('p2').page;
+  const sp = sheet.current;
+  const starMenuLabel = p => p.menuItems().find(x => x.key === 'star').label;
+
+  assert.equal(starMenuLabel(w1), 'Star');
+  assert.equal(starMenuLabel(w2), 'Star');
+  assert.equal(starMenuLabel(sp), 'Star');
+  assert.equal(sheet.starButton.title, 'Star');
+
+  // Unrelated commit: RecordedActionChanges reads its 3 scopes; windows.refresh() reads ONLY 2 memory_items probes (0 memory_status)
+  env.reads.length = 0;
+  const unrelatedBatch = await recorded.next();
+  unrelatedBatch.accept();
+  assert.deepEqual(env.reads.map(r => r.name), ['changes', 'changes', 'changes']);
+  env.reads.length = 0;
+  await env.windows.refresh();
+  await sheet.followed(sp);
+  assert.deepEqual(env.reads.map(r => r.name), ['memory_items', 'memory_items', 'memory_items']);
+
+  // External star on p1 (from another tab or memory.batch): Notebook version and reader_may_write unchanged.
+  // Only p1 reads memory_status; p2 and s1 do 0 memory_status reads; p1 menu updates to "Unstar" without pressing first!
+  env.externalStar('p1', true);
+  env.reads.length = 0;
+  const starBatch1 = await recorded.next();
+  starBatch1.accept();
+  await env.windows.refresh();
+  await sheet.followed(sp);
+  const statusReads1 = env.reads.filter(r => r.name === 'memory_status');
+  assert.deepEqual(statusReads1, [{ name: 'memory_status', args: { item_id: 'p1' } }], 'only the starred page refreshes memory_status');
+  assert.equal(starMenuLabel(w1), 'Unstar', 'open window menu updates to Unstar before pressing');
+  assert.equal(w1.writing.pageState.star_revision, 1);
+  assert.equal(starMenuLabel(w2), 'Star');
+
+  // First press on "Unstar" in w1 now has fresh star_revision=1 and commits cleanly without REVISION_CONFLICT!
+  const unstarChoice = w1.menuItems().find(x => x.key === 'star');
+  assert.equal(unstarChoice.label, 'Unstar');
+  await unstarChoice.act();
+  assert.equal(w1.writing.actionError, null);
+  assert.equal(w1.writing.pageState.starred, false);
+  assert.equal(w1.writing.pageState.star_revision, 2);
+  assert.equal(starMenuLabel(w1), 'Star');
+
+  // Drain own star change, then verify external star -> external unstar on both floating window p1 and sheet s1 without pressing!
+  (await recorded.next()).accept();
+  env.externalStar('p1', true);
+  env.externalStar('s1', true);
+  const starBatch2 = await recorded.next();
+  starBatch2.accept();
+  await env.windows.refresh();
+  await sheet.followed(sp);
+  assert.equal(starMenuLabel(w1), 'Unstar');
+  assert.equal(starMenuLabel(sp), 'Unstar');
+  assert.equal(sheet.starButton.title, 'Unstar');
+
+  env.externalStar('p1', false);
+  env.externalStar('s1', false);
+  env.reads.length = 0;
+  const unstarBatch = await recorded.next();
+  unstarBatch.accept();
+  await env.windows.refresh();
+  await sheet.followed(sp);
+  assert.deepEqual(env.reads.filter(r => r.name === 'memory_status').map(r => r.args.item_id).sort(), ['p1', 's1']);
+  assert.equal(starMenuLabel(w1), 'Star', 'open window menu updates back to Star after external unstar');
+  assert.equal(starMenuLabel(sp), 'Star', 'sheet menu updates back to Star after external unstar');
+  assert.equal(sheet.starButton.title, 'Star');
+
+  // Also verify SidebarChanges and OutcomeChanges forward memory_star identically
+  const seenSidebar = [], seenOutcome = [];
+  const sidebar = new SidebarChanges({
+    bootstrap: env.bootstrap, read: env.view, current: () => true,
+    context: () => ({ scopes: [], topics: new Map(), starredTopics: new Set(), pages: new Map() }),
+    onMemoryStars: stars => { if (stars) seenSidebar.push([...stars.entries()]); },
+  });
+  (await sidebar.next()).accept();
+  const outcome = new OutcomeChanges({
+    api: env.api, bootstrap: env.bootstrap, workspaceId: 'w-open', current: () => true,
+    onMemoryStars: stars => { if (stars) seenOutcome.push([...stars.entries()]); },
+  });
+  await outcome.baseline();
+  env.externalStar('p2', true);
+  (await sidebar.next()).accept();
+  (await outcome.next()).accept();
+  assert.deepEqual(seenSidebar, [[['p2', 1]]]);
+  assert.deepEqual(seenOutcome, [[['p2', 1]]]);
+
+  // Folded floating window stays quiet on external star until unfolded
+  const e2 = env.windows.windows.get('p2');
+  e2.frame.state.folded = true;
+  e2.folded = true;
+  env.externalStar('p2', false);
+  env.reads.length = 0;
+  (await recorded.next()).accept();
+  await env.windows.refresh();
+  assert.deepEqual(env.reads.filter(r => r.name === 'memory_status'), [], 'folded window does not read memory_status while folded');
+  e2.frame.state.folded = false;
+  e2.frame.layout();
+  await e2.refreshing;
+  assert.equal(starMenuLabel(w2), 'Star', 'unfolding refreshes deferred star update');
+});
+
+test('867 standalone NotebookWindows and NotebookSheet (without shell actor changes) update Star <-> Unstar via their own actor changes cursors', async t => {
+  const env = setupEnv(t, { admission: true, externalStarChanges: false });
+  env.definePage('p1', 't-solo-1', { starred: false, star_revision: 0, agents: [] });
+  env.definePage('p2', 't-solo-2', { starred: false, star_revision: 0, agents: [] });
+  env.definePage('s1', 't-solo-1', { starred: false, star_revision: 0, agents: [] });
+
+  const sheet = new NotebookSheet({
+    doc: env.doc,
+    read: env.view,
+    bootstrap: env.bootstrap,
+    externalStarChanges: () => false,
+    fullHref: id => '/?page=' + id,
+    openStack: async () => false,
+    goBack: () => {},
+    make: (id, host, header, suffix) => new NotebookPage({
+      doc: env.doc, host, header, item: id, mode: 'cards', api: env.api, bootstrap: env.bootstrap,
+      read: env.view, send: () => { throw Error('Unexpected send'); }, askIn: env.askIn,
+      place: async scope => ({ href: '/?topic=' + scope.id, title: 'Place ' + scope.id }),
+      viewPreference: { get: () => 'cards', set() {} }, idSuffix: suffix,
+    }),
+  });
+  env.onCleanup(() => sheet.retire());
+
+  assert.equal(await env.windows.open('p1'), true);
+  assert.equal(await env.windows.open('p2'), true);
+  await sheet.open('s1');
+  const w1 = env.windows.windows.get('p1').page;
+  const w2 = env.windows.windows.get('p2').page;
+  const sp = sheet.current;
+  const starMenuLabel = p => p.menuItems().find(x => x.key === 'star').label;
+  assert.equal(starMenuLabel(w1), 'Star');
+  assert.equal(starMenuLabel(sp), 'Star');
+
+  env.externalStar('p1', true);
+  env.externalStar('s1', true);
+  env.reads.length = 0;
+  await env.windows.refresh();
+  await sheet.followed(sp);
+  assert.deepEqual(env.reads.filter(r => r.name === 'memory_status').map(r => r.args.item_id).sort(), ['p1', 's1']);
+  assert.equal(starMenuLabel(w1), 'Unstar');
+  assert.equal(starMenuLabel(w2), 'Star');
+  assert.equal(starMenuLabel(sp), 'Unstar');
+
+  // Close sheet s1, externally unstar s1 while closed, and reopen s1 -> catches up to Star!
+  sheet.close();
+  env.externalStar('p1', false);
+  env.externalStar('s1', false);
+  env.reads.length = 0;
+  await env.windows.refresh();
+  assert.deepEqual(env.reads.filter(r => r.name === 'memory_status'), [{ name: 'memory_status', args: { item_id: 'p1' } }]);
+  assert.equal(starMenuLabel(w1), 'Star');
+
+  await sheet.open('s1');
+  assert.equal(starMenuLabel(sp), 'Star', 'reopened standalone NotebookSheet catches up external unstar');
+  assert.equal(sheet.starButton.title, 'Star');
+
+  // Rail menu on a folded window syncs monotonic source.star_revision (0 extra reads),
+  // and adopting a closed sheet page into a floating window catches up deferred star state!
+  const e1 = env.windows.windows.get('p1');
+  e1.frame.state.folded = true;
+  e1.folded = true;
+  env.externalStar('p1', true);
+  const railMenu = new NotebookRailMenu({
+    loaded: id => id === 'p1' ? w1 : null,
+    open: async () => true,
+    layout: () => ({ canDock: () => true, docked: true, dossiers: true }),
+    mode: () => 'cards',
+    current: () => true,
+    changed: () => {},
+    notice: () => {},
+    noticeLine: () => null,
+  });
+  const freshP1 = await env.view('memory_current', { item_id: 'p1' });
+  const railChoices = railMenu.items(freshP1, () => {}, env.doc, env.doc.createElement('div'));
+  assert.equal(railChoices.find(x => x.key === 'star').label, 'Unstar', 'rail menu syncs fresh star_revision onto folded loaded page');
+
+  sheet.close();
+  env.externalStar('s1', true);
+  assert.equal(sheet.detach(sp), true);
+  assert.equal(await env.windows.open('s1', { adopted: sp }), true);
+  assert.equal(starMenuLabel(sp), 'Unstar', 'floating an adopted closed sheet page catches up external star');
 });

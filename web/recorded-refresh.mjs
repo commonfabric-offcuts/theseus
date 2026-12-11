@@ -1,6 +1,6 @@
 // Secondary topic projections. Resource keys are authorized by changes; a
 // local command name never proves that another recorded consequence is absent.
-import { scopedChangesPage, supportsAdmission, readFailure, bindingOf } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, bindingOf, memoryStarVersions } from './freshness.mjs';
 
 export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']);
 
@@ -39,11 +39,11 @@ export function recordedInvalidation(windows) {
 }
 
 export class RecordedActionChanges {
-  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap }) {
-    Object.assign(this, { bootstrap, readView: read, current, shown, hasConversation, binding });
+  constructor({ bootstrap, workspaceId, topicId, read, current, shown = () => false, hasConversation = () => true, binding = () => bootstrap, onMemoryStars = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, shown, hasConversation, binding, onMemoryStars });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'topic', id: topicId }, { kind: 'actor', id: bootstrap.actor }];
     this.enabled = supportsAdmission(bootstrap); this.cursors = null; this.bindingKey = null;
-    this.opening = true; this.openingChanged = false;
+    this.opening = true; this.openingChanged = false; this.initialized = false;
   }
   // A returned stream with a changed commit goes through a fresh baseline
   // and full views. Quiet repeated state notices do not start a new producer.
@@ -65,6 +65,7 @@ export class RecordedActionChanges {
     this.cursors = cursors.map(cursor => structuredClone(cursor));
     this.bindingKey = identity;
     this.opening = false;
+    this.initialized = true;
     return true;
   }
   reading() {
@@ -79,7 +80,12 @@ export class RecordedActionChanges {
       return { dirty: null, accept() {} };
     }
     if (this.bindingKey !== this.identity()) this.cursors = null;
-    if (!this.cursors) { await this.baseline(); return { dirty: null, accept() {} }; }
+    if (!this.cursors) {
+      const reconnecting = this.initialized;
+      await this.baseline();
+      if (reconnecting) void this.onMemoryStars?.(null);
+      return { dirty: null, accept() {} };
+    }
     const identity = this.identity();
     const checkpoints = [], windows = [];
     try {
@@ -96,6 +102,9 @@ export class RecordedActionChanges {
       if (readFailure(error).kind === 'resync') this.cursors = null;
       throw error;
     }
+    const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items;
+    const memoryStars = memoryStarVersions(actorItems);
+    if (memoryStars.size) void this.onMemoryStars?.(memoryStars);
     const dirty = recordedInvalidation(windows);
     // A Reader source can live outside the open topic/outcome. Keep its
     // current-revision check rather than infer absence from these scopes.
@@ -104,8 +113,8 @@ export class RecordedActionChanges {
   }
 }
 
-export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints }) {
-  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding });
+export function recordedActionRefresh({ follow, bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, owners, checkpoints, onMemoryStars = null }) {
+  const changes = new RecordedActionChanges({ bootstrap, workspaceId, topicId, read, current, shown, hasConversation, binding, onMemoryStars });
   const before = changes.baseline(checkpoints).catch(() => false);
   const reload = follow(async (dirty, _outlineReturn, openingTrigger) => {
     if (!current()) return false;

@@ -27,6 +27,7 @@ import { DeckPage } from './deck-page.mjs';
 import { panes } from './panes.mjs';
 import { departing, railRowFor, land, rowRect, openFrom } from './paper-flight.mjs';
 import { notebookSheetSwipe } from './notebook-sheet-swipe.mjs';
+import { ActorStarChanges } from './freshness.mjs';
 
 export async function readNotebookChanges(doc, source, since, readSource, live, node, say) {
   let earlier;
@@ -78,9 +79,11 @@ export class NotebookSheet {
   // goBack(address): opens the page of Theseus at that address again. reads(): the PageReads that
   // records a read and answers the revision read before, or null. source(ref): a page at a revision.
   constructor({ make, fullHref, openStack, goBack, popOut, closeDeleted, read,
-    reads = () => null, source = null, feed = null, dockable = Boolean(feed), doc = globalThis.document }) {
-    Object.assign(this, { make, fullHref, openStack, goBack, popOut, closeDeleted, read, reads, source, feed, dockable, doc });
+    reads = () => null, source = null, feed = null, dockable = Boolean(feed), doc = globalThis.document,
+    bootstrap = null, externalStarChanges = () => false }) {
+    Object.assign(this, { make, fullHref, openStack, goBack, popOut, closeDeleted, read, reads, source, feed, dockable, doc, bootstrap, externalStarChanges });
     this.listening = new AbortController();
+    this.actorStars = bootstrap && read ? new ActorStarChanges({ bootstrap, read: (name, args) => this.read(name, args), current: () => !this.listening.signal.aborted }) : null;
     this.docked = false; this.dockWanted = notebookDockWanted();
     this.wide = globalThis.matchMedia?.('(min-width: 1280px)');
     this.resized = () => this.setDocked((this.beside || this.dockWanted) && this.canDock(), false);
@@ -175,6 +178,36 @@ export class NotebookSheet {
     globalThis.addEventListener('pagehide', () => { for (const page of this.pages()) this.keepWriting(page); }, { signal: this.listening.signal });
   }
   pages() { return [...(this.current ? [this.current] : []), ...this.leaving.values()]; }
+  applyActorStarBatch(starBatch) {
+    if (!starBatch) return;
+    for (const page of this.pages()) {
+      if (starBatch.stars === null) page.starUnconfirmed = true;
+      else if (starBatch.stars?.has(page.item)) {
+        const version = starBatch.stars.get(page.item);
+        if (version > (page.writing?.pageState?.star_revision ?? 0)) {
+          page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
+        }
+      }
+    }
+  }
+  observeMemoryStars(stars) {
+    if (stars === undefined) return Promise.resolve(true);
+    const jobs = [];
+    for (const page of this.pages()) {
+      const visible = this.showing && this.current === page;
+      if (stars === null) {
+        if (visible) jobs.push(page.observeStarVersion?.(null));
+        else page.starUnconfirmed = true;
+      } else if (stars.has(page.item)) {
+        const version = stars.get(page.item);
+        if (visible) jobs.push(page.observeStarVersion?.(version));
+        else if (Number.isSafeInteger(version) && version > (page.writing?.pageState?.star_revision ?? 0)) {
+          page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
+        }
+      }
+    }
+    return Promise.all(jobs).then(() => true);
+  }
   canDock() { return Boolean(!this.fullScreen && this.dockable && this.wide?.matches); }
   paintDock() {
     this.dockButton.hidden = !this.canDock(); this.dockButton.setAttribute('aria-pressed', String(this.docked));
@@ -235,6 +268,16 @@ export class NotebookSheet {
     // The initial read may precede this commit even while the first draw is
     // still opening. Let the open finish, then catch up the visible page.
     if(this.current===page&&this.showing&&page.openingLoad)await page.openingLoad.catch(()=>{});
+    if (this.current === page && this.showing && !this.externalStarChanges?.() && this.actorStars?.enabled) {
+      let starBatch = null;
+      try {
+        starBatch = await this.actorStars.next();
+        this.applyActorStarBatch(starBatch);
+      } catch { starBatch = null; }
+      const ok = await page.load();
+      if (ok !== false) starBatch?.accept();
+      return ok;
+    }
     if (this.current === page && this.showing) return page.load();
     const writing = page.writing;
     if (writing && !writing.closed && !writing.running && (writing.pending || writing.dirty)) await writing.flush();
@@ -332,6 +375,14 @@ export class NotebookSheet {
     if (!this.dialog.open) this.dialog.showModal();
     if (growFrom && !fullScreen) openFrom(this.doc, growFrom);
     if (adopted) {
+      if (!this.externalStarChanges?.() && this.actorStars?.enabled && !this.actorStars.cursor) {
+        void this.actorStars.baseline().catch(() => {});
+      }
+      if (page.starUnconfirmed || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0)) {
+        await page.refreshStar?.().catch(() => {});
+        if (serial !== this.serial || this.current !== page || !this.showing) return true;
+        this.paintHeader(page);
+      }
       this.focus(page, false);
       this.restoreScroll(page);
       if (page.readAt === undefined) this.readPage(page, serial, false);
@@ -340,8 +391,22 @@ export class NotebookSheet {
     }
     const kept = first ? take(WRITING + id) : null;
     page.readAt = undefined;
+    let starBatch = null;
+    if (!this.externalStarChanges() && this.actorStars?.enabled) {
+      if (first && !this.actorStars.cursor) {
+        void this.actorStars.baseline().catch(() => {});
+      } else if (!first) {
+        try {
+          starBatch = await this.actorStars.next();
+          this.applyActorStarBatch(starBatch);
+        } catch { starBatch = null; }
+      }
+    }
     let loaded = false;
-    try { loaded = await page.load(initialSource); } catch (error) { page.say?.(`${error.message} The page could not be read.`, 'attention'); }
+    try {
+      loaded = await page.load(initialSource);
+      if (loaded !== false) starBatch?.accept();
+    } catch (error) { page.say?.(`${error.message} The page could not be read.`, 'attention'); }
     if (serial !== this.serial || this.current !== page || !this.showing) return loaded;
     this.paintHeader(page);
     if (mode) page.switchView(mode);

@@ -9,6 +9,7 @@ import { timeNode } from './times.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { hasTitle } from './creation.mjs';
 import { glyph } from './glyphs.mjs';
+import { ActorStarChanges } from './freshness.mjs';
 
 const desktopQuery = '(min-width: 761px) and (pointer: fine)';
 const windowLimit = 6;
@@ -179,8 +180,31 @@ class NotebookWindow {
       page.changes = node(owner.doc, 'div', 'notebook-sheet-changes');
       page.changes.hidden = true;
     }
+    const wasHidden = Boolean(options.adopted?.host?.hidden);
     this.mountPage(page);
     if (options.adopted) {
+      if (!frame.state.folded) {
+        const starDeferred = Boolean(page.starUnconfirmed) || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0);
+        if (wasHidden) {
+          let starBatch = null;
+          if (!owner.externalStarChanges() && owner.actorStars.enabled) {
+            try {
+              starBatch = await owner.actorStars.next();
+              owner.applyActorStarBatch(starBatch);
+            } catch { starBatch = null; }
+          }
+          try {
+            const ok = await page.load?.();
+            if (ok !== false) starBatch?.accept();
+          } catch (error) {
+            if (this.current()) page.say?.(error.message, 'attention', () => owner.refreshEntry(this));
+          }
+        } else if (starDeferred) {
+          await page.refreshStar?.().catch(() => {});
+        }
+      }
+      if (!this.current()) return false;
+      this.paint();
       this.focus();
       if (page.kept) { page.host.scrollTop = page.kept.host; page.text.scrollTop = page.kept.text; }
       owner.saw(this);
@@ -210,6 +234,7 @@ class NotebookWindow {
   mountPage(page) {
     const { frame, owner } = this;
     this.page = page;
+    page.inNotebookWindow = true;
     this.heading.replaceChildren(page.header.title);
     frame.body.replaceChildren(page.host);
     page.host.hidden = false;
@@ -385,8 +410,9 @@ class NotebookWindow {
 
 export class NotebookWindows {
   constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated,
-    dock, read, readPage, readSource, created, sheetOwns = () => false }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, sheetOwns });
+    dock, read, readPage, readSource, created, sheetOwns = () => false, externalStarChanges = () => false }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, sheetOwns, externalStarChanges });
+    this.actorStars = new ActorStarChanges({ bootstrap, read: (name, args) => this.read(name, args), current: () => this.current() });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
@@ -461,6 +487,9 @@ export class NotebookWindows {
     const saved = options.saved ?? (options.bottomRight && previous ? { ...previous, folded: false } : undefined);
     const entry = new NotebookWindow(this, { id, ...options, saved });
     this.windows.set(id, entry);
+    if (!this.externalStarChanges() && this.actorStars.enabled && !this.actorStars.cursor) {
+      void this.actorStars.baseline().catch(() => {});
+    }
     entry.loading = entry.load(options);
     this.changed();
     return entry.loading;
@@ -493,6 +522,9 @@ export class NotebookWindows {
     entry.frame.body.replaceChildren();
     entry.frame.footer.replaceChildren(entry.link);
     this.windows.set(id, entry);
+    if (!this.externalStarChanges() && this.actorStars.enabled && !this.actorStars.cursor) {
+      void this.actorStars.baseline().catch(() => {});
+    }
     entry.loading = entry.load({ write: focusCard ? 'first' : null });
     this.changed();
     return entry.loading;
@@ -588,7 +620,18 @@ export class NotebookWindows {
     entry.refreshing ??= (async () => {
       await entry.loading;
       if (!entry.current() || entry.frame.state.folded) return true;
-      try { return await entry.page.load(); }
+      let starBatch = null;
+      if (!this.batch && !this.externalStarChanges() && this.actorStars.enabled) {
+        try {
+          starBatch = await this.actorStars.next();
+          this.applyActorStarBatch(starBatch);
+        } catch { starBatch = null; }
+      }
+      try {
+        const ok = await entry.page.load();
+        if (ok !== false) starBatch?.accept();
+        return ok;
+      }
       catch (error) {
         if (entry.current()) entry.page.say(error.message, 'attention', () => this.refreshEntry(entry));
         return false;
@@ -605,13 +648,63 @@ export class NotebookWindows {
     return reads.get(key);
   }
 
+  applyActorStarBatch(starBatch) {
+    if (!starBatch) return;
+    if (starBatch.stars === null) {
+      for (const { page } of this.windows.values()) if (page) page.starUnconfirmed = true;
+    } else if (starBatch.stars?.size) {
+      for (const [id, version] of starBatch.stars) {
+        const page = this.windows.get(id)?.page;
+        if (page && version > (page.writing?.pageState?.star_revision ?? 0)) {
+          page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
+        }
+      }
+    }
+  }
+
+  observeMemoryStars(stars) {
+    if (!this.current() || stars === undefined) return Promise.resolve(true);
+    const jobs = [];
+    const defer = entry => entry.frame.state.folded || entry.frame.panel.hidden || !this.desktop.matches;
+    if (stars === null) {
+      for (const entry of this.windows.values()) {
+        if (!entry.page) continue;
+        if (defer(entry)) entry.page.starUnconfirmed = true;
+        else jobs.push(entry.page.observeStarVersion(null));
+      }
+    } else if (stars.size) {
+      for (const [id, version] of stars) {
+        const entry = this.windows.get(id), page = entry?.page;
+        if (!page) continue;
+        if (defer(entry)) {
+          if (Number.isSafeInteger(version) && version > (page.writing?.pageState?.star_revision ?? 0)) {
+            page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
+          }
+        } else jobs.push(page.observeStarVersion(version));
+      }
+    }
+    return Promise.all(jobs).then(() => true);
+  }
+
   async refresh() {
     if (!this.current() || !this.desktop.matches) return true;
     if (this.batch) return this.batch;
     this.batchReads = new Map();
-    this.batch = Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)))
-      .then(states => states.every(state => state !== false))
-      .finally(() => { this.batchReads = this.batch = null; });
+    const hasUnfolded = [...this.windows.values()].some(entry => !entry.frame.state.folded);
+    const ownStars = hasUnfolded && !this.externalStarChanges() && this.actorStars.enabled;
+    this.batch = (async () => {
+      let starBatch = null;
+      if (ownStars) {
+        try {
+          starBatch = await this.actorStars.next();
+          this.applyActorStarBatch(starBatch);
+        } catch { starBatch = null; }
+      }
+      const states = await Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)));
+      const ok = states.every(state => state !== false);
+      if (ok) starBatch?.accept();
+      return ok;
+    })().finally(() => { this.batchReads = this.batch = null; });
     return this.batch;
   }
 

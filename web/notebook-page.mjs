@@ -22,6 +22,7 @@ import { NotebookViews } from './notebook-view.mjs';
 import { watchNotebookCaret } from './notebook-caret.mjs';
 import { chooseNotebookDestination } from './notebook-transfer.mjs';
 import { drawnText, drawnRevision, formatWords, literalWords, composeFormattedWords } from './message-format.mjs';
+import { ActorStarChanges, supportsAdmission } from './freshness.mjs';
 
 // The draft mark's words (docs/notebook-pages.md, "A draft page").
 const DRAFT = { off: 'Mark as a draft: agents see its title and that it is a draft, never its words',
@@ -220,6 +221,40 @@ export class NotebookPage extends DeckPage {
     if (this.headerOutdated()) await this.paintHeader();
     else if (this.needsRoom()) await this.readRoom();
   }
+  observeStarVersion(version) {
+    if (version === null) {
+      this.starUnconfirmed = true;
+    } else if (Number.isSafeInteger(version) && version > (this.writing?.pageState?.star_revision ?? 0)) {
+      this.pendingStarVersion = Math.max(this.pendingStarVersion ?? 0, version);
+    } else {
+      return Promise.resolve(false);
+    }
+    if (this.detached || this.listening.signal.aborted || this.host.hidden || this.menuCurrent?.() === false) {
+      return Promise.resolve(false);
+    }
+    return this.refreshStar();
+  }
+  async refreshStar() {
+    if (this.openingLoad) await this.openingLoad.catch(() => {});
+    const w = this.writing;
+    if (!w || w.closed || this.detached || this.listening.signal.aborted) return false;
+    if (!this.starUnconfirmed && (this.pendingStarVersion ?? 0) <= (w.pageState?.star_revision ?? 0)) {
+      this.pendingStarVersion = 0;
+      return false;
+    }
+    this.starRefreshing ??= (async () => {
+      await w.running?.catch(() => {});
+      if (w.closed || this.detached || this.listening.signal.aborted) return false;
+      const before = w.pageState?.star_revision ?? 0;
+      await w.readStatus({ force: true });
+      const after = w.pageState?.star_revision ?? 0;
+      if (after >= (this.pendingStarVersion ?? 0)) this.pendingStarVersion = 0;
+      if (this.starUnconfirmed && after >= before && w.pageState) this.starUnconfirmed = false;
+      if (!this.detached && !w.closed) this.writingChanged();
+      return true;
+    })().finally(() => { this.starRefreshing = null; });
+    return this.starRefreshing;
+  }
   async loadPage(opening, prepared = null) {
     const observedNotebook = () =>
       this.writing?.pageState?.relevant_versions?.notebook ??
@@ -250,6 +285,14 @@ export class NotebookPage extends DeckPage {
       }));
       if(this.detached)return false;
       this.notebook = observedNotebook();
+      if (!this.inNotebookWindow && !this.inNotebookSheet && supportsAdmission(this.bootstrap)) {
+        this.ownStarChanges = new ActorStarChanges({
+          bootstrap: this.bootstrap,
+          read: (name, args) => this.read(name, args),
+          current: () => !this.detached && !this.listening.signal.aborted,
+        });
+        void this.ownStarChanges.baseline().catch(() => {});
+      }
       await this.deleteUI?.register(this);
       if(this.detached)return false;
       globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
@@ -283,14 +326,37 @@ export class NotebookPage extends DeckPage {
       if(!this.writing.base){
         if(await this.writing.refresh())this.notebook=observedNotebook();
       } else {
+        let ownStarBatch = null;
+        if (!this.inNotebookWindow && !this.inNotebookSheet && this.ownStarChanges?.enabled) {
+          try {
+            ownStarBatch = await this.ownStarChanges.next();
+            if (ownStarBatch.stars === null) this.starUnconfirmed = true;
+            else if (ownStarBatch.stars?.has(this.item)) {
+              const v = ownStarBatch.stars.get(this.item);
+              if (v > (this.writing.pageState?.star_revision ?? 0)) this.pendingStarVersion = Math.max(this.pendingStarVersion ?? 0, v);
+            }
+          } catch { ownStarBatch = null; }
+        }
         const scope=this.ownerScope()??this.writing.base.source.owner_scope;
         const probe=await this.read('memory_items',{owner_scope:{kind:scope.kind,id:scope.id},limit:1});
         const notebook=probe.relevant_versions.notebook;
+        const starMoved=Boolean(this.starUnconfirmed)||(this.pendingStarVersion??0)>(this.writing.pageState?.star_revision??0);
         if(notebook!==this.notebook){
-          if(await this.writing.refresh())this.notebook=this.writing.pageState?.relevant_versions?.notebook??notebook;
-        } else if(!this.writing.deleted && typeof probe.reader_may_write==='boolean' &&
-            Boolean(this.writing.pageState?.reader_may_write)!==probe.reader_may_write){
-          await this.writing.readStatus();
+          if(await this.writing.refresh()){
+            this.notebook=this.writing.pageState?.relevant_versions?.notebook??notebook;
+            this.starUnconfirmed=false;
+            if((this.writing.pageState?.star_revision??0)>=(this.pendingStarVersion??0))this.pendingStarVersion=0;
+            ownStarBatch?.accept();
+          }
+        } else if(starMoved){
+          await this.refreshStar();
+          ownStarBatch?.accept();
+        } else {
+          if(!this.writing.deleted && typeof probe.reader_may_write==='boolean' &&
+              Boolean(this.writing.pageState?.reader_may_write)!==probe.reader_may_write){
+            await this.writing.readStatus();
+          }
+          ownStarBatch?.accept();
         }
       }
       if(this.detached)return false;
