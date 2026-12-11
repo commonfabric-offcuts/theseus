@@ -760,9 +760,9 @@ before paging. `release_only: true` narrows a release-aware read to notices.
 If the advertised work has settled, the chip can still reach other
 outside work before falling back to the global list.
 
-With `window: true, releases: true`, For you also returns one row per item
+With `window: true, releases: true`, For you also returns notices for items
 that went live with a verified deployment. Each person who wrote a filed
-message source gets their own row. When all filed message sources are by
+message source can get their own notice. When all filed message sources are by
 agents, the row goes to the person who opened each source dossier. The
 reader must be able to open the source dossier. The notice only exposes
 release and item numbers, and its link opens the source dossier. Archived
@@ -779,9 +779,18 @@ selected source topic's outcome. Scoped reads with releases enabled report
 enabled, pass the returned three-number cursor back as-is. Other reads keep
 their wait rows and integer cursors.
 
+Items with a filed message source the reader can open in common share one
+notice within the shipping pipeline. A notice waits while a sibling remains in Now or
+Next, including work under way. Parked, dropped, closed and already shipped
+siblings do not hold it. Grouping uses current records and applies to queued
+notices. Only pending notices with a source the reader can open contribute to
+the group. A grouped row adds the sorted item numbers in `release.items` and
+carries the last shipment's item, release, and source dossier.
+
 OK sends `for_you.release_ack` with target `{item, release}` and
 empty args. Core moves the notice from the reader’s pending rows to their
-acknowledgments. Its dismissal survives refresh and reload. Retrying the same
+acknowledgments, one receipt per part when the row groups several shipments.
+Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or
 payload.
 

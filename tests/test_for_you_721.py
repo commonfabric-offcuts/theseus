@@ -13,6 +13,9 @@ class ForYouCase(ReaderCase):
     on = PipelineCase.on
     add = PipelineCase.add
     item = PipelineCase.item
+    move = PipelineCase.move
+    stages = PipelineCase.stages
+    build_topic = PipelineCase.build_topic
 
     def for_you(self, reader="owner", **args):
         result = self.store.view(reader, "for_you", args)
@@ -328,12 +331,88 @@ class ForYouCase(ReaderCase):
         return self.command("for_you.release_ack", {}, target={"item": item, "release": release},
                             **args)
 
+    def test_split_release_waits_for_the_last_active_part_and_one_ok_settles_all(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Three parts of one request", actor="owner")
+        last, first, second = [self.file(title, root) for title in ("Last", "First", "Second")]
+        self.committed(self.move(second, section="now"))
+
+        self.ship(40, first)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.rejected(self.acknowledge(first, 40), "FOR_YOU_RELEASE_STALE")
+        self.ship(41, second)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.ship(42, last)
+
+        notice, = self.release_rows()["items"]
+        self.assertEqual(notice["release"], {"item": last, "number": 42, "items": [last, first, second]})
+        self.assertEqual(notice["root_id"], root)
+        self.assertEqual(notice["wait"]["text"], "%d–%d are live in Release 42" % (last, second))
+        self.assertTrue(self.committed(self.acknowledge(last, 42))["changed"])
+        self.assertEqual(self.release_rows()["items"], [])
+        for item, release in ((first, 40), (second, 41), (last, 42)):
+            self.assertFalse(self.committed(self.acknowledge(item, release))["changed"])
+
+    def test_parked_dropped_and_finished_siblings_do_not_hold_a_notice(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Ship one part of a request", actor="owner")
+        shipped = self.file("Ships now", root)
+        parked = self.file("Park this part", root)
+        dropped = self.file("Drop this part", root)
+        closed = self.file("Finish without a release", root)
+        self.committed(self.move(parked, section="later"))
+        self.committed(self.move(dropped, section="dropped"))
+        self.committed(self.move(closed, section="now"))
+        build_topic = "split-closed"
+        self.build_topic(build_topic)
+        self.stages({"stage_id": "build", "name": "Build"})
+        piece = self.committed(self.command("pipeline.piece_start",
+            {"numbers": [closed], "topic_id": build_topic, "stage_id": "build"},
+            {"workspace_id": "w1"}))["piece_id"]
+        self.ship(42, shipped)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.committed(self.command("pipeline.piece_finish", {}, {"piece_id": piece}))
+        notice, = self.release_rows()["items"]
+        self.assertEqual(notice["release"], {"item": shipped, "number": 42})
+
+    def test_split_groups_on_a_visible_shared_source_even_with_a_different_notice_link(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("My request", actor="owner")
+        shared = self.post("The split is specified here", reply_to=root)
+        first = self.file("First repair", root, shared)
+        last = self.file("Last repair", shared)
+
+        self.ship(40, first)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.ship(41, last)
+        notice, = self.release_rows()["items"]
+        self.assertEqual(notice["release"], {"item": last, "number": 41, "items": [first, last]})
+        self.assertEqual(notice["wait"]["message_id"], shared)
+
+    def test_unreadable_common_source_does_not_group_visible_notices(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation("other-reader", True)
+        root = self.post("My report", actor="owner")
+        private = self.post("Private advice", actor="other-reader", whisper=True, addressees=["agent-a"])
+        second_source = self.post("An unrelated follow-up", actor="owner", reply_to=root)
+        first = self.file("First repair", root, private, actor="agent-a")
+        second = self.file("Separate repair", second_source, private, actor="agent-a")
+
+        self.ship(40, first)
+        notice, = self.release_rows()["items"]
+        self.assertEqual(notice["release"], {"item": first, "number": 40})
+        self.ship(41, second)
+        self.assertEqual([row["release"]["item"] for row in self.release_rows()["items"]], [second, first])
+        self.committed(self.acknowledge(second, 41))
+        self.assertEqual(self.release_rows()["items"], [notice])
+
     def test_verified_releases_are_named_once_and_acknowledged_per_reader_and_item(self):
         self.committed(self.on(ships_in_releases=True))
         root = self.post("My initial idea", actor="owner")
         ask = self.ask("One more question about the idea", root=root)
+        draft = self.post("Draft the approach", reply_to=root)
         delivered = self.post("Implement the idea", reply_to=root)
-        first = self.file("Implement it", delivered, root)
+        first = self.file("Implement it", draft, root)
         second = self.file("Follow through", delivered)
         deployment = self.ship(42, first, second)
 
@@ -380,7 +459,10 @@ class ForYouCase(ReaderCase):
         foreign_topic = self.conversation("personal", owner="other-reader")
         self.participation("other-reader", True)
         foreign = self.post("Written outside the release workspace", topic=foreign_topic, actor="other-reader")
+        foreign_team = self.post("A shared report outside the release workspace", topic=foreign_topic, actor="other-reader")
+        foreign_member = self.post("A member's external report", topic=foreign_topic, actor="other-reader")
         own = self.post("My idea", actor="owner")
+        coauthored = self.post("My other idea", actor="owner")
         private = self.post("Private source", actor="other-reader", whisper=True, addressees=["agent-a"])
         before = self.file("Before rollout", own)
         backfilled = self.file("Backfill only", own)
@@ -405,12 +487,13 @@ class ForYouCase(ReaderCase):
         agent_root = self.post("Started and written by an agent")
         agent_only = self.file("No human source or opener", agent_root)
         agent_reply = self.post("A follow-up", reply_to=own)
-        together = self.file("From both contributors", agent_reply, own, foreign, actor="agent-a")
-        from_member = self.file("A member contributes to another person's dossier", agent_reply, foreign, actor="agent-a")
+        member_reply = self.post("A separate follow-up", reply_to=own)
+        together = self.file("From both contributors", agent_reply, coauthored, foreign_team, actor="agent-a")
+        from_member = self.file("A member contributes to another person's dossier", member_reply, foreign_member, actor="agent-a")
         self.ship(43, unrelated, hidden, included, agent_only, together, from_member)
         mine = {row["release"]["item"]: row for row in self.release_rows()["items"]}
         self.assertEqual(set(mine), {included, together})
-        self.assertEqual(mine[together]["wait"]["message_id"], own)
+        self.assertEqual(mine[together]["wait"]["message_id"], coauthored)
         other = self.release_rows("other-reader")
         self.assertEqual({row["release"]["item"] for row in other["items"]}, {unrelated, hidden, together, from_member})
         self.rejected(self.acknowledge(unrelated, 43), "FOR_YOU_RELEASE_STALE")
@@ -441,7 +524,8 @@ class ForYouCase(ReaderCase):
     def test_release_cursor_pages_through_rows_sharing_a_dossier_and_deploy_time(self):
         self.committed(self.on(ships_in_releases=True))
         root = self.post("Items with a common dossier", actor="owner")
-        items = [self.file("Follow-up %d" % i, root) for i in range(7)]
+        sources = [self.post("Distinct source %d" % i, actor="owner", reply_to=root) for i in range(7)]
+        items = [self.file("Follow-up %d" % i, source) for i, source in enumerate(sources)]
         self.ship(42, *items)
         page = self.release_rows()
         self.assertEqual(page["count"], 0)
@@ -490,7 +574,8 @@ class ForYouCase(ReaderCase):
         self.ship(40, active)
         before, small = self.measured_read(window=True, releases=True)
         for release in range(41, 77):
-            item = self.file("Another completed follow-up", root)
+            source = self.post("A separate completed follow-up", actor="owner", reply_to=root)
+            item = self.file("Another completed follow-up", source)
             self.ship(release, item)
             self.committed(self.acknowledge(item, release))
         after, large = self.measured_read(window=True, releases=True)

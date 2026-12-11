@@ -18,7 +18,7 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page
 from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .dossier_feed import dossier_title, public_open_roots
-from .for_you_releases import acknowledge_release, release_notices
+from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import mark, plain, revision, withheld, words
 from .outcome_end import ENDED
@@ -569,7 +569,7 @@ class Team(TeamOutputs):
             if notice:
                 source = notice
                 wait = {"kind": "release", "message_id": notice["source_id"],
-                        "text": "%d is live in Release %d" % (notice["item"], notice["release"])}
+                        "text": release_notice_words(notice)}
             else:
                 source, prompt, preview = row["source"]
                 wait = self._team_wait_row(db, actor, source, prompt, preview)
@@ -658,6 +658,8 @@ class Team(TeamOutputs):
             item["wait"].update(author_id=source["author_id"], sent_ms=source["sent_ms"])
             if row.get("notice"):
                 item["release"] = {"item": source["item"], "number": source["release"]}
+                if len(source["shipments"]) > 1:
+                    item["release"]["items"] = sorted(source["shipments"])
             elif row["source"][2] is not None:
                 item["wait"]["payload_kind"] = row["source"][2].get("kind")
 
