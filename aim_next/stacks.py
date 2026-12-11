@@ -713,7 +713,7 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
     human = human_reader(db, actor, {})
     if human:
         eligibility = sent_to_person(":actor", creator="t.creator_id", parent="p",
-                                     simple_ancestry=":simple", defer_ancestry=True)
+                                     simple_ancestry=":simple", starter_test="NULL")
         simple = not db.execute(
             "SELECT 1 FROM message_acts INDEXED BY topic_acts WHERE topic_id=? AND kind='join' LIMIT 1",
             (topic_id,)).fetchone()

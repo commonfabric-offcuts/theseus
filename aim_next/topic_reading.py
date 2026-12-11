@@ -31,6 +31,7 @@ import json
 
 from .contract import _json
 from .delegation import SUBMISSION_AUTHOR
+from .whispers import VISIBLE
 
 
 # New reads an eligible pending delivery in an active subscription or direct
@@ -40,11 +41,25 @@ SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
 
 
+def unjoined_grandparent(reader, message, parent, unjoined):
+    """Resolve shallow unjoined chains, leaving the rest for a batch read."""
+    parent_visible = VISIBLE.replace("m.", f"{parent}.").replace(":actor", reader)
+    grandparent_visible = VISIBLE.replace("m.", "ancestor.").replace(":actor", reader)
+    return (
+        f"CASE WHEN NOT ({unjoined}) THEN NULL "
+        f"WHEN NOT ({parent_visible}) OR {parent}.topic_id<>{message}.topic_id THEN 0 "
+        f"ELSE nullif(coalesce((SELECT CASE WHEN NOT ({grandparent_visible}) THEN 0 "
+        f"WHEN ancestor.reply_to IS NULL THEN ancestor.author_id={reader} ELSE -1 END "
+        f"FROM messages ancestor WHERE ancestor.id={parent}.reply_to "
+        f"AND ancestor.topic_id={message}.topic_id),0),-1) END"
+    )
+
+
 def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None, simple_ancestry=None,
-                   defer_ancestry=False):
+                   starter_test=None):
     """SQL for a named recipient, a reply to their post, or their own space's broadcast.
 
-    With defer_ancestry, NULL means the dossier starter decides eligibility.
+    The bulk callers can provide a starter test that defers unresolved rows with NULL.
     """
     if creator is None:
         creator = f"(SELECT creator_id FROM topics WHERE id={message}.topic_id)"
@@ -53,8 +68,8 @@ def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None,
             f"dossier_author({reader},{message}.id,(SELECT value FROM metadata WHERE key='commit_seq'))"
             f"={reader}"
         )
-        if defer_ancestry:
-            ordinary = "NULL"
+        if starter_test is not None:
+            ordinary = starter_test
         if simple_ancestry is None:
             simple_ancestry = (
                 f"NOT EXISTS (SELECT 1 FROM message_acts a WHERE a.message_id={message}.id "

@@ -8,7 +8,7 @@ from collections import Counter
 
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
-from .topic_reading import ADDRESSED, SUBSCRIBED, sent_to_person, unread_delivery, unread_groups
+from .topic_reading import ADDRESSED, SUBSCRIBED, sent_to_person, unjoined_grandparent, unread_delivery, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
 from .removal import ACTIVE
 
@@ -325,8 +325,10 @@ class Delivery:
         if self._actor_kind(db, actor) == "human":
             from .stacks import StackRoots, dossiers_started_by
 
+            unjoined = "NOT g.has_joins"
+            starter_test = unjoined_grandparent("g.recipient_id", "m", "p", unjoined)
             sent_to_reader = sent_to_person("g.recipient_id", creator="g.creator_id", parent="p",
-                                           simple_ancestry="NOT g.has_joins", defer_ancestry=True)
+                                           simple_ancestry=unjoined, starter_test=starter_test)
             exact = db.execute(
                 "WITH listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
                 " t.workspace_id,t.creator_id,EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_acts "
