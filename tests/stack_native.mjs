@@ -942,7 +942,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.fail(`the keys never reached ${id}`);
   };
   const said = p => p.evaluate(`document.getElementById('stack-said')?.textContent ?? ''`);
-  const alertColour = p => p.evaluate(`(()=>{const s=document.createElement('span');s.style.color='var(--alert)';document.body.append(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
   const focusedOn = p => p.evaluate(`document.activeElement?.closest?.('[data-id]')?.dataset.id ?? null`);
   // A right click (two fingers' click on a trackpad) on a card, where a person opens a message's menu with no bar:
   // in its corner, clear of its words, as Safari's engine selects the word a right click lands on, and the page leaves
@@ -3345,12 +3344,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       };
       await assertState('folded', ['two','five','six'], false);
       assert.match((await look(p,ids,'root')).meta,/^6 replies .*2 new$/,'counts remain in the header');
-      // The count is the alert red; on a folder an agent began it is a deeper red of the folder's own, kept at 4.5:1 on
-      // that colour (item 477, tests/ui_folder_colour.test.mjs).
-      const fresh = await p.evaluate(`(()=>{const f=document.querySelector('#messages .stack-fresh'),s=f.closest('.reply-stack'),probe=document.createElement('span');probe.style.color='var(--stack-new)';s.append(probe);const own=getComputedStyle(probe).color;probe.remove();return {color:getComputedStyle(f).color,own,coloured:s.dataset.color==='agent'}})()`);
-      const [fr, fg, fb] = fresh.color.match(/\d+/g).map(Number);
-      assert.ok(fr > fg + 60 && fr > fb + 60, `new count remains red: ${fresh.color}`);
-      assert.equal(fresh.color, fresh.coloured ? fresh.own : await alertColour(p), 'new count remains red: the alert red, or on a coloured folder its own deeper red');
+      const fresh = await p.evaluate(`(()=>{const f=document.querySelector('#messages .stack-fresh'),probe=document.createElement('span');probe.style.color='var(--highlight-text)';f.parentElement.append(probe);const highlight=getComputedStyle(probe).color;probe.remove();return {color:getComputedStyle(f).color,highlight}})()`);
+      assert.equal(fresh.color, fresh.highlight, 'the new count uses the shared highlight');
       assert.equal(await p.evaluate(`document.querySelectorAll('#messages .stack-fold-line').length`),0,'no repeated fold bars');
       assert.equal(await p.evaluate(`(()=>{const t=document.querySelector(${JSON.stringify(toggle)}).getBoundingClientRect(),n=document.querySelector(${JSON.stringify(card(ids.root)+' .stack-name')}).getBoundingClientRect();return t.right<=n.left+1&&t.top<n.bottom&&t.bottom>n.top})()`),true,'chevron beside the title');
       await shot(p,'stack-chat-'+device);
@@ -7767,7 +7762,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.deepEqual(q.errors, []); await q.close();
     }
     // Nine messages none of them read, a topic for each device since a visit reads what it shows: open, the row says
-    // how many of the two earlier ones are new, in the red of new.
+    // how many of the two earlier ones are new, in the shared highlight.
     for (const device of Object.keys(DEVICES)) {
       const fresh = await seed('stack-earlier-fresh-' + device, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Nine, none read.' }],
         ...Array.from({ length: 8 }, (_, n) => [`f${n + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Nine, reply ${n + 1}.` }])]);
@@ -7777,9 +7772,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         if (device === 'phone') await q.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
         await becomes(async () => (await earlierLook(q, fresh)).button, '2 earlier messages · 2 new', `${device} ${width}px: the row counts the new among the earlier ones`);
         const look = await q.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(earlierButton(fresh.root))}),f=b.querySelector('.stack-fresh'),r=b.getBoundingClientRect(),w=b.querySelector('.stack-earlier-words').getBoundingClientRect(),n=f.getBoundingClientRect();
-          const t=document.createElement('span');t.style.color='var(--stack-new)';b.append(t);const want=getComputedStyle(t).color;t.remove();
-          return {red:getComputedStyle(f).color===want&&want!==getComputedStyle(b).color,oneLine:Math.abs(w.top-n.top)<3,height:r.height>=44,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-        assert.deepEqual(look, { red: true, oneLine: true, height: true, sideways: false }, `${device} ${width}px: the count of new is red, on the row's one line`);
+          const t=document.createElement('span');t.style.color='var(--highlight-text)';b.append(t);const want=getComputedStyle(t).color;t.remove();
+          return {highlighted:getComputedStyle(f).color===want&&want!==getComputedStyle(b).color,oneLine:Math.abs(w.top-n.top)<3,height:r.height>=44,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
+        assert.deepEqual(look, { highlighted: true, oneLine: true, height: true, sideways: false }, `${device} ${width}px: the new count uses the highlight and fits on the row's line`);
       }
       for (const theme of ['light', 'dark']) { await dossierTheme(q, theme); await shot(q, `stack-earlier-fresh-${device}-${theme}`); }
       assert.deepEqual(q.errors, []); await q.close();
@@ -9394,10 +9389,10 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     return {width:r.width,height:r.height,shown:s.visibility==='visible'&&Number(s.opacity)===1,page:Boolean(h&&h!==t&&h.contains(t)),
       under:h?h.tagName+'.'+String(h.className).slice(0,40):null,hit:Boolean(h&&t.contains(h))}})(document.querySelector(${JSON.stringify(toolsOf(id))}))`);
   const barDossierSeed = (topic, extra = []) => seed(topic, [
-    ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Dossier first words for the title bar.', read: true }],
-    ['r1', { sender: 'aim-ux', join: true, reply_to: 'root', addressees: [facts.actor], body: 'The first reply.', read: true }],
-    ['r2', { sender: other, reply_to: 'root', addressees: [facts.actor], body: 'The second reply.', read: true }],
-    ['solo', { sender: other, addressees: [facts.actor], body: 'A message on its own has no title bar.', read: true }], ...extra]);
+    ['root', { sender: other, join: true, addressees: [facts.actor], body: 'Dossier first words for the title bar.', read: true, divergence_reason: 'Title tools fixture.' }],
+    ['r1', { sender: 'aim-ux', join: true, reply_to: 'root', reply_without_quote: 'Title tools fixture reply.', addressees: [facts.actor], body: 'The first reply.', read: true }],
+    ['r2', { sender: other, reply_to: 'root', reply_without_quote: 'Title tools fixture reply.', addressees: [facts.actor], body: 'The second reply.', read: true }],
+    ['solo', { sender: other, addressees: [facts.actor], body: 'A message on its own has no title bar.', read: true, divergence_reason: 'Standalone message for the title tools fixture.' }], ...extra]);
   // Shows a dossier's title bar glyphs as a person does: the pointer onto its title bar, or a tap on it (a first tap
   // selects it).
   const showTools = async (p, device, id) => {
@@ -9654,13 +9649,13 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
 
   // Item 473: the title bar's glyphs stand in a row with the dossier's chevron, as a message bar's buttons stand with
   // each other, so ← and → go along that row to the nearest control that way (docs/interaction.md, "The arrows
-  // everywhere"): on a laptop from ⋯ to Move below More, Reply and the chevron, and back; past ⋯, → goes on to the
-  // right rail, as from the messages. On a phone, at 390, 375 and 320, ⋯ stands alone and ← from it reaches the
-  // chevron. ↑ and ↓ stay the messages' keys there: ↓ from ⋯ lights the dossier's message below it.
-  await check('reading stacks ← and → on a dossier\'s title bar glyphs go along the title bar to the nearest control that way, the chevron included, on a laptop and at 390, 375 and 320; ↓ from ⋯ goes on to the dossier\'s message below', async () => {
-    const where = p => p.evaluate(`(e=>!e||e===document.body?'page':e.closest('#things')?'right rail':e.closest('#rail')?'outline':e.matches('#messages .reply-stack > .stack-toggle')?'chevron':e.closest('#messages .reply-stack > .stack-tools')?e.dataset.tool:e.closest('#messages [data-id]')?'message:'+e.closest('[data-id]').dataset.id:(e.id||e.className||e.tagName))(document.activeElement)`);
+  // everywhere"): the laptop traverses the title tools and continues to the right rail. On phones the test
+  // also follows the left arrow back to the dossier and the down arrow to its message.
+  await check('reading stacks ← and → on a dossier\'s title bar glyphs go along the title bar to the nearest control on a covered dossier, on a laptop and at 390, 375 and 320; ↓ from ⋯ goes on to the dossier\'s message below', async () => {
+    const where = p => p.evaluate(`(e=>!e||e===document.body?'page':e.closest('#things')?'right rail':e.closest('#rail')?'outline':e.matches('#messages .reply-stack > .stack-toggle')?'chevron':e.closest('#messages .reply-stack > .stack-tools')?(e.matches('.message-pop-out')?'pop-out':e.dataset.tool):e.closest('#messages [data-id]')?'message:'+e.closest('[data-id]').dataset.id:(e.id||e.className||e.tagName))(document.activeElement)`);
     const keyFrom = async (p, id, tool, key) => {
-      await p.evaluate(`document.querySelector(${JSON.stringify(toolOf(id, tool))}).focus()`);
+      const selector = tool === 'pop-out' ? toolsOf(id) + ' > .message-pop-out' : toolOf(id, tool);
+      await p.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
       await until(async () => (await where(p)) === tool, `the keys on the title bar's ${tool}`);
       await p.key(key);
       return where(p);
@@ -9672,17 +9667,22 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       if (device === 'laptop') {
         // → past ⋯ lands on the right rail's place, as from the messages: once the rail has drawn its rows.
         await until(() => p.evaluate("[...document.querySelectorAll('#things [role=treeitem]')].some(e=>e.checkVisibility())"), 'laptop: the right rail shows its rows');
-        const seen = [await keyFrom(p, ids.root, 'menu', 'ArrowLeft'), await keyFrom(p, ids.root, 'aside', 'ArrowLeft'), await keyFrom(p, ids.root, 'reply', 'ArrowLeft'),
-          await keyFrom(p, ids.root, 'reply', 'ArrowRight'), await keyFrom(p, ids.root, 'aside', 'ArrowRight'), await keyFrom(p, ids.root, 'menu', 'ArrowRight')];
-        assert.deepEqual(seen, ['aside', 'reply', 'chevron', 'aside', 'menu', 'right rail'],
-          'laptop: ← from ⋯ to Move below More, Reply and the chevron; → back along the row, and past ⋯ on to the right rail');
+        const seen = [await keyFrom(p, ids.root, 'menu', 'ArrowLeft'), await keyFrom(p, ids.root, 'pop-out', 'ArrowLeft'),
+          await keyFrom(p, ids.root, 'keep', 'ArrowLeft'), await keyFrom(p, ids.root, 'reply', 'ArrowLeft'),
+          await keyFrom(p, ids.root, 'reply', 'ArrowRight'), await keyFrom(p, ids.root, 'keep', 'ArrowRight'),
+          await keyFrom(p, ids.root, 'pop-out', 'ArrowRight'), await keyFrom(p, ids.root, 'menu', 'ArrowRight')];
+        assert.deepEqual(seen, ['pop-out', 'keep', 'reply', `message:${ids.root}`, 'keep', 'pop-out', 'menu', 'right rail'],
+          'laptop: arrows follow the covered dossier title tools and then reach the right rail');
       } else {
         for (const width of [390, 375, 320]) {
           await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES.phone, width });
           await centre(p, `#messages .reply-stack[data-stack="${ids.root}"]`);
-          assert.equal(await keyFrom(p, ids.root, 'menu', 'ArrowLeft'), 'chevron', `phone ${width}: ← from ⋯ reaches the chevron`);
+          assert.equal(await keyFrom(p, ids.root, 'menu', 'ArrowLeft'), `message:${ids.root}`,
+            `phone ${width}: ← from ⋯ reaches the dossier head`);
         }
       }
+      await p.evaluate(`document.querySelector('#messages .reply-stack[data-stack="${ids.root}"] > .stack-toggle').focus()`);
+      assert.equal(await where(p), 'chevron', `${device}: the covered dossier chevron is still a keyboard stop`);
       // ↓ stays the messages' key: from ⋯ it lights the message below, in the dossier, never the page.
       const down = await keyFrom(p, ids.root, 'menu', 'ArrowDown');
       assert.ok([ids.r1, ids.r2].map(id => `message:${id}`).includes(down), `${device}: ↓ from ⋯ goes on to the dossier's message below: ${down}`);
@@ -9866,7 +9866,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await light(p, device, ids.short);
       const f = await barFacts(p);
       const named = act => f.find(b => b.act === act);
-      assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'more'], `${device}: a short message's bar has 👍, Reply and ⋯`);
+      assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'update', 'keep', 'more'], `${device}: the eligible short reply shows both hover actions`);
       assert.deepEqual([named('reply').glyph, named('reply').words, named('reply').label, named('reply').title], [true, '', 'Reply', 'Reply'], `${device}: Reply is a named glyph, not the word`);
       if (device === 'phone') for (const b of f) assert.ok(b.width >= 44 && b.height >= 44, `phone: ${b.act} is 44px to touch: ${JSON.stringify(b)}`);
       await shot(p, `message-bar-${device}-short`);
@@ -9878,7 +9878,18 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden&&b.getBoundingClientRect().right<=innerWidth))(document.querySelector('.message-bar'))`), `${width}: the lit message's bar is in the window`);
           assert.ok((await lit(p)).includes(ids.short), `${width}: the short message is still lit`);
           const at = await p.evaluate(`(()=>{const b=document.querySelector('.message-bar');return {buttons:[...b.querySelectorAll('button')].filter(x=>!x.hidden).map(x=>{const r=x.getBoundingClientRect();return [x.dataset.act,r.width,r.height,r.left>=0&&r.right<=innerWidth]}),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-          assert.deepEqual(at.buttons.map(([act]) => act), ['thumb', 'reply', 'more'], `${width}: the same bar`);
+          const expected = width < 360 ? ['thumb', 'reply', 'more'] : ['thumb', 'reply', 'update', 'keep', 'more'];
+          assert.deepEqual(at.buttons.map(([act]) => act), expected, `${width}: the fitted bar`);
+          if (width < 360) {
+            await press(p, device, '.message-bar [data-act=more]');
+            await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-key="keep-dossier"]'))`), 'More offers Keep after it folds');
+            const top = await p.evaluate(`[...document.querySelectorAll('.message-menu-list button[data-menu-key]')].slice(0,2)
+              .map(button=>[button.dataset.menuLabel,Boolean(button.querySelector('svg.glyph'))])`);
+            assert.deepEqual(top, [['Ask for update', true], ['Keep in Open dossiers', true]],
+              'More starts with the two folded actions and their glyphs');
+            await p.key('Escape');
+            await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), 'Escape closes the fitted bar menu');
+          }
           for (const [act, w, h, inside] of at.buttons) assert.ok(w >= 44 && h >= 44 && inside, `${width}: ${act} is 44px and in the window (${w}×${h})`);
           assert.equal(at.sideways, false, `${width}: nothing scrolls sideways`);
           await shot(p, `message-bar-phone-${width}`);
@@ -9893,7 +9904,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await until(() => foldedRow(p, ids.short), `${device}: the message shows as its folded row`);
       await until(async () => await barFacts(p) === null, `${device}: a dossier row has no message bar`);
       const row = card(ids.short) + ' > .message-folded > .folded-words';
-      await centre(p, row);
+      await p.evaluate(`document.querySelector(${JSON.stringify(row)}).scrollIntoView({block:'center',behavior:'instant'})`);
+      await until(() => p.evaluate('window.fetchesOut === 0'), `${device}: the fold refresh has settled before unfolding`);
+      if (device === 'laptop') {
+        await p.point(row, 'move');
+        await p.evaluate('new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))');
+      }
       await press(p, device, row);
       await until(async () => (await actsOf(topic, ids.short))?.folded === false, `${device}: the row unfolds in Core`);
       await until(async () => !await foldedRow(p, ids.short), `${device}: the message reads whole again`);
@@ -9911,6 +9927,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.match(await p.evaluate("document.querySelector('.message-menu-list [data-menu-key=fold]')?.dataset.menuLabel ?? ''"),
         /^Fold — Starred messages stay in view/);
       await p.key('Escape');
+      await until(() => p.evaluate("!document.querySelector('.message-menu-list') && window.fetchesOut === 0"),
+        `${device}: the starred menu has closed before targeting the long card`);
       await lightMiddle(ids.long);
       const full = card(ids.long) + ' .message-reactions [data-card-tool=full]';
       const hasFull = () => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(full)})?.getClientRects().length)`);
@@ -9933,7 +9951,12 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       }
       await shot(p, `message-bar-${device}-long`);
       const height = await p.evaluate(`document.querySelector(${JSON.stringify(card(ids.long))}).getBoundingClientRect().height`);
-      await press(p, device, full);
+      if (device === 'phone') {
+        await p.evaluate(`document.querySelector(${JSON.stringify(full)}).scrollIntoView({block:'center',behavior:'instant'})`);
+        await tap(p, full, 'centre');
+      } else {
+        await press(p, device, full);
+      }
       await until(() => p.evaluate(`(c=>c.dataset.full==='shown'&&c.scrollHeight-c.clientHeight<=1&&c.getBoundingClientRect().height>${height}+100)(document.querySelector(${JSON.stringify(card(ids.long))}))`), `${device}: the card shows the whole message`);
       await until(async () => !await hasFull(), `${device}: the whole card hides Show all`);
       assert.equal(await readerOn(p), null, `${device}: no Reader opened`);

@@ -39,7 +39,10 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (detail.textContent !== words) detail.textContent = words;
   detail.hidden = !words;
   const count = row.unread ? String(row.unread) : '';
-  if (unread.textContent !== count) unread.textContent = count;
+  const signal = !count ? '' : row.waits ? 'waiting' : 'new';
+  if (unread.dataset.signal !== signal) unread.dataset.signal = signal;
+  const visibleCount = signal === 'waiting' ? count : '';
+  if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;

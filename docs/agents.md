@@ -433,6 +433,13 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
+Once an empty topic has agents who work here, **Write the first message…**
+opens the regular pencil sheet with those agents named. The sheet uses the
+topic’s saved new-message draft, including writing and recipient choices from
+the previous inline field. Closing the sheet keeps the draft on Agents.
+A confirmed send opens Feed with the new dossier in view and current in
+Open dossiers, including when the topic has already refreshed.
+
 The outcome Team page keeps This team and All agents. Full cards in a topic
 use its existing Team read for the outcome’s members. A participant from
 outside that team gets a short card and may have a link to their oldest
@@ -744,44 +751,60 @@ have waits or release notices. In Everywhere, it switches back to the current
 outcome. A scope change starts at the first page. The choice lasts for the
 visit, and the Outcomes home and left-rail waiting total stay global.
 
-On a phone, the top-row For you chip counts this outcome's waits, with
-the current topic's count as a floor while the outline loads. It opens
-the sheet on the topic when the topic has waits, on the outcome for
-waits in its other topics, or on Everywhere for a quiet chip that signals
-waits or release notices elsewhere. The sheet's footer reaches the
-other outcomes and returns to this one. If the sheet is unavailable, a
-press jumps to the oldest wait on the topic or in the outcome. Core's
-`outcome_light` read with `oldest_wait: true` returns that outcome's oldest
-visible wait source, including cover waits, only on this fallback press.
-The quiet chip uses a foreground For you read to open a question, waiting
-dossier, or release notice directly when the sheet is unavailable. For
-an elsewhere label, `exclude_workspace_id` filters out the current outcome
-before paging. `release_only: true` narrows a release-aware read to notices.
-If the advertised work has settled, the chip can still reach other
-outside work before falling back to the global list.
+On a phone, the top-row For you chip shows the current topic's wait count
+and appears only while something waits in that topic. Press it to open
+the sheet on this topic or, when the sheet is unavailable, jump to the
+oldest wait here. The sheet's footer widens to the rest of the outcome and
+to other outcomes. Release notices are available in the sheet and the
+desktop window. The outline's waiting light and outcome counts still show
+work elsewhere.
 
-With `window: true, releases: true`, For you also returns one row per item
+For other clients, `exclude_workspace_id` filters out an outcome before
+paging and `release_only: true` narrows a release-aware read to notices.
+An `outcome_light` read with `oldest_wait: true` still returns the outcome's
+oldest visible wait source, including cover waits.
+
+With `window: true, releases: true`, For you also returns notices for items
 that went live with a verified deployment. Each person who wrote a filed
-message source gets their own row. When all filed message sources are by
+message source can get their own notice. When all filed message sources are by
 agents, the row goes to the person who opened each source dossier. The
-reader must be able to open the source dossier. The notice only exposes
-release and item numbers, and its link opens the source dossier. Archived
+reader must be able to open the source dossier. The notice exposes the
+release and item numbers, and includes the item title for readers of the
+shipping pipeline. Its link opens the source dossier. Archived
 dossiers still qualify. Links filed after deployment and backfilled
 releases do not count. A deployment queues only its own release notices.
 
 The row uses the first eligible source in filing order. Its `release` object
-has `item` and `number`, and its `root_id` names the source
-dossier. An Ask and a release can appear for the same dossier. The count
-includes only waits, as does `elsewhere`. A scoped release row follows its
-selected source topic's outcome. Scoped reads with releases enabled report
-`elsewhere_releases` for visible notices from other outcomes, honoring
-`exclude_root`. Release rows share the same paged list. With release rows
+has `item`, `number`, and an optional `title`. Its `root_id`, `topic_id`,
+`workspace_id`, and outcome color describe the source dossier and topic.
+An Ask and a release can appear for the same dossier. The count includes
+only waits, as does `elsewhere`. Scoped reads, including
+`exclude_workspace_id` and `elsewhere_releases`, place release notices in
+the outcome whose pipeline shipped them when the reader can read it. For
+other readers, the notice stays in the source topic's outcome. These reads
+honor `exclude_root` for the source dossier. The window and sheet show the
+release number in a neutral pill. The heading starts with “Live” and shows
+the work title and item number, or just the item number when the title is
+unavailable. Release rows share the same paged list. With release rows
 enabled, pass the returned three-number cursor back as-is. Other reads keep
 their wait rows and integer cursors.
 
-OK sends `for_you.release_ack` with target `{item, release}` and
-empty args. Core moves the notice from the reader’s pending rows to their
-acknowledgments. Its dismissal survives refresh and reload. Retrying the same
+Items with a filed message source the reader can open in common share one
+notice within the shipping pipeline. A notice waits while a sibling remains in Now or
+Next, including work under way. Parked, dropped, closed and already shipped
+siblings do not hold it. Grouping uses current records and applies to queued
+notices. Only pending notices with a source the reader can open contribute to
+the group. A grouped row adds the sorted item numbers in `release.items` and
+carries the last shipment's item, release, and source dossier.
+Its heading uses the first part's title and number of other parts when that
+title is visible, or just the item numbers when it is unavailable.
+
+OK sends `for_you.release_ack` with target `{item, release}` and empty
+args. A grouped notice also passes its returned `release.group` as `group`
+in the target. Core checks that the grouped shipments still match and asks
+the reader to reopen a changed notice. It then moves the notice from pending to
+acknowledgments, one receipt per part when the row groups several shipments.
+Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or
 payload.
 

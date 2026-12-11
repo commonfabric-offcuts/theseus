@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { miniDocument, Element } from './fixtures/mini_dom.mjs';
 import { foldCard, cardIn, show } from '../web/fold.mjs';
 import { VisitNew, paintVisitNew } from '../web/visit-new.mjs';
+import { refreshFoldCue } from '../web/reply-stacks.mjs';
 import { messageUpdateHost } from '../web/cover-refresh.mjs';
 
 Object.defineProperties(Element.prototype, {
@@ -25,7 +26,7 @@ function fixture() {
     visitNew.arrive([item]); return { item, entry, card, author };
   };
   const bindings = { messageWindows: null, messageEntries, views: { messages }, cardIn, messageUpdateHost, messageUpdateActivity: () => null,
-    document: doc, updateContext: () => ({}), paintVisitNew, visitNew, reader: null };
+    document: doc, updateContext: () => ({}), paintVisitNew, refreshFoldCue, visitNew, reader: null };
   const paint = new Function(...Object.keys(bindings), body + '; return paintMessageUpdates;')(...Object.values(bindings));
   return { doc, make, paint, visitNew };
 }

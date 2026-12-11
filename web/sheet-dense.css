@@ -118,7 +118,7 @@ dialog.composer-home[open]:not(.notebook-mode){
     border:0;background:transparent;color:var(--sheet-quiet);padding:.15rem .2rem;
     min-height:0;cursor:default
   }
-  .sheet-dossier .topic-state.mine{border-color:var(--accent)}
+  .sheet-dossier .topic-state.mine{border-color:var(--highlight)}
   @media(pointer:coarse){.sheet-dossier .answer-in-conversation{min-height:2.75rem}}
   #inline-composer[data-conversation-sent] :is(#inline-writing-body,#inline-taller-field,#inline-plus-button,#inline-attachments,#inline-send){display:none}
   #inline-composer:focus-within{border-color:color-mix(in srgb,var(--accent) 45%,var(--sheet-hair))!important}

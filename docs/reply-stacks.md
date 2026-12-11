@@ -921,14 +921,16 @@ taller than the window.
 
 ### The title bar and the message bar (item 473)
 
-A dossier's title bar, its tab, shows three glyphs at its right, on the paper
-beside the tab, where the tab never reaches:
+The dossier's title bar puts its tools beside the tab, in this order:
 
-- Reply (an arrow turning back): the Reader on the dossier's first message,
-  the cursor in its reply, as Return on that message does.
+- Reply focuses the cover's Ask field when available and otherwise opens a
+  reply to the latest message. More offers the same action on a narrow page.
 - Move below More (a tray, the arrow going down), or Bring back above More
   (the arrow coming up) once the dossier is below More; none on a dossier
   Core has no place for yet.
+- Pop out opens the existing cover window for a covered dossier. Like the
+  card's pop-out, a finger press hides it, and mouse or keyboard use
+  restores it on desktop.
 - ⋯: the menu a right-click on the first message gives, opened under it.
   Item1091 gives it the same message palette: marks, action rows, separate
   Topic/Dossier starts, the offered destructive action and grouped key
@@ -957,31 +959,47 @@ focus, ⋯'s menu open), they show, take a press and take their room together: o
 glyphs; a dossier being renamed and Only new show none.
 
 Each glyph is a real button beside the first message's card, after its
-chevron, so Tab reaches them in order (Reply, Move below More, ⋯), then the
+chevron, so Tab reaches them in order (Reply, Keep in Open dossiers, ⋯), then the
 dossier's messages (an open dossier's earlier-messages row first), and
 Shift-Tab comes back; each has its name as its accessible name and its
 tooltip, and by touch each is 44px square. They stand in a row with the
 chevron, as a message bar's buttons stand with each other, so ← and → go along
-that row to the nearest control that way (from ⋯ to Move below More, Reply and
+that row to the nearest control that way (from ⋯ to Keep, Reply and
 the chevron) and past its end on to the pane beside, as from the messages;
 ↑ and ↓ stay the messages' keys there.
 
-On a phone, and in any window 760px or narrower, Reply and Move below More
+On a phone, and in any window 760px or narrower, Reply and Keep
 fold into ⋯, which then shows alone: there the tab may reach 85% of the
 folder, and the paper past its corner holds one glyph, not three (three 44px
 glyphs and the corner need 146px of it, a 970px folder; three of a pointer's
 28px, 106px, a 704px folder). ⋯ keeps its name, its
-tooltip and its 44px, and its menu offers Reply to the first message and Move
-below More (or Bring back above More) first, by those names, before what the
-first message's own ⋯ offers. As every menu item (docs/links.md, "A message's
-menu"), each shows the glyph of the button that does the same: Reply the title
-bar's Reply, Move below More the Reader's archive tray and Bring back above
-More the tray with an arrow out. Each does what its glyph does, by touch and by
+tooltip and its 44px, and its menu offers Reply to the latest message and Keep
+in Open dossiers. Archive is in ⋯ at every width and ⌘→ still archives.
+Keep uses the folder glyph on both the dossier tools and the card hover bar.
+It leaves a starred or unstarred dossier in Open dossiers as the feed closes
+the gap. Back to feed restores a kept row. Keep is available in topics.
+Each menu choice does what its glyph does, by touch and by
 the keys (Tab reaches ⋯ alone, Return opens its menu on Reply). The tab is
 never narrower at rest than once selected: the two glyphs folded into ⋯
 reserve nothing, and ⋯ takes only the room it needs once it shows.
 A wider window, where the tab reaches 70% of the folder, keeps the three
 glyphs.
+
+The open card's header shows the fold glyph in the center, 12 pixels down
+from the card's top, when the header shades on hover. The glyph is 14 pixels
+square and fades in over 160 milliseconds to 55% opacity in muted ink.
+Reduced motion shows it immediately. Pressing the header keeps the card's
+existing fold gesture and left chevron. The new glyph has no focus stop and
+is absent from folded rows. It appears only when the end of the header's
+words gives its left edge at least 12 pixels of clearance. The page checks
+that clearance again when the byline changes or the header resizes.
+
+On the topic page, the first and latest cards shown whole in a dossier have
+no reading height cap. A long end card reads its full source when it comes
+into view. A middle card still offers Show full message when its words are
+cut short. If the source read fails, Show full message in ⋯ retries in place.
+If a new reply takes the latest slot, the former latest card
+returns to its usual reading height.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,

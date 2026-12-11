@@ -71,7 +71,7 @@
   #outcome-page[data-outcome-wide] .outcome-topic-meta{display:none}
   #outcome-page[data-outcome-wide] .outcome-topic-footer{margin-top:auto;display:flex;justify-content:space-between;gap:.6rem;white-space:nowrap;font-size:.72rem;color:var(--op-quiet)}
   #outcome-page[data-outcome-wide] .outcome-topic-state{overflow:hidden;text-overflow:ellipsis;color:var(--ink);font-weight:550}
-  #outcome-page[data-outcome-wide] .outcome-topic-state.mine{color:var(--accent);font-weight:650}
+  #outcome-page[data-outcome-wide] .outcome-topic-state.mine{color:var(--highlight-text);font-weight:650}
   #outcome-page[data-outcome-wide] .outcome-topic-footer time{margin-left:auto}
   #outcome-page[data-outcome-wide] .outcome-topic-dim{opacity:.25}
   #outcome-page[data-outcome-wide] .outcome-topic-toggle{min-height:0;height:1.8rem;margin:1rem 0 .2rem;padding:0 .6rem;border:0;background:transparent;color:var(--op-quiet);font-size:.78rem}

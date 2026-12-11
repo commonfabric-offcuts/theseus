@@ -1,4 +1,27 @@
 :root{color-scheme:light dark;--paper:#f9f9f6;--panel:#fff;--ink:#222a30;--muted:#69747c;--line:#dfe4e3;--accent:#23695e;--on-accent:#fff;--soft:#e8f1ec;--focus:#51575b;--row-hover:#f4f4f5;--row-current:#e7e8e8;--select-fill:#edeeee;--select-edge:#858a8d;--text-select:#ced0d1;--warn:#805b19;--warn-bg:#fff4d9;--note:#fcefb5;--alert:#b42318;font-family:ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-size:16px;line-height:1.5;background:var(--paper);color:var(--ink)}
+/* The notification palette is shared across the page and independent of look and accent. */
+:root {
+  --highlight: #e2b45f;
+  --highlight-ink: #1b1404;
+  --highlight-text: var(--highlight-text-light);
+  --highlight-soft: var(--highlight-soft-light);
+  --highlight-text-light: #805b19;
+  --highlight-soft-light: #fff4d9;
+  --highlight-text-dark: #f0cf8e;
+  --highlight-soft-dark: #3d3420;
+  --count-bg: #e7e8e8;
+  --count-ink: #384247;
+  --count-bg-dark: #2c3538;
+  --count-ink-dark: #cfd6d3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --highlight-text: var(--highlight-text-dark);
+    --highlight-soft: var(--highlight-soft-dark);
+    --count-bg: var(--count-bg-dark);
+    --count-ink: var(--count-ink-dark);
+  }
+}
 *{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit;color:inherit}button,select{min-height:2.75rem}button{border:1px solid var(--line);border-radius:.5rem;padding:.4rem .8rem;background:var(--panel);cursor:pointer;white-space:nowrap}button:hover{background:var(--soft)}button:disabled,button[aria-disabled=true]{opacity:.5;cursor:default}button.primary{background:var(--accent);border-color:var(--accent);color:#fff}button.primary:hover{filter:brightness(1.08)}button.quiet{border-color:transparent;background:transparent}/* The page itself takes focus only when what held it is gone: no ring around the whole page; nor around its heading, where a move in place puts the focus as a load leaves it on the page. */
 main:focus,main h1:focus{outline:none}
 button:focus-visible,.message-card:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,article:focus-visible,[role=separator]:focus-visible{outline:2px solid var(--focus);outline-offset:3px}/* The Reader puts focus on the message itself, so the message wears no ring for that; a keyboard user who Tabs onto it sees the ring, as on any other stop. */#source-body:focus-visible:not([data-tabbed]){outline:none}a{color:var(--accent);text-underline-offset:3px}h1,h2,h3,p{margin:0}h1{font-size:1.5rem;font-weight:650;letter-spacing:-.025em}h2{font-size:1.05rem}h3{font-size:1rem}button[hidden],[hidden]{display:none!important}.muted{color:var(--muted);font-size:.85rem}.eyebrow{color:var(--muted);font-size:.8rem;margin-bottom:.3rem}.sr-only,.notebook-sheet-status:has(.deck-status:empty){position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
@@ -58,7 +81,7 @@ dialog::backdrop{background:#17252666;backdrop-filter:blur(2px)}
 .member-choice input { width: 1.15rem; height: 1.15rem; min-height: 0; flex-shrink: 0; }
 .creation-form #opening-body { min-height: 12rem; font-size: 16px; line-height: 1.6; }
 .creation-form pre { font: inherit; font-size: .88rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: .4rem 0; }
-.unread-count{display:inline-block;min-width:1.4rem;margin-left:.45rem;padding:0 .4rem;border-radius:1rem;background:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--ink);font-size:.72rem;font-weight:650;line-height:1.4rem;text-align:center;vertical-align:middle}.together{white-space:nowrap}.unread-count.addressed{background:var(--accent);color:var(--panel)}
+.unread-count{display:inline-block;min-width:1.4rem;margin-left:.45rem;padding:0 .4rem;border-radius:1rem;background:var(--count-bg);color:var(--count-ink);font-size:.72rem;font-weight:650;line-height:1.4rem;text-align:center;vertical-align:middle}.together{white-space:nowrap}.nav-item .unread-count.addressed{background:var(--highlight);color:var(--highlight-ink)}
 /* The feed keeps its own top-edge anchor, including late image and cover layout. */
 html:has(#messages:not([hidden])){overflow-anchor:none}
 /* Use clip so the width guard does not create a sticky element's scroll container. */
@@ -78,12 +101,12 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 #messages{anchor-name:--message-column}
 #messages[data-opening-link]:not([inert])>:not(#new-message-sheet){visibility:hidden}
 #main:has(> #messages[aria-busy="true"]):not(:has(> :not(#messages):hover)){cursor:progress}
-.new-above{position:fixed;top:12px;z-index:20;display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
+.new-above{position:fixed;top:12px;z-index:20;display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--highlight);color:var(--highlight-ink);font-size:.875rem;font-weight:650;line-height:1.4;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
 @supports (left:anchor(--message-column center)){.new-above{left:anchor(--message-column center)!important;transform:translateX(-50%);}}
-.new-above:hover{background:var(--accent)}
+.new-above:hover{background:var(--highlight)}
 @media(pointer:coarse){.new-above{min-height:44px}}
-.new-below{position:fixed;bottom:var(--arrival-dock-bottom);z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--accent);color:var(--on-accent);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
-.new-below:hover{background:var(--accent);color:var(--on-accent)}
+.new-below{position:fixed;bottom:var(--arrival-dock-bottom);z-index:61;transform:translateX(-50%);display:inline-flex;align-items:center;justify-content:center;margin:0;min-height:36px;padding:.35rem .9rem;border:0;border-radius:999px;background:var(--highlight);color:var(--highlight-ink);font-size:.875rem;font-weight:650;line-height:1.4;white-space:nowrap;box-shadow:0 4px 16px rgb(0 0 0 / .18)}
+.new-below:hover{background:var(--highlight);color:var(--highlight-ink)}
 #main{--arrival-dock-bottom:var(--arrival-inset,calc(env(safe-area-inset-bottom) + 3.25rem))}
 #main[data-arrivals-docked]>.new-above{
   top:auto;bottom:var(--arrival-dock-bottom);
@@ -100,7 +123,7 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 
 /* A topic's unread count leads to its oldest unread message (item 613): a press on it lands there, and on a phone it answers a finger 44px each way, reaching back over the title's end and never past the row's right. */.unread-count[data-lands]{cursor:pointer}@media(pointer:coarse),(max-width:760px){.unread-count[data-lands]{position:relative}.unread-count[data-lands]::after{content:'';position:absolute;top:50%;right:0;width:max(100%,44px);height:44px;transform:translateY(-50%)}}
 #sent-to-you h2{font-size:1rem;margin:0 0 .4rem}.sent-list{list-style:none;margin:0 0 1rem;padding:0}.sent-list li{padding:.35rem 0;border-bottom:1px solid var(--line)}.sent-list li.closed-topic button{margin-left:.4rem}
-/* A state stays one line; a long one ends in an ellipsis and its whole words are its title. */.topic-state{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:.45rem;padding:0 .45rem;border:1px solid var(--line);border-radius:1rem;color:var(--muted);font-size:.72rem;font-weight:600;line-height:1.35rem;vertical-align:middle}.topic-state[data-state=waiting]{color:var(--ink)}.topic-state.mine{border-color:var(--accent);color:var(--ink)}/* On a row shaded by hover or by being current, a plain state keeps a visible edge and readable words. */a.nav-item:is(:hover,[aria-current=page]) .topic-state:not(.mine):not([data-state=review]){border-color:var(--muted);color:var(--ink)}.topic-state[data-state=review]{border-color:var(--accent);color:var(--ink)}.opening-answers{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}.opening-answers h2{font-size:.9rem;margin:0 0 .4rem}.opening-answers h3{font-size:.85rem;margin:.6rem 0 .3rem}.opening-answers blockquote{margin:0;color:var(--muted);overflow-wrap:anywhere}.started-topics{margin:0;padding-left:1.1rem}.started-topics li{margin:.25rem 0;overflow-wrap:anywhere}.responsibilities{margin:0 0 .5rem;padding:0;list-style:none;font-size:.9rem}.responsibilities li{margin:.15rem 0;overflow-wrap:anywhere}.responsibilities strong{margin-right:.15rem}.state-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.6rem;margin:.6rem 0}.state-fields input{min-width:12rem}.waiting-on-you{margin:0 0 1.5rem;padding:1rem 1.15rem;border:1px solid var(--accent);border-radius:.75rem;background:var(--panel)}.waiting-on-you h2{font-size:.9rem;margin:0 0 .5rem}.waiting-list{margin:0;padding-left:1.1rem}.waiting-list li{margin:.3rem 0;overflow-wrap:anywhere}
+/* A state stays one line; a long one ends in an ellipsis and its whole words are its title. */.topic-state{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:.45rem;padding:0 .45rem;border:1px solid var(--line);border-radius:1rem;color:var(--muted);font-size:.72rem;font-weight:600;line-height:1.35rem;vertical-align:middle}.topic-state[data-state=waiting]{color:var(--ink)}.topic-state.mine{border-color:var(--line);background:var(--highlight-soft);color:var(--highlight-text)}/* On a row shaded by hover or by being current, a plain state keeps a visible edge and readable words. */a.nav-item:is(:hover,[aria-current=page]) .topic-state:not(.mine):not([data-state=review]){border-color:var(--muted);color:var(--ink)}.topic-state[data-state=review]{border-color:var(--accent);color:var(--ink)}.opening-answers{margin:0 0 1rem;padding:.8rem 1rem;border:1px solid var(--line);border-radius:.75rem;background:var(--panel)}.opening-answers h2{font-size:.9rem;margin:0 0 .4rem}.opening-answers h3{font-size:.85rem;margin:.6rem 0 .3rem}.opening-answers blockquote{margin:0;color:var(--muted);overflow-wrap:anywhere}.started-topics{margin:0;padding-left:1.1rem}.started-topics li{margin:.25rem 0;overflow-wrap:anywhere}.responsibilities{margin:0 0 .5rem;padding:0;list-style:none;font-size:.9rem}.responsibilities li{margin:.15rem 0;overflow-wrap:anywhere}.responsibilities strong{margin-right:.15rem}.state-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.6rem;margin:.6rem 0}.state-fields input{min-width:12rem}.waiting-on-you{margin:0 0 1.5rem;padding:1rem 1.15rem;border:1px solid var(--accent);border-radius:.75rem;background:var(--panel)}.waiting-on-you h2{font-size:.9rem;margin:0 0 .5rem}.waiting-list{margin:0;padding-left:1.1rem}.waiting-list li{margin:.3rem 0;overflow-wrap:anywhere}
 .people-add { display: flex; align-items: center; gap: .4rem; flex: 1 1 14rem; }
 .people-add input { flex: 1; min-width: 8rem; background: transparent; border: 0; border-bottom: 1px solid var(--line); padding: .25rem; font-size: .85rem; }
 .people-add button { font-size: .8rem; min-height: 2rem; padding: .2rem .6rem; }
@@ -208,7 +231,7 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 @media(min-width:761px){.rail{position:sticky;top:0;align-self:start;max-height:100dvh;overflow:hidden auto;overscroll-behavior-x:none;touch-action:pan-y pinch-zoom}}
 .sent-whole{white-space:pre-wrap;overflow-wrap:anywhere;margin:.3rem 0}
 /* A marked message: an Unread pill on its card, drawn like a count, and the topic's line that leads back to it. A card holds what it places, such as its words for screen readers. */
-.message-card{position:relative}.unread-mark{display:inline-block;margin-left:.45rem;padding:0 .45rem;border-radius:1rem;background:color-mix(in srgb,var(--accent) 30%,transparent);color:var(--ink);font-size:.72rem;font-weight:650;line-height:1.4rem;vertical-align:middle}
+.message-card{position:relative}.unread-mark{display:inline-block;margin-left:.45rem;padding:0 .45rem;border-radius:1rem;background:var(--highlight-soft);color:var(--highlight-text);font-size:.72rem;font-weight:650;line-height:1.4rem;vertical-align:middle}
 .topic-marks{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:0 0 .75rem;color:var(--muted);font-size:.9rem}.topic-marks button{font-size:.85rem}
 #mark-unread[aria-pressed=true]{border-color:var(--accent);background:var(--soft)}
 /* The saving sign: a small mark before the save status. A ring while the writing is being saved, a dot once this device holds it, the accent once Theseus does, the warning colour when it needs attention. */
@@ -227,9 +250,9 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 .message-answered-in time{flex:none}
 /* A message between others (docs/attention.md): one quiet line, a button that opens its card below it. The line never widens the page: it ends in an ellipsis instead. */
 .message-fold{margin-bottom:.75rem}.fold-line{display:block;width:100%;contain:inline-size;min-height:2.75rem;padding:.3rem 1.15rem;border:0;border-radius:.75rem;background:none;color:var(--muted);font-size:.85rem;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.fold-line:hover{background:var(--soft);color:var(--ink)}.fold-line[aria-expanded=true]{color:var(--ink)}.fold-author{font-weight:650}.message-fold>.message-card{margin:.25rem 0 0}
-/* The New line: red (--alert), just below the oldest message the reader has not read. */
-.new-line{display:flex;align-items:center;gap:.6rem;margin:-.25rem 0 .85rem;color:var(--alert);font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.2}
-.new-line::before{content:"";flex:1;height:2px;border-radius:1px;background:var(--alert)}
+/* The New line sits just below the oldest message the reader has not read. */
+.new-line{display:flex;align-items:center;gap:.6rem;margin:-.25rem 0 .85rem;color:var(--highlight-text);font-size:.75rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;line-height:1.2}
+.new-line::before{content:"";flex:1;height:2px;border-radius:1px;background:var(--highlight)}
 /* However little of the page follows it, the New line can be scrolled to the top of the window, its unread messages wholly above: after everything in main, room as tall as what the window lacks below the line's top (--line-room, web/line-room.mjs), in the page's flow so the rails reach its end. Once no line shows, only what the view still reaches of it, gone as the person scrolls up. Nothing in the feed moves. */
 main::after{content:"";display:block;height:var(--line-room,0px)}
 /* Once nothing at or above it is unread, it fades out where it is, keeping its place so nothing below it shifts; held again, it fades back in. Hidden only after the fade, shown at once on the way back. */
@@ -375,7 +398,7 @@ button.choice-chip[aria-pressed=true]:hover{background:var(--accent);filter:brig
 .settings-actions .rename-line{flex:1;margin-top:0}
 @media(max-width:760px){dialog#topic-settings{width:100%;max-width:100%;height:100dvh;max-height:100dvh;border-radius:0;border:0;margin:0}.settings-body{padding:.6rem 1rem 1rem}.settings-section input[type=text]{font-size:16px}}
 /* Item 86: where each outcome stands. One light per outcome; only "waiting on you" is lit (filled, with a halo); being worked on is the hollow work ring, done a grey ✓, quiet a dashed ring, all in the quiet grey, so the sidebar is dark unless something needs you. Its words are always beside it. */
-.outcome-light{display:inline-block;flex:none;width:.62rem;height:.62rem;margin-right:.4rem;border-radius:50%;box-sizing:border-box;vertical-align:-.04rem}.outcome-light[data-light=built]{border:1.5px solid var(--muted)}.outcome-light[data-light=quiet]{border:1.5px dashed var(--muted)}.outcome-light[data-light=waiting]{background:var(--accent);box-shadow:0 0 0 .17rem color-mix(in srgb,var(--accent) 30%,transparent)}.outcome-light[data-light=done]{width:.75rem;height:auto;border-radius:0;color:var(--muted);font-size:.78rem;font-weight:700;line-height:1;text-align:center;vertical-align:0}.outcome-light[data-light=done]::before{content:"\2713"}.outcome-light[data-light=unknown]{display:none}
+.outcome-light{display:inline-block;flex:none;width:.62rem;height:.62rem;margin-right:.4rem;border-radius:50%;box-sizing:border-box;vertical-align:-.04rem}.outcome-light[data-light=built]{border:1.5px solid var(--muted)}.outcome-light[data-light=quiet]{border:1.5px dashed var(--muted)}.outcome-light[data-light=waiting]{background:var(--highlight);box-shadow:0 0 0 .17rem color-mix(in srgb,var(--highlight) 30%,transparent)}.outcome-light[data-light=done]{width:.75rem;height:auto;border-radius:0;color:var(--muted);font-size:.78rem;font-weight:700;line-height:1;text-align:center;vertical-align:0}.outcome-light[data-light=done]::before{content:"\2713"}.outcome-light[data-light=unknown]{display:none}
 @media (forced-colors:active){.outcome-light[data-light=built],.outcome-light[data-light=quiet]{border-color:CanvasText}.outcome-light[data-light=waiting]{background:CanvasText;box-shadow:none}}
 /* The grey line under an outcome's name carries the light and its words; each piece stays whole, so a narrow row breaks only between them. */
 #workspaces a small.standing{margin-top:.25rem;font-size:.75rem}#workspaces a small.standing :is(.what,.when){white-space:nowrap}#workspaces a small.standing[data-light=waiting]{color:var(--ink);font-weight:650}#workspaces a small.standing[data-light=unknown]{color:var(--warn)}
@@ -394,7 +417,7 @@ main>#outcomes-home{margin-bottom:.4rem}
 /* On a phone the rail's foot keeps the row the logo block gave it: who you are on its own line, then the guide's ? and Health side by side. */
 @media(max-width:760px){.brand{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem;margin-bottom:.6rem}.brand #notify{grid-column:1/-1;justify-self:start}.rail-foot{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:.8rem;row-gap:.3rem}.rail-foot #instance-label{grid-column:1/-1;min-width:0}}
 /* "← Outcomes" inside an outcome: the lit light, and its words, when another outcome waits on the reader. */
-#outcomes-home .outcome-light{display:inline-block;width:.62rem;height:.62rem;margin-left:.45rem;border-radius:50%;background:var(--accent);box-shadow:0 0 0 .17rem color-mix(in srgb,var(--accent) 30%,transparent);vertical-align:.02rem}
+#outcomes-home .outcome-light{margin-left:.45rem;vertical-align:.02rem}
 #outcomes-home .outcome-light[hidden],#outcomes-home .elsewhere-words[hidden]{display:none}
 #outcomes-home .elsewhere-words{display:block;font-size:.8rem;color:var(--muted);margin-top:.15rem}
 @media (forced-colors:active){#outcomes-home .outcome-light{background:CanvasText;box-shadow:none}}
@@ -743,8 +766,7 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-preview.scroll-in-place{display:block}
 .message-card.show-full{max-height:none;overflow:visible}
 .message-card.show-full>.message-preview{max-height:none;overflow:visible}
-.message-card[data-dossier-end]:is([data-whole="shown"],:not(:has(>.message-preview-cue))){max-height:none!important;overflow:visible;scrollbar-gutter:auto}
-.message-card[data-dossier-end]:is([data-whole="shown"],:not(:has(>.message-preview-cue)))>.message-preview{max-height:none;overflow:visible}
+.message-card[data-dossier-end]{max-height:none!important;overflow:visible;scrollbar-gutter:auto}
 .message-card[data-dossier-end][data-whole="shown"]>.message-preview-cue{display:none}
 #thumb-source{flex-shrink:0;min-width:2.75rem}
 .reader-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin:0;padding:.3rem .2rem 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
@@ -760,7 +782,9 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* A finger can hold the thumbs-up count for names. The message controls
    keep a 44px target, and a cut-off card scrolls under the finger. */
 .reaction-who{display:none}
-@media(pointer:coarse){.message-bar button{min-width:2.75rem;min-height:2.75rem}.reaction-count,.reaction-choice{min-height:2.75rem}.guide-open{min-height:2.75rem}.message-card:has(>.message-preview-cue)>.message-preview:not(.scroll-in-place){display:block;max-height:60dvh;overflow:hidden}}
+@media(pointer:coarse){.message-bar button{min-width:2.75rem;min-height:2.75rem}.reaction-count,.reaction-choice{min-height:2.75rem}.guide-open{min-height:2.75rem}.message-card:not([data-dossier-end]):has(>.message-preview-cue)>.message-preview:not(.scroll-in-place){display:block;max-height:60dvh;overflow:hidden}}
+/* CardScroll retains the same touch cap when a new reply demotes an endpoint. */
+@media(pointer:coarse){.message-card{--card-excerpt-height:60dvh}}
 @media(pointer:coarse){button:is(.reaction-count:not(.reaction-stale),.reaction-first){min-width:2.75rem;min-height:2.75rem}}
 @media(hover:none){.reaction-count:hover,.reaction-choice:hover,.message-bar button:hover:not([aria-pressed=true]){background:transparent}.message-bar button,.guide-open{-webkit-tap-highlight-color:transparent}}
 /* How a topic reads (docs/topic-reading.md). A card the person has read sits back on a quieter fill; talk between agents is dimmed until the pointer or focus is on it; a reply arrow says the person replied; replies gather in stacks; words show their Markdown. No coloured edge anywhere. */
@@ -1543,7 +1567,7 @@ dialog.composer-home[open] .inline-composer>h2{align-self:center;margin:0}
 .deck-card.deck-tinted[aria-current=true]{background:var(--card-tint-hover,var(--agent-hover));border-color:transparent}
 .deck-card.deck-tinted.deck-selected{background:color-mix(in srgb,var(--ink) 8%,var(--card-tint,var(--agent-card)));border-color:var(--select-edge)}
 .deck-ask{opacity:0}:where(.deck-pointing) .deck-card:hover .deck-ask,.deck-card[aria-current=true] .deck-ask,.deck-ask:focus{opacity:1}.deck-editing .deck-ask{display:none}
-.deck-unread,.deck-unread:hover{color:var(--accent);font-weight:600}.deck-unread svg{fill:currentColor}.deck-unread::after{content:'';width:.5rem;height:.5rem;border-radius:50%;background:var(--accent)}
+.deck-unread,.deck-unread:hover{color:var(--highlight-text);font-weight:600}.deck-unread svg{fill:currentColor}.deck-unread::after{content:'';width:.5rem;height:.5rem;border-radius:50%;background:var(--highlight)}
 /* A card's images (item 321), under its words: each as tall as it needs up to a line of cards, never wider than the card. Its name shows until it loads, or with what it waits on; once it shows, screen readers alone hear the name. */
 /* × stands beside its image, never over it; a small image still shows at a thumb's size. */
 .deck-images{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}.deck-image{display:flex;align-items:flex-start;gap:.3rem;margin:0;min-width:0;max-width:100%}
@@ -1863,7 +1887,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-card[data-card-reply]{max-height:none!important;overflow:visible;cursor:default}
 #messages .message-card[data-card-reply]{display:block;height:auto;min-height:0}
 #messages .message-card[data-card-reply]>#reader{display:block!important}
-.message-card[data-card-reply]:not(.show-full)>.message-preview{display:block;max-height:var(--reply-message-height);overflow-y:auto;overscroll-behavior:auto}
+.message-card[data-card-reply]:not(.show-full,[data-dossier-end])>.message-preview{display:block;max-height:var(--reply-message-height);overflow-y:auto;overscroll-behavior:auto}
 #reader[data-card-reply]{position:relative;inset:auto;width:100%;max-width:none;height:auto;max-height:none;margin:.65rem 0 0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;animation:none;cursor:default}
 #reader[data-card-reply] .reader-main{display:grid;height:auto;grid-template-areas:"header" "reading" "writing";grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
 #reader[data-card-reply] .reader-header{display:flex;flex-wrap:nowrap;min-height:0;padding:0 0 .25rem;border:0}

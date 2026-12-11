@@ -1,6 +1,6 @@
 import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
-import { dossierArchiveLabel } from './stack-menu-items.mjs';
+import { KEEP_DOSSIER } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { compareReplies, compareReplyPositions, editPlacement, replyPosition } from './stack-order.mjs';
@@ -38,7 +38,7 @@ import { coordinationStack } from './coordination-stacks.mjs';
 import { carriesNode, carriesOf } from './marks.mjs';
 import { coverKey, coverSheet, paintCoverPills } from './dossier-cover.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
-import { showGlyph, tagMark } from './glyphs.mjs';
+import { glyph, showGlyph, tagMark } from './glyphs.mjs';
 import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
@@ -70,7 +70,9 @@ const headRows = new WeakMap();
 const foldedRows = new WeakMap();
 const earlierRows = new WeakMap();
 const foldHeaders = new WeakMap();
+const foldCueLayouts = new WeakMap();
 const coverTools = new WeakMap();
+const replyToolFields = new WeakMap();
 const replyMarkers = new WeakMap();
 
 // Retiring a passive window releases layout references as well as card DOM.
@@ -621,15 +623,58 @@ function foldHeaderContext(entry) {
   return section?.dataset.single === 'false' && !section.closest('.only-new');
 }
 
-// One drawn, noninteractive chevron lives in the card's padding, outside its
-// author fragments and folded row. Reusing it lets CSS turn it when the saved
-// fold changes; no new focus stop, listener or fold state is introduced (1167).
+function foldCueLayout(doc) {
+  const ViewObserver = doc.defaultView?.ResizeObserver;
+  if (!ViewObserver || !doc.createRange) return null;
+  if (foldCueLayouts.has(doc)) return foldCueLayouts.get(doc);
+  const pending = new Set();
+  const queue = header => {
+    if (!pending.size) queueMicrotask(() => {
+      const changes = [];
+      const words = doc.createRange();
+      for (const header of pending) {
+        const drawn = foldHeaders.get(header.parentElement);
+        if (!header.isConnected || drawn?.header !== header || !drawn.foldGlyph) {
+          sizes.unobserve(header);
+          continue;
+        }
+        const box = header.getBoundingClientRect();
+        const left = box.left + (box.width - Number(drawn.foldGlyph.getAttribute('width'))) / 2;
+        words.selectNodeContents(header);
+        const clear = box.width > 0 && [...words.getClientRects()].every(rect => rect.width === 0 || rect.right <= left - 12);
+        changes.push([drawn.foldGlyph, clear]);
+      }
+      pending.clear();
+      for (const [glyph, clear] of changes) glyph.toggleAttribute('data-byline-clear', clear);
+    });
+    pending.add(header);
+  };
+  const sizes = new ViewObserver(entries => { for (const entry of entries) queue(entry.target); });
+  const layout = { queue, sizes };
+  foldCueLayouts.set(doc, layout);
+  return layout;
+}
+
+// Repainting the byline may change its width without resizing the header.
+export function refreshFoldCue(header) {
+  if (header && foldHeaders.get(header.parentElement)?.foldGlyph) foldCueLayout(header.ownerDocument)?.queue(header);
+}
+
+// The glyphs sit outside the byline so its redraw leaves them intact. The
+// left chevron serves both views, while the center glyph serves open cards.
 function paintFoldHeader(entry, doc) {
   const card = cardIn(entry), header = card.querySelector(':scope > .message-author');
   const eligible = Boolean(header && foldHeaderContext(entry)), prior = foldHeaders.get(card);
+  const open = eligible && card.dataset.folded !== 'true' && card.dataset.earlier !== 'true';
   card.classList.toggle('message-header-foldable', eligible);
   if (prior?.header !== header || !eligible) prior?.header.classList.remove('message-fold-header');
-  if (!eligible) { prior?.chevron.remove(); foldHeaders.delete(card); return; }
+  if (prior?.foldGlyph && (prior.header !== header || !open)) foldCueLayouts.get(doc)?.sizes.unobserve(prior.header);
+  if (!eligible) {
+    prior?.chevron.remove();
+    prior?.foldGlyph?.remove();
+    foldHeaders.delete(card);
+    return;
+  }
   header.classList.add('message-fold-header');
   let chevron = prior?.chevron;
   if (!chevron) {
@@ -642,7 +687,23 @@ function paintFoldHeader(entry, doc) {
     chevron.append(path);
   }
   if (chevron.parentElement !== card) card.append(chevron);
-  foldHeaders.set(card, { header, chevron });
+  let foldGlyph = prior?.foldGlyph;
+  if (!open) {
+    foldGlyph?.remove();
+    foldGlyph = null;
+  } else {
+    if (!foldGlyph) {
+      foldGlyph = glyph('fold', doc, 14);
+      foldGlyph.classList.add('message-header-fold-glyph');
+    }
+    if (foldGlyph.parentElement !== card) card.append(foldGlyph);
+  }
+  foldHeaders.set(card, { header, chevron, foldGlyph });
+  if (foldGlyph) {
+    const layout = foldCueLayout(doc);
+    if (prior?.header !== header || !prior.foldGlyph) layout?.sizes.observe(header);
+    layout?.queue(header);
+  }
 }
 
 // Lets go of the replies kept in view in the stacks where pick(section)
@@ -739,8 +800,8 @@ function makeStack(doc, id) {
 }
 
 // The title bar's glyphs (item 473), at the right of the dossier's title bar:
-// Reply to its first message, Archive (Bring back once it
-// is there) and ⋯, the menu a right-click on its first message opens. Each is
+// Reply, Keep, Pop out for a covered dossier, and ⋯, the menu a right-click
+// on its first message opens. Each is
 // a button of its own beside the head's card, never inside it (a card is
 // itself a button), so Tab reaches it; it is named, with that name as its
 // tooltip. stack-look.css shows them while the dossier is under the pointer,
@@ -748,7 +809,7 @@ function makeStack(doc, id) {
 function makeTools(doc) {
   const tools = element(doc, 'div', 'stack-tools');
   tools.setAttribute('role', 'group');
-  for (const name of ['reply', 'aside', 'menu']) {
+  for (const name of ['reply', 'keep', 'menu']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
     tools.append(button);
   }
@@ -763,9 +824,14 @@ function nameTool(button, words) {
   if (button.title !== words) button.title = words;
 }
 
-function paintTools(tools, stack, shown, { state, doc, nameOf }) {
-  const reply = tools.querySelector('[data-tool=reply]'), aside = tools.querySelector('[data-tool=aside]'),
-    menu = tools.querySelector('[data-tool=menu]'), position = positionOf(stack);
+// The dossier's own More menu still toggles its position through the same act.
+export function toggleDossierArchive(state, stack) {
+  return state.on?.aside?.(stack, !positionOf(stack)?.below);
+}
+
+function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
+  const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
+    menu = tools.querySelector('[data-tool=menu]');
   const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
   let kept = coverTools.get(tools);
   if (!kept || kept.key !== key) {
@@ -776,31 +842,62 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }) {
     kept = { key, node }; coverTools.set(tools, kept);
     if (focused) node?.querySelector('.cover-refresh-glyph')?.focus({ preventScroll: true });
   }
-  // Dossier settings still belong to the original; Reply belongs to the
-  // latest loaded message, including in a gathered stack (907).
+  // Dossier settings belong to the original. Without a usable Ask, Reply
+  // belongs to the latest loaded message, including in a gathered stack (907).
   const original = stack.id === stack.dossier;
   reply.disabled = false; menu.disabled = !original;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
-  nameTool(reply, 'Reply to the latest message'); showGlyph(reply, 'reply', doc);
-  reply.onclick = () => state.on?.reply?.(stack);
-  // Core sends where a dossier sits with its messages; a page from a Core without positions has nowhere to move it.
-  const below = position?.below;
-  const keepOnArchive = state.keepArchivedStarred && archivedStarred(state, stack);
-  const asideGlyph = below ? 'back' : keepOnArchive ? 'dossier' : 'archive';
-  aside.hidden = !position;
-  nameTool(aside, dossierArchiveLabel(below, keepOnArchive));
-  showGlyph(aside, asideGlyph, doc);
-  aside.onclick = () => state.on?.aside?.(stack, !positionOf(stack)?.below);
+  const coverAsk = state.only ? null : sheet?.querySelector('.cover-ask-field');
+  const canAsk = () => coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden;
+  const latestReply = { label: 'Reply to the latest message', glyph: 'reply', act: () => state.on?.reply?.(stack) };
+  const replyLabel = () => canAsk() ? 'Ask about this dossier' : latestReply.label;
+  const updateReplyLabel = () => {
+    const label = replyLabel();
+    if (reply.title !== label) state.on?.dismissMenu?.(menu);
+    nameTool(reply, label);
+  };
+  const replyAction = () => {
+    if (!coverAsk?.isConnected || !canAsk()) return latestReply.act();
+    if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
+    else if (tools.parentElement?.dataset.compact === 'true') {
+      setLevel(state, stack, 'open');
+      state.on?.arrange?.();
+    }
+    coverAsk.focus();
+  };
+  updateReplyLabel(); showGlyph(reply, latestReply.glyph, doc);
+  reply.onclick = replyAction;
+  // The draft can become ready or its recipient can change between paints.
+  const observed = replyToolFields.get(reply);
+  if (observed?.field !== coverAsk) {
+    observed?.observer.disconnect();
+    replyToolFields.delete(reply);
+    if (coverAsk && doc.defaultView?.MutationObserver) {
+      const observer = new doc.defaultView.MutationObserver(updateReplyLabel);
+      observer.observe(coverAsk, { attributeFilter: ['disabled', 'hidden'] });
+      observer.observe(coverAsk.parentElement, { attributeFilter: ['hidden'] });
+      replyToolFields.set(reply, { field: coverAsk, observer });
+    }
+  }
+  keep.hidden = !state.on?.canKeepDossier?.(stack);
+  nameTool(keep, KEEP_DOSSIER);
+  showGlyph(keep, 'dossier', doc);
+  keep.onclick = () => state.on?.keepDossier?.(stack);
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
-  // On a phone stack-look.css folds Reply and Archive into ⋯: its menu then offers them first, by their names,
-  // each with the glyph of the button that does the same (item 602): Reply the title bar's own, Archive the
-  // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
+  const pop = tools.querySelector(':scope > .message-pop-out');
+  if (sheet && state.on?.openCover && !state.only) {
+    const button = pop ?? element(doc, 'button', 'stack-tool message-pop-out', '⧉');
+    button.type = 'button';
+    nameTool(button, 'Pop out dossier');
+    button.onclick = () => state.on.openCover(sheet, button);
+    if (!pop) tools.insertBefore(button, menu);
+  } else pop?.remove();
+  // On a phone, More provides the same Reply action as the title tools.
+  // The shared menu still provides Keep and Archive.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: () => state.on?.reply?.(stack) },
-      ...(position ? [{ label: aside.getAttribute('aria-label'), glyph: asideGlyph,
-        keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
+    state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: latestReply.glyph, act: replyAction }] : []);
   };
 }
 
@@ -2512,8 +2609,7 @@ function paintStack(section, stack, byId, context) {
   }
   if (p.placed) p.free.onclick = () => state.on?.unplace?.(stack);
   const rename = renameField(section, stack, shown, context);
-  paintTools(p.tools, stack, shown, context);
-  state.on?.popMessage?.(p.tools, stack.head);
+  paintTools(p.tools, stack, shown, context, p.cover);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;

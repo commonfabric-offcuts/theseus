@@ -159,6 +159,23 @@ their word, as a person's whisper counts as their Tell
 ([whispers.md](whispers.md)), by a writer in that whisper. A reader outside it
 sees that the payload is done by the owner's word, but no link to the whisper.
 
+### When an Ask settles a preview
+
+An otherwise pending preview or page settles when the outcome's owner answers
+an Ask from the payload message's author in its current dossier. The answer
+must be given at or after the payload message was sent. A choice, a reply
+that settles the Ask, or closing it as stale carries the answer message.
+A 👍 that answers the Ask carries the question instead. A withdrawn Ask
+does not qualify, and taking back a 👍 can bring the preview wait back.
+
+Core projects this on read. `payload.done` has `how: "answer"`, `by` and
+`at_ms`. A readable answer has `message_id`. A 👍 answer has `thumb: true`
+and the Ask's `ask_id`. Choice answers also carry the recorded `option`, and
+a close carries `stale: true`. The derived acceptance clears the waiting
+payload everywhere it is counted. It leaves the stored cover untouched.
+When shipment and an Ask answer both qualify, the cover shows the answer in
+`payload.done` and the release separately in `payload.shipment`.
+
 ### When a payload ships
 
 For the outcome’s owner, a payload on a build piece’s topic shows

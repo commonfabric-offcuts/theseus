@@ -81,7 +81,7 @@ body[data-archive-shelf=on] .stack-controls:not(:has(>:not(.stack-more,[hidden])
 }
 
 /*1053: the feed’s New/count mark, quiet on the replica in either view. */
-.shelf-new{flex:none;color:var(--accent);font-size:.7rem;font-weight:700;white-space:nowrap}
+.shelf-new{flex:none;color:var(--highlight-text);font-size:.7rem;font-weight:700;white-space:nowrap}
 
 .archive-trash{margin:.55rem 0 0;border-top:1px solid var(--line)}
 .archive-shelf-head[hidden]~.archive-trash{margin-top:0;border-top:0}

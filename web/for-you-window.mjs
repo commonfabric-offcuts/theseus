@@ -18,6 +18,7 @@ const initialTopicPages = 2;
 const settleTime = 220;
 const emptyTime = 1500;
 const entranceDistance = 12;
+const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const dockMargin = 12;
 const composerGap = 8;
 const dockMinimumWidth = 280;
@@ -28,6 +29,11 @@ const rowId = item => item.release
   ? `release:${item.release.item}`
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+function noticeHeading({ release, wait }) {
+  if (release.items) return wait.text;
+  return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
+}
 
 function dossierTarget(item) {
   const ask = item.wait.ask_id;
@@ -50,9 +56,9 @@ function node(doc, tag, className, words = '') {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAttention, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
     reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice }) {
-    Object.assign(this, { layer, workspace, phoneAttention, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
       reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
@@ -361,7 +367,7 @@ export class ForYouWindow {
       catch (error) {
         if (same() && refreshing) {
           this.readFailed = true;
-          if (this.phone.matches) this.phoneAttention?.();
+          if (this.phone.matches) this.phoneAvailabilityChanged?.();
         }
         if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
         return;
@@ -393,11 +399,14 @@ export class ForYouWindow {
     const readRows = refreshing ? new Map() : new Map(this.readRows);
     for (const item of items) {
       const id = rowId(item);
+      // Core scoped release rows by their shipping outcome. The row's
+      // workspace still belongs to the source topic.
+      const listWorkspace = item.release ? workspace : item.workspace_id;
       readRows.set(id, item.topic_id);
       const old = this.rows.get(id);
       if (old) {
         old.listTopic = item.topic_id;
-        old.listWorkspace = item.workspace_id;
+        old.listWorkspace = listWorkspace;
       }
       if (old?.result) {
         next.set(id, old);
@@ -407,7 +416,11 @@ export class ForYouWindow {
       if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
         this.keepRow(old, !unchanged);
         next.set(id, old);
-      } else next.set(id, this.drawRow(item));
+      } else {
+        const row = this.drawRow(item);
+        row.listWorkspace = listWorkspace;
+        next.set(id, row);
+      }
     }
     for (const [id, row] of this.rows) {
       if (next.has(id)) continue;
@@ -566,34 +579,6 @@ export class ForYouWindow {
     if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
   }
 
-  async openQuietWork(opener, { elsewhere = 0, releases: localReleases = 0 }, current) {
-    const outside = Boolean(elsewhere || !localReleases);
-    const read = async ({ outsideOnly = false, releases = true, releaseOnly = false } = {}) => {
-      const args = this.readArgs(null, { workspace: null, releases });
-      if (outsideOnly) args.exclude_workspace_id = this.workspace;
-      if (releaseOnly) args.release_only = true;
-      const { items } = await this.read(args, this.listeners.signal, true, current);
-      return items[0];
-    };
-    let item = await read({ outsideOnly: outside, releases: !elsewhere, releaseOnly: !elsewhere });
-    // The advertised kind may settle before the press. Still try other outside work first.
-    if (!item && outside && current()) item = await read({ outsideOnly: true });
-    if (!item && current()) item = await read();
-    if (!current()) return;
-    if (!item) return this.notice('Nothing needs you now.');
-    return this.navigate(dossierTarget(item), item.title, opener);
-  }
-
-  openPhone(opener, everywhere) {
-    if (this.topic.count) return this.openTopic(opener);
-    this.finishScope();
-    if (this.everywhere !== everywhere) {
-      this.everywhere = everywhere;
-      this.resetPages();
-    }
-    return this.openSheet();
-  }
-
   makeSheet() {
     const sheet = node(this.doc, 'dialog', 'for-you-sheet');
     sheet.id = 'for-you-sheet';
@@ -669,14 +654,11 @@ export class ForYouWindow {
     this.sheet.close();
     this.chip.setAttribute('aria-expanded', 'false');
     this.menu?.close(false);
-    this.phoneAttention?.();
+    this.phoneAvailabilityChanged?.();
   }
 
   paintPhone(first, visible, count, shownCount) {
-    if (this.loaded && this.loadedWorkspace === this.workspace && !this.everywhere) {
-      this.phoneAttention?.({ elsewhere: this.elsewhere, elsewhereReleases: this.elsewhereReleases,
-        releases: visible.filter(row => row.item.release).length });
-    }
+    this.phoneAvailabilityChanged?.();
     if (!this.sheet?.open) return;
     this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
     this.sheetMore.hidden = !this.topic?.count;
@@ -803,8 +785,8 @@ export class ForYouWindow {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
-      const words = first ? withoutInlineEmphasis(first.wait.text) : '';
-      const peek = first && !first.release ? `${this.nameOf(first.wait.author_id)}: ${words}` : words;
+      const peek = first?.release ? noticeHeading(first)
+        : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
     } else if (more) {
@@ -839,7 +821,7 @@ export class ForYouWindow {
   }
 
   inWorkspace(row, workspace) {
-    return !workspace || (row.listWorkspace ?? row.item.workspace_id) === workspace;
+    return !workspace || row.listWorkspace === workspace;
   }
 
   showsRow(row) {
@@ -931,18 +913,32 @@ export class ForYouWindow {
   drawRow(item) {
     const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
     const place = node(doc, 'span', 'for-you-place');
-    const pill = node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
-    const color = this.colorOf(wait.author_id);
-    if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
+    const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
+      : node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
+    if (!release) {
+      const color = this.colorOf(wait.author_id);
+      if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
+    }
     const dot = node(doc, 'span', 'for-you-dot');
     dot.setAttribute('aria-hidden', 'true');
     if (AGENT_PALETTE.includes(item.outcome_color)) dot.classList.add('agent-' + item.outcome_color);
     place.append(pill, dot, node(doc, 'span', 'for-you-topic', item.topic_title));
-    const card = forYouRow(doc, { ...wait, dossier_title: title }, null, place);
+    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text }, null, place);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
     element.append(card);
+    if (!release) {
+      // Keep fourteen visible characters separate from the ellipsized tail.
+      const asker = pill.textContent;
+      let length = 0;
+      for (const { index } of askerCharacters.segment(asker)) {
+        if (length++ < 14) continue;
+        pill.textContent = asker.slice(0, index);
+        pill.append(node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
+        break;
+      }
+    }
     const entry = { item, element, result: false };
     const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
     const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
@@ -1218,7 +1214,7 @@ export class ForYouWindow {
     this.thumbAnswers.clear();
     this.finishScope();
     this.hideSheet();
-    if (this.phone.matches) this.phoneAttention?.();
+    if (this.phone.matches) this.phoneAvailabilityChanged?.();
     this.hideWindow();
   }
 

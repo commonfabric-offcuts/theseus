@@ -1106,6 +1106,23 @@ def main():
                                                  (request["name"], request["actor_id"]))
                             assert changed.rowcount == 1
                         answer = {"id": request["actor_id"], "name": request["name"]}
+                    elif freshness and request["method"] == "dossier_fold_delegated":
+                        topic_id, parent = request["topic_id"], request["reply_to"]
+                        writer, workspace = topic_id + "-writer", "w1"
+                        operation = topic_id + "-delegated"
+                        store().register_actor(writer, "agent", "W" * 40)
+                        version = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                        command("workspace.member_set", operation + "-member", {"actor_id": writer, "present": True},
+                                {"workspace_id": workspace}, {"workspace_revision": version})
+                        command("workspace.delegation_set", operation + "-grant", {"writer_id": writer, "present": True},
+                                {"workspace_id": workspace})
+                        answer = store().command(writer, {
+                            "v": 1, "instance_id": instance, "operation_id": operation, "kind": "message.post",
+                            "for_actor": actor, "for_workspace": workspace, "target": {"topic_id": topic_id},
+                            "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}},
+                            "args": {"body": "A delegated reply continues the workshop record.", "reply_to": parent,
+                                     "reply_without_quote": "This reply concerns the whole workshop."},
+                        })
                     elif freshness and request["method"] == "light_outcome":
                         # Item 86's light: an outcome ("outcome", its id) of the person's with the fixture agent on
                         # its team, made through real commands. With "topic", the agent opens a
