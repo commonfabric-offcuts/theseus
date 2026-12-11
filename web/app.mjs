@@ -2323,7 +2323,6 @@ function releaseTopArrivals(absorb = false) {
     anchorDepth--;
     if (saved) { recordListArrivals(saved, released); restoreListAnchor(saved); }
   }
-  return true;
 }
 function keepListAnchor(paint, act = null, { revised = [], incoming = false, closingWriting = false, coverChange = false, recordReading = null } = {}) {
   // A refresh can paint after the port moved but before its scroll event.
@@ -2516,13 +2515,15 @@ function arrivalPosition(id, item, entry, measure = true) {
     anchor = footprint.closest('.reply-stack') ?? footprint;
     box = anchor.getBoundingClientRect();
   }
-  return { id, item, entry, anchor, box };
+  return { id, item, entry, anchor, box, footprint };
 }
 
-function arrivalEarlier(left, right) {
-  return left.anchor === right.anchor
+function arrivalEarlier(left, right, useFootprint = false) {
+  const a = useFootprint ? left.footprint : left.anchor;
+  const b = useFootprint ? right.footprint : right.anchor;
+  return a === b
     ? left.item.seq < right.item.seq
-    : Boolean(left.anchor.compareDocumentPosition(right.anchor) & Node.DOCUMENT_POSITION_FOLLOWING);
+    : Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 }
 
 function nextNewArrival(list) {
@@ -2537,7 +2538,7 @@ function nextNewArrival(list) {
   let count = 0, inWindow = false;
   let first;
   const rememberFirst = (arrival, direction, upper = false) => {
-    if (windows && (!first || arrivalEarlier(arrival, first.arrival))) first = { arrival, direction, upper };
+    if (windows && (!first || arrivalEarlier(arrival, first.arrival, true))) first = { arrival, direction, upper };
   };
   for (const id of newBelow.keys()) {
     const entry = messageEntries.get(id), item = views.messages.get(id);
@@ -4291,15 +4292,14 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   const findDossier = () => stackState($('messages')).stacks.find(each => each.id === stack.id);
   const selectNew = dossier => {
     const fresh = messageWindows?.hasWindows ? [dossier.head, ...dossier.replies].filter(unread) : null;
-    return fresh?.some(item => messageWindows.isMoved(item.id))
-      ? fresh.reduce((first, item) => item.seq < first.seq ? item : first)
-      : newestNew(dossier, unread);
+    // The current stack already places edited and earlier replies where they read.
+    return fresh?.some(item => messageWindows.isMoved(item.id)) ? fresh[0] : newestNew(dossier, unread);
   };
-  let now = findDossier();
-  if (!now) return;
-  let selected = selectNew(now);
+  let now = messageWindows?.hasWindows ? findDossier() : null;
+  let selected = now && selectNew(now);
   // Feed landings also admit arrivals held above the visible page.
-  if ((!selected || !messageWindows?.isMoved(selected.id)) && releaseTopArrivals()) {
+  if (!selected || !messageWindows?.isMoved(selected.id)) {
+    releaseTopArrivals();
     now = findDossier();
     if (!now) return;
     selected = selectNew(now);
