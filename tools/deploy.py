@@ -1047,7 +1047,7 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
         raise Refused(str(error))
 
 
-def outcome_summary(config, sha, head, evidence, summary, report, view, *, seeds=None):
+def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None, report=None):
     """Return the summary, its evidence path and the times of any fresh speed pair."""
     if view is None:
         if config.outcome:
@@ -1060,7 +1060,11 @@ def outcome_summary(config, sha, head, evidence, summary, report, view, *, seeds
                          and check["source"] not in speed_checks.SOURCES]
         require(not needs_summary, "the merged train has no release check summary for %s; nothing was stopped"
                 % ", ".join(needs_summary))
-    written = dict(report) if report is not None else None
+    written = None
+    if report is not None:
+        written = dict(report)
+    elif summary is not None:
+        written = json.loads(Path(summary).read_text())
     if isinstance(written, dict):
         written.pop("speed_seed", None)
     paired = [check for check in active if check["source"] in speed_checks.SOURCES]
@@ -1317,8 +1321,8 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     "the reporter, %s, must be a member of %s and not its coordinator (%s); nothing was stopped"
                     % (view["reader"], config.outcome, view["coordinator"]))
         try:
-            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, report, view,
-                                                                     seeds=seeds if sha != head else None)
+            written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view,
+                                                                     seeds=seeds if sha != head else None, report=report)
         except train_check.Refused as error:
             raise Refused(str(error)) from None
     if written is not None:
