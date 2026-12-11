@@ -3387,7 +3387,7 @@ class OutcomeChecksWithTheRelease(Restarting):
         self.assertEqual(len([argv for argv in host.calls if "--live" in argv]), 1, "nothing is read or written once the release is live")
         self.assertNotIn("12-checks", self.records())
 
-    def speed_seed_release(self, root_status):
+    def speed_seed_release(self, root_status, *, reused=False):
         self.stubs(root=root_status)
         cache = Path(self.tmp.name) / "ssd"
         cache.mkdir()
@@ -3395,7 +3395,8 @@ class OutcomeChecksWithTheRelease(Restarting):
         retained = cache / deploy.release_speed_seed.LATEST
         retained.write_bytes(b"previous verified seed")
         key = {"commit": SHA, "archive": "a" * 64, "recipe": "b" * 64}
-        detail = {"candidate_key": key, "boards": {"candidate": {"capture_ms": 4}}, "saved_ms": 48000}
+        candidate = {"action": "copied", "source": "retained"} if reused else {"capture_ms": 4}
+        detail = {"candidate_key": key, "boards": {"candidate": candidate}, "saved_ms": 48000}
         host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
 
         def summary(config, sha, head, evidence, path, view, *, seeds):
@@ -3403,7 +3404,8 @@ class OutcomeChecksWithTheRelease(Restarting):
             board.mkdir()
             for name in deploy.release_speed_seed.FILES:
                 (board / name).write_text(name)
-            seeds.save(board, key, 53000)
+            if not reused:
+                seeds.save(board, key, 53000)
             written = json.loads(path.read_text())
             written["speed_gate"] = {"rule": speed_checks.CONFIRM_TIMINGS, "replayed": False}
             written["speed_seed"] = detail
@@ -3434,6 +3436,14 @@ class OutcomeChecksWithTheRelease(Restarting):
         receipt = json.loads((self.evidence / "release-20.json").read_text())
         self.assertEqual(receipt["measurements"]["speed_seed"], detail)
         self.assertIn("12-speed-seed", self.records())
+
+    def test_a_verified_release_can_keep_the_reused_seed(self):
+        retained, detail = self.speed_seed_release(200, reused=True)
+        self.assertEqual(retained.read_bytes(), b"previous verified seed")
+        receipt = json.loads((self.evidence / "release-20.json").read_text())
+        self.assertEqual(receipt["measurements"]["speed_seed"], detail)
+        reused = json.loads((self.evidence / "12-speed-seed.json").read_text())
+        self.assertEqual(reused, {"commit": SHA, "retained": True, "reused": True})
 
     def test_a_failed_verification_keeps_the_previous_seed(self):
         retained, _ = self.speed_seed_release(503)
