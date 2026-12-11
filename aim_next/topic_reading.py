@@ -40,8 +40,12 @@ SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
 
 
-def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None, simple_ancestry=None):
-    """SQL for a named recipient, a reply to their post, or their own space's broadcast."""
+def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None, simple_ancestry=None,
+                   defer_ancestry=False):
+    """SQL for a named recipient, a reply to their post, or their own space's broadcast.
+
+    With defer_ancestry, NULL means the dossier starter decides eligibility.
+    """
     if creator is None:
         creator = f"(SELECT creator_id FROM topics WHERE id={message}.topic_id)"
     if root is None:
@@ -49,6 +53,8 @@ def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None,
             f"dossier_author({reader},{message}.id,(SELECT value FROM metadata WHERE key='commit_seq'))"
             f"={reader}"
         )
+        if defer_ancestry:
+            ordinary = "NULL"
         if simple_ancestry is None:
             simple_ancestry = (
                 f"NOT EXISTS (SELECT 1 FROM message_acts a WHERE a.message_id={message}.id "

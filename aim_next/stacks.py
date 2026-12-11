@@ -537,6 +537,25 @@ class StackRoots:
         return at
 
 
+def dossiers_started_by(db, actor, ids, roots):
+    """Find the reader's dossiers for these pending messages using batched edges."""
+    roots.prefetch(ids)
+    candidates = {}
+    for mid in ids:
+        try:
+            candidates[mid] = roots.root(mid)
+        except Refusal:
+            # A broken chain cannot establish who started it.
+            continue
+    if not candidates:
+        return set()
+    root_ids = set(candidates.values())
+    owned = {row[0] for row in db.execute(
+        "SELECT m.id FROM json_each(?) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "WHERE m.author_id=?", (json.dumps(sorted(root_ids)), actor))}
+    return {mid for mid, root in candidates.items() if root in owned}
+
+
 def register_dossier_author(db):
     """Share canonical ancestry across pending messages in one database snapshot."""
     snapshot = None
@@ -684,23 +703,40 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
         if entry["oldest_unread"] is None or row["seq"] < entry["oldest_unread"]["seq"]:
             entry["oldest_unread"] = {key: row[key] for key in ("id", "seq", "sent_ms")}
 
-    for row in dossier_unread_rows(db, actor, topic_id):
+    for row in dossier_unread_rows(db, actor, topic_id, roots=roots):
         count(row)
     return result
 
 
-def dossier_unread_rows(db, actor, topic_id):
+def dossier_unread_rows(db, actor, topic_id, *, roots=None):
     """The eligible delivery and mark rows used by dossier unread counts."""
-    delivery = unread_delivery(":actor", human=human_reader(db, actor, {}))
+    human = human_reader(db, actor, {})
+    if human:
+        eligibility = sent_to_person(":actor", creator="t.creator_id", parent="p",
+                                     simple_ancestry=":simple", defer_ancestry=True)
+        simple = not db.execute(
+            "SELECT 1 FROM message_acts INDEXED BY topic_acts WHERE topic_id=? AND kind='join' LIMIT 1",
+            (topic_id,)).fetchone()
+        roots = StackRoots(db, actor) if roots is None else roots
+        extra_joins = " CROSS JOIN topics t ON t.id=m.topic_id LEFT JOIN messages p ON p.id=m.reply_to"
+    else:
+        eligibility, simple, extra_joins = "1", False, ""
     for group in unread_groups(db, actor, topic_id):
-        yield from db.execute(
-                "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM deliveries d INDEXED BY pending_group_topic_deliveries "
-                "CROSS JOIN messages m ON m.id=d.message_id "
-                "WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
-                "AND d.recipient_id=:actor AND d.answer_id IS NULL "
-                "AND m.author_id<>:actor AND " + VISIBLE + " AND NOT EXISTS "
-                "(SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')" + delivery,
-                {"group": group, "topic": topic_id, "actor": actor})
+        rows = db.execute(
+            "SELECT m.id,m.seq,m.sent_ms,m.author_id," + eligibility + " AS eligible "
+            "FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+            "CROSS JOIN messages m ON m.id=d.message_id" + extra_joins +
+            " WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
+            "AND d.recipient_id=:actor AND d.answer_id IS NULL "
+            "AND m.author_id<>:actor AND " + VISIBLE,
+            {"group": group, "topic": topic_id, "actor": actor, "simple": simple})
+        if not human:
+            yield from rows
+            continue
+        rows = rows.fetchall()
+        unresolved = [row["id"] for row in rows if row["eligible"] is None]
+        owned = dossiers_started_by(db, actor, unresolved, roots)
+        yield from (row for row in rows if row["eligible"] or row["id"] in owned)
     yield from db.execute(
             "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM message_marks k INDEXED BY reader_marks "
             "CROSS JOIN messages m ON m.id=k.message_id CROSS JOIN topics t ON t.id=k.topic_id "

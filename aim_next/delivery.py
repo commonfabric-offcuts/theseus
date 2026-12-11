@@ -323,19 +323,32 @@ class Delivery:
             "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope
         )
         if self._actor_kind(db, actor) == "human":
-            # Classify each topic once, then resolve actual ancestry only for
-            # pending rows whose parent does not settle the question.
-            sent_to_reader = sent_to_person(
-                "g.recipient_id", creator="g.creator_id", parent="p", simple_ancestry="NOT g.has_joins")
-            subscriptions = db.execute(
+            from .stacks import StackRoots, dossiers_started_by
+
+            sent_to_reader = sent_to_person("g.recipient_id", creator="g.creator_id", parent="p",
+                                           simple_ancestry="NOT g.has_joins", defer_ancestry=True)
+            exact = db.execute(
                 "WITH listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
                 " t.workspace_id,t.creator_id,EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_acts "
-                " WHERE a.topic_id=t.id AND a.kind='join') AS has_joins " + listeners + ") "
-                "SELECT g.topic_id,g.workspace_id,SUM(CASE WHEN g.creator_id=g.recipient_id "
-                " THEN g.pending_count ELSE (SELECT count(*) FROM deliveries d INDEXED BY pending_group_deliveries "
-                " CROSS JOIN messages m ON m.id=d.message_id LEFT JOIN messages p ON p.id=m.reply_to "
-                " WHERE d.group_id=g.id AND d.state='pending' AND " + sent_to_reader + ") END) AS pending "
-                "FROM listeners g GROUP BY g.topic_id HAVING pending>0", (actor,) + values)
+                " WHERE a.topic_id=t.id AND a.kind='join') AS has_joins " + listeners + "), "
+                "qualified AS MATERIALIZED ("
+                " SELECT g.topic_id,g.workspace_id,m.id," + sent_to_reader + " AS eligible "
+                " FROM listeners g CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
+                " ON d.group_id=g.id AND d.state='pending' CROSS JOIN messages m ON m.id=d.message_id "
+                " LEFT JOIN messages p ON p.id=m.reply_to WHERE g.creator_id<>g.recipient_id) "
+                "SELECT topic_id,workspace_id,sum(eligible) AS pending,"
+                " json_group_array(id) FILTER(WHERE eligible IS NULL) AS unresolved "
+                " FROM qualified GROUP BY topic_id "
+                "UNION ALL SELECT topic_id,workspace_id,sum(pending_count),'[]' FROM listeners "
+                "WHERE creator_id=recipient_id GROUP BY topic_id", (actor,) + values).fetchall()
+            unresolved = {row["topic_id"]: json.loads(row["unresolved"]) for row in exact}
+            roots = StackRoots(db, actor)
+            owned = dossiers_started_by(db, actor, [mid for ids in unresolved.values() for mid in ids], roots)
+            subscriptions = [
+                {"topic_id": row["topic_id"], "workspace_id": row["workspace_id"], "pending": pending}
+                for row in exact
+                if (pending := (row["pending"] or 0) + sum(mid in owned for mid in unresolved[row["topic_id"]]))
+            ]
         else:
             subscriptions = db.execute(
                 "SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending " + listeners +
