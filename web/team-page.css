@@ -88,7 +88,8 @@
   font-weight: 600;
 }
 .topic-add-directory:hover { text-decoration: underline; }
-.topic-add-open .person-pill .pill-remove { width: auto; min-width: 1.65rem; margin: 0; }
+/* The roster's measurements use the same pill widths as the visible row. */
+:is(.topic-add-open, .topic-header-measure) .person-pill .pill-remove { width: auto; min-width: 1.65rem; margin: 0; }
 @media (min-width: 761px) {
   #participants.topic-add-open {
     inline-size: var(--topic-add-width);
@@ -111,7 +112,7 @@
   #topic-people .add-chip,
   #topic-people .person-pill .pill-name { min-height: 44px; min-width: 44px; }
   #topic-people .person-pill:has([data-topic-team]) { height: auto; min-height: 44px; }
-  #topic-people #participants.topic-add-open .person-pill .pill-remove,
+  #topic-people :is(#participants.topic-add-open, .topic-header-measure) .person-pill .pill-remove,
   #topic-people #participants .topic-add-row button { min-height: 44px; min-width: 44px; }
 }
 .team-card-arrival {
@@ -1243,6 +1244,35 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   flex: none;
   white-space: nowrap;
 }
+#topic-people .add-chip.topic-empty-seat {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: 32px;
+  block-size: 32px;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  border: 1px dashed var(--line);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+#topic-people .add-chip.topic-empty-seat::after {
+  content: '';
+  visibility: visible;
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  inline-size: 44px;
+  block-size: 44px;
+}
+#topic-people .add-chip.topic-empty-seat[aria-expanded=true] {
+  border-style: solid;
+  background: var(--soft);
+  color: var(--ink);
+}
 .topic-header-roster #topic-people .participants > .topic-add-row:not([hidden]) {
   position: absolute;
   inset: calc(100% + 1px) 0 auto auto;
@@ -1268,7 +1298,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   white-space: nowrap;
 }
 .topic-header-roster .person-pill .pill-name { padding: 0 .7rem; }
-.topic-header-bar .topic-header-roster #participants.topic-add-open .person-pill:has(.pill-remove) > .pill-name {
+.topic-header-bar .topic-header-roster :is(#participants.topic-add-open, .topic-header-measure) .person-pill:has(.pill-remove) > .pill-name {
   padding-inline-end: .25rem;
 }
 .topic-header-roster .person-pill .wake-light { margin-inline-start: 0; padding-inline-end: .7rem; }
@@ -1484,6 +1514,11 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .topic-header[data-topic-header-layout="phone"] .topic-header-roster .participants > .chips {
   justify-content: flex-start;
   min-block-size: 44px;
+}
+.topic-header[data-topic-header-layout="phone"] #topic-people .add-chip.topic-empty-seat {
+  inline-size: var(--sheet-chip-h);
+  block-size: var(--sheet-chip-h);
+  border-radius: var(--topic-pill-radius);
 }
 .topic-header[data-topic-header-layout="phone"] :is(#topic-people, .topic-header-folded-pills) .person-pill {
   min-block-size: 0;

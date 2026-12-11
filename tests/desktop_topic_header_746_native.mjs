@@ -84,7 +84,7 @@ try {
       assert.ok(layout.noSideways);
       assert.equal((await visible())[0], most);
       assert.equal(await page.locator('#topic-description').isVisible(), false);
-      const add = roster.getByRole('button', { name: '+ Add', exact: true });
+      const add = roster.getByRole('button', { name: 'Add to this topic', exact: true });
       await add.click();
       const picker = bar.locator('.topic-add-row');
       await picker.getByRole('button', { name: 'Relay', exact: true }).waitFor();

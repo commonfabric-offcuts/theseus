@@ -70,7 +70,7 @@ try {
     if (scopeOnly) assert.equal(await removeFromTopic.count(), 0);
     await follow(topicAdd);
     await picker.waitFor();
-    assert.equal(await topicAdd.textContent(), 'Done');
+    assert.equal(await topicAdd.getAttribute('aria-label'), 'Done');
     assert.equal(await picker.locator('input').count(), 0);
     assert.equal(await picker.getByText('On Release work', { exact: true }).count(), 1);
     const openAll = picker.getByRole('button', { name: 'Someone else? All agents ›', exact: true });
