@@ -9,7 +9,7 @@ export const recipientChoices = names => names.map(name => ({ name, removeLabel:
 // active: every act on this writing is admitted. writable: typing is, which
 // can hold while the acts wait (the Reader during a step). sign: the saving
 // sign's state for the save status; other words in its place carry none.
-export function writingState(editor, { active = true, writable = active, note = false, imageWork = false, allowEmptySend = false, status, sign } = {}) {
+export function writingState(editor, { active = true, writable = active, note = false, imageWork = false, status, sign } = {}) {
   const barrier = note ? null : imageBarrier(editor);
   const readOnly = Boolean(!writable || editor.adopting || editor.conflict?.error?.code === 'INVALID_TOPIC_COMPOSITION');
   const preparing = editor.submissions.some(item => item.status === 'preparing' && !item.detached);
@@ -20,7 +20,7 @@ export function writingState(editor, { active = true, writable = active, note = 
     sign: barrier || !status ? '' : sign?.(editor) ?? '',
     sendDisabled: Boolean(!active || (barrier && !imageWork) || editor.adopting || editor.unavailable || editor.authorityRecovery ||
       (editor.sendConflict ?? editor.conflict) ||
-      (!note && (preparing || editor.dossierSendPending || !editor.context.topicId || (!allowEmptySend && !imageWork && !written(editor.draft))))),
+      (!note && (preparing || editor.dossierSendPending || !editor.context.topicId || (!imageWork && !written(editor.draft))))),
     addDisabled: Boolean(!active || readOnly || editor.uploadOpaque || editor.unavailable || editor.authorityRecovery ||
       editor.uploadState?.entries.some(e => e.selected && e.owner.id === editor.clientCycleId && e.origin === 'retained-ref' && !e.ready_descriptor)),
   };

@@ -213,6 +213,24 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "message-update-hover":
+                    case.topic("t-update-hover", "Message update controls")
+                    now = int(time.time() * 1000)
+                    case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                                {"topic_id": "t-update-hover"}))
+                    ids = {}
+                    for key, actor, body in (
+                        ("agent", "agent-a", "The builder’s current report."),
+                        ("own", "owner", "My own report."),
+                        ("person", "visitor-person", "Another person’s report."),
+                    ):
+                        ids[key] = case.post(body, ms=now + len(ids), actor=actor, topic="t-update-hover",
+                                             divergence_reason="A separate card for the fixture.")
+                    answer = {"topic": "t-update-hover", **ids}
+                elif request["method"] == "message-update-hover-edit":
+                    result = case.committed(case.command("message.edit", {"body": request["body"]},
+                        {"message_id": request["message_id"]}, {"message_revision": request["revision"]}, actor="agent-a"))
+                    answer = {"revision": result["revision"]}
                 elif request["method"] == "pinned-topic-header":
                     title = "Workshop schedule and room assignments " * 9
                     case.sql("UPDATE topics SET title=? WHERE id='t1'", (title.strip(),))
@@ -302,12 +320,15 @@ def main():
                 elif request["method"] == "publish-web-build":
                     # Keep the same isolated origin and store, but serve only
                     # the new web build, as an installed release does.
-                    web = case.path.parent / "next-web-build"
-                    if not web.exists():
-                        shutil.copytree(ROOT / "web", web)
-                    css = web / "aim.css"
-                    with css.open("ab") as changed:
-                        changed.write(b"\n:root{--team-fixture-release:new}\n")
+                    if request.get("previous_web"):
+                        web = Path(request["previous_web"])
+                    else:
+                        web = case.path.parent / "next-web-build"
+                        if not web.exists():
+                            shutil.copytree(ROOT / "web", web)
+                        css = web / "aim.css"
+                        with css.open("ab") as changed:
+                            changed.write(b"\n:root{--team-fixture-release:new}\n")
                     before = server.build.stamp
                     server.build = load_web_build(web)
                     assert before != server.build.stamp
