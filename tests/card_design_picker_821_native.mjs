@@ -63,6 +63,14 @@ try {
       assert.equal(await options.locator('.designed-card > div').count(), offered.length);
       const selected = sheet.locator(phone ? '.design-picker-mobile .designed-card' : '#inline-design-preview .designed-card');
       await selected.waitFor();
+      await sheet.locator('#inline-plus-button').click();
+      const file = page.waitForEvent('filechooser');
+      await sheet.locator('#inline-choose-image').click();
+      await (await file).setFiles('tests/fixtures/media/screen.png');
+      const photo = selected.locator('img.image-thumb:not([hidden])').first();
+      await photo.waitFor();
+      await photo.evaluate(node => node.decode());
+      await page.screenshot({ path: join(output, 'design-options-' + width + '.png') });
       const select = options.last().getByRole('button');
       await select.click();
       assert.equal(await selected.getAttribute('data-family'), offered.at(-1));
@@ -83,19 +91,24 @@ try {
       await chooseRecipient(recipient);
       assert.equal(await design.getAttribute('aria-pressed'), 'false');
       await design.click();
+      const angrier = sheet.getByRole('button', { name: 'Angrier', exact: true });
+      await angrier.click();
+      assert.equal(await angrier.getAttribute('aria-pressed'), 'true');
+      assert.equal((await before()).loudness, '2');
+      const steered = await before();
       const why = sheet.locator('.design-picker-reason');
       assert.match(await why.textContent(), /^Why /);
       await sheet.getByRole('button', { name: 'This design', exact: false }).click();
       await sheet.getByRole('button', { name: 'Colours', exact: false }).click();
       const reroll = sheet.getByRole('button', { name: 'Six more', exact: false });
       await reroll.click();
-      assert.deepEqual(await families(), Array(6).fill(choice.family));
-      assert.equal((await before()).ground, choice.ground);
+      assert.deepEqual(await families(), Array(6).fill(steered.family));
+      assert.equal((await before()).ground, steered.ground);
       const dial = sheet.getByRole('slider', { name: 'Design loudness' });
       await dial.focus();
-      await dial.press('End');
-      assert.equal((await before()).loudness, '2');
-      assert.equal((await before()).ground, choice.ground);
+      await dial.press('Home');
+      assert.equal((await before()).loudness, '0');
+      assert.equal((await before()).ground, steered.ground);
       const geometry = await sheet.evaluate(dialog => {
         const options = dialog.querySelector('#inline-design-options').getBoundingClientRect();
         const send = dialog.querySelector('#inline-send').getBoundingClientRect();
@@ -105,20 +118,34 @@ try {
       assert.deepEqual(geometry, { optionsBelowSend: false, outside: false, wide: false });
       await page.screenshot({ path: join(output, 'design-' + width + '.png') });
       if (mode !== '--frame-only') {
-        const prepared = page.waitForRequest(request => request.method() === 'POST' &&
-          request.url().endsWith('/api/command') && request.postDataJSON()?.kind === 'submission.prepare');
-        const sent = page.waitForResponse(response => response.request().method() === 'POST' &&
-          response.url().endsWith('/api/command') && response.request().postDataJSON()?.kind === 'message.send');
-        await sheet.locator('#inline-send').click();
-        const record = (await prepared).postDataJSON().args.design;
-        assert.equal(record.family, choice.family);
-        assert.equal(record.loudness, 2);
-        const reply = await (await sent).json();
-        assert.equal(reply.status, 'committed', JSON.stringify(reply));
-        const card = page.locator(`#messages .message-card[data-id="${reply.result.message_id}"]`);
-        await card.locator('.designed-card[data-family="' + choice.family + '"]').waitFor();
+        const submit = async () => {
+          const kind = (request, command) => request.method() === 'POST' &&
+            request.url().endsWith('/api/command') && request.postDataJSON()?.kind === command;
+          const prepared = page.waitForRequest(request => kind(request, 'submission.prepare'));
+          const sent = page.waitForResponse(response => kind(response.request(), 'message.send'));
+          await sheet.locator('#inline-send').click();
+          const record = (await prepared).postDataJSON().args.design;
+          const reply = await (await sent).json();
+          assert.equal(reply.status, 'committed', JSON.stringify(reply));
+          await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+          return { record, card: page.locator(`#messages .message-card[data-id="${reply.result.message_id}"]`) };
+        };
+        const { record, card } = await submit();
+        assert.equal(record.family, steered.family);
+        assert.equal(record.loudness, 0);
+        const painted = card.locator('.designed-card[data-family="' + steered.family + '"]');
+        await painted.waitFor();
+        await painted.locator('img.image-thumb:not([hidden])').first().waitFor();
         assert.equal(await card.locator(':scope > .message-preview').evaluate(async node =>
           (await import('/message-format.mjs')).drawnText(node)), words);
+        await open.click();
+        await field.fill('A plain follow-up draft.');
+        await chooseRecipient(recipient);
+        await design.click();
+        const plain = await submit();
+        assert.equal(plain.record, undefined);
+        await plain.card.waitFor();
+        assert.equal(await plain.card.locator('.designed-card').count(), 0);
       }
       assert.deepEqual(faults, []);
       console.log(JSON.stringify({ width, families: offered, frameOnly: mode === '--frame-only' }));
