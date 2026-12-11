@@ -180,9 +180,9 @@ export async function desktopArrival(browser, server, reading) {
   const started = performance.now();
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    const { origin } = await server.post('prepare-arrival');
+    const { origin, topic } = await server.post('prepare-arrival');
     const page = await context.newPage();
-    await page.goto(origin + '/?topic=' + server.target_topic, { timeout: 15000 });
+    await page.goto(origin + '/?topic=' + topic, { timeout: 15000 });
     await page.locator('body[data-ready=true]').waitFor({ timeout: 15000 });
     const title = page.locator('.for-you-window .floating-window-title');
     await title.waitFor({ timeout: 15000 });
@@ -202,7 +202,6 @@ export async function desktopArrival(browser, server, reading) {
     }), 'Choosing a dossier below the viewport');
     assert.ok(parent, 'The topic must have a visible dossier below the viewport');
     reading.dossier_id = parent;
-    const topic = server.target_topic;
     const before = await paintWithinSecond(page, { topic }, 'The page before the post');
     assert.ok(before.topic && before.open, 'The topic and For you window must be open before the post');
     assert.equal(before.jump, false, 'The new arrival must create the jump');

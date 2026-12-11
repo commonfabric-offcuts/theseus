@@ -755,8 +755,8 @@ In the paired browser check, every view has 25 ms of added delay. A second
 Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
-After the timing samples, **Desktop incoming message** opens the candidate's
-busy topic with live updates and expands For you. The fixture posts one
+After the timing samples, **Desktop incoming message** opens a topic in the
+candidate's fixture with live updates and expands For you. The fixture posts one
 reply from another person to a dossier below the viewport. The same tab
 must show the message and its new-below jump, keep the topic and window
 open, and paint within one second when asked immediately after the commit
