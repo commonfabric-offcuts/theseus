@@ -35,6 +35,15 @@ export class CardDesignPicker {
     this.large = this.previewSlot(doc);
     this.large.setAttribute('aria-hidden', 'true');
     this.grid = node(doc, 'div', 'design-picker-grid');
+    this.thumbnails = new ResizeObserver(entries => {
+      for (const { target } of entries) {
+        const host = target.matches('.design-picker-art') ? target : target.parentElement;
+        const frame = host?.querySelector(':scope > .designed-card');
+        if (!frame?.offsetWidth || !frame.offsetHeight) continue;
+        const scale = Math.min(host.clientWidth / frame.offsetWidth, host.clientHeight / frame.offsetHeight);
+        frame.style.setProperty('--design-thumb-scale', scale);
+      }
+    });
     this.reason = node(doc, 'p', 'design-picker-reason');
     this.recompute = () => {
       this.state.choices = rollCardDesigns(cardDesignFamilies(), {
@@ -109,8 +118,12 @@ export class CardDesignPicker {
 
   get selected() { return this.state?.choices?.[this.state.index]; }
 
-  value() {
-    return this.panel.hidden ? undefined : this.selected;
+  value(editor, recipients) {
+    const offeredTo = this.current?.recipients;
+    if (this.panel.hidden || editor !== this.editor || editor.clientCycleId !== this.cycle ||
+        !offeredTo || !recipients.length || recipients.length !== offeredTo.length ||
+        recipients.some(id => !offeredTo.includes(id))) return undefined;
+    return this.selected;
   }
 
   update(current) {
@@ -149,6 +162,7 @@ export class CardDesignPicker {
     this.placePreview();
     if (!enabled) {
       if (this.last != null) {
+        this.thumbnails.disconnect();
         for (const option of this.grid.children) this.clear(option.firstElementChild);
         this.clear(this.large);
       }
@@ -159,6 +173,7 @@ export class CardDesignPicker {
     const { choices, index, lockFamily, lockPalette, loudness, steer } = this.state;
     const doc = this.panel.ownerDocument;
     if (this.drawnChoices !== choices) {
+      this.thumbnails.disconnect();
       dropCardImages(this.grid);
       this.grid.replaceChildren(...choices.map((design, slot) => {
         const layout = node(doc, 'div', 'design-picker-option');
@@ -181,6 +196,8 @@ export class CardDesignPicker {
       select.setAttribute('aria-pressed', String(slot === index));
       if (render.design !== choices[slot] || render.key !== key || this.last === null) {
         this.paint(render, choices[slot], key);
+        this.thumbnails.observe(render);
+        this.thumbnails.observe(render.querySelector(':scope > .designed-card'));
       }
     }
     if (this.large.design !== this.selected || this.large.key !== key || this.last === null) {
@@ -193,6 +210,7 @@ export class CardDesignPicker {
     this.familyLock.setAttribute('aria-pressed', String(lockFamily));
     this.paletteLock.setAttribute('aria-pressed', String(lockPalette));
     this.dial.value = String(loudness);
+    this.dial.setAttribute('aria-valuetext', ['Quiet', 'Balanced', 'Loud'][loudness]);
     for (const control of [this.reroll, this.familyLock, this.paletteLock, this.dial, ...this.steers.map(option => option.control)]) {
       control.disabled = this.readOnly;
     }

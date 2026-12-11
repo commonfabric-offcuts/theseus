@@ -51,9 +51,13 @@ try {
       };
       await chooseRecipient(facts.agent);
       assert.equal(await design.isVisible(), false);
-      await chooseRecipient(facts.agent);
+      await sheet.locator('#inline-who-chip').click();
+      await sheet.locator('#inline-intent-row').getByRole('button', { name: 'Whisper', exact: true }).click();
+      const whoDone = sheet.locator('#inline-who-done');
+      if (await whoDone.isVisible()) await whoDone.click();
       await chooseRecipient(recipient);
       await design.waitFor();
+      await chooseRecipient(facts.agent);
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
       const options = sheet.locator('.design-picker-option');
       const families = () => options.locator('.designed-card').evaluateAll(nodes => nodes.map(node => node.dataset.family));
@@ -70,6 +74,12 @@ try {
       const photo = selected.locator('img.image-thumb:not([hidden])').first();
       await photo.waitFor();
       await photo.evaluate(node => node.decode());
+      await page.waitForFunction(() => [...document.querySelectorAll('.design-picker-option .designed-card')].every(card => {
+        const tile = card.parentElement.getBoundingClientRect();
+        const face = card.getBoundingClientRect();
+        return face.width > 5 && face.height > 5 && face.left >= tile.left - 1 && face.right <= tile.right + 1 &&
+          face.top >= tile.top - 1 && face.bottom <= tile.bottom + 1;
+      }));
       await page.screenshot({ path: join(output, 'design-options-' + width + '.png') });
       const select = options.last().getByRole('button');
       await select.click();
