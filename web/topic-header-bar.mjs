@@ -392,7 +392,7 @@ export class TopicHeaderBar {
     return this.jump(target);
   }
 
-  paintTopic(topic, canDone, attention) {
+  paintTopic(topic, canDone, attention, waiting = waitTotal(topic.wait_counts)) {
     this.topic = topic;
     if (!this.active) return;
     if (this.title.title !== topic.title) this.title.title = topic.title;
@@ -411,7 +411,6 @@ export class TopicHeaderBar {
     }
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
-    const waiting = waitTotal(topic.wait_counts);
     const waitHidden = !waiting;
     const waitingText = String(waiting);
     const waitWordsText = `${waitingText} for you`;
@@ -424,7 +423,7 @@ export class TopicHeaderBar {
     if (!waitHidden) {
       if (this.waitCount.textContent !== waitingText) this.waitCount.textContent = waitingText;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
-      const waitTitle = waitWords(topic.wait_counts);
+      const waitTitle = waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
       if (this.wait.title !== waitTitle) this.wait.title = waitTitle;
     }
     if (this.review.hidden !== reviewHidden) this.review.hidden = reviewHidden;

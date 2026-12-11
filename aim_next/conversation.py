@@ -1068,6 +1068,9 @@ class Conversation:
         }
         feed_budget = LIMITS["summary_utf8_bytes"] - _json_bytes(plain(answer)) + len("null")
         answer["feed"] = self._view_topic_dossiers(db, actor, args, opening_budget=feed_budget)
+        counts = answer["feed"]["counts"]
+        # Pack the existing cards and editor before the optional waiting-root projection.
+        waiting_roots = counts.pop("waiting_roots")
         left = LIMITS["summary_utf8_bytes"] - len(_json(plain(answer)).encode("utf-8"))
         if left < 0:
             raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
@@ -1079,6 +1082,7 @@ class Conversation:
         except Refusal as exc:
             if exc.code != "VIEW_TOO_LARGE":
                 raise
+        counts["waiting_roots"] = waiting_roots
         return answer
 
     def _view_topic_dossier_counts(self, db, actor, args):
