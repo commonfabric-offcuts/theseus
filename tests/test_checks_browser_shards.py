@@ -261,8 +261,9 @@ class BrowserShards(unittest.TestCase):
                 python = [s for s in summary['steps'] if s['name'] == 'python-units']
                 self.assertEqual(len(python), int(not missing_python))
                 if python:
-                    self.assertEqual(python[0]['counts']['tests'], sum(bool(job.get('python_shard')) for job in units))
-                    self.assertEqual(len(python[0]['shards']), 4)
+                    python_shards = sum('python_shard' in job for job in units)
+                    self.assertEqual(python[0]['counts']['tests'], python_shards)
+                    self.assertEqual(len(python[0]['shards']), python_shards)
                 self.assertFalse(summary['passed'])
                 self.assertFalse(summary['quarantine']['green'])
                 self.assertFalse(summary['tree_unchanged'])
