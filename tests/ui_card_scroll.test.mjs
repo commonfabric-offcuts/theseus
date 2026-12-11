@@ -155,6 +155,12 @@ test('a visible dossier end offers a foreground retry after a failed source read
   assert.deepEqual(reads, [['m', 'background'], ['m', 'foreground']]);
   assert.ok(preview.text.includes(source.body));
   assert.equal(scroll.clipped(card, redrawn), false, 'whole words leave no retry action');
+  scroll.dossierEnds(new Map());
+  assert.equal(card.dataset.dossierEnd, undefined);
+  assert.equal(card.style.maxHeight, '150px', 'a newer reply restores the middle-card cap');
+  assert.equal(card.dataset.full, undefined, 'the retry does not permanently expand the card');
+  assert.equal(card.classList.contains('show-full'), false);
+  assert.ok(preview.text.includes(source.body), 'the capped card retains the source');
 });
 
 test('an old endpoint cannot paint after the dossier has been folded', async () => {

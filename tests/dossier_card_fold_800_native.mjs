@@ -50,7 +50,7 @@ try {
             if (view?.name === 'source' && request.headers()['x-aim-read-class'] === 'background') {
               const message = view.args.source_ref.id;
               await pendingReads.get(message);
-              if (message === first) return route.abort();
+              if (pendingReads.has(message)) return route.abort();
             }
             await route.continue();
           });
@@ -68,6 +68,21 @@ try {
             return { max: getComputedStyle(node).maxHeight, previewMax: getComputedStyle(preview).maxHeight,
               height: node.clientHeight, overflow: node.scrollHeight - node.clientHeight, endpoint: node.dataset.dossierEnd ?? null };
           });
+          const retryEnd = async message => {
+            const sourceOfEnd = request => request.url().endsWith('/api/view') &&
+              request.postDataJSON()?.args?.source_ref?.id === message;
+            const failedRead = page.waitForEvent('requestfailed', sourceOfEnd);
+            releases.get(message)();
+            await failedRead;
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            assert.equal(await card(message).getAttribute('data-whole'), null, `${id}: the end still shows its excerpt`);
+            assert.equal(await card(message).getByRole('button', { name: 'Show all', exact: true }).count(), 0, id);
+            await menu(message);
+            const foregroundRead = page.waitForRequest(request =>
+              sourceOfEnd(request) && request.headers()['x-aim-read-class'] === 'foreground');
+            await option.click();
+            await foregroundRead;
+          };
           await header(first).waitFor();
           await menu(first);
           await page.locator('.message-menu-list').waitFor();
@@ -76,19 +91,7 @@ try {
           assert.equal(pending.previewMax, 'none', `${id}: the end has no excerpt height cap`);
           assert.equal(await option.count(), 0, `${id}: the end offers no expansion while its source loads`);
           await page.keyboard.press('Escape');
-          const failedRead = page.waitForEvent('requestfailed', request =>
-            request.url().endsWith('/api/view') && request.postDataJSON()?.args?.source_ref?.id === first);
-          releases.get(first)();
-          await failedRead;
-          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          assert.equal(await card(first).getAttribute('data-whole'), null, `${id}: the end still shows its excerpt`);
-          assert.equal(await card(first).getByRole('button', { name: 'Show all', exact: true }).count(), 0, id);
-          await menu(first);
-          const foregroundRead = page.waitForRequest(request =>
-            request.url().endsWith('/api/view') && request.headers()['x-aim-read-class'] === 'foreground' &&
-            request.postDataJSON()?.args?.source_ref?.id === first);
-          await option.click();
-          await foregroundRead;
+          await retryEnd(first);
 
           // A foreground reply can dock while the last card's background source waits.
           const lastWords = words(last), atStart = { position: { x: 18, y: 8 } };
@@ -102,7 +105,7 @@ try {
           const reply = card(last).locator(`#reply-${last}-writing-body`);
           await reply.waitFor();
           assert.equal(await card(last).getAttribute('data-whole'), null, `${id}: the reply opened before the endpoint source painted`);
-          releases.get(last)();
+          await retryEnd(last);
           for (const [message, label] of [[first, 'First'], [last, 'Last']]) {
             await header(message).scrollIntoViewIfNeeded();
             await words(message).getByText(`${label} paragraph 74 for the workshop.`, { exact: true }).waitFor();
@@ -210,6 +213,9 @@ try {
           const formerEnd = await geometry(last);
           assert.equal(formerEnd.endpoint, null, id);
           assert.ok(formerEnd.overflow > 100, `${id}: the former end uses the middle-card cap`);
+          assert.equal(await card(last).getAttribute('data-full'), null, `${id}: retry did not leave a manual expansion`);
+          assert.equal(await words(last).getByText('Last paragraph 74 for the workshop.', { exact: true }).count(), 1,
+            `${id}: the former end keeps its loaded source`);
           if (phone) assert.ok(formerEnd.height <= phoneCap + 2, JSON.stringify({ formerEnd, phoneCap }));
 
           const bylineTopic = `${topic}-byline`;

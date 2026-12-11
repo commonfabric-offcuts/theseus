@@ -115,6 +115,8 @@ export class CardScroll {
   }
   async showFull(card, item, current = () => true) {
     if (!card || !item) return false;
+    // Retrying an end card fills its source while keeping the cap it needs as a middle card.
+    if (item.preview && this.ends.get(card)?.retry) return this.inWindow(card, item, current);
     // Keep the excerpt and the action available if the source cannot load.
     const body = item.preview ? await this.whole(item.id, 'foreground') : item.body;
     if (!card.isConnected || !current()) return false;
@@ -237,6 +239,8 @@ export class CardScroll {
         card.addEventListener('scroll', () => edges(card), { passive: true });
         const cue = card.querySelector(':scope > .message-preview-cue');
         if (cue) cue.textContent = SCROLL_CUE;
+        const endpoint = this.ends.get(card);
+        if (endpoint) endpoint.retry = false;
         card.dataset.whole = 'shown'; this.changed(card, item);
       };
       if (end) this.hold(paint);
