@@ -54,10 +54,13 @@ backup reports its bundle directory identity and `snapshot_at_ms`, the time
 the SQLite copy completed, separately from the manifest.
 Ready backup media first try a Darwin copy-on-write clone from the verified
 source descriptor, then fall back to the exclusive independent byte copy if
-the clone is unavailable or fails. Both paths verify size/hash, stable source
-identity and durable completion before the manifest. Clones use distinct inodes;
-later writes do not cross between source and bundle. Restore still uses byte
-copies.
+the clone is unavailable or fails. Both paths verify the size, hash and stable
+source identity. Clones use distinct inodes with shared data blocks, so later
+writes do not cross between source and bundle. A fallback copy uses `fsync` to
+send its data to the destination drive. After all media copies, the backup's
+database `F_FULLFSYNC` flushes the destination drive for the batch. The directory
+and manifest flushes still protect publication of the complete bundle. Restore
+uses independent byte copies with individual full flushes.
 Initial source commits can continue, and any changed commit identity requires a
 fresh backup before normal cutover.
 
@@ -129,9 +132,10 @@ dead owner. Fixed mismatch/refusal codes describe known observations;
 Callers retain the full request and inspect before choosing a new attempt.
 Never delete a candidate because a return or subsequent profile save failed.
 
-Durability here requires checked Darwin `F_FULLFSYNC`, including directories;
-there is no fsync/barrier fallback. The allocated probe showed syscall support
-on device 16777229. Injection and process-exit tests establish ordering and
+Durability here requires checked Darwin `F_FULLFSYNC`, including directories.
+A fallback media copy's `fsync` is followed by the batch's checked full flush.
+The allocated probe showed syscall support on device 16777229. Injection and
+process-exit tests establish ordering and
 reconciliation, not physical power-loss survival or drive firmware behavior.
 Ordinary initial-authority/media/profile durability code is unchanged. Same-user
 writers that ignore the stable claim lock and hostile replacement/corruption
