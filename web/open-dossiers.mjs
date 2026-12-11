@@ -12,6 +12,7 @@ import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
 import { flashAttention, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
+import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
@@ -67,8 +68,8 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
-    focusKept, headerVisible, quietDossier, currentChanged, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, doc, win });
+    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, doc, win });
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
@@ -80,6 +81,16 @@ export class OpenDossiers {
     this.countAt = -1;
     this.epoch = 0;
     this.media = win.matchMedia('(max-width: 760px)');
+    this.desktopPointer = win.matchMedia('(any-pointer: fine)');
+    this.pointerListeners = new AbortController();
+    const gesture = { signal: this.pointerListeners.signal, capture: true };
+    doc.addEventListener('pointermove', event => this.movePointerSwipe(event), gesture);
+    doc.addEventListener('pointerup', event => this.endPointerSwipe(event), gesture);
+    doc.addEventListener('pointercancel', event => this.endPointerSwipe(event), gesture);
+    doc.addEventListener('lostpointercapture', event => {
+      if (this.pointerSwipe?.row === event.target) this.endPointerSwipe(event);
+    }, gesture);
+    win.addEventListener('blur', () => this.cancelPointerSwipe(), { signal: this.pointerListeners.signal });
     this.projectWait = projectWait;
     this.button = element(doc, 'button', 'open-dossiers-count');
     this.button.id = 'open-dossiers-count';
@@ -116,6 +127,12 @@ export class OpenDossiers {
     };
     this.onKey = event => {
       if (this.keptSwipe) this.keptSwipe.focus = false;
+      if (event.key === 'Escape' && this.pointerSwipe?.dragged) {
+        this.cancelPointerSwipe();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
       if (event.key === 'Escape' && this.finishWheel(false, true)) {
         event.preventDefault();
         return;
@@ -169,7 +186,10 @@ export class OpenDossiers {
       else this.ringRailDossier(null);
     };
     this.onResize = () => { this.watchSections(); if (this.popup.open && !this.media.matches) this.position(); };
-    this.onMedia = () => { if (this.popup.open) this.close(true); };
+    this.onMedia = () => {
+      this.cancelPointerSwipe();
+      if (this.popup.open) this.close(true);
+    };
     doc.addEventListener('pointerdown', this.onPointer, true);
     doc.addEventListener('keydown', this.onKey, true);
     doc.addEventListener('keydown', this.onEscape);
@@ -848,45 +868,105 @@ export class OpenDossiers {
       };
       return act;
     }, across => across !== 0, { suppressShortClick: true });
-    let press = null, swiped = false;
-    box.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.pointerType === 'touch') return;
-      swiped = false;
-      const row = this.keptRow(event.target);
-      press = row && event.button === 0 && !this.editorsOwnInput(event.target) ?
-        { row, id: event.pointerId, x: event.clientX, y: event.clientY } : null;
-    });
-    box.addEventListener('pointermove', event => {
-      if (press?.id !== event.pointerId || press.dragged) return;
-      const horizontal = Math.abs(event.clientX - press.x), vertical = Math.abs(event.clientY - press.y);
-      if (horizontal <= 8 || horizontal <= vertical || vertical >= 40) return;
-      press.dragged = true;
-      if (!press.row.hasPointerCapture(press.id)) press.row.setPointerCapture(press.id);
-    });
-    box.addEventListener('pointerup', event => {
-      const start = press;
-      if (start?.id !== event.pointerId) return;
-      press = null;
-      const across = event.clientX - start.x;
-      // A short, reversed or cancelled drag can still produce a browser click.
-      swiped = start.dragged || Math.abs(across) > 8 && Math.abs(across) > Math.abs(event.clientY - start.y);
-      if (Math.abs(across) < 80 || Math.abs(event.clientY - start.y) > 40 ||
-          !this.keptRow(start.row) || this.editorsOwnInput(event.target)) return;
-      if (across < 0) this.land(start.row).catch(this.failed);
-      else flashKeptRow(start.row);
-    });
-    box.addEventListener('pointercancel', event => {
-      if (press?.id !== event.pointerId) return;
-      swiped = press.dragged;
-      press = null;
-    });
+    box.addEventListener('pointerdown', event => this.startPointerSwipe(box, event));
     box.addEventListener('click', event => {
-      if (!swiped || event.detail === 0) return;
-      swiped = false;
+      if (this.swipedBox !== box || !event.detail) return;
+      this.swipedBox = null;
       event.preventDefault();
       event.stopPropagation();
     }, true);
-    return cancelSwipe;
+    return () => {
+      cancelSwipe();
+      if (this.pointerSwipe?.box === box) this.cancelPointerSwipe();
+    };
+  }
+
+  startPointerSwipe(box, event) {
+    if (!event.isPrimary || event.pointerType === 'touch') return;
+    this.cancelPointerSwipe();
+    this.swipedBox = null;
+    const row = event.target.closest(ROW);
+    const projection = row && this.rowProjection(row);
+    if (event.button !== 0 || !projection || !this.readCurrent() || this.editorsOwnInput(event.target)) return;
+    const surface = this.popup.contains(row) ? this.popup : this.rail?.part.details;
+    const tear = Boolean(surface && this.canTear());
+    if (!tear && !projection.kept) return;
+    const bounds = row.getBoundingClientRect();
+    this.pointerSwipe = {
+      box, row, surface, tear, id: event.pointerId, x: event.clientX, y: event.clientY, epoch: this.epoch,
+      grabX: Math.min(event.clientX - bounds.left, 180), grabY: event.clientY - bounds.top,
+    };
+  }
+
+  canTear() {
+    return this.tearLayer?.isConnected && this.openWindow && !this.media.matches && this.desktopPointer.matches &&
+      !this.doc.documentElement.hasAttribute('data-touch-card-tools');
+  }
+
+  movePointerSwipe(event) {
+    const swipe = this.pointerSwipe;
+    if (swipe?.id !== event.pointerId) return;
+    if (!swipe.row.getClientRects().length || !this.readCurrent() || !this.rowProjection(swipe.row)) {
+      this.cancelPointerSwipe();
+      return;
+    }
+    const dx = event.clientX - swipe.x, dy = event.clientY - swipe.y;
+    if (!swipe.dragged) {
+      const moved = swipe.tear ? Math.hypot(dx, dy) > 6 :
+        Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) && Math.abs(dy) < 40;
+      if (!moved) return;
+      swipe.dragged = true;
+      this.win.getSelection()?.removeAllRanges();
+      this.activeMenu?.close(false);
+      swipe.row.setPointerCapture(event.pointerId);
+    }
+    if (swipe.tear && this.canTear()) {
+      const point = tearPoint(event, swipe);
+      const outside = outsideTearBounds(swipe.surface.getBoundingClientRect(), point);
+      if (outside && !swipe.ghost) {
+        swipe.ghost = element(this.doc, 'div', 'dock-drag-ghost');
+        swipe.ghost.setAttribute('aria-hidden', 'true');
+        swipe.ghost.textContent = this.rowProjection(swipe.row).title;
+        this.tearLayer.append(swipe.ghost);
+      }
+      if (swipe.ghost) {
+        swipe.ghost.hidden = !outside;
+        if (outside) moveTearGhost(this.tearLayer, swipe.ghost, point);
+      }
+    }
+    event.preventDefault();
+  }
+
+  cancelPointerSwipe() {
+    const swipe = this.pointerSwipe;
+    if (!swipe) return;
+    this.pointerSwipe = null;
+    swipe.ghost?.remove();
+    if (!swipe.dragged) return;
+    this.swipedBox = swipe.box;
+    if (swipe.row.hasPointerCapture(swipe.id)) swipe.row.releasePointerCapture(swipe.id);
+  }
+
+  endPointerSwipe(event) {
+    const swipe = this.pointerSwipe;
+    if (swipe?.id !== event.pointerId) return;
+    this.cancelPointerSwipe();
+    if (event.type !== 'pointerup' || !swipe.dragged || !this.readCurrent() ||
+        !swipe.row.getClientRects().length || this.editorsOwnInput(swipe.row)) return;
+
+    const point = tearPoint(event, swipe);
+    if (swipe.tear && this.canTear() && outsideTearBounds(swipe.surface.getBoundingClientRect(), point)) {
+      const root = swipe.row.dataset.openDossier;
+      const current = () => this.epoch === swipe.epoch && this.readCurrent() && this.canTear() &&
+        Boolean(swipe.row.getClientRects().length && this.rowProjection(swipe.row)?.root_id === root);
+      if (current()) Promise.resolve(this.openWindow(root, point, swipe.row, current)).catch(this.failed);
+      return;
+    }
+
+    const across = event.clientX - swipe.x;
+    if (Math.abs(across) < 80 || Math.abs(event.clientY - swipe.y) > 40 || !this.keptRow(swipe.row)) return;
+    if (across < 0) this.land(swipe.row).catch(this.failed);
+    else flashKeptRow(swipe.row);
   }
 
   showUndo(words, undo, { label = 'Undo ⌘Z', persistent = false, dossierTitle,
@@ -1166,6 +1246,7 @@ export class OpenDossiers {
 
   dispose() {
     this.clear();
+    this.pointerListeners.abort();
     this.observer?.disconnect();
     this.said.remove();
     this.rail?.list.below.dispose();

@@ -6798,6 +6798,18 @@ function dossierHeaderVisible(root) {
   return !popup || rect.right <= popup.left || rect.left >= popup.right || rect.bottom <= popup.top || rect.top >= popup.bottom;
 }
 
+async function openDockDossierWindow(root, point, opener, still) {
+  const windows = messageWindows, gesture = readingGesture;
+  const current = () => still() && gesture === readingGesture && windows === messageWindows && windows?.current();
+  if (!current()) return;
+  if (!feedMessages().has(root)) {
+    const loaded = await loadDossierMembers(root, null, null, current, { keepPage: true });
+    if (!current()) return;
+    if (!loaded) throw Error('This dossier is unavailable or has moved.');
+  }
+  windows.openDossierFromDock(root, point, opener);
+}
+
 async function jumpOpenDossier(root, still = () => true) {
   const serial = ++landingSerial;
   const current = () => canReadOpenDossiers() && landingSerial === serial && still();
@@ -8173,6 +8185,7 @@ async function initialize() {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
       currentChanged: root => forYouWindow?.setCurrent(root),
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
       trash: trashOpenDossier,

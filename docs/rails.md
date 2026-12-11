@@ -425,6 +425,12 @@ Press it to bring the first of those rows into view. After the last loaded
 row, **Show N more** gives the number still to load. If only that button is
 below the edge, the cue scrolls to it. The heading gives the total.
 
+On desktop, drag a Dock row outside its rail section or title pop-up. A
+small window outline follows the pointer outside. Drop it to open the
+dossier's window at that point. The row keeps its feed or closed state.
+A release back inside uses the row's usual swipe, Escape cancels, and touch
+uses the existing swipe. The window opens the same dossier as its ⧉ control.
+
 ## Moving in place
 
 Each page is one run of `app.mjs`, which keeps its state in its module. A move
