@@ -132,7 +132,7 @@ try {
       else {
         await card(middle).hover({ position: { x: 45, y: 26 } });
         assert.deepEqual(await toolbar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act)),
-          ['thumb', 'reply', 'more']);
+          ['thumb', 'reply', 'keep', 'more']);
         await toolbar.getByRole('button', { name: 'More for this message' }).focus();
         const visited = [];
         for (let index = 0; index < 12; index++) {
@@ -199,7 +199,7 @@ try {
         }
         await card(own).hover({ position: { x: 45, y: 26 } });
         assert.deepEqual(await toolbar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act)),
-          ['edit', 'more']);
+          ['edit', 'keep', 'more']);
         if (colorScheme === 'light') {
           // Keep the desktop's fine-pointer media queries while sending a finger press.
           const tool = pop(own);
