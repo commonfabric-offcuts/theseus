@@ -301,7 +301,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   font-variant-caps: all-small-caps;
 }
 .highlight-palette-swatches { display: flex; align-items: center; }
-:root .rail-foot .look-switch.look-switch .highlight-swatch {
+:root .rail-foot .look-switch.look-switch button.highlight-swatch {
   display: grid;
   place-items: center;
   width: 20px;

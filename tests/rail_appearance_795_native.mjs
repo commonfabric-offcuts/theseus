@@ -101,6 +101,7 @@ async function measure(page) {
       label: foot.querySelector('.highlight-palette-label').textContent,
       order: [...foot.querySelectorAll('div[data-switch], span[data-switch]')].slice(0, 4).map(el => el.dataset.switch),
       selected: swatches.findIndex(el => el.getAttribute('aria-pressed') === 'true'),
+      swatchesUnpainted: swatches.every(el => getComputedStyle(el).backgroundColor === 'rgba(0, 0, 0, 0)'),
       palette: swatches.map(el => [el.dataset.highlight, getComputedStyle(el, '::before').backgroundColor]),
       geometry: [swatches[0].offsetWidth, getComputedStyle(swatches[0], '::before').width,
         getComputedStyle(swatches.find(el => el.getAttribute('aria-pressed') === 'true'), '::before').outlineWidth,
@@ -188,6 +189,7 @@ try {
                     const picked = await measure(page);
                     const [name, hex] = options[index];
                     assert.equal(picked.selected, index);
+                    assert.ok(picked.swatchesUnpainted, label + ' swatch buttons stay transparent');
                     assert.equal(picked.highlight, hex);
                     assert.equal(picked.ink, name === 'red' ? '#fff' : '#1b1404');
                     assert.match(picked.text, /^#[0-9a-f]{6}$/);
@@ -244,6 +246,7 @@ try {
               }
             }
           }
+          await setting(page, 'highlight').screenshot({ path: join(output, label + '-swatches.png') });
           await page.locator('.rail-foot').screenshot({ path: join(output, label + '-black-soft.png') });
           await page.screenshot({ path: join(output, label + '-black-soft-viewport.png') });
           await click(select(page, 'look', 'paper'));
