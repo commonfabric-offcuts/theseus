@@ -176,11 +176,20 @@ export class MessageWindows {
         continue;
       }
       if (saved.dossier === true) {
-        if (this.earlier(saved.id) !== null && !this.findCover(saved.id)) {
-          try { await this.load({ id: saved.id, dossier: saved.id, current }); }
-          catch { /* Keep a saved window available when its dossier returns to the list. */ }
+        let cursor = this.earlier(saved.id);
+        while (cursor !== null && !this.findCover(saved.id)) {
+          try {
+            if (!await this.load({ id: saved.id, dossier: saved.id, cursor, current })) break;
+          } catch {
+            // Keep the saved window available when its dossier returns to the list.
+            break;
+          }
           if (!current()) return;
+          const next = this.earlier(saved.id);
+          if (next !== null && !(next < (cursor ?? Infinity))) break;
+          cursor = next;
         }
+        if (!current()) return;
         if (!this.openLoadedDossier(saved.id, { saved, focus: false })) this.unrestored.set(dossierKey(saved.id), saved);
         continue;
       }

@@ -931,7 +931,10 @@ The dossier's title bar puts its tools beside the tab, in this order:
 - Pop out opens a covered dossier in its cover window. A coverless dossier
   offers Pop out when all its messages are loaded. Its window puts the first
   message above the Record and new replies, including messages joined into
-  the dossier. As with the card's Pop out, a finger press hides the tool,
+  the dossier. When restoring a saved whole coverless window, load the
+  earlier pages for that dossier until all of its messages are loaded. Stop
+  when access changes or the paging cursor stops advancing. As with the card's
+  Pop out, a finger press hides the tool,
   and mouse or keyboard use restores it on desktop.
 - ⋯: the menu a right-click on the first message gives, opened under it.
   Item1091 gives it the same message palette: marks, action rows, separate

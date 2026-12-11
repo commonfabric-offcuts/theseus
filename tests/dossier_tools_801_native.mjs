@@ -250,6 +250,26 @@ try {
         committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.join',
           message_id: member, operation_id: '817-split-note', args: { into: null } }));
         await windowEntry(member).waitFor({ state: 'detached' });
+
+        // The saved whole window was opened with every member loaded. Let it
+        // grow so reopening the topic needs more than one 30-message read.
+        const more = [];
+        for (let index = 0; index < 42; index++) {
+          more.push(await post('817-growth-' + index, agent, 'Registration reply ' + index, plain));
+        }
+        await windowEntry(more.at(-1)).waitFor({ state: 'attached' });
+        const restoredPages = [];
+        page.on('request', request => {
+          if (!request.url().endsWith('/api/view') || !request.postData()) return;
+          const view = request.postDataJSON();
+          if (view.name === 'topic_messages' && view.args.dossier_id === plain && view.args.limit === 30)
+            restoredPages.push(view.args.cursor);
+        });
+        await page.reload();
+        await windowEntry(latest).waitFor({ state: 'attached' });
+        await windowEntry(more.at(-1)).waitFor({ state: 'attached' });
+        assert.ok(restoredPages.length >= 2, 'restoring the whole window reads more than one page');
+        assert.equal(new Set(restoredPages).size, restoredPages.length, 'each recovery cursor advances');
         await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await panel.waitFor({ state: 'detached' });
       }
