@@ -37,7 +37,8 @@ try {
   const listItem = 'Put the trays by the gate.';
   // Phone tables with five columns use the live scrollable table layout.
   // Keep the desktop fixture's two-column layout for the original guard.
-  const tableWords = Number(width) < 761
+  const columns = Number(width) < 761 ? 5 : 2;
+  const tableWords = columns === 5
     ? '| Work | Plan | Who | At | Done |\n| --- | --- | --- | --- | --- |\n| Seed | Gate | Lee | 6 | No |'
     : '| Work | Plan |\n| --- | --- |\n| Seeds | Six trays by Friday |';
   const words = sentence + '\n\n- ' + listItem + '\n\n' + tableWords;
@@ -80,6 +81,8 @@ try {
       assert.notEqual(await stack(neutral).getAttribute('data-color'), 'agent');
       const recolor = async hue => {
         const before = await cover(colored).elementHandle();
+        const folderFill = () => stack(colored).evaluate(node => getComputedStyle(node).backgroundColor);
+        const originalFill = await folderFill();
         try {
           const participant = page.locator(`#participants [data-topic-agent="${author}"]`);
           await participant.click({ button: 'right' });
@@ -87,7 +90,9 @@ try {
           await stack(colored).and(page.locator('.agent-' + hue)).waitFor();
           assert.equal(await cover(colored).evaluate((cover, previous) => cover === previous, before), true,
             'The existing cover repaints in place after recoloring');
-          report.recolors.push({ scheme, hue });
+          const changedFill = await folderFill();
+          assert.notEqual(changedFill, originalFill, 'The open dossier folder takes the newly selected color');
+          report.recolors.push({ scheme, hue, originalFill, changedFill });
         } finally {
           await before.dispose();
         }
@@ -147,7 +152,9 @@ try {
       const row = surface => surface.locator('tbody > tr').first();
       const table = async surface => {
         const line = row(surface);
-        const last = line.locator('td').last();
+        const cells = line.locator('td');
+        assert.equal(await cells.count(), columns);
+        const last = cells.last();
         await place(last);
         const before = await line.boundingBox();
         // The palette probe starts with no keyboard control owning Return.
