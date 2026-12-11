@@ -631,16 +631,6 @@ def compose_source(config, commit, path=release_check.COMPOSE):
     return shown.stdout.encode("utf-8")
 
 
-def bounded_compose_source(config, commit):
-    if not isinstance(commit, str) or not release_check.COMMIT.fullmatch(commit):
-        raise known_reds_check.Refused("Compose evidence does not name a source commit")
-    path = "tools/compose-parts.json"
-    listed = run(["git", "-C", str(config.live), "ls-tree", "--name-only", commit, "--", path])
-    if listed.returncode:
-        raise known_reds_check.Refused("the Compose job plan at %s could not be read" % commit)
-    return path in listed.stdout.splitlines() and compose_receipts.bounded_at(compose_source(config, commit))
-
-
 def compose_tree(config, commit):
     """Resolve the tested tree by commit for original bounded browser receipts."""
     if not isinstance(commit, str) or not release_check.COMMIT.fullmatch(commit):
@@ -1240,7 +1230,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     known_reds_check.joined_compose_cases(report, Path(summary).parent, step,
                                                          expected_tree=compose_tree(config, report["commit"]),
                                                          read_source=partial(compose_source, config, report["commit"]))
-                elif "browser_part" in step or bounded_compose_source(config, report["commit"]):
+                elif "browser_part" in step or compose_receipts.bounded_at(compose_source(config, report["commit"])):
                     raise known_reds_check.Refused("current Compose requires the original bounded job receipts")
             except known_reds_check.Refused as refusal:
                 foreign.append(str(refusal))

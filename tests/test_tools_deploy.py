@@ -1767,8 +1767,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.assertEqual(self.records(), ["00-release-check"])
         reads = [call for call in host.calls if "rev-parse" not in call and not any(POLICY in part for part in call)]
         self.assertTrue(all(call[:3] == ["git", "-C", str(self.config.live)]
-                            and (call[3] == "show" and call[-1].endswith(":" + release_check.COMPOSE)
-                                 or call[3:5] == ["ls-tree", "--name-only"] and call[-1] == "tools/compose-parts.json")
+                            and call[3] == "show" and call[-1].endswith(":" + release_check.COMPOSE)
                             for call in reads), "read only the live HEAD, policy and Compose source before refusing")
         self.assertEqual(self.kills, [])
         written = self.evidence_of("00-release-check")
@@ -2022,8 +2021,6 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
     def test_composer_plan_at_tested_commit_requires_downloaded_parts(self):
         class WithBoundedCompose(FakeHost):
             def __call__(self, argv, **kwargs):
-                if argv[:1] == ["git"] and argv[3:] == ["ls-tree", "--name-only", SHA, "--", "tools/compose-parts.json"]:
-                    return subprocess.CompletedProcess(argv, 0, "tools/compose-parts.json\n", "")
                 if argv[:1] == ["git"] and argv[3:] == ["show", SHA + ":" + release_check.COMPOSE]:
                     return subprocess.CompletedProcess(argv, 0, "new URL('../tools/compose-parts.json', import.meta.url)", "")
                 return super().__call__(argv, **kwargs)
