@@ -1055,10 +1055,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   vertical-align: baseline;
 }
 .topic-header[data-topic-header-layout] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content max-content;
   align-items: last baseline;
   > #topic-title { min-inline-size: 0; max-inline-size: 100%; }
-  > :is(.open-dossiers-count, .topic-title-pencil) { flex: none; }
+  > .operator-writing-button { grid-column: 1 / -1; justify-self: start; }
+}
+.topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
+  padding-block-end: 8px;
 }
 :root {
   --topic-bar-height: 48px;
