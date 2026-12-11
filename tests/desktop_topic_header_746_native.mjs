@@ -52,7 +52,8 @@ try {
       const popover = bar.getByRole('dialog');
       const waiting = bar.locator('.topic-header-wait');
       await tabs.getByRole('tab', { name: 'Feed', selected: true }).waitFor();
-      await bar.locator('.topic-header-agent-count').filter({ hasText: /^14$/ }).waitFor();
+      await tabs.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
+      assert.equal(await bar.locator('.topic-header-agent-count').count(), 0);
       delayAttention = false;
       openingAttention.resolve();
       await page.locator('body[data-ready=true]').waitFor();

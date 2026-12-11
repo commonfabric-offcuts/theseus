@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, selected = '.'] = process.argv.slice(2);
+const [output, selected = '.', mode] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--topic-agents-730']);
 const fixture = fixtureControl(child);
@@ -63,10 +63,56 @@ try {
           const gallery = page.locator('.topic-agents-list .team-grid');
           const card = id => gallery.locator('[data-team-actor="' + id + '"]');
           const add = roster.getByRole('button', { name: 'Add Relay', exact: true });
-          const feed = page.getByRole('button', { name: '‹ Feed', exact: true });
+          const feed = page.getByRole('tab', { name: 'Feed', exact: true });
           const undo = page.locator('.topic-participation-undo').getByRole('button', { name: 'Undo', exact: true });
           await page.goto(origin + '/?topic=t1');
           await page.locator('body[data-ready=true]').waitFor();
+          if (mode === '--controls-only') {
+            await toggle.waitFor();
+            assert.equal(await toggle.locator('.topic-header-agent-count').count(), 0, 'the Agents tab has no count');
+            await page.getByRole('tab', { name: 'Agents', exact: true }).waitFor();
+            for (let visit = 0; visit < 2; visit++) {
+              await press(toggle);
+              await card('agent-a').waitFor();
+              assert.equal(await page.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
+              const controls = page.locator('.topic-agents-list .topic-agents-controls');
+              assert.deepEqual(await controls.evaluate(row => {
+                const { borderBlockEndWidth, marginBlockEnd } = getComputedStyle(row);
+                return { height: row.getBoundingClientRect().height, borderBlockEndWidth, marginBlockEnd };
+              }), { height: 0, borderBlockEndWidth: '0px', marginBlockEnd: '0px' });
+              if (visit === 0) await page.screenshot({ path: join(output, name + '-controls.png') });
+
+              const agent = card('agent-a').locator('button[data-team-action=agent]');
+              await press(agent);
+              const day = page.locator('[data-agent-view=agent-a]');
+              await day.waitFor();
+              await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+              await agent.and(page.locator(':focus')).waitFor();
+              await press(feed);
+              await page.locator('#messages').waitFor();
+            }
+            const source = await fixture.control({ method: 'topic-author-post' });
+            await page.waitForLoadState('networkidle');
+            await page.goto(origin + '/?topic=t1&land=only&message=' + source.message);
+            const message = page.locator(`#messages .message-card[data-id="${source.message}"]`);
+            const author = message.locator('.author-name');
+            await author.waitFor();
+            await press(author);
+            const day = page.locator('[data-agent-view=agent-a]');
+            await day.waitFor();
+            assert.equal(await day.getByRole('button', { name: '‹ Feed', exact: true }).count(), 0);
+            await toggle.and(page.locator(':focus')).waitFor();
+            await press(feed);
+            await message.and(page.locator(':focus')).waitFor();
+
+            await page.waitForLoadState('networkidle');
+            await page.goto(origin + '/?conversation=w1&member=agent-a');
+            await press(day.getByRole('button', { name: '‹ Team', exact: true }));
+            await page.waitForURL(url => url.searchParams.get('team') === 'w1');
+            assert.deepEqual(errors, []);
+            report.passed = true;
+            continue;
+          }
           assert.ok((await page.locator('#topic-title').textContent()).length > 300);
           const visitorPill = titlePeople.locator('[data-topic-team=relay]');
           await visitorPill.waitFor();
