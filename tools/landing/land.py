@@ -56,9 +56,12 @@ def read_merge(merge):
 def remote_base():
     return github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0]
 
-def item(name):
-    raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
-    return json.JSONDecoder().raw_decode(raw)[0]['item']
+def item(name, *, with_digest=False):
+    raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])])
+    payload = raw.encode('utf-8')
+    (OUT/name).write_bytes(payload)
+    observed = json.JSONDecoder().raw_decode(raw)[0]['item']
+    return (observed, hashlib.sha256(payload).hexdigest()) if with_digest else observed
 
 def require_offer(observed):
     if KIND != 'ordinary':
@@ -77,7 +80,7 @@ def require_free_group_gate(observed):
 def before_merge(attempt):
     global pair_offer_message, group_offer, review_snapshot
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
-    observed = item(receipt)
+    observed, receipt_digest = item(receipt, with_digest=True)
     if GROUP_ORDINARY:
         pr = read_pr()
         if ((pr['number'], pr['state'], pr['headRefOid'], pr['baseRefName'], pr['baseRefOid'])
@@ -112,7 +115,7 @@ def before_merge(attempt):
         pair_offer_message = observed['piece']['landing_offer']['message_id']
         return authority, pair_offer_message
     if KIND == 'ordinary' and len(ITEMS) == 1:
-        review_snapshot = {'file': receipt, 'sha256': hashlib.sha256((OUT / receipt).read_bytes()).hexdigest()}
+        review_snapshot = {'file': receipt, 'sha256': receipt_digest}
     return authority
 
 def stage(name, argv):

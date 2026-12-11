@@ -295,6 +295,7 @@ class VerifyPublishedRelease(unittest.TestCase):
     def test_single_premerge_offer_can_already_bind_the_exact_carry_review(self):
         folder, spec, _ = self.resolved_single()
         spec.pop('carry_review')
+        spec.pop('kind')
         self.write(folder / 'SPEC.json', spec)
         self.messages['m-frozen']['body'] = f"(codex) ship — item 498, round 2 at {spec['source']}"
         receipt = self.verify(folder)
