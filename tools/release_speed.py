@@ -61,7 +61,9 @@ def prepare_seeds(seeds, browser, live, next_, seed_archives, *, base, candidate
         capture = seeds.base if side == "base" else seeds.candidate
         started = monotonic()
         bundle = None
-        if qualify or (not retain and capture.is_file()):
+        # A timing confirmation can decide the release. Until the recipe
+        # qualifies, only the separate observational comparison may copy.
+        if qualify or (reuse and not retain and capture.is_file()):
             bundle = capture
         elif reuse and (side == "base" or same_inputs):
             bundle = seeds.latest

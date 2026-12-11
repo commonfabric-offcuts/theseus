@@ -521,6 +521,11 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                                                      reuse=True, retain=False)
                 self.assertEqual(runs, [(live, True), (next_, True)])
                 self.assertEqual(repeat["boards"]["candidate"]["source"], "captured")
+                runs.clear()
+                trial = release_speed.prepare_seeds(seeds, root / "unqualified", live, next_, core, **check,
+                                                    reuse=False, retain=False)
+                self.assertEqual(runs, [(live, False), (next_, False)])
+                self.assertEqual([side["action"] for side in trial["boards"].values()], ["seeded", "seeded"])
 
     def test_an_optional_qualification_failure_keeps_the_completed_first_pair(self):
         check = next(d for d in speed_checks.definitions() if d["check_id"] == "speed-window-card")

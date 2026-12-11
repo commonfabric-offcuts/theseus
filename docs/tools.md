@@ -810,8 +810,9 @@ independent copies of their staged snapshots. The speed timing floor applies
 in both directions against the fresh samples. The ordinary release
 comparison still evaluates read counts. A verified ship records a successful
 qualification for the next landing. After qualification, both sides may copy
-the retained seed when their seed inputs match. Confirmation can reuse
-snapshots staged in the first comparison, including after a Core change.
+the retained seed when their seed inputs match. Confirmation for a qualified
+recipe can reuse snapshots staged in the first comparison, including after a
+Core change.
 Qualification and retention apply to recorded releases with a paired speed
 check. Set the optional config key after installing and verifying the guard
 that supports it. Remove it before reverting to an older guard or to return
