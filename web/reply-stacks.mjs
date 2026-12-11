@@ -580,11 +580,11 @@ export function onEarlierRow(entry, target) {
 // earlier message's row shows whole in place, for this visit, recording
 // nothing (item 476). Answers whether the click was the row's.
 export function foldedClick(list, entry, event) {
-  if (!entry) return false;
-  const state = stackState(list), id = entry.dataset.id;
+  if (!entry || event?.target?.closest?.('.message-window-header')) return false;
+  const state = stackState(list), id = entry.dataset.id, floating = 'floatingEntry' in entry.dataset;
   if (onEarlierRow(entry, event?.target) && state.earlierRows.has(id)) { state.whole.add(id); state.again(); return true; }
-  if (cardIn(entry).dataset.folded !== 'true' || !state.folded.has(id)) return false;
-  if (state.contextRows.has(id) || state.recordRows.has(id)) { state.peeked.add(id); state.again(); return true; }
+  if (cardIn(entry).dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  if (!floating && (state.contextRows.has(id) || state.recordRows.has(id))) { state.peeked.add(id); state.again(); return true; }
   state.on?.unfold?.(id);
   return true;
 }
@@ -1663,21 +1663,31 @@ export function paintRecordEmoji(row, item, nameOf) {
 }
 
 function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
+  const floating = 'floatingEntry' in entry.dataset;
   if (context || record) entry.dataset.stackContext = 'true';
-  else delete entry.dataset.stackContext;
+  else if (!floating) delete entry.dataset.stackContext;
   const card = cardIn(entry);
-  if (!folded) { foldedRows.get(card)?.remove(); if (card.dataset.folded) card.dataset.folded = 'false'; return; }
-  let row = foldedRows.get(card);
-  if (!row) {
-    row = element(doc, 'span', 'message-folded');
-    row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'), element(doc, 'span', 'folded-cue', 'Folded'));
-    foldedRows.set(card, row);
+  try {
+    if (!folded) { foldedRows.get(card)?.remove(); if (card.dataset.folded) card.dataset.folded = 'false'; return; }
+    let row = foldedRows.get(card);
+    if (!row) {
+      row = element(doc, 'span', 'message-folded');
+      row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'), element(doc, 'span', 'folded-cue', 'Folded'));
+      foldedRows.set(card, row);
+    }
+    if (floating) row.firstElementChild?.classList.remove('sr-only');
+    row.classList.toggle('stack-record-row', Boolean(record));
+    paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
+    const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
+    if (at !== row) card.insertBefore(row, at);
+    card.dataset.folded = 'true';
+  } finally {
+    if (floating) placeReplyMarker(entry);
   }
-  row.classList.toggle('stack-record-row', Boolean(record));
-  paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
-  const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
-  if (at !== row) card.insertBefore(row, at);
-  card.dataset.folded = 'true';
+}
+
+export function paintFloatingFolded(entry, item, folded, options) {
+  paintFolded(entry, item, folded, options);
 }
 
 // Item 645: consecutive drawn folded rows share one visible sender name.
