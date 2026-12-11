@@ -3,12 +3,13 @@
 const boundaries = {
   '--rail': 'rail item 944 laptop light:',
   '--notebook': 'notebook item 644 390 light normal page:',
+  '--reading': 'reading dossier look overlaps visible cards by 12px',
 };
 
 export function nativeModePartition(mode, part, filter) {
   if (part === undefined) return null;
   if (!Object.hasOwn(boundaries, mode) || !['1', '2'].includes(part) || filter) {
-    throw Error('A Rail or Notebook browser part must be 1 or 2, without a case filter.');
+    throw Error('A split browser mode needs part 1 or 2, without a case filter.');
   }
   const boundary = boundaries[mode], inventory = [];
   let split = null;

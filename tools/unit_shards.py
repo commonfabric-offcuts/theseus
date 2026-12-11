@@ -437,8 +437,10 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
                 parents = check.git(root, 'rev-list', '--parents', '-n', '1', head)
                 if parents.returncode or parents.stdout.strip().split() != [head, base, pr_head]:
                     raise check.Refused('tested merge does not bind the event base and PR head')
-            scoped = ci_input_reads.pr_record(root, base, head)
-            why = scoped['why']
+            selection = ci_input_reads.pr_record(root, base, head)
+            why = selection['why']
+            if selection['not_run']:
+                scoped = selection
         except (check.Refused, ci_input_reads.Refused, OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError) as error:
             why = 'full run: scope unavailable: %s' % error
     native = scoped['steps'] if scoped is not None else ['native-' + step.name for step in check.NATIVE_STEPS]
