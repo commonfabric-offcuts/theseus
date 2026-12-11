@@ -26,7 +26,8 @@ try {
     assert.equal(offeredAgent.status, 'committed', JSON.stringify(offeredAgent));
     const browser = await engine.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
     try {
-      const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone });
+      const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone });
+      const page = await context.newPage();
       page.setDefaultTimeout(9000);
       const faults = [];
       page.on('pageerror', error => faults.push(error.message));
@@ -103,7 +104,7 @@ try {
       await familyLock.click();
       await paletteLock.click();
       await page.locator('#inline-save-state[data-save="saved"]').waitFor();
-      const restored = await page.context().newPage();
+      const restored = await context.newPage();
       const restoredError = error => faults.push(error.message);
       restored.on('pageerror', restoredError);
       try {
