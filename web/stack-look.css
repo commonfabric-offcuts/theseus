@@ -181,7 +181,7 @@
 .reply-stack:not(.only-new *)>.stack-toggle:hover{background:var(--stack-folder-deep)}
 .stack-toggle:focus-visible{outline:none}
 
-/* The title bar's glyphs (item 473): Reply to the first message, Move below More (or Bring back) and ⋯, at the right
+/* The title bar's glyphs: Reply to the latest message, Keep and ⋯, at the right
    of the title bar, inside the folder's right edge, on the paper beside the tab. Under a pointer that hovers they show
    while the dossier is under it, and are there to be found (invisible, not gone) as it crosses to them; by touch they
    show once the dossier is selected. The keys show them by reaching them, or by selecting the dossier or one of its
@@ -230,13 +230,13 @@
 /* By touch each glyph is 44px square. */
 @media(pointer:coarse){:root{--stack-tool-size:2.75rem}.reply-stack{--stack-tool-gap:0rem}}
 /* In a narrow column (a phone, or a window 760px or narrower, where the tab may reach 85% of the folder), Reply and
-   Move below More fold into ⋯, whose menu offers them first (reply-stacks.mjs): the paper beside a tab of that reach
+   Keep fold into ⋯ (reply-stacks.mjs): the paper beside a tab of that reach
    holds one glyph and its corner's curve, not three (three 44px glyphs and the curve need 146px, a 970px folder;
    three of a pointer's 28px, 106px, a 704px folder). Wider, the tab reaches 70% of the folder, and the three stand
    beside it. */
 @media(max-width:760px){
   .reply-stack{--stack-base-tools:1}
-  .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=aside]){display:none}
+  .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=keep]){display:none}
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,
@@ -1841,7 +1841,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-fold :is(.message-window-cue,.message-window-byline,.message-window-preview,.message-window-new:not(:empty)){display:block}
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
-  grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
+  position:relative;grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
   --message-window-gap:.45rem;
   display:flex;flex-direction:column;gap:var(--message-window-gap);overflow-wrap:anywhere;background:#080909
 }
@@ -1870,8 +1870,15 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 .message-window-body .message-card[data-whole=shown]>.message-preview-cue{display:none}
 .message-window-body .message-card>.message-preview.scroll-in-place{max-height:none;overflow:visible}
-[data-floating-entry] :is(.stack-head,.message-folded,.message-earlier),
-.message-window-body>.message-fold>.fold-line{display:none}
+[data-floating-entry] :is(.stack-head,.message-earlier),
+:is(.message-card[data-floating-entry],[data-floating-entry]>.message-card):not([data-folded=true])>.message-folded,
+.message-fold[data-floating-entry]>.fold-line{display:none}
+.message-fold[data-floating-entry]>.message-card{margin:0}
+.message-window-body>[data-floating-root] .starred-fold-feedback{position:sticky;inset-block-start:0;z-index:1}
+.message-window .message-card[data-folded=true]{min-height:2.35rem;align-items:center;padding:.3rem .85rem}
+.message-window-body .message-card[data-folded=true]>.message-author.message-window-header{display:flex!important}
+.message-window .message-card[data-folded=true]>.message-folded{align-items:center}
+.message-window .message-card[data-folded=true]>.message-folded>.folded-author{flex-shrink:0;max-inline-size:45%}
 .message-window-footer{grid-row:3;padding:.35rem .6rem .55rem;background:#080909;color:#eff2f2}
 .message-window[data-window-message]>.message-window-footer{border-block-start:1px solid #565b5c}
 .message-window-history{margin-bottom:.35rem}
@@ -2299,6 +2306,23 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
+:is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
+.for-you-link{
+  display:inline-grid;grid-template-columns:minmax(0,1fr);align-items:center;max-inline-size:100%;
+  margin:.12rem 0;vertical-align:middle;color:var(--ink);text-decoration:none;
+}
+.for-you-link-label{
+  box-sizing:border-box;min-block-size:1.45rem;padding:0 .42rem;
+  border:1px solid var(--line);border-radius:1rem;background:var(--soft);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font:600 .76rem/1.3rem ui-sans-serif,system-ui,sans-serif;
+}
+.for-you-link-strip{display:flex;flex-wrap:wrap;gap:.28rem;min-width:0}
+.for-you-link-label::before{content:"↗ "}
+.for-you-link:hover .for-you-link-label{background:var(--row-hover);text-decoration:underline}
+.for-you-link:focus-visible{outline:none}
+.for-you-link:focus-visible .for-you-link-label{outline:2px solid var(--focus);outline-offset:-2px}
+.for-you-sheet .for-you-link{min-inline-size:2.75rem;min-block-size:2.75rem}
 .for-you-footer,:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .for-you-window .for-you-list-row:not([data-release-item]) .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .for-you-sheet .for-you-pop{display:none}

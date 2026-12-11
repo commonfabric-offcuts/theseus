@@ -26,6 +26,13 @@ const NAME = 'lit-passage';
 const WORDS = ':scope > .message-preview';
 const LIST_ITEMS = ':scope > .md-list > .md-item';
 
+export function cardPassageWords(card, target) {
+  const element = target?.nodeType === 1 ? target : target?.parentElement;
+  const designWords = element?.closest?.('[data-designed-words]');
+  if (designWords && designWords.closest('.message-card') === card && designWords.getClientRects().length) return designWords;
+  return card?.querySelector(WORDS);
+}
+
 // A top-level list row, including a nested bullet's indentation, takes its
 // whole box. The Reader's offsets include the Markdown through the next
 // passage. A list inside a block quote belongs to the quote's passage.
@@ -70,7 +77,7 @@ export class FeedPassages {
   // host: the list of messages. lights(): whether Return on the lit message
   // would answer it now, so a passage may light (message-menu.mjs, returns).
   // entryOf(target): the entry a target is in.
-  constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = entry => cardIn(entry)?.querySelector(WORDS), highlight = NAME, fieldOf = words => words.parentElement }) {
+  constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = (entry, target) => cardPassageWords(cardIn(entry), target), highlight = NAME, fieldOf = words => words.parentElement }) {
     Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight, fieldOf });
     this.win = doc.defaultView;
     this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.tableLight = new LightTableRows();
@@ -242,10 +249,11 @@ export class FeedPassages {
   // Words selected wholly inside the entry's words: {start, end, text}, the
   // author's own words for them (as the Reader quotes a selection), or null.
   selected(entry) {
-    const words = this.wordsOf(entry), text = words && drawnText(words), selection = this.doc.getSelection();
-    if (text === undefined || !selection?.rangeCount || selection.isCollapsed) return null;
+    const selection = this.doc.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return null;
     const range = selection.getRangeAt(0);
-    if (!words.contains(range.startContainer) || !words.contains(range.endContainer)) return null;
+    const words = this.wordsOf(entry, range.startContainer), text = words && drawnText(words);
+    if (text === undefined || !words.contains(range.startContainer) || !words.contains(range.endContainer)) return null;
     const start = sourcePosition(range.startContainer, range.startOffset), end = sourcePosition(range.endContainer, range.endOffset, true);
     return start === null || end === null || end <= start ? null : { start, end, text: text.slice(start, end) };
   }
@@ -255,14 +263,16 @@ export class FeedPassages {
   // quote names, since its words come from the card (docs/message-edit.md).
   chosen(entry) {
     if (!entry) return null;
-    const words = this.wordsOf(entry), revision = words ? drawnRevision(words) : undefined;
+    const selection = this.doc.getSelection();
+    const start = selection?.rangeCount ? selection.getRangeAt(0).startContainer : undefined;
+    const words = this.wordsOf(entry, start), revision = words ? drawnRevision(words) : undefined;
     const selected = this.selected(entry);
     if (selected) return { ...selected, revision };
     if (!pointerLight(this.doc)) return null;
     const lit = this.lit;
     if (!lit || lit.entry !== entry || !lit.words.isConnected) return null;
     const text = drawnText(lit.words);
-    return text === undefined ? null : { start: lit.start, end: lit.end, text: text.slice(lit.start, lit.end), revision };
+    return text === undefined ? null : { start: lit.start, end: lit.end, text: text.slice(lit.start, lit.end), revision: drawnRevision(lit.words) };
   }
   // What ⌘C copies with no words selected: the lit passages' words, without
   // the whitespace at their end, which is no words (docs/topic-reading.md).

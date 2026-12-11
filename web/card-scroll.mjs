@@ -170,7 +170,9 @@ export class CardScroll {
 
   async expandCard(card, item, current, { readClass = 'background', height: feedHeight } = {}) {
     const preview = card.querySelector(':scope > .message-preview');
-    if (!preview?.getBoundingClientRect().height) return false;
+    const shown = () => card.dataset.designed && !Object.hasOwn(card.dataset, 'designedPlain')
+      ? card.querySelector(':scope > .designed-card') ?? preview : preview;
+    if (!preview || !shown()?.getBoundingClientRect().height) return false;
     const epoch = this.epochs.get(item.id);
     let body;
     try {
@@ -181,7 +183,7 @@ export class CardScroll {
         // leaving, hiding or editing it ends that claim before another read.
         const active = card.ownerDocument?.activeElement;
         if (readClass === 'foreground' || !isBusy(error) || !card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
-            !preview.getBoundingClientRect().height || card.dataset.full === 'shown' ||
+            !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown' ||
             active !== card && !card.contains(active)) throw error;
         body = await this.whole(item.id, 'foreground');
       }
@@ -202,7 +204,7 @@ export class CardScroll {
       // and its click to be over.
       if (this.press) await this.press.over();
       if (!card.isConnected || !current() || this.epochs.get(item.id) !== epoch ||
-          !preview.getBoundingClientRect().height || card.dataset.full === 'shown') return false;
+          !shown()?.getBoundingClientRect().height || card.dataset.full === 'shown') return false;
       // Lighting a preview fetches the full text. Keep the same Copy button
       // under keyboard focus until the reader leaves it.
       const active = preview.ownerDocument?.activeElement;
@@ -227,7 +229,7 @@ export class CardScroll {
       if (end && !feedHeight && view?.matchMedia?.('(pointer: coarse)').matches) {
         // The endpoint's excerpt can grow past the phone cap. Keep the same
         // limit as other cards underneath it, for when a reply takes its place.
-        const frame = Math.max(0, Math.ceil(height - preview.getBoundingClientRect().height));
+        const frame = Math.max(0, Math.ceil(height - shown().getBoundingClientRect().height));
         cap = `min(${cap}, calc(${frame}px + var(--card-excerpt-height, ${cap})))`;
       }
       const paint = () => {

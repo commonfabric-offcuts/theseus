@@ -693,14 +693,14 @@ opens the topic at the oldest message still unread for the reader
 topic list, pressing the rest of a row with an unread count makes that same
 landing (item 1174); without a count its opening behavior is unchanged. The
 right rail's pointer row keeps its existing opening behavior. The page reads
-in older pages of the topic as far as that message,
-however far up it is, and on to the first message of the dossier it is in, so
-the dossier is drawn whole rather than from the message; it opens the dossier,
-expands its earlier row as far as the message (docs/reply-stacks.md, "Earlier
-messages"), and brings it whole into view with the keys on it; on a phone the
-drawer closes first. Return on a topic row with an unread count makes the same
-landing, in either rail; without a count it opens the topic as before. The
-"More new below" button also brings the message whole into its open dossier.
+older topic pages as needed to reach the message and its dossier. In an open
+dossier the landing expands the earlier row as far as the message. In a closed
+dossier the landing shows just the target among the hidden messages and keeps
+the chevron and saved level closed (item 802, docs/reply-stacks.md, "Earlier
+messages"). The target comes into view whole with the keys on it. On a phone
+the drawer closes first. Return on a topic row with an unread count makes
+the same landing in either rail. The "More new below" button follows the same
+disclosure rules.
 These explicit reading acts capture the message's unread-mark revision before
 loading its older pages and clear only that revision once the card is shown,
 focused and on screen. A mark renewed while loading survives; a background

@@ -64,6 +64,18 @@ const render = (text, options = {}) => format.formatWords(new Element('span'), t
 const kinds = text => format.parseBlocks(text).map(block => block.kind);
 const webLinksOf = node => byTag(node, 'a').map(a => a.textContent);
 
+test('designed cards keep multiline Markdown spans around URL-only lines', () => {
+  const url = 'https://example.com/story';
+  const standalone = 'https://example.org/next';
+  for (const [mark, tag] of [['`', 'code'], ['**', 'strong']]) {
+    const span = mark + 'start\n' + url + '\nfinish' + mark;
+    const expected = byTag(render(span), tag)[0].textContent;
+    const { prose, links } = format.formatDesignedWords(span + '\n' + standalone, { doc });
+    assert.deepEqual(links.map(link => link.href), [standalone]);
+    assert.deepEqual(prose.flatMap(node => texts(byTag(node, tag))), [expected]);
+  }
+});
+
 test('78 table Light keeps exact Markdown row spans and copies rendered cells', () => {
   const header = '| Area | Owner |', first = '| **North** | A \\| B |', second = '| South | |', third = '| East | Mei |';
   const source = ['🌱 Prior words.', '', header, '| --- | --- |', first, second, third, '', 'After.'].join('\n');

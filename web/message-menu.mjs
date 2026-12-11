@@ -8,7 +8,7 @@ import { inlineStops, focusStop } from './message-controls.mjs';
 // own message, then 👍 (read and
 // understood), ✅ and 🚫 when the message asks the reader for a go-ahead,
 // Reply's glyph (the shared reply bar opens inside that message's card),
-// and ⋯, the message's menu (Copy
+// Ask for update on another agent's message, and ⋯, the message's menu (Copy
 // Link, Mark read or unread; docs/links.md), which a right-click on the message
 // opens too, where the pointer is (item 473: glyphs, each named, with its name
 // as its tooltip). Under the pointer a passage
@@ -44,6 +44,25 @@ import {renderMessagePalette} from './message-palette.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
+import { KEEP_DOSSIER } from './stack-menu-items.mjs';
+
+const BAR_MARGIN = 8;
+const BAR_COMPACT_WIDTH = 360;
+const BAR_OPTIONAL_ACTIONS = ['update', 'keep'];
+
+export function barMoreMenuItems(choices, { fromBar = false, overflow = [], keepShown = false } = {}) {
+  const activeOverflow = fromBar ? overflow : [];
+  const overflowKeys = activeOverflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
+  const hideKeep = fromBar && keepShown && !activeOverflow.includes('keep');
+  const leading = overflowKeys.flatMap(key => {
+    const choice = choices.find(each => each.key === key);
+    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
+  });
+  return [...leading, ...choices.filter(choice =>
+    choice.key !== 'Ask for update' &&
+    (!hideKeep || choice.key !== 'keep-dossier') &&
+    !overflowKeys.includes(choice.key))];
+}
 
 // How the page's last press was made, kept for the whole page past its moves
 // (in-place-navigation.mjs): the light a move makes afresh knows that a
@@ -80,6 +99,7 @@ export class MessageMenu {
   // expand(card, item): reads a cut-off card on in place. more(item, button):
   // the message's ⋯ menu, opened from the bar's ⋯ (openMessageMenu).
   // editChoice(item, card): the shared menu's current Edit descriptor, or none.
+  // updateChoice(item, card): the shared message update action and its state.
   // copy(item, words): puts the message's words on the clipboard, or the
   // words given, a passage of them (⌘C, copies). quote(id, card, chosen): the
   // Reader on it with chosen ({start, end, text} of its words) quoted.
@@ -87,9 +107,9 @@ export class MessageMenu {
   // Show full message does. The card's bottom row also offers a desktop pop-out.
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   // feedTop(): the top edge available below pinned topic controls.
-  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+  constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, updateChoice = () => null, expand = () => {}, copy = () => {},
+    clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, updateChoice, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -157,7 +177,8 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
-      if (event.target.closest?.('.message-changes-toggle')) return;
+      if (event.target.closest?.('.message-changes-toggle, .designed-card-toggle') ||
+          event.target.closest?.('.message-edit-history-button')?.closest('.message-card[data-designed]')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);
@@ -313,9 +334,12 @@ export class MessageMenu {
       yes: make('yes', '✅', 'Go ahead'),
       no: make('no', '🚫', "Don't"),
       reply: make('reply', '', 'Reply'),
+      update: make('update', '', 'Ask for update'),
+      keep: make('keep', '', KEEP_DOSSIER),
       more: make('more', '⋯', 'More for this message'),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
+    showGlyph(this.buttons.keep, 'dossier', doc);
     showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;
@@ -433,7 +457,22 @@ export class MessageMenu {
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
     this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
-    const { thumb, yes, no } = this.buttons;
+    const { thumb, yes, no, update } = this.buttons;
+    const choice = this.updateChoice?.(item, card);
+    const keep = Boolean(this.keepChoice && this.host.contains(card) && this.keepChoice(item));
+    const canUpdate = Boolean(choice);
+    if (this.barActions?.update !== canUpdate || this.barActions.keep !== keep) {
+      this.barActions = { update: canUpdate, keep };
+      this.barFit = null;
+    }
+    update.hidden = !canUpdate || Boolean(this.barFit?.overflow.includes('update'));
+    this.buttons.keep.hidden = !keep || Boolean(this.barFit?.overflow.includes('keep'));
+    if (choice) {
+      showGlyph(update, choice.glyph, this.doc);
+      const { pending, busy } = choice.state();
+      update.setAttribute('aria-disabled', String(pending || busy));
+      update.title = busy ? 'Requesting update' : pending ? 'Update requested' : choice.label;
+    }
     thumb.hidden = !mayThumb(item, this.viewer);
     const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
     const label = count ? `👍 ${count}` : '👍';
@@ -454,6 +493,7 @@ export class MessageMenu {
   // its light and keyboard actions. Only new shows messages outside the folder.
   barless(entry = this.lit) {
     const card = entry && cardIn(entry), section = card?.closest('.reply-stack');
+    if (card?.closest('.message-window') && card.dataset.folded === 'true') return true;
     if (!section || card.closest('.only-new')) return false;
     if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
     return card.classList.contains('stack-head-card') && section.dataset.headOpen === 'false';
@@ -481,11 +521,11 @@ export class MessageMenu {
     this.bar.style.visibility = feedTop && box.bottom <= feedTop ? 'hidden' : '';
     if (this.bar.style.visibility) return;
     const view = this.doc.documentElement.clientWidth;
-    const width = this.bar.offsetWidth, height = this.bar.offsetHeight;
+    const width = this.fitBar(view), height = this.bar.offsetHeight;
     // A bar taking more than half its card (on a phone, four buttons a finger wide) sits flush with the card's end,
     // so it reaches over as little of the card as it can: clear of the star after who wrote it (item 473).
     const inset = width > box.width / 2 ? 0 : 12;
-    let left = Math.max(8, Math.min(box.right - width - inset, view - width - 8));
+    let left = Math.max(BAR_MARGIN, Math.min(box.right - width - inset, view - width - BAR_MARGIN));
     const tab = this.lit.closest('.reply-stack')?.querySelector(':scope > [data-id] .stack-head, :scope > .stack-rename')?.getBoundingClientRect();
     const dockTop = feedTop + 4;
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
@@ -522,8 +562,28 @@ export class MessageMenu {
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }
+  // Only remeasure when the viewport or the painted controls changed.
+  fitBar(view) {
+    const measure = () => this.bar.getBoundingClientRect()?.width ?? this.bar.offsetWidth;
+    let width = measure();
+    if (!this.barActions || this.barFit && this.barFit.view === view && this.barFit.width === width) return width;
+    const offered = BAR_OPTIONAL_ACTIONS.filter(name => this.barActions[name]);
+    const overflow = [];
+    for (const name of offered) this.buttons[name].hidden = false;
+    width = measure();
+    for (const name of offered) {
+      if (view >= BAR_COMPACT_WIDTH && width <= view - 2 * BAR_MARGIN) break;
+      this.buttons[name].hidden = true;
+      overflow.push(name);
+      width = measure();
+    }
+    this.barFit = { view, width, overflow };
+    if (overflow.some(name => this.buttons[name] === this.doc.activeElement))
+      this.buttons.more.focus({ preventScroll: true });
+    return width;
+  }
   cardEntries() {
-    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]') ?? [])];
+    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
   paint() {
@@ -621,11 +681,22 @@ export class MessageMenu {
     const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
+    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.();
     if (name === 'edit') {
       const choice = this.editChoice?.(item, card);
       if (!choice) { this.paintBar(); return; }
       this.acted(item.id);
       return choice.act();
+    }
+    if (name === 'update') {
+      const choice = this.updateChoice?.(item, card);
+      if (!choice || this.barless(entry)) return;
+      const { pending, busy } = choice.state();
+      if (pending || busy) return;
+      this.acted(item.id);
+      const sent = choice.act();
+      this.paintBar();
+      return sent.finally(() => { if (this.lit === entry) this.paintBar(); });
     }
     this.acted(item.id);
     if (name === 'reply') return this.inlineReply(item.id, card);
