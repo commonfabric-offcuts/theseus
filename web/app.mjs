@@ -1,4 +1,4 @@
-import { payloadShipment, pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
+import { payloadShipment, pendingPayload, releasePayloadStage, retainWaitingRoots, visibleWaitTotal, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
@@ -4469,16 +4469,29 @@ function topicWithWaitCounts(current) {
   return current && counts ? { ...current, wait_counts: counts } : current;
 }
 
+function forYouDismissals() {
+  // The document carries these across topic moves within the same reader binding.
+  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
+  if (shell.forYouDismissals?.key !== key) shell.forYouDismissals = { key, items: new Map() };
+  return shell.forYouDismissals.items;
+}
+
+function topicForYouCount(record) {
+  const attention = views?.dossierPaging?.agentAttention;
+  return visibleWaitTotal(record.wait_counts, attention?.waiting_roots, forYouDismissals());
+}
+
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   const shown = topicWithWaitCounts(current);
-  forYouWindow?.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
+  const waiting = topicForYouCount(shown);
+  forYouWindow?.setTopic(shown.id, shown.title, waiting);
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
       paintBar: (record, canDone) => {
-        desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention);
-        phoneTopicWaits = waitTotal(record.wait_counts);
+        desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention, waiting);
+        phoneTopicWaits = waiting;
         paintPhoneForYou();
       } });
   const menu = $('topic-menu');
@@ -6516,15 +6529,20 @@ function paintDossierCounts(answer, paging) {
 }
 function paintAgentAttention(counts, paging, commit) {
   if (!counts?.unread_by_author || !counts?.waiting_by_author || commit < (paging.agentAttentionAt ?? -1)) return;
-  const previousWaits = paging.agentAttention?.waiting_by_author ?? {};
+  const previous = paging.agentAttention;
+  counts = retainWaitingRoots(previous, counts, commit === paging.agentAttentionAt);
+  const previousWaits = previous?.waiting_by_author ?? {};
   const waitsChanged = JSON.stringify(previousWaits) !== JSON.stringify(counts.waiting_by_author);
-  const previousHeading = paging.agentAttention?.wait_counts ?? topic?.wait_counts;
+  const previousHeading = previous?.wait_counts ?? topic?.wait_counts;
   const headingChanged = (waitTotal(previousHeading) > 0 || waitTotal(counts.wait_counts) > 0) &&
-    (paging.agentAttention?.first_ask_id !== counts.first_ask_id ||
+    (previous?.first_ask_id !== counts.first_ask_id ||
       JSON.stringify(previousHeading ?? null) !== JSON.stringify(counts.wait_counts ?? null));
+  const dismissed = forYouDismissals();
+  const countChanged = visibleWaitTotal(previousHeading, previous?.waiting_roots, dismissed) !==
+    visibleWaitTotal(counts.wait_counts, counts.waiting_roots, dismissed);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
-  if (topic && (headingChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
+  if (topic && (headingChanged || countChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
   if (topic && headingChanged) topicRail?.updateCurrent(topicWithWaitCounts(topic));
   for (const name of topicTeamNames.values()) {
     if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
@@ -6535,6 +6553,24 @@ function paintAgentAttention(counts, paging, commit) {
   }
   if (waitsChanged && topicAgents?.page?.answer) topicAgents.page.paint();
   if (waitsChanged) windowAgentCard?.paint();
+  refreshPendingWaitRoots(paging);
+}
+function refreshPendingWaitRoots(paging) {
+  const attention = paging.agentAttention;
+  const at = paging.agentAttentionAt, access = listAccessEpoch;
+  if (!paging.waitRootsReady || !waitTotal(attention?.wait_counts) ||
+      Array.isArray(attention.waiting_roots) || paging.waitRootsRequestedAt === at ||
+      !openDossierPage(paging, access)) return;
+  paging.waitRootsRequestedAt = at;
+  const pending = () => openDossierPage(paging, access) && paging.agentAttentionAt === at &&
+    !Array.isArray(paging.agentAttention?.waiting_roots);
+  void refreshDossierCounts()?.then(() => {
+    if (pending()) setTimeout(async () => {
+      if (!pending()) return;
+      await refreshDossierCounts();
+      if (pending()) paging.waitRootsRequestedAt = undefined;
+    }, 250);
+  });
 }
 function dossierWindow(paging) {
   if (!paging.hasEvicted) return null;
@@ -8304,7 +8340,7 @@ async function initialize() {
       if (!panel) return false;
       return await run(() => {
         const shown = topicWithWaitCounts(topic);
-        panel.setTopic(shown.id, shown.title, waitTotal(shown.wait_counts));
+        panel.setTopic(shown.id, shown.title, topicForYouCount(shown));
         return panel.openTopic(opener);
       }) === true;
     } : null,
@@ -9127,7 +9163,13 @@ async function initialize() {
   });
   sharedLinks.topicVersion = topic.version;
   const firstCardShown = messageAnswer.items?.length ? openTiming?.firstCard : null;
-  (firstCardShown ?? new Promise(resolve => requestAnimationFrame(resolve))).then(() => sharedLinks.start());
+  (firstCardShown ?? new Promise(resolve => requestAnimationFrame(resolve))).then(() => {
+    sharedLinks.start();
+    if (dossierPaging) {
+      dossierPaging.waitRootsReady = true;
+      refreshPendingWaitRoots(dossierPaging);
+    }
+  });
   readyRails(topic.workspace_id, { initialRoute: route,
     topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
@@ -10932,9 +10974,6 @@ async function openForYouWindow() {
   if (!current()) return;
   if (forYouWindow) return forYouWindow;
   const layer = $('message-windows'), composer = $('new-message-sheet');
-  // Dismissal is local to this document and reader, including in-place topic moves.
-  const key = JSON.stringify([bootstrap.instance_id, bootstrap.actor, bootstrap.authority]);
-  if (shell.forYouDismissals?.key !== key) shell.forYouDismissals = { key, items: new Map() };
   const read = async (name, args, signal, foreground, owns) => checkedView(await api.view(name, args, {
     signal, readClass: foreground ? 'foreground' : 'background', whileBusy: owns,
   }), bootstrap.instance_id);
@@ -10959,7 +10998,10 @@ async function openForYouWindow() {
     layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
-    dismissed: shell.forYouDismissals.items,
+    dismissed: forYouDismissals(),
+    dismissalChanged: item => {
+      if (current() && item.topic_id === topic?.id) paintHeader(topic);
+    },
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
     readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
     watchSourceChanges: changed => shell.follow({

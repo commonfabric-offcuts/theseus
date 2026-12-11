@@ -171,10 +171,10 @@ function forYouContext(doc, wait, heading, title) {
 
 export class ForYouWindow {
   constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
-    reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
+    reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, dismissalChanged, notice,
     readSource, watchSourceChanges }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, uncheckAsk, now,
-      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, notice, readSource });
+      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -472,7 +472,6 @@ export class ForYouWindow {
       .filter(topic => topic !== undefined);
     const here = topics.filter(topic => topic === this.topic.id).length;
     const complete = this.loaded && (this.cursor == null || topics.length >= shownCount);
-    // Dismissed dossiers can still count in the header.
     // A partial list shows how many rows it knows about until it can place the rest.
     return { here: complete ? String(here) : `${here}+`,
       elsewhere: complete ? String(Math.max(0, shownCount - here)) : `${topics.length - here}+` };
@@ -1660,11 +1659,7 @@ export class ForYouWindow {
         const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
         dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
         dismiss.onclick = () => {
-          if (context.current()) this.keepReply(item).then(kept => {
-            if (!kept || !context.current()) return;
-            this.dismissed.set(item.root_id, item.cover_revision);
-            this.settle(entry, '', 'none');
-          }).catch(error => { status.textContent = error.message; });
+          if (context.current()) return this.settle(entry, '', 'dismissal');
         };
         footer.append(dismiss);
       }
@@ -1779,15 +1774,23 @@ export class ForYouWindow {
   }
 
   async settle(row, words, receipt = 'row') {
-    if (!row.element.isConnected || row.result || this.fenced) return;
+    const dismissing = receipt === 'dismissal';
+    const current = () => row.element.isConnected && !row.result && !this.fenced &&
+      (!dismissing || this.available() && !row.superseded && this.rows.get(rowId(row.item)) === row);
+    if (!current()) return;
     try {
       if (!await this.keepRowReply(row)) return;
     } catch (error) {
       this.notice(error);
       return;
     }
-    if (!row.element.isConnected || row.result || this.fenced) return;
+    if (!current()) return;
     row.result = true;
+    if (dismissing) {
+      this.dismissed.set(row.item.root_id, row.item.cover_revision);
+      // A read started without this dismissal cannot restore its row or count.
+      ++this.serial;
+    }
     if (!row.item.release && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
     const focus = row.element.contains(this.doc.activeElement);
     if (receipt !== 'chip') {
@@ -1797,6 +1800,7 @@ export class ForYouWindow {
     }
     if (focus) (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
     this.paint();
+    if (dismissing) this.dismissalChanged?.(row.item);
     const collapse = () => {
       row.element.classList.add('for-you-settled');
       this.win.setTimeout(() => {

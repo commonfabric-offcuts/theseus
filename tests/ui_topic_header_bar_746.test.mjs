@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as dossierWaits from '../web/dossier-waits.mjs';
 import { TopicHeaderBar, oldestCoverWait, placeTopicPeople, topicPeopleFit } from '../web/topic-header-bar.mjs';
+
+test('the header subtracts only active roots dismissed at the current cover revision', () => {
+  const { visibleWaitTotal } = dossierWaits;
+  const dismissal = new Map([['old-wait', 0], ['answered', 2], ['other-topic', 4]]);
+  const counts = { questions: 1, to_accept: 1 };
+  const roots = [{ root_id: 'old-wait', cover_revision: 0 }, { root_id: 'active', cover_revision: 1 }];
+  assert.equal(visibleWaitTotal(counts, roots, dismissal), 1);
+  assert.equal(visibleWaitTotal(counts, [{ ...roots[0], cover_revision: 1 }, roots[1]], dismissal), 2);
+  assert.equal(visibleWaitTotal({ questions: 1, to_accept: 0 }, [roots[1]], dismissal), 1);
+});
+
+test('an omitted array retains complete waiting roots only at the same commit', () => {
+  const { retainWaitingRoots } = dossierWaits;
+  const previous = { waiting_roots: [{ root_id: 'old-wait', cover_revision: 3 }] };
+  const pending = { wait_counts: { questions: 0, to_accept: 1 } };
+  assert.deepEqual(retainWaitingRoots(previous, pending, true), { ...pending, ...previous });
+  assert.equal(retainWaitingRoots(previous, pending, false), pending);
+  const empty = { ...pending, waiting_roots: [] };
+  assert.equal(retainWaitingRoots(previous, empty, true), empty);
+});
 
 test('desktop topic people start with waiting agents, then unread, then the reader last', () => {
   const people = ['rest', 'reader', 'later', 'unread', 'oldest', 'most'];

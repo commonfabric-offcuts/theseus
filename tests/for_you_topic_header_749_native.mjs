@@ -15,6 +15,8 @@ const cases = [
   ['phone-dark', webkit, 390, 'dark'],
   ['open-row-desktop', chromium, 1280, 'light'],
   ['open-row-phone', webkit, 390, 'dark'],
+  ['dismissed-row-desktop', chromium, 1280, 'light'],
+  ['dismissed-row-phone', webkit, 390, 'dark'],
   ['short-dock', chromium, 1280, 'light'],
   ['partial-count', chromium, 1280, 'light'],
   ['moved-reply', chromium, 1280, 'light'],
@@ -26,6 +28,85 @@ const cases = [
 ];
 const results = [];
 
+async function checkDismissedWait({ label, page, fixture, origin, phone }) {
+  const { preview, popped, checking, opened } = await fixture.control({ method: 'dismissed-wait-header' });
+  const firstCardBeforeRefresh = [];
+  let completeReadStarted = false;
+  await page.route('**/api/view', async route => {
+    const { name, args } = route.request().postDataJSON();
+    if (args?.topic_id !== 't1') return route.continue();
+    if (!completeReadStarted && name === 'topic_dossier_counts') {
+      firstCardBeforeRefresh.push(await page.locator('#messages .message-card').first().isVisible());
+      if (phone && firstCardBeforeRefresh.length === 1)
+        return route.fulfill({ status: 503, json: { error: { code: 'DATABASE_BUSY', message: 'Fixture read unavailable' } } });
+      completeReadStarted = true;
+    } else if (!completeReadStarted && ['topic_opening', 'topic_unread'].includes(name)) {
+      const response = await route.fetch();
+      const body = await response.json();
+      const counts = name === 'topic_opening' ? body.feed?.counts : body.agent_attention;
+      if (counts) delete counts.waiting_roots;
+      return route.fulfill({ response, json: body });
+    }
+    return route.continue();
+  });
+  const recovered = phone ? page.waitForResponse(response => response.ok() &&
+    response.url().endsWith('/api/view') && response.request().postDataJSON()?.name === 'topic_dossier_counts') : null;
+  await page.goto(origin + '/?topic=t1');
+  await page.locator('body[data-ready=true]').waitFor();
+  const header = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+  const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+  const activate = control => phone ? control.tap() : control.click();
+  const row = root => panel.locator(`[data-dossier="${root}"]`);
+  const waiting = number => header.and(page.locator(`[aria-label="${phone ? `For you · ${number}` : `${number} for you`}"]`)).waitFor();
+  const tally = number => panel.locator(phone ? '#for-you-sheet-title' : '.floating-window-name').filter({
+    hasText: new RegExp(`^For you · ${number}$`),
+  }).waitFor();
+
+  await waiting(4);
+  if (recovered) await recovered;
+  await page.waitForFunction(() => document.querySelector('#messages .message-card')?.getClientRects().length);
+  const openedCard = page.locator(`#messages .reply-stack[data-dossier="${opened}"]`);
+  await openedCard.evaluate(section => scrollBy(0, section.getBoundingClientRect().top - innerHeight / 4));
+  if (phone) await header.and(page.locator('[aria-haspopup="dialog"]')).waitFor();
+  await activate(header);
+  await tally(4);
+  await row(opened).getByText('open now', { exact: true }).waitFor();
+  if (!phone) {
+    await row(popped).locator('.for-you-pop').click();
+    await row(popped).getByRole('button', { name: /^popped out/ }).waitFor();
+    await waiting(4);
+    await tally(4);
+  }
+
+  await activate(row(checking).getByRole('button', { name: 'Ask if still needed' }));
+  await panel.getByText('Checking · 1', { exact: true }).waitFor();
+  await waiting(3);
+  await tally(3);
+  const feedback = "Asked Builder if it's still needed";
+  await row(checking).getByText(feedback, { exact: false }).waitFor();
+  await page.screenshot({ path: join(output, label + '-still-needed.png') });
+  await row(checking).waitFor({ state: 'detached' });
+
+  const hide = row(preview).locator('button.for-you-dismiss');
+  assert.equal(await hide.getAttribute('aria-label'), 'Hide this dossier until its cover changes');
+  await activate(hide);
+  await row(preview).waitFor({ state: 'detached' });
+  await waiting(2);
+  await tally(2);
+  assert.equal(await panel.getByText(feedback, { exact: false }).count(), 0);
+  await panel.getByText('Checking · 1', { exact: true }).waitFor();
+  await page.screenshot({ path: join(output, label + '-dismissed.png') });
+
+  await fixture.control({ method: 'dismissed-wait-revise', root: preview });
+  await row(preview).waitFor({ state: 'visible' });
+  await waiting(3);
+  await tally(3);
+  assert.deepEqual(firstCardBeforeRefresh, phone ? [true, true] : [true]);
+  await page.screenshot({ path: join(output, label + '.png') });
+  return { label, broaderThanFirstDossierPage: true, totals: [4, 3, 2, 3], firstCardBeforeRefresh: true,
+    openedRetained: true, poppedRetained: !phone, checkingListed: true, refreshRetried: phone };
+}
+
 for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => name.includes(filter))) {
   const phone = launcher === webkit;
   const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
@@ -33,6 +114,16 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    if (label.startsWith('dismissed-row-')) {
+      const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
+        hasTouch: phone, reducedMotion: 'reduce' });
+      page.setDefaultTimeout(12000);
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      results.push(await checkDismissedWait({ label, page, fixture, origin, phone }));
+      assert.deepEqual(errors, []);
+      continue;
+    }
     const movedReply = label === 'moved-reply';
     const total = movedReply ? 3 : 9;
     const kept = label.startsWith('kept-');
