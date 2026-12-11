@@ -3122,7 +3122,12 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       operation_id: operation, body: words, topic_id: 'rail-head-t',
       divergence_reason: 'Separate fixture message for measuring the header.', ...options });
     const news = async (from, to) => {
-      for (let n = from; n < to; n++) await send(`rail-head-${n}`, `News ${n} for the header`, { addressees: [facts.actor] });
+      for (let n = from; n < to; n++) {
+        await send(`rail-head-${n}`, `News ${n} for the header`, {
+          whole_topic: true, post_args: { intent: 'tell', addressees: [facts.actor],
+            divergence_reason: 'A new fixture message for measuring the header count.' }
+        });
+      }
     };
     const ask = (operation, words, read = false) => send(operation, words, { whole_topic: true, read,
       post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,

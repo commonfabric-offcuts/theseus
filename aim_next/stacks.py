@@ -59,7 +59,7 @@ from .contract import READABLE, Refusal, _bounded_page, _identifier, _page_size
 from .delivery import _now_ms
 from .whispers import VISIBLE, visible
 from .message_edit import current_words, words, words_at, withheld
-from .topic_reading import message_key, unread_groups
+from .topic_reading import message_key, sent_to_person, unread_delivery, unread_groups
 from .marks import MARKED_BY_MESSAGE
 from . import cover_values, dossier_order
 
@@ -511,16 +511,11 @@ class StackRoots:
     def _parent(self, mid):
         if mid in self.parents:
             return self.parents[mid]
-        row = self.db.execute("SELECT m.topic_id,m.reply_to," + _LATEST_STACK_JOIN +
-                              " AS joined FROM messages m WHERE m.id=?", (mid,)).fetchone()
-        parent = row["joined"] or row["reply_to"]
-        if not parent:
-            return None
-        above = self.db.execute("SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?", (parent,)).fetchone()
-        from .removal import unsent
-        if above and above["topic_id"] == row["topic_id"] and visible(above, self.actor) and not unsent(self.db, parent):
-            return parent
-        return None
+        row = self.db.execute(
+            "SELECT p.id FROM messages m JOIN messages p ON p.id=coalesce(nullif(" + _LATEST_STACK_JOIN + ",''),m.reply_to) "
+            "AND p.topic_id=m.topic_id WHERE m.id=:child AND " + VISIBLE.replace("m.", "p."),
+            {"child": mid, "actor": self.actor}).fetchone()
+        return row["id"] if row is not None else None
 
     def root(self, mid):
         path, seen, at = [], set(), mid
@@ -540,6 +535,51 @@ class StackRoots:
         for seen in path:
             self.roots[seen] = at
         return at
+
+
+def dossiers_started_by(db, actor, ids, roots):
+    """Find the reader's dossiers for these pending messages using batched edges."""
+    roots.prefetch(ids)
+    candidates = {}
+    for mid in ids:
+        try:
+            candidates[mid] = roots.root(mid)
+        except Refusal:
+            # A broken chain cannot establish who started it.
+            continue
+    if not candidates:
+        return set()
+    root_ids = set(candidates.values())
+    owned = {row[0] for row in db.execute(
+        "SELECT m.id FROM json_each(?) wanted CROSS JOIN messages m ON m.id=wanted.value "
+        "WHERE m.author_id=?", (json.dumps(sorted(root_ids)), actor))}
+    return {mid for mid, root in candidates.items() if root in owned}
+
+
+def register_dossier_author(db):
+    """Share canonical ancestry across pending messages in one database snapshot."""
+    snapshot = None
+    ancestry, authors = {}, {}
+
+    def author(actor, message_id, commit):
+        nonlocal snapshot
+        current = commit, db.total_changes
+        if snapshot != current:
+            ancestry.clear()
+            authors.clear()
+            snapshot = current
+        if actor not in ancestry:
+            ancestry[actor] = StackRoots(db, actor)
+        try:
+            root = ancestry[actor].root(message_id)
+        except Refusal:
+            # A broken or over-deep chain cannot establish who started it.
+            return ""
+        if root not in authors:
+            authors[root] = db.execute("SELECT author_id FROM messages WHERE id=?", (root,)).fetchone()[0]
+        return authors[root]
+
+    db.create_function("dossier_author", 3, author)
 
 
 # The messages of the dossier :root heads that :actor can see ('' sees only those on the record): the root, the
@@ -663,22 +703,52 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
         if entry["oldest_unread"] is None or row["seq"] < entry["oldest_unread"]["seq"]:
             entry["oldest_unread"] = {key: row[key] for key in ("id", "seq", "sent_ms")}
 
-    for row in dossier_unread_rows(db, actor, topic_id):
+    eligible = list(dossier_unread_rows(db, actor, topic_id, roots=roots))
+    roots.prefetch([row["id"] for row in eligible])
+    for row in eligible:
         count(row)
     return result
 
 
-def dossier_unread_rows(db, actor, topic_id):
+def dossier_unread_rows(db, actor, topic_id, *, roots=None):
     """The eligible delivery and mark rows used by dossier unread counts."""
+    human = human_reader(db, actor, {})
+    if human:
+        simple = not db.execute(
+            "SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=? AND kind='join' LIMIT 1",
+            (topic_id,)).fetchone()
+        fast = simple and not db.execute(
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=?) "
+            "OR EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=?)",
+            (topic_id, topic_id)).fetchone()
+        fallback = sent_to_person(":actor", creator="t.creator_id", parent="p",
+                                  simple_ancestry=":simple", starter_test="NULL")
+        eligibility = (
+            "CASE WHEN t.creator_id=:actor THEN 1 "
+            "WHEN :fast AND dd.unjoined_for_reader IS NOT NULL THEN dd.unjoined_for_reader "
+            "ELSE " + fallback + " END"
+        )
+        roots = StackRoots(db, actor) if roots is None else roots
+        extra_joins = (" LEFT JOIN directed_deliveries dd ON dd.delivery_seq=d.seq"
+                       " CROSS JOIN topics t ON t.id=m.topic_id LEFT JOIN messages p ON p.id=m.reply_to")
+    else:
+        eligibility, simple, fast, extra_joins = "1", False, False, ""
     for group in unread_groups(db, actor, topic_id):
-        yield from db.execute(
-                "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM deliveries d INDEXED BY pending_group_topic_deliveries "
-                "CROSS JOIN messages m ON m.id=d.message_id "
-                "WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
-                "AND d.recipient_id=:actor AND d.answer_id IS NULL "
-                "AND m.author_id<>:actor AND " + VISIBLE + " AND NOT EXISTS "
-                "(SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')",
-                {"group": group, "topic": topic_id, "actor": actor})
+        rows = db.execute(
+            "SELECT m.id,m.seq,m.sent_ms,m.author_id," + eligibility + " AS eligible "
+            "FROM deliveries d INDEXED BY pending_group_topic_deliveries "
+            "CROSS JOIN messages m ON m.id=d.message_id" + extra_joins +
+            " WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
+            "AND d.recipient_id=:actor AND d.answer_id IS NULL "
+            "AND m.author_id<>:actor AND " + VISIBLE,
+            {"group": group, "topic": topic_id, "actor": actor, "simple": simple, "fast": fast})
+        if not human:
+            yield from rows
+            continue
+        rows = rows.fetchall()
+        unresolved = [row["id"] for row in rows if row["eligible"] is None]
+        owned = dossiers_started_by(db, actor, unresolved, roots) if unresolved else set()
+        yield from (row for row in rows if row["eligible"] or row["id"] in owned)
     yield from db.execute(
             "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM message_marks k INDEXED BY reader_marks "
             "CROSS JOIN messages m ON m.id=k.message_id CROSS JOIN topics t ON t.id=k.topic_id "
@@ -1020,10 +1090,11 @@ class Stacks:
         # The same group owner drives the page, New line and counts; correction,
         # request and answer notifications are not New and stay pending.
         params.update({"group%d" % n: group for n, group in enumerate(groups)})
+        delivery = unread_delivery(":actor", human=human_reader(db, actor, {}), root=":root")
         pending = db.execute(MEMBERS + " SELECT d.* FROM members p JOIN messages m ON m.id=p.id "
                              "JOIN deliveries d ON d.message_id=m.id WHERE d.recipient_id=:actor "
                              "AND d.state='pending' AND d.group_id IN (" +
-                             ",".join(":group%d" % n for n in range(len(groups))) + ") AND " + eligible,
+                             ",".join(":group%d" % n for n in range(len(groups))) + ") AND " + eligible + delivery,
                              params).fetchall() if groups else []
         deliveries = 0
         for row in pending:
@@ -1297,8 +1368,24 @@ class Stacks:
                                                {"root": root, "actor": actor}).fetchone()[0])
             position["has_other_messages"] = others[root]
         from .dossier_positions import pack_positions
+        items = [{"message_id": row["id"], "stack_position": found[row["id"]]} for row in rows]
+        if args.get("reading") and self._actor_kind(db, actor) == "human":
+            # The feed already reads positions after shared acts. Carry New's
+            # facts on the same answer, using the roots just resolved.
+            groups = unread_groups(db, actor, topic["id"])
+            reading = {row["id"]: (bool(row["for_reader"]), bool(row["pending"])) for row in db.execute(
+                "SELECT m.id," + sent_to_person(":actor", root="p.value", creator=":creator") + " AS for_reader,"
+                " EXISTS (SELECT 1 FROM deliveries d INDEXED BY ordinary_message_delivery "
+                "WHERE d.message_id=m.id AND d.recipient_id=:actor AND d.answer_id IS NULL "
+                "AND d.state='pending' AND d.group_id IN (SELECT value FROM json_each(:groups))) AS pending "
+                "FROM json_each(:roots) p JOIN messages m ON m.id=p.key",
+                {"actor": actor, "creator": topic["creator_id"], "groups": json.dumps(groups),
+                 "roots": json.dumps({mid: pos["root_id"] for mid, pos in found.items()})})}
+            for item in items:
+                for_reader, pending = reading[item["message_id"]]
+                item.update(for_reader=for_reader, unread=for_reader and pending)
         return pack_positions({"instance_id": self.instance_id, "topic_id": topic["id"],
-                               "items": [{"message_id": row["id"], "stack_position": found[row["id"]]} for row in rows]}, args)
+                               "items": items}, args)
 
     def _view_stack_namer(self, db, actor, args):
         """Who names the dossier a message is in (item 479), for an agent about to mint its name: the dossier's first

@@ -176,6 +176,44 @@ class StarredUnread1163(StackCase):
         self.assertEqual(short["items"][0]["dossier"]["unread"], long["items"][0]["dossier"]["unread"])
         self.assertLess(long_steps, short_steps + 1000, (short_steps, long_steps))
 
+    def test_pending_replies_share_dossier_ancestry_and_follow_changes_to_the_starter(self):
+        reader = "other-reader"
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": workspace["version"]}))
+        self.participation(reader, True)
+        root = self.post("A reader's dossier", actor=reader)
+        parent = self.post("First reply", reply_to=root)
+        for index in range(24):
+            self.post("A nested reply %d" % index, actor="agent-b", reply_to=parent)
+        other = self.post("An unrelated dossier")
+        self.committed(self.star(root, actor=reader))
+        self.committed(self.star(other, actor=reader))
+
+        def unread():
+            return next(row["dossier"]["unread"] for row in self.scoped(reader)["items"]
+                        if row["dossier"]["id"] == root)
+
+        def attention():
+            return self.store.view(reader, "attention", {})["unread"]
+
+        original, statements = store_module._connect, []
+        def connect(path, *args, **kwargs):
+            db, settings = original(path, *args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, settings
+
+        with mock.patch.object(store_module, "_connect", connect):
+            self.assertEqual(unread(), 25)
+        lookups = [query for query in statements if "SELECT p.id FROM messages m JOIN messages p ON" in query]
+        self.assertLess(len(lookups), 8, lookups)
+        self.assertEqual(attention(), 25)
+
+        self.committed(self.join(parent, other))
+        self.assertEqual((unread(), attention()), (0, 1))
+        self.committed(self.join(parent, None, revision=1))
+        self.assertEqual((unread(), attention()), (25, 25))
+
     def test_scoped_candidate_queries_use_group_topic_and_reader_mark_indexes(self):
         root = self.root()
         reply = self.post("By subscription", reply_to=root)

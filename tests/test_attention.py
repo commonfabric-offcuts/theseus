@@ -9,6 +9,7 @@ from unittest import mock
 from aim_next import store as store_module
 
 from test_agent_loop import AgentLoopCase
+from tests.historical_fixture import post_fields
 
 
 class AttentionCase(AgentLoopCase):
@@ -67,10 +68,93 @@ class AttentionCase(AgentLoopCase):
     def test_leaving_a_topic_drops_its_unread_count(self):
         # A topic participant outside the outcome sees only the totals.
         self.participation("other-reader", True)
-        self.committed(self.post(body="Waiting"))
+        own = self.committed(self.post(actor="other-reader", body="My dossier"))["message_id"]
+        self.committed(self.post(**post_fields(self, "agent-a", {"body": "Waiting", "reply_to": own})))
         self.assertEqual(self.store.view("other-reader", "attention", {})["unread"], 1)
         self.participation("other-reader", False)
         self.assertEqual(self.store.view("other-reader", "attention", {})["unread"], 0)
+
+    def test_people_count_only_messages_for_them_and_manual_marks(self):
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        def post(body, actor="agent-a", **args):
+            return self.committed(self.post(actor=actor, **post_fields(self, actor, dict(body=body, **args))))["message_id"]
+
+        quiet = post("Broadcast in the owner's topic")
+        named_elsewhere = post("For someone else", reply_to=quiet, addressees=["agent-b"])
+        mine = post("A dossier started by the reader", actor=reader)
+        reply = post("Reply to the reader", reply_to=mine, addressees=["agent-b"])
+        descendant = post("Broadcast in the reader's dossier", reply_to=reply, actor="agent-b")
+        named = post("For the reader", reply_to=quiet, addressees=[reader])
+        args = {"topic_id": "t1"}
+
+        def unread(actor):
+            page = self.store.view(actor, "topic_messages", args)
+            self.assertNotIn("error", page, page)
+            return {item["id"] for item in page["items"] if item["unread"]}
+
+        def oldest():
+            return self.store.view(reader, "topic_unread", args)["oldest_unread"]["id"]
+
+        self.assertEqual(unread(reader), {reply, descendant, named})
+        self.assertIn(quiet, unread("owner"))
+        self.assertIn(quiet, unread("agent-b"))
+        self.assertIn(named_elsewhere, unread("agent-b"))
+        self.assertNotIn(named_elsewhere, unread("owner"))
+        agent_count = self.counts("agent-b")[2]
+        self.committed(self.command("message.mark", {"marked": True}, actor="agent-b",
+                                    target={"message_id": quiet}, expected={"mark_revision": 0}))
+        self.assertEqual(self.counts("agent-b")[2], agent_count, "an agent's delivery and mark still count once")
+        topics, outcomes, total, _ = self.counts(reader)
+        self.assertEqual((topics["t1"], outcomes["w1"], total), ((3, 1), (3, 1), (3, 1)))
+        self.assertEqual(oldest(), reply)
+        rail = self.store.view(reader, "topic_open_dossiers", args)
+        counts = {row["root_id"]: row["unread"] for row in rail["items"]}
+        self.assertEqual((counts[quiet], counts[mine]), (1, 2))
+        self.assertEqual(self.store.view(reader, "dossier_oldest_unread", dict(args, root_id=quiet))["oldest_unread"]["id"], named)
+        unread_by_author = self.store.view(reader, "topic_unread", dict(args, agent_attention=True))["agent_attention"]["unread_by_author"]
+        self.assertEqual(unread_by_author, {"agent-a": 2, "agent-b": 1})
+
+        self.committed(self.command("message.mark", {"marked": True}, actor=reader,
+                                    target={"message_id": quiet}, expected={"mark_revision": 0}))
+        self.committed(self.command("message.mark", {"marked": True}, actor=reader,
+                                    target={"message_id": named}, expected={"mark_revision": 0}))
+        self.assertEqual(self.counts(reader)[2], (4, 1))
+        self.assertEqual(oldest(), quiet)
+        self.committed(self.through(self.seq(quiet), actor=reader))
+        self.assertEqual(oldest(), quiet, "reading through does not clear a personal mark")
+        self.committed(self.command("message.mark", {"marked": False}, actor=reader,
+                                    target={"message_id": quiet}, expected={"mark_revision": 1}))
+        self.assertEqual(self.counts(reader)[2], (3, 1))
+        self.assertEqual(oldest(), reply)
+
+        self.committed(self.command("stack.join", {"into": quiet}, target={"message_id": mine},
+                                    actor=reader, expected={"join_revision": 0}))
+        self.assertEqual(unread(reader), {reply, named})
+        self.assertEqual(self.counts(reader)[2], (2, 1))
+        positions = self.store.view(reader, "stack_positions", dict(args, message_ids=[reply, descendant], reading=True))
+        self.assertEqual([(row["message_id"], row["for_reader"], row["unread"], row["stack_position"]["root_id"])
+                          for row in positions["items"]],
+                         [(reply, True, True, quiet), (descendant, False, False, quiet)])
+
+    def test_quiet_pending_replies_share_their_ancestry(self):
+        reader = "other-reader"
+        self.participation(reader, True)
+        parent = self.opening["id"]
+        bounds = []
+        for end in (25, 100):
+            for _ in range(end - (25 if bounds else 0)):
+                fields = post_fields(self, "agent-a", {"body": "Another workshop detail", "reply_to": parent})
+                parent = self.committed(self.post(**fields))["message_id"]
+            answer, steps = self.measured(lambda: self.store.view(reader, "topic_unread", {"topic_id": "t1"}))
+            self.assertIsNone(answer["oldest_unread"])
+            bounds.append(steps)
+        self.assertLess(bounds[1], bounds[0] * 5, bounds)
 
     def test_latest_addressed_is_bounded_to_five(self):
         for n in range(7):
@@ -303,6 +387,228 @@ class AttentionCase(AgentLoopCase):
         for n in range(2, 7):
             self.wait_on("owner", "w%d" % n, "t%d" % n)
         self.assertEqual(self.waiting_outcomes(workspace_id="w1"), {"count": 6, "here": True})
+
+    def test_directed_delivery_migration_backfills_and_steps_back_cleanly(self):
+        from aim_next.delivery import DIRECTED_DELIVERY_UP
+        from aim_next.migrations import STEPS, migrate
+        from tests.migration_fixtures import everything, fresh_schema, schema
+
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        previous, current = next(step[:2] for step in STEPS if step[2] is DIRECTED_DELIVERY_UP)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, previous)["schema_version"], previous)
+        before_layout = schema(self.path)
+
+        # Build legacy-shaped rows at the previous version by posting after re-upgrading, then stepping down and back up.
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
+        self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
+
+        def post(body, actor="agent-a", **args):
+            return self.committed(self.post(actor=actor, **post_fields(self, actor, dict(body=body, **args))))["message_id"]
+
+        quiet = post("Quiet broadcast")
+        mine = post("Reader dossier", actor=reader)
+        d1 = post("Depth 1", reply_to=mine)
+        d2 = post("Depth 2", reply_to=d1, actor="agent-b")
+        d3 = post("Depth 3", reply_to=d2)
+        d4 = post("Depth 4", reply_to=d3, actor="agent-b")
+        named = post("Named to reader", reply_to=quiet, addressees=[reader])
+
+        # Step down to previous, verify layout and retained records, then upgrade and verify backfill + fresh_schema parity.
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, previous)["schema_version"], previous)
+        self.assertEqual(schema(self.path), before_layout)
+        old_rows = everything(self.path)
+
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
+        self.assertEqual(schema(self.path), fresh_schema(self.temp.name))
+        self.assertEqual(everything(self.path), old_rows)
+
+        scores = dict(self.sql(
+            "SELECT d.message_id,dd.unjoined_for_reader FROM directed_deliveries dd "
+            "JOIN deliveries d ON d.seq=dd.delivery_seq "
+            "JOIN delivery_groups g ON g.id=dd.group_id "
+            "WHERE g.recipient_id=? AND g.kind='subscription' AND d.message_id IN (?,?,?,?,?,?,?)",
+            (reader, quiet, mine, d1, d2, d3, d4, named)))
+        self.assertEqual(scores, {quiet: 0, d1: 1, d2: 1, d3: 1, d4: 1})
+        non_subscription_rows = self.sql(
+            "SELECT count(*) FROM directed_deliveries dd JOIN delivery_groups g ON g.id=dd.group_id "
+            "JOIN actors a ON a.id=g.recipient_id WHERE g.kind<>'subscription' OR a.kind<>'human'")
+        self.assertEqual(non_subscription_rows, [(0,)])
+
+        self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
+        self.assertEqual(self.counts(reader)[2], (5, 1))
+
+    def test_directed_counts_stay_exact_across_joins_splits_removals_moves_edits_and_unscored_rows(self):
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        # Create t_reader (created by reader) and t_other2 (created by owner) so moves cross creator boundaries.
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "t-reader", "title": "Reader space",
+            "participants": ["owner", "agent-a", "agent-b"], "body": "Reader topic opening", "attachments": []
+        }, target={"opening_id": "o-reader"}, expected={"opening_revision": 0}, actor=reader))
+        self.committed(self.command("opening.publish", {}, target={"opening_id": "o-reader"},
+                                    expected={"opening_revision": 1}, actor=reader))
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "t-other2", "title": "Owner second space",
+            "participants": [reader, "agent-a", "agent-b"], "body": "Owner second opening", "attachments": []
+        }, target={"opening_id": "o-other2"}, expected={"opening_revision": 0}, actor="owner"))
+        self.committed(self.command("opening.publish", {}, target={"opening_id": "o-other2"},
+                                    expected={"opening_revision": 1}, actor="owner"))
+        self.committed(self.through(10**6, actor=reader, topic="t1"))
+        self.committed(self.through(10**6, actor=reader, topic="t-reader"))
+        self.committed(self.through(10**6, actor=reader, topic="t-other2"))
+        self.assertEqual(self.counts(reader)[2], (0, 0))
+
+        def post(body, actor="agent-a", topic="t1", **args):
+            fields = post_fields(self, actor, dict(body=body, topic=topic, **args))
+            fields.pop("topic", None)
+            return self.committed(self.post(topic=topic, actor=actor, **fields))["message_id"]
+
+        # 1. Unjoined fast path + raw-SQL unscored fallback in t1.
+        other_root = post("Someone else's dossier")
+        other_reply = post("Quiet reply in other dossier", reply_to=other_root, actor="agent-b")
+        my_root = post("Reader's own dossier", actor=reader)
+        r1 = post("Direct reply to reader", reply_to=my_root)
+        r2 = post("Depth 2 broadcast in reader dossier", reply_to=r1, actor="agent-b")
+        r3 = post("Depth 3 broadcast in reader dossier", reply_to=r2)
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+
+        # Raw-SQL NULL unjoined_for_reader triggers pending_unscored_group_deliveries fallback seamlessly.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE directed_deliveries SET unjoined_for_reader=NULL "
+                       "WHERE delivery_seq=(SELECT seq FROM deliveries WHERE recipient_id=? AND message_id=?)",
+                       (reader, r3))
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE directed_deliveries SET unjoined_for_reader=1 "
+                       "WHERE delivery_seq=(SELECT seq FROM deliveries WHERE recipient_id=? AND message_id=?)",
+                       (reader, r3))
+
+        # 2. Joining someone else's quiet dossier into reader's dossier makes its pending messages count; splitting restores.
+        self.committed(self.command("stack.join", {"into": my_root}, target={"message_id": other_root},
+                                    actor="owner", expected={"join_revision": 0}))
+        self.assertEqual(self.counts(reader)[0]["t1"], (5, 0))
+        self.committed(self.command("stack.join", {"into": None}, target={"message_id": other_root},
+                                    actor="owner", expected={"join_revision": 1}))
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+
+        # 3. Unsend removes an unread human reply from counts; retract keeps surviving replies counted.
+        ephemeral = post("Owner reply before exposure", actor="owner", reply_to=my_root)
+        post("Quiet latest message so workspace_topics does not expose ephemeral")
+        self.assertEqual(self.counts(reader)[0]["t1"], (4, 0))
+        self.committed(self.command("message.unsend", {}, target={"message_id": ephemeral}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+        seen_reply = post("Owner reply that gets a child reply", actor="owner", reply_to=my_root)
+        post("Agent reply under owner's reply before retraction", reply_to=seen_reply)
+        self.assertEqual(self.counts(reader)[0]["t1"], (5, 0))
+        self.committed(self.command("message.retract", {}, target={"message_id": seen_reply}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t1"], (4, 0))
+
+        # 4. Agent edit (_unread_again) re-opens directed deep reply r3, but NOT quiet other_reply.
+        self.committed(self.through(10**6, actor=reader, topic="t1"))
+        self.assertEqual(self.counts(reader)[2], (0, 0))
+        other_body = self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": other_reply}})["body"]
+        self.committed(self.command("message.edit", {"body": other_body + " (edited)"},
+                                    target={"message_id": other_reply}, expected={"message_revision": 1}, actor="agent-b"))
+        self.assertEqual(self.counts(reader)[2], (0, 0))
+        r3_body = self.store.view("agent-a", "source", {"source_ref": {"kind": "message", "id": r3}})["body"]
+        self.committed(self.command("message.edit", {"body": r3_body + " (edited)"},
+                                    target={"message_id": r3}, expected={"message_revision": 1}, actor="agent-a"))
+        self.assertEqual(self.counts(reader)[0]["t1"], (1, 0))
+        self.committed(self.through(10**6, actor=reader, topic="t1"))
+
+        # 5. Moving a quiet dossier into reader's own topic (t-reader) makes it count; moving it to t-other2 drops it back to 0.
+        movable = post("Movable quiet dossier", topic="t-other2")
+        post("Movable quiet reply", topic="t-other2", reply_to=movable, actor="agent-b")
+        self.assertEqual(self.counts(reader)[0]["t-other2"], (0, 0))
+        self.committed(self.command("stack.move", {"topic_id": "t-reader"}, target={"message_id": movable},
+                                    expected={"source_topic_id": "t-other2", "move_revision": 0}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t-reader"], (2, 0))
+        self.committed(self.command("stack.move", {"topic_id": "t-other2"}, target={"message_id": movable},
+                                    expected={"source_topic_id": "t-reader", "move_revision": 1}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t-other2"], (0, 0))
+        self.assertEqual(self.counts(reader)[0]["t-reader"], (0, 0))
+
+    def test_directed_reads_stay_bounded_with_unrelated_agent_work_moves_removals_and_quiet_history(self):
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        def post(body, actor="agent-a", topic="t1", **args):
+            fields = post_fields(self, actor, dict(body=body, topic=topic, **args))
+            fields.pop("topic", None)
+            return self.committed(self.post(topic=topic, actor=actor, **fields))["message_id"]
+
+        my_root = post("Reader dossier", actor=reader)
+        mid = post("Intermediate reply", reply_to=my_root, actor="owner")
+        deep = post("Deep reply in reader dossier", reply_to=mid, actor="agent-b")
+        other_root = post("Quiet dossier")
+
+        page = lambda: self.store.view(reader, "workspace_topics", {"workspace_id": "w1", "limit": 1})
+        unread_line = lambda: self.store.view(reader, "topic_unread", {"topic_id": "t1"})
+        res_page_before, page_steps_before = self.measured(page)
+        res_line_before, line_steps_before = self.measured(unread_line)
+        self.assertEqual(res_page_before["items"][0]["unread"], 2)
+        self.assertEqual(res_line_before["oldest_unread"]["id"], mid)
+
+        # Populate thousands of unrelated pending agent deliveries (unjoined_for_reader IS NULL),
+        # unrelated dossier_moves, unrelated message_removals, and quiet pending human deliveries in t1.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("INSERT INTO workspaces VALUES ('w-bulk','owner','Bulk','',NULL,0)")
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t-bulk-a','w-bulk','A','owner',0)")
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t-bulk-b','w-bulk','B','owner',0)")
+            db.execute("INSERT INTO delivery_groups(id,recipient_id,kind,topic_id,participant_epoch,active,pending_count,first_pending_seq) "
+                       "VALUES (9001,'agent-a','subscription','t-bulk-a',1,1,2000,1)")
+            reader_group = db.execute(
+                "SELECT id FROM delivery_groups WHERE recipient_id=? AND kind='subscription' AND topic_id='t1' AND active=1",
+                (reader,)).fetchone()[0]
+            for n in range(1500):
+                mid_bulk = f"m-bulk-{n}"
+                db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id,sent_ms) "
+                           "VALUES (?,'t-bulk-a','owner','bulk','[]','[]','[]',NULL,?,1)", (mid_bulk, f"op-b-{n}"))
+                db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision) "
+                           "VALUES (?,?,'agent-a',9001,'t-bulk-a','pending',1)", (f"d-ag-{n}", mid_bulk))
+                if n < 500:
+                    db.execute("INSERT INTO dossier_moves(root_id,from_topic_id,topic_id,actor_id,operation_id,revision,at_ms) "
+                               "VALUES (?,'t-bulk-a','t-bulk-b','owner',?,1,1)", (mid_bulk, f"op-mv-{n}"))
+                    db.execute("INSERT INTO message_removals(message_id,kind,by,at_ms,operation_id) "
+                               "VALUES (?,'retracted','owner',1,?)", (mid_bulk, f"op-rm-{n}"))
+                mid_quiet = f"m-quiet-{n}"
+                parent_quiet = other_root if n == 0 else f"m-quiet-{n - 1}"
+                db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id,sent_ms) "
+                           "VALUES (?,'t1','agent-a','quiet','[]','[]','[]',?,?,1)", (mid_quiet, parent_quiet, f"op-q-{n}"))
+                qseq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision) "
+                                  "VALUES (?,?,?,?,'t1','pending',1)", (f"d-q-{n}", mid_quiet, reader, reader_group)).lastrowid
+                db.execute("UPDATE directed_deliveries SET unjoined_for_reader=0 WHERE delivery_seq=?", (qseq,))
+            db.execute("UPDATE delivery_groups SET pending_count=pending_count+1500 WHERE id=?", (reader_group,))
+
+        res_page_after, page_steps_after = self.measured(page)
+        res_line_after, line_steps_after = self.measured(unread_line)
+        self.assertEqual(res_page_after["items"][0]["unread"], 2)
+        self.assertEqual(res_line_after["oldest_unread"]["id"], mid)
+        self.assertLess(page_steps_after, page_steps_before + 300, (page_steps_before, page_steps_after))
+        self.assertLess(line_steps_after, line_steps_before + 300, (line_steps_before, line_steps_after))
+
+        # Raw-SQL force-unsending an ancestor with replies fires unsent_reply_ancestry and severs deep's ancestry.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE deliveries SET state='cancelled' WHERE message_id=?", (mid,))
+            db.execute("INSERT INTO message_removals(message_id,kind,by,at_ms,operation_id) VALUES (?,'unsent','owner',2,'op-force-unsend')",
+                       (mid,))
+        self.assertEqual(self.counts(reader)[0]["t1"], (0, 0))
+        self.assertIsNone(self.store.view(reader, "topic_unread", {"topic_id": "t1"})["oldest_unread"])
 
 
 if __name__ == "__main__":
