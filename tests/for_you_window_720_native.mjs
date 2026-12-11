@@ -197,7 +197,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       await answer(distant.root, /Accept/, 'For you · 1');
       await answer(other, /Ask if still needed|Still needed\?/, 'For you');
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
-      await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
+      await chip.and(page.getByRole('button', { name: 'For you', exact: true })).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();
       await sheet.waitFor({ state: 'hidden' });
       assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
