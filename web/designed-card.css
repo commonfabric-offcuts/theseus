@@ -1,19 +1,28 @@
-/* The feed card keeps its existing chrome. In a window, its original words
-   take over again even when the very same card element moves there. */
+/* The same designed card and its source toggle move into a message window. */
 .designed-card, .designed-card-toggle { display: none; }
-:where(#messages) .message-card[data-designed]:not([data-floating-entry], [data-card-edit])
+#reader:not([data-card-reply]) #source-body[data-designed]
+  > :is(.designed-card, .designed-card-toggle) { display: block; }
+#reader:not([data-card-reply]) #source-body[data-designed]:not([data-designed-plain])
+  > :is([data-start], .reader-pictures) { display: none; }
+#source-body > .designed-card { white-space: normal; }
+:where(#messages, .message-window) .message-card[data-designed]:not([data-card-edit])
     > :is(.designed-card, .designed-card-toggle) { display: block; }
-#messages .message-card[data-designed]:not([data-designed-plain])
+:is(#messages, .message-window) .message-card[data-designed]:not([data-designed-plain])
   > .card-images { display: none; }
-#messages .message-card[data-designed]:is([data-folded=true], [data-earlier=true]):not(.only-new *)
+:is(#messages, .message-window) .message-card[data-designed]:is([data-folded=true], [data-earlier=true]):not(.only-new *)
   > :is(.designed-card, .designed-card-toggle) { display: none; }
 
-#messages .message-card .designed-card [data-designed-words] {
+:is(#messages, .message-window) .message-card .designed-card [data-designed-words] {
   -webkit-user-select: text;
   user-select: text;
 }
-#messages .message-card .designed-card [data-designed-words]::selection,
-#messages .message-card .designed-card [data-designed-words] ::selection {
+.designed-card [data-designed-words]::selection,
+.designed-card [data-designed-words] ::selection {
+  color: var(--design-ground);
+  background-color: var(--design-ink);
+}
+#source-body [data-designed-words]::highlight(reader-designed-passage),
+#source-body [data-designed-words] ::highlight(reader-designed-passage) {
   color: var(--design-ground);
   background-color: var(--design-ink);
 }
@@ -21,7 +30,7 @@
 /* Chrome and other engines with beforematch can also reveal the plain source
    through their native Find. Take up zero room until the browser reveals it. */
 @supports (content-visibility: hidden) {
-  #messages .message-card[data-designed]:not(
+  :is(#messages, .message-window) .message-card[data-designed]:not(
     [data-folded=true], [data-earlier=true], [data-card-edit],
     .reply-stack[data-head-open=false]:not(.only-new *) .stack-head-card
   ) > .message-preview[hidden=until-found] {
@@ -54,7 +63,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#messages .designed-card-toggle {
+:is(#messages, .message-window, #source-body) .designed-card-toggle {
   margin-block: .3rem;
   padding: 0;
   min-height: 2rem;
@@ -66,7 +75,7 @@
   text-underline-offset: 3px;
 }
 @media (any-pointer: coarse) {
-  #messages .designed-card-toggle { min-height: 44px; }
+  :is(#messages, .message-window, #source-body) .designed-card-toggle { min-height: 44px; }
 }
 
 @font-face {

@@ -868,6 +868,9 @@ export class MessageWindows {
     }
     let rememberedUnread = false;
     for (const index of coverWindows) {
+      const opening = messages.get(index.id);
+      index.designedOpening = opening?.design && this.eligible(opening) ? opening : null;
+      if (index.designedOpening && !wanted.has(index.id)) wanted.set(index.id, index);
       index.coverReplies = this.coverReplies(index.id, messages.values());
       index.thread = index.coverReplies.filter(item => {
         if (this.coverTearouts.get(item.id) === index.id) return this.windows.get(item.id)?.tornFromCover === index.id;
@@ -912,6 +915,23 @@ export class MessageWindows {
   }
 
   paintCoverThread(index, wanted, arrivals) {
+    const opening = index.designedOpening;
+    if (opening && wanted.get(index.id) === index) {
+      if (!this.moved.has(index.id)) {
+        const entry = this.materialize(opening);
+        if (entry?.isConnected) this.move(index, opening, entry);
+      }
+      const moved = this.moved.get(index.id);
+      if (moved) {
+        // A designed opener is the same real card. Keep it above the
+        // replies so it does not contribute to their 'Since you looked' count.
+        if (moved.entry.nextElementSibling !== index.since) index.body.insertBefore(moved.entry, index.since);
+        const name = this.nameOf(messageWriter(opening));
+        moved.jump.textContent = `↗ ${name} · In cover window`;
+        moved.jump.title = 'Show opening in its cover window';
+        this.paintThumb(moved.thumbs, opening);
+      }
+    }
     const children = new Map(index.thread.map(item => [item.id, []])), roots = [];
     for (const item of index.thread) {
       const group = children.get(item.reply_to);
@@ -978,7 +998,7 @@ export class MessageWindows {
     index.body.hidden = index.folded; index.footer.hidden = index.folded;
     this.paintHeader(index);
     this.size(index);
-    if (!index.cover && !index.folded) this.expandRoot(index);
+    if (!index.folded && (!index.cover || this.moved.get(index.id)?.window === index)) this.expandRoot(index);
     this.scheduleReading();
   }
 

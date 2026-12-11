@@ -633,6 +633,50 @@ def main():
                         {"payload": {"text": "Review the mock in this dossier", "kind": "preview", "message_id": preview}},
                         {"message_id": first}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"preview": preview}
+                elif request["method"] == "for-you-link-pills":
+                    now = int(time.time() * 1000)
+
+                    def ask(text, body, offset):
+                        return case.post(body, ms=now + offset, actor="agent-a", addressees=["owner"], intent="ask",
+                                         ask_wait={"root_id": None, "cover_revision": 0,
+                                                   "questions": [{"actor_id": "owner", "text": text,
+                                                                  "options": ["Keep", "Change"], "default": "Keep",
+                                                                  "reason": None}]})
+
+                    named = "Review the [Phone header mock](https://example.test/header)."
+                    bare = "Which mock should we build?"
+                    answer = {
+                        "named": ask(named, named, 1),
+                        "bare": ask(bare, "**" + bare + "**\n\n"
+                                    "https://example.test/artifact/abcdefghijklmnop", 2),
+                        "repeat": ask("Keep this layout?", "**Keep this layout?**", 3),
+                        "local": ask("Check [the source topic](/?topic=t1#fixture-anchor).",
+                                     "Check [the source topic](/?topic=t1#fixture-anchor).", 4),
+                        "link_title": ask("What do you think?", "https://example.test/only", 5),
+                        "long": ask("Read the notes?", "The details are in this paragraph. " * 115 +
+                                    "\n\n[Workshop notes](https://example.test/notes)", 6),
+                    }
+                elif request["method"] == "for-you-link-boundaries":
+                    now = int(time.time() * 1000)
+                    answer = {}
+                    cases = {"complete": "https://example.test/complete",
+                             "clipped": "https://example.test/" + "p" * 290,
+                             "denied": "https://example.test/denied"}
+                    for offset, (kind, url) in enumerate(cases.items()):
+                        prefix = "Read [background](https://example.test/background) then   " if kind == "complete" else "Read   "
+                        body = prefix + url
+                        source = case.post(body, ms=now + offset, actor="agent-a", intent="tell",
+                                           addressees=["owner"], divergence_reason="A separate fixture wait.")
+                        cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                        case.committed(case.command("stack.cover",
+                            {"waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}]},
+                            {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        answer[kind] = {"id": source, "url": url}
+                elif request["method"] == "for-you-link-edit":
+                    answer = case.committed(case.command("message.edit", {"body": "Read   " + request["url"]},
+                        {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
+                elif request["method"] == "for-you-link-unrelated":
+                    answer = case.post("Unrelated fixture words.", ms=int(time.time() * 1000))
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
