@@ -410,6 +410,10 @@ uses the full copy column and places the link below the drop cap. The narrower
 frame stacks both families' columns. None of these renderers changes the source words,
 links or attachments, and they use the same frame and plain-message control.
 
+Swiss, Night, Riso and Telegram load their layout stylesheet from the
+document head alongside the shared designed-card rules (835). A document
+without that stylesheet gets one lazy link when a renderer first needs it.
+
 An article address on its own line appears in the family's link slot (831).
 The slot shows the address's hostname and an outward arrow, or the label from
 a standalone named link. The slot keeps that label on one line and shows an
