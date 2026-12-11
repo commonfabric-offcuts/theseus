@@ -98,6 +98,9 @@ for (const phone of [false, true]) {
         });
         const confirmed = ready(asks.confirm).locator('.for-you-confirmed');
         await confirmed.waitFor();
+        const returned = ready(asks.confirm);
+        await returned.getByRole('button', { name: 'Ask if still needed', exact: true }).waitFor();
+        assert.equal(await returned.getByRole('button', { name: 'Still needed?', exact: true }).count(), 0);
         assert.match(await confirmed.textContent(), /^Still needed · confirmed /);
         assert.equal(await confirmed.locator('time').getAttribute('datetime'), new Date(confirmedMs).toISOString());
         assert.equal(await confirmed.evaluate(element => element.nextElementSibling.matches('.agent-card-wait-source')), true);

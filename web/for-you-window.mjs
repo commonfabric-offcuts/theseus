@@ -31,6 +31,7 @@ const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
 const excludesCurrent = (item, root) => item.root_id === root && !Number.isFinite(item.wait.confirmed_ms);
 
 function askSinceMs(wait) {
+  if (Number.isFinite(wait?.confirmed_ms)) return wait.confirmed_ms;
   return Number.isFinite(wait?.edited_ms) ? wait.edited_ms : wait?.sent_ms;
 }
 
