@@ -253,12 +253,12 @@ def candidate_failures(summary, out, compose_source=None):
     for step in failed:
         if step.get("name") not in NATIVE:
             raise Refused("%s failed; only a browser step's failed cases can be known reds" % step.get("name"))
-    return {
-        step["name"]: ended_cases(step_evidence(summary, out, step, "the candidate's " + step["name"]), step,
-                                  "the candidate's", compose_phases=standalone_compose_phases(step, summary, compose_source),
-                                  allow_compose_part=False)
-        for step in failed
-    }
+    def whole_cases(folder, step, whose):
+        phases = standalone_compose_phases(step, summary, compose_source)
+        return ended_cases(folder, step, whose, compose_phases=phases, allow_compose_part=False)
+
+    return {step["name"]: whole_cases(step_evidence(summary, out, step, "the candidate's %s" % step["name"]), step,
+                                      "the candidate's") for step in failed}
 
 
 def standalone_compose_phases(step, summary, read_source):
@@ -318,9 +318,8 @@ def live_cases(red, live_commit, compose_source=None):
     found = [step for step in steps if isinstance(step, dict) and step.get("name") == red["step"]]
     if len(found) != 1:
         raise Refused("%s did not run %s once" % (said, red["step"]))
-    step = found[0]
-    phases = standalone_compose_phases(step, summary, compose_source)
-    return ended_cases(step_evidence(summary, path.parent, step, "the live " + red["step"]), step, "the live",
+    phases = standalone_compose_phases(found[0], summary, compose_source)
+    return ended_cases(step_evidence(summary, path.parent, found[0], "the live %s" % red["step"]), found[0], "the live",
                        before_end_record=True, compose_phases=phases, allow_compose_part=False), None
 
 

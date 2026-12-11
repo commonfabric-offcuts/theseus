@@ -1238,9 +1238,10 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     known = None
     if known_reds is not None and not foreign:
         try:
-            known = known_reds_check.judge(known_reds, summary, unpassed, lambda: live_head(config),
-                                           lambda base: policy_reds(config, base, sha),
-                                           compose_source=partial(compose_source, config), summary=report)
+            judge_configured_reds = partial(known_reds_check.judge, summary=report,
+                                            compose_source=partial(compose_source, config))
+            known = judge_configured_reds(known_reds, summary, unpassed, lambda: live_head(config),
+                                           lambda base: policy_reds(config, base, sha))
         except known_reds_check.Refused as refusal:
             known = {"file": str(known_reds), "refused": str(refusal)}
     if trained is None:
