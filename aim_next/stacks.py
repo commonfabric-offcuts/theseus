@@ -725,11 +725,12 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
                                   simple_ancestry=":simple", starter_test="NULL")
         eligibility = (
             "CASE WHEN t.creator_id=:actor THEN 1 "
-            "WHEN :fast AND d.unjoined_for_reader IS NOT NULL THEN d.unjoined_for_reader "
+            "WHEN :fast AND dd.unjoined_for_reader IS NOT NULL THEN dd.unjoined_for_reader "
             "ELSE " + fallback + " END"
         )
         roots = StackRoots(db, actor) if roots is None else roots
-        extra_joins = " CROSS JOIN topics t ON t.id=m.topic_id LEFT JOIN messages p ON p.id=m.reply_to"
+        extra_joins = (" LEFT JOIN directed_deliveries dd ON dd.delivery_seq=d.seq"
+                       " CROSS JOIN topics t ON t.id=m.topic_id LEFT JOIN messages p ON p.id=m.reply_to")
     else:
         eligibility, simple, fast, extra_joins = "1", False, False, ""
     for group in unread_groups(db, actor, topic_id):

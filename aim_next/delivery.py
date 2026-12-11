@@ -116,12 +116,12 @@ def _unjoined_for_reader(db, message_id, recipient):
 
 
 def backfill_directed_deliveries(db):
-    """Populate unjoined_for_reader on human subscription message deliveries."""
+    """Populate directed_deliveries for human subscription message deliveries without writing existing tables."""
     from .stacks import JOIN_DEPTH
     from .whispers import visible
 
     rows = db.execute(
-        "SELECT d.seq,d.message_id,g.recipient_id "
+        "SELECT d.seq,d.message_id,d.group_id,d.topic_id,d.state,g.recipient_id "
         "FROM delivery_groups g "
         "JOIN actors a ON a.id=g.recipient_id "
         "JOIN deliveries d ON d.group_id=g.id "
@@ -169,12 +169,13 @@ def backfill_directed_deliveries(db):
                 root_author_cache[item] = answer
         return answer
 
-    updates = []
+    inserts = []
     for row in rows:
         mid, recipient = row["message_id"], row["recipient_id"]
+        base = (row["seq"], row["group_id"], row["topic_id"], row["state"])
         message = messages.get(mid)
         if message is None or message["author_id"] == recipient:
-            updates.append((0, row["seq"]))
+            inserts.append((*base, 0))
             continue
         raw_addressees = message["addressees"]
         if raw_addressees == "[]":
@@ -185,41 +186,59 @@ def backfill_directed_deliveries(db):
                 addressees = tuple(json.loads(raw_addressees))
                 parsed_addressees[raw_addressees] = addressees
         if addressees and recipient in addressees:
-            updates.append((1, row["seq"]))
+            inserts.append((*base, 1))
             continue
         parent_id = message["reply_to"]
         parent = messages.get(parent_id) if parent_id else None
         if parent is not None and parent["author_id"] == recipient:
-            updates.append((1, row["seq"]))
+            inserts.append((*base, 1))
             continue
         if addressees or parent is None or parent["reply_to"] is None:
-            updates.append((0, row["seq"]))
+            inserts.append((*base, 0))
             continue
         topic_id = message["topic_id"]
         if parent["topic_id"] != topic_id or not visible(parent, recipient) or parent["id"] in unsent_ids:
-            updates.append((0, row["seq"]))
+            inserts.append((*base, 0))
             continue
-        updates.append((1 if root_author(recipient, parent, topic_id, mid) == recipient else 0, row["seq"]))
-    db.executemany("UPDATE deliveries SET unjoined_for_reader=? WHERE seq=?", updates)
+        inserts.append((*base, 1 if root_author(recipient, parent, topic_id, mid) == recipient else 0))
+    db.executemany(
+        "INSERT INTO directed_deliveries(delivery_seq,group_id,topic_id,state,unjoined_for_reader) VALUES (?,?,?,?,?)",
+        inserts,
+    )
 
 
 DIRECTED_DELIVERY_FRESH = [
-    "ALTER TABLE deliveries ADD COLUMN unjoined_for_reader INTEGER",
-    "CREATE INDEX pending_directed_group_deliveries ON deliveries(group_id,seq) WHERE state='pending' AND unjoined_for_reader=1",
-    "CREATE INDEX pending_unscored_group_deliveries ON deliveries(group_id) WHERE state='pending' AND unjoined_for_reader IS NULL",
+    "CREATE TABLE directed_deliveries (delivery_seq INTEGER PRIMARY KEY REFERENCES deliveries(seq) ON DELETE CASCADE, "
+    "group_id INTEGER NOT NULL REFERENCES delivery_groups(id), topic_id TEXT NOT NULL, state TEXT NOT NULL, "
+    "unjoined_for_reader INTEGER CHECK(unjoined_for_reader IN (0,1)))",
+    "CREATE INDEX pending_directed_group_deliveries ON directed_deliveries(group_id,delivery_seq) "
+    "WHERE state='pending' AND unjoined_for_reader=1",
+    "CREATE INDEX pending_unscored_group_deliveries ON directed_deliveries(group_id) "
+    "WHERE state='pending' AND unjoined_for_reader IS NULL",
     "CREATE INDEX topic_join_acts ON message_acts(topic_id) WHERE kind='join'",
+    "CREATE TRIGGER track_human_subscription_delivery AFTER INSERT ON deliveries "
+    "WHEN NEW.message_id IS NOT NULL AND EXISTS ("
+    " SELECT 1 FROM delivery_groups g JOIN actors a ON a.id=g.recipient_id "
+    " WHERE g.id=NEW.group_id AND g.kind='subscription' AND a.kind='human') "
+    "BEGIN INSERT OR IGNORE INTO directed_deliveries(delivery_seq,group_id,topic_id,state,unjoined_for_reader) "
+    "VALUES (NEW.seq,NEW.group_id,NEW.topic_id,NEW.state,NULL); END",
+    "CREATE TRIGGER sync_directed_delivery_update AFTER UPDATE OF group_id,topic_id,state ON deliveries "
+    "BEGIN UPDATE directed_deliveries SET group_id=NEW.group_id,topic_id=NEW.topic_id,state=NEW.state "
+    "WHERE delivery_seq=NEW.seq; END",
     "CREATE TRIGGER unsent_reply_ancestry AFTER INSERT ON message_removals "
     "WHEN NEW.kind='unsent' AND EXISTS (SELECT 1 FROM messages INDEXED BY message_reply_links WHERE reply_to=NEW.message_id) "
-    "BEGIN UPDATE deliveries SET unjoined_for_reader=NULL "
+    "BEGIN UPDATE directed_deliveries SET unjoined_for_reader=NULL "
     "WHERE topic_id=(SELECT topic_id FROM messages WHERE id=NEW.message_id) AND unjoined_for_reader IS NOT NULL; END",
 ]
 DIRECTED_DELIVERY_UP = [DIRECTED_DELIVERY_FRESH[0], backfill_directed_deliveries] + DIRECTED_DELIVERY_FRESH[1:]
 DIRECTED_DELIVERY_DOWN = (
     "DROP TRIGGER unsent_reply_ancestry",
+    "DROP TRIGGER sync_directed_delivery_update",
+    "DROP TRIGGER track_human_subscription_delivery",
     "DROP INDEX topic_join_acts",
     "DROP INDEX pending_unscored_group_deliveries",
     "DROP INDEX pending_directed_group_deliveries",
-    "ALTER TABLE deliveries DROP COLUMN unjoined_for_reader",
+    "DROP TABLE directed_deliveries",
 )
 
 # A message sent by name in an archived topic still waits in the attention view for
@@ -329,13 +348,13 @@ class Delivery:
         state = "acknowledged" if settled else "held" if held else "pending"
         if staged_retirement is not None:
             state = "retirement_held"
-        unjoined_for_reader = (_unjoined_for_reader(db, message_id, recipient)
-                               if kind == "subscription" and message_id is not None and recipient_kind == "human"
-                               else None)
-        seq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,request_id,retraction_id,answer_id,retirement_id,unjoined_for_reader)"
-                         " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        seq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,request_id,retraction_id,answer_id,retirement_id)"
+                         " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                          (delivery_id, message_id, recipient, group, topic_id, state, revision, request_id, retraction_id,
-                          answer_id, staged_retirement, unjoined_for_reader)).lastrowid
+                          answer_id, staged_retirement)).lastrowid
+        if kind == "subscription" and message_id is not None and recipient_kind == "human":
+            db.execute("UPDATE directed_deliveries SET unjoined_for_reader=? WHERE delivery_seq=?",
+                       (_unjoined_for_reader(db, message_id, recipient), seq))
         db.executemany("INSERT INTO delivery_reasons VALUES (?,?,?,?)", [(delivery_id, reason, topic_id, epoch) for reason, epoch in reasons.items()])
         if held:
             # Its release counts it and reads the recipient's schedule, so the schedule row exists from now (it counts nothing).
@@ -494,7 +513,7 @@ class Delivery:
                 " CASE WHEN t.creator_id=g.recipient_id THEN 0"
                 "      ELSE (EXISTS (SELECT 1 FROM dossier_moves mv INDEXED BY moves_from_topic WHERE mv.from_topic_id=t.id)"
                 "            OR EXISTS (SELECT 1 FROM dossier_moves mv INDEXED BY moves_to_topic WHERE mv.topic_id=t.id)"
-                "            OR EXISTS (SELECT 1 FROM deliveries u INDEXED BY pending_unscored_group_deliveries"
+                "            OR EXISTS (SELECT 1 FROM directed_deliveries u INDEXED BY pending_unscored_group_deliveries"
                 "                       WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL))"
                 "      END AS needs_live_ancestry " + listeners + "), "
                 "qualified AS MATERIALIZED ("
@@ -508,8 +527,8 @@ class Delivery:
                 " FROM qualified GROUP BY topic_id "
                 "UNION ALL SELECT g.topic_id,g.workspace_id,"
                 " sum(CASE WHEN g.creator_id=g.recipient_id THEN g.pending_count"
-                "          ELSE (SELECT count(*) FROM deliveries d INDEXED BY pending_directed_group_deliveries"
-                "                WHERE d.group_id=g.id AND d.state='pending' AND d.unjoined_for_reader=1) END),'[]' "
+                "          ELSE (SELECT count(*) FROM directed_deliveries dd INDEXED BY pending_directed_group_deliveries"
+                "                WHERE dd.group_id=g.id AND dd.state='pending' AND dd.unjoined_for_reader=1) END),'[]' "
                 "FROM listeners g WHERE g.creator_id=g.recipient_id OR NOT (g.has_joins OR g.needs_live_ancestry) "
                 "GROUP BY g.topic_id", (actor,) + values).fetchall()
             parsed = [(row, json.loads(row["unresolved"])) for row in exact]
@@ -578,7 +597,7 @@ class Delivery:
                 "AND NOT EXISTS (SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=t.id AND kind='join') "
                 "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=t.id) "
                 "AND NOT EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=t.id) "
-                "AND NOT EXISTS (SELECT 1 FROM deliveries u INDEXED BY pending_unscored_group_deliveries "
+                "AND NOT EXISTS (SELECT 1 FROM directed_deliveries u INDEXED BY pending_unscored_group_deliveries "
                 "                WHERE u.group_id=g.id AND u.state='pending' AND u.unjoined_for_reader IS NULL)",
                 (topic_id, actor, actor)).fetchone()
             if fast_row is not None:
@@ -586,9 +605,11 @@ class Delivery:
         delivery = unread_delivery("d.recipient_id", human=human)
         rows = [
             db.execute(
-                "SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_directed_group_deliveries "
+                "SELECT m.id,m.seq,m.sent_ms FROM directed_deliveries dd INDEXED BY pending_directed_group_deliveries "
+                "CROSS JOIN deliveries d ON d.seq=dd.delivery_seq "
                 "CROSS JOIN messages m ON m.id=d.message_id "
-                "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending' AND d.unjoined_for_reader=1 ORDER BY d.seq LIMIT 1",
+                "WHERE dd.group_id=? AND dd.topic_id=? AND dd.state='pending' AND dd.unjoined_for_reader=1 "
+                "ORDER BY dd.delivery_seq LIMIT 1",
                 (group, topic_id)).fetchone()
             if group == fast_group else
             db.execute("SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_group_topic_deliveries "

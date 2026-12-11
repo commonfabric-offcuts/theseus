@@ -429,16 +429,16 @@ class AttentionCase(AgentLoopCase):
         self.assertEqual(everything(self.path), old_rows)
 
         scores = dict(self.sql(
-            "SELECT d.message_id,d.unjoined_for_reader FROM deliveries d "
-            "JOIN delivery_groups g ON g.id=d.group_id "
+            "SELECT d.message_id,dd.unjoined_for_reader FROM directed_deliveries dd "
+            "JOIN deliveries d ON d.seq=dd.delivery_seq "
+            "JOIN delivery_groups g ON g.id=dd.group_id "
             "WHERE g.recipient_id=? AND g.kind='subscription' AND d.message_id IN (?,?,?,?,?,?,?)",
             (reader, quiet, mine, d1, d2, d3, d4, named)))
         self.assertEqual(scores, {quiet: 0, d1: 1, d2: 1, d3: 1, d4: 1})
-        direct_scores = self.sql(
-            "SELECT d.unjoined_for_reader FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
-            "WHERE g.recipient_id=? AND g.kind='direct' AND d.message_id=?",
-            (reader, named))
-        self.assertEqual(direct_scores, [(None,)])
+        non_subscription_rows = self.sql(
+            "SELECT count(*) FROM directed_deliveries dd JOIN delivery_groups g ON g.id=dd.group_id "
+            "JOIN actors a ON a.id=g.recipient_id WHERE g.kind<>'subscription' OR a.kind<>'human'")
+        self.assertEqual(non_subscription_rows, [(0,)])
 
         self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
         self.assertEqual(self.counts(reader)[2], (5, 1))
@@ -485,11 +485,13 @@ class AttentionCase(AgentLoopCase):
 
         # Raw-SQL NULL unjoined_for_reader triggers pending_unscored_group_deliveries fallback seamlessly.
         with sqlite3.connect(str(self.path)) as db:
-            db.execute("UPDATE deliveries SET unjoined_for_reader=NULL WHERE recipient_id=? AND message_id=?",
+            db.execute("UPDATE directed_deliveries SET unjoined_for_reader=NULL "
+                       "WHERE delivery_seq=(SELECT seq FROM deliveries WHERE recipient_id=? AND message_id=?)",
                        (reader, r3))
         self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
         with sqlite3.connect(str(self.path)) as db:
-            db.execute("UPDATE deliveries SET unjoined_for_reader=1 WHERE recipient_id=? AND message_id=?",
+            db.execute("UPDATE directed_deliveries SET unjoined_for_reader=1 "
+                       "WHERE delivery_seq=(SELECT seq FROM deliveries WHERE recipient_id=? AND message_id=?)",
                        (reader, r3))
 
         # 2. Joining someone else's quiet dossier into reader's dossier makes its pending messages count; splitting restores.
@@ -577,8 +579,8 @@ class AttentionCase(AgentLoopCase):
                 mid_bulk = f"m-bulk-{n}"
                 db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id,sent_ms) "
                            "VALUES (?,'t-bulk-a','owner','bulk','[]','[]','[]',NULL,?,1)", (mid_bulk, f"op-b-{n}"))
-                db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,unjoined_for_reader) "
-                           "VALUES (?,?,'agent-a',9001,'t-bulk-a','pending',1,NULL)", (f"d-ag-{n}", mid_bulk))
+                db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision) "
+                           "VALUES (?,?,'agent-a',9001,'t-bulk-a','pending',1)", (f"d-ag-{n}", mid_bulk))
                 if n < 500:
                     db.execute("INSERT INTO dossier_moves(root_id,from_topic_id,topic_id,actor_id,operation_id,revision,at_ms) "
                                "VALUES (?,'t-bulk-a','t-bulk-b','owner',?,1,1)", (mid_bulk, f"op-mv-{n}"))
@@ -588,8 +590,9 @@ class AttentionCase(AgentLoopCase):
                 parent_quiet = other_root if n == 0 else f"m-quiet-{n - 1}"
                 db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,operation_id,sent_ms) "
                            "VALUES (?,'t1','agent-a','quiet','[]','[]','[]',?,?,1)", (mid_quiet, parent_quiet, f"op-q-{n}"))
-                db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,unjoined_for_reader) "
-                           "VALUES (?,?,?,?,'t1','pending',1,0)", (f"d-q-{n}", mid_quiet, reader, reader_group))
+                qseq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision) "
+                                  "VALUES (?,?,?,?,'t1','pending',1)", (f"d-q-{n}", mid_quiet, reader, reader_group)).lastrowid
+                db.execute("UPDATE directed_deliveries SET unjoined_for_reader=0 WHERE delivery_seq=?", (qseq,))
             db.execute("UPDATE delivery_groups SET pending_count=pending_count+1500 WHERE id=?", (reader_group,))
 
         res_page_after, page_steps_after = self.measured(page)
