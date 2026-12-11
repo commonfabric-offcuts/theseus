@@ -308,17 +308,20 @@ class SpeedGateCase(unittest.TestCase):
                                                      {"started": 16, "finished": 22},
                                                      {"started": 24, "finished": None}]},
                          "commit": 2, "views": []},
-            outcome={"titlePainted": 42, "cardsAttached": 45, "navigationShown": 54,
+            outcome={"workspaceId": "w", "titlePainted": 42, "cardsAttached": 45, "navigationShown": 54,
                      "firstCard": 58, "ready": 60, "burst": 44, "afterReads": 14,
-                     "reads": [{"name": "workspace_topics", "started": 5, "finished": 44, "status": 200}]},
+                     "reads": [{"name": "workspace", "workspaceId": "other", "started": 2, "finished": 5, "status": 200},
+                               {"name": "workspace", "workspaceId": "w", "started": 5, "finished": 42, "status": 200},
+                               {"name": "workspace_topics", "workspaceId": "w", "started": 6, "finished": 44, "status": 200}]},
         )
-        self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (6, 18, 58, 0))
+        self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (6, 18, 53, 0))
         for mutate, message in (
             (lambda m: m["withWindows"]["opening"].pop("restoreStart"), "complete its opening trace"),
             (lambda m: m["withWindows"]["opening"].__setitem__("restoreStart", True), "complete its opening trace"),
             (lambda m: m["withWindows"]["opening"]["windowReads"][0].pop("started"), "complete its opening trace"),
             (lambda m: m["outcome"].pop("navigationShown"), "complete its cold-outcome trace"),
             (lambda m: m["outcome"]["reads"].clear(), "complete its cold-outcome trace"),
+            (lambda m: m["outcome"]["reads"][-1].__setitem__("workspaceId", "other"), "missing its opening workspace reads"),
             (lambda m: m["withWindows"].pop("commit"), "did not observe a live commit"),
         ):
             broken = deepcopy(measured)

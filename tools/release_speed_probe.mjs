@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
-export function instrument({ instance, actor, delayed }) {
+export function instrument({ instance, actor, delayed, outlineExpanded = true }) {
   delayed ??= sessionStorage.getItem('release-speed-delay-editor') === '1';
-  localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ every: true, marks: {} }));
+  localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]),
+    JSON.stringify({ every: outlineExpanded, marks: {} }));
   const trace = window.speedTrace = { reads: [], opens: [], action: null, endpoint: null };
   const send = window.fetch;
   window.fetch = async (url, init) => {
@@ -243,13 +244,16 @@ async function quietViews(page) {
 
 async function openingSample(browser, server, { windowIds = [], outcome = false } = {}) {
   const { instance, actor, target_topic: topic } = server;
+  const workspaceId = 'w';
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { instance, actor });
+    // Compare the window openings with the same collapsed outline on both
+    // sides. The ordinary samples still open and measure the starred lists.
+    await context.addInitScript(instrument, { instance, actor, outlineExpanded: outcome });
     await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.goto(server.origin + (outcome ? '/?workspace=w' : '/?topic=' + topic));
+    await page.goto(server.origin + (outcome ? '/?workspace=' + workspaceId : '/?topic=' + topic));
     try {
       await page.waitForFunction(outcome => {
         const marks = window.speedOpening;
@@ -277,10 +281,11 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
         .every(read => read.started > end || read.finished != null), end);
       const reads = await page.evaluate(end => window.speedTrace.reads
         .filter(read => read.started <= end)
-        .map(({ name, started, finished, status }) => ({ name, started, finished, status })), end);
+        .map(({ name, args, started, finished, status }) =>
+          ({ name, workspaceId: args?.workspace_id ?? null, started, finished, status })), end);
       const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
       const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;
-      return { ...times, burst, afterReads: Math.max(0, times.firstCard - burst), reads };
+      return { ...times, workspaceId, burst, afterReads: Math.max(0, times.firstCard - burst), reads };
     }
 
     const cold = await openTrace(page, topic, 'cold');
