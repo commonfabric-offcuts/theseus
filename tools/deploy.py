@@ -30,6 +30,7 @@ lacks that the system can know; a deploy of the live commit is a restart and
 writes no record of its own. docs/tools.md describes the config.
 """
 
+from functools import partial
 import collections
 import datetime
 import json
@@ -53,7 +54,7 @@ from aim_next.profile import ProfileError, read_binding
 from aim_next.releases import release_row
 from aim_next.server import tailnet_authority
 from aim_next.tailnet_route import verify_tailnet_route
-from tools import backup_retention, release_speed, release_speed_seed
+from tools import backup_retention, compose_receipts, release_speed, release_speed_seed
 from tools.landing import backup_space
 from tools import checks as outcome_checks, known_reds as known_reds_check, release_check, releases, train as train_check, runner_runtime, gauntlet_admission
 
@@ -620,6 +621,21 @@ def policy_reds(config, base, sha):
     return None if policy is None else known_reds_check.Admissions(policy, config.live, sha, base)
 
 
+def compose_source(config, commit, *, missing_ok=False):
+    """Read a Compose evidence input at the commit named by the receipt."""
+    if not isinstance(commit, str) or not release_check.COMMIT.fullmatch(commit):
+        raise known_reds_check.Refused("Compose evidence does not name a source commit")
+    git = ["git", "-C", str(config.live)]
+    shown = run([*git, "show", commit + ":" + release_check.COMPOSE])
+    if not shown.returncode:
+        return shown.stdout.encode("utf-8")
+    if missing_ok:
+        entry = run([*git, "ls-tree", "--name-only", commit, "--", release_check.COMPOSE])
+        if not entry.returncode and not entry.stdout.strip():
+            return b""
+    raise known_reds_check.Refused("the Compose harness at %s could not be read" % commit)
+
+
 def steps_beyond_policy(config, live):
     """Item 553: the record's word on the required steps this release check runs that the policy at LIVE, the live
     commit, does not review, for the next policy to cover, whatever the deploy takes (a merged train, a summary that
@@ -1012,6 +1028,7 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
     """987: callable before a launcher boundary/merge or a human hosted dispatch."""
     try:
         producer = gauntlet_admission.producer_selectors(producer)
+        bind_attempt = False
         if trained is not None and trained.get('kind') == 'judged-first':
             require(judgment is None, 'The merged train supplies its own judgment')
             judgment = trained.get('judgment')
@@ -1020,13 +1037,17 @@ def admit(config, candidate, *, started_landing=False, trained=None, producer=No
                         'check': max(retained['verdict_checks'])}
             if 'lookahead' in trained:
                 producer['lookahead'] = trained['lookahead']
+            if not any(path in trained for path in ('base_move', 'scoped', 'lookahead')):
+                bind_attempt = compose_receipts.bounded_at(compose_source(config, candidate, missing_ok=True))
         return gauntlet_admission.admit(config, candidate, run, started_landing=started_landing,
-                                       producer=producer, github=github, judgment=judgment)
-    except (gauntlet_admission.Refused, train_check.Refused, OSError, ValueError, TypeError, KeyError) as error:
+                                       producer=producer, github=github, judgment=judgment,
+                                       bind_attempt=bind_attempt)
+    except (gauntlet_admission.Refused, train_check.Refused, known_reds_check.Refused,
+            OSError, ValueError, TypeError, KeyError) as error:
         raise Refused(str(error))
 
 
-def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
+def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None, report=None):
     """Return the summary, its evidence path and the times of any fresh speed pair."""
     if view is None:
         if config.outcome:
@@ -1039,7 +1060,11 @@ def outcome_summary(config, sha, head, evidence, summary, view, *, seeds=None):
                          and check["source"] not in speed_checks.SOURCES]
         require(not needs_summary, "the merged train has no release check summary for %s; nothing was stopped"
                 % ", ".join(needs_summary))
-    written = json.loads(Path(summary).read_text()) if summary is not None else None
+    written = None
+    if report is not None:
+        written = dict(report)
+    elif summary is not None:
+        written = json.loads(Path(summary).read_text())
     if isinstance(written, dict):
         written.pop("speed_seed", None)
     paired = [check for check in active if check["source"] in speed_checks.SOURCES]
@@ -1175,6 +1200,11 @@ def deploy(config, sha, evidence, summary, dry, number=None, no_items=False, liv
                        train, github, revert, seeds)
 
 
+def summary_reason(summary, key):
+    value = summary.get(key) if isinstance(summary, dict) else None
+    return value.get("why") if isinstance(value, dict) else None
+
+
 def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, known_reds, train, github, revert, seeds):
     require(re.fullmatch(r"[0-9a-f]{40}", sha or ""), "give the full 40-character commit, not %r" % sha)
     require((summary is None) != (train is None), "the deploy takes a release check's summary or a merged train, one of them")
@@ -1185,32 +1215,43 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
     # changed since the live commit, read here, lets them be skipped; one scoped to a small fix only when the steps
     # that change touches, chosen again here, all ran (item 608).
     # Item 588: a summary of another commit is taken when its tree, read here, is SHA's; the deploy records both.
+    report, judged, foreign, unpassed = None, [], [], []
     if trained is None:
         try:
-            doc = json.loads(Path(summary).read_text())
-            local_scope = doc.get('scoped') if isinstance(doc, dict) else None
-        except (OSError, ValueError):
-            local_scope = None  # the existing summary judge reports this refusal
-        require(not isinstance(local_scope, dict) or local_scope.get('version') != 2,
-                'input-scoped deployment requires authenticated train evidence')
-    judged = []
-    foreign, unpassed = (release_check.judge_summary(summary, sha, lambda: skip_basis(config, sha), lambda: scope_basis(config, sha),
-                                                     lambda commit: judged.append(judged_tree(config, sha, commit)))
-                         if trained is None else ([], []))
+            report = json.loads(Path(summary).read_text())
+        except (OSError, ValueError) as error:
+            foreign = ["no readable release-check summary at %s: %s" % (summary, error)]
+        else:
+            local_scope = report.get('scoped') if isinstance(report, dict) else None
+            require(not isinstance(local_scope, dict) or local_scope.get('version') != 2,
+                    'input-scoped deployment requires authenticated train evidence')
+            foreign, unpassed = release_check.judge_summary_document(
+                report, summary, sha, lambda: skip_basis(config, sha), lambda: scope_basis(config, sha),
+                lambda commit: judged.append(judged_tree(config, sha, commit)))
+        if not foreign:
+            for step in report.get("steps") or []:
+                if not isinstance(step, dict) or step.get("name") != "native-compose":
+                    continue
+                try:
+                    known_reds_check.standalone_compose_phases(step, report, partial(compose_source, config))
+                except known_reds_check.Refused as refusal:
+                    foreign.append(str(refusal))
     judged = judged[0] if judged and not foreign else None
     reasons = foreign + unpassed
     # Item 178: failed browser cases the live commit fails too, each listed, are known reds; they stay failures.
     known = None
     if known_reds is not None and not foreign:
         try:
-            known = known_reds_check.judge(known_reds, summary, unpassed, lambda: live_head(config),
+            judge_configured_reds = partial(known_reds_check.judge, summary=report,
+                                            compose_source=partial(compose_source, config))
+            known = judge_configured_reds(known_reds, summary, unpassed, lambda: live_head(config),
                                            lambda base: policy_reds(config, base, sha))
         except known_reds_check.Refused as refusal:
             known = {"file": str(known_reds), "refused": str(refusal)}
     if trained is None:
         record(evidence, "00-release-check", dict({"summary": str(summary), "commit": sha, "passed": not reasons,
-                                                   "reasons": reasons, "skipped": release_check.skipped_of(summary),
-                                                   "scoped": release_check.skipped_of(summary, "scoped")},
+                                                   "reasons": reasons, "skipped": summary_reason(report, "skipped"),
+                                                   "scoped": summary_reason(report, "scoped")},
                                                   **({"judged": judged} if judged else {}),
                                                   **({"known_reds": known} if known_reds is not None else {})))
     unchecked = "the release check has not passed for %s: %s" % (sha, "; ".join(reasons))
@@ -1272,7 +1313,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         if config.outcome:
             # The live code keeps no checks yet. The import can recover this run from its release record.
             record(evidence, "02-checks", {"outcome": config.outcome, "checks": "the live release keeps no outcome checks yet",
-                                           "run": outcome_checks.run_from_summary(json.loads(Path(summary).read_text()), [], config.outcome)})
+                                           "run": outcome_checks.run_from_summary(report, [], config.outcome)})
     else:
         if view is not None:
             # D27: Core never delivers a message to its author, so a coordinator telling itself of a fix wakes nobody.
@@ -1281,7 +1322,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
                     % (view["reader"], config.outcome, view["coordinator"]))
         try:
             written, reading_evidence, record_times = outcome_summary(config, sha, head, evidence, summary, view,
-                                                                     seeds=seeds if sha != head else None)
+                                                                     seeds=seeds if sha != head else None, report=report)
         except train_check.Refused as error:
             raise Refused(str(error)) from None
     if written is not None:
@@ -1314,7 +1355,7 @@ def _deploy(config, sha, evidence, summary, dry, number, no_items, live_since, k
         raise Refused("%s got worse: %s" % (names(found), "; ".join(item["why"] for item in found)))
     require(not unpassed or accepted, unchecked)
     measured = (releases.train_measurements(trained) if trained is not None
-                else releases.measurements(json.loads(Path(summary).read_text()), accepted, judged))
+                else releases.measurements(report, accepted, judged))
     if trained is not None and 'admission' in trained:
         measured['train']['admission'] = trained['admission']
     if record_times is not None:

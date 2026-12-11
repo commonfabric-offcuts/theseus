@@ -11,7 +11,7 @@ import unittest
 import copy
 import itertools
 
-from tools import browser_parts, deploy, release_check, ci_known_reds as ci, base_move, releases
+from tools import browser_parts, deploy, release_check, ci_known_reds as ci, base_move, compose_receipts, releases
 from test_tools_train import TrainCase, listed, BRANCH, REPOSITORY
 
 
@@ -30,6 +30,9 @@ class BaseMoveFixture(TrainCase):
         super().setUp()
         for path in release_check.harnesses() + ['tools/release_check.py']:
             self.write(path, '// frozen harness\n')
+        if getattr(self, 'BOUNDED_COMPOSE', False):
+            self.write('tools/compose-parts.json', '[]\n')
+            self.write(release_check.COMPOSE, compose_receipts.PART_PLAN_REFERENCE.decode() + '\n')
         self.old = self.L = self.commit('Harness input')
         self.head = self.branch('judged', self.old, [('tools/deploy.py', '# judged\n')])
         self.tested = self.git(self.work, 'commit-tree', self.tree(self.head), '-p', self.old, '-p', self.head,
@@ -607,6 +610,13 @@ class SplitBrowserSource(BaseMoveFixture):
     def test_original_browser_half_with_an_extra_case_is_refused(self):
         self.split_rail(wrong_case=True)
         self.refuse('incomplete or unreviewed browser half')
+
+
+class BoundedComposeSource(BaseMoveFixture):
+    BOUNDED_COMPOSE = True
+
+    def test_a_whole_compose_receipt_cannot_stand_for_bounded_jobs(self):
+        self.refuse('Compose whole or bounded job receipts do not match the checked harness')
 
 
 class ResolvedBaseMove(BaseMoveFixture):

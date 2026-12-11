@@ -158,6 +158,20 @@ exact reviewed new feature can validate. Retire the old snapshot after landing.
 The feature's own policy edits never authorize its definition change. Producer
 workflow/tool edits also need the protected controller's independent review.
 
+For bounded Compose jobs, review the compatible receipt reader separately so
+it can handle the current whole receipt and the proposed dedicated job set.
+Keep the current runner, workflow, and planning behavior in that first
+change. The reader checks the tested harness to decide which receipt format
+it can accept. For bounded runs it requires the reviewed assignments from the
+event base, every original indexed shard, and matching source, run attempt,
+case results, and teardown. Deployments that rely on bounded Compose
+evidence use the authenticated train path (`--train`). An unscoped judged
+train using the bounded harness matches its selected GitHub producer attempt
+to the protected Verdict, even for one item with no blocking waiter. A standalone summary (`--release-check`) still
+accepts applicable whole-mode receipts. The first hosted run of the bounded
+producer uses an event base with that reader and a separately reviewed exact
+case inventory.
+
 Every listed test source is compared with the candidate before classifying
 ordinary passes as well as failures. Material assertion/helper edits require
 reviewing the policy's source definition. The only automatic source equivalence

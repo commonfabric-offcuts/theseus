@@ -31,7 +31,8 @@ class Plan(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.root), 'init', '-q'], check=True, capture_output=True)
         files = {path: (ROOT / path).read_text() for path in (
             'tools/release_check.py', 'tools/unit_shards.py', 'tools/browser_parts.py', 'tools/steps_for.py',
-            'tools/ci_input_reads.py', '.github/check-weights.json')}
+            'tools/ci_input_reads.py', 'tools/compose_parts.py', 'tools/compose_receipts.py',
+            '.github/check-weights.json')}
         files['tools/ci-input-reads.json'] = '{}'
         files.update({path: '// synthetic harness\n' for path in release_check.harnesses()})
         files['tests/only.test.mjs'] = 'export const x = 1;\n'

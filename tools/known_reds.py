@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools import release_check
+from tools import compose_parts, compose_receipts, release_check
 
 KEYS = ("live_commit", "reds")
 FIELDS = ("step", "case", "live_summary", "why")
@@ -37,11 +37,6 @@ FAILED_EXIT = 1
 # only after their browser and fixture are closed and the fixture's own assertions held, and it fails only when a case
 # did (tests/reader_persistence_native.mjs, tests/reader_openings_native.mjs, tests/webkit_native.mjs).
 END_LINE = "AssertionError [ERR_ASSERTION]: see native.json for exact failing assertions"
-# tests/reader_compose_native.mjs attests its end in its native.json instead: each of these planned phases (a function
-# of the harness, in an engine) returned and its browser closed, in this order, and then the harness marked itself
-# completed; and its fixture's exit, held from launch, was code 0 with no signal.
-COMPOSE_PHASES = ["run:chromium", "run:webkit", "runAnswering:chromium", "runAnswering:webkit",
-                  "runSending:chromium", "runSending:webkit"]
 # The composer's end-of-run record. A live run from before the harness wrote it has none of these fields; one with any of
 # them is read as a run that writes it.
 COMPOSE_END = ("fixtureExitCode", "fixtureExitSignal", "plannedPhases", "completedPhases", "harnessCompleted")
@@ -116,7 +111,7 @@ def _final_json(text):
         return None
 
 
-def ended_cases(out, result, whose, before_end_record=False):
+def ended_cases(out, result, whose, before_end_record=False, *, compose_phases=None, allow_compose_part=True):
     """{name: its row in the results file} for each failed case of one native step's run, read from the evidence
     release_check left in out (the summary's folder), or Refused when that run cannot show its harness ran to the end
     with only those cases failed. before_end_record: a composer run from before its harness wrote the end-of-run record
@@ -133,7 +128,8 @@ def ended_cases(out, result, whose, before_end_record=False):
         raise Refused("%s exited %r, not %d as a harness that ended on failed cases does" % (said, result.get("exit"), FAILED_EXIT))
     evidence, log = out / "native" / step.name, out / (name + ".log")
     try:
-        report = json.loads((evidence / step.results).read_text())
+        report_bytes = (evidence / step.results).read_bytes()
+        report = json.loads(report_bytes)
         text = log.read_text(errors="replace")
     except (OSError, ValueError) as error:
         raise Refused("%s has no readable evidence: %s" % (said, error))
@@ -146,8 +142,16 @@ def ended_cases(out, result, whose, before_end_record=False):
     if not counts["browser_closed"]:
         raise Refused("%s: the browser did not close" % said)
     if step.harness == release_check.COMPOSE:
-        if not (before_end_record and not any(field in report for field in COMPOSE_END)):
-            _compose_ended(report, said)
+        part = result.get("browser_part")
+        if allow_compose_part and part is not None:
+            try:
+                compose_parts.read_part(report, part, part["index"], report_bytes=report_bytes)
+                if any(row.get("expectedFailure") and row.get("mutationCaught") is not True for row in results):
+                    raise ValueError("a Pencil mutation escaped")
+            except (KeyError, TypeError, ValueError) as error:
+                raise Refused("%s: %s" % (said, error)) from error
+        else:
+            _compose_whole(report, said, before_end_record, compose_phases)
         ended = True
     elif step.results == "results.json":
         # tests/reader_native.mjs serves its page itself, so it has no fixture process; its last act prints its results.
@@ -200,16 +204,19 @@ def step_evidence(summary, folder, result, said):
     return holding[0]
 
 
-def _compose_ended(report, said):
+def _compose_whole(report, said, before_end_record, compose_phases):
+    if compose_phases == compose_receipts.PHASES:
+        _compose_ended(report, said, compose_phases)
+    else:
+        if not (before_end_record and not any(field in report for field in COMPOSE_END)):
+            _compose_ended(report, said, compose_phases)
+
+
+def _compose_ended(report, said, phases=None):
     """Refused unless the composer's native.json says every planned phase ran and its fixture exited 0, no signal."""
-    code, signal = report.get("fixtureExitCode"), report.get("fixtureExitSignal", "none recorded")
-    if type(code) is not int or code != 0 or signal is not None:
-        raise Refused("%s: its fixture exited %r (signal %r), not 0 with no signal" % (said, code, signal))
-    for field in ("plannedPhases", "completedPhases"):
-        if report.get(field) != COMPOSE_PHASES:
-            raise Refused("%s: its %s are %r, not %s" % (said, field, report.get(field), ", ".join(COMPOSE_PHASES)))
-    if report.get("harnessCompleted") is not True:
-        raise Refused("%s: the harness did not complete (harnessCompleted %r)" % (said, report.get("harnessCompleted")))
+    problem = compose_receipts.completion_problem(report, phases)
+    if problem:
+        raise Refused("%s: %s" % (said, problem))
 
 
 def not_run(summary):
@@ -223,7 +230,7 @@ def not_run(summary):
     return [name for name in NATIVE if name not in ran]
 
 
-def candidate_failures(summary, out):
+def candidate_failures(summary, out, compose_source=None):
     """{step: its failed cases} of a summary that did not pass, or Refused: every step it should have run is there
     (but the steps a skip or a scope the deploy confirmed left out), every step that failed is a browser step, and each
     of those ended as ended_cases requires."""
@@ -246,8 +253,29 @@ def candidate_failures(summary, out):
     for step in failed:
         if step.get("name") not in NATIVE:
             raise Refused("%s failed; only a browser step's failed cases can be known reds" % step.get("name"))
-    return {step["name"]: ended_cases(step_evidence(summary, out, step, "the candidate's %s" % step["name"]), step,
+    def whole_cases(folder, step, whose):
+        phases = standalone_compose_phases(step, summary, compose_source)
+        return ended_cases(folder, step, whose, compose_phases=phases, allow_compose_part=False)
+
+    return {step["name"]: whole_cases(step_evidence(summary, out, step, "the candidate's %s" % step["name"]), step,
                                       "the candidate's") for step in failed}
+
+
+def standalone_compose_phases(step, summary, read_source):
+    """A local summary can attest whole Compose. Bounded jobs need the authenticated train."""
+    if step["name"] != compose_parts.MODE:
+        return None
+    if "browser_parts" in step or "browser_part" in step:
+        raise Refused("bounded Compose requires authenticated train evidence (--train)")
+    if read_source is None:
+        return None
+    source = read_source(summary["commit"])
+    if compose_receipts.bounded_at(source):
+        raise Refused("bounded Compose requires authenticated train evidence (--train)")
+    try:
+        return compose_receipts.phases_at(source)
+    except ValueError as error:
+        raise Refused(str(error)) from error
 
 
 def owner_accepted(acceptance, red, said):
@@ -266,7 +294,7 @@ def owner_accepted(acceptance, red, said):
     return acceptance
 
 
-def live_cases(red, live_commit):
+def live_cases(red, live_commit, compose_source=None):
     """(the failed cases of red's step in its live summary, None), or Refused unless that summary is a release check of
     exactly the live commit, its checkout unchanged, in which the step ran and ended as ended_cases requires; or, for an
     owner's acceptance that names red's step and case exactly (item 482), ([red's case], the acceptance)."""
@@ -290,8 +318,9 @@ def live_cases(red, live_commit):
     found = [step for step in steps if isinstance(step, dict) and step.get("name") == red["step"]]
     if len(found) != 1:
         raise Refused("%s did not run %s once" % (said, red["step"]))
+    phases = standalone_compose_phases(found[0], summary, compose_source)
     return ended_cases(step_evidence(summary, path.parent, found[0], "the live %s" % red["step"]), found[0], "the live",
-                       before_end_record=True), None
+                       before_end_record=True, compose_phases=phases, allow_compose_part=False), None
 
 
 # Item 553: what a commit's own tools/release_check.py names, printed by a Python of its own run on a copy of that
@@ -399,7 +428,7 @@ def said(taken):
     return [red["said"] for value in taken.values() if isinstance(value, list) for red in value]
 
 
-def judge(path, summary_path, unpassed, live_head, policy=lambda base: None):
+def judge(path, summary_path, unpassed, live_head, policy=lambda base: None, *, compose_source=None, summary=None):
     """What the known reds accept of a summary that judge_summary found describes the commit, or Refused naming the
     first condition that fails.
 
@@ -413,7 +442,8 @@ def judge(path, summary_path, unpassed, live_head, policy=lambda base: None):
     prints for that red (SAID, said())."""
     known = load(path)
     listed = {(red["step"], red["case"]): red for red in known["reds"]}
-    summary = json.loads(Path(summary_path).read_text())
+    if summary is None:
+        summary = json.loads(Path(summary_path).read_text())
     unrun = set(not_run(summary))
     taken = {"file": str(path), "live_commit": known["live_commit"], "accepted": [], "not_needed": [],
              "not_run": [_red("not_run", {"step": step, "case": case}) for step, case in listed if step in unrun]}
@@ -424,7 +454,7 @@ def judge(path, summary_path, unpassed, live_head, policy=lambda base: None):
     if known["live_commit"] != head:
         raise Refused("the known reds were read beside %s, but %s is live" % (known["live_commit"], head))
     admits = policy(head)
-    failures = candidate_failures(summary, Path(summary_path).parent)
+    failures = candidate_failures(summary, Path(summary_path).parent, compose_source)
     for step in sorted(failures):
         for case in failures[step]:
             if (step, case) not in listed:
@@ -445,7 +475,7 @@ def judge(path, summary_path, unpassed, live_head, policy=lambda base: None):
                 raise Refused("%s %r is not admitted by %s at the live commit, and no live summary names it%s"
                               % (step, case, POLICY, unreviewed))
             else:
-                failed, acceptance = live_cases(red, known["live_commit"])
+                failed, acceptance = live_cases(red, known["live_commit"], compose_source)
                 taken_by, review = ("live", None) if acceptance is None else ("owner_acceptance", acceptance["message"])
                 if case not in failed:
                     raise Refused("%s %r is not admitted by %s at the live commit, nor among the cases that failed in %s "
