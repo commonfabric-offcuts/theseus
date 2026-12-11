@@ -1,0 +1,193 @@
+/* The feed card keeps its existing chrome. In a window, its original words
+   take over again even when the very same card element moves there. */
+.designed-card, .designed-card-toggle { display: none; }
+:where(#messages) .message-card[data-designed]:not([data-floating-entry], [data-card-edit])
+    > :is(.designed-card, .designed-card-toggle) { display: block; }
+#messages .message-card[data-designed]:not([data-designed-plain])
+  > .card-images { display: none; }
+#messages .message-card[data-designed]:is([data-folded=true], [data-earlier=true]):not(.only-new *)
+  > :is(.designed-card, .designed-card-toggle) { display: none; }
+
+#messages .message-card .designed-card [data-designed-words] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+#messages .message-card .designed-card [data-designed-words]::selection,
+#messages .message-card .designed-card [data-designed-words] ::selection {
+  color: var(--design-ground);
+  background-color: var(--design-ink);
+}
+
+/* Chrome and other engines with beforematch can also reveal the plain source
+   through their native Find. Take up zero room until the browser reveals it. */
+@supports (content-visibility: hidden) {
+  #messages .message-card[data-designed]:not(
+    [data-folded=true], [data-earlier=true], [data-card-edit],
+    .reply-stack[data-head-open=false]:not(.only-new *) .stack-head-card
+  ) > .message-preview[hidden=until-found] {
+    display: block !important;
+    content-visibility: hidden;
+    contain-intrinsic-size: 0 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+}
+.designed-card {
+  container: designed-card / inline-size;
+  min-inline-size: 0;
+  border-radius: .45rem;
+  overflow: clip;
+}
+#messages .designed-card-toggle {
+  margin-block: .3rem;
+  padding: 0;
+  min-height: 2rem;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: .78rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (any-pointer: coarse) {
+  #messages .designed-card-toggle { min-height: 44px; }
+}
+
+@font-face {
+  font-family: "UnifrakturMaguntia";
+  src: url("./fonts/unifrakturmaguntia/unifrakturmaguntia-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Playfair Display";
+  src: url("./fonts/playfair-display/playfair-display-latin-900-normal.woff2") format("woff2");
+  font-weight: 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "DM Serif Display";
+  src: url("./fonts/dm-serif-display/dm-serif-display-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Caveat";
+  src: url("./fonts/caveat/caveat-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+.broadsheet {
+  --ink: var(--design-ink);
+  --muted: var(--design-ink);
+  --accent: var(--design-accent);
+  --focus: var(--design-accent);
+  --paper: var(--design-ground);
+  --panel: var(--design-ground);
+  --soft: var(--design-ground);
+  --line: var(--press-rule);
+  --press-rule: color-mix(in srgb, var(--design-ink) 55%, var(--design-ground));
+  --dot: color-mix(in srgb, var(--design-ink) var(--dot-strength, 8%), var(--design-ground));
+  --headline-face: "Playfair Display", Georgia, serif;
+  --headline-weight: 900;
+  display: grid;
+  gap: .9rem;
+  padding: clamp(.85rem, 4cqi, 1.8rem);
+  background-color: var(--design-ground);
+  background-image: radial-gradient(circle, var(--dot) .6px, transparent .8px);
+  background-size: 5px 5px;
+  background-position: var(--design-dot-offset) 0;
+  color: var(--design-ink);
+  font-family: Georgia, serif;
+  overflow-wrap: anywhere;
+}
+.designed-card[data-loudness="0"] { --dot-strength: 5%; }
+.designed-card[data-loudness="2"] { --dot-strength: 12%; }
+.designed-card[data-face=dm-serif-display] .broadsheet {
+  --headline-face: "DM Serif Display", Georgia, serif;
+  --headline-weight: 400;
+}
+.broadsheet :is(.broadsheet-masthead, .broadsheet-rule, .broadsheet-headline, figcaption, .broadsheet-margin) {
+  background: var(--design-ground);
+}
+.broadsheet-masthead { display: grid; text-align: center; }
+.broadsheet-name { font: 400 clamp(2rem, 8cqi, 4.3rem)/1.03 "UnifrakturMaguntia", Georgia, serif; }
+.broadsheet-edition {
+  margin-block-start: .25rem;
+  font: .72rem/1.3 ui-sans-serif, system-ui, sans-serif;
+  font-variant: small-caps;
+  letter-spacing: .06em;
+}
+.broadsheet-rule {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem .8rem;
+  padding-block: .35rem;
+  border-block: 1px solid var(--press-rule);
+  font: 600 .76rem/1.25 ui-sans-serif, system-ui, sans-serif;
+}
+.broadsheet-rule > span + span::before { content: "·"; margin-inline-end: .8rem; }
+.broadsheet-headline {
+  padding-block-end: .65rem;
+  border-block-end: 3px double var(--press-rule);
+  font: var(--headline-weight) clamp(1.7rem, 7cqi, 4rem)/1.02 var(--headline-face);
+  letter-spacing: -.035em;
+  text-transform: uppercase;
+}
+.broadsheet-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: .9rem;
+  align-items: start;
+}
+.broadsheet-columns:not(:has(.broadsheet-photo)) { grid-template-columns: minmax(0, 1fr); }
+.broadsheet-photo { margin: 0; min-inline-size: 0; }
+.broadsheet-photo .card-images { display: block; margin: 0; }
+.broadsheet-photo .card-image {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 4 / 3;
+  background: var(--design-ground);
+  border: 1px solid var(--press-rule);
+  border-radius: 0;
+}
+.broadsheet-photo .card-image:not(:has(> img)) > .card-image-name { display: none; }
+.broadsheet-photo .card-image img.image-thumb { object-fit: contain; }
+.designed-card[data-crop=photo] .broadsheet-photo .card-image img.image-thumb { object-fit: cover; }
+.designed-card[data-crop=headline] .broadsheet-photo .card-image { aspect-ratio: 2 / 1; }
+.broadsheet figcaption {
+  padding-block: .3rem;
+  font-size: .75rem;
+  font-style: italic;
+  border-block-end: 1px solid var(--press-rule);
+}
+.broadsheet-margin {
+  min-inline-size: 0;
+  display: grid;
+  gap: .6rem;
+  padding-inline-start: .7rem;
+  border-inline-start: 1px solid var(--press-rule);
+}
+.broadsheet-prose {
+  color: var(--design-accent);
+  font: 400 clamp(1.25rem, 3.5cqi, 1.7rem)/1.25 "Caveat", cursive;
+  white-space: pre-line;
+}
+.broadsheet-prose :is(a, button, code, .md-marker, .md-cell), .broadsheet-link {
+  color: var(--design-accent);
+}
+.broadsheet-prose :is(code, pre, .md-code, .md-pre, .md-fence, .md-table, .md-cell, button) {
+  background: var(--design-ground);
+}
+.broadsheet-link { font: 600 .8rem/1.35 ui-sans-serif, system-ui, sans-serif; }
+@container designed-card (max-width: 429.99px) {
+  .broadsheet { gap: .65rem; }
+  .broadsheet-columns { grid-template-columns: minmax(0, 1fr); gap: .6rem; }
+  .broadsheet-name { font-size: clamp(1.65rem, 8cqi, 2rem); }
+  .broadsheet-headline { font-size: clamp(1.4rem, 7cqi, 1.7rem); }
+  .broadsheet-margin { padding-inline-start: .55rem; }
+}
