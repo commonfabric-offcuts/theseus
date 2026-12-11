@@ -602,7 +602,12 @@ export class MessageWindows {
     if (!this.current() || !this.desktop.matches ||
         this.doc.documentElement.hasAttribute('data-touch-card-tools')) return null;
     const existing = this.windows.get(coverKey(root)) ?? this.windows.get(dossierKey(root));
-    if (existing) { this.raiseCover(existing, true); return existing; }
+    if (existing) {
+      existing.opener = opener;
+      this.expose(existing);
+      this.place(existing, { point, focus: true, save: true });
+      return existing;
+    }
     const sheet = this.findCover(root);
     const index = sheet ? this.openCover(sheet, { point, opener }) : this.openLoadedDossier(root, { point, opener });
     if (index) this.save();

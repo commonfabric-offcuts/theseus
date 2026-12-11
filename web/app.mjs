@@ -6799,8 +6799,8 @@ function dossierHeaderVisible(root) {
 }
 
 async function openDockDossierWindow(root, point, opener, still) {
-  const windows = messageWindows;
-  const current = () => still() && windows === messageWindows && windows?.current();
+  const windows = messageWindows, gesture = readingGesture;
+  const current = () => still() && gesture === readingGesture && windows === messageWindows && windows?.current();
   if (!current()) return;
   if (!feedMessages().has(root)) {
     const loaded = await loadDossierMembers(root, null, null, current, { keepPage: true });

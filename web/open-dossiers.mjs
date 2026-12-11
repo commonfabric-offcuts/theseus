@@ -90,7 +90,7 @@ export class OpenDossiers {
     doc.addEventListener('lostpointercapture', event => {
       if (this.pointerSwipe?.row === event.target) this.endPointerSwipe(event);
     }, gesture);
-    win.addEventListener('blur', () => this.cancelPointerSwipe(), gesture);
+    win.addEventListener('blur', () => this.cancelPointerSwipe(), { signal: this.pointerListeners.signal });
     this.projectWait = projectWait;
     this.button = element(doc, 'button', 'open-dossiers-count');
     this.button.id = 'open-dossiers-count';

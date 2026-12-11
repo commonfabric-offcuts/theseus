@@ -30,6 +30,8 @@ try {
       read: true, join: true, body, divergence_reason: 'Separate workshop dossier.' });
     const closed = await post('Tool inventory');
     const cover = await post('Workshop schedule');
+    await commit({ method: 'stack_act', sender: agent, message_id: closed.message_id, kind: 'stack.cover',
+      args: { nature: 'Build', stands: 'The new tools are catalogued.' } });
     await commit({ method: 'stack_act', sender: actor, message_id: closed.message_id, kind: 'stack.aside',
       args: { through: closed.seq, keep: true } });
     await commit({ method: 'stack_act', sender: agent, message_id: cover.message_id, kind: 'stack.cover',
@@ -88,7 +90,7 @@ try {
         assert.equal(await panel.count(), 0, 'the outline precedes the window');
         if (look === 'paper' && colorScheme === 'light') await page.screenshot({ path: join(output, label + '-outline.png') });
         await page.mouse.up();
-        const dossier = page.locator(`[data-window-dossier="${closed.message_id}"]`);
+        const dossier = page.locator(`[data-window-dossier="${closed.message_id}"], [data-window-cover="${closed.message_id}"]`);
         try {
           await dossier.waitFor();
         } catch (error) {
@@ -100,12 +102,23 @@ try {
           })), errors);
           throw error;
         }
+        await dossier.getByText('The new tools are catalogued.', { exact: true }).waitFor();
         const placed = await dossier.boundingBox();
         assert.ok(Math.abs(placed.x + 35 - drop.x) <= 3, 'the dossier opens at the drop with its horizontal grab');
         assert.ok(Math.abs(placed.y + 16 - drop.y) <= 15, 'the dossier opens at the drop with its vertical grab');
         assert.equal(await target.isVisible(), true, 'the closed row stays in the Dock');
         assert.deepEqual(writes, [], 'opening a window does not reopen the dossier in the feed');
         if (look === 'paper' && colorScheme === 'light') await page.screenshot({ path: join(output, label + '-window.png') });
+
+        const secondFrom = await start(target);
+        const secondDrop = { x: 515, y: drop.y + 48 };
+        await dragStart(secondFrom);
+        await page.mouse.move(secondDrop.x, secondDrop.y, { steps: 8 });
+        await ghost.waitFor();
+        await page.mouse.up();
+        assert.equal(await panel.count(), 1, 'a second tear reuses the same window');
+        const secondPlace = await dossier.boundingBox();
+        assert.ok(Math.abs(secondPlace.x + 35 - secondDrop.x) <= 3, 'the same window moves to the second drop');
         await dossier.locator('.message-window-close').click();
         await dossier.waitFor({ state: 'detached' });
 
@@ -132,8 +145,13 @@ try {
 
         await titleCount.click();
         const coverFrom = await start(row(popup, cover));
+        const popupBounds = await popup.boundingBox();
+        const coverDrop = popupBounds.x + popupBounds.width < width - 220
+          ? popupBounds.x + popupBounds.width + 100 : popupBounds.x - 100;
+        const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('button')?.dataset.openDossier, coverFrom);
+        assert.equal(hit, cover.message_id, JSON.stringify({ coverFrom, coverDrop, popupBounds }));
         await dragStart(coverFrom);
-        await page.mouse.move(690, Math.max(260, coverFrom.y + 100), { steps: 10 });
+        await page.mouse.move(coverDrop, coverFrom.y, { steps: 10 });
         await ghost.waitFor();
         await page.mouse.up();
         await page.locator(`[data-window-cover="${cover.message_id}"]`).getByText('The north room is booked.').waitFor();
