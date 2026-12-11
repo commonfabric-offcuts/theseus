@@ -125,7 +125,7 @@ class ForYouCase(ReaderCase):
         self.participation("other-reader", True)
         bare = self.post("A question without a cover", actor="other-reader", intent="ask", addressees=["owner"])
         self.assertEqual(projection()[0], [{"root_id": bare, "cover_revision": 0,
-                                            "answers": {"asks": [[bare, None]], "acceptance": False}}])
+                                            "answers": {"asks": [[bare, 1]], "acceptance": False}}])
         newer = [self.ask("Review question %d" % index) for index in range(6)]
         roots, reads = projection()
         self.assertEqual({entry["root_id"] for entry in roots}, {bare, *newer})

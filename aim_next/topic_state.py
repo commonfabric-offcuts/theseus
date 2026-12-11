@@ -381,7 +381,7 @@ class TopicState:
         return newly
 
     def _iter_waiting_asks(self, db, topic, actor, include_archived=False, *, after=0, author=None,
-                           skip_settled=False):
+                           skip_settled=False, with_revision=False):
         """Yield the eligible asks to this reader in one waiting place, without message bodies.
 
         The addressee key bounds candidates to this topic and reader; _ask_waits
@@ -400,7 +400,9 @@ class TopicState:
                 settled += (" AND EXISTS (SELECT 1 FROM conversation_waits q "
                             "WHERE q.ask_id=m.id AND q.actor_id=:actor)")
         rows = db.execute(
-            "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead "
+            "SELECT m.id,m.seq,m.topic_id,m.author_id,m.sent_ms,m.intent,m.addressees,m.private_to,m.go_ahead"
+            + ("," + revision("m") + " AS revision" if with_revision else "") +
+            " "
             "FROM message_addressees a CROSS JOIN messages m ON m.seq=a.seq "
             "CROSS JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE a.topic_id=:topic AND a.actor_id=:actor AND a.seq>:after AND m.intent='ask' AND " + READABLE + " AND " + VISIBLE

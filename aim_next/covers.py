@@ -396,7 +396,7 @@ class Covers:
                 after = (topic["oldest_seq"] or 1) - 1 if is_conversation(topic) else 0
                 asks = self._iter_waiting_asks(db, topic, actor, after=after, skip_settled=True)
             else:
-                asks = self._iter_waiting_asks(db, topic, actor)
+                asks = self._iter_waiting_asks(db, topic, actor, with_revision=topic_id is not None)
             for ask in asks:
                 source_id = ask["id"]
                 if withheld(source_id) or (public_only and ask["private_to"] is not None):
@@ -552,7 +552,7 @@ class Covers:
             entries = [entry for sources in authors.values() for entry in sources.values()]
             answers = None
             if kind == "questions" and all(wait.get("ask_id") or payload is not None for _, wait, payload in entries):
-                answers = {"asks": [[source["id"], source["revision"] if "revision" in source.keys() else None]
+                answers = {"asks": [[source["id"], source["revision"]]
                                     for source, wait, _ in entries if wait.get("ask_id")],
                            "acceptance": any(payload is not None for _, _, payload in entries)}
             roots[row["message_id"]] = answers
