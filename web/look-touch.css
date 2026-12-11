@@ -11,6 +11,10 @@
 @media (max-width:760px){
   :root[data-look=paper] :is(.rail,#things):is(.rail,#things){background:var(--look-deep)}
 
+  .rail .rail-foot { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rail .rail-foot .guide-open { white-space: normal; }
+  .rail .rail-foot .health-link { display: block; align-content: center; overflow-wrap: anywhere; }
+
   /* Whether the footer is in the rail or at the end of a page, keep each switch together. */
   .rail-foot .look-switch.look-switch{flex-wrap:nowrap;white-space:nowrap}
   #main>.rail-foot{display:flex;flex-flow:row wrap}

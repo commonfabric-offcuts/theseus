@@ -80,7 +80,9 @@ async function measure(page) {
     const foot = document.querySelector('.rail .rail-foot');
     const pad = foot.getBoundingClientRect();
     const swatches = [...foot.querySelectorAll('.highlight-swatch')];
-    const visible = [foot, ...foot.querySelectorAll('.look-switch:not([hidden]), .look-switch:not([hidden]) button')];
+    const visible = [foot, ...foot.querySelectorAll(':scope > :not([hidden]), .look-switch:not([hidden]), .look-switch:not([hidden]) button')];
+    const healthLink = foot.querySelector('.health-link');
+    const healthFits = healthLink.scrollWidth <= healthLink.clientWidth + 1;
     const extent = Math.max(...visible.map(el => el.getBoundingClientRect().right)) - pad.left;
     const style = (selector, pseudo) => getComputedStyle(document.querySelector(selector), pseudo);
     const sample = (selector, pseudo) => style('#appearance-sample ' + selector, pseudo);
@@ -103,7 +105,7 @@ async function measure(page) {
       geometry: [swatches[0].offsetWidth, getComputedStyle(swatches[0], '::before').width,
         getComputedStyle(swatches.find(el => el.getAttribute('aria-pressed') === 'true'), '::before').outlineWidth,
         swatches.at(-1).offsetLeft - swatches.at(-2).offsetLeft - swatches.at(-2).offsetWidth],
-      extent,
+      extent, healthFits,
       highlight, ink, text, soft,
       middle: style('main#main').backgroundColor,
       rail: style('.rail').backgroundColor,
@@ -237,6 +239,7 @@ try {
                     if (!cards) assert.equal(picked.agentPane[1], rgb('#8e8e8e'));
                   }
                   assert.ok(picked.extent <= 230, label + ' rail extent ' + picked.extent);
+                  assert.ok(picked.healthFits, label + ' Health text fits');
                 }
               }
             }

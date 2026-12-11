@@ -158,13 +158,18 @@ try {
         const coverRow = await table(cover(id)), messageRow = await table(message(id));
         const measured = { scheme, variant, coverWords, messageWords, coverRow, messageRow, neutralCover };
         if (neutralCover) {
-          const how = cover(id).locator('[data-cover-quote-part="section.how"]');
-          const slot = how.locator('.cover-slot-detail').first();
-          await place(slot);
-          await slot.hover({ position: { x: 6, y: 6 } });
-          const lit = how.locator('.cover-light-row');
-          await lit.waitFor();
-          measured.how = await lit.evaluate(row => {
+          const how = cover(id).locator('details.cover-structured-section').filter({
+            has: page.locator('[data-cover-quote-part="section.how"]'),
+          });
+          const heading = how.locator('summary');
+          if (!await how.evaluate(section => section.open)) await heading.click();
+          await heading.focus();
+          const slot = how.locator('.cover-slot-box').first();
+          const label = slot.locator('.cover-slot-label');
+          await place(label);
+          await label.hover();
+          await slot.and(page.locator('.cover-light-row')).waitFor();
+          measured.how = await slot.evaluate(row => {
             const style = getComputedStyle(row);
             return { field: style.backgroundColor, ring: style.outlineColor, width: style.outlineWidth };
           });
