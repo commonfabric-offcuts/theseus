@@ -213,6 +213,24 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "message-update-hover":
+                    case.topic("t-update-hover", "Message update controls")
+                    now = int(time.time() * 1000)
+                    case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                                {"topic_id": "t-update-hover"}))
+                    ids = {}
+                    for key, actor, body in (
+                        ("agent", "agent-a", "The builder’s current report."),
+                        ("own", "owner", "My own report."),
+                        ("person", "visitor-person", "Another person’s report."),
+                    ):
+                        ids[key] = case.post(body, ms=now + len(ids), actor=actor, topic="t-update-hover",
+                                             divergence_reason="A separate card for the fixture.")
+                    answer = {"topic": "t-update-hover", **ids}
+                elif request["method"] == "message-update-hover-edit":
+                    result = case.committed(case.command("message.edit", {"body": request["body"]},
+                        {"message_id": request["message_id"]}, {"message_revision": request["revision"]}, actor="agent-a"))
+                    answer = {"revision": result["revision"]}
                 elif request["method"] == "pinned-topic-header":
                     title = "Workshop schedule and room assignments " * 9
                     case.sql("UPDATE topics SET title=? WHERE id='t1'", (title.strip(),))
@@ -302,12 +320,15 @@ def main():
                 elif request["method"] == "publish-web-build":
                     # Keep the same isolated origin and store, but serve only
                     # the new web build, as an installed release does.
-                    web = case.path.parent / "next-web-build"
-                    if not web.exists():
-                        shutil.copytree(ROOT / "web", web)
-                    css = web / "aim.css"
-                    with css.open("ab") as changed:
-                        changed.write(b"\n:root{--team-fixture-release:new}\n")
+                    if request.get("previous_web"):
+                        web = Path(request["previous_web"])
+                    else:
+                        web = case.path.parent / "next-web-build"
+                        if not web.exists():
+                            shutil.copytree(ROOT / "web", web)
+                        css = web / "aim.css"
+                        with css.open("ab") as changed:
+                            changed.write(b"\n:root{--team-fixture-release:new}\n")
                     before = server.build.stamp
                     server.build = load_web_build(web)
                     assert before != server.build.stamp
@@ -612,6 +633,50 @@ def main():
                         {"payload": {"text": "Review the mock in this dossier", "kind": "preview", "message_id": preview}},
                         {"message_id": first}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"preview": preview}
+                elif request["method"] == "for-you-link-pills":
+                    now = int(time.time() * 1000)
+
+                    def ask(text, body, offset):
+                        return case.post(body, ms=now + offset, actor="agent-a", addressees=["owner"], intent="ask",
+                                         ask_wait={"root_id": None, "cover_revision": 0,
+                                                   "questions": [{"actor_id": "owner", "text": text,
+                                                                  "options": ["Keep", "Change"], "default": "Keep",
+                                                                  "reason": None}]})
+
+                    named = "Review the [Phone header mock](https://example.test/header)."
+                    bare = "Which mock should we build?"
+                    answer = {
+                        "named": ask(named, named, 1),
+                        "bare": ask(bare, "**" + bare + "**\n\n"
+                                    "https://example.test/artifact/abcdefghijklmnop", 2),
+                        "repeat": ask("Keep this layout?", "**Keep this layout?**", 3),
+                        "local": ask("Check [the source topic](/?topic=t1#fixture-anchor).",
+                                     "Check [the source topic](/?topic=t1#fixture-anchor).", 4),
+                        "link_title": ask("What do you think?", "https://example.test/only", 5),
+                        "long": ask("Read the notes?", "The details are in this paragraph. " * 115 +
+                                    "\n\n[Workshop notes](https://example.test/notes)", 6),
+                    }
+                elif request["method"] == "for-you-link-boundaries":
+                    now = int(time.time() * 1000)
+                    answer = {}
+                    cases = {"complete": "https://example.test/complete",
+                             "clipped": "https://example.test/" + "p" * 290,
+                             "denied": "https://example.test/denied"}
+                    for offset, (kind, url) in enumerate(cases.items()):
+                        prefix = "Read [background](https://example.test/background) then   " if kind == "complete" else "Read   "
+                        body = prefix + url
+                        source = case.post(body, ms=now + offset, actor="agent-a", intent="tell",
+                                           addressees=["owner"], divergence_reason="A separate fixture wait.")
+                        cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                        case.committed(case.command("stack.cover",
+                            {"waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}]},
+                            {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        answer[kind] = {"id": source, "url": url}
+                elif request["method"] == "for-you-link-edit":
+                    answer = case.committed(case.command("message.edit", {"body": "Read   " + request["url"]},
+                        {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
+                elif request["method"] == "for-you-link-unrelated":
+                    answer = case.post("Unrelated fixture words.", ms=int(time.time() * 1000))
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)

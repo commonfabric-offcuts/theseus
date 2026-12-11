@@ -4,7 +4,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
-import { forYouRow } from './for-you-row.mjs';
+import { forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
 import { readFailure } from './freshness.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
@@ -55,11 +55,83 @@ function node(doc, tag, className, words = '') {
   return element;
 }
 
+// Keep a compact excerpt when the words would push the row's controls down.
+function keepPillsReachable(words) {
+  if (words.textContent.length <= 180 && words.textContent.split('\n', 4).length < 4) return;
+  const links = words.querySelectorAll('.for-you-link');
+  if (!links.length) return;
+  const strip = node(words.ownerDocument, 'div', 'for-you-link-strip');
+  for (const pill of links) {
+    pill.replaceWith(pill.textContent);
+    strip.append(pill);
+  }
+  words.after(strip);
+  return strip;
+}
+
+function replaceLinkHeading(preview, words) {
+  const { heading } = preview;
+  const links = () => [...heading.querySelectorAll('.for-you-link'), ...(preview.strip?.querySelectorAll('.for-you-link') ?? [])];
+  const active = heading.ownerDocument.activeElement;
+  const index = links().indexOf(active);
+  preview.strip?.remove();
+  heading.replaceChildren(...words);
+  preview.strip = keepPillsReachable(heading);
+  if (index < 0) return;
+  const next = links()[index];
+  const target = next?.href === active.href ? next : heading.parentElement.querySelector('.for-you-dossier');
+  target?.focus({ preventScroll: true });
+}
+
+const linkCount = element => element.querySelectorAll('.for-you-link').length;
+const foldWaitExcerpt = words => words.trim().replace(/\s+/gu, ' ');
+
+function hasUnconfirmedTail(doc, heading, wait) {
+  if (wait.kind !== 'message' || !/https?:\/\/\S+$/iu.test(wait.text)) return false;
+  const candidate = node(doc, 'span', '');
+  candidate.append(...forYouWords(doc, wait.text));
+  return linkCount(candidate) > linkCount(heading);
+}
+
+function verifiedWaitWords(item, source) {
+  const { wait } = item;
+  if (source?.source_ref?.kind !== 'message' || source.source_ref.id !== wait.message_id ||
+      source.topic_id !== item.topic_id || source.withheld || source.removal || source.withdrawal ||
+      !Number.isSafeInteger(source.revision) || typeof source.body !== 'string') return null;
+  const head = [...source.body].slice(0, waitExcerptCharacters).join('');
+  if (foldWaitExcerpt(head) !== wait.text) return null;
+  const full = foldWaitExcerpt(source.body);
+  const end = full.indexOf(' ', wait.text.length);
+  return end < 0 ? full : full.slice(0, end);
+}
+
+function forYouContext(doc, wait, heading, title) {
+  const context = wait.ask_context;
+  const body = context?.body?.trim();
+  if (!body || body === wait.text) return null;
+  const render = (text, partial = false) => {
+    const summary = node(doc, 'p', 'for-you-context');
+    summary.append(...forYouWords(doc, text, { partial }));
+    return summary;
+  };
+  const signature = element => JSON.stringify([
+    element.textContent.replace(/\s+/gu, ' ').trim(),
+    [...element.querySelectorAll('a')].map(link => link.getAttribute('href')),
+  ]);
+  const repeated = [signature(heading), signature(node(doc, 'span', '', title))];
+  const firstBreak = body.indexOf('\n');
+  const unique = firstBreak >= 0 && repeated.includes(signature(render(body.slice(0, firstBreak))))
+    ? body.slice(firstBreak + 1).trimStart() : body;
+  const summary = render(unique, context.truncated);
+  return repeated.includes(signature(summary)) ? null : summary;
+}
+
 export class ForYouWindow {
   constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
-    reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice }) {
+    reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
+    readSource, watchSourceChanges }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
-      reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice });
+      reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice, readSource });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -68,6 +140,7 @@ export class ForYouWindow {
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
     this.listeners = new AbortController();
     this.rows = new Map();
+    this.linkReads = new Map();
     this.thumbAnswers = new Map();
     this.actionEpoch = 0;
     this.readEpoch = 0;
@@ -116,6 +189,7 @@ export class ForYouWindow {
       event.preventDefault();
       event.stopImmediatePropagation();
     }, { ...options, capture: true });
+    this.stopSourceChanges = watchSourceChanges?.(id => this.sourceChanged(id));
     this.stop = live?.listen(event => {
       if (event.kind === 'refused') this.fence();
       else if (refreshesContent(event)) this.refresh();
@@ -451,6 +525,11 @@ export class ForYouWindow {
     this.readRows = readRows;
     this.cursor = after;
     this.rows = next;
+    this.retryLinkReads();
+    if (this.linkReads?.size) {
+      const sources = new Set([...next.values()].filter(row => row.linkPreview).map(row => row.item.wait.message_id));
+      for (const id of this.linkReads.keys()) if (!sources.has(id)) this.linkReads.delete(id);
+    }
     this.fenced = false;
     this.readFailed = false;
     this.loaded = true;
@@ -510,9 +589,11 @@ export class ForYouWindow {
           catch { /* Keep the height for this window when storage is unavailable. */ }
         }
       },
-      wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor), changed: () => this.place(),
+      wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor),
+      changed: () => { this.place(); this.scheduleLinkReads(); },
     });
     frame.panel.classList.add('for-you-window');
+    frame.body.addEventListener('scroll', () => this.scheduleLinkReads(), { passive: true, signal: this.listeners.signal });
     frame.footer.hidden = true;
     frame.closeButton.setAttribute('aria-label', 'Close For you');
     frame.more.setAttribute('aria-label', 'For you window actions');
@@ -603,6 +684,7 @@ export class ForYouWindow {
     this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
     header.append(this.sheetTitle, this.sheetMore, closer);
     this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
+    this.sheetBody.addEventListener('scroll', () => this.scheduleLinkReads(), { passive: true, signal: this.listeners.signal });
     this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
     this.sheetEmptyLead = node(this.doc, 'span', '', 'Nothing here needs you');
     this.sheetScopeButton = node(this.doc, 'button', 'for-you-scope-link');
@@ -652,6 +734,7 @@ export class ForYouWindow {
   hideSheet() {
     if (!this.sheet?.open) return;
     this.sheet.close();
+    this.linkViewport = null;
     this.chip.setAttribute('aria-expanded', 'false');
     this.menu?.close(false);
     this.phoneAvailabilityChanged?.();
@@ -883,6 +966,88 @@ export class ForYouWindow {
     }
     if (focused !== this.doc.activeElement && this.list.contains(focused) && focused.getClientRects().length)
       focused.focus({ preventScroll: true });
+    this.scheduleLinkReads();
+  }
+
+  linkReadBody() {
+    if (!this.available() || this.fenced) return null;
+    if (this.sheet?.open) return this.sheetBody;
+    return this.frame && !this.frame.panel.hidden && !this.frame.state.folded ? this.frame.body : null;
+  }
+
+  retryLinkReads() {
+    for (const { linkPreview } of this.rows.values()) {
+      if (linkPreview?.attempt?.retry) linkPreview.attempt = null;
+    }
+  }
+
+  scheduleLinkReads() {
+    if (!this.readSource) return;
+    const body = this.linkReadBody();
+    if (body !== this.linkViewport) {
+      this.linkViewport = body;
+      if (body) this.retryLinkReads();
+    }
+    if (!body) return;
+    const bounds = body.getBoundingClientRect();
+    for (const row of this.rows.values()) {
+      const preview = row.linkPreview;
+      if (!preview || preview.attempt || row.result || row.superseded || row.element.hidden || !body.contains(row.element)) continue;
+      const box = preview.heading.getBoundingClientRect();
+      if (box.bottom <= bounds.top || box.top >= bounds.bottom) continue;
+      const attempt = preview.attempt = {};
+      // Let the existing row paint first. Only opaque terminal addresses need this read.
+      this.win.requestAnimationFrame(() => this.win.setTimeout(() => this.confirmRowLink(row, attempt), 0));
+    }
+  }
+
+  async confirmRowLink(row, attempt) {
+    const { item, linkPreview } = row;
+    const current = () => this.linkReadBody()?.contains(row.element) && this.rows.get(rowId(item)) === row &&
+      !row.result && !row.superseded && !row.element.hidden && linkPreview.attempt === attempt && row.element.isConnected;
+    if (!current()) {
+      if (linkPreview.attempt === attempt) linkPreview.attempt = null;
+      return;
+    }
+    try {
+      const { message_id: id, text: excerpt } = item.wait;
+      let read = this.linkReads.get(id);
+      if (!read || read.topic !== item.topic_id || read.excerpt !== excerpt) {
+        read = { topic: item.topic_id, excerpt };
+        this.linkReads.set(id, read);
+        const owns = () => current() && this.linkReads.get(id) === read;
+        read.result = this.readSource(id, this.listeners.signal, owns).then(source => verifiedWaitWords(item, source), error => {
+          if (!['retry', 'defer', 'superseded', 'reconnect', 'authority'].includes(readFailure(error).kind)) return null;
+          if (this.linkReads.get(id) === read) this.linkReads.delete(id);
+          return undefined;
+        });
+      }
+      const text = await read.result;
+      if (!current()) return;
+      if (text === undefined) attempt.retry = true;
+      if (this.linkReads.get(id) !== read || !text) return;
+      const words = node(this.doc, 'span', '');
+      words.append(...forYouWords(this.doc, text));
+      if (linkCount(words) <= linkPreview.visibleLinks) return;
+      replaceLinkHeading(linkPreview, words.childNodes);
+      this.schedulePlace();
+    } finally {
+      if (!current() && linkPreview.attempt === attempt) linkPreview.attempt = null;
+    }
+  }
+
+  sourceChanged(id) {
+    if (id == null) this.linkReads.clear();
+    else this.linkReads.delete(id);
+    let refresh = false;
+    for (const row of this.rows.values()) {
+      if (!row.linkPreview || id != null && row.item.wait.message_id !== id) continue;
+      const preview = row.linkPreview;
+      preview.attempt = null;
+      replaceLinkHeading(preview, forYouWords(this.doc, row.item.wait.text, { partial: true }));
+      refresh = true;
+    }
+    if (refresh && !this.fenced) this.refresh(0);
   }
 
   outcomeScopeLabel(visible, shownCount, { skipTopic = false, empty = false } = {}) {
@@ -948,8 +1113,16 @@ export class ForYouWindow {
         if (receipt?.status === 'committed') this.settle(entry, '', 'chip');
       },
     };
-    const body = wait.ask_context?.body?.trim();
-    if (body && body !== wait.text) card.append(node(doc, 'p', 'for-you-context', withoutInlineEmphasis(body)));
+    const heading = card.querySelector('.agent-card-wait-source');
+    const summary = forYouContext(doc, wait, heading, title);
+    if (this.readSource && hasUnconfirmedTail(doc, heading, wait))
+      entry.linkPreview = { heading, visibleLinks: linkCount(heading), attempt: null, strip: null };
+    const strip = keepPillsReachable(heading);
+    if (entry.linkPreview) entry.linkPreview.strip = strip;
+    if (summary) {
+      card.append(summary);
+      keepPillsReachable(summary);
+    }
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     const host = node(doc, 'div', 'for-you-reply');
@@ -1205,6 +1378,7 @@ export class ForYouWindow {
     this.cancelTear();
     this.menu?.close(false);
     if (this.frame) this.frame.panel.hidden = true;
+    this.linkViewport = null;
     this.changed();
   }
 
@@ -1212,6 +1386,7 @@ export class ForYouWindow {
     this.fenced = true;
     ++this.serial;
     this.thumbAnswers.clear();
+    this.sourceChanged(null);
     this.finishScope();
     this.hideSheet();
     if (this.phone.matches) this.phoneAvailabilityChanged?.();
@@ -1223,6 +1398,7 @@ export class ForYouWindow {
     this.listeners.abort();
     this.finishScope();
     this.stop?.();
+    this.stopSourceChanges?.();
     this.win.clearTimeout(this.refreshTimer);
     this.win.clearTimeout(this.emptyTimer);
     if (this.placement) this.win.cancelAnimationFrame(this.placement);
@@ -1232,6 +1408,7 @@ export class ForYouWindow {
     this.frame?.panel.remove();
     this.sheet?.remove();
     this.thumbAnswers.clear();
+    this.linkReads.clear();
     this.rows.clear();
   }
 }

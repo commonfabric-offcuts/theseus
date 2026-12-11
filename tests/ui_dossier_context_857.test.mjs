@@ -327,6 +327,28 @@ for (const expanded of [true, false]) test(`429 audit an unstar keeps the earlie
  assert.equal(f.messages.get('m2').acts.folded, true, 'the personal fold stayed saved throughout');
 });
 
+test('802 closing the Record keeps the separate jump peek for this visit', () => {
+  const items = sample();
+  items[0].acts.cover = { stands: 'Field notes are ready to check.' };
+  const f = fixture(items, []);
+  f.state.levels.set('m1', 'folded');
+  f.draw();
+  const section = f.state.sections.get('m1'), record = section.querySelector('.stack-record-toggle');
+  const target = f.cards.get('m3'), sibling = f.cards.get('m4');
+  assert.equal(target.hidden, true);
+  reveal(target, { full: true, landing: true });
+  assert.equal(record.getAttribute('aria-expanded'), 'false');
+  assert.equal(target.hidden, false);
+  assert.equal(sibling.hidden, true);
+  record.onclick();
+  assert.equal(record.getAttribute('aria-expanded'), 'true');
+  record.onclick();
+  assert.equal(record.getAttribute('aria-expanded'), 'false');
+  assert.equal(target.hidden, false);
+  assert.equal(sibling.hidden, true);
+  assert.equal(levelOf(f.state, 'm1'), 'folded');
+});
+
 test('716 landing on a loaded reply opens its Record and leaves cover history available on request', async () => {
   const items = sample();
   items[0].acts = { cover: { stands: 'Field notes are ready to check.' } };

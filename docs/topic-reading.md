@@ -381,6 +381,57 @@ thumbnails.
 - Who may read an attachment: `tests/test_media.py`,
   `test_exact_attached_source_grants_read_but_id_or_unattached_source_does_not`.
 
+## Designed opening cards (824)
+
+A human feed can draw an opening message's optional `design` within its existing
+card and dossier controls. The Broadsheet renderer consumes a palette
+(`ground`, `ink`, `accent`), a headline face (`playfair-display` or
+`dm-serif-display`), crop (`whole`, `photo` or `headline`), loudness and seed.
+Absent, unrecognized and removed designs use the ordinary card. Core owns which
+messages carry a design and who can read it.
+
+The masthead, headline and source link come from the existing author, dossier
+and message. When there is a picture, the caption uses the author's first name
+and the message time. The card uses the regular message-authorized
+image read. At container widths below 430 px, the image and margin stack and
+the type scales down. Text colors that miss 4.5:1 on the selected ground move
+toward black or white until the rendered hex color meets the ratio. Broadsheet
+requests only the Latin webfonts it uses. The license for each self-hosted
+family sits beside the font under `web/fonts`.
+
+Poster (825) draws the title's last word in Anton, tints the lead picture
+with its palette, and keeps the message and its links in the footer.
+Clipping draws the lead picture as a taped clipping and the same source
+words on a Caveat note. Its stamp takes the last two words of the title.
+Editorial pairs a Fraunces or Playfair headline with the message's words
+and a picture that fills a 4:5 frame through a centered crop. Its kicker takes the site from a written link, and
+its byline uses the existing author and sent time. Without a picture, Editorial
+uses the full copy column and places the link below the drop cap. The narrower
+frame stacks both families' columns. None of these renderers changes the source words,
+links or attachments, and they use the same frame and plain-message control.
+
+An article address on its own line appears in the family's link slot (831).
+The slot shows the address's hostname and an outward arrow, or the label from
+a standalone named link. The slot keeps that label on one line and shows an
+ellipsis when it is too long. Links in a sentence stay in the sentence and can wrap
+in sans-serif. A message containing only the address leaves out the empty
+prose area. The words that remain in the design map to their positions in the
+original message. Moving a link does not change the original words.
+
+**See the plain message** reveals the original source in the same card. The
+authored words in the design also support selection and Quote. They use the
+original source offsets and revision, including when a standalone link is
+drawn away from the prose. Generated headlines, mastheads and captions are
+outside the authored words. Copy and Quote still use the canonical message.
+Use the plain message to select a passage that spans a separately displayed link in the original.
+Reactions, replies, stars, Archive and Select use the ordinary card tools. Editing
+opens the original words and redraws the design after saving. The existing
+byline shows the revision and its Changes control. Dossier and message windows
+keep the design when a card moves into the window. The Reader uses the same
+frame when reading a designed opening, with the original message available
+through its source toggle. Search results and other excerpt surfaces continue
+to draw the ordinary source.
+
 ## Formatted words (11)
 
 Cards and the Reader show a message's Markdown (`web/message-format.mjs`):
@@ -530,9 +581,10 @@ The directional new-message pill uses the arrivals already offered in this
 feed. A press goes to the first counted arrival below in feed order. When the
 next arrival is above, including at the end of the feed, the arrow points up.
 The feed brings the first lines into view with 12 pixels of clearance and
-uses instant motion when the reader asks for reduced motion. It opens the
-loaded Record at a folded arrival or raises and focuses its existing message
-window. Opening a loaded arrival adds no history read.
+uses instant motion when the reader asks for reduced motion. A jump into a
+closed dossier shows the arrival in place and keeps the dossier and its
+Record closed. If the arrival is in a message window, the pill raises and
+focuses that window. Showing a loaded arrival adds no history read.
 
 The count loses an individual arrival when its top is reached in a jump or
 when the usual reading rule sees it. The pill stays centred above the

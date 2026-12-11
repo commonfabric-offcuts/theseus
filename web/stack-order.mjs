@@ -349,7 +349,7 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
     revealed = () => true, earlier = false, held = null, newOpen = null, reading = () => false,
-    record = null, peeked = () => false, openKeep = null } = options;
+    record = null, peeked = () => false, landed = () => false, openKeep = null } = options;
   const all = stack.replies, latest = newestReply(stack);
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
   const selected = new Set(), context = new Set();
@@ -369,6 +369,12 @@ function replySelection(stack, options) {
       if (!selected.has(reply.id) || !(newReply(reply) || newOpen === null && reply.seq === latest)) continue;
       const parent = stack.parents?.get(reply.id);
       if (loaded.has(parent) && !selected.has(parent)) context.add(parent);
+    }
+  }
+  if (level !== 'open') {
+    for (const item of all) if (landed(item)) {
+      selected.add(item.id);
+      context.delete(item.id);
     }
   }
   return { selected, context, earliest, earlierIds };
@@ -407,8 +413,8 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, newOpen = null, reading = () => false, record = null, openKeep = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, newOpen, reading, record, peeked, openKeep });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, newOpen = null, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, newOpen, reading, record, peeked, landed, openKeep });
   const rows = [], all = stack.replies;
   const hiddenEarlier = earliest.filter(item => !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });

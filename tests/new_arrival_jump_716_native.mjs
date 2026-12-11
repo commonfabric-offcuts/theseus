@@ -40,11 +40,13 @@ try {
         }
       };
     }, { look, watch: mode === 'quiet', unownedReading: mode === 'directions' || mode === 'same-direction' });
-    const page = await context.newPage(), faults = [], reads = [];
+    const page = await context.newPage(), faults = [], reads = [], levelWrites = [];
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => faults.push(error.message));
     page.on('request', request => {
       if (request.method() === 'POST' && request.url().endsWith('/api/view')) reads.push(request.postDataJSON()?.name);
+      if (request.method() === 'POST' && request.url().endsWith('/api/command') &&
+          request.postDataJSON()?.kind === 'stack.level') levelWrites.push(request.postDataJSON());
     });
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop arrivals' }] });
     let serial = 0;
@@ -283,20 +285,31 @@ try {
       if (output) await page.screenshot({ path: join(output, variant + '-at-end.png') });
       await activate(pill);
       await landed(later);
-    } else if (mode === 'record') {
+    } else if (mode === 'record' || mode === 'folded') {
       const act = async (kind, args) => {
         const result = await control({ method: 'stack_act', sender: actor, kind, message_id: second,
           operation_id: topic + '-' + ++serial, args });
         assert.equal(result.status, 'committed', JSON.stringify(result));
       };
-      await act('stack.cover', { nature: 'Tracking', stands: 'The workshop notes stay in this Record.' });
-      await post('The workshop keeps its field notes together.', { parent: second });
+      if (mode === 'record') {
+        await act('stack.cover', { nature: 'Tracking', stands: 'The workshop notes stay in this Record.' });
+        const sibling = await post('The workshop keeps its field notes together.', { parent: second });
+        await card(sibling).waitFor({ state: 'attached' });
+      }
       await act('stack.level', { level: 'folded' });
       const recordToggle = section(second).locator('.stack-record-toggle');
-      await recordToggle.waitFor();
-      assert.equal(await recordToggle.getAttribute('aria-expanded'), 'false');
+      const chevron = section(second).locator(':scope > .stack-toggle');
       await page.waitForFunction(id =>
         document.querySelector('#messages > .reply-stack[data-stack="' + id + '"]')?.dataset.fold === 'folded', second);
+      assert.equal(await chevron.getAttribute('aria-expanded'), 'false');
+      if (mode === 'record') {
+        await recordToggle.waitFor();
+        assert.equal(await recordToggle.getAttribute('aria-expanded'), 'false');
+      } else {
+        assert.equal(await recordToggle.count(), 0);
+      }
+      const beforeMembers = await section(second).locator('.message-card[data-id]:visible')
+        .evaluateAll(cards => cards.map(member => member.dataset.id));
       // Exercise the interval in which the closed Record owns the arrival's
       // entry. Apply the compact projection before the actual native click
       // reaches the app, so subsequent live paints cannot undo the fixture.
@@ -318,11 +331,18 @@ try {
           focused: node.contains(document.activeElement), active: document.activeElement?.outerHTML?.slice(0, 160),
           section: node.closest('.reply-stack')?.dataset.fold, text: node.textContent?.slice(0, 90) }));
         throw new Error(JSON.stringify({ before, after: await geometry(), target,
-          expanded: await recordToggle.getAttribute('aria-expanded'), reads: reads.slice(mark) }), { cause: error });
+          expanded: await chevron.getAttribute('aria-expanded'), reads: reads.slice(mark) }), { cause: error });
       }
-      assert.equal(await recordToggle.getAttribute('aria-expanded'), 'true');
+      assert.equal(await chevron.getAttribute('aria-expanded'), 'false');
+      if (mode === 'record') assert.equal(await recordToggle.getAttribute('aria-expanded'), 'false');
+      const afterMembers = await section(second).locator('.message-card[data-id]:visible')
+        .evaluateAll(cards => cards.map(member => member.dataset.id));
+      assert.ok(afterMembers.includes(later));
+      assert.ok(afterMembers.every(id => id === later || beforeMembers.includes(id)),
+        JSON.stringify({ variant, mode, root: second, later, beforeMembers, afterMembers }));
+      assert.deepEqual(levelWrites, []);
       assertNoHistory(mark);
-      recordLanding = { id: later, opened: true };
+      recordLanding = { id: later, dossierOpen: false, recordOpen: false };
       if (output) await page.screenshot({ path: join(output, variant + '-record.png') });
     } else {
       assert.equal(mode, 'window');

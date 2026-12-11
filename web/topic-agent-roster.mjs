@@ -13,7 +13,20 @@ export class TopicAgentRoster {
     this.heading = this.node('h2', '', 'In this topic');
     this.hint = this.node('span', '', 'The agents in this topic · they get its messages');
     this.sectionHeader.append(this.heading, this.hint);
-    this.firstHost = this.node('div', 'topic-first-message');
+    this.firstButton = this.button('', 'topic-first-message');
+    this.firstButton.hidden = true;
+    this.firstButton.setAttribute('aria-haspopup', 'dialog');
+    this.firstDestination = this.node('span', 'first-message-destination');
+    const title = this.node('span', 'first-message-title');
+    title.append('“', this.firstDestination, '”');
+    this.firstHint = this.node('span', 'first-message-hint');
+    this.firstHint.append('Starts a dossier in ', title,
+      this.node('span', 'first-message-hint-tail', ' · their replies land there'));
+    this.firstButton.append(this.node('span', '', 'Write the first message…'), this.firstHint);
+    this.firstButton.onclick = () => {
+      const addressees = this.firstAddressees();
+      if (addressees.length && this.firstMessage?.available()) this.firstMessage.open(this.firstButton, addressees);
+    };
     this.line = this.node('div', 'topic-roster-add');
     this.label = this.node('span', 'topic-roster-label');
     this.outcome = this.node('strong');
@@ -34,7 +47,7 @@ export class TopicAgentRoster {
       this.line.append(create);
     }
     this.host = this.node('section', 'topic-agent-roster');
-    this.host.append(this.sectionHeader, this.line, this.error, this.firstHost);
+    this.host.append(this.sectionHeader, this.line, this.error, this.firstButton);
     this.buttons = new Map();
     this.short = new Map();
     this.arrivals = new Set();
@@ -106,7 +119,7 @@ export class TopicAgentRoster {
 
   paint(answer) {
     this.host.hidden = !answer;
-    if (!answer) { this.paintFirst([]); return; }
+    if (!answer) { this.paintFirst(); return; }
     const { people, busy, manage, error } = this.state();
     const here = people.filter(agent);
     const joined = new Set(here.map(actorId));
@@ -148,15 +161,21 @@ export class TopicAgentRoster {
     for (const [id, button] of this.buttons) if (!shown.has(button)) this.buttons.delete(id);
     this.error.textContent = error || (this.expanded ? this.directoryError : '') || '';
     this.error.hidden = !this.error.textContent;
-    this.paintFirst(here);
+    this.paintFirst();
   }
 
-  paintFirst(people = this.state().people) {
-    if (!this.firstMessage) return;
-    const roster = [...this.page.answer?.items ?? [], ...people];
-    this.firstMessage.paint(this.firstHost, (this.page.answer ? people : []).filter(topicWorker).map(person => ({
-      id: actorId(person), name: this.page.personChoice(person, roster), color: this.color(person),
-    })));
+  firstAddressees() {
+    return this.page.answer ? this.state().people.filter(topicWorker).map(actorId) : [];
+  }
+
+  paintFirst() {
+    const first = this.firstMessage;
+    this.firstButton.hidden = !first?.available() || !this.firstAddressees().length;
+    if (!this.firstButton.hidden) {
+      const title = first.title().trim();
+      this.firstDestination.textContent = title;
+      this.firstHint.title = title;
+    }
   }
 
   choice(row, busy, outside) {
