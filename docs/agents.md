@@ -728,7 +728,7 @@ The standalone `for_you` view reads the signed-in reader's current questions
 and payloads to accept across readable topics in open outcomes. It returns
 `count` for the whole list and up to six question-card `items` using the same
 `root_id`, `topic_id`, `title` and `wait` fields as the agent view. Each
-dossier appears once, ordered by its newest outstanding message. Archived
+dossier appears once, ordered by its newest outstanding message or confirmation. Archived
 and replaced topics stay out. The caller can pass `next_cursor` as `cursor`
 to continue; both the wait and its visibility are checked on every page.
 The window can pass `exclude_root` for the dossier already open in the feed,
@@ -738,7 +738,8 @@ without settling any wait. A revised cover appears again.
 `for_you.check` takes target `{ask_id}` and empty arguments. A person can
 check the public Ask shown for a dossier in their For you. One transaction
 posts a question back to the asker and records a marker for the reader and
-the original Ask. A repeat check reuses the marker and its question ID.
+the original Ask. A repeat of the same operation keeps its receipt. Another press while the
+check is unanswered reuses the marker and question ID.
 The original Ask continues waiting on that reader. An ordinary reply that
 asks a question back creates no marker. Status checks and ordinary
 questions can each wait on their own replies in the same dossier.
@@ -755,8 +756,21 @@ Checking list.
 `for_you.uncheck` takes the same target and clears the reader’s marker.
 The original Ask can appear in For you again. Both receipts give the
 original `ask_id` and whether the operation `changed` Checking. A check
-receipt also gives the `question_id` and `checked_ms`. A withdrawn or
-closed Ask leaves both lists when its wait ends.
+receipt also gives the `question_id` and `checked_ms`. When the original asker answers the check in a direct public reply, the
+original Ask returns to the main list at the reply's position. Its `wait`
+carries `confirmed_ms` from the first answer. Further replies leave that
+position and time alone. A fresh check of the confirmed Ask, when it is
+the current For you row, posts a new question and replaces the marker in
+the same transaction. Silence keeps the original Ask in Checking; a
+withdrawn or closed Ask leaves both lists when its wait ends. A private
+reply, a question back, or a partial answer leaves the original Ask in
+Checking.
+
+Each Ask in the main list carries `wait.sent_ms` and, once edited,
+`wait.edited_ms` from the most recent revision. The edited row shows the
+current Ask words. Use the edit time for age when present and the send
+time otherwise. The confirmation time orders its return independently of
+the Ask's age.
 
 An optional `workspace_id` limits the page to dossiers whose topics are in that
 outcome. The read keeps the same topic visibility rules. `count` counts
