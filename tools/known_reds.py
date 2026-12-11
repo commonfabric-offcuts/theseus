@@ -19,8 +19,6 @@ Item 482: a red's live_summary may instead name an owner's acceptance, which tak
 {"owner_acceptance": true, "cases": [{"step": "native-…", "case": "…"}], "by": "who", "message": "m-…", "why": "…"}
 """
 
-from functools import partial
-from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -28,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 
-from tools import browser_parts, compose_parts, compose_receipts, release_check
+from tools import compose_parts, compose_receipts, release_check
 
 KEYS = ("live_commit", "reds")
 FIELDS = ("step", "case", "live_summary", "why")
@@ -232,7 +230,7 @@ def not_run(summary):
     return [name for name in NATIVE if name not in ran]
 
 
-def candidate_failures(summary, out, compose_source=None, compose_tree=None):
+def candidate_failures(summary, out, compose_source=None):
     """{step: its failed cases} of a summary that did not pass, or Refused: every step it should have run is there
     (but the steps a skip or a scope the deploy confirmed left out), every step that failed is a browser step, and each
     of those ended as ended_cases requires."""
@@ -255,86 +253,29 @@ def candidate_failures(summary, out, compose_source=None, compose_tree=None):
     for step in failed:
         if step.get("name") not in NATIVE:
             raise Refused("%s failed; only a browser step's failed cases can be known reds" % step.get("name"))
-    return {step["name"]: failed_step_cases(summary, out, step, compose_source, compose_tree,
-                                            "the candidate's") for step in failed}
+    return {
+        step["name"]: ended_cases(step_evidence(summary, out, step, "the candidate's " + step["name"]), step,
+                                  "the candidate's", compose_phases=standalone_compose_phases(step, summary, compose_source),
+                                  allow_compose_part=False)
+        for step in failed
+    }
 
 
-def compose_plan(step, summary, read_source):
-    if step["name"] != "native-compose" or read_source is None:
+def standalone_compose_phases(step, summary, read_source):
+    """A local summary can attest whole Compose. Bounded jobs need the authenticated train."""
+    if step["name"] != compose_parts.MODE:
         return None
+    if "browser_parts" in step or "browser_part" in step:
+        raise Refused("bounded Compose requires authenticated train evidence (--train)")
+    if read_source is None:
+        return None
+    source = read_source(summary["commit"])
+    if compose_receipts.bounded_at(source):
+        raise Refused("bounded Compose requires authenticated train evidence (--train)")
     try:
-        return compose_receipts.phases_at(read_source(summary["commit"]))
+        return compose_receipts.phases_at(source)
     except ValueError as error:
         raise Refused(str(error)) from error
-
-
-def joined_compose_cases(summary, out, step, *, expected_tree=None, read_source=None):
-    """Read an aggregate Compose step's original jobs and verify all assigned cases."""
-    native = NATIVE[compose_parts.MODE]
-    try:
-        if not release_check.ran_whole(step):
-            raise ValueError("the Compose aggregate does not cover its assigned parts")
-        if not summary.get('combined_from'):
-            raise ValueError("the Compose aggregate does not name its original job summaries")
-        if read_source is not None:
-            if not compose_receipts.bounded_at(read_source(release_check.COMPOSE)):
-                raise ValueError("the checked Compose harness does not run bounded jobs")
-            if read_source('tools/compose-parts.json') != compose_parts.MANIFEST.read_bytes():
-                raise ValueError("Compose assignments differ from the reviewed plan")
-        jobs = compose_parts.jobs()
-        found, run_identity = {}, None
-        for part in step["browser_parts"]:
-            folder = step_evidence(summary, out, part, "the bounded Compose job")
-            shard_bytes = (folder / "summary.json").read_bytes()
-            shard = json.loads(shard_bytes)
-            receipt = json.loads((folder / "run.json").read_bytes())
-            merge, run = receipt["merge"], receipt["run"]
-            if any(not isinstance(run.get(field), str) or not re.fullmatch(r"[1-9][0-9]*", run[field])
-                   for field in ("id", "attempt")):
-                raise ValueError("Compose job receipt does not identify its run and attempt")
-            identity = (merge["sha"], merge["tree"], run["id"], run["attempt"])
-            if (merge["sha"] != summary["commit"] or expected_tree is not None and merge["tree"] != expected_tree
-                    or shard.get("tree_unchanged") is not True
-                    or shard.get("tree_after") != {"head": summary["commit"], "changes": ""}
-                    or receipt["summary_sha256"] != sha256(shard_bytes).hexdigest()):
-                raise ValueError("Compose job receipt is for a different source, tree or summary")
-            if run_identity is not None and run_identity != identity:
-                raise ValueError("Compose job receipts belong to different runs, attempts or trees")
-            run_identity = identity
-            assignment = part["browser_part"]
-            index = assignment["index"]
-            job = jobs[index - 1]
-            if (receipt.get("shard") != {"name": job["name"], "steps": [compose_parts.MODE]}
-                    or shard.get("only") != [compose_parts.MODE] or shard.get("steps") != [part]):
-                raise ValueError("Compose job does not match its reviewed shard assignment")
-            browser_parts.check_command(compose_parts.MODE, part, index, native)
-            report_path = folder / "native" / native.name / native.results
-            report_bytes = report_path.read_bytes()
-            rows = compose_parts.read_part(json.loads(report_bytes), assignment, index,
-                                           report_bytes=report_bytes, read_source=read_source)
-            counts, passed = release_check.native_counts(native, report_path.parent)
-            if (counts != part["counts"] or part["passed"] is not passed
-                    or type(part["exit"]) is not int or part["exit"] != (0 if passed else 1)):
-                raise ValueError("Compose job verdict or counts differ from the native receipt")
-            for row in rows:
-                if row.get("expectedFailure") and row.get("mutationCaught") is not True:
-                    raise ValueError("a Pencil mutation escaped")
-                if row["name"] in found:
-                    raise ValueError("a Compose case ran in two jobs")
-                found[row["name"]] = row
-        return {name: row for name, row in found.items() if row["passed"] is False}
-    except (OSError, KeyError, TypeError, ValueError) as error:
-        raise Refused("bounded Compose evidence: %s" % error) from error
-
-
-def failed_step_cases(summary, out, step, compose_source, compose_tree, whose, *, before_end_record=False):
-    if step["name"] == compose_parts.MODE and "browser_parts" in step:
-        return joined_compose_cases(summary, out, step,
-                                    expected_tree=compose_tree(summary["commit"]) if compose_tree else None,
-                                    read_source=partial(compose_source, summary["commit"]) if compose_source else None)
-    return ended_cases(step_evidence(summary, out, step, "%s %s" % (whose, step["name"])), step, whose,
-                       before_end_record=before_end_record, compose_phases=compose_plan(step, summary, compose_source),
-                       allow_compose_part=False)
 
 
 def owner_accepted(acceptance, red, said):
@@ -353,7 +294,7 @@ def owner_accepted(acceptance, red, said):
     return acceptance
 
 
-def live_cases(red, live_commit, compose_source=None, compose_tree=None):
+def live_cases(red, live_commit, compose_source=None):
     """(the failed cases of red's step in its live summary, None), or Refused unless that summary is a release check of
     exactly the live commit, its checkout unchanged, in which the step ran and ended as ended_cases requires; or, for an
     owner's acceptance that names red's step and case exactly (item 482), ([red's case], the acceptance)."""
@@ -377,12 +318,10 @@ def live_cases(red, live_commit, compose_source=None, compose_tree=None):
     found = [step for step in steps if isinstance(step, dict) and step.get("name") == red["step"]]
     if len(found) != 1:
         raise Refused("%s did not run %s once" % (said, red["step"]))
-    if red["step"] == compose_parts.MODE and "browser_parts" in found[0]:
-        return failed_step_cases(summary, path.parent, found[0], compose_source, compose_tree, "the live",
-                                 before_end_record=True), None
-    return ended_cases(step_evidence(summary, path.parent, found[0], "the live %s" % red["step"]), found[0], "the live",
-                       before_end_record=True, compose_phases=compose_plan(found[0], summary, compose_source),
-                       allow_compose_part=False), None
+    step = found[0]
+    phases = standalone_compose_phases(step, summary, compose_source)
+    return ended_cases(step_evidence(summary, path.parent, step, "the live " + red["step"]), step, "the live",
+                       before_end_record=True, compose_phases=phases, allow_compose_part=False), None
 
 
 # Item 553: what a commit's own tools/release_check.py names, printed by a Python of its own run on a copy of that
@@ -490,7 +429,7 @@ def said(taken):
     return [red["said"] for value in taken.values() if isinstance(value, list) for red in value]
 
 
-def judge(path, summary_path, unpassed, live_head, policy=lambda base: None, *, compose_source=None, compose_tree=None):
+def judge(path, summary_path, unpassed, live_head, policy=lambda base: None, *, compose_source=None, summary=None):
     """What the known reds accept of a summary that judge_summary found describes the commit, or Refused naming the
     first condition that fails.
 
@@ -504,7 +443,8 @@ def judge(path, summary_path, unpassed, live_head, policy=lambda base: None, *, 
     prints for that red (SAID, said())."""
     known = load(path)
     listed = {(red["step"], red["case"]): red for red in known["reds"]}
-    summary = json.loads(Path(summary_path).read_text())
+    if summary is None:
+        summary = json.loads(Path(summary_path).read_text())
     unrun = set(not_run(summary))
     taken = {"file": str(path), "live_commit": known["live_commit"], "accepted": [], "not_needed": [],
              "not_run": [_red("not_run", {"step": step, "case": case}) for step, case in listed if step in unrun]}
@@ -515,7 +455,7 @@ def judge(path, summary_path, unpassed, live_head, policy=lambda base: None, *, 
     if known["live_commit"] != head:
         raise Refused("the known reds were read beside %s, but %s is live" % (known["live_commit"], head))
     admits = policy(head)
-    failures = candidate_failures(summary, Path(summary_path).parent, compose_source, compose_tree)
+    failures = candidate_failures(summary, Path(summary_path).parent, compose_source)
     for step in sorted(failures):
         for case in failures[step]:
             if (step, case) not in listed:
@@ -536,7 +476,7 @@ def judge(path, summary_path, unpassed, live_head, policy=lambda base: None, *, 
                 raise Refused("%s %r is not admitted by %s at the live commit, and no live summary names it%s"
                               % (step, case, POLICY, unreviewed))
             else:
-                failed, acceptance = live_cases(red, known["live_commit"], compose_source, compose_tree)
+                failed, acceptance = live_cases(red, known["live_commit"], compose_source)
                 taken_by, review = ("live", None) if acceptance is None else ("owner_acceptance", acceptance["message"])
                 if case not in failed:
                     raise Refused("%s %r is not admitted by %s at the live commit, nor among the cases that failed in %s "

@@ -298,7 +298,7 @@ def _dev_verdict(get, config, producer, judgment):
     return verdicts[producer['check']]
 
 
-def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
+def _producer(config, candidate, base, git, selectors, github, *, verdict=None, require_green=True):
     get, github = _github_reader(config, github)
     repository, branch = config.repository, config.release_branch
     lookahead = selectors.get('lookahead')
@@ -338,9 +338,10 @@ def _producer(config, candidate, base, git, selectors, github, *, verdict=None):
     check, controller, early = verdict or _verdict_provenance(get, repository, branch, selectors['check'])
     _require_archive(early, lookahead)
     require(controller['id'] != selectors['run'], 'The Verdict has no separate controller run')
-    require(check.get('head_sha') == head and check.get('conclusion') == 'success' and
+    verdicts = ('success',) if require_green else ('success', 'failure')
+    require(check.get('head_sha') == head and check.get('conclusion') in verdicts and
             check.get('external_id') == '%d-%d' % (selectors['run'], run['run_attempt']),
-            'The exact producer attempt has no successful protected Verdict')
+            'The exact producer attempt has no %sprotected Verdict' % ('successful ' if require_green else ''))
     def check_association(owner, expected):
         prs = owner.get('pull_requests')
         require(isinstance(prs, list) and len(prs) == 1 and bound_pr(prs[0], expected),
@@ -466,9 +467,11 @@ def verify_lookahead_facts(frozen, observed):
         require(frozen[key] == value, 'The protected lookahead ' + key + ' changed')
 
 
-def admit(config, candidate, run, *, started_landing=False, producer=None, github=None, judgment=None):
+def admit(config, candidate, run, *, started_landing=False, producer=None, github=None, judgment=None,
+          bind_attempt=False):
     producer = producer_selectors(producer)
     require(judgment is None or producer is not None, 'A retained judgment needs its producer selectors')
+    require(not bind_attempt or producer is not None, 'Bounded Compose needs its authenticated producer attempt')
     lookahead = producer is not None and 'lookahead' in producer
     require(isinstance(candidate, str) and SHA.fullmatch(candidate), 'Admission names the full candidate commit')
     def git(*args):
@@ -485,7 +488,7 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
     except ValueError as error:
         raise Refused('The admission candidate/base diff could not be read: ' + str(error))
     guarded = train.guarded(paths)
-    if not guarded:
+    if not guarded and not bind_attempt:
         require(not lookahead, 'Protected lookahead is only used for a judged Dev train')
         return {'judged': False, 'base_commit': base, 'head_commit': candidate, 'blocked': []}
     git('merge-base', '--is-ancestor', base, candidate)
@@ -516,8 +519,10 @@ def admit(config, candidate, run, *, started_landing=False, producer=None, githu
                 # Every retained Verdict is classified before selecting the admission path.
                 get, github = _github_reader(config, github)
                 verdict = _dev_verdict(get, config, producer, judgment)
-            if len(items) > 1 or blocked or lookahead:
-                context = _producer(config, candidate, base, git, producer, github, verdict=verdict)
+            require_green = len(items) > 1 or bool(blocked) or lookahead
+            if require_green or bind_attempt:
+                context = _producer(config, candidate, base, git, producer, github, verdict=verdict,
+                                    require_green=require_green)
         except (AttributeError, KeyError, IndexError, TypeError) as error:
             raise Refused('The authenticated producer context is malformed: ' + str(error))
     if len(items) > 1 or (blocked or lookahead) and context is not None:

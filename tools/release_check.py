@@ -913,6 +913,11 @@ def judge_summary(path, commit, basis=None, scope=None, tree=None):
         summary = json.loads(Path(path).read_text())
     except (OSError, ValueError) as error:
         return ["no readable release-check summary at %s: %s" % (path, error)], []
+    return judge_summary_document(summary, path, commit, basis, scope, tree)
+
+
+def judge_summary_document(summary, path, commit, basis=None, scope=None, tree=None):
+    """Judge a caller's parsed snapshot of the summary."""
     if not isinstance(summary, dict) or summary.get("tool") != TOOL:
         return ["%s is not a release-check summary" % path], []
     foreign, reasons = [], []

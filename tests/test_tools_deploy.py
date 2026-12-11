@@ -2018,7 +2018,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.assertEqual([(red["step"], red["case"]) for red in self.evidence_of("02-release")["record"]["measurements"]["known_reds"]],
                          [(COMPOSE_STEP, RED_CASE)])
 
-    def test_composer_plan_at_tested_commit_requires_downloaded_parts(self):
+    def test_a_bounded_harness_requires_the_authenticated_train_even_with_a_whole_summary(self):
         class WithBoundedCompose(FakeHost):
             def __call__(self, argv, **kwargs):
                 if argv[:1] == ["git"] and argv[3:] == ["show", SHA + ":" + release_check.COMPOSE]:
@@ -2027,7 +2027,7 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
 
         self.candidate_fails()
         refusal = self.refused(WithBoundedCompose(self.config))
-        self.assertIn("current Compose requires the original bounded job receipts", refusal)
+        self.assertIn("bounded Compose requires authenticated train evidence (--train)", refusal)
         self.assertEqual(self.kills, [])
 
     def test_composer_pencil_plan_comes_from_the_checked_source(self):

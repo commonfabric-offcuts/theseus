@@ -5,10 +5,11 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools import base_move, browser_parts, ci_known_reds, compose_parts, compose_receipts, known_reds, own_case_receipt, release_check
+from tools import base_move, browser_parts, ci_known_reds, compose_parts, compose_receipts, deploy, known_reds, own_case_receipt, release_check
 
 
 def json_bytes(value):
@@ -54,7 +55,7 @@ class ComposeParts(unittest.TestCase):
         self.addCleanup(override.stop)
         self.native = ci_known_reds.NATIVE[compose_parts.MODE]
 
-    def receipt(self, index, edit=lambda report: None, tree=None, job_name=None):
+    def receipt(self, index, edit=lambda report: None):
         assignment = self.plan[index - 1]
         engine = assignment['engine']
         out = self.root / ('check-%d' % (index - 1))
@@ -86,15 +87,11 @@ class ComposeParts(unittest.TestCase):
                           'tree_after': {'head': self.commit, 'changes': ''}, 'steps': [result]})
         (out / 'summary.json').write_bytes(raw)
         (out / 'run.json').write_bytes(json_bytes({
-            'merge': {'sha': self.commit, 'tree': tree or self.tree}, 'run': {'id': '22', 'attempt': '1'},
+            'merge': {'sha': self.commit, 'tree': self.tree}, 'run': {'id': '22', 'attempt': '1'},
             'summary_sha256': sha256(raw).hexdigest(),
-            'shard': {'name': job_name or 'browser Compose ' + assignment['id'], 'steps': [compose_parts.MODE]}
+            'shard': {'name': 'browser Compose ' + assignment['id'], 'steps': [compose_parts.MODE]}
         }))
         return result, out, report
-
-    def summary(self, *parts):
-        return {'commit': self.commit, 'steps': parts,
-                'combined_from': ['check-0/summary.json', 'check-1/summary.json']}
 
     def test_producer_plan_requires_each_part_once(self):
         plan = compose_parts.jobs()
@@ -120,36 +117,58 @@ class ComposeParts(unittest.TestCase):
         two, _, _ = self.receipt(2)
         combined = browser_parts.join(compose_parts.MODE, [two, one])
         self.assertTrue(release_check.ran_whole(combined))
-        reds = known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
-                                              combined, expected_tree=self.tree)
-        self.assertEqual(list(reds), ['chromium β', 'webkit β'])
+        self.assertEqual(combined['counts']['failed'], ['chromium β', 'webkit β'])
         self.assertFalse(combined['passed'])
         self.assertEqual(combined['counts']['tests'], 4)
 
-    def test_deploy_refuses_bounded_jobs_on_the_reader_only_source(self):
+    def test_direct_deploy_refuses_a_complete_bounded_bundle_from_another_attempt(self):
+        def all_pass(report):
+            for row in report['results']:
+                row['passed'] = True
+
+        one, _, _ = self.receipt(1, all_pass)
+        two, _, _ = self.receipt(2, all_pass)
+        combined = browser_parts.join(compose_parts.MODE, [one, two])
+        self.assertTrue(release_check.ran_whole(combined))
+        self.assertTrue(combined['passed'])
+        other = [{'name': name, 'passed': True, 'exit': 0}
+                 for name in release_check.REQUIRED if name != compose_parts.MODE]
+        folder = self.root / 'release-check'
+        folder.mkdir()
+        summary = folder / 'summary.json'
+        # Both original shards belong to attempt 1. A summary claiming
+        # attempt 2 cannot authenticate which attempt the deploy selected.
+        summary.write_bytes(json_bytes({
+            'tool': release_check.TOOL, 'commit': self.commit, 'tree_unchanged': True, 'passed': True,
+            'run': {'id': '22', 'attempt': '2'}, 'steps': [combined, *other],
+            'combined_from': ['check-0/summary.json', 'check-1/summary.json'],
+        }))
+        self.assertEqual(release_check.judge_summary(summary, self.commit), ([], []))
+        judge = release_check.judge_summary_document
+
+        def judge_and_replace_summary(*args, **kwargs):
+            result = judge(*args, **kwargs)
+            # A later summary read would not see the bounded receipt used
+            # for the release-check verdict.
+            summary.write_bytes(json_bytes({'steps': other}))
+            return result
+
+        with patch.object(release_check, 'judge_summary_document', side_effect=judge_and_replace_summary), \
+                patch.object(deploy, 'admit') as admit, patch.object(deploy, 'record'):
+            with self.assertRaisesRegex(deploy.Refused, 'bounded Compose requires authenticated train evidence'):
+                deploy.deploy(SimpleNamespace(), self.commit, self.root / 'deploy', summary, dry=True)
+        admit.assert_not_called()
+
+    def test_a_bounded_live_summary_cannot_admit_a_standalone_known_red(self):
         one, _, _ = self.receipt(1)
         two, _, _ = self.receipt(2)
         combined = browser_parts.join(compose_parts.MODE, [one, two])
-        checked = {release_check.COMPOSE: b'const PHASES = [[run], [runAnswering], [runSending]];'}
-        with self.assertRaisesRegex(known_reds.Refused, 'checked Compose harness does not run bounded jobs'):
-            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
-                                            combined, expected_tree=self.tree, read_source=checked.__getitem__)
-
-    def test_deploy_refuses_a_part_from_the_wrong_job(self):
-        one, _, _ = self.receipt(1, job_name='browser Compose webkit')
-        two, _, _ = self.receipt(2)
-        combined = browser_parts.join(compose_parts.MODE, [one, two])
-        with self.assertRaisesRegex(known_reds.Refused, 'reviewed shard assignment'):
-            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
-                                            combined, expected_tree=self.tree)
-
-    def test_deploy_refuses_bad_cleanup_even_when_its_receipt_is_freshly_digested(self):
-        one, _, _ = self.receipt(1, lambda report: report['phaseCleanupEvidence'][0].update(browserClosed=False))
-        two, _, _ = self.receipt(2)
-        combined = browser_parts.join(compose_parts.MODE, [one, two])
-        with self.assertRaisesRegex(known_reds.Refused, 'ordered Compose phase cleanup'):
-            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
-                                            combined, expected_tree=self.tree)
+        summary = self.root / 'live-summary.json'
+        summary.write_bytes(json_bytes({
+            'tool': release_check.TOOL, 'commit': self.commit, 'tree_unchanged': True, 'steps': [combined],
+        }))
+        with self.assertRaisesRegex(known_reds.Refused, 'bounded Compose requires authenticated train evidence'):
+            known_reds.live_cases({'step': compose_parts.MODE, 'live_summary': str(summary)}, self.commit)
 
     def test_failed_normal_control_never_attests_pencil_mutation_gating(self):
         self.plan[0]['groups'][0].update(phase='runPencil', select='mutation-controls')
@@ -162,6 +181,7 @@ class ComposeParts(unittest.TestCase):
                      lambda r: r['results'][1].update(name=r['results'][0]['name']),
                      lambda r: r['results'].reverse(),
                      lambda r: r['results'][0].update(cleanupComplete=False),
+                     lambda r: r['phaseCleanupEvidence'][0].update(browserClosed=False),
                      lambda r: r.update(harnessCompleted=False)):
             with self.subTest(edit=edit):
                 step, out, report = self.receipt(1, edit)
@@ -169,21 +189,14 @@ class ComposeParts(unittest.TestCase):
                 with self.assertRaises(ci_known_reds.Refused):
                     ci_known_reds.cases(step, out, inventory)
 
-    def test_deploy_refuses_wrong_tree_or_swapped_native_receipt(self):
-        one, out, report = self.receipt(1)
-        two, _, _ = self.receipt(2, tree='e' * 40)
-        combined = browser_parts.join(compose_parts.MODE, [one, two])
-        with self.assertRaisesRegex(known_reds.Refused, 'different source, tree or summary'):
-            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
-                                            combined, expected_tree=self.tree)
-        two, _, _ = self.receipt(2)
-        combined = browser_parts.join(compose_parts.MODE, [one, two])
-        replaced = deepcopy(report)
-        replaced['phaseCleanupEvidence'][0]['browserClosed'] = False
-        (out / 'native/compose/native.json').write_bytes(json_bytes(replaced))
-        with self.assertRaisesRegex(known_reds.Refused, 'producer summary digest'):
-            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
-                                            combined, expected_tree=self.tree)
+    def test_ci_refuses_a_swapped_original_native_receipt(self):
+        step, out, report = self.receipt(1)
+        changed = deepcopy(report)
+        changed['phaseCleanupEvidence'][0]['browserClosed'] = False
+        (out / 'native/compose/native.json').write_bytes(json_bytes(changed))
+        inventory = [ci_known_reds.identity(row) for row in report['results']]
+        with self.assertRaisesRegex(ci_known_reds.Refused, 'producer summary digest'):
+            ci_known_reds.cases(step, out, inventory)
 
 
 class PencilProof(unittest.TestCase):

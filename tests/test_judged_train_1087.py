@@ -482,6 +482,24 @@ class DeployEntry1087(train_fixture.TrainCase):
         self.assertEqual(self.fake.written, [])
         self.assertFalse((self.evidence / '02-checks.json').exists())
 
+    def test_1087_single_bounded_compose_train_requires_verdict_for_selected_attempt(self):
+        source = b"new URL('../tools/compose-parts.json', import.meta.url)"
+        producer = self.github.answers['repos/' + train_fixture.REPOSITORY + '/actions/runs/101']
+        verdict = self.github.answers['repos/' + train_fixture.REPOSITORY + '/check-runs/201']
+        producer['run_attempt'] = 2
+        with mock.patch.object(deploy, 'compose_source', return_value=source), \
+                mock.patch.object(admission, 'approved', return_value=([], set(), 1)):
+            with self.assertRaisesRegex(deploy.Refused, 'exact producer attempt has no protected Verdict'):
+                self.deployed(self.host_run, self.manifest, self.merged, self.github)
+            self.assertFalse((self.evidence / '00-plan.json').exists())
+            self.assertEqual(self.kills, [])
+            self.assertEqual(self.fake.written, [])
+            verdict.update(external_id='101-2', conclusion='failure')
+            self.trained(self.host_run, self.manifest, self.merged, self.github)
+        for floor in ('00-admission', '02-admission'):
+            selected = self.evidence_of(floor)['producer']
+            self.assertEqual((selected['run'], selected['attempt'], selected['verdict_conclusion']), (101, 2, 'failure'))
+
     def test_1087_invalid_producer_stops_actual_deploy_before_plan_or_host(self):
         self.github.answers['repos/' + train_fixture.REPOSITORY + '/actions/runs/101']['path'] = 'foreign.yml'
         with self.assertRaisesRegex(deploy.Refused, 'producer'):
