@@ -181,7 +181,7 @@
 .reply-stack:not(.only-new *)>.stack-toggle:hover{background:var(--stack-folder-deep)}
 .stack-toggle:focus-visible{outline:none}
 
-/* The title bar's glyphs (item 473): Reply to the first message, Move below More (or Bring back) and ⋯, at the right
+/* The title bar's glyphs: Reply to the latest message, Keep and ⋯, at the right
    of the title bar, inside the folder's right edge, on the paper beside the tab. Under a pointer that hovers they show
    while the dossier is under it, and are there to be found (invisible, not gone) as it crosses to them; by touch they
    show once the dossier is selected. The keys show them by reaching them, or by selecting the dossier or one of its
@@ -230,13 +230,13 @@
 /* By touch each glyph is 44px square. */
 @media(pointer:coarse){:root{--stack-tool-size:2.75rem}.reply-stack{--stack-tool-gap:0rem}}
 /* In a narrow column (a phone, or a window 760px or narrower, where the tab may reach 85% of the folder), Reply and
-   Move below More fold into ⋯, whose menu offers them first (reply-stacks.mjs): the paper beside a tab of that reach
+   Keep fold into ⋯ (reply-stacks.mjs): the paper beside a tab of that reach
    holds one glyph and its corner's curve, not three (three 44px glyphs and the curve need 146px, a 970px folder;
    three of a pointer's 28px, 106px, a 704px folder). Wider, the tab reaches 70% of the folder, and the three stand
    beside it. */
 @media(max-width:760px){
   .reply-stack{--stack-base-tools:1}
-  .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=aside]){display:none}
+  .reply-stack>.stack-tools>.stack-tool:is([data-tool=reply],[data-tool=keep]){display:none}
 }
 
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,

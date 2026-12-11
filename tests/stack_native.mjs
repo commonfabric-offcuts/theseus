@@ -9866,7 +9866,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       await light(p, device, ids.short);
       const f = await barFacts(p);
       const named = act => f.find(b => b.act === act);
-      assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'more'], `${device}: a short message's bar has 👍, Reply and ⋯`);
+      assert.deepEqual(f.map(b => b.act), ['thumb', 'reply', 'keep', 'more'], `${device}: a short message's bar has 👍, Reply, Keep and ⋯`);
       assert.deepEqual([named('reply').glyph, named('reply').words, named('reply').label, named('reply').title], [true, '', 'Reply', 'Reply'], `${device}: Reply is a named glyph, not the word`);
       if (device === 'phone') for (const b of f) assert.ok(b.width >= 44 && b.height >= 44, `phone: ${b.act} is 44px to touch: ${JSON.stringify(b)}`);
       await shot(p, `message-bar-${device}-short`);
@@ -9878,7 +9878,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
           await until(() => p.evaluate(`(b=>Boolean(b&&!b.hidden&&b.getBoundingClientRect().right<=innerWidth))(document.querySelector('.message-bar'))`), `${width}: the lit message's bar is in the window`);
           assert.ok((await lit(p)).includes(ids.short), `${width}: the short message is still lit`);
           const at = await p.evaluate(`(()=>{const b=document.querySelector('.message-bar');return {buttons:[...b.querySelectorAll('button')].filter(x=>!x.hidden).map(x=>{const r=x.getBoundingClientRect();return [x.dataset.act,r.width,r.height,r.left>=0&&r.right<=innerWidth]}),sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-          assert.deepEqual(at.buttons.map(([act]) => act), ['thumb', 'reply', 'more'], `${width}: the same bar`);
+          assert.deepEqual(at.buttons.map(([act]) => act), ['thumb', 'reply', 'keep', 'more'], `${width}: the same bar`);
           for (const [act, w, h, inside] of at.buttons) assert.ok(w >= 44 && h >= 44 && inside, `${width}: ${act} is 44px and in the window (${w}×${h})`);
           assert.equal(at.sideways, false, `${width}: nothing scrolls sideways`);
           await shot(p, `message-bar-phone-${width}`);
