@@ -5087,7 +5087,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(cover.children[0].children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'aside', 'menu']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'keep', 'menu']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -5122,14 +5122,14 @@ test('on the conversation page replies stack under the message they answer, as i
   assert.deepEqual(['m5', 'm4', 'm3', 'm2'].map(id => entryIn(f, id).hidden), [false, true, true, true],
     'a closed dossier keeps the read latest reply, and read asks and unsettled items stay hidden');
   assert.equal(unreadDisclosureOf(stack), undefined);
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.className, 'stack-toggle');
   assert.equal(painted.tags.size, 0, 'the retired item-tag painter is never called');
   assert.ok(['m1','m2','m3','m4','m5','m6'].every(id => entryIn(f,id).dataset.item === undefined), 'no Only new markers');
   assert.deepEqual([painted.asks.get('m4'), painted.asks.get('m2')], [true, false], '"Asks you" on the stacked ask, and on no other');
 });
 
-test('on the conversation page a link to a message folded in a stack opens its stack and lands on it, from a tag or from the address', async () => {
+test('on the conversation page a link from a tag or the address lands on a reply and keeps the dossier closed', async () => {
   const list = conversationMessages();
   list.find(message => message.id === 'm5').reply_to = 'm1';
   const { f, painted, opens, stackOf } = await conversationPage(list, { waits: ASKED, folded: ['m1'] });
@@ -5138,7 +5138,8 @@ test('on the conversation page a link to a message folded in a stack opens its s
   assert.equal(entryIn(f, 'm2').hidden, true, 'the reply the item\'s Answered tag names is folded away');
   // "agent-a's reply" on m1's Answered tag.
   painted.about.get('m1').open('message', 'm2'); await settle();
-  assert.equal(stackOf('m2').dataset.fold, 'open', 'its stack opens');
+  assert.equal(stackOf('m2').dataset.fold, 'folded', 'the dossier stays closed');
+  assert.equal(entryIn(f, 'm3').hidden, true, 'the other folded replies stay hidden');
   assert.deepEqual([entryIn(f, 'm2').hidden, scrolled, opens.at(-1)], [false, ['m2'], ['m2', 'm2']],
     'the reply shows, is brought into view, and opens in the Reader from its own card');
   // The ask in m1's "Waiting on you" tag, kept in view: it is brought into view and opened the same way.
@@ -5149,8 +5150,8 @@ test('on the conversation page a link to a message folded in a stack opens its s
   assert.equal(opens.at(-1)[0], 'elsewhere');
   // A message's link (docs/links.md) to a folded reply in the conversation.
   const linked = await conversationPage(list, { waits: ASKED, href: 'https://fixture/?topic=t1&message=m2', folded: ['m1'] });
-  assert.deepEqual([linked.stackOf('m2').dataset.fold, entryIn(linked.f, 'm2').hidden, linked.opens.at(-1)], ['open', false, ['m2', 'm2']],
-    'the address opens the stack and the Reader on the message, from its card');
+  assert.deepEqual([linked.stackOf('m2').dataset.fold, entryIn(linked.f, 'm2').hidden, linked.opens.at(-1)], ['folded', false, ['m2', 'm2']],
+    'the address shows the reply and opens its Reader while the dossier stays closed');
 });
 
 test('on the conversation page More messages brings a stack\'s first message: the replies gather under it, and its tags and closed disclosure follow', async () => {

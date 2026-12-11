@@ -560,9 +560,10 @@ The directional new-message pill uses the arrivals already offered in this
 feed. A press goes to the first counted arrival below in feed order. When the
 next arrival is above, including at the end of the feed, the arrow points up.
 The feed brings the first lines into view with 12 pixels of clearance and
-uses instant motion when the reader asks for reduced motion. It opens the
-loaded Record at a folded arrival or raises and focuses its existing message
-window. Opening a loaded arrival adds no history read.
+uses instant motion when the reader asks for reduced motion. A jump into a
+closed dossier shows the arrival in place and keeps the dossier and its
+Record closed. If the arrival is in a message window, the pill raises and
+focuses that window. Showing a loaded arrival adds no history read.
 
 The count loses an individual arrival when its top is reached in a jump or
 when the usual reading rule sees it. The pill stays centred above the
