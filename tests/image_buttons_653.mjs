@@ -1,7 +1,7 @@
 // Item 653: real owners on the isolated HTTP page, native input, unchanged
 // before/after PNGs, actual original-source reds, then the frozen candidate.
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -11,11 +11,17 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const GEOMETRY_PX = 2, TOUCH_PX = .5;
 export async function imageButtons653({ check, page, press, picture, close, control, facts, root, engine, evidence }) {
   const inputs = {}, observations = [], reds = [];
+  const engineEvidence = path.join(evidence, engine);
+  await mkdir(engineEvidence, { recursive: true });
   const files = ['web/app.mjs','web/aim.css','web/page-image.mjs','web/image-pick.mjs','web/notebook-page.mjs','web/deck-page.mjs','tests/image_buttons_653.mjs','tests/reader_compose_native.mjs','tests/fixtures/ui_http.py'];
   for (const name of files) inputs[name] = sha(await readFile(path.join(root,name)));
   const topic = 'item653-' + engine, note = topic + '-page';
   await control({ method:'navigation_topics',topics:[{id:topic,title:'Item 653 images'}] });
-  const message = (await control({method:'agent_message',operation_id:topic,topic_id:topic,join:true,source:'topic',body:'Image source keeps its exact words.',attachments:[{name:'screen.png',png:[480,240]}]})).result.message_id;
+  const message = (await control({
+    method: 'agent_message', operation_id: topic, topic_id: topic, join: true, source: 'topic',
+    divergence_reason: 'Use an independent message as the image source.',
+    body: 'Image source keeps its exact words.', attachments: [{ name: 'screen.png', png: [480, 240] }],
+  })).result.message_id;
   assert.equal((await control({method:'outcome_reference',operation_id:note,item_id:note,title:'Item 653 Notebook',body:`## Picture\nWords stay here.\n![screen.png](attachment:${note}-media-0)\n\n## Missing\n![missing.png](attachment:missing-653)`,attachments:[{name:'screen.png',png:[480,240]}]})).status,'committed');
   const shapes = ['phone-320','phone-375','phone-390','stacked'];
   const surfaces = [
@@ -99,7 +105,7 @@ export async function imageButtons653({ check, page, press, picture, close, cont
     }finally{
       for(const [name,bytes]of Object.entries(original)){await writeFile(path.join(root,name),bytes);assert.equal(await readFile(path.join(root,name),'utf8'),bytes,'preview restored exactly');}
       await restart();
-      await writeFile(path.join(evidence,engine,'item-653-original-reds.json'),JSON.stringify({reds,restored:true},null,2));
+      await writeFile(path.join(engineEvidence,'item-653-original-reds.json'),JSON.stringify({reds,restored:true},null,2));
     }
   });
   for(const shape of shapes)for(const scheme of ['light','dark'])for(const surface of surfaces){
@@ -248,5 +254,5 @@ export async function imageButtons653({ check, page, press, picture, close, cont
     });
   }
   for(const [name,digest]of Object.entries(inputs))assert.equal(sha(await readFile(path.join(root,name))),digest,'frozen source restored: '+name);
-  await writeFile(path.join(evidence,engine,'item-653-inputs-and-observations.json'),JSON.stringify({engine,inputs,reds,observations,restored:true,tolerances:{GEOMETRY_PX,TOUCH_PX},physicalIOS:false,softwareKeyboard:false},null,2));
+  await writeFile(path.join(engineEvidence,'item-653-inputs-and-observations.json'),JSON.stringify({engine,inputs,reds,observations,restored:true,tolerances:{GEOMETRY_PX,TOUCH_PX},physicalIOS:false,softwareKeyboard:false},null,2));
 }

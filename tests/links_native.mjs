@@ -172,7 +172,10 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
   const contextLog = p => p.evaluate(`(()=>{window.contexts=[];addEventListener('contextmenu',e=>contexts.push(e.defaultPrevented));return true})()`);
   const settled = p => until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a=>a.playState!=='running')"), 'settled');
   const readerShows = (p, words) => until(() => p.evaluate(`document.querySelector('#reader').open && document.querySelector('#source-body').textContent === ${JSON.stringify(words)}`), 'the Reader shows ' + words);
-  const post = async (operation, topic, body, more = {}) => (await control({ method: 'agent_message', operation_id: operation, topic_id: topic, join: true, source: 'topic', body, ...more })).result.message_id;
+  const post = async (operation, topic, body, more = {}) => (await control({
+    method: 'agent_message', operation_id: operation, topic_id: topic, join: true, source: 'topic',
+    divergence_reason: 'Each link test message is a separate source.', body, ...more,
+  })).result.message_id;
   await topics({ id: 'links-m', title: 'Links menu' }, { id: 'links-o', title: 'Other links' });
   const menuWords = 'A message with its own link to copy.';
   const menuId = await post('links-menu', 'links-m', menuWords);
