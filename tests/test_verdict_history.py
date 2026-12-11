@@ -61,10 +61,10 @@ class VerdictHistoryCase(unittest.TestCase):
         history = self.root / 'history'
         producer = self.root / 'producer.json'
         producer.write_text(json.dumps({'producer': {'created_at': '2026-11-15T06:00:00Z', 'run_id': '99'},
-                                       'merge': {'sha': self.sha}}))
+                                       'merge': {'sha': self.sha, 'first_parent': self.sha}}))
         refusals = self.root / 'refusals'
         refusals.write_text('')
-        runs, archives = [], {}
+        runs, archives, inventories = [], {}, {}
         current_merge = {'sha': self.sha, 'tree': self.tree, 'first_parent': None, 'second_parent': None}
         for index, summary in enumerate(summaries):
             run_id = index + 1
@@ -87,6 +87,14 @@ class VerdictHistoryCase(unittest.TestCase):
                 zipped.writestr('summary.json', json.dumps(summary))
                 zipped.writestr('provenance.json', json.dumps(provenance))
             archives[run_id] = data.getvalue()
+            inventories[run_id] = [(run_id, 'release-check')]
+            for entry in provenance['shards']:
+                artifact_id = 1000 + len(archives)
+                shard = io.BytesIO()
+                with zipfile.ZipFile(shard, 'w') as zipped:
+                    zipped.writestr('run.json', json.dumps(entry['receipt']))
+                archives[artifact_id] = shard.getvalue()
+                inventories[run_id].append((artifact_id, entry['artifact']))
         calls = []
         original_run = subprocess.run
 
@@ -104,10 +112,14 @@ class VerdictHistoryCase(unittest.TestCase):
                 return subprocess.CompletedProcess(command, 0, archives[run_id], b'')
             else:
                 run_id = int(endpoint.split('/runs/')[1].split('/')[0])
-                value = {'total_count': 1, 'artifacts': [{'id': run_id, 'name': 'release-check',
-                         'size_in_bytes': len(archives[run_id]), 'expired': expired and run_id == 1,
-                         'digest': ('sha256:' + ('0'*64 if corrupt and run_id == 1 else hashlib.sha256(archives[run_id]).hexdigest()))
-                                   if digest_override == 'valid' else digest_override}]}
+                artifacts = []
+                for artifact_id, name in inventories[run_id]:
+                    archive = archives[artifact_id]
+                    digest = '0' * 64 if corrupt and run_id == 1 else hashlib.sha256(archive).hexdigest()
+                    artifacts.append({'id': artifact_id, 'name': name, 'size_in_bytes': len(archive),
+                                      'expired': expired and run_id == 1,
+                                      'digest': 'sha256:' + digest if digest_override == 'valid' else digest_override})
+                value = {'total_count': len(artifacts), 'artifacts': artifacts}
             return subprocess.CompletedProcess(command, 0, json.dumps(value).encode(), b'')
 
         workflow = (ROOT / '.github/workflows/verdict.yml').read_text()
@@ -192,7 +204,7 @@ class VerdictHistoryCase(unittest.TestCase):
         with self.assertRaisesRegex(CONTROLLER.Refused, 'body error differs from retained evidence'):
             observe(history=True)
 
-    def test_reads_a_recorded_push_after_its_branch_is_reset(self):
+    def test_reads_then_skips_displaced_push_after_its_branch_is_reset(self):
         ref = 'refs/heads/release/live73'
         writer = self.root / 'history-writer'
         self.git('clone', '--quiet', '--no-local', str(self.origin), str(writer))
@@ -209,7 +221,9 @@ class VerdictHistoryCase(unittest.TestCase):
         merge = {'sha': old_head, 'tree': self.tree, 'first_parent': self.sha, 'second_parent': None}
         manifest, refusal, _ = self.select([self.summary(commit=old_head)], historical_merge=merge)
         self.assertEqual(refusal, '')
-        self.assertEqual([run['head_sha'] for run in manifest['runs']], [old_head])
+        self.assertEqual(manifest['runs'], [])
+        self.assertEqual(manifest['dropped'][0]['head_sha'], old_head)
+        self.assertIn("outside the tested parent's history", manifest['dropped'][0]['why'])
         self.assertEqual(self.git('rev-parse', 'HEAD').strip(), self.sha)
 
     def test_unavailable_recorded_push_refuses_the_history(self):

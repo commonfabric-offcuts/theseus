@@ -1270,7 +1270,7 @@ def base_at_run_format(provenance, receipts, expected):
             require(receipt['base_at_run'] == expected, 'shard git-read base differs from combined provenance')
 
 
-def history_missing_steps(summary_path, provenance_path, root, api, base_ref, repository):
+def history_missing_steps(summary_path, provenance_path, root, api, base_ref, repository, *, downloaded_shards=None):
     """Only a well-formed, source-bound combined receipt can disclose omitted steps.
 
     Used after archive digest verification. Each selected step still undergoes
@@ -1328,6 +1328,8 @@ def history_missing_steps(summary_path, provenance_path, root, api, base_ref, re
             'unknown history shard artifact')
     require(unique(summary.get('combined_from'), 'history combined artifacts') ==
             {name+'/summary.json' for name in artifacts}, 'history combined artifact inventory differs')
+    if downloaded_shards is not None:
+        require(downloaded_shards == set(artifacts), 'missing or extra downloaded shard')
     base_at_run_format(provenance, [entry.get('receipt') for entry in entries], None)
     for entry in entries:
         receipt = entry.get('receipt')

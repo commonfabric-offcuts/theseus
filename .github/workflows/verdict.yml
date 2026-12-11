@@ -572,12 +572,11 @@ jobs:
           # What already fails on the base is read from the base's own runs, not from a list anyone curates: the newest
           # three whole controls PER REQUIRED STEP plus ten complete browser runs per step,
           # first attempts only, begun before this producer. Under five browser runs keeps the old rule.
-          # A cancelled shard costs its steps on that run, not the other complete steps. Older pushes
-          # supply those steps' controls if their commits are reachable from the tested parent.
-          # Expired artifacts, displaced pushes and omitted steps are named; shortfalls
-          # are disclosed per step. A read that fails, or an archive
-          # that does not match its digest, is a fault: it refuses the verdict and writes no manifest, so "could not
-          # read" never passes for "nothing there".
+          # GitHub must report a completed success or failure before its archives can supply controls.
+          # A valid partial receipt on an eligible push can still prove whole steps. Older pushes
+          # fill the other slots when their commits are reachable from the tested parent.
+          # Skipped runs and step shortfalls are recorded. A failed read or inconsistent evidence from
+          # an eligible run refuses the verdict and writes no manifest.
           python3 -I -S - "$OUT/history" "$OUT/producer.json" "$OUT/refusals" "$OUT/candidate" "$GITHUB_WORKSPACE/controller/tools/ci_known_reds.py" <<'PY' >> "$GITHUB_OUTPUT"
           import hashlib, io, json, os, re, runpy, subprocess, sys, urllib.parse, zipfile
           from datetime import datetime
@@ -659,14 +658,12 @@ jobs:
                   # The query already asks for these; each is checked again here, since only GitHub's record of the run
                   # itself decides whether it is the base's evidence. A re-run's artifacts mix attempts, so it is passed over.
                   why = None
-                  if (run.get("event"), run.get("head_branch"), run.get("status")) != ("push", base_ref, "completed"):
-                      why = "not a completed push to %s" % base_ref
+                  if (run.get("event"), run.get("head_branch")) != ("push", base_ref):
+                      why = "not a push to %s" % base_ref
                   elif str(run.get("workflow_id")) != workflow_id or run.get("path") != env["PRODUCER_WORKFLOW_PATH"]:
                       why = "not the producer"
                   elif (run.get("head_repository") or {}).get("full_name") != repo:
                       why = "a head in another repository"
-                  elif run.get("conclusion") not in ("success", "failure", "cancelled", "timed_out"):
-                      why = "concluded %s, so it supplies no controls" % clean(run.get("conclusion"))
                   elif run.get("run_attempt") != 1:
                       why = "attempt %s, not a first attempt" % clean(run.get("run_attempt"))
                   elif not when(run.get("created_at")) < cutoff:
@@ -686,6 +683,10 @@ jobs:
                           and all(len(ids) == 10 for ids in browser_window_runs.values())):
                       break
                   record = {key: run.get(key) for key in ("id", "run_attempt", "head_sha", "head_branch", "event", "status", "conclusion", "created_at", "html_url")}
+                  if record["status"] != "completed" or record["conclusion"] not in ("success", "failure"):
+                      dropped.append({**record, "why": "GitHub reports status %s, conclusion %s; no eligible controls" %
+                                      (clean(record["status"]), clean(record["conclusion"]))})
+                      continue
                   record["dir"] = "known/%d/" % run["id"]
                   record["artifacts"] = []
                   seen = set()
@@ -740,7 +741,8 @@ jobs:
                       missing = controller["history_missing_steps"](
                           os.path.join(history, record["dir"], "release-check", "summary.json"),
                           os.path.join(history, record["dir"], "release-check", "provenance.json"),
-                          candidate_root, run, base_ref, repo)
+                          candidate_root, run, base_ref, repo,
+                          downloaded_shards={name for name in seen if name.startswith("check-")})
                   except (controller["Refused"], OSError, ValueError, KeyError, TypeError, AttributeError) as error:
                       raise CouldNotRead("run %d's combined receipt could not be checked: %s" % (run["id"], error))
                   if missing:
