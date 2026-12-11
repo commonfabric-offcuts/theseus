@@ -450,6 +450,11 @@ Each surface uses the dossier's category, including when its question and
 its preview come from different agents. Two asks from one agent in the same
 dossier count once.
 
+An Ask in the reader's Checking section is omitted from wait counts, oldest
+wait links, and owner notices while the check awaits confirmation. The dossier
+still counts if another wait needs attention. The Ask counts again when the
+asker confirms it or the reader pulls back the check.
+
 The existing reads carry the split as `wait_counts: {questions, to_accept}`.
 A topic's opening carries the topic split alongside its agent attention.
 The outline uses the same counts for each topic and outcome, and Open
