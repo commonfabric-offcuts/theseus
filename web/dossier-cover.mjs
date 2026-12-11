@@ -175,25 +175,23 @@ export function coverOf(item) {
 // Who a cover's line names, as the reader reads it: "you" for the reader.
 const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
 
+function answerWords(done, context) {
+  if (done.stale) return [`done · ${whom(done.by, context)} closed the question`];
+  const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
+  if (done.thumb) return [`done · ${who} 👍 on the question`];
+  if (!done.option) return [`done · ${who} reply`];
+  const option = [...done.option];
+  const words = option.length > 32 ? option.slice(0, 32).join('') + '…' : done.option;
+  return [`done · ${who} answer`, `“${words}”`];
+}
+
 // How the payload got done, in the pill's words: "done · your 👍 at 6:06 AM",
 // "done · Ana's word at 9:29 PM"; or "payload proposed" until the owner gives it.
 export function doneWords(done, context) {
   if (!done) return 'payload proposed';
   if (done.how === 'release') return liveWords(done);
+  if (done.how === 'answer') return answerWords(done, context).join(' ');
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
-  if (done.how === 'answer') {
-    if (done.stale) {
-      const actor = done.by === context.viewer ? 'you' : context.nameOf(done.by);
-      return `done · ${actor} closed the question`;
-    }
-    if (done.thumb) return `done · ${who} 👍 on the question`;
-    if (done.option) {
-      const option = [...done.option];
-      const words = option.length > 32 ? option.slice(0, 32).join('') + '…' : done.option;
-      return `done · ${who} answer “${words}”`;
-    }
-    return `done · ${who} reply`;
-  }
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
 
@@ -963,10 +961,18 @@ export function coverSheet(doc, cover, context, previous = null) {
         route: { kind: 'topic', id: ctx.topicId, message: source }, written: true,
       }) : element(doc, 'span');
       accepted.classList.add('cover-payload-accepted');
-      if (releasePayload) accepted.append(shipment ? '· Accepted' : 'Accepted');
-      else if (done.how === 'answer') accepted.append(glyph('kept', doc, 15), ' ', doneWords(done, ctx));
-      else accepted.append(glyph('kept', doc, 15), ' Accepted');
-      if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload ? ' ' : ' · ', timeNode(done.at_ms, doc));
+      if (done.how === 'answer') {
+        row.dataset.answer = 'true';
+        const [words, option] = answerWords(done, ctx);
+        const label = element(doc, 'span', '', words);
+        if (option) label.append(' ', element(doc, 'span', 'cover-answer-option', option));
+        if (Number.isSafeInteger(done.at_ms)) label.append(' · ', timeNode(done.at_ms, doc));
+        accepted.append(glyph('kept', doc, 15), label);
+      } else {
+        if (releasePayload) accepted.append(shipment ? '· Accepted' : 'Accepted');
+        else accepted.append(glyph('kept', doc, 15), ' Accepted');
+        if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload ? ' ' : ' · ', timeNode(done.at_ms, doc));
+      }
       acceptance.append(accepted);
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
