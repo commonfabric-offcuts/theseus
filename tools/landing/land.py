@@ -36,6 +36,7 @@ if GROUP_ORDINARY:
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
 group_offer = None
+review_snapshot = None
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
@@ -55,9 +56,12 @@ def read_merge(merge):
 def remote_base():
     return github_git(WT, 'ls-remote', REMOTE, 'refs/heads/'+BRANCH).split()[0]
 
-def item(name):
-    raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])]); (OUT/name).write_text(raw)
-    return json.JSONDecoder().raw_decode(raw)[0]['item']
+def item(name, *, with_digest=False):
+    raw = run(CLI+['item',WORKSPACE,str(ITEMS[0])])
+    payload = raw.encode('utf-8')
+    (OUT/name).write_bytes(payload)
+    observed = json.JSONDecoder().raw_decode(raw)[0]['item']
+    return (observed, hashlib.sha256(payload).hexdigest()) if with_digest else observed
 
 def require_offer(observed):
     if KIND != 'ordinary':
@@ -74,9 +78,9 @@ def require_free_group_gate(observed):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
 
 def before_merge(attempt):
-    global pair_offer_message, group_offer
+    global pair_offer_message, group_offer, review_snapshot
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
-    observed = item(receipt)
+    observed, receipt_digest = item(receipt, with_digest=True)
     if GROUP_ORDINARY:
         pr = read_pr()
         if ((pr['number'], pr['state'], pr['headRefOid'], pr['baseRefName'], pr['baseRefOid'])
@@ -110,6 +114,8 @@ def before_merge(attempt):
     if PAIRED_ORDINARY:
         pair_offer_message = observed['piece']['landing_offer']['message_id']
         return authority, pair_offer_message
+    if KIND == 'ordinary' and len(ITEMS) == 1:
+        review_snapshot = {'file': receipt, 'sha256': receipt_digest}
     return authority
 
 def stage(name, argv):
@@ -447,6 +453,8 @@ try:
         deploy_start = {'at': now(), 'release': RELEASE, 'merge': merge, 'source': SOURCE, 'base': BASE, 'tree': TREE}
         if GROUP_ORDINARY:
             deploy_start['attempt'] = str(attempt_dir)
+        if review_snapshot is not None:
+            deploy_start['review_snapshot'] = review_snapshot
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)

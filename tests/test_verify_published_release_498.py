@@ -47,6 +47,7 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.recorder.binding = {'instance_id': 'publication-fixture'}
         self.recorder.view.side_effect = self.board
         self.records = []
+        self.messages = {}
         self.runner_live = True
 
     def git(self, *args):
@@ -57,9 +58,11 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.git('commit', '-q', '-m', title)
         return self.git('rev-parse', 'HEAD')
 
-    def board(self, name, _args):
+    def board(self, name, args):
         if name == 'releases':
             return {'items': self.records, 'next_cursor': None}
+        if name == 'source':
+            return self.messages[args['source_ref']['id']]
         self.assertEqual(name, 'health')
         return {'runner': {'live': self.runner_live, 'state': 'running'}, 'release': self.records[0], 'read_ms': 42}
 
@@ -220,6 +223,159 @@ class VerifyPublishedRelease(unittest.TestCase):
         review['body'] = f'(codex) ship — item 498, round 1 at {frozen}\n'
         with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
             verification.check_approved_tree(self.live, self.work, spec, rows, frozen, recorded_review, record)
+
+    def resolved_single(self):
+        app = self.live / 'web' / 'app.mjs'
+        archive = self.live / 'web' / web_build.STARTUP_ARCHIVE
+        archive.write_bytes(b'\x00prior archive')
+        fork = self.commit('Start both source branches')
+        self.git('checkout', '-qb', 'frozen', fork)
+        app.write_text('export const answerFeedback = true;\n')
+        archive.write_bytes(b'\x00frozen archive')
+        frozen = self.commit('Frozen answer feedback')
+        self.git('checkout', '-q', 'release')
+        app.write_text('export const payloadShipment = true;\n')
+        archive.write_bytes(b'\x00predecessor archive')
+        base = self.commit('Verified predecessor')
+        app.write_text('export const answerFeedback = true, payloadShipment = true;\n')
+        archive.write_bytes(b'\x00regenerated archive')
+        self.commit('Resolve the text and archive conflicts')
+        tree = self.git('rev-parse', 'HEAD^{tree}')
+        carry = self.git('commit-tree', tree, '-p', frozen, '-p', base, '-m', 'Reviewed carry')
+        self.git('reset', '--hard', base)
+        self.git('merge', '-q', '--no-ff', '-m', 'Publish the reviewed carry', carry)
+        merge = self.git('rev-parse', 'HEAD')
+
+        folder = self.work / '498-land'
+        evidence = folder / 'deploy'
+        evidence.mkdir(parents=True)
+        spec = {'release': 9, 'items': [498], 'kind': 'ordinary', 'topic': 'topic', 'piece': 'piece',
+                'base': base, 'source': carry, 'carry': carry, 'tree': tree,
+                'approved_head': frozen, 'review_head': frozen, 'review': 'm-frozen',
+                'carry_review': {'message_id': 'm-carry', 'revision': 2, 'carry': carry,
+                                 'frozen_head': frozen, 'base': base, 'tree': tree}}
+        train = {'kind': 'ordinary', 'merge_commit': merge, 'merged_tree': tree,
+                 'items': [{'item': 498, 'approved_head': carry, 'review': 'm-frozen'}]}
+        premerge = {'instance_id': self.recorder.binding['instance_id'], 'item': {'number': 498, 'piece': {
+            'id': 'piece', 'items': [498], 'topic': {'id': 'topic'}, 'freeze': {'head_commit': frozen},
+            'landing_offer': {'status': 'ready', 'item': 498, 'head': carry, 'base': base,
+                              'audit': {'message_id': 'm-frozen', 'revision': 1}}}}}
+        self.write(folder / 'SPEC.json', spec)
+        self.write(folder / 'TRAIN.json', train)
+        self.write(folder / 'ITEM-STAGE-PREMERGE.json', premerge)
+        self.write(folder / 'DEPLOY-START.json', dict(spec, merge=merge))
+        deployed_at = '2026-12-06T10:00:00Z'
+        self.write(evidence / '10-verify.json', {'root_status': 200, 'cli_exit': 0, 'server_alive': True,
+                                                  'runner_alive': True, 'deployed_at': deployed_at})
+        self.records = [{'release': 9, 'source': 'deploy', 'commit': merge, 'items': [498],
+                         'previous': base, 'evidence': str(evidence), 'deployed_at': deployed_at, 'deployed_ms': 4000,
+                         'measurements': {'train': train}}]
+        for message_id, revision, body in (
+                ('m-frozen', 1, f'(codex) ship — item 498, round 2 at {frozen}'),
+                ('m-carry', 2, f'> Please review the resolution.\n\n'
+                 f'Approved the exact carry resolution for item 498, answer feedback, at `{carry}`, '
+                 f'tree `{tree}`, on verified Release 8.')):
+            self.messages[message_id] = {
+                'source_ref': {'kind': 'message', 'id': message_id}, 'topic_id': 'topic',
+                'author': 'auditor', 'author_kind': 'agent', 'revision': revision, 'body': body,
+                'sent_ms': 2000, 'edited_ms': 3000 if revision == 2 else None,
+            }
+        (self.live / 'next').write_text('Later release\n')
+        self.records.insert(0, {'release': 10, 'source': 'deploy', 'commit': self.commit('Later release'),
+                                'items': [510]})
+        return folder, spec, premerge
+
+    def test_single_reviewed_text_and_archive_resolution_verifies_the_published_tree(self):
+        folder, spec, _ = self.resolved_single()
+        receipt = self.verify(folder)
+        self.assertEqual(receipt['tree'], spec['tree'])
+        self.assertEqual(receipt['carry_review'], spec['carry_review'])
+        self.assertEqual(receipt['runtime']['observed'], 'original deployment')
+
+    def test_single_premerge_offer_can_already_bind_the_exact_carry_review(self):
+        folder, spec, _ = self.resolved_single()
+        spec.pop('carry_review')
+        spec.pop('kind')
+        self.write(folder / 'SPEC.json', spec)
+        self.messages['m-frozen']['body'] = f"(codex) ship — item 498, round 2 at {spec['source']}"
+        receipt = self.verify(folder)
+        self.assertEqual(receipt['carry_review'], {
+            'message_id': 'm-frozen', 'revision': 1, 'carry': spec['source'],
+            'frozen_head': spec['approved_head'], 'base': spec['base'], 'tree': spec['tree'],
+        })
+
+    def test_single_retried_merge_uses_its_newer_premerge_review_revision(self):
+        folder, spec, latest = self.resolved_single()
+        original = self.messages['m-frozen']
+        original.update(revision=2, edited_ms=3000)
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+        latest['item']['piece']['landing_offer']['audit']['revision'] = 2
+        self.write(folder / 'ITEM-STAGE-PRERETRY.json', latest)
+        self.assertEqual(self.verify(folder)['carry_review'], spec['carry_review'])
+
+    def test_single_publication_uses_the_snapshot_recorded_for_the_successful_merge(self):
+        folder, spec, stale = self.resolved_single()
+        premerge = folder / 'ITEM-STAGE-PREMERGE.json'
+        start_path = folder / 'DEPLOY-START.json'
+        start = json.loads(start_path.read_text())
+        start['review_snapshot'] = {
+            'file': premerge.name, 'sha256': hashlib.sha256(premerge.read_bytes()).hexdigest(),
+        }
+        self.write(start_path, start)
+        stale['item']['piece']['landing_offer']['audit']['revision'] = 2
+        self.write(folder / 'ITEM-STAGE-PRERETRY.json', stale)
+
+        self.assertEqual(self.verify(folder)['carry_review'], spec['carry_review'])
+
+        premerge.write_bytes(premerge.read_bytes() + b' ')
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+
+    def test_single_resolution_refuses_missing_or_mismatched_exact_review(self):
+        folder, spec, premerge = self.resolved_single()
+        carry_review = spec['carry_review']
+        for field, replacement in (
+                ('revision', 3), ('frozen_head', spec['base']), ('base', spec['approved_head']),
+                ('tree', '1' * 40), ('carry', spec['base']), ('message_id', 'm-frozen')):
+            with self.subTest(field=field):
+                changed = dict(spec, carry_review=dict(carry_review, **{field: replacement}))
+                self.write(folder / 'SPEC.json', changed)
+                with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+                    self.verify(folder)
+        without_review = {name: value for name, value in spec.items() if name != 'carry_review'}
+        self.write(folder / 'SPEC.json', without_review)
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+        self.write(folder / 'SPEC.json', spec)
+        review = self.messages['m-carry']
+        for field, replacement in (('author', 'builder'), ('topic_id', 'another-topic'), ('whisper', True),
+                                   ('withdrawal', {'kind': 'withdrawn'}),
+                                   ('edited_ms', 4001),
+                                   ('body', review['body'].replace(spec['tree'], '1' * 40))):
+            with self.subTest(review=field):
+                self.messages['m-carry'] = dict(review, **{field: replacement})
+                with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+                    self.verify(folder)
+        self.messages['m-carry'] = dict(review, sent_ms=4001, revision=1, edited_ms=None)
+        self.write(folder / 'SPEC.json', dict(spec, carry_review=dict(carry_review, revision=1)))
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+        self.write(folder / 'SPEC.json', spec)
+        self.messages['m-carry'] = review
+        self.messages['m-frozen']['revision'] = 2
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+        self.messages['m-frozen']['revision'] = 1
+        changed_train = dict(self.records[1]['measurements']['train'], merged_tree='1' * 40)
+        self.records[1]['measurements']['train'] = changed_train
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+        self.records[1]['measurements']['train'] = json.loads((folder / 'TRAIN.json').read_text())
+        premerge['item']['piece']['landing_offer']['base'] = spec['approved_head']
+        self.write(folder / 'ITEM-STAGE-PREMERGE.json', premerge)
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
 
     def test_historical_retry_uses_the_original_runner_receipt(self):
         folder = self.source()
