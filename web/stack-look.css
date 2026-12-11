@@ -320,6 +320,8 @@
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
 .stack-fresh{color:var(--highlight-text);font-weight:700}
+/* The strongest agent tints can be too close to the highlight text. */
+.reply-stack[data-color=agent] :is(.stack-new,.stack-fresh){background:var(--highlight-soft);border-radius:.2em}
 .stack-tags{
   display:inline-flex;align-items:baseline;gap:.35rem;flex:1 1 0;min-width:0;max-width:max-content;
   color:var(--stack-meta-ink);overflow:hidden;

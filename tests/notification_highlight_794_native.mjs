@@ -92,7 +92,9 @@ try {
               <span class="row-pill" data-state="waiting">Waiting on you</span>
               <span class="outcome-light" data-light="waiting"></span>
               <span class="unread-count">2</span>
-              <span class="stack-new">new</span><span class="stack-fresh">new</span>
+              <div class="reply-stack agent-rose" data-color="agent">
+                <span class="stack-new">new</span><span class="stack-fresh">new</span>
+              </div>
               <div class="message-window"><span class="message-window-new">new</span></div>
               <span class="message-visit-new">new</span>
               <div class="new-line">New above</div>
@@ -113,7 +115,7 @@ try {
             const colors = {
               agent: read('.pill-wait-count'), row: read('.row-pill'), light: read('.outcome-light')[1],
               count: read('.unread-count'), current: read('.new-line'), line: read('.new-line', '::before')[1],
-              newTags: ['.stack-new', '.stack-fresh', '.message-window-new', '.message-visit-new'].map(selector => read(selector)[0]),
+              newTags: ['.stack-new', '.stack-fresh', '.message-window-new', '.message-visit-new'].map(selector => read(selector)),
               below: read('.new-below'), above: read('.new-above'), waiting, fresh,
               alert: read('.health-link')[0], send: read('.primary')[1],
             };
@@ -127,7 +129,11 @@ try {
           assert.equal(styles.light, fill);
           assert.equal(styles.current[0], text);
           assert.equal(styles.line, fill);
-          assert.deepEqual(styles.newTags, [text, text, 'rgb(240, 207, 142)', text]);
+          assert.deepEqual(styles.newTags.map(tag => tag[0]), [text, text, 'rgb(240, 207, 142)', text]);
+          for (const tag of styles.newTags.slice(0, 2)) {
+            assert.deepEqual(tag, [text, soft]);
+            assert.ok(contrast(...tag) >= 4.5);
+          }
           assert.deepEqual(styles.below, [ink, fill]);
           assert.deepEqual(styles.above, [ink, fill]);
           assert.deepEqual(styles.waiting, ['21', ink, fill]);
