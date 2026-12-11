@@ -146,3 +146,36 @@ by one actor are one line). `items: "open"` lists only items not settled.
 outcome not yet started), so a page that read it keeps the conversation's row
 in its place while the conversation's own read is out, and draws nothing there
 for an outcome that has none: the row never appears or goes under a finger. Stepping back from version 28 is refused once a conversation exists.
+
+## Designed opening messages
+
+A design is an optional presentation for a dossier’s opening message in a topic.
+It leaves the words, attachments, links and recipients in their own records.
+The author can give a design to an opening addressed to at least one person.
+Replies, private messages and delegated writers cannot set a design.
+
+A direct `message.post` or the `submission.prepare` for a durable send can take
+`design`. Preparation freezes it alongside the writing. The send uses only
+its submission identity and records the frozen design with publication in the
+same transaction. An absent or null design publishes a plain opening.
+
+`message.design` targets `{message_id}`, expects `{design_revision}`, and
+takes `{design: RECORD | null}`. The author expects revision zero before the
+first design. Each successful change appends a revision, including removal by
+null. Word edits and design changes have separate revisions. Only people’s
+topic message reads include `design` and `design_revision` once a message has a
+design history. Joined, removed and withheld messages read plain. The change
+refreshes the message in open pages without delivering it again or adding it
+to For you. Core sends an actor-scoped `message_design` change to human
+readers with the message ID and design revision.
+
+A record has six required fields.
+
+| Field | Values |
+| --- | --- |
+| `family` | `broadsheet`, `poster`, `clipping`, `editorial`, `swiss`, `night`, `riso`, `telegram` |
+| `palette` | `ground`, `ink` and `accent`, each a six-digit hex color prefixed by `#` |
+| `face` | Broadsheet uses `playfair-display` or `dm-serif-display`. Poster uses `anton`. Clipping uses `caveat`. Editorial uses `fraunces` or `playfair-display`. Swiss uses `archivo-black`. Night uses `dm-serif-display` or `playfair-display`. Riso uses `archivo-black` or `anton`. Telegram uses `special-elite`. |
+| `crop` | `whole`, `photo`, `headline` |
+| `loudness` | Integer 0, 1 or 2 |
+| `seed` | A JavaScript-safe integer |
