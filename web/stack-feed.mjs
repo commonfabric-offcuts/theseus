@@ -23,7 +23,7 @@ import { openDossierJoin } from './dossier-join.mjs';
 // stacks are drawn again whenever an answer changes what they show. Explicit
 // dossier levels and individual message folds are separate personal Core acts.
 import { cardIn } from './fold.mjs';
-import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji } from './reply-stacks.mjs';
+import { arrangeStacks, entries, entryOf, stackOf, stackState, setLevel, levelOf, reveal, foldedClick, hasDossierRecord, renameInput, shownSelected, shownStacks, unkeep, shownView, drawn, repaintStackReading, paintRecordEmoji, toggleDossierArchive } from './reply-stacks.mjs';
 import { moveOf, keyOf, joinShown, joinOf, foldStep, laterActs, positionOf, placeOf, sideOf, headOf, stackCover, stackName, dossierOf, laterPosition, compareDossierMembers } from './stack-order.mjs';
 import { keyAction, writing } from './pane-keys.mjs';
 import { feedKey, panes } from './panes.mjs';
@@ -442,7 +442,10 @@ export class StackFeed {
         const entry = this.entryFor(latest.id);
         if (entry) this.reply(latest.id, cardIn(Object.hasOwn(entry.dataset, 'exchangePlaceholder') ? reveal(entry) : entry));
       },
-      aside: (stack, below) => this.setAside(stack, below),
+      aside: (stack, below) => {
+        const entry = this.entryFor(stack.id);
+        return this.setAside(stack, below, { at: lineOf(entry && cardIn(entry)) });
+      },
       canKeepDossier: stack => this.canKeepDossier(stack),
       keepDossier: stack => this.keepDossier(stack),
       // The shelf drawn or not decides whether the feed's Archived (N) and Earlier messages show (shownView's shelved).
@@ -2282,7 +2285,8 @@ export class StackFeed {
       if (key === 'star') return dossierStarred ? this.unstarDossier(item, stack) : this.star(item);
       if (key === 'rename') return rename(() => this.startRename(stack));
       if (key === 'keep-dossier') return this.keepDossier(stack);
-      if (key === 'aside') return this.setAside(stack, value, { at: line(), focus: !reader });
+      if (key === 'aside') return found.head && !reader && !at
+        ? toggleDossierArchive(this.state, stack) : this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);
       if (key === 'fold') return this.setFold(item, value, { focus: !reader, readerView });
       if (key === 'level') { setLevel(this.state, stack, value, { save: true }); this.arrange(); this.focusOn(stack.id); return; }

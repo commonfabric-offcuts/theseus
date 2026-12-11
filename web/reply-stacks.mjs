@@ -763,6 +763,11 @@ function nameTool(button, words) {
   if (button.title !== words) button.title = words;
 }
 
+// The dossier's own More menu still toggles its position through the same act.
+export function toggleDossierArchive(state, stack) {
+  return state.on?.aside?.(stack, !positionOf(stack)?.below);
+}
+
 function paintTools(tools, stack, shown, { state, doc, nameOf }) {
   const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
     menu = tools.querySelector('[data-tool=menu]');
