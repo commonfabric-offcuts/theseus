@@ -184,11 +184,12 @@ export class CardReplies {
     } else if (coverOnly && row.p.hidden) row.coverOnly = true;
     if (this.closed.has(id)) return row.p;
     this.mount(() => { row.p.hidden = false; this.paint(); });
+    this.changed(id);
     if (focus && !this.registry.current) {
       row.ui.bar.expand(); row.ui.field.focus({ preventScroll: true }); revealCardReply(row.ui.field);
       if (timing && row.ui.field.ownerDocument.activeElement === row.ui.field) timingCall(timing, 'endpoint', 'reply_focused');
     }
-    this.changed(); return row.p;
+    return row.p;
   }
   async close(id, { focus = true } = {}) {
     const row = this.rows.get(id);
