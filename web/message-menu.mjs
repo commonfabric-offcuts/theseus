@@ -157,7 +157,7 @@ export class MessageMenu {
       if (event.defaultPrevented || event.target.closest?.('#reader, .message-edit-in-card, .message-emoji')) return;
       const entry = this.entryOf(event.target);
       if (!entry) return;
-      if (event.target.closest?.('.message-changes-toggle')) return;
+      if (event.target.closest?.('.message-changes-toggle, .designed-card-toggle, .message-card[data-designed] .message-edit-history-button')) return;
       // A tap on a message is an action for its visit-only arrival mark.
       // Stack controls act on their own target; expanding preserves replies.
       if (this.touch && !event.target.closest?.('.stack-head, .fold-line, .stack-earlier')) this.acted(entry.dataset.id);

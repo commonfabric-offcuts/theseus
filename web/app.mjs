@@ -9,6 +9,7 @@ const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
+import { paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -3038,12 +3039,30 @@ function exchangePlaceholder(item) {
   return entry;
 }
 
+function paintFeedDesign(card, item) {
+  if (bootstrap.actor_kind !== 'human' || (!item.design && !card.hasAttribute('data-designed'))) return;
+  const drawn = paintDesignedCard(card, item, {
+    title: item.acts?.name?.text || messagePreview(item) || 'Dossier',
+    author: displayActor(item.author_id),
+    loadImage: cardImageBytes(item.id),
+    loadPlain: () => run(() => {
+      const latest = feedMessages().get(item.id);
+      if (latest && card.dataset.whole !== 'shown') {
+        return cardScroll.showFull(card, latest, () =>
+          !retired && !topicUnavailable && feedMessages().get(item.id) === latest && !latest.removal);
+      }
+    }),
+  });
+  if (drawn) bindCardImageMenus(card, item);
+}
+
 function paintMessageEntry(entry, item, messages) {
   const card = cardIn(entry);
   paintCardDocuments(card, item);
   paintReplyContext(card, item, messages);
   paintCardChoiceRows(card, item);
   paintAnswerLinks(card, item);
+  paintFeedDesign(card, item);
 }
 
 
@@ -4321,6 +4340,7 @@ function paintMessageUpdates(ids = null) {
         : author.classList.contains('stack-tab-details') ? card.querySelector(':scope > .message-author') : author;
       paintVisitNew(entry, host, Boolean(visitNew?.has(id)));
       refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
+      paintFeedDesign(card, item);
     }
   }
   if (reader?.source?.source_ref.kind === 'message') {
@@ -6159,6 +6179,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     paintFoldWords(entry, item);
     paintCardChoiceRows(card, item);
     paintAnswerLinks(card, item);
+    paintFeedDesign(card, item);
     if (keepingWhole) {
       // Keep the old whole source while its revision is read, rather than
       // briefly shrinking this reply's source to the arriving excerpt.
@@ -8417,7 +8438,10 @@ async function initialize() {
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
-      paintAuthor: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+      paintAuthor: (card, item) => {
+        placeDesignedCard(card);
+        paintCardAuthor(card.querySelector(':scope > .message-author'), item);
+      },
       paintAgentPill: wireWindowAgentPill,
       closeAgentCard: closeWindowAgentCard,
     });

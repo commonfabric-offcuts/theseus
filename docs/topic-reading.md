@@ -381,6 +381,31 @@ thumbnails.
 - Who may read an attachment: `tests/test_media.py`,
   `test_exact_attached_source_grants_read_but_id_or_unattached_source_does_not`.
 
+## Designed opening cards (824)
+
+A human feed can draw an opening message's optional `design` within its existing
+card and dossier controls. The Broadsheet renderer consumes a palette
+(`ground`, `ink`, `accent`), a headline face (`playfair-display` or
+`dm-serif-display`), crop (`whole`, `photo` or `headline`), loudness and seed.
+Absent, unrecognized and removed designs use the ordinary card. Core owns which
+messages carry a design and who can read it.
+
+The masthead, headline, caption and source link come from the existing author,
+dossier, attachment and message. The card uses the regular message-authorized
+image read. At container widths below 430 px, the image and margin stack and
+the type scales down. Text colors that miss 4.5:1 on the selected ground move
+toward black or white until the rendered hex color meets the ratio. Broadsheet
+requests only the Latin webfonts it uses. The license for each self-hosted
+family sits beside the font under `web/fonts`.
+
+**See the plain message** reveals the original source in the same card. Copy
+and Quote still use the canonical message and source revision. Reactions,
+replies, stars, Archive and Select use the ordinary card tools. Editing
+opens the original words and redraws the design after saving. The existing
+byline shows the revision and its Changes control. The Reader,
+dossier and message windows, search results, and other excerpt surfaces
+continue to draw the ordinary source.
+
 ## Formatted words (11)
 
 Cards and the Reader show a message's Markdown (`web/message-format.mjs`):
