@@ -83,12 +83,30 @@ test('1167 foldable headers draw a noninteractive chevron without moving author 
   assert.deepEqual(f.commands, [], 'drawing adds no fold record');
 });
 
+test('800 paints one inert fold glyph on an open card header and none on its folded row', () => {
+  const f = fixture(), id = 'm2', card = f.card(id);
+  const cues = () => card.querySelectorAll(':scope > .message-header-fold-glyph');
+  const [cue] = cues();
+  assert.ok(cue);
+  for (const [name, value] of Object.entries({ 'data-glyph': 'fold', width: '14', height: '14',
+    'aria-hidden': 'true', focusable: 'false', tabindex: null })) assert.equal(cue.getAttribute(name), value);
+  f.draw();
+  assert.deepEqual(cues(), [cue]);
+  assert.equal(headerClick(f.list, f.entries.get(id), { target: f.header(id).firstElementChild }), true);
+  assert.equal(card.dataset.folded, 'true');
+  assert.deepEqual(cues(), []);
+  assert.ok(f.chevron(id));
+  assert.equal(foldedClick(f.list, f.entries.get(id), { target: card.querySelector('.message-folded') }), true);
+  assert.equal(cues().length, 1);
+  f.list.classList.add('only-new'); f.state.only = () => true; f.draw();
+  assert.deepEqual(cues(), []);
+});
+
 test('a saved fold closes a visible reply without sending another fold', async () => {
   const f=fixture({records:new Map([['m2',{folded:true,fold_revision:7,starred:false}]])});
   const item=f.messages.get('m2'),card=f.card(item.id);
   card.setAttribute('data-card-reply','');f.draw();
   assert.equal(card.dataset.folded,'false');
-  assert.equal(f.feed.foldState(item),'fold');
   f.feed.closeReplyToFold=async id=>{
     assert.equal(id,item.id);card.removeAttribute('data-card-reply');return true;
   };

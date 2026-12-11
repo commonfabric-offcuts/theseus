@@ -983,6 +983,22 @@ reserve nothing, and ⋯ takes only the room it needs once it shows.
 A wider window, where the tab reaches 70% of the folder, keeps the three
 glyphs.
 
+The open card's header shows the fold glyph in the center, 12 pixels down
+from the card's top, when the header shades on hover. The glyph is 14 pixels
+square and fades in over 160 milliseconds to 55% opacity in muted ink.
+Reduced motion shows it immediately. Pressing the header keeps the card's
+existing fold gesture and left chevron. The new glyph has no focus stop and
+is absent from folded rows. It appears only when the end of the header's
+words gives its left edge at least 12 pixels of clearance. The page checks
+that clearance again when the byline changes or the header resizes.
+
+On the topic page, the first and latest cards shown whole in a dossier have
+no reading height cap. A long end card reads its full source when it comes
+into view. A middle card still offers Show full message when its words are
+cut short. If the source read fails, Show full message in ⋯ retries in place.
+If a new reply takes the latest slot, the former latest card
+returns to its usual reading height.
+
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,
 with the first and last messages of a dossier exempt. Show all opens the

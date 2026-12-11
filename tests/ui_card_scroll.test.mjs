@@ -116,6 +116,47 @@ test('dossier ends load whole words and return the previous end to its kept cap'
   assert.equal(held.length, 2);
 });
 
+test('a dossier end has no expansion choice while it waits for its source', async () => {
+  const end = fixture(), middle = fixture();
+  let finish;
+  const scroll = new CardScroll({ read: () => new Promise(resolve => { finish = resolve; }) });
+  scroll.dossierEnds(new Map([[end.card, end.item]]));
+  await new Promise(setImmediate);
+  assert.equal(end.card.dataset.whole, undefined);
+  assert.equal(scroll.clipped(end.card, end.item), false);
+  assert.equal(scroll.clipped(middle.card, middle.item), true);
+  scroll.dossierEnds(new Map());
+  assert.equal(scroll.clipped(end.card, end.item), true);
+  finish(source);
+  await new Promise(setImmediate);
+});
+
+test('a visible dossier end offers a foreground retry after a failed source read and redraw', async () => {
+  const { card, item, preview } = fixture(), reads = [];
+  let unavailable;
+  const scroll = new CardScroll({ read: async (id, lane) => {
+    reads.push([id, lane]);
+    if (lane === 'background') return new Promise((resolve, reject) => { unavailable = reject; });
+    return source;
+  } });
+  scroll.dossierEnds(new Map([[card, item]]));
+  await new Promise(setImmediate);
+  assert.equal(scroll.clipped(card, item), false, 'the pending read owns the excerpt');
+  unavailable(busy());
+  await new Promise(setImmediate);
+  const redrawn = { ...item };
+  scroll.dossierEnds(new Map([[card, redrawn]]));
+  await new Promise(setImmediate);
+  assert.deepEqual(reads, [['m', 'background']]);
+  assert.equal(card.dataset.dossierEnd, 'true');
+  assert.equal(card.dataset.whole, undefined);
+  assert.equal(scroll.clipped(card, redrawn), true, 'the still-visible excerpt offers a retry');
+  assert.equal(await scroll.showFull(card, redrawn), true);
+  assert.deepEqual(reads, [['m', 'background'], ['m', 'foreground']]);
+  assert.ok(preview.text.includes(source.body));
+  assert.equal(scroll.clipped(card, redrawn), false, 'whole words leave no retry action');
+});
+
 test('an old endpoint cannot paint after the dossier has been folded', async () => {
   const f = fixture(); let resolve;
   const scroll = new CardScroll({ read: () => new Promise(done => { resolve = done; }) });
