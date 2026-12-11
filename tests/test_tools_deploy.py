@@ -3443,13 +3443,13 @@ class OutcomeChecksWithTheRelease(Restarting):
         detail = {"candidate_key": key, "boards": {"candidate": {"capture_ms": 4}}, "saved_ms": 48000}
         host = ChecksHost(self.config, checks=[(json.dumps(live_view()) + "\n", 0)])
 
-        def summary(config, sha, head, evidence, path, view, *, seeds):
+        def summary(config, sha, head, evidence, path, view, *, seeds, report):
             board = seeds.staging / "unmeasured"
             board.mkdir()
             for name in deploy.release_speed_seed.FILES:
                 (board / name).write_text(name)
             seeds.save(board, key, 53000)
-            written = json.loads(path.read_text())
+            written = dict(report)
             written["speed_gate"] = {"rule": speed_checks.CONFIRM_TIMINGS, "replayed": False}
             written["speed_seed"] = detail
             return written, path, (written["started_at"], written["finished_at"])
