@@ -212,6 +212,13 @@ try {
           assert.ok(state.above?.width > 0 && state.above.left >= 0, JSON.stringify(state));
           assert.ok(Math.abs(state.above.top - state.below.top) <= 1, JSON.stringify(state));
           assert.ok(Math.abs(state.below.left - state.above.right - 8) <= 1, JSON.stringify(state));
+          assert.equal(await upper.textContent(), '↑ 1 new in Feed');
+          assert.equal(await upper.getAttribute('aria-label'), 'Read 1 new message above in Feed');
+          if (output && phone) {
+            const y = Math.floor(state.below.top) - 16;
+            await page.screenshot({ path: join(output, variant + '-agents-pair-crop.png'),
+              clip: { x: 0, y, width, height: Math.ceil(state.below.bottom) - y + 16 } });
+          }
         }
         assert.ok(Math.abs((paired ? state.above.left : state.below.left) + state.below.right -
           state.contentLeft - state.contentRight) <= 2, JSON.stringify(state));

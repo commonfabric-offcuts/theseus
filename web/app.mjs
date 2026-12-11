@@ -2424,10 +2424,12 @@ function paintNewAbove() {
 }
 function paintNewAboveLabel() {
   const count = newAbove.size;
-  const words = newAboveButton.dataset?.arrivalDock !== undefined ? `↑ ${count} new` : `New above · ${count} ↑`;
+  const docked = newAboveButton.dataset?.arrivalDock !== undefined;
+  const destination = docked && topicAgents ? ' in Feed' : '';
+  const words = docked ? `↑ ${count} new${destination}` : `New above · ${count} ↑`;
   if (newAboveButton.textContent !== words) {
     newAboveButton.textContent = words;
-    newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above`);
+    newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above${destination}`);
   }
 }
 function jumpToNewAbove(list, entry) {
