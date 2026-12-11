@@ -12,7 +12,7 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py',
   '--freshness', '--live', '--agent-colors', '--other-person']);
 const { control, exit, errors } = fixtureControl(fixture);
-const report = { engine, width: Number(width), cases: [], mismatches: [], pageErrors: [] };
+const report = { engine, width: Number(width), cases: [], recolors: [], mismatches: [], pageErrors: [] };
 let browser;
 
 const contrast = (a, b) => {
@@ -35,7 +35,12 @@ try {
   const author = 'aim-lead';
   const sentence = 'These quiet words show the passage color.';
   const listItem = 'Put the trays by the gate.';
-  const words = sentence + '\n\n- ' + listItem + '\n\n| Work | Plan |\n| --- | --- |\n| Seeds | Six trays by Friday |';
+  // Phone tables with five columns use the live scrollable table layout.
+  // Keep the desktop fixture's two-column layout for the original guard.
+  const tableWords = Number(width) < 761
+    ? '| Work | Plan | Who | At | Done |\n| --- | --- | --- | --- | --- |\n| Seed | Gate | Lee | 6 | No |'
+    : '| Work | Plan |\n| --- | --- |\n| Seeds | Six trays by Friday |';
+  const words = sentence + '\n\n- ' + listItem + '\n\n' + tableWords;
   const how = '| Slot | Work |\n| --- | --- |\n| Now | Check the tray label |\n| Next | File the register |';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Cover palette fixture' }] });
   const committed = async envelope => {
@@ -53,7 +58,6 @@ try {
     return root;
   };
   const colored = await seed('agent', author);
-  const roseCover = await seed('rose', 'aim-spec');
   const neutral = await seed('neutral', 'fixture-other-person');
   const own = await seed('own', actor);
 
@@ -74,8 +78,21 @@ try {
       await cover(neutral).waitFor();
       await cover(own).waitFor();
       assert.notEqual(await stack(neutral).getAttribute('data-color'), 'agent');
-      await stack(colored).and(page.locator('.agent-blue')).waitFor();
-      await stack(roseCover).and(page.locator('.agent-rose')).waitFor();
+      const recolor = async hue => {
+        const before = await cover(colored).elementHandle();
+        try {
+          const participant = page.locator(`#participants [data-topic-agent="${author}"]`);
+          await participant.click({ button: 'right' });
+          await page.locator(`.color-picker [aria-label="${hue}"]`).click();
+          await stack(colored).and(page.locator('.agent-' + hue)).waitFor();
+          assert.equal(await cover(colored).evaluate((cover, previous) => cover === previous, before), true,
+            'The existing cover repaints in place after recoloring');
+          report.recolors.push({ scheme, hue });
+        } finally {
+          await before.dispose();
+        }
+      };
+      if (!(await stack(colored).and(page.locator('.agent-blue')).count())) await recolor('blue');
       const look = (look, agentColors, lightColour, pointerLight = '') =>
         page.evaluate(choices => {
           for (const [name, value] of Object.entries(choices)) {
@@ -130,16 +147,15 @@ try {
       const row = surface => surface.locator('tbody > tr').first();
       const table = async surface => {
         const line = row(surface);
-        await place(line);
-        const before = await line.boundingBox();
         const last = line.locator('td').last();
+        await place(last);
+        const before = await line.boundingBox();
         // The palette probe starts with no keyboard control owning Return.
         await page.evaluate(() => document.activeElement?.blur());
         await last.hover({ position: { x: 4, y: 7 } });
         await line.and(page.locator('.light-table-row')).waitFor();
         const after = await line.boundingBox();
-        assert.equal(after.x, before.x);
-        assert.equal(after.width, before.width);
+        assert.deepEqual(after, before, 'Lighting leaves the row geometry unchanged');
         return line.evaluate((row, geometry) => {
           const { left, right } = row.getBoundingClientRect();
           const cells = [...row.cells];
@@ -147,8 +163,14 @@ try {
             const { color, backgroundColor, borderRightColor } = getComputedStyle(cell);
             return { field: backgroundColor, words: color, edge: borderRightColor };
           });
-          return { paint, geometry, fullWidth: Math.abs(cells[0].getBoundingClientRect().left - left) <= 1 &&
-            Math.abs(cells.at(-1).getBoundingClientRect().right - right) <= 1 };
+          const bounds = cells.map(cell => {
+            const rect = cell.getBoundingClientRect();
+            return [rect.left, rect.right];
+          });
+          const fullWidth = bounds.every(([start], index) =>
+            Math.abs(start - (index ? bounds[index - 1][1] : left)) <= 1)
+            && Math.abs(bounds.at(-1)[1] - right) <= 1;
+          return { paint, geometry, edges: { row: [left, right], cells: bounds }, fullWidth };
         }, [before.height, after.height]);
       };
       const neutralFill = 'rgb(26, 29, 30)';
@@ -180,6 +202,11 @@ try {
         const ratio = contrast(coverWords.field, coverWords.words);
         assert.ok(ratio >= 4.5, `Cover contrast ${ratio} for ${scheme} ${variant}`);
         assert.ok(coverRow.fullWidth, 'Light spans the full cover table row');
+        if (messageRow) {
+          assert.ok(messageRow.fullWidth, 'Light spans the full message table row');
+          assert.ok(messageRow.paint.every(cell => cell.field === messageWords.field && cell.edge === cell.field),
+            'Every cell through the far edge uses the message passage fill');
+        }
         assert.ok(coverRow.paint.every(cell => cell.edge === cell.field && contrast(cell.field, cell.words) >= 4.5));
         if (neutralCover && !baseline) {
           assert.equal(coverWords.field, neutralFill);
@@ -216,11 +243,12 @@ try {
         }
       }
       await look('', 'vivid', 'darker');
-      const rose = await check(roseCover, 'rose-vivid-darker', true);
+      await recolor('rose');
+      const rose = await check(colored, 'recolored-rose', true);
       if (!vividBlue || rose === vividBlue) report.mismatches.push({ scheme, blue: vividBlue, rose });
-      await row(message(roseCover)).screenshot({ path: join(output, `message-${scheme}-rose.png`) });
-      await table(cover(roseCover));
-      await row(cover(roseCover)).screenshot({ path: join(output, `cover-${scheme}-rose.png`) });
+      await row(message(colored)).screenshot({ path: join(output, `message-${scheme}-rose.png`) });
+      await table(cover(colored));
+      await row(cover(colored)).screenshot({ path: join(output, `cover-${scheme}-rose.png`) });
       const phone = Number(width) < 761;
       if (phone) await page.locator('#rail-open').click();
       await page.getByRole('button', { name: 'Light off', exact: true }).first().click();
