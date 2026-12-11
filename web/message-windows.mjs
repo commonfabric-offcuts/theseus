@@ -5,6 +5,8 @@ import { glyph } from './glyphs.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
+import { messageFoldSwipe } from './message-fold-swipe.mjs';
+import { keyAction } from './pane-keys.mjs';
 import { revealSelection } from './reveal.mjs';
 import { shownTime, timeNode } from './times.mjs';
 
@@ -29,9 +31,9 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintAgentPill, closeAgentCard, windowsChanged });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -75,11 +77,27 @@ export class MessageWindows {
       if (index) this.front(index);
     }, options);
     this.layer.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-          this.doc.querySelector('dialog[open], .message-menu-list')) return;
-      const id = event.target.closest('.message-window')?.dataset.windowKey;
-      if (!id) return;
-      event.preventDefault(); event.stopPropagation(); this.close(id, true);
+      if (event.defaultPrevented || event.isComposing) return;
+      const panel = event.target.closest('.message-window');
+      if (!panel) return;
+      if (event.key === 'Escape' && !this.doc.querySelector('dialog[open], .message-menu-list')) {
+        event.preventDefault(); event.stopPropagation(); this.close(panel.dataset.windowKey, true);
+        return;
+      }
+      if (this.doc.querySelector('dialog[open]:not([data-card-reply]), .message-menu-list')) return;
+      const action = keyAction(event);
+      if (action === 'undo' && this.undo) {
+        event.preventDefault(); event.stopPropagation(); this.undo();
+        return;
+      }
+      if (action === 'fold-message' && this.foldMessage) {
+        const entry = event.target.closest('[data-floating-entry]');
+        const id = entry?.dataset.id, card = entry && cardIn(entry);
+        if (entry && event.target === card && !card.hasAttribute('data-card-edit') &&
+            this.moved.get(id)?.entry === entry && this.eligible(this.messages().get(id))) {
+          event.preventDefault(); event.stopPropagation(); this.foldMessage(id, { focus: true });
+        }
+      }
     }, options);
     this.win.addEventListener('scroll', event => {
       if (!this.hasWindows) return;
@@ -189,6 +207,7 @@ export class MessageWindows {
 
   dispose() {
     this.disposed = true;
+    this.clearStarredFold?.(this.layer);
     this.listeners.abort();
     if (this.frame) this.win.cancelAnimationFrame(this.frame);
     if (this.readFrame) this.win.cancelAnimationFrame(this.readFrame);
@@ -250,6 +269,7 @@ export class MessageWindows {
   }
   writingChanged(id) { this.moved.get(id)?.window.record?.settleGrouping(); }
   isMoved(id) { return this.moved.has(id); }
+  entryOf(id) { return this.moved.get(id)?.entry ?? null; }
   isPoppedOut(id) {
     const moved = this.moved.get(id);
     return Boolean(this.windows.has(id) || (moved && !moved.window.cover));
@@ -375,8 +395,10 @@ export class MessageWindows {
       seen: Date.now(), folded: Boolean(saved?.folded),
       foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : 0,
     };
+    this.bindSwipe(index);
     index.toggle = () => {
       this.closeAgentCard?.(panel);
+      this.clearStarredFold?.(panel);
       index.folded = !index.folded;
       if (index.folded && !index.cover) index.foldedThrough = index.thread?.at(-1)?.seq ?? 0;
       index.seen = Date.now();
@@ -410,6 +432,25 @@ export class MessageWindows {
     header.addEventListener('click', index.headerClick);
     close.onclick = event => { event.stopPropagation(); this.close(key, true); };
     return index;
+  }
+
+  bindSwipe(index) {
+    messageFoldSwipe(index.body, (target, { touch = false } = {}) => this.prepareSwipe(index, target, touch));
+  }
+
+  prepareSwipe(index, target, touch = false) {
+    if (!this.foldMessage || !this.current() || index.folded || this.windows.get(index.key) !== index) return null;
+    if (target?.closest?.('.message-window-header, .message-window-fold, .message-window-footer, .cover-window-message-footer, .card-reply-composer, .message-edit-in-card, .starred-fold-feedback')) return null;
+    const entry = target?.closest?.('[data-floating-entry]');
+    const id = entry?.dataset.id, moved = id && this.moved.get(id);
+    if (!moved || moved.window !== index || moved.entry !== entry || cardIn(entry)?.hasAttribute('data-card-edit')) return null;
+    if (!this.eligible(this.messages().get(id))) return null;
+    const available = () => !this.disposed && this.current() && !index.folded &&
+      this.windows.get(index.key) === index && this.moved.get(id)?.entry === entry &&
+      this.eligible(this.messages().get(id));
+    const act = () => { if (available()) this.foldMessage(id, { focus: !touch }); };
+    act.drag = this.starredFoldDrag?.(id, cardIn(entry)) ?? null;
+    return act;
   }
 
   add(index) {
@@ -682,7 +723,7 @@ export class MessageWindows {
     entry.dataset.floatingEntry = '';
     if (root) entry.dataset.floatingRoot = '';
     entry.dataset.stackContext = 'false';
-    for (const name of ['folded', 'earlier', 'headOpen']) delete card.dataset[name];
+    for (const name of ['earlier', 'headOpen']) delete card.dataset[name];
     const record = { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision };
     if (index.cover) {
       entry.dataset.coverWindowEntry = '';
@@ -707,12 +748,14 @@ export class MessageWindows {
       if (selection) focus.setSelectionRange(...selection);
     }
     this.paintAuthor?.(card, item);
+    this.paintFold?.(entry, item);
   }
 
   detachCard(id) {
     const moved = this.moved.get(id);
     if (!moved) return;
     this.closeAgentCard?.(moved.entry);
+    this.clearStarredFold?.(moved.entry);
     this.moved.delete(id);
     if (moved.root) this.clearHeader(moved.window);
     this.readSizes?.unobserve(moved.entry);
@@ -729,6 +772,7 @@ export class MessageWindows {
     delete moved.entry.dataset.coverWindowEntry;
     delete moved.entry.dataset.coverWindowNew;
     delete moved.entry.dataset.coverWindowReply;
+    delete moved.entry.dataset.stackContext;
     return moved;
   }
 
@@ -756,6 +800,7 @@ export class MessageWindows {
     index.record?.finish?.();
     this.win.clearTimeout(index.updateTimer);
     this.closeAgentCard?.(index.panel);
+    this.clearStarredFold?.(index.panel);
     this.clearHeader(index);
     if (index.cover) {
       if (index.line.isConnected && index.cover.sheet.isConnected) index.line.replaceWith(index.cover.sheet);
@@ -810,6 +855,7 @@ export class MessageWindows {
     const index = useRow ? cover : record?.window;
     if (!index) return null;
     this.expose(index, id);
+    if (!useRow) this.peekMessage?.(id);
     const entry = this.moved.get(id)?.entry;
     const target = useRow ? row : entry && opened(entry);
     if (!target?.isConnected) return null;
@@ -906,6 +952,7 @@ export class MessageWindows {
         const name = this.nameOf(messageWriter(item)), words = messagePreview(item);
         record.jump.textContent = record.root ? `↗ ${name} · ${shownTime(item.sent_ms)} · Popped out` : `${name}: ${words} ↗`;
         record.jump.title = record.root ? 'Bring window to front' : 'Show reply in its window';
+        this.paintFold?.(record.entry, item);
       }
       this.paint(index);
     }
@@ -930,6 +977,7 @@ export class MessageWindows {
         moved.jump.textContent = `↗ ${name} · In cover window`;
         moved.jump.title = 'Show opening in its cover window';
         this.paintThumb(moved.thumbs, opening);
+        this.paintFold?.(moved.entry, opening);
       }
     }
     const children = new Map(index.thread.map(item => [item.id, []])), roots = [];
@@ -957,6 +1005,7 @@ export class MessageWindows {
         record.jump.textContent = `↗ ${name} · ${shownTime(item.sent_ms)} · In cover window`;
         record.jump.title = 'Show message in its cover window';
         this.paintThumb(record.thumbs, item);
+        this.paintFold?.(record.entry, item);
         row = record.entry;
       } else if (this.moved.has(item.id)) {
         row = index.references.get(item.id) ?? element(this.doc, 'button', 'message-window-jump cover-window-popped-out');
@@ -1005,7 +1054,7 @@ export class MessageWindows {
   expandRoot(index) {
     const item = this.messages().get(index.id), moved = this.moved.get(index.id);
     const card = moved && cardIn(moved.entry);
-    if (!item?.preview || !card || card.dataset.whole === 'shown') return;
+    if (!item?.preview || !card || card.dataset.whole === 'shown' || card.dataset.folded === 'true') return;
     const revision = revisionOf(item);
     if (moved.expanding === revision) return;
     const current = () => this.current() && !index.folded && this.moved.get(index.id) === moved &&

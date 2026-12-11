@@ -5,7 +5,7 @@ import { listen } from './in-place-navigation.mjs';
 export const GAP = 250;
 const ACROSS = 80, VERTICAL = 40, SIDEWAYS_SLACK = 2;
 const RELEASE_IDLE = 600, FLICK_TAIL = 4;
-const CONTROL = 'a,button,input,textarea,select,[role=button],.reader-end';
+const CONTROL = 'a,button,input,textarea,select,summary,[contenteditable],[role=button]:not(.message-card),.reader-end';
 function sideways(target, surface) {
   for (let at = target; at && at !== surface; at = at.parentElement) {
     if (at.scrollWidth - at.clientWidth > SIDEWAYS_SLACK && /^(auto|scroll)$/.test(surface.ownerDocument.defaultView.getComputedStyle(at).overflowX)) return true;
@@ -195,8 +195,8 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
 }
 
 export function messageFoldSwipe(surface, prepare) {
-  const start = target => target?.closest?.(CONTROL) || sideways(target, surface) ||
-    surface.ownerDocument.getSelection()?.isCollapsed === false ? null : prepare();
-  touchSwipe(surface, start, across => across > 0);
-  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start, across => across < 0), { passive: false });
+  const start = touch => target => target?.closest?.(CONTROL) || sideways(target, surface) ||
+    surface.ownerDocument.getSelection()?.isCollapsed === false ? null : prepare(target, { touch });
+  touchSwipe(surface, start(true), across => across > 0);
+  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start(false), across => across < 0), { passive: false });
 }
