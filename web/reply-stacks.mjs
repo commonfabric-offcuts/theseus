@@ -785,14 +785,15 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
   const coverAsk = state.only ? null : sheet?.querySelector('.cover-ask-field');
   const canAsk = () => coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden;
-  const replyLabel = () => canAsk() ? 'Ask about this dossier' : 'Reply to the latest message';
+  const latestReply = { label: 'Reply to the latest message', glyph: 'reply', act: () => state.on?.reply?.(stack) };
+  const replyLabel = () => canAsk() ? 'Ask about this dossier' : latestReply.label;
   const updateReplyLabel = () => {
     const label = replyLabel();
     if (reply.title !== label) dismissMenuIn(menu);
     nameTool(reply, label);
   };
   const replyAction = () => {
-    if (!coverAsk?.isConnected || !canAsk()) return state.on?.reply?.(stack);
+    if (!coverAsk?.isConnected || !canAsk()) return latestReply.act();
     if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
     else if (tools.parentElement?.dataset.compact === 'true') {
       setLevel(state, stack, 'open');
@@ -800,7 +801,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
     }
     coverAsk.focus();
   };
-  updateReplyLabel(); showGlyph(reply, 'reply', doc);
+  updateReplyLabel(); showGlyph(reply, latestReply.glyph, doc);
   reply.onclick = replyAction;
   // The draft can become ready or its recipient can change between paints.
   const observed = replyToolFields.get(reply);
@@ -837,7 +838,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: 'reply', act: replyAction },
+    state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: latestReply.glyph, act: replyAction },
       ...(position ? [{ label: aside.getAttribute('aria-label'), glyph: asideGlyph,
         keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
   };
