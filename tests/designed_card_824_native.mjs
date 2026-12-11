@@ -112,11 +112,12 @@ try {
           // Core 820 owns persistence. Use a real Core topic response and add
           // its agreed optional field to this one fixture message.
           const namedCardReads = [], coldRoot = roots[topics[4].id], coverRoot = roots[topics[5].id];
-          let coldInOpening = false, denyCold = false, coverPreview = false;
+          let coldInOpening = false, denyCold = false, coverPreview = false, holdCold = null;
           await page.route('**/api/view', async route => {
             const { name, args } = route.request().postDataJSON();
             if (name === 'topic_messages' && args?.message_ids) namedCardReads.push(args.message_ids);
-            if (denyCold && name === 'topic_messages' && args?.message_ids?.includes(coldRoot)) {
+            const exactCold = name === 'topic_messages' && args?.message_ids?.includes(coldRoot);
+            if (denyCold && exactCold) {
               return route.fulfill({ status: 403, json: { error: 'Fixture declined the optional detail read.' } });
             }
             if (!['topic_opening', 'topic_dossiers', 'topic_messages'].includes(name)) return route.continue();
@@ -130,6 +131,7 @@ try {
                 item.design = record;
               }
             }
+            if (exactCold && holdCold) await holdCold.promise;
             return route.fulfill({ response, json: payload });
           });
           const visit = async topic => {
@@ -425,6 +427,20 @@ try {
           const readerDesign = readerSource.locator(':scope > .designed-card');
           const readerWords = readerSource.locator(':scope > [data-start]').first();
           await readerDesign.waitFor();
+          if (colorScheme === 'light') {
+            const opening = await readerSource.evaluate(async article => {
+              await document.fonts.ready;
+              const bounds = article.getBoundingClientRect();
+              const masthead = article.querySelector('.broadsheet-masthead').getBoundingClientRect();
+              const date = article.querySelector('.broadsheet-masthead time').getBoundingClientRect();
+              const rule = article.querySelector('.broadsheet-rule').getBoundingClientRect();
+              return { scrollTop: article.scrollTop, mastheadVisible: masthead.top >= bounds.top && masthead.bottom <= bounds.bottom,
+                dateVisible: date.top >= bounds.top && date.bottom <= bounds.bottom, ruleVisible: rule.bottom <= bounds.bottom };
+            });
+            assert.deepEqual(opening, { scrollTop: 0, mastheadVisible: true, dateVisible: true, ruleVisible: true });
+            await page.screenshot({ path: join(directory, label + '-reader-opening.png') });
+            row.readerOpening = opening;
+          }
           assert.ok(namedCardReads.slice(beforeWarm).every(ids => !ids.includes(roots[topics[3].id])),
             'the warm Reader uses the already-loaded design');
           assert.equal(await readerWords.isVisible(), false);
@@ -501,6 +517,7 @@ try {
             await opening.locator('.designed-card').waitFor();
             assert.equal(coverPreview, true);
             await opening.locator('.designed-card .broadsheet-prose').getByText(/The last note from the opening/).waitFor();
+            if (colorScheme === 'light') await page.screenshot({ path: join(directory, label + '-cover-window.png') });
             await opening.getByRole('button', { name: 'See the plain message' }).press('Enter');
             assert.equal(await exact(opening), coverBody);
             await opening.getByRole('button', { name: 'Hide the plain message' }).press('Enter');
@@ -509,10 +526,33 @@ try {
           }
           if (colorScheme === 'light') {
             const beforeCold = namedCardReads.length;
-            leaving = true;
-            await page.goto(origin + '/?topic=' + topics[4].id + '&message=' + coldRoot);
-            await page.locator('body[data-ready=true]').waitFor();
-            leaving = false;
+            const releaseDesign = Promise.withResolvers();
+            holdCold = releaseDesign;
+            try {
+              leaving = true;
+              await page.goto(origin + '/?topic=' + topics[4].id + '&message=' + coldRoot);
+              await page.locator('body[data-ready=true]').waitFor();
+              leaving = false;
+              await readerWords.waitFor();
+              const selected = await readerWords.evaluate(words => {
+                const range = document.createRange();
+                range.selectNodeContents(words);
+                getSelection().removeAllRanges();
+                getSelection().addRange(range);
+                return getSelection().toString();
+              });
+              const response = page.waitForResponse(result => result.url().endsWith('/api/view') &&
+                result.request().postDataJSON()?.args?.message_ids?.includes(coldRoot));
+              releaseDesign.resolve();
+              await (await response).finished();
+              await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+              assert.equal(await readerDesign.count(), 0, 'the optional design lets the active source selection finish');
+              assert.equal(await page.evaluate(() => getSelection().toString()), selected);
+              await page.evaluate(() => getSelection().removeAllRanges());
+            } finally {
+              releaseDesign.resolve();
+              holdCold = null;
+            }
             await readerDesign.waitFor();
             assert.equal(coldInOpening, false, 'the earlier opener was outside the initial feed');
             const requested = namedCardReads.slice(beforeCold).filter(ids => ids.includes(coldRoot));
@@ -523,6 +563,7 @@ try {
             assert.equal(await readerSource.evaluate(async article => (await import('/message-format.mjs')).drawnText(article)), body);
             await activate(fullReader.getByRole('button', { name: 'Close reader' }));
             row.coldReaderDesign = true;
+            row.coldReaderDesignAfterSelection = true;
             denyCold = true;
             leaving = true;
             const denied = page.waitForResponse(response => response.status() === 403 &&

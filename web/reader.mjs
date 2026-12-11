@@ -150,7 +150,11 @@ export class Reader {
     this.$('plus-quote').onpointerdown = event => { if (event.pointerType === 'mouse') event.preventDefault(); };
     this.$('plus-quote').onclick = () => { this.compose.close(); this.quote(); };
     // A quote pill shows while words are selected or a passage is pressed lit.
-    document.addEventListener('selectionchange', () => { if (this.dialog.open) this.paintQuote(); });
+    document.addEventListener('selectionchange', () => {
+      if (!this.dialog.open) return;
+      this.paintQuote();
+      this.callbacks.paintPendingDesign?.(this.source);
+    });
     document.addEventListener('copy', event => this.copySelection(event));
     // A tap on the message on a phone puts the keyboard away and folds the
     // reply to its line, its writing kept. A press that selects words, a

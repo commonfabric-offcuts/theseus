@@ -3122,9 +3122,18 @@ async function readReaderDesign(host, source, presentation) {
     const item = answer.items?.[0];
     if (!current() || answer.items?.length !== 1 || !matchingDesignItem(source, item)) return;
     request.item = item;
-    const selection = document.getSelection();
-    if (selection && !selection.isCollapsed && host.contains(selection.anchorNode)) return;
-    paintReaderDesign(host, source);
+    request.paint = () => {
+      if (!current()) {
+        request.paint = null;
+        return;
+      }
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed &&
+          (host.contains(selection.anchorNode) || host.contains(selection.focusNode))) return;
+      request.paint = null;
+      paintReaderDesign(host, source);
+    };
+    request.paint();
   } catch {
     // The authorized plain message stays available if the optional read is refused.
   }
@@ -8230,6 +8239,7 @@ async function initialize() {
   reader = new Reader({
     paintDesign: (host, source) => paintReaderDesign(host, source),
     readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
+    paintPendingDesign: source => confirmedReaderDesignItems.get(source)?.paint?.(),
     images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules, editableSource: editableReaderSource,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
