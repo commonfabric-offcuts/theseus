@@ -510,29 +510,6 @@ def main():
                     answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
                         {"message_id": request["root"]},
                         {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
-                elif request["method"] == "for-you-quiet-wait":
-                    elsewhere = "for-you-only-wait"
-                    case.committed(case.command("workspace.create", {
-                        "id": elsewhere, "title": "Another outcome", "team": ["agent-a"],
-                    }))
-                    case.topic(elsewhere, "One waiting question", workspace_id=elsewhere)
-                    now = int(time.time() * 1000)
-
-                    def quiet_ask(topic, words, sent):
-                        return case.post(words, ms=sent, actor="agent-a", topic=topic, intent="ask",
-                                         addressees=["owner"], divergence_reason="Each fixture question is separate.",
-                                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
-                                             "actor_id": "owner", "text": words, "options": ["Ready", "Later"],
-                                             "default": "Later", "reason": None,
-                                         }]})
-
-                    source = quiet_ask(elsewhere, "Can you check the room list?", now)
-                    if request.get("sibling_waits"):
-                        sibling = "for-you-newer-local-waits"
-                        case.topic(sibling, "Newer questions in this outcome")
-                        for index in range(6):
-                            quiet_ask(sibling, f"Newer local question {index + 1}", now + index + 1)
-                    answer = {"other_topic": elsewhere, "source": source}
                 elif request["method"] == "for-you-outcome":
                     now = int(time.time() * 1000)
                     other_workspace = "for-you-build"
@@ -542,13 +519,14 @@ def main():
                     }))
                     case.topic(other_topic, "Build topic", workspace_id=other_workspace)
                     if request.get("release_only"):
-                        source = case.post("A Design release notice", ms=now)
+                        source_topic = other_topic if request.get("external_release_source") else "t1"
+                        source = case.post("A Design release notice", ms=now, topic=source_topic)
                         case.committed(case.on(ships_in_releases=True))
                         item = case.add("Ship the Design work", size="small", sources=[{"message_id": source}])
                         case.store.record_release({"release": 9, "commit": "%040x" % 9, "items": [item],
                             "deployed_at": (datetime.now(timezone.utc) + timedelta(seconds=10)).isoformat(),
                             "source": "deploy"})
-                        answer = {"other_topic": other_topic, "item": item}
+                        answer = {"other_topic": other_topic, "item": item, "source": source}
                         if request.get("pop_last_local"):
                             answer["local"] = case.post("One local wait", ms=now, actor="agent-a", topic=other_topic,
                                 intent="ask", addressees=["owner"], divergence_reason="A separate local wait.",
@@ -556,6 +534,7 @@ def main():
                                     "actor_id": "owner", "text": "One local wait", "options": ["Ready", "Later"],
                                     "default": "Later", "reason": None,
                                 }]})
+                        if request.get("pop_last_local") or request.get("external_release_source"):
                             answer["note"] = case.post("An ordinary note", ms=now + 1, topic=other_topic,
                                 divergence_reason="A separate local note.")
                     else:
@@ -670,6 +649,8 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
+                        if request.get("landing_note"):
+                            answer["note"] = case.post("An ordinary note", ms=now + 7)
                 elif request["method"] in ("for-you-paging", "for-you-paging-update"):
                     now = int(time.time() * 1000)
                     topic = "t-for-you-paging"

@@ -157,6 +157,38 @@ class ShippedPreviewCase(Fixture):
         row = next(entry for entry in entries if entry["root_id"] == root)
         self.assertEqual((row["waits"], row["stage"]), (False, "Live · Release 1"))
 
+    def test_an_answered_preview_keeps_both_its_answer_and_its_shipment(self):
+        self.committed(self.on(ships_in_releases=True))
+        for release, ship_first in ((1, False), (2, True)):
+            with self.subTest(ship_first=ship_first):
+                item = self.file("The previewed repair")
+                root = self.post("Review the repair")
+                source = self.post("Here is the preview", actor="agent-a", reply_to=root,
+                                   subjects=[{"kind": "item", "ref": item}])
+                self.deliver(root, source)
+                revision = self.shown(root)["cover_revision"]
+                ask = self.post(
+                    "Which version should we use?", actor="agent-a", reply_to=root, intent="ask", addressees=["owner"],
+                    ask_wait={"root_id": root, "cover_revision": revision, "questions": [{
+                        "actor_id": "owner", "text": "Which version should we use?", "options": ["First", "Second"],
+                        "default": "First", "reason": None,
+                    }]},
+                )
+                if ship_first:
+                    self.ship(release, item)
+                    self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["how"], "release")
+                chosen = self.committed(self.command("message.choose", {"ordinal": 1},
+                    {"message_id": ask}, {"message_revision": 1}))["choice"]["reply_id"]
+                if not ship_first:
+                    self.assertEqual(self.shown(root)["cover"]["payload"]["done"]["message_id"], chosen)
+                    self.ship(release, item)
+                cover = self.shown(root)["cover"]
+                payload = cover["payload"]
+                self.assertEqual((payload["done"]["how"], payload["done"]["message_id"]), ("answer", chosen))
+                self.assertEqual(payload["shipment"], {"how": "release", "release": release, "item": item, "workspace_id": "w1"})
+                self.assertEqual(cover["waiting"], [])
+                self.assertEqual(self.store.view("owner", "for_you", {})["count"], 0)
+
     def test_abandoned_piece_topic_does_not_settle_from_its_old_item_subject(self):
         self.committed(self.on(ships_in_releases=True))
         self.topic("old-work")
