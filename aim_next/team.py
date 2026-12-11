@@ -745,9 +745,9 @@ class Team(TeamOutputs):
                 continue
             checked = checking_records(db, actor, asks)
             prior = checked.get(ask_id)
-            if prior is not None:
-                return dict(prior, ask_id=ask_id, changed=False), []
             confirmed = check_confirmations(db, checked)
+            if prior is not None and ask_id not in confirmed:
+                return dict(prior, ask_id=ask_id, changed=False), []
             active = max((entry for entry in entries
                           if entry[1].get("ask_id") not in checked or entry[1]["ask_id"] in confirmed),
                          key=lambda entry: wait_order(entry, confirmed))
@@ -763,7 +763,8 @@ class Team(TeamOutputs):
         posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
                                          supersede_questions=False)
         marker = {"question_id": posted["message_id"], "checked_ms": _now_ms()}
-        db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (checking_key(actor, ask_id), _json(marker)))
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (checking_key(actor, ask_id), _json(marker)))
         return dict(marker, ask_id=ask_id, changed=True), affected
 
     def _command_for_you_uncheck(self, db, actor, envelope):

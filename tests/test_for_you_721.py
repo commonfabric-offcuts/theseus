@@ -143,6 +143,26 @@ class ForYouCase(ReaderCase):
         self.assertEqual([item["root_id"] for item in self.for_you()["items"]], [newer])
         self.assertEqual(self.for_you()["checking_count"], 0)
 
+    def test_a_confirmed_ask_can_be_checked_again_without_replaying_old_operations(self):
+        ask = self.ask("Verify the date")
+        first_receipt = self.check_ask(ask, op="check-first")
+        first = self.committed(first_receipt)["question_id"]
+        self.post("Yes, verify it", reply_to=first, intent="tell", addressees=["owner"])
+        self.assertEqual(self.for_you()["items"][0]["wait"]["ask_id"], ask)
+
+        second_receipt = self.check_ask(ask, op="check-second")
+        second = self.committed(second_receipt)
+        self.assertTrue(second["changed"])
+        self.assertNotEqual(second["question_id"], first)
+        self.assertEqual(self.check_ask(ask, op="check-first"), first_receipt)
+        self.assertEqual(self.check_ask(ask, op="check-second"), second_receipt)
+        self.assertEqual(self.committed(self.check_ask(ask)), dict(second, changed=False))
+        self.assertEqual(self.sql("SELECT id FROM messages WHERE reply_to=? ORDER BY seq", (ask,)),
+                         [(first,), (second["question_id"],)])
+        page = self.for_you()
+        self.assertEqual(page["items"], [])
+        self.assertEqual([row["question_id"] for row in page["checking"]], [second["question_id"]])
+
     def test_a_late_answer_to_a_pulled_back_check_keeps_the_current_check_pending(self):
         ask = self.ask("Is the draft ready?")
         first = self.committed(self.check_ask(ask))["question_id"]
