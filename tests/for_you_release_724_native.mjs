@@ -107,7 +107,7 @@ for (const { theme, engine, scheme, phone } of cases) {
       await page.screenshot({ path: join(output, theme + '-release-320.png') });
       await page.setViewportSize({ width: 390, height: 880 });
     } else {
-      const waits = panel.getByRole('button', { name: 'Hide this dossier until its cover changes' });
+      const waits = panel.getByRole('button', { name: /Hide this dossier until its cover changes|Ask if still needed/ });
       while (await waits.count()) {
         const row = waits.first().locator('xpath=../../..');
         const dossier = await row.getAttribute('data-dossier');
@@ -124,7 +124,7 @@ for (const { theme, engine, scheme, phone } of cases) {
     await loadDocument(() => page.goto(landing));
     await press(heading);
     try {
-      await ask.waitFor();
+      await panel.getByText('Review the revised mock', { exact: true }).waitFor();
     } catch (error) {
       throw new Error(JSON.stringify({ theme, url: page.url(), panel: await panel.allTextContents(),
         heading: await heading.count(), errors }), { cause: error });

@@ -906,6 +906,36 @@ def main():
                     version = case.store.view('owner', 'workspace', {'workspace_id': 'w1'})['workspace']['version']
                     answer = case.committed(case.command('workspace.member_set', {'actor_id': 'visitor', 'present': False},
                                             {'workspace_id': 'w1'}, {'workspace_revision': version}))
+                elif request["method"] == "for-you-still-needed-781":
+                    now = int(time.time() * 1000)
+                    hour = 60 * 60 * 1000
+                    day = 24 * hour
+
+                    def aged_ask(actor, text, sent_ms, options, go_ahead=False):
+                        return case.post(text, ms=sent_ms, actor=actor, addressees=["owner"], intent="ask",
+                                         divergence_reason=f"781 fixture: {text}",
+                                         go_ahead=go_ahead, ask_wait={"root_id": None, "cover_revision": 0,
+                                             "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                                 "default": options[0] if options else None,
+                                                 "reason": None if options else "This asks for a go-ahead."}]})
+
+                    two_day = aged_ask("agent-a", "Keep the earlier migration script?", now - 2 * day, ["Keep", "Drop"])
+                    day_preview = case.post("Day-old layout preview", ms=now - (day + 6 * hour),
+                                            divergence_reason="781 day-old preview dossier")
+                    delivered = case.post("Revised day-old mock", ms=now - (day + 5 * hour), actor="agent-b",
+                                          reply_to=day_preview, reply_without_quote="Deliverable for review.")
+                    prev_cover = case.store.view("agent-b", "dossier_cover", {"message_id": day_preview})
+                    case.committed(case.command("stack.cover",
+                        {"nature": "Design", "payload": {"text": "Review the day-old mock", "kind": "preview",
+                                                        "message_id": delivered}},
+                        {"message_id": day_preview}, {"cover_revision": prev_cover["cover_revision"]}, actor="owner"))
+                    six_hour = aged_ask("agent-b", "Ship the lighter border on cards?", now - 6 * hour, ["Ship", "Hold"])
+                    fresh = aged_ask("agent-a", "Ready to run the smoke check?", now - 15 * 60 * 1000, ["Run", "Wait"])
+                    answer = {"fresh": fresh, "six_hour": six_hour, "two_day": two_day, "preview": day_preview}
+                elif request["method"] == "for-you-checking-781":
+                    view = case.store.view("owner", "for_you", {"window": True})
+                    answer = {"count": view["count"], "checking_count": view["checking_count"],
+                              "checking": [row["ask_id"] for row in view["checking"]]}
                 else:
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)

@@ -190,7 +190,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');
       await answer(distant.root, /Accept/, 'For you · 1');
-      await answer(other, /Hide this dossier/, 'For you');
+      await answer(other, /Ask if still needed/, 'For you');
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();
@@ -348,7 +348,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await page.screenshot({ path: join(output, label + '-opened.png') });
     const choice = row(first);
     assert.equal(await choice.getByRole('button', { name: 'Close as stale', exact: true }).count(), 0);
-    await choice.getByRole('button', { name: 'Hide this dossier until its cover changes' }).waitFor();
+    await choice.getByRole('button', { name: 'Ask if still needed' }).waitFor();
     if (label === 'bookends-light') await choice.screenshot({ path: join(output, 'choice-row.png') });
 
     const handle = await title.boundingBox();
@@ -469,7 +469,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const fresh = await fixture.control({ method: 'agent-card-waits' });
     await count(4);
     await title.click();
-    await row(fresh.go).getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
+    await row(fresh.go).getByRole('button', { name: 'Ask if still needed' }).click();
     await row(fresh.go).waitFor({ state: 'detached' });
     await count(3);
     await fixture.control({ method: 'agent-card-preview-with-question', first: fresh.go });

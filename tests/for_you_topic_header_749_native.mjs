@@ -256,7 +256,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     if (partial) {
       assert.equal(reads.filter(args => args.cursor != null).length, 0, 'a local first page needs no automatic continuation');
       const hidden = surface.locator(`[data-dossier="${here[1]}"]`);
-      await hidden.getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
+      await hidden.getByRole('button', { name: 'Ask if still needed' }).click();
       await hidden.waitFor({ state: 'detached' });
       await title.filter({ hasText: /^For you · 1\+$/ }).waitFor();
       await scopeLink.click();
