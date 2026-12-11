@@ -202,6 +202,13 @@ try {
         await look(...choices);
         const variant = choices.map(choice => choice || 'default').join('-');
         const neutralCover = choices[1] === 'vivid' && choices[2] === 'darker';
+        if (choices[0] === 'black') {
+          const blackCover = await cover(colored).evaluate(node => {
+            const style = getComputedStyle(node);
+            return [style.backgroundColor, style.borderTopColor, style.getPropertyValue('--on-accent').trim()];
+          });
+          assert.deepEqual(blackCover, ['rgb(0, 0, 0)', 'rgb(42, 42, 42)', '#000']);
+        }
         const blue = await check(colored, 'blue-' + variant, neutralCover);
         const plain = await check(neutral, 'neutral-' + variant, neutralCover);
         if (neutralCover) {

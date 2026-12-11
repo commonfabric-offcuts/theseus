@@ -166,6 +166,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   --grey-card-hover: #222;
   &,
   :is(.rail, #things, dialog.notebook-sheet-dialog),
+  .dossier-cover,
   dialog.composer-home:not(.notebook-mode),
   dialog#reader #reader-composer,
   .card-reply-composer {
