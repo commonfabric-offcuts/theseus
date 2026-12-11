@@ -29,6 +29,10 @@ for (const width of [1280, 390]) {
     const plain = await post('801-plain', 'person', 'Registration closes at noon.');
     const latest = await post('801-latest', agent, 'The registration desk will stay open until lunch.', plain);
     const nestedPlain = await post('817-nested', 'fixture-outside-agent', 'Additional tickets are ready.', latest, true);
+    // The agent's answer folds the person's message in Core. Start this case
+    // after the person has opened that first card again.
+    committed(await control({ method: 'stack_act', sender: actor, kind: 'message.fold',
+      message_id: plain, operation_id: '817-open-first', args: { folded: false } }));
     const partial = await post('817-partial', 'person', 'A longer dossier has earlier pages.');
     for (let i = 0; i < 6; i++) await post('817-earlier-' + i, agent, 'Earlier registration reply ' + i, partial);
     const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
@@ -207,13 +211,25 @@ for (const width of [1280, 390]) {
         const panel = page.locator(`[data-window-dossier="${plain}"]`);
         const windowEntry = id => panel.locator(`[data-floating-entry][data-id="${id}"]`);
         await panel.waitFor();
-        await panel.locator(`.dossier-window-first [data-id="${plain}"]`).waitFor();
+        const first = panel.locator(`.dossier-window-first .message-card[data-id="${plain}"]`);
+        const firstAuthor = first.locator(':scope > .message-author');
+        const header = panel.locator(':scope > header');
+        await firstAuthor.waitFor();
+        assert.equal(await firstAuthor.evaluate(node => node.classList.contains('message-window-header')), false);
+        assert.equal(await header.locator('.message-window-byline').textContent(), 'Dossier');
+        assert.equal(await header.locator('.message-window-preview').textContent(), '· 2 replies');
         for (const id of [latest, nestedPlain]) await windowEntry(id).waitFor({ state: 'attached' });
         assert.equal(await page.locator(`[data-window-message="${plain}"]`).count(), 0);
         const member = await post('817-joined', agent, 'A note that belongs with registration.');
         committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.join',
           message_id: member, operation_id: '817-join-note', args: { into: plain } }));
         await windowEntry(member).waitFor({ state: 'attached' });
+        assert.equal(await header.locator('.message-window-preview').textContent(), '· 3 replies');
+        await header.getByRole('button', { name: 'Star for me' }).click();
+        await header.getByRole('button', { name: 'Unstar' }).waitFor();
+        await header.getByRole('button', { name: 'Unstar' }).click();
+        await header.getByRole('button', { name: 'Star for me' }).waitFor();
+        await firstAuthor.waitFor();
         await page.screenshot({ path: join(output, '1280-coverless-window.png') });
         const record = panel.locator('.cover-window-record-toggle');
         if (!(await windowEntry(member).isVisible())) await record.click();
@@ -245,8 +261,12 @@ for (const width of [1280, 390]) {
         assert.equal(await page.locator(`[data-floating-entry][data-id="${member}"]`).count(), 1);
         await separate.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await windowEntry(member).waitFor({ state: 'attached' });
+        committed(await control({ method: 'stack_act', sender: actor, kind: 'message.fold',
+          message_id: plain, operation_id: '817-fold-first', args: { folded: true } }));
         await page.reload();
         await panel.waitFor();
+        await first.locator(':scope > .message-folded').waitFor();
+        assert.equal(await header.locator('.message-window-byline').textContent(), 'Dossier');
         await windowEntry(member).waitFor({ state: 'attached' });
         committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.join',
           message_id: member, operation_id: '817-split-note', args: { into: null } }));

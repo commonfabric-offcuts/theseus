@@ -32,9 +32,9 @@ function element(doc, tag, className, words = '') {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -595,7 +595,11 @@ export class MessageWindows {
     const index = this.panel(root, root, saved, null, key);
     index.opener = opener;
     index.first = element(this.doc, 'div', 'dossier-window-first');
-    index.actions.prepend(this.moreButton(root, index));
+    index.star = element(this.doc, 'button', 'message-window-star');
+    index.star.onclick = () => {
+      if (this.current()) this.starMessage(root);
+    };
+    index.actions.prepend(index.star, this.moreButton(root, index));
     if (Array.isArray(saved?.tornOut)) {
       for (const id of saved.tornOut) if (typeof id === 'string' && id !== root) this.coverTearouts.set(id, root);
     }
@@ -1137,8 +1141,15 @@ export class MessageWindows {
       if (!item) return;
       const name = item.stack_position?.name?.text || messagePreview(item) || 'Dossier';
       index.panel.setAttribute('aria-label', `Dossier: ${name}`);
-      index.byline.textContent = this.nameOf(messageWriter(item));
-      index.preview.textContent = '· ' + name;
+      index.byline.textContent = 'Dossier';
+      const count = index.coverReplies.length;
+      index.preview.textContent = count === 1 ? '· 1 reply' : `· ${count} replies`;
+      const starred = this.messageStarred(item);
+      const starLabel = starred ? 'Unstar' : 'Star for me';
+      index.star.textContent = starred ? '★' : '☆';
+      index.star.title = starLabel;
+      index.star.setAttribute('aria-label', starLabel);
+      index.star.setAttribute('aria-pressed', String(starred));
       index.title.setAttribute('aria-label', index.folded ? 'Expand dossier window' : 'Fold dossier window');
       this.paintCoverReading(index);
       this.paintDossierNewest(index, index.coverReplies.at(-1));
@@ -1193,7 +1204,7 @@ export class MessageWindows {
     const card = index.cover?.sheet ?? (moved?.window === index ? cardIn(moved.entry) : null);
     const header = index.cover
       ? card?.querySelector('.cover-header-content')
-      : card?.querySelector(':scope > .message-author');
+      : index.first ? null : card?.querySelector(':scope > .message-author');
     const placed = !index.folded && header ? header : null;
     const host = placed ?? index.header;
     if (index.cardHeader !== placed) {
@@ -1226,7 +1237,7 @@ export class MessageWindows {
           (index.legacyWriter.hasAttribute('data-window-agent-trigger') ? index.legacyWriter : null));
     }
     if (index.foldPill.textContent !== index.byline.textContent) index.foldPill.textContent = index.byline.textContent;
-    const showFoldPill = index.folded && this.paintAgentPill?.(index.foldPill, writer);
+    const showFoldPill = !index.first && index.folded && this.paintAgentPill?.(index.foldPill, writer);
     index.foldPill.hidden = index.foldCue.hidden = !showFoldPill;
   }
 

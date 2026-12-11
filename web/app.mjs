@@ -8671,6 +8671,11 @@ async function initialize() {
         });
         feed.paintFoldedThumb(card, shown);
       },
+      starMessage: id => {
+        const item = feedMessages().get(id);
+        if (current() && item) feedOf().star(item);
+      },
+      messageStarred: item => Boolean(feedOf().actsOf(item.id, item).starred),
       foldMessage: (id, options) => {
         const item = feedMessages().get(id);
         if (current() && item) return feedOf().toggleFold(item, options);
