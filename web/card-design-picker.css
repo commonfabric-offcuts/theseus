@@ -109,6 +109,55 @@
 
 .design-picker-dial input {
   inline-size: 4rem;
+  block-size: 2rem;
+  accent-color: var(--accent);
+}
+
+/* Let the operating system draw the control in forced colors. */
+@media not all and (forced-colors: active) {
+  .design-picker-dial input {
+    --dial-thumb: .875rem;
+    --dial-inset: calc(var(--dial-thumb) / 2);
+    --dial-line: color-mix(in srgb, var(--line), var(--muted) 45%);
+    --dial-track: linear-gradient(var(--muted), var(--muted)) var(--dial-inset) center / 2px 100% no-repeat,
+      linear-gradient(var(--muted), var(--muted)) center / 2px 100% no-repeat,
+      linear-gradient(var(--muted), var(--muted)) calc(100% - var(--dial-inset)) center / 2px 100% no-repeat,
+      linear-gradient(var(--dial-line), var(--dial-line)) center / 100% 2px no-repeat;
+    appearance: none;
+    background: transparent;
+  }
+
+  .design-picker-dial input::-webkit-slider-runnable-track {
+    block-size: .625rem;
+    background: var(--dial-track);
+  }
+
+  .design-picker-dial input::-moz-range-track {
+    block-size: .625rem;
+    background: var(--dial-track);
+  }
+
+  .design-picker-dial input::-webkit-slider-thumb {
+    appearance: none;
+    inline-size: var(--dial-thumb);
+    block-size: var(--dial-thumb);
+    margin-block-start: -.125rem;
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .design-picker-dial input::-moz-range-thumb {
+    inline-size: var(--dial-thumb);
+    block-size: var(--dial-thumb);
+    border: 0;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+}
+
+@media (forced-colors: active) {
+  .design-picker-dial input { accent-color: auto; }
 }
 
 .design-picker-mobile:not(:empty) {
@@ -156,7 +205,6 @@
 .card-redesign button.primary { color: #0b2019; }
 .card-redesign [role=status]:empty { display: none; }
 .card-redesign .design-picker-mobile { max-block-size: min(28dvh, 16rem); }
-.card-redesign .design-picker-dial input { accent-color: var(--accent); }
 
 @media (pointer: coarse) {
   .card-redesign .compose-send { min-height: 2.75rem; }

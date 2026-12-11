@@ -77,6 +77,7 @@ export function returnIntent(event, doc, host, shown = entry => entry, controls 
   if (at?.closest?.('.archive-trash') && at.matches?.('summary, button')) return null;
   if (at?.matches?.('.tag-switch, .tag-switch-more, .rail-tag-clear')) return null;
   if (at?.matches?.('.open-dossiers-below, .topic-first-message')) return null;
+  if (at?.matches?.('.ol-topic-more') && returnShown(at, doc)) return null;
   if (at?.matches?.('#things button[data-open-dossier]') && !at.closest('[inert], [hidden]') &&
       (doc.documentElement.hasAttribute('data-things-open') || returnShown(at, doc))) return null;
   if (at?.matches?.('[data-card-image-control], .edit-echo-controls button, button[data-react="thumb"], button.ask-choice-close, button.ask-choice-reopen') &&
