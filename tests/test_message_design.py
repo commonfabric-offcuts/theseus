@@ -141,3 +141,12 @@ class MessageDesignTest(ReaderCase):
         related = [item["message"] for item in deliveries if item.get("message", {}).get("id") == message]
         self.assertTrue(related)
         self.assertTrue(all("design" not in item for item in related))
+
+    def test_joined_opening_reads_plain_while_it_is_inside_another_dossier(self):
+        message = self.committed(self.post(design=BROADSHEET))["message_id"]
+        self.committed(self.command("stack.join", {"into": self.opening["id"]},
+                                    {"message_id": message}, {"join_revision": 0}))
+        self.assertNotIn("design", self.item(message, "other-reader"))
+        self.rejected(self.redesign(message, BROADSHEET, 1), "INVALID_ARGUMENT")
+        self.committed(self.command("stack.join", {"into": None}, {"message_id": message}, {"join_revision": 1}))
+        self.assertEqual(self.item(message, "other-reader")["design"], BROADSHEET)

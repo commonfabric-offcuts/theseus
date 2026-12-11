@@ -1338,6 +1338,9 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        for item in items:
+            if "design_revision" in item and item["stack_position"]["root_id"] != item["id"]:
+                del item["design_revision"], item["design"]
         from .cover_values import payload_images
         payload_images(db, actor, (fields.get("cover") for item in items
                                    for fields in (item["acts"], item["stack_position"])))
