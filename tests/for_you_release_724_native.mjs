@@ -100,19 +100,22 @@ for (const { theme, engine, scheme, phone } of cases) {
       await drag(panel.locator('.floating-window-grip'), 845);
     }
     await page.screenshot({ path: join(output, theme + '-release.png') });
-    const waits = panel.getByRole('button', { name: 'Hide this dossier until its cover changes' });
-    while (await waits.count()) {
-      const row = waits.first().locator('xpath=../../..');
-      const dossier = await row.getAttribute('data-dossier');
-      await press(waits.first());
-      await panel.locator('[data-dossier="' + dossier + '"]').waitFor({ state: 'detached' });
-    }
-    await panel.getByText('For you', { exact: true }).waitFor();
     if (phone) {
       await page.setViewportSize({ width: 320, height: 880 });
       await release.getByText(releaseHeading, { exact: true }).waitFor();
-      await page.screenshot({ path: join(output, theme + '-release-only-320.png') });
-    } else assert.equal((await peek.textContent()).trim(), '— ' + releaseHeading);
+      await page.screenshot({ path: join(output, theme + '-release-320.png') });
+      await page.setViewportSize({ width: 390, height: 880 });
+    } else {
+      const waits = panel.getByRole('button', { name: 'Hide this dossier until its cover changes' });
+      while (await waits.count()) {
+        const row = waits.first().locator('xpath=../../..');
+        const dossier = await row.getAttribute('data-dossier');
+        await press(waits.first());
+        await panel.locator('[data-dossier="' + dossier + '"]').waitFor({ state: 'detached' });
+      }
+      await panel.getByText('For you', { exact: true }).waitFor();
+      assert.equal((await peek.textContent()).trim(), '— ' + releaseHeading);
+    }
     assert.equal(await release.isVisible(), true);
     await press(link);
     await page.locator('#messages .reply-stack[data-stack="' + preview + '"]').waitFor();
