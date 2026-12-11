@@ -4,7 +4,6 @@ import { formatNodes } from './message-format.mjs';
 const sheets = new WeakSet();
 const svgNamespace = 'http://www.w3.org/2000/svg';
 let inkFilterId = 0;
-const css = new URL('./designed-card-layouts-826.css', import.meta.url).href;
 const pressDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const pressTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const dayNumber = new Intl.DateTimeFormat(undefined, { day: 'numeric' });
@@ -20,7 +19,8 @@ function layout(doc, family) {
   if (!sheets.has(doc)) {
     const stylesheet = doc.createElement('link');
     stylesheet.rel = 'stylesheet';
-    stylesheet.href = css;
+    const frameStylesheet = doc.querySelector('link[href$="/designed-card.css"]');
+    stylesheet.href = new URL('designed-card-layouts-826.css', frameStylesheet?.href ?? doc.baseURI).href;
     doc.head.append(stylesheet);
     sheets.add(doc);
   }
