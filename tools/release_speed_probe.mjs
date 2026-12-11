@@ -31,9 +31,18 @@ export function instrument({ instance, actor, delayed, outlineExpanded = true, o
         const decode = response.json.bind(response);
         response.json = async () => {
           const answer = await decode();
-          row.accepted = response.ok && answer?.instance_id === instance && !answer.error &&
-            Array.isArray(answer.items) && (!baseline || answer.baseline === true &&
-              answer.scope?.kind === 'workspace' && answer.scope.id === outcomeWorkspace && Boolean(answer.checkpoint));
+          let accepted = response.ok && answer?.instance_id === instance && !answer.error && Array.isArray(answer.items);
+          if (accepted && baseline) {
+            const { checkpoint, covered_versions: versions } = answer;
+            const matches = scope => scope?.kind === 'workspace' && scope.id === outcomeWorkspace;
+            const integer = value => Number.isSafeInteger(value) && value >= 0;
+            accepted = answer.baseline === true && matches(answer.scope) && answer.items.length === 0 &&
+              answer.has_more === false && answer.continuation === null && checkpoint?.v === 1 &&
+              checkpoint.kind === 'checkpoint' && checkpoint.instance_id === instance && checkpoint.actor_id === actor &&
+              matches(checkpoint.scope) && integer(checkpoint.after_seq) &&
+              versions && integer(versions.workspace) && integer(versions.notebook);
+          }
+          if (accepted) row.acceptedAt = performance.now();
           return answer;
         };
       }
@@ -297,11 +306,11 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
         .every(read => read.started > end || read.finished != null), end);
       const reads = await page.evaluate(end => window.speedTrace.reads
         .filter(read => read.started <= end)
-        .map(({ name, args, started, finished, status, accepted }) => {
+        .map(({ name, args, started, finished, status, acceptedAt }) => {
           const workspace = args?.scope?.kind === 'workspace' ? args.scope.id : null;
           return { name, workspaceId: args?.workspace_id ?? workspace,
             baseline: name === 'changes' && workspace !== null && !args.cursor, started, finished, status,
-            ...(accepted !== undefined && { accepted }) };
+            ...(acceptedAt !== undefined && { acceptedAt }) };
         }), end);
       const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
       const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;

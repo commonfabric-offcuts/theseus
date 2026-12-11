@@ -145,7 +145,8 @@ def window_speed_values(sample):
                      and read["started"] <= outcome["firstCard"]]
     baseline = [read for read in opening_reads if read.get("name") == "changes" and read.get("baseline") is True]
     accepted = [read for read in opening_reads
-                if read.get("accepted") is True and read["finished"] <= outcome["firstCard"]]
+                if _finite_mark(read.get("acceptedAt"))
+                and read["finished"] <= read["acceptedAt"] <= outcome["firstCard"]]
     if (not isinstance(workspace, str) or not workspace
             or not any(read in accepted for read in baseline)
             or not any(read.get("name") == "workspace_topics" for read in accepted)):
