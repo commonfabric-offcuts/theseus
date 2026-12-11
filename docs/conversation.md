@@ -164,12 +164,12 @@ takes `{design: RECORD | null}`. The author expects revision zero before the
 first design. Each successful change appends a revision, including removal by
 null. Word edits and design changes have separate revisions. Only people’s
 topic message reads include `design` and `design_revision` once a message has a
-design history. Removed or withheld messages omit both fields. The change
+design history. Joined, removed and withheld messages read plain. The change
 refreshes the message in open pages without delivering it again or adding it
 to For you. Core sends an actor-scoped `message_design` change to human
 readers with the message ID and design revision.
 
-A record has exactly these fields:
+A record has six required fields.
 
 | Field | Values |
 | --- | --- |

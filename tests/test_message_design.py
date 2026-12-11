@@ -108,21 +108,23 @@ class MessageDesignTest(ReaderCase):
         self.assertEqual((message["body"], message["design"]), ("Cover story", BROADSHEET))
 
     def test_migration_adds_only_design_storage_and_keeps_occupied_history(self):
-        from aim_next.migrations import MigrationError, migrate
+        from aim_next.message_design import DESIGN_UP
+        from aim_next.migrations import MigrationError, STEPS, migrate
         from tests.migration_fixtures import everything
 
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, "97")["schema_version"], "97")
+        previous, current = next(step[:2] for step in STEPS if step[2] is DESIGN_UP)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, previous)["schema_version"], previous)
         old = everything(self.path)
-        self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], "98")
+        self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], current)
         current = everything(self.path)
         self.assertEqual(current.pop("message_designs"), [])
         self.assertEqual(current, old)
-        migrate(self.path, "test-instance", self.binding, "97")
+        migrate(self.path, "test-instance", self.binding, previous)
         self.assertEqual(everything(self.path), old)
-        migrate(self.path, "test-instance", self.binding, "98")
+        migrate(self.path, "test-instance", self.binding, current)
         self.committed(self.post(design=BROADSHEET))
         with self.assertRaises(MigrationError) as refusal:
-            migrate(self.path, "test-instance", self.binding, "97")
+            migrate(self.path, "test-instance", self.binding, previous)
         self.assertEqual(refusal.exception.code, "RECORDS_WOULD_BE_LOST")
 
     def test_word_edits_keep_the_design_and_agents_get_the_edited_plain_text(self):
