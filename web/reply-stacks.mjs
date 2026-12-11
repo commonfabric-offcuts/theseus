@@ -1662,7 +1662,7 @@ export function paintRecordEmoji(row, item, nameOf) {
   } else note?.remove();
 }
 
-export function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
+function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
   const floating = 'floatingEntry' in entry.dataset;
   if (context || record) entry.dataset.stackContext = 'true';
   else if (!floating) delete entry.dataset.stackContext;
@@ -1684,6 +1684,10 @@ export function paintFolded(entry, item, folded, { nameOf, doc, context, record 
   } finally {
     if (floating) placeReplyMarker(entry);
   }
+}
+
+export function paintFloatingFolded(entry, item, folded, options) {
+  paintFolded(entry, item, folded, options);
 }
 
 // Item 645: consecutive drawn folded rows share one visible sender name.

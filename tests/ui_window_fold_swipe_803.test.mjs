@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { MessageWindows } from '../web/message-windows.mjs';
 import { StackFeed } from '../web/stack-feed.mjs';
 import { foldInMotion } from '../web/fold-motion.mjs';
-import { paintFolded } from '../web/reply-stacks.mjs';
+import { paintFloatingFolded } from '../web/reply-stacks.mjs';
 
 function makeNode(tag, doc, className = '') {
   const listeners = new Map();
@@ -488,7 +488,7 @@ test('803: StackFeed.toggleFold + paintFolded + foldInMotion animate and focus f
     send: async env => { sent.push(env); return { status: 'committed', result: {} }; },
     arranged: () => {
       const folded = Boolean(feed.actsOf('m1', item1).folded);
-      paintFolded(card1, item1, folded, { nameOf: x => x, doc });
+      paintFloatingFolded(card1, item1, folded, { nameOf: x => x, doc });
       h1 = folded ? 38 : 180;
       top2 = folded ? 125 : 230;
     },
