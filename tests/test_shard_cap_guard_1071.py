@@ -33,7 +33,7 @@ class Cap1071(unittest.TestCase):
         python = [job for job in jobs if job.get('python_shard')]
         self.assertEqual([job['timeout'] for job in python], [42, 30])
         self.assertEqual([job['minutes'] for job in python], [20.125, 2])
-        self.assertEqual([job['timeout'] for job in jobs if not job.get('python_shard')], [4, 3])
+        self.assertEqual([job['timeout'] for job in jobs if not job.get('python_shard')], [4, 10])
         self.assertEqual(sorted(p for job in python for p in job['files']), sh.test_files(self.root))
         self.assertEqual(len(set(p for job in python for p in job['files'])), 2)
 
