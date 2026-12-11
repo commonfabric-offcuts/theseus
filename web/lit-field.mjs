@@ -100,7 +100,14 @@ function fieldBox(words) {
 }
 
 function surfaceOf(words) {
-  if (words.matches('[data-designed-words]')) return words.parentElement;
+  if (words.matches('[data-designed-words]')) {
+    const parent = words.parentElement, win = words.ownerDocument.defaultView;
+    // Paint on the copy if its paper would obscure a band behind it, or
+    // if the parent has artwork that the band's background would replace.
+    const paper = win.getComputedStyle(words).backgroundColor;
+    return paper !== 'rgba(0, 0, 0, 0)' || win.getComputedStyle(parent).backgroundImage !== 'none'
+      ? fieldBox(words) : parent;
+  }
   return words.closest('.message-card,.dossier-cover,.notebook-reading-words,#source-body') ?? fieldBox(words);
 }
 

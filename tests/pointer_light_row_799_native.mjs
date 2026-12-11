@@ -22,9 +22,14 @@ const body = [short, wrapped, '- The first list item.\n- The second list item.',
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   const topic = 'pointer-light-row';
-  const designTopic = topic + '-broadsheet';
+  const designs = [
+    { family: 'broadsheet', face: 'playfair-display', ground: '#161315', ink: '#f5efe7', accent: '#e4b8a7' },
+    { family: 'night', face: 'dm-serif-display', ground: '#161315', ink: '#f5efe7', accent: '#e4b8a7', layer: '.design-night-copy' },
+    { family: 'clipping', face: 'caveat', ground: '#f5efe7', ink: '#161315', accent: '#7d352b' },
+    { family: 'riso', face: 'archivo-black', ground: '#f5efe7', ink: '#161315', accent: '#7d352b', layer: '.designed-riso' },
+  ].map(design => ({ ...design, topic: topic + '-' + design.family }));
   await control({ method: 'navigation_topics', topics: [
-    { id: topic, title: 'Pointer light' }, { id: designTopic, title: 'Designed field report' },
+    { id: topic, title: 'Pointer light' }, ...designs.map(({ topic: id, family }) => ({ id, title: family + ' field report' })),
   ] });
   const commit = async envelope => {
     const receipt = await control(envelope);
@@ -38,13 +43,16 @@ try {
   const { message_id: reply } = await post('reply', agent, 'Ready for review.', { reply_to: coverId, reply_without_quote: 'Fixture setup' });
   await commit({ method: 'stack_act', kind: 'stack.birth', operation_id: 'row-799-birth', sender: agent, message_id: coverId,
     args: { reply_id: reply, nature: 'Fix', stands: short, done_when: 'The light reaches the row edge.' } });
-  const recipient = await control({ method: 'emoji_reactor', topic_id: designTopic, register: true });
-  const { message_id: designedId } = await post('broadsheet', 'person', short, {
-    topic_id: designTopic, whole_topic: true,
-    post_args: { addressees: [recipient], intent: 'tell',
-      design: { family: 'broadsheet', face: 'playfair-display',
-        palette: { ground: '#161315', ink: '#f5efe7', accent: '#e4b8a7' }, crop: 'whole', loudness: 1, seed: 4 } },
-  });
+  for (const [index, specimen] of designs.entries()) {
+    const { topic: designTopic, family, face, ground, ink, accent } = specimen;
+    const recipient = await control({ method: 'emoji_reactor', topic_id: designTopic, register: index === 0 });
+    const { message_id: id } = await post(family, 'person', short, {
+      topic_id: designTopic, whole_topic: true,
+      post_args: { addressees: [recipient], intent: 'tell',
+        design: { family, face, palette: { ground, ink, accent }, crop: 'whole', loudness: 1, seed: 4 } },
+    });
+    specimen.id = id;
+  }
   const note = await control({ method: 'agent_view', name: 'memory_current', args: { item_id: 'fixture-notebook' } });
   await commit({ method: 'memory_revise', operation_id: 'row-799-note', item_id: 'fixture-notebook',
     expected_revision: note.source_ref.revision, title: 'Pointer light notebook', body: '## Card\n\n' + short + ' ' + noteTail });
@@ -201,25 +209,41 @@ try {
         band(await screenshot('window'), windowGeometry);
         await window.locator('.message-window-close').click();
 
-        await page.goto(origin + '/?topic=' + designTopic + '&message=' + designedId);
-        const designedWords = page.locator('#reader[open] #source-body .broadsheet-prose[data-designed-words]');
-        const designedLine = designedWords.locator('.md-p');
-        const designGeometry = await tail(designedLine);
-        assert.deepEqual(await lit('reader-designed-passage'), [short], 'designed Reader whitespace takes the same sentence');
-        const designImage = await screenshot('designed-reader');
-        assert.deepEqual(pixel(designImage, designGeometry.edge - 5, midpoint(designGeometry.lines[0])),
-          [245, 239, 231], 'the actual Broadsheet paint host uses the light ink from the selected design');
-        assert.equal(await designedLine.evaluate(node =>
-          getComputedStyle(node, '::highlight(reader-designed-passage)').color),
-        'rgb(22, 19, 21)', 'the Reader highlight inverts to the dark paper ink');
-        const designGlyph = designGeometry.lines[0];
-        let darkInk = false;
-        for (let y = Math.ceil(designGlyph.top + 2); y < Math.floor(designGlyph.bottom - 2) && !darkInk; y++) {
-          for (let x = Math.ceil(designGlyph.left + 1); x < Math.floor(designGlyph.right - 1) && !darkInk; x++) {
-            darkInk = pixel(designImage, x, y).every(channel => channel < 100);
+        for (const specimen of scheme === 'dark' ? designs : designs.slice(0, 1)) {
+          const { family, topic: designTopic, id, layer, ink, ground } = specimen;
+          const rgb = color => color.slice(1).match(/../g).map(channel => parseInt(channel, 16));
+          await page.goto(origin + '/?topic=' + designTopic + '&message=' + id);
+          const designedWords = page.locator('#reader[open] #source-body .designed-card [data-designed-words]');
+          const designedLine = designedWords.locator('.md-p'), parent = layer && source.locator(layer);
+          let backing = null;
+          if (parent) {
+            await parent.waitFor();
+            await page.waitForFunction(layer => {
+              const box = document.querySelector('#reader[open] #source-body ' + layer);
+              return box && getComputedStyle(box).backgroundImage.includes('gradient');
+            }, layer);
+            backing = await parent.evaluate(node => getComputedStyle(node).backgroundImage);
           }
+          await page.evaluate(() => document.fonts.ready);
+          const designGeometry = await tail(designedLine);
+          assert.deepEqual(await lit('reader-designed-passage'), [short], family + ' whitespace takes the same sentence');
+          if (parent) assert.equal(await parent.evaluate(node => getComputedStyle(node).backgroundImage), backing,
+            family + ' keeps its authored gradient while a passage lights');
+          const designImage = await screenshot(family + '-designed-reader');
+          assert.deepEqual(pixel(designImage, designGeometry.edge - 5, midpoint(designGeometry.lines[0])),
+            rgb(ink), family + ' uses the selected design ink for the painted band');
+          assert.equal(await designedLine.evaluate(node =>
+            getComputedStyle(node, '::highlight(reader-designed-passage)').color),
+          'rgb(' + rgb(ground).join(', ') + ')', family + ' uses the paper colour for the glyphs');
+          const designGlyph = designGeometry.lines[0], background = rgb(ink);
+          let legible = false;
+          for (let y = Math.ceil(designGlyph.top + 2); y < Math.floor(designGlyph.bottom - 2) && !legible; y++) {
+            for (let x = Math.ceil(designGlyph.left + 1); x < Math.floor(designGlyph.right - 1) && !legible; x++) {
+              legible = pixel(designImage, x, y).every((channel, i) => Math.abs(channel - background[i]) > 95);
+            }
+          }
+          assert.ok(legible, family + ' has visible letters on the painted band');
         }
-        assert.ok(darkInk, 'dark authored letters are visible on the light painted band');
 
         await page.goto(origin + '/?cards=fixture-notebook&view=cards');
         await page.locator('body[data-ready=true]').waitFor();
