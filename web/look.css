@@ -1,14 +1,24 @@
 /* The look of the three surfaces (designer prototype): the rail is where you are, the conversation is the talk,
-   the Notebook is the document, and each has its own material. Two looks, chosen at the rail's foot and kept on
+   the Notebook is the document, and each has its own material. Three looks, chosen at the rail's foot and kept on
    this device (look.mjs, data-look on <html>):
    - Bookends (the default): the rail and the Notebook are one black material, in both themes, and the
      conversation is the one lit, raised surface between them.
    - Paper: the Notebook is warm paper set in a book face, on a quiet bench; the rail sinks into the bench.
+   - Black: black and neutral greys throughout the page, with optional agent tints and notification colour.
    A surface that changes material redefines the tokens on itself, so what is inside it follows; the docked
    Notebook's page sets its own tokens (aim.css), so a look sets them on that page too. Every screen;
    look-touch.css fits the switches and the Paper rails to a phone. */
 dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 .look-switch{display:none}
+.rail .rail-foot { max-inline-size: 230px; }
+.rail-foot .look-appearance {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  max-inline-size: 100%;
+  grid-column: 1 / -1;
+}
 .rail-foot .look-light-row{display:flex;align-items:center;justify-content:center;gap:.25rem;position:relative;left:50%;transform:translateX(-50%);width:100%;min-width:max-content;max-width:100%;grid-column:1/-1}
 .rail-foot .look-light-row>.look-switch{flex-shrink:0}
 .rail-foot .look-switch[hidden]{display:none}
@@ -119,6 +129,271 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :root[data-look=paper] .look-swatch[data-value=umber]{--swatch:#f7f2e8}
   }
 }
+/* Black is a dark material in either system colour scheme. */
+:root[data-look=black] {
+  color-scheme: dark;
+  --look-bench: #101010;
+  --look-bench-top: #101010;
+  --highlight-text: var(--highlight-text-dark);
+  --highlight-soft: var(--highlight-soft-dark);
+  --count-bg-dark: #262626;
+  --count-ink-dark: #d0d0d0;
+  --count-bg: var(--count-bg-dark);
+  --count-ink: var(--count-ink-dark);
+  --stack-folder: #1b1b1b;
+  --stack-folder-deep: #262626;
+  --stack-folder-ink: #ececec;
+  --stack-meta-ink: #8e8e8e;
+  --stack-cover-accent: #ececec;
+  --stack-sheet: #000;
+  --read-card: #000;
+  --read-hover: #1b1b1b;
+  --stack-read-sheet: var(--read-card);
+  --stack-read-hover: var(--read-hover);
+  --stack-sheet-edge: #2a2a2a;
+  --stack-input-edge: #8e8e8e;
+  --stack-read-ink: #8e8e8e;
+  --stack-star: #ececec;
+  --stack-lift: 0 1px 0 rgb(255 255 255 / .05) inset, 0 8px 14px -5px rgb(0 0 0 / .45);
+  --rail-ink-2: #d0d0d0;
+  --rail-hair: #2a2a2a;
+  --rail-hover: #1b1b1b;
+  --chip-fill: #141414;
+  --chip-edge: #2c2c2c;
+  --grey-pill: #2a2a2a;
+  --grey-pill-ink: #e6e6e6;
+  --grey-card: #181818;
+  --grey-card-hover: #222;
+  &,
+  :is(.rail, #things, dialog.notebook-sheet-dialog),
+  .dossier-cover,
+  dialog.composer-home:not(.notebook-mode),
+  dialog#reader #reader-composer,
+  .card-reply-composer {
+    --paper: #000;
+    --panel: #000;
+    --ink: #ececec;
+    --muted: #8e8e8e;
+    --line: #2a2a2a;
+    --accent: #ececec;
+    --on-accent: #000;
+    --soft: #1b1b1b;
+    --focus: #b7b7b7;
+    --row-hover: #1a1d1e;
+    --row-current: #262626;
+    --select-fill: #242424;
+    --select-edge: #737373;
+    --text-select: #424242;
+    --sheet-hair: #2a2a2a;
+    --sheet-quiet: #8e8e8e;
+    --warn: #ececec;
+    --warn-bg: #1b1b1b;
+    --note: #262626;
+    --alert: #ff8a80;
+  }
+  .rail { background: #070707; }
+  main#main { background: var(--look-bench); }
+  dialog.notebook-sheet-dialog {
+    --deck-fill: #000;
+    --deck-edge: #2a2a2a;
+  }
+  :is(.message-card.agent-card, .message-card.person-card, .message-card[data-read]) {
+    --muted: var(--stack-read-ink);
+    --accent: #ececec;
+  }
+  .message-card:not(.own-message, .agent-card, .person-card):hover {
+    --muted: var(--stack-read-ink);
+    --accent: #ececec;
+    background: var(--read-hover);
+  }
+  .reading-pane:not(.agent-pane, .person-pane) { background: var(--panel); }
+  .reading-pane .reader-end .end-step { color: var(--muted); }
+  :is(.chip, .choice-chip, .row-pill):not([aria-pressed=true], .addressed, [data-tone]) {
+    background-color: var(--chip-fill);
+    border-color: var(--chip-edge);
+  }
+  :is(button.primary, button[role=tab][aria-selected=true]) {
+    background-color: #ececec;
+    border-color: #ececec;
+    color: #000;
+  }
+  button[role=tab]:not([aria-selected=true]) { background-color: #1b1b1b; }
+  .team-agent-card[data-card-look=agent] {
+    --ink: #ececec;
+    --muted: #b7b7b7;
+    --accent: #ececec;
+    --soft: #1b1b1b;
+  }
+}
+:root[data-look=black] .reply-stack[data-color=agent] {
+  --stack-folder-ink: #ececec;
+  --stack-meta-ink: #d0d0d0;
+  --stack-star: #ececec;
+}
+
+/* Keep pill tints on the labels and card tints on the reading surfaces. */
+:root[data-agent-pills=grey] :is(
+  .agent-pill:not(.own-pill),
+  .agent-card .message-author:not(:has(.delegated-for)) .author-name,
+  .agent-card .message-author .delegated-for,
+  .agent-card .folded-author:not(:has(.delegated-for)),
+  .agent-card .folded-author > .delegated-for,
+  .reply-echo[data-agent-tint] .reply-echo-author,
+  .team-agent-card[data-card-look=agent] .person-pill
+) {
+  background: var(--grey-pill, #323c3f);
+  color: var(--grey-pill-ink, #e0e8e5);
+}
+
+:root[data-agent-cards=grey] {
+  :is(.message-card.agent-card, .message-pane.agent-pane, .reply-echo[data-agent-tint]) {
+    --agent-card: var(--grey-card, #252e31);
+    --agent-hover: var(--grey-card-hover, #313a3d);
+    --ink: #e0e8e5;
+    --muted: #b3bfbd;
+    --accent: #e0e8e5;
+    color: var(--ink);
+  }
+  .message-card.agent-card[data-read] { --read-tint: 100%; }
+  .agent-pane .reader-end .end-step { color: var(--muted); }
+  .reply-echo[data-agent-tint] {
+    --echo-fill: var(--agent-card);
+    --echo-hover: var(--agent-hover);
+  }
+  .reply-stack[data-agent-tint] {
+    --stack-folder: var(--grey-card, #252e31);
+    --stack-folder-deep: var(--grey-card, #252e31);
+    --stack-folder-ink: #e0e8e5;
+    --stack-meta-ink: #b3bfbd;
+    --stack-cover-accent: #e0e8e5;
+    --stack-star: #e0e8e5;
+    --highlight-text: var(--highlight-text-dark);
+    --highlight-soft: var(--highlight-soft-dark);
+  }
+  .team-agent-card[data-card-look=agent] {
+    --agent-card: var(--grey-card, #252e31);
+    --ink: #e0e8e5;
+    --muted: #b3bfbd;
+    --line: var(--grey-card-hover, #313a3d);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-look=black], [data-agent-pills=grey])[data-agent-cards=grey] :is(
+    .agent-card .message-author .author-name,
+    .agent-card .message-author .delegated-for,
+    .agent-card .folded-author,
+    .team-agent-card[data-card-look=agent] .person-pill
+  ) { color: #222a30; }
+}
+
+.rail-foot .look-switch[data-switch=highlight] {
+  flex-direction: column;
+  align-items: flex-start;
+  padding: .2rem .3rem;
+}
+.highlight-palette-label {
+  padding-inline: .15rem;
+  color: var(--muted);
+  font-size: .68rem;
+  font-variant-caps: all-small-caps;
+}
+.highlight-palette-swatches { display: flex; align-items: center; }
+:root .rail-foot .look-switch.look-switch button.highlight-swatch {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: transparent;
+}
+.highlight-swatch:last-child { margin-inline-start: 6px; }
+.highlight-swatch::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--highlight);
+}
+.highlight-swatch[aria-pressed=true]::before {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+/* The same fill is used by the projected palette button and the page's signals. */
+:is(:root, .highlight-swatch)[data-highlight=red] {
+  --highlight: #e5484d; --highlight-ink: #fff;
+  --highlight-text-dark: #ff7b7f; --highlight-soft-dark: #3d1f21;
+  --highlight-text-light: #c91d22; --highlight-soft-light: #fbe2e3;
+}
+:is(:root, .highlight-swatch)[data-highlight=orange] {
+  --highlight: #f08c3a;
+  --highlight-text-dark: #ffab66; --highlight-soft-dark: #3d2a1a;
+  --highlight-text-light: #a8530d; --highlight-soft-light: #fdeddf;
+}
+:is(:root, .highlight-swatch)[data-highlight=yellow] {
+  --highlight: #e2b45f;
+  --highlight-text-dark: #f0cf8e; --highlight-soft-dark: #3d3420;
+  --highlight-text-light: #805b19; --highlight-soft-light: #fff4d9;
+}
+:is(:root, .highlight-swatch)[data-highlight=green] {
+  --highlight: #3fbf7f;
+  --highlight-text-dark: #74dca6; --highlight-soft-dark: #1a3527;
+  --highlight-text-light: #287a51; --highlight-soft-light: #e0f5eb;
+}
+:is(:root, .highlight-swatch)[data-highlight=blue] {
+  --highlight: #4c9aff;
+  --highlight-text-dark: #8dbfff; --highlight-soft-dark: #1a2a40;
+  --highlight-text-light: #0064e5; --highlight-soft-light: #e2efff;
+}
+:is(:root, .highlight-swatch)[data-highlight=violet] {
+  --highlight: #9b7cff;
+  --highlight-text-dark: #bfaaff; --highlight-soft-dark: #2a2340;
+  --highlight-text-light: #7044ff; --highlight-soft-light: #efeaff;
+}
+:is(:root, .highlight-swatch)[data-highlight=white] {
+  --highlight: #ededed;
+  --highlight-text-dark: #ffffff; --highlight-soft-dark: #2c2c2c;
+  --highlight-text-light: #1a1a1a; --highlight-soft-light: #eeeeee;
+}
+:is(:root, .highlight-swatch)[data-highlight=salmon] {
+  --highlight: #f2937a;
+  --highlight-text-dark: #ffb3a0; --highlight-soft-dark: #3d2620;
+  --highlight-text-light: #ca3a14; --highlight-soft-light: #fdeeea;
+}
+:is(:root, .highlight-swatch)[data-highlight=apricot] {
+  --highlight: #f4b27e;
+  --highlight-text-dark: #ffcaa0; --highlight-soft-dark: #3d2d20;
+  --highlight-text-light: #b0560f; --highlight-soft-light: #fdf3ea;
+}
+:is(:root, .highlight-swatch)[data-highlight=butter] {
+  --highlight: #ead08a;
+  --highlight-text-dark: #f5e2ae; --highlight-soft-dark: #3a3422;
+  --highlight-text-light: #8a6b19; --highlight-soft-light: #fcf7ec;
+}
+:is(:root, .highlight-swatch)[data-highlight=sage] {
+  --highlight: #9fd0b5;
+  --highlight-text-dark: #c2e6d2; --highlight-soft-dark: #24342c;
+  --highlight-text-light: #3c7b58; --highlight-soft-light: #f0f7f3;
+}
+:is(:root, .highlight-swatch)[data-highlight=sky] {
+  --highlight: #a3c6f0;
+  --highlight-text-dark: #c6dcf7; --highlight-soft-dark: #232f3c;
+  --highlight-text-light: #2270ce; --highlight-soft-light: #f0f6fd;
+}
+:is(:root, .highlight-swatch)[data-highlight=lavender] {
+  --highlight: #bfaef0;
+  --highlight-text-dark: #d8ccf7; --highlight-soft-dark: #2d2840;
+  --highlight-text-light: #7854df; --highlight-soft-light: #f5f2fd;
+}
+/* Keep an error distinguishable when notifications use a warm hue. */
+:root:is([data-highlight=red], [data-highlight=orange], [data-highlight=salmon], [data-highlight=apricot]) {
+  :is(.health-link.red, .one-line-state:not(.quiet) a) { color: var(--alert); }
+  :is(.health-link.red, .one-line-state:not(.quiet) a)::before { content: "⚠\fe0e\00a0"; }
+}
+
 /* Notebook card hues from item 1028. The sheet follows its look and the full page follows its theme. */
 :is(.deck-card.deck-tinted,.notebook-palette[aria-label="This card"] .notebook-swatch).agent-green{--notebook-dark-fill:#0d2319;--notebook-dark-edge:#1b3a2b;--notebook-dark-hover:#12281e;--notebook-light-fill:#ecf3e2;--notebook-light-edge:#cedfc7;--notebook-light-hover:#e7eedd}
 :is(.deck-card.deck-tinted,.notebook-palette[aria-label="This card"] .notebook-swatch).agent-blue{--notebook-dark-fill:#0d202e;--notebook-dark-edge:#1a364a;--notebook-dark-hover:#122533;--notebook-light-fill:#ecf1f1;--notebook-light-edge:#cddce3;--notebook-light-hover:#e7ecec}
@@ -161,8 +436,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 :root[data-look=paper][data-light-colour=darker] :is(.notebook-reading-words,.notebook-reading-source){--light-words:var(--notebook-paper-ink)}
 :root[data-light-colour] :is(.message-card,.message-pane,.notebook-reading-words,.dossier-cover){--pointer-lit-field:var(--light-field)}
 :root[data-light-colour] :is(.message-card.own-message,.message-pane.own-message-pane){--pointer-lit-field:var(--light-own-field,var(--light-field))}
-:root[data-agent-colors=vivid][data-light-colour=darker] :is(.message-card.agent-card,.message-card.person-card,.message-pane.agent-pane,.message-pane.person-pane),
-:root[data-agent-colors=vivid][data-light-colour=darker] .reply-stack[data-color=agent] > .dossier-cover{--pointer-lit-field:var(--agent-deep,var(--light-field))}
+:root[data-agent-colors=vivid][data-light-colour=darker] :is(.message-card.agent-card,.message-card.person-card,.message-pane.agent-pane,.message-pane.person-pane){--pointer-lit-field:var(--agent-deep,var(--light-field))}
+:root[data-agent-colors=vivid][data-light-colour=darker] :is(.dossier-cover, #reader-cover > .dossier-cover){--pointer-lit-field:#1a1d1e;--cover-light-ring:#8d9896}
 
 /* Type (item 480). Only Editorial text can request the bundled Newsreader faces. */
 /* Newsreader by Production Type, SIL Open Font License 1.1.

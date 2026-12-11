@@ -901,11 +901,14 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
   const pop = tools.querySelector(':scope > .message-pop-out');
-  if (sheet && state.on?.openCover && !state.only) {
+  const open = sheet && state.on?.openCover ? button => state.on.openCover(sheet, button)
+    : !sheet && original && state.on?.canOpenLoadedDossier?.(stack.dossier)
+      ? button => state.on.openLoadedDossier(stack.dossier, button) : null;
+  if (open && !state.only) {
     const button = pop ?? element(doc, 'button', 'stack-tool message-pop-out', '⧉');
     button.type = 'button';
     nameTool(button, 'Pop out dossier');
-    button.onclick = () => state.on.openCover(sheet, button);
+    button.onclick = () => open(button);
     if (!pop) tools.insertBefore(button, menu);
   } else pop?.remove();
   // On a phone, More provides the same Reply action as the title tools.
@@ -926,6 +929,8 @@ function paintFolderColor(section, stack, colorOf) {
   for (const name of AGENT_PALETTE) section.classList.toggle(`agent-${name}`, name === color);
   const shown = color === null ? '' : 'agent';
   if (section.dataset.color !== shown) section.dataset.color = shown;
+  if (color && stack.head?.author_kind === 'agent') section.dataset.agentTint = '';
+  else delete section.dataset.agentTint;
 }
 
 // Each drawn dossier's folder in the colour the reader now sees its first
@@ -980,6 +985,8 @@ function paintEchoColor(echo, colorOf) {
   const color = parent ? colorOf(parent) : null;
   for (const name of AGENT_PALETTE) echo.classList.toggle(`agent-${name}`, name === color);
   echo.dataset.color = color ? 'agent' : '';
+  if (color && parent.author_kind === 'agent') echo.dataset.agentTint = '';
+  else delete echo.dataset.agentTint;
 }
 
 function makeEchoButton(doc) {

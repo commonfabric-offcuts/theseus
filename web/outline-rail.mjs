@@ -717,7 +717,7 @@ export class OutlineRail {
       parts: { host, foldButton, more, retry, message, done, archived } };
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
-      storage: this.storage ?? doc.defaultView?.localStorage ?? null, doc, listen: this.listen });
+      storage: this.storage, doc, listen: this.listen });
     disclosure.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault(); event.stopPropagation();

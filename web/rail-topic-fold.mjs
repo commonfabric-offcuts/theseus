@@ -30,7 +30,7 @@ export class RailTopicFold {
     Object.assign(this, { area, host, footer, doc, win: doc?.defaultView });
     this.workspaceId = workspaceId ?? area.closest?.('.ol-outcome')?.dataset?.workspaceId ?? null;
     this.scopeSource = scope;
-    this.storage = storage ?? this.win?.localStorage ?? null;
+    this.storage = storage;
     this.frame = null; this.disposed = false; this.dirty = true;
     this.pointed = false; this.owed = false; this.visibleIds = null;
     this.foldedNodes = new Set();
