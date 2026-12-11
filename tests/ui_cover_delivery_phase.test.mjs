@@ -92,3 +92,37 @@ test('phase follows persisted evidence, and tracking reads its checkpoint withou
   assert.equal(find(tracking, 'cover-next')[0].text, 'next 4:00 PM');
   assert.equal(find(sheet({ ...working, birth: { nature: 'none' } }), 'cover-phase').length, 0);
 });
+
+test('an answered preview keeps its own link and links the acceptance to the answer or Ask', () => {
+  const cases = [
+    [{ message_id: 'm-answer', option: 'Build it as shown' }, 'done · your answer “Build it as shown”', 'm-answer'],
+    [{ ask_id: 'm-ask', thumb: true }, 'done · your 👍 on the question', 'm-ask'],
+    [{ message_id: 'm-answer' }, 'done · your reply', 'm-answer'],
+    [{ message_id: 'm-stale', stale: true }, 'done · you closed the question', 'm-stale'],
+  ];
+  for (const [evidence, words, target] of cases) {
+    const done = { by: 'owner', how: 'answer', at_ms: 1, ...evidence };
+    const view = sheet({ ...base, owner_name: 'Tony', payload: { ...proposal, done } });
+    const accepted = find(view, 'cover-payload-accepted')[0];
+    assert.ok(accepted.text.includes(words), accepted.text);
+    assert.equal(accepted.href, '?topic=t&message=' + target);
+    assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
+  }
+});
+
+test('a shipped preview keeps a separate answer link beside the release', () => {
+  const payload = {
+    ...proposal,
+    done: { by: 'owner', how: 'answer', message_id: 'm-answer', option: 'Second' },
+    shipment: { how: 'release', release: 9, topic_id: 'releases', message_id: 'm-live' },
+  };
+  const view = sheet({ ...base, owner_name: 'Tony', payload });
+  const [release, answer] = find(view, 'cover-payload-accepted');
+  assert.match(release.text, /Live in Release 9/);
+  assert.equal(release.href, '?topic=releases&message=m-live');
+  assert.match(answer.text, /done · your answer “Second”/);
+  assert.equal(answer.href, '?topic=t&message=m-answer');
+  assert.match(find(view, 'cover-shipped-answer')[0]?.text ?? '', /^·\s*done · your answer/);
+  assert.equal(find(view, 'cover-payload-acceptance')[0].text.match(/Live in Release 9\s*·\s*done/g)?.length, 1);
+  assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
+});
