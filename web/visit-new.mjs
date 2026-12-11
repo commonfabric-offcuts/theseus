@@ -34,5 +34,9 @@ export function paintVisitNew(entry, host, marked) {
   if (!marked || !host) { previous?.remove(); return; }
   const label = previous ?? host.ownerDocument.createElement('span');
   if (!previous) { label.className = 'message-visit-new'; label.textContent = 'new'; }
-  if (label.parentElement !== host) host.append(label);
+  const update = host.querySelector?.(':scope > .message-update') ?? null;
+  if (update ? (label.parentElement !== host || label.nextSibling !== update) : label.parentElement !== host) {
+    if (update && host.insertBefore) host.insertBefore(label, update);
+    else host.append(label);
+  }
 }
