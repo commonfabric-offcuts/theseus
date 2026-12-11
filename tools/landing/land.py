@@ -36,6 +36,7 @@ if GROUP_ORDINARY:
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
 group_offer = None
+review_snapshot = None
 
 def now(): return datetime.datetime.now().astimezone().isoformat()
 def save(name, data): (OUT/name).write_text(json.dumps(data, indent=2)+'\n')
@@ -74,7 +75,7 @@ def require_free_group_gate(observed):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
 
 def before_merge(attempt):
-    global pair_offer_message, group_offer
+    global pair_offer_message, group_offer, review_snapshot
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
@@ -110,6 +111,8 @@ def before_merge(attempt):
     if PAIRED_ORDINARY:
         pair_offer_message = observed['piece']['landing_offer']['message_id']
         return authority, pair_offer_message
+    if KIND == 'ordinary' and len(ITEMS) == 1:
+        review_snapshot = {'file': receipt, 'sha256': hashlib.sha256((OUT / receipt).read_bytes()).hexdigest()}
     return authority
 
 def stage(name, argv):
@@ -447,6 +450,8 @@ try:
         deploy_start = {'at': now(), 'release': RELEASE, 'merge': merge, 'source': SOURCE, 'base': BASE, 'tree': TREE}
         if GROUP_ORDINARY:
             deploy_start['attempt'] = str(attempt_dir)
+        if review_snapshot is not None:
+            deploy_start['review_snapshot'] = review_snapshot
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)

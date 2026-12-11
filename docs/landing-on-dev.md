@@ -168,7 +168,10 @@ group's tree from both approved sources.
 
 When a single ordinary carry has merge conflicts, publication uses the
 saved pre-merge landing offer and its Audit verdict at the recorded message
-revision. Keep `SPEC.json`'s `review` on that offer's Audit message so the
+revision. The deployment start receipt names the offer snapshot and its SHA-256
+from the attempt that merged, including a verified retry. For older landings
+verify the saved pre-merge or pre-retry evidence. Keep `SPEC.json`'s
+`review` on that offer's Audit message so the
 deployment's train record names the same review. A Ship verdict for the
 exact carry is sufficient. If the verdict names the original frozen source,
 record that auditor's separate exact-carry approval in `SPEC.json` as

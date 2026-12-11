@@ -26,6 +26,8 @@ SHA = re.compile(r'[0-9a-f]{40}')
 CARRY_APPROVAL = re.compile(
     r'Approved the exact carry resolution for item (?P<item>[1-9][0-9]*), [^\n]+?, at '
     r'`(?P<carry>[0-9a-f]{40})`, tree `(?P<tree>[0-9a-f]{40})`, on verified Release [1-9][0-9]*\.')
+PREMERGE = 'ITEM-STAGE-PREMERGE.json'
+PRERETRY = 'ITEM-STAGE-PRERETRY.json'
 SERVICE_TIMER = re.compile(r'launchctl|launchd|\.plist|crontab|setInterval|threading\.Timer|'
                            r'[Dd]aemon|subprocess\.Popen|\bPopen\(|os\.system')
 
@@ -173,18 +175,40 @@ def read_single_review(recorder, topic, audit, deployed_ms, reason):
             and isinstance(message.get('author'), str) and message['author']
             and type(sent) is int and 0 < sent <= deployed_ms
             and (edited is None if revision == 1 else type(edited) is int and sent <= edited <= deployed_ms)
-            and not (message.get('withheld') or message.get('removal') or message.get('whisper')), reason)
+            and not (message.get('withheld') or message.get('removal') or message.get('withdrawal')
+                     or message.get('whisper')), reason)
     return message
 
 
-def check_single_reviewed_resolution(live, folder, recorder, record, spec, rows, frozen):
+def single_review_snapshot(folder, start, reason):
+    if start is not None and 'review_snapshot' in start:
+        selected = start['review_snapshot']
+        require(isinstance(selected, dict) and set(selected) == {'file', 'sha256'}
+                and selected['file'] in (PREMERGE, PRERETRY), reason)
+        try:
+            with regular_file(folder / selected['file']) as source:
+                raw = source.read()
+        except FileNotFoundError as error:
+            raise Refused(reason) from error
+        require(hashlib.sha256(raw).hexdigest() == selected['sha256'], reason)
+        return json.loads(raw)
+    try:
+        return read_json(folder / PRERETRY)
+    except FileNotFoundError:
+        try:
+            return read_json(folder / PREMERGE)
+        except FileNotFoundError as error:
+            raise Refused(reason) from error
+
+
+def check_single_reviewed_resolution(live, folder, recorder, record, spec, rows, frozen, start):
     number, = spec['items']
     base, carry, tree = spec['base'], spec['source'], spec['tree']
     topic = spec.get('topic')
     deployed_ms = record.get('deployed_ms')
     reason = 'The conflict in item %s needs Audit approval of its exact carry' % number
     train = (record.get('measurements') or {}).get('train') or {}
-    require(spec.get('kind') == train.get('kind') == 'ordinary'
+    require(spec.get('kind', 'ordinary') == train.get('kind') == 'ordinary'
             and train.get('items') == rows and train.get('merge_commit') == record['commit']
             and train.get('merged_tree') == tree and record['previous'] == base
             and spec.get('review_head') == frozen and isinstance(topic, str) and topic
@@ -194,14 +218,7 @@ def check_single_reviewed_resolution(live, folder, recorder, record, spec, rows,
             and git(live, 'rev-parse', carry + '^@').decode().splitlines() == [frozen, base]
             and ref(live, carry + '^{tree}') == tree, reason)
 
-    retry = folder / 'ITEM-STAGE-PRERETRY.json'
-    try:
-        premerge = read_json(retry)
-    except FileNotFoundError:
-        try:
-            premerge = read_json(folder / 'ITEM-STAGE-PREMERGE.json')
-        except FileNotFoundError as error:
-            raise Refused(reason) from error
+    premerge = single_review_snapshot(folder, start, reason)
     require(isinstance(premerge, dict) and isinstance(premerge.get('item'), dict), reason)
     observed = premerge['item']
     require(isinstance(observed.get('piece'), dict), reason)
@@ -245,7 +262,7 @@ def check_single_reviewed_resolution(live, folder, recorder, record, spec, rows,
     return saved
 
 
-def check_approved_tree(live, folder, spec, rows, original, recorder, record):
+def check_approved_tree(live, folder, spec, rows, original, recorder, record, *, start=None):
     base, source, tree = spec['base'], spec['source'], spec['tree']
     if 'startup_archive' in spec:
         require('source_piece_ids' not in spec and spec.get('kind', 'ordinary') == 'ordinary'
@@ -263,10 +280,10 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
             try:
                 expected = clean_merge(base, original)
             except subprocess.CalledProcessError as error:
-                if error.returncode != 1 or len(spec['items']) != 1 or spec.get('kind') != 'ordinary':
+                if error.returncode != 1 or len(spec['items']) != 1 or spec.get('kind', 'ordinary') != 'ordinary':
                     raise
                 return {'carry_review': check_single_reviewed_resolution(
-                    live, folder, recorder, record, spec, rows, original)}
+                    live, folder, recorder, record, spec, rows, original, start)}
             require(expected == tree, 'The carry changes more than the approved source')
             return
         packet = read_json(folder / 'GROUP-PREMERGE.json')
@@ -341,7 +358,7 @@ def verify(settings, folder, item, release):
     for head in dict.fromkeys(approved):
         require(isinstance(head, str) and SHA.fullmatch(head), 'The train has no exact approved head')
         git(live, 'merge-base', '--is-ancestor', head, merge)
-    tree_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record)
+    tree_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record, start=start)
 
     deployment = read_json(evidence / '10-verify.json')
     require((deployment.get('root_status'), deployment.get('cli_exit'), deployment.get('server_alive'),

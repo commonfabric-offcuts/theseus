@@ -313,6 +313,24 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.write(folder / 'ITEM-STAGE-PRERETRY.json', latest)
         self.assertEqual(self.verify(folder)['carry_review'], spec['carry_review'])
 
+    def test_single_publication_uses_the_snapshot_recorded_for_the_successful_merge(self):
+        folder, spec, stale = self.resolved_single()
+        premerge = folder / 'ITEM-STAGE-PREMERGE.json'
+        start_path = folder / 'DEPLOY-START.json'
+        start = json.loads(start_path.read_text())
+        start['review_snapshot'] = {
+            'file': premerge.name, 'sha256': hashlib.sha256(premerge.read_bytes()).hexdigest(),
+        }
+        self.write(start_path, start)
+        stale['item']['piece']['landing_offer']['audit']['revision'] = 2
+        self.write(folder / 'ITEM-STAGE-PRERETRY.json', stale)
+
+        self.assertEqual(self.verify(folder)['carry_review'], spec['carry_review'])
+
+        premerge.write_bytes(premerge.read_bytes() + b' ')
+        with self.assertRaisesRegex(verification.Refused, 'needs Audit approval of its exact carry'):
+            self.verify(folder)
+
     def test_single_resolution_refuses_missing_or_mismatched_exact_review(self):
         folder, spec, premerge = self.resolved_single()
         carry_review = spec['carry_review']
@@ -331,6 +349,7 @@ class VerifyPublishedRelease(unittest.TestCase):
         self.write(folder / 'SPEC.json', spec)
         review = self.messages['m-carry']
         for field, replacement in (('author', 'builder'), ('topic_id', 'another-topic'), ('whisper', True),
+                                   ('withdrawal', {'kind': 'withdrawn'}),
                                    ('edited_ms', 4001),
                                    ('body', review['body'].replace(spec['tree'], '1' * 40))):
             with self.subTest(review=field):
