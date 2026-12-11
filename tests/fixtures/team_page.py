@@ -640,6 +640,8 @@ def main():
                             case.committed(case.command("stack.cover",
                                 {"payload": {"text": text, "kind": "page", "message_id": pending}},
                                 {"message_id": pending}, {"cover_revision": pending_cover["cover_revision"]}, actor="owner"))
+                        if request.get("landing_note"):
+                            answer["note"] = case.post("An ordinary note")
                 elif request["method"] in ("for-you-paging", "for-you-paging-update"):
                     now = int(time.time() * 1000)
                     topic = "t-for-you-paging"

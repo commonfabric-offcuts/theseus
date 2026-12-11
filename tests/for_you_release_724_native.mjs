@@ -21,7 +21,7 @@ for (const { theme, engine, scheme, phone } of cases) {
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
-    const { item, preview, go } = await fixture.control({ method: 'dossier-wait-counts' });
+    const { item, preview, go, note } = await fixture.control({ method: 'dossier-wait-counts', landing_note: true });
     const page = await browser.newPage({ viewport: { width: phone ? 390 : 1280, height: 880 },
       colorScheme: scheme, hasTouch: phone, reducedMotion: 'reduce' });
     const errors = [];
@@ -40,7 +40,8 @@ for (const { theme, engine, scheme, phone } of cases) {
       else errors.push(error.message);
     });
     page.setDefaultTimeout(15000);
-    await loadDocument(() => page.goto(origin + '/?topic=t1'));
+    const landing = origin + '/?topic=t1&message=' + note + '&land=dossier';
+    await loadDocument(() => page.goto(landing));
     if (theme === 'Paper') await page.getByRole('button', { name: 'Paper', exact: true }).click();
     const press = target => phone ? target.tap() : target.click();
     const panel = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
@@ -120,9 +121,14 @@ for (const { theme, engine, scheme, phone } of cases) {
     await press(link);
     await page.locator('#messages .reply-stack[data-stack="' + preview + '"]').waitFor();
 
-    await loadDocument(() => page.goto(origin + '/?topic=t1'));
+    await loadDocument(() => page.goto(landing));
     await press(heading);
-    await ask.waitFor();
+    try {
+      await ask.waitFor();
+    } catch (error) {
+      throw new Error(JSON.stringify({ theme, url: page.url(), panel: await panel.allTextContents(),
+        heading: await heading.count(), errors }), { cause: error });
+    }
     const saved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
       response.request().postDataJSON()?.kind === 'for_you.release_ack');
     await press(release.getByRole('button', { name: 'OK', exact: true }));
