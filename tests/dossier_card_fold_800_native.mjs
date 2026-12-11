@@ -120,32 +120,32 @@ try {
           await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
           assert.ok((await geometry(middle)).overflow <= 1, id);
 
-          const newLast = await send('New last', first);
-          await page.locator(`#messages .message-card[data-id="${newLast}"][data-dossier-end]`).waitFor();
-          const formerEnd = await geometry(last);
-          assert.equal(formerEnd.endpoint, null, id);
-          assert.ok(formerEnd.overflow > 100, `${id}: the former end uses the middle-card cap`);
-          if (phone) assert.ok(formerEnd.height <= phoneCap + 2, JSON.stringify({ formerEnd, phoneCap }));
-
           const byline = header(middle), cue = card(middle).locator(':scope > .message-header-fold-glyph');
           await byline.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
           await cue.waitFor();
           await page.mouse.move(3, 3);
           const opacity = () => cue.evaluate(node => getComputedStyle(node).opacity);
           assert.equal(await opacity(), '0', id);
           await byline.hover({ position: { x: 28, y: 8 } });
-          await page.waitForFunction(message => {
-            const card = document.querySelector(`#messages .message-card[data-id="${message}"]`);
-            const cue = card?.querySelector(':scope > .message-header-fold-glyph');
-            return cue && getComputedStyle(cue).opacity === '0.55';
-          }, middle);
-          assert.equal(await opacity(), '0.55', JSON.stringify(await cue.evaluate(node => {
-            const header = node.parentElement.querySelector(':scope > .message-fold-header');
-            const box = header.getBoundingClientRect();
-            const hit = document.elementFromPoint(box.left + 28, box.top + 8);
-            return { clear: node.hasAttribute('data-byline-clear'), hover: header.matches(':hover'),
-              hit: hit?.outerHTML.slice(0, 160), header: [box.left, box.top], display: getComputedStyle(node).display };
-          })));
+          try {
+            await page.waitForFunction(message => {
+              const card = document.querySelector(`#messages .message-card[data-id="${message}"]`);
+              const cue = card?.querySelector(':scope > .message-header-fold-glyph');
+              return cue && getComputedStyle(cue).opacity === '0.55';
+            }, middle, { timeout: 3000 });
+          } catch (error) {
+            await page.screenshot({ path: join(output, `${id}-hover-failure.png`) });
+            throw new Error(JSON.stringify(await cue.evaluate(node => {
+              const header = node.parentElement.querySelector(':scope > .message-fold-header');
+              const box = header.getBoundingClientRect();
+              const hit = document.elementFromPoint(box.left + 28, box.top + 8);
+              return { clear: node.hasAttribute('data-byline-clear'), hover: header.matches(':hover'),
+                hit: hit?.outerHTML.slice(0, 200), header: [box.left, box.top],
+                hoverPath: [...document.querySelectorAll(':hover')].map(element => element.className),
+                display: getComputedStyle(node).display, opacity: getComputedStyle(node).opacity };
+            })), { cause: error });
+          }
           assert.match(await byline.locator('.author-name').textContent(), /^Al$/, id);
           const bar = page.getByRole('toolbar', { name: 'This message' });
           await bar.waitFor();
@@ -205,6 +205,13 @@ try {
           await page.locator('.message-menu-list [data-menu-label="Fold"]').click();
           await folded.waitFor();
 
+          const newLast = await send('New last', first);
+          await page.locator(`#messages .message-card[data-id="${newLast}"][data-dossier-end]`).waitFor();
+          const formerEnd = await geometry(last);
+          assert.equal(formerEnd.endpoint, null, id);
+          assert.ok(formerEnd.overflow > 100, `${id}: the former end uses the middle-card cap`);
+          if (phone) assert.ok(formerEnd.height <= phoneCap + 2, JSON.stringify({ formerEnd, phoneCap }));
+
           const bylineTopic = `${topic}-byline`;
           await fixture.control({ method: 'navigation_topics', topics: [{ id: bylineTopic, title: 'Delegated workshop reply' }] });
           const otherRoot = await send('Delegation test', null, bylineTopic);
@@ -232,7 +239,8 @@ try {
           await page.screenshot({ path: join(output, `${id}-long-byline.png`) });
           assert.deepEqual(errors, [], id);
           observations.push({ id, pending, formerEnd, shown, longBylineClear: true, resize: true,
-            replySourceWhole: true, middleExpanded: true, reducedMotion: true, headerFold: true, menuFold: true, keyboardFold: true });
+            endForegroundRetry: true, replySourceWhole: true, middleExpanded: true,
+            reducedMotion: true, headerFold: true, menuFold: true, keyboardFold: true });
           console.log(id, 'passed');
         } finally {
           for (const release of releases.values()) release();
