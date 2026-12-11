@@ -2,6 +2,7 @@ import { cardImages, paintCardImages } from './card-images.mjs';
 
 const sheets = new WeakSet();
 const layoutStyle = 'designed-card-layouts-826.css';
+const frameStyle = 'link[rel~="stylesheet"][href$="/designed-card.css"]';
 const svgNamespace = 'http://www.w3.org/2000/svg';
 let inkFilterId = 0;
 const pressDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
@@ -22,7 +23,9 @@ function layout(doc, family) {
     if (!supplied) {
       const stylesheet = doc.createElement('link');
       stylesheet.rel = 'stylesheet';
-      stylesheet.href = new URL(layoutStyle, import.meta.url).href;
+      const frame = doc.querySelector(frameStyle) ?? globalThis.document?.querySelector(frameStyle);
+      const base = frame?.href || globalThis.document?.baseURI || doc.baseURI;
+      stylesheet.href = URL.canParse(layoutStyle, base) ? new URL(layoutStyle, base).href : layoutStyle;
       doc.head.append(stylesheet);
     }
     sheets.add(doc);

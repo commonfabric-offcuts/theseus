@@ -178,7 +178,9 @@ try {
           const [, swiss] = additionalCardFamilies(color => color).find(([family]) => family === 'swiss');
           const old = document.implementation.createHTMLDocument('Old shell');
           const bare = document.implementation.createHTMLDocument('No shell');
-          old.head.append(original.cloneNode());
+          const frame = original.cloneNode();
+          frame.href = original.href;
+          old.head.append(frame);
           const item = { attachments: [] }, copy = { words: () => [], links: () => [] };
           return [old, bare].map(doc => {
             doc.body.append(swiss.draw(doc, item, { title: 'Field notes', copy }));
