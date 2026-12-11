@@ -525,6 +525,7 @@ def main():
                                     "actor_id": "owner", "text": "One local wait", "options": ["Ready", "Later"],
                                     "default": "Later", "reason": None,
                                 }]})
+                        if request.get("pop_last_local") or request.get("external_release_source"):
                             answer["note"] = case.post("An ordinary note", ms=now + 1, topic=other_topic,
                                 divergence_reason="A separate local note.")
                     else:

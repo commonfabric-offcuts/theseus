@@ -66,7 +66,7 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
         const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true,
           external_release_source: true });
-        await open(seed.other_topic, 'for-you-build');
+        await open(seed.other_topic + '&message=' + seed.note + '&land=dossier', 'for-you-build');
         await page.getByRole('button', { name: 'For you: 1 release notice elsewhere', exact: true }).waitFor();
         assert.equal(await chip.textContent().then(words => words.trim().endsWith('For you')), true);
         assert.equal(await chip.getAttribute('data-waits'), null);

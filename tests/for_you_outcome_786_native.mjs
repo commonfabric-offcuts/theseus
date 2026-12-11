@@ -59,7 +59,11 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
       await open('/?topic=' + seed.other_topic + (seed.note ? '&message=' + seed.note + '&land=dossier' : ''));
       if (externalSource) {
         const notice = panel.locator(`[data-release-item="${seed.item}"]`);
-        await title.getByText('— Nothing here needs you', { exact: true }).waitFor();
+        try {
+          await title.getByText('— Nothing here needs you', { exact: true }).waitFor();
+        } catch (error) {
+          throw new Error(JSON.stringify({ url: page.url(), panel: await panel.allTextContents(), reads, errors }), { cause: error });
+        }
         await title.click();
         await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
         assert.equal(await notice.count(), 0);
