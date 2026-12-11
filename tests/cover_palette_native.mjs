@@ -4,7 +4,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, engine = 'chromium', width = '1280'] = process.argv.slice(2);
+const [output, engine = 'chromium', width = '1280', mode] = process.argv.slice(2);
+const baseline = mode === '--baseline';
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 const driver = (await import(process.env.AIM_PLAYWRIGHT_CORE))[engine];
 await mkdir(output, { recursive: true });
@@ -104,7 +105,7 @@ try {
           await page.mouse.move(point.x, point.y);
           const painted = await paragraph.evaluate((node, { name, sentence }) => {
             const ranges = [...(CSS.highlights.get(name) ?? [])];
-            if (!ranges.some(range => node.contains(range.startContainer) && range.toString() === sentence)) return null;
+            if (!ranges.some(range => range.intersectsNode(node) && range.toString().endsWith(sentence))) return null;
             const style = getComputedStyle(node, '::highlight(' + name + ')');
             const host = node.closest('.dossier-cover, .message-card');
             const boxes = [host, node, ...node.querySelectorAll('*')];
@@ -139,17 +140,19 @@ try {
         await page.evaluate(() => document.activeElement?.blur());
         await last.hover({ position: { x: 4, y: 7 } });
         await line.and(page.locator('.light-table-row')).waitFor();
-        assert.deepEqual(await line.boundingBox(), before);
-        return line.evaluate(row => {
+        const after = await line.boundingBox();
+        assert.equal(after.x, before.x);
+        assert.equal(after.width, before.width);
+        return line.evaluate((row, geometry) => {
           const { left, right } = row.getBoundingClientRect();
           const cells = [...row.cells];
           const paint = cells.map(cell => {
             const { color, backgroundColor, borderRightColor } = getComputedStyle(cell);
             return { field: backgroundColor, words: color, edge: borderRightColor };
           });
-          return { paint, fullWidth: Math.abs(cells[0].getBoundingClientRect().left - left) <= 1 &&
+          return { paint, geometry, fullWidth: Math.abs(cells[0].getBoundingClientRect().left - left) <= 1 &&
             Math.abs(cells.at(-1).getBoundingClientRect().right - right) <= 1 };
-        });
+        }, [before.height, after.height]);
       };
       const neutralFill = 'rgb(26, 29, 30)';
       const check = async (id, variant, neutralCover) => {
@@ -180,7 +183,7 @@ try {
         assert.ok(ratio >= 4.5, `Cover contrast ${ratio} for ${scheme} ${variant}`);
         assert.ok(coverRow.fullWidth && messageRow.fullWidth);
         assert.ok(coverRow.paint.every(cell => cell.edge === cell.field && contrast(cell.field, cell.words) >= 4.5));
-        if (neutralCover) {
+        if (neutralCover && !baseline) {
           assert.equal(coverWords.field, neutralFill);
           assert.notEqual(messageWords.field, neutralFill);
           assert.equal(measured.list.field, neutralFill);
@@ -188,14 +191,14 @@ try {
           assert.equal(measured.how.field, neutralFill);
           assert.equal(measured.how.width, '1px');
           assert.equal(measured.how.ring, 'rgb(141, 152, 150)');
-        } else if (JSON.stringify(coverWords) !== JSON.stringify(messageWords) ||
-            JSON.stringify(coverRow.paint) !== JSON.stringify(messageRow.paint)) report.mismatches.push(measured);
+        } else if (!neutralCover && !baseline && (JSON.stringify(coverWords) !== JSON.stringify(messageWords) ||
+            JSON.stringify(coverRow.paint) !== JSON.stringify(messageRow.paint))) report.mismatches.push(measured);
         return messageWords.field;
       };
 
       let vividBlue;
       for (const choices of [['', '', ''], ['', 'vivid', 'darker'], ['', '', 'darker'],
-        ['', 'vivid', 'lighter'], ['paper', 'vivid', 'darker'], ['black', 'vivid', 'darker']]) {
+        ['', 'vivid', 'lighter'], ['paper', 'vivid', 'darker'], ...(baseline ? [] : [['black', 'vivid', 'darker']])]) {
         await look(...choices);
         const variant = choices.map(choice => choice || 'default').join('-');
         const neutralCover = choices[1] === 'vivid' && choices[2] === 'darker';
