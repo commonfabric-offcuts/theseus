@@ -45,13 +45,32 @@ def sent_to_person(reader, *, message="m", root=None, creator=None):
     if creator is None:
         creator = f"(SELECT creator_id FROM topics WHERE id={message}.topic_id)"
     if root is None:
-        root_author = (f"dossier_author({reader},{message}.id,(SELECT value FROM metadata WHERE key='commit_seq'))"
-                       f"={reader}")
+        joined = (
+            "EXISTS (SELECT 1 FROM message_acts a "
+            f"WHERE a.message_id={message}.id AND a.kind='join' AND a.owner='')"
+        )
+        plain_parent = (
+            "EXISTS (SELECT 1 FROM messages p "
+            f"WHERE p.id={message}.reply_to AND p.reply_to IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM message_acts a "
+            "WHERE a.message_id=p.id AND a.kind='join' AND a.owner=''))"
+        )
+        # A top-level message from another person cannot be rooted in the
+        # reader's dossier unless it joined one. A direct reply to somebody
+        # else's unjoined top-level message has the same answer. A reply to
+        # the reader was already counted by the earlier parent-author test.
+        root_author = (
+            f"CASE WHEN ({message}.reply_to IS NULL OR {plain_parent}) AND NOT {joined} "
+            "THEN 0 ELSE "
+            f"dossier_author({reader},{message}.id,(SELECT value FROM metadata WHERE key='commit_seq'))"
+            f"={reader} END"
+        )
     else:
         root_author = f"EXISTS (SELECT 1 FROM messages r WHERE r.id={root} AND r.author_id={reader})"
     return (
         f"(CASE WHEN {message}.author_id={reader} THEN 0 "
-        f"WHEN EXISTS (SELECT 1 FROM message_addressees a WHERE a.topic_id={message}.topic_id "
+        f"WHEN {message}.addressees<>'[]' AND EXISTS "
+        f"(SELECT 1 FROM message_addressees a WHERE a.topic_id={message}.topic_id "
         f"AND a.actor_id={reader} AND a.seq={message}.seq) THEN 1 "
         f"WHEN EXISTS (SELECT 1 FROM messages p WHERE p.id={message}.reply_to AND p.author_id={reader}) THEN 1 "
         f"WHEN {message}.addressees<>'[]' THEN 0 "
