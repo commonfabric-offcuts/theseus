@@ -81,6 +81,7 @@
   .ol-topics :is(.topic-list,#topics) a.nav-item:has(.topic-state:not(.mine)){padding-right:6.4rem}
   .ol-topics :is(.topic-list,#topics) a.nav-item:has(.topic-state[data-state=waiting]:not(.mine)){padding-right:1.9rem}
   .ol-topics :is(.topic-list,#topics) a.nav-item:has(.topic-state[data-state=waiting]:not(.mine)):has(.unread-count){padding-right:3.1rem}
+  .ol-topics button.ol-topic-more{margin:0;padding:0 .4rem 0 1.05rem;border-radius:.35rem}
   /* Starred dossiers and Notebook pages under their topic: one line each, a step in from the topic's title. */
   .ol-dossiers{margin:0 0 .1rem 1.15rem}
   .ol-dossiers:empty{margin-bottom:0}
