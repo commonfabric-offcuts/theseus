@@ -5471,10 +5471,10 @@ function cardDesignChoices(item, anchor) {
           document.querySelector('.card-redesign[open]')) return;
       if (revisionOf(latest) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
       const name = shown.acts?.name?.text;
+      // Feed freshness can advance its design revision while this picker is open.
       openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
         title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
-      // Feed freshness can advance its design revision while this picker is open.
-      design => changeCardDesign(copy, design));
+        design => changeCardDesign(copy, design));
     }) },
     { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(removalSource, null)) },
   ];
@@ -5492,12 +5492,17 @@ async function changeCardDesign(item, design) {
     const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
       kind: 'message.design', target: { message_id: id }, args: { design },
       expected: { design_revision: item.design_revision, authority: designAuthority() } };
-    write = { envelope, busy: false };
+    write = { envelope, wordRevision: design ? revisionOf(item) : null, busy: false };
     designWrites.set(key, write);
   }
   const { envelope } = write;
   const sameSession = () => api === client && key === designWriteKey(id);
-  const current = () => sameSession() && same(envelope.expected.authority, designAuthority());
+  const sameAuthority = () => sameSession() && same(envelope.expected.authority, designAuthority());
+  const visibleWordRevision = () => {
+    const shown = topic?.id === item.topic_id && feedMessages().get(id);
+    return shown ? revisionOf(shown) : null;
+  };
+  const current = () => sameAuthority() && (write.wordRevision === null || visibleWordRevision() === write.wordRevision);
   if (!same(envelope.args.design, design)) throw Error('The earlier design change is unconfirmed. Retry it from the card menu.');
   if (write.busy) throw Error('The design change is still saving.');
   write.busy = true;
@@ -5510,11 +5515,12 @@ async function changeCardDesign(item, design) {
       if (receipt.operation_id !== envelope.operation_id) throw Error('The design change is still unconfirmed.');
       if (receipt.status === 'unknown' && receipt.recorded === false) {
         if (!current()) {
-          if (sameSession()) {
-            designWrites.delete(key);
-            throw Error('The earlier design change was not recorded. Open the card menu to start again.');
-          }
-          throw Error('The session changed while checking the design change.');
+          if (!sameSession()) throw Error('The session changed while checking the design change.');
+          if (sameAuthority() && visibleWordRevision() === null)
+            throw Error('Open the original card to retry the design change.');
+          designWrites.delete(key);
+          if (sameAuthority()) throw Error('The words changed. Open the card menu again.');
+          throw Error('The earlier design change was not recorded. Open the card menu to start again.');
         }
         receipt = null;
       }
