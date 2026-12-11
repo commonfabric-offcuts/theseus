@@ -3727,6 +3727,8 @@ function feedOf() {
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
+    canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
+    openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
@@ -8670,6 +8672,11 @@ async function initialize() {
         });
         feed.paintFoldedThumb(card, shown);
       },
+      starMessage: id => {
+        const item = feedMessages().get(id);
+        if (current() && item) feedOf().star(item);
+      },
+      messageStarred: item => Boolean(feedOf().actsOf(item.id, item).starred),
       foldMessage: (id, options) => {
         const item = feedMessages().get(id);
         if (current() && item) return feedOf().toggleFold(item, options);
@@ -10889,6 +10896,15 @@ async function openForYouWindow() {
       if (group !== undefined) target.group = group;
       const receipt = await pipelineSend('for_you.release_ack', target, {}, {}, operation);
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
+      return true;
+    },
+    checkAsk: async (askId, operation) => {
+      const receipt = await pipelineSend('for_you.check', { ask_id: askId }, {}, {}, operation);
+      if (receipt?.status !== 'committed') {
+        const error = Error(receipt?.error?.message ?? 'The Ask could not be checked.');
+        error.recorded = receipt?.recorded === true;
+        throw error;
+      }
       return true;
     },
     reply: async (item, host, opener) => {

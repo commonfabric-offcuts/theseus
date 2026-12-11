@@ -901,11 +901,14 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
   const pop = tools.querySelector(':scope > .message-pop-out');
-  if (sheet && state.on?.openCover && !state.only) {
+  const open = sheet && state.on?.openCover ? button => state.on.openCover(sheet, button)
+    : !sheet && original && state.on?.canOpenLoadedDossier?.(stack.dossier)
+      ? button => state.on.openLoadedDossier(stack.dossier, button) : null;
+  if (open && !state.only) {
     const button = pop ?? element(doc, 'button', 'stack-tool message-pop-out', '⧉');
     button.type = 'button';
     nameTool(button, 'Pop out dossier');
-    button.onclick = () => state.on.openCover(sheet, button);
+    button.onclick = () => open(button);
     if (!pop) tools.insertBefore(button, menu);
   } else pop?.remove();
   // On a phone, More provides the same Reply action as the title tools.

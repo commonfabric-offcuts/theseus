@@ -81,12 +81,12 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     const popMeta = await popButton.evaluate(btn => {
       const box = btn.getBoundingClientRect();
       const panelBox = btn.closest('.for-you-window').getBoundingClientRect();
-      const dismissBox = btn.parentElement.querySelector('.for-you-dismiss').getBoundingClientRect();
+      const cornerBox = btn.closest('.for-you-list-row').querySelector('.for-you-check-corner').getBoundingClientRect();
       return {
         text: btn.textContent,
         title: btn.title,
         aria: btn.getAttribute('aria-label'),
-        inside: box.width > 0 && box.left >= panelBox.left && box.right <= dismissBox.left + 1 && dismissBox.right <= panelBox.right,
+        inside: box.width > 0 && box.left >= panelBox.left && box.right <= panelBox.right && cornerBox.right <= panelBox.right + 1,
       };
     });
     assert.deepEqual(popMeta, {
