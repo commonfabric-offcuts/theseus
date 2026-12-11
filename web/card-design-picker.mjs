@@ -21,17 +21,14 @@ function button(doc, label, act) {
 }
 
 export class CardDesignPicker {
-  constructor({ toggle, panel, preview }) {
-    Object.assign(this, { toggle, panel, preview });
+  constructor({ toggle, panel, mobile, preview }) {
+    Object.assign(this, { toggle, panel, mobile, preview });
     const doc = panel.ownerDocument;
     this.storage = new Map();
     this.imageReads = new Map();
     try { this.local = doc.defaultView.localStorage; } catch {}
     this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
     this.wide.addEventListener('change', this.placePreview);
-    this.mobile = node(doc, 'div', 'design-picker-mobile');
-    this.mobile.hidden = true;
-    panel.before(this.mobile);
     this.large = this.previewSlot(doc);
     this.plain = node(doc, 'div', 'design-picker-plain');
     this.previewArt = node(doc, 'div', 'design-picker-current');
@@ -317,7 +314,7 @@ export class CardDesignPicker {
     if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
     this.toggle.removeEventListener('click', this.flip);
     this.wide.removeEventListener('change', this.placePreview);
-    this.mobile.remove();
+    this.mobile.replaceChildren();
     this.preview.replaceChildren();
     this.panel.replaceChildren();
   }

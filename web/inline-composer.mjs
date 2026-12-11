@@ -146,7 +146,8 @@ export class InlineComposer {
     // (aim.css), so it is never one more row of buttons.
     this.sheet = cardReply ? null : document.querySelector('#new-message-sheet');
     if (callbacks.designAuthor) this.designPicker = new CardDesignPicker({
-      toggle: this.$('design'), panel: this.$('design-options'), preview: document.querySelector('#inline-design-preview'),
+      toggle: this.$('design'), panel: this.$('design-options'), mobile: this.$('design-mobile'),
+      preview: document.querySelector('#inline-design-preview'),
     });
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
