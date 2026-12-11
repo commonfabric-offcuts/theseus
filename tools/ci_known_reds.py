@@ -17,10 +17,9 @@ import re
 import subprocess
 import sys
 
-# An absolute, script-relative import: the candidate working directory is not
-# on sys.path, including when invoked with python3 -I.
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
 from tools import ci_input_reads, known_reds, release_check
 
 NATIVE = known_reds.NATIVE

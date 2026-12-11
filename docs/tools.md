@@ -142,6 +142,11 @@ That harness writes two lines per case to the step's log: `{"case": NAME, "start
 
 Every step runs with its own `PYTHONPYCACHEPREFIX` and log. A step passes only when it exits 0 and its own report agrees: unittest's `OK` with at least one test, TAP's `# fail 0` and `# cancelled 0` with at least one test, or a harness results file with at least one case, every case passed and the browser closed. One failing step does not stop the others, so one run shows everything; it does fail the run (exit 1), unless every failure in it is a case the quarantine holds (`--quarantine-at`, below).
 
+The standalone release-check producer imports its helpers from `tools/` without adding the
+candidate checkout to Python's import path. It prepares the subprocess environment through
+`tools/release_check_host.py`, which uses the same lock names, scratch paths and ownership
+checks as the runtime. Candidate product and test modules run in the test subprocesses.
+
 A Python file partition may complete with zero tests (for example, an empty
 package initializer). It still reports `Ran 0 tests` / `OK`, timings and exact
 file coverage. The combined Python step requires every partition and at least
