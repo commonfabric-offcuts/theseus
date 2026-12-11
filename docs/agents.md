@@ -746,19 +746,25 @@ questions can each wait on their own replies in the same dossier.
 
 A marked open Ask appears in `checking`, with `root_id`, `topic_id`,
 `ask_id`, `question_id`, `title`, `text` and `checked_ms`. The other
-open waits in its dossier remain eligible for For you. `checking_count`
+open waits in its dossier remain eligible for For you. A Checking row also
+carries the original Ask's `sent_ms`. `checking_count`
 gives the total for the selected outcome scope, and
 `checking_next_cursor` is the `[checked_ms, source_seq]` value to pass as
 `checking_cursor` for the next page. Current-dossier and dismissed-cover
-exclusions apply to the main list. Release-only reads have an empty
-Checking list.
+exclusions apply to the main list. A confirmed Ask stays eligible while its
+dossier is current. Release-only reads have an empty Checking list.
 
 `for_you.uncheck` takes the same target and clears the reader’s marker.
+For you sends its displayed `question_id` as `expected.checking_question_id`.
+With that identity, Pull back clears only the matching unanswered check.
+The page reloads the list after the command so a newer check or confirmation
+appears in its current place.
 The original Ask can appear in For you again. Both receipts give the
 original `ask_id` and whether the operation `changed` Checking. A check
 receipt also gives the `question_id` and `checked_ms`. When the original asker answers the check in a direct public reply, the
 original Ask returns to the main list at the reply's position. Its `wait`
-carries `confirmed_ms` from the first answer. Further replies leave that
+carries `confirmed_ms` from the first answer. The age controls use that time
+for the four-hour and one-day thresholds. Further replies leave that
 position and time alone. A fresh check of the confirmed Ask, when it is
 the current For you row, posts a new question and replaces the marker in
 the same transaction. Silence keeps the original Ask in Checking; a

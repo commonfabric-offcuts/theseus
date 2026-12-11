@@ -199,6 +199,23 @@ test('781: Ask rows render <4h corner ✕, 4–24h outlined pill after Reply…,
   }
 });
 
+test('a confirmed Ask starts its age tiers at the confirmation', async t => {
+  const items = [4 * HOUR - 1, 4 * HOUR, DAY].map((age, index) => {
+    const item = makeAsk('confirmed-' + index, { sentMs: BASE_NOW - 3 * DAY, editedMs: BASE_NOW - 1 });
+    item.wait.confirmed_ms = BASE_NOW - age;
+    return item;
+  });
+  const env = setupEnv(items);
+  t.after(() => env.fy.dispose());
+  await env.fy.load();
+  const [fresh, outlined, yellow] = items.map(item => env.fy.rows.get(item.root_id).element);
+  assert.ok(fresh.querySelector('.for-you-check-corner'));
+  assert.equal(fresh.querySelector('.for-you-still-needed'), null);
+  assert.ok(outlined.querySelector('.for-you-still-needed:not(.for-you-still-needed-aged)'));
+  assert.equal(outlined.querySelector('.for-you-check-corner'), null);
+  assert.ok(yellow.querySelector('.for-you-still-needed-aged'));
+});
+
 test('781: all three age controls call for_you.check, show "✓ Asked <agent> if it\'s still needed" for 650 ms, collapse over 220 ms, and drop the count', async t => {
   const items = [
     makeAsk('a1', { sentMs: BASE_NOW - 10 * 60 * 1000, author: 'agent-a' }),
@@ -339,7 +356,7 @@ test('781: racing load() while for_you.check is in flight preserves receipt, ans
   let resolveCheck;
   env.setCheck(() => new Promise(r => { resolveCheck = r; }));
   const liveRow = env.fy.rows.get('root-a-race').element;
-  const checkPromise = liveRow.querySelector('.for-you-still-needed-aged').onclick();
+  const checkPromise = liveRow.querySelector('.for-you-check-corner').onclick();
   await new Promise(r => setImmediate(r));
   env.setAnswer({ count: 0, next_cursor: null, items: [] });
   await env.fy.load();
