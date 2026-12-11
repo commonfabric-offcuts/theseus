@@ -24,23 +24,28 @@ const paint = locator => locator.evaluate(node => {
   return [style.backgroundColor, style.color];
 });
 const viewport = width => ({ width, height: 844 });
-const open = async (page, url, phone) => {
-  await page.waitForFunction(() => !window.appearanceReads);
-  await page.goto(url);
-  await page.locator('body[data-ready=true]').waitFor();
-  if (phone) await page.locator('#rail-open').tap();
-};
-// Settle the fixture's in-flight reads before navigation so WebKit does not
-// report an aborted read from the previous page as a startup error.
-const trackReads = page => page.addInitScript(() => {
-  window.appearanceReads = 0;
-  const fetchPage = window.fetch;
-  window.fetch = async function (...args) {
-    window.appearanceReads += 1;
-    try { return await fetchPage.apply(this, args); }
-    finally { window.appearanceReads -= 1; }
+function navigation(page, origin, phone, errors, cancelledReads) {
+  let leaving = false;
+  page.on('pageerror', error => {
+    const message = error.stack?.split('\n')[0] ?? error.message;
+    // WebKit can surface an aborted fixture read as a CORS error while its
+    // document unloads. Retain the diagnostic and check active-page errors.
+    if (phone && leaving && message === `Fetch API cannot load ${origin}/api/view due to access control checks.`) {
+      cancelledReads.push(message);
+    } else errors.push(error.message);
+  });
+  return async (url, showRail = false) => {
+    leaving = true;
+    try {
+      await page.goto(url);
+      await page.locator('body[data-ready=true]').waitFor();
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(done)));
+    } finally {
+      leaving = false;
+    }
+    if (showRail) await page.locator('#rail-open').tap();
   };
-});
+}
 const installSample = (page) => page.evaluate(() => {
   const sample = document.createElement('div');
   sample.id = 'appearance-sample';
@@ -147,12 +152,12 @@ try {
         const page = await browser.newPage({ viewport: viewport(width), hasTouch: phone, colorScheme, reducedMotion: 'reduce' });
         const click = locator => phone ? locator.tap() : locator.click();
         const pageErrors = [];
+        const cancelledReads = [];
         const measurements = [];
-        report.push({ label, pageErrors, measurements });
-        page.on('pageerror', error => pageErrors.push(error.message));
+        report.push({ label, pageErrors, cancelledReads, measurements });
+        const open = navigation(page, origin, phone, pageErrors, cancelledReads);
         try {
-          await trackReads(page);
-          await open(page, url, phone);
+          await open(url, phone);
           await installSample(page);
           await select(page, 'look', 'black').waitFor({ timeout: 8000 });
           const initial = await measure(page);
@@ -260,7 +265,7 @@ try {
             await click(select(page, 'bench', bench));
             await click(select(page, 'look', 'black'));
             await click(select(page, 'highlight', 5));
-            await open(page, url, phone);
+            await open(url, phone);
             assert.equal(await select(page, 'look', 'black').getAttribute('aria-pressed'), 'true');
             assert.equal(await select(page, 'agentPills', 'grey').getAttribute('aria-pressed'), 'true');
             assert.equal(await select(page, 'agentCards', 'grey').getAttribute('aria-pressed'), 'true');
@@ -272,7 +277,7 @@ try {
           await click(select(page, 'look', 'black'));
           await click(select(page, 'agentCards', ''));
           if (phone) {
-            await open(page, origin + '/?workspace=w1', false);
+            await open(origin + '/?workspace=w1');
             const tabs = page.locator('#outcome-page .outcome-tabs');
             const topics = tabs.getByRole('tab', { name: /^Topics/ });
             const agents = tabs.getByRole('tab', { name: /^Agents/ });
@@ -284,7 +289,7 @@ try {
             await agents.tap();
             assert.deepEqual(await paint(agents), ['#ececec', '#000000'].map(rgb));
           }
-          await open(page, origin + '/?team=w1', false);
+          await open(origin + '/?team=w1');
           const builder = page.locator('#team-page [data-team-actor=agent-a]');
           const builderPill = builder.locator('.person-pill');
           await builderPill.waitFor();
@@ -301,19 +306,18 @@ try {
         const blocked = await browser.newPage({ viewport: viewport(width), hasTouch: phone, colorScheme });
         try {
           const blockedErrors = [];
-          blocked.on('pageerror', error => blockedErrors.push(error.message));
           report.at(-1).blockedErrors = blockedErrors;
-          await trackReads(blocked);
+          const open = navigation(blocked, origin, phone, blockedErrors, cancelledReads);
           await blocked.addInitScript(() => Object.defineProperty(window, 'localStorage', {
             get() { throw new DOMException('Storage disabled', 'SecurityError'); },
           }));
-          await open(blocked, url, phone);
+          await open(url, phone);
           for (const [key, value] of [['look', ''], ['agentPills', ''], ['agentCards', ''], ['highlight', '2']]) {
             assert.equal(await select(blocked, key, value).getAttribute('aria-pressed'), 'true');
           }
           await click(select(blocked, 'look', 'black'));
           assert.equal(await setting(blocked, 'bench').isVisible(), false);
-          await open(blocked, url, phone);
+          await open(url, phone);
           assert.equal(await select(blocked, 'look', '').getAttribute('aria-pressed'), 'true');
           assert.deepEqual(blockedErrors, []);
         } finally {
