@@ -164,7 +164,25 @@ after that marker resumes verification and cleanup without rerunning the hook.
 
 The publication attempt saves `RELEASE-VERIFICATION.json` with the bound release,
 the actual Git tree, and the approved ancestors. It reconstructs an ordinary
-group's tree from both approved sources. On current Live it checks the release
+group's tree from both approved sources.
+
+When a single ordinary carry has merge conflicts, publication uses the
+saved pre-merge landing offer and its Audit verdict at the recorded message
+revision. Keep `SPEC.json`'s `review` on that offer's Audit message so the
+deployment's train record names the same review. A Ship verdict for the
+exact carry is sufficient. If the verdict names the original frozen source,
+record that auditor's separate exact-carry approval in `SPEC.json` as
+`carry_review` with `message_id`, `revision`, `frozen_head`, `base`, `carry`,
+and `tree`. Release 670 used a separate approval beginning with the
+following line, with the full commit and tree hashes.
+
+    Approved the exact carry resolution for item 807, answer feedback, at `COMMIT`, tree `TREE`, on verified Release 669.
+
+The verifier checks the current revisions against Theseus, checks that the
+reviewed words predate deployment, and records the exact proof in
+`RELEASE-VERIFICATION.json`.
+
+On current Live it checks the release
 ref, clean checkout, runner Health, the served page's build stamp, and every
 versioned asset including startup modules. It records the static schedule
 activation findings from the released source. A later retry of an older

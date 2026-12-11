@@ -23,6 +23,9 @@ from release_group import verify_premerge_packet  # noqa: E402
 from released_evidence_archive import regular_file, sync_directory  # noqa: E402
 
 SHA = re.compile(r'[0-9a-f]{40}')
+CARRY_APPROVAL = re.compile(
+    r'Approved the exact carry resolution for item (?P<item>[1-9][0-9]*), [^\n]+?, at '
+    r'`(?P<carry>[0-9a-f]{40})`, tree `(?P<tree>[0-9a-f]{40})`, on verified Release [1-9][0-9]*\.')
 SERVICE_TIMER = re.compile(r'launchctl|launchd|\.plist|crontab|setInterval|threading\.Timer|'
                            r'[Dd]aemon|subprocess\.Popen|\bPopen\(|os\.system')
 
@@ -133,6 +136,11 @@ def check_activation(live, base, merge):
             'schedule_registrations': registered}
 
 
+def review_line(message):
+    return next((line.strip() for line in (message.get('body') or '').splitlines()
+                 if line.strip() and not line.lstrip().startswith('>')), '')
+
+
 def check_reviewed_resolution(live, recorder, record, spec, rows, row, member):
     reason = 'The conflict in item %s needs Audit approval of its exact carry' % member['number']
     train = (record.get('measurements') or {}).get('train') or {}
@@ -148,11 +156,93 @@ def check_reviewed_resolution(live, recorder, record, spec, rows, row, member):
     message = recorder.view('source', {'source_ref': {'kind': 'message', 'id': review_id}})
     require(message.get('revision') == revision and message.get('author_kind') == 'agent'
             and not (message.get('withheld') or message.get('removal') or message.get('whisper')), reason)
-    first = next((line.strip() for line in (message.get('body') or '').splitlines()
-                  if line.strip() and not line.lstrip().startswith('>')), '')
-    verdict = VERDICT.fullmatch(first)
+    verdict = VERDICT.fullmatch(review_line(message))
     require(verdict is not None and (verdict['status'].lower(), verdict['items'], verdict['head'].lower())
             == ('ship', str(member['number']), carry), reason)
+
+
+def read_single_review(recorder, topic, audit, deployed_ms, reason):
+    require(isinstance(audit, dict), reason)
+    message_id, revision = audit.get('message_id'), audit.get('revision')
+    require(isinstance(message_id, str) and message_id and type(revision) is int and revision > 0, reason)
+    target = {'kind': 'message', 'id': message_id}
+    message = recorder.view('source', {'source_ref': target})
+    sent, edited = message.get('sent_ms'), message.get('edited_ms')
+    require(message.get('source_ref') == target and message.get('topic_id') == topic
+            and message.get('revision') == revision and message.get('author_kind') == 'agent'
+            and isinstance(message.get('author'), str) and message['author']
+            and type(sent) is int and 0 < sent <= deployed_ms
+            and (edited is None if revision == 1 else type(edited) is int and sent <= edited <= deployed_ms)
+            and not (message.get('withheld') or message.get('removal') or message.get('whisper')), reason)
+    return message
+
+
+def check_single_reviewed_resolution(live, folder, recorder, record, spec, rows, frozen):
+    number, = spec['items']
+    base, carry, tree = spec['base'], spec['source'], spec['tree']
+    topic = spec.get('topic')
+    deployed_ms = record.get('deployed_ms')
+    reason = 'The conflict in item %s needs Audit approval of its exact carry' % number
+    train = (record.get('measurements') or {}).get('train') or {}
+    require(spec.get('kind') == train.get('kind') == 'ordinary'
+            and train.get('items') == rows and train.get('merge_commit') == record['commit']
+            and train.get('merged_tree') == tree and record['previous'] == base
+            and spec.get('review_head') == frozen and isinstance(topic, str) and topic
+            and type(deployed_ms) is int and deployed_ms > 0
+            and isinstance(spec.get('piece'), str) and spec['piece']
+            and rows == [{'item': number, 'approved_head': carry, 'review': spec.get('review')}]
+            and git(live, 'rev-parse', carry + '^@').decode().splitlines() == [frozen, base]
+            and ref(live, carry + '^{tree}') == tree, reason)
+
+    retry = folder / 'ITEM-STAGE-PRERETRY.json'
+    try:
+        premerge = read_json(retry)
+    except FileNotFoundError:
+        try:
+            premerge = read_json(folder / 'ITEM-STAGE-PREMERGE.json')
+        except FileNotFoundError as error:
+            raise Refused(reason) from error
+    require(isinstance(premerge, dict) and isinstance(premerge.get('item'), dict), reason)
+    observed = premerge['item']
+    require(isinstance(observed.get('piece'), dict), reason)
+    piece = observed['piece']
+    require(isinstance(piece.get('landing_offer'), dict), reason)
+    offer = piece['landing_offer']
+    require(isinstance(offer.get('audit'), dict), reason)
+    audit = offer['audit']
+    piece_topic, freeze = piece.get('topic'), piece.get('freeze')
+    require(premerge.get('instance_id') == recorder.binding['instance_id']
+            and observed.get('number') == number and piece.get('id') == spec.get('piece')
+            and piece.get('items') == [number] and isinstance(piece_topic, dict) and piece_topic.get('id') == topic
+            and isinstance(freeze, dict) and freeze.get('head_commit') == frozen
+            and (offer.get('status'), offer.get('item'), offer.get('head'), offer.get('base'))
+            == ('ready', number, carry, base) and audit.get('message_id') == rows[0]['review'], reason)
+
+    original = read_single_review(recorder, topic, audit, deployed_ms, reason)
+    approved = VERDICT.fullmatch(review_line(original))
+    require(approved is not None and (approved['status'].lower(), approved['items']) == ('ship', str(number))
+            and approved['head'].lower() in (frozen, carry), reason)
+    identity = {'frozen_head': frozen, 'base': base, 'carry': carry, 'tree': tree}
+    if 'carry_review' not in spec:
+        require(approved['head'].lower() == carry, reason)
+        return dict(identity, message_id=audit['message_id'], revision=audit['revision'])
+
+    # A separate exact resolution review can accompany the original Audit verdict,
+    # as for Release 670. Anchor its author to Audit in the pre-merge offer and
+    # its words to the exact carried commit and tree in the release record.
+    saved = spec['carry_review']
+    require(isinstance(saved, dict) and set(saved) == {*identity, 'message_id', 'revision'}
+            and all(saved.get(key) == value for key, value in identity.items()), reason)
+    review = read_single_review(recorder, topic, saved, deployed_ms, reason)
+    line = review_line(review)
+    verdict = VERDICT.fullmatch(line)
+    approval = CARRY_APPROVAL.fullmatch(line)
+    require(review['author'] == original['author'] and (
+        verdict is not None and (verdict['status'].lower(), verdict['items'], verdict['head'].lower())
+        == ('ship', str(number), carry)
+        or approval is not None and (approval['item'], approval['carry'], approval['tree'])
+        == (str(number), carry, tree)), reason)
+    return saved
 
 
 def check_approved_tree(live, folder, spec, rows, original, recorder, record):
@@ -170,7 +260,14 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
             return git(live, 'merge-tree', '--write-tree', left, right, env=env).decode().strip()
 
         if 'source_piece_ids' not in spec:
-            require(clean_merge(base, original) == tree, 'The carry changes more than the approved source')
+            try:
+                expected = clean_merge(base, original)
+            except subprocess.CalledProcessError as error:
+                if error.returncode != 1 or len(spec['items']) != 1 or spec.get('kind') != 'ordinary':
+                    raise
+                return {'carry_review': check_single_reviewed_resolution(
+                    live, folder, recorder, record, spec, rows, original)}
+            require(expected == tree, 'The carry changes more than the approved source')
             return
         packet = read_json(folder / 'GROUP-PREMERGE.json')
         comparison = packet['comparison']
@@ -244,7 +341,7 @@ def verify(settings, folder, item, release):
     for head in dict.fromkeys(approved):
         require(isinstance(head, str) and SHA.fullmatch(head), 'The train has no exact approved head')
         git(live, 'merge-base', '--is-ancestor', head, merge)
-    archive_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record)
+    tree_proof = check_approved_tree(live, folder, spec, rows, original, recorder, record)
 
     deployment = read_json(evidence / '10-verify.json')
     require((deployment.get('root_status'), deployment.get('cli_exit'), deployment.get('server_alive'),
@@ -266,8 +363,8 @@ def verify(settings, folder, item, release):
               'activation': check_activation(live, base, merge),
               'approved_heads': list(dict.fromkeys(approved)), 'runtime': runtime,
               'instance_id': recorder.binding['instance_id']}
-    if archive_proof:
-        result.update(archive_proof)
+    if tree_proof:
+        result.update(tree_proof)
     return result
 
 
