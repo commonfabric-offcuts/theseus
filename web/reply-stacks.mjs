@@ -43,6 +43,7 @@ import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
+import { dismissMenuIn } from './message-menu.mjs';
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
 const states = new WeakMap(), drawnIndexes = new WeakMap();
@@ -71,6 +72,7 @@ const foldedRows = new WeakMap();
 const earlierRows = new WeakMap();
 const foldHeaders = new WeakMap();
 const coverTools = new WeakMap();
+const replyToolFields = new WeakMap();
 const replyMarkers = new WeakMap();
 
 // Retiring a passive window releases layout references as well as card DOM.
@@ -776,24 +778,42 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
     kept = { key, node }; coverTools.set(tools, kept);
     if (focused) node?.querySelector('.cover-refresh-glyph')?.focus({ preventScroll: true });
   }
-  // Dossier settings still belong to the original; Reply belongs to the
-  // latest loaded message, including in a gathered stack (907).
+  // Dossier settings belong to the original. Without a usable Ask, Reply
+  // belongs to the latest loaded message, including in a gathered stack (907).
   const original = stack.id === stack.dossier;
   reply.disabled = false; menu.disabled = !original;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
-  const coverAsk = !state.only && sheet?.querySelector('.cover-ask-field');
-  const latestReply = { label: 'Reply to the latest message', glyph: 'reply', act: () => state.on?.reply?.(stack) };
-  const replyChoice = coverAsk ? { label: 'Ask about this dossier', glyph: latestReply.glyph, act: () => {
-    if (coverAsk.disabled || !coverAsk.isConnected) return;
+  const coverAsk = state.only ? null : sheet?.querySelector('.cover-ask-field');
+  const canAsk = () => coverAsk && !coverAsk.disabled && !coverAsk.hidden && !coverAsk.parentElement?.hidden;
+  const replyLabel = () => canAsk() ? 'Ask about this dossier' : 'Reply to the latest message';
+  const updateReplyLabel = () => {
+    const label = replyLabel();
+    if (reply.title !== label) dismissMenuIn(menu);
+    nameTool(reply, label);
+  };
+  const replyAction = () => {
+    if (!coverAsk?.isConnected || !canAsk()) return state.on?.reply?.(stack);
     if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
     else if (tools.parentElement?.dataset.compact === 'true') {
       setLevel(state, stack, 'open');
       state.on?.arrange?.();
     }
     coverAsk.focus();
-  } } : latestReply;
-  nameTool(reply, replyChoice.label); showGlyph(reply, replyChoice.glyph, doc);
-  reply.onclick = replyChoice.act;
+  };
+  updateReplyLabel(); showGlyph(reply, 'reply', doc);
+  reply.onclick = replyAction;
+  // The draft can become ready or its recipient can change between paints.
+  const observed = replyToolFields.get(reply);
+  if (observed?.field !== coverAsk) {
+    observed?.observer.disconnect();
+    replyToolFields.delete(reply);
+    if (coverAsk && doc.defaultView?.MutationObserver) {
+      const observer = new doc.defaultView.MutationObserver(updateReplyLabel);
+      observer.observe(coverAsk, { attributeFilter: ['disabled', 'hidden'] });
+      observer.observe(coverAsk.parentElement, { attributeFilter: ['hidden'] });
+      replyToolFields.set(reply, { field: coverAsk, observer });
+    }
+  }
   // Core sends where a dossier sits with its messages; a page from a Core without positions has nowhere to move it.
   const below = position?.below;
   const keepOnArchive = state.keepArchivedStarred && archivedStarred(state, stack);
@@ -817,7 +837,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [replyChoice,
+    state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: 'reply', act: replyAction },
       ...(position ? [{ label: aside.getAttribute('aria-label'), glyph: asideGlyph,
         keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
   };

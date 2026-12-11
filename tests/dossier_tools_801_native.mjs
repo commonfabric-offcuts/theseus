@@ -12,7 +12,7 @@ const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--f
 const { control, exit, errors } = fixtureControl(child);
 const results = [];
 try {
-  const { origin, agent } = await control({ method: 'ready' });
+  const { origin, agent, actor } = await control({ method: 'ready' });
   const topic = 'dossier-toolbar-801';
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop schedule' }] });
   const committed = receipt => (assert.equal(receipt.status, 'committed', JSON.stringify(receipt)), receipt.result);
@@ -26,6 +26,10 @@ try {
   const nested = await post('801-nested', agent, 'Room two now has a projector.', direct);
   const plain = await post('801-plain', 'person', 'Registration closes at noon.');
   const latest = await post('801-latest', agent, 'The registration desk will stay open until lunch.', plain);
+  const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
+  const ownLatest = await post('801-own-latest', agent, 'Print two extra copies for the presenters.', own);
+  committed(await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
+    message_id: own, operation_id: '801-own-cover', args: { nature: 'Build', stands: 'The handouts are ready.' } }));
   committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.cover',
     message_id: root, operation_id: '801-cover', args: { nature: 'Build', stands: 'The workshop is ready.' } }));
 
@@ -47,24 +51,78 @@ try {
       const pop = covered.getByRole('button', { name: 'Pop out dossier', exact: true });
       const close = page.getByRole('button', { name: 'Close (Esc)', exact: true });
       const focus = field => page.waitForFunction(element => document.activeElement === element, field);
-      const reply = async (id, label) => {
-        if (phone) {
-          const area = stack(id);
-          const card = area.locator('.message-card:visible').last();
+      const openMore = async id => {
+        const card = stack(id).locator('.message-card:visible').last();
+        if (!await card.evaluate(element => element.classList.contains('lit'))) {
           await card.locator('.message-author').tap();
           await card.and(page.locator('.lit')).waitFor();
-          await tools(id).getByRole('button', { name: 'More for this dossier' }).tap();
+        }
+        await tools(id).getByRole('button', { name: 'More for this dossier' }).tap();
+      };
+      const reply = async (id, label) => {
+        if (phone) {
+          await openMore(id);
           await page.getByRole('menuitem', { name: label, exact: true }).tap();
         } else {
-          await tools(id).locator('[data-tool=reply]').click();
+          await tools(id).getByRole('button', { name: label, exact: true }).click();
         }
       };
+      const ownSheet = page.locator(`[data-cover-window-source="${own}"]`);
+      const ownAsk = ownSheet.locator('.cover-ask-field:disabled');
+      const ownWriting = page.locator(`#reply-${ownLatest}-writing-body`);
+      await ownAsk.waitFor({ state: 'attached' });
+      assert.equal(await ownAsk.isVisible(), false);
+      const fallbackLabel = 'Reply to the latest message';
+      if (phone) {
+        await openMore(own);
+        const menu = page.getByRole('menu', { name: 'This message', exact: true });
+        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).waitFor();
+        assert.equal(await menu.getByRole('menuitem', { name: 'Ask about this dossier' }).count(), 0);
+        await menu.screenshot({ path: join(output, '390-self-cover-more.png') });
+        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).tap();
+      } else {
+        await reply(own, fallbackLabel);
+        await ownWriting.waitFor();
+        await stack(own).screenshot({ path: join(output, '1280-self-cover-reply.png') });
+      }
+      await ownWriting.waitFor();
+      await focus(await ownWriting.elementHandle());
+      await ownWriting.press('Escape');
+      await ownWriting.waitFor({ state: 'hidden' });
       await ask.waitFor();
       await reply(root, 'Ask about this dossier');
       assert.equal(await ask.evaluate(element => document.activeElement === element), true,
         'the dossier Reply puts focus in the cover Ask field');
       assert.equal(await page.locator(`#reply-${nested}-writing-body:visible`).count(), 0);
       await page.screenshot({ path: join(output, width + '-cover-ask.png') });
+      const currentAsk = page.locator(`[data-cover-window-source="${root}"] .cover-ask-field`);
+      const arrow = covered.locator('[data-tool=reply]');
+      const arrowLabel = label => page.waitForFunction(([id, label]) =>
+        document.querySelector(`.reply-stack[data-stack="${id}"] [data-tool=reply]`)?.title === label, [root, label]);
+      if (phone) {
+        await openMore(root);
+        const menu = page.getByRole('menu', { name: 'This message', exact: true });
+        await menu.getByRole('menuitem', { name: 'Ask about this dossier' }).waitFor();
+        await currentAsk.evaluate(field => { field.disabled = true; });
+        await menu.waitFor({ state: 'hidden' });
+        await openMore(root);
+        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).waitFor();
+        await currentAsk.evaluate(field => { field.disabled = false; });
+        await menu.waitFor({ state: 'hidden' });
+      } else {
+        // Press before the observer can repaint the old button title.
+        await arrow.evaluate((button, id) => {
+          document.querySelector(`[data-cover-window-source="${id}"] .cover-ask-field`).disabled = true;
+          button.click();
+        }, root);
+        const changedWriting = page.locator(`#reply-${nested}-writing-body`);
+        await changedWriting.waitFor();
+        await focus(await changedWriting.elementHandle());
+        await changedWriting.press('Escape');
+        await changedWriting.waitFor({ state: 'hidden' });
+        await currentAsk.evaluate(field => { field.disabled = false; });
+      }
+      await arrowLabel('Ask about this dossier');
       await reply(plain, 'Reply to the latest message');
       const writing = page.locator(`#reply-${latest}-writing-body`);
       await writing.waitFor();
@@ -135,7 +193,8 @@ try {
           assert.equal(await pop.evaluate(el => document.activeElement === el), true);
         }
       }
-      results.push({ width, ask: true, latest: true, coverlessPop: false, mixedInput: !phone });
+      results.push({ width, ask: true, latest: true, selfCoverLatest: true,
+        changingAsk: true, coverlessPop: false, mixedInput: !phone });
       await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
       console.log(width + ': dossier Reply and Pop out checks passed');
     } finally { await browser.close(); }
