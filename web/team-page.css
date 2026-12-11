@@ -1472,8 +1472,8 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     margin: 0;
     padding-inline: 4px;
     border-radius: 1rem;
-    background: #e2b45f;
-    color: #1b1404;
+    background: var(--highlight);
+    color: var(--highlight-ink, #1b1404);
     box-shadow: none;
     font-size: .72rem;
     font-weight: 650;
