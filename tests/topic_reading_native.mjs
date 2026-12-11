@@ -981,7 +981,7 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await p.evaluate(`(()=>{if(!navigator.clipboard)Object.defineProperty(navigator,'clipboard',{configurable:true,value:{}});Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{(window.copied??=[]).push(text)}});return true})()`);
       const problems = [];
       const look = async (width, id, state) => {
-        const want = ['thumb', 'yes', 'no', 'reply', 'more'];
+        const want = ['thumb', 'yes', 'no', 'reply', 'keep', 'more'];
         const at = await barNow(p, id), where = `${device} ${width} ${id === ids.long ? 'long' : 'short'} ask, ${state}`;
         if (!at) { problems.push(`${where}: no bar`); return; }
         const shown = at.buttons.map(b => b.act);

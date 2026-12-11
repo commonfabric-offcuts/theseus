@@ -44,6 +44,7 @@ import {renderMessagePalette} from './message-palette.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
+import { KEEP_DOSSIER } from './stack-menu-items.mjs';
 
 // How the page's last press was made, kept for the whole page past its moves
 // (in-place-navigation.mjs): the light a move makes afresh knows that a
@@ -88,8 +89,8 @@ export class MessageMenu {
   // navigate(): materialize waiting arrivals at a confirmed feed-key destination.
   // feedTop(): the top edge available below pinned topic controls.
   constructor({ host, cardLayer = null, feedTop = () => 0, item, viewer, kind, reply, inlineReply = reply, quote = (id, card) => reply(id, card), thumb, answer, more, editChoice = () => null, expand = () => {}, copy = () => {},
-    clipped = () => false, showFull = async () => {}, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
-    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
+    clipped = () => false, showFull = async () => {}, keepChoice, acted = () => {}, navigate = () => {}, pending = () => null, canPopOut, popOut, paintWindowReaction, nameOf, emoji = null, write = () => { panes.things?.leave?.(); return shell.write(null); }, mac = onMac(), doc = document }) {
+    Object.assign(this, { host, cardLayer, feedTop, item, viewer, kind, reply, inlineReply, quote, thumb, answer, more, editChoice, expand, copy, clipped, showFull, keepChoice, acted, navigate, pending, canPopOut, popOut, paintWindowReaction, nameOf, emoji, write, mac, doc });
     this.lit = null; this.touch = pressOf(doc).touch; this.before = null;
     this.bar = this.buildBar();
     keepWindowOverlayScroll(this.bar, true);
@@ -307,10 +308,13 @@ export class MessageMenu {
       yes: make('yes', '✅', 'Go ahead'),
       no: make('no', '🚫', "Don't"),
       reply: make('reply', '', 'Reply'),
+      keep: make('keep', '', KEEP_DOSSIER),
       more: make('more', '⋯', 'More for this message'),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
-    showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
+    showGlyph(this.buttons.reply, 'reply', doc);
+    showGlyph(this.buttons.keep, 'dossier', doc);
+    bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;
   }
@@ -425,6 +429,7 @@ export class MessageMenu {
     // The shared menu owns whether Edit exists. Borrow its pencil only when
     // offered; the bar and activation do not maintain a second permissions rule.
     this.buttons.edit.hidden = !this.editChoice?.(item, card);
+    this.buttons.keep.hidden = !this.keepChoice || !this.host.contains(card) || !this.keepChoice(item);
     this.buttons.reply.hidden = !this.buttons.edit.hidden;
     if (!this.buttons.edit.hidden) showGlyph(this.buttons.edit, 'pencil', this.doc);
     const { thumb, yes, no } = this.buttons;
@@ -610,6 +615,7 @@ export class MessageMenu {
     const item = entry && this.item(entry.dataset.id);
     if (!item) return;
     const card = cardIn(entry);
+    if (name === 'keep') return this.host.contains(card) && this.keepChoice?.(item)?.();
     if (name === 'edit') {
       const choice = this.editChoice?.(item, card);
       if (!choice) { this.paintBar(); return; }
