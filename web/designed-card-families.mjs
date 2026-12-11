@@ -10,16 +10,17 @@ function element(doc, tag, className, words) {
 }
 
 function titleTail(title, count) {
-  return title.trim().split(/\s+/u).slice(-count).join(' ').replace(/\p{P}+$/u, '');
+  return title.trim().split(/\s+/u).filter(word => /[\p{L}\p{N}]/u.test(word))
+    .slice(-count).join(' ').replace(/\p{P}+$/u, '');
 }
 
 function messageWords(doc, item) {
-  return formatWords(element(doc, 'div', 'design-family-copy'), item.body ?? '', { showChanges: false });
+  return formatWords(element(doc, 'div', 'design-family-copy'), item.body ?? '', { partial: item.preview === true, showChanges: false });
 }
 
 function leadPhoto(doc, item, loadImage) {
   const [attachment] = cardImages(item);
-  if (!attachment || item.design.crop === 'headline') return null;
+  if (!attachment) return null;
   const figure = element(doc, 'figure', 'design-family-photo');
   paintCardImages(figure, { ...item, attachments: [attachment] }, loadImage);
   return figure;
@@ -28,7 +29,7 @@ function leadPhoto(doc, item, loadImage) {
 function storySite(copy) {
   for (const link of copy.querySelectorAll('a[href]')) {
     const href = link.getAttribute('href');
-    if (/^https?:\/\//i.test(href)) return new URL(href).hostname.replace(/^www\./i, '');
+    if (/^https?:\/\//i.test(href) && URL.canParse(href)) return new URL(href).hostname.replace(/^www\./i, '');
   }
   return '';
 }
@@ -58,7 +59,7 @@ function drawEditorial(doc, item, { title, author, loadImage }) {
   const copy = messageWords(doc, item);
   const site = storySite(copy);
   editorial.append(element(doc, 'p', 'design-editorial-kicker', site ? `World · ${site}` : 'World'));
-  if (title) editorial.append(element(doc, 'p', 'design-editorial-headline', title));
+  if (title) editorial.append(element(doc, 'h3', 'design-editorial-headline', title));
 
   const feature = element(doc, 'div', 'design-editorial-feature');
   const photo = leadPhoto(doc, item, loadImage);
@@ -75,8 +76,8 @@ function drawEditorial(doc, item, { title, author, loadImage }) {
   return editorial;
 }
 
-export const designedCardFamilies = new Map([
+export const designedCardFamilies = [
   ['poster', { faces: new Set(['anton']), draw: drawPoster }],
   ['clipping', { faces: new Set(['caveat']), draw: drawClipping }],
   ['editorial', { faces: new Set(['fraunces', 'playfair-display']), draw: drawEditorial }],
-]);
+];

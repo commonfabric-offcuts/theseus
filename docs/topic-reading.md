@@ -399,6 +399,16 @@ toward black or white until the rendered hex color meets the ratio. Broadsheet
 requests only the Latin webfonts it uses. The license for each self-hosted
 family sits beside the font under `web/fonts`.
 
+Poster (825) draws the title's last word in Anton, tints the lead picture
+with its palette, and keeps the message and its links in the footer.
+Clipping draws the lead picture as a taped clipping and the same source
+words on a Caveat note. Its stamp takes the last two words of the title.
+Editorial pairs a Fraunces or Playfair headline and a framed picture with
+the message's words. Its kicker takes the site from a written link, and
+its byline uses the existing author and sent time. The narrower frame stacks
+both families' columns. None of these renderers changes the source words,
+links or attachments, and they use the same frame and plain-message control.
+
 **See the plain message** reveals the original source in the same card. Copy
 and Quote still use the canonical message and source revision. Reactions,
 replies, stars, Archive and Select use the ordinary card tools. Editing
