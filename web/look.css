@@ -26,6 +26,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
     :is(body){background:var(--look-black)}
     /* The ends: one black material, in both themes. */
     .rail,#things,dialog.notebook-sheet-dialog{
+      --highlight-text:var(--highlight-text-dark);--highlight-soft:var(--highlight-soft-dark);
       --paper:#000;--panel:#0b0f10;--ink:#e3eae7;--muted:#97a6a3;--line:#252c2e;--soft:#18241f;--accent:#5fae96;--focus:#b1b7b4;
       --row-hover:#1a1d1e;--row-current:#262a2a;--select-fill:#202324;--select-edge:#6e7372;--text-select:#3e4242;
       --rail-ink-2:#c3ccc9;--rail-hair:#1e2426;--rail-hover:#111617;
@@ -251,10 +252,11 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
 }
 
 :root[data-type=terminal] :is(time, .author-name, .folded-author, .stack-meta, .stack-named, .cover-keeper,
-  .unread-count, .cover-section-count, .cover-choice-count, .reaction-count) {
+  .cover-section-count, .cover-choice-count, .reaction-count) {
   --terminal-weight: 400;
   color: var(--muted);
 }
+:root[data-type=terminal] .unread-count { --terminal-weight: 400; }
 
 :root[data-type=terminal] [data-cover-stands-title]::before {
   content: "● ";

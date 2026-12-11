@@ -43,7 +43,7 @@
   .ol-name[aria-current=page]{border:0}
   .ol-name-line{display:flex;align-items:center;min-width:0;width:100%;font-weight:660;color:var(--ink)}
   .ol-name-line .outcome-light{width:.5rem;height:.5rem;margin-right:.45rem;flex:none}
-  .ol-name-line .outcome-light[data-light=waiting]{box-shadow:0 0 0 .12rem color-mix(in srgb,var(--accent) 28%,transparent)}
+  .ol-name-line .outcome-light[data-light=waiting]{box-shadow:0 0 0 .12rem color-mix(in srgb,var(--highlight) 28%,transparent)}
   .ol-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   .ol-name:has(.unread-count) .ol-title{padding-right:1.9rem}
   .ol-name small.standing{display:none}
@@ -105,11 +105,8 @@
   .rail-foot .rail-density button{padding:0 .45rem;font-size:.68rem}
 }
 }
-/* The marks a topic carries, in both spacings: no activity ring (the counts and the outcome's light say it); a
-   question waiting on you is a small filled ?, one waiting on someone else a small open ring with an ellipsis, whose
-   hover names who and the question; any other state a quiet word; the count flush right, so counts line up down
-   the rail, a plain number unless it is addressed to you. Roomy draws them a size up, against a title's first line
-   (its titles wrap). */
+/* Marks for other people's waits and the activity count in both spacings.
+   Roomy aligns them against the first line of a wrapping title. */
 @media (pointer:fine) and (min-width:761px){
 :root{--rail-mark:.95rem;--rail-mark-glyph:.6rem;--rail-mark-y:50%;--rail-mark-gap:1.85rem}
 :root[data-rail-roomy]{--rail-mark:1.1rem;--rail-mark-glyph:.7rem;--rail-mark-y:1.17rem;--rail-mark-gap:2.1rem}
@@ -117,18 +114,13 @@
 .ol-topics a.nav-item .topic-work{display:none}
 .ol-topics a.nav-item .topic-state{position:absolute;right:.35rem;top:var(--rail-mark-y);transform:translateY(-50%);margin:0;max-width:5.5rem;height:1rem;padding:0 .35rem;font-size:.62rem;line-height:.9rem;background:var(--rail-hover,color-mix(in srgb,var(--ink) 5%,var(--paper)))}
 .ol-topics a.nav-item:has(.unread-count) .topic-state{right:var(--rail-mark-gap)}
-.ol-topics a.nav-item .topic-state:is(.mine,[data-state=waiting]){width:var(--rail-mark);height:var(--rail-mark);padding:0;border-radius:50%;font-size:0;line-height:var(--rail-mark);text-align:center;box-sizing:border-box}
-.ol-topics a.nav-item .topic-state.mine{border:0;background:var(--accent)}
-.ol-topics a.nav-item .topic-state.mine::before{content:"?";font-size:var(--rail-mark-glyph);font-weight:800;color:var(--on-accent)}
+.ol-topics a.nav-item .topic-state[data-state=waiting]:not(.mine){width:var(--rail-mark);height:var(--rail-mark);padding:0;border-radius:50%;font-size:0;text-align:center;box-sizing:border-box}
 .ol-topics a.nav-item .topic-state[data-state=waiting]:not(.mine){border:1.2px solid var(--muted);background:transparent;line-height:calc(var(--rail-mark) - .2rem)}
 .ol-topics a.nav-item[aria-current=page] .topic-state{color:var(--ink)}
 .ol-topics a.nav-item .topic-state[data-state=waiting]:not(.mine)::before{content:"\2026";font-size:var(--rail-mark-glyph);font-weight:800;color:var(--muted)}
 .ol-topics a.nav-item .unread-count{position:absolute;right:.35rem;top:var(--rail-mark-y);transform:translateY(-50%);margin:0;min-width:1.15rem;height:1rem;padding:0 .3rem;font-size:.66rem;line-height:1rem;font-variant-numeric:tabular-nums}
-.ol-topics a.nav-item .unread-count:not(.addressed){background:transparent;color:color-mix(in srgb,var(--ink) 78%,var(--paper));font-weight:600}
-.ol-topics a.nav-item .unread-count.addressed{background:var(--accent);color:var(--on-accent)}
-.ol-topics a.nav-item:has(.topic-state.mine) .unread-count.addressed{background:color-mix(in srgb,var(--accent) 16%,transparent);color:color-mix(in srgb,var(--ink) 78%,var(--paper))}
 /* An outcome's light carries a halo while a question waits; the boxed "Waiting on" line under it goes. */
-.ol-name-line .outcome-light[data-light=waiting]{box-shadow:0 0 0 .12rem color-mix(in srgb,var(--accent) 28%,transparent)}
+.ol-name-line .outcome-light[data-light=waiting]{box-shadow:0 0 0 .12rem color-mix(in srgb,var(--highlight) 28%,transparent)}
 }
 /* Roomy keeps today's row heights and words, without the deep left indent: the chevron sits near the rail's
    edge in a narrow column, the name right after it, and topics step in by that column alone. A phone keeps its
@@ -163,6 +155,33 @@
   .ol-topics{position:relative}
   .ol-topics::before{content:"";position:absolute;left:-.6rem;top:.2rem;bottom:.6rem;width:1px;background:var(--rail-hair,var(--line))}
 }
+}
+/* A wait on the reader has its own count beside the question mark.
+   Give the two counts room before the browser lays out the title. */
+:root :is(.ol-topics,.ol-adopted) :is(.topic-list,#topics) a.nav-item:has(>.topic-rail-title){
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:baseline;gap:.25rem;padding-inline-end:.35rem
+}
+.topic-rail-title{grid-area:1/1;overflow:hidden;text-overflow:ellipsis}
+:is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title)>.topic-state.mine{
+  grid-area:1/2;position:relative;inset:auto;transform:none;display:inline-flex;align-items:center;gap:4px;
+  max-width:none;height:auto;margin:0;padding:0;border:0;overflow:visible;background:none;
+  color:var(--highlight-text);font-size:.72rem;line-height:1;white-space:nowrap
+}
+.topic-rail-title~.topic-state.mine::before{
+  content:"?";display:grid;place-items:center;width:15px;height:15px;border-radius:50%;
+  background:var(--highlight);color:var(--highlight-ink);font-size:10px;font-weight:900
+}
+:is(.ol-topics,.ol-adopted) a.nav-item:has(>.topic-rail-title)>.unread-count{
+  grid-area:1/3;position:relative;inset:auto;transform:none;margin:0;
+  background:var(--count-bg);color:var(--count-ink)
+}
+.topic-rail-title~.topic-work{grid-area:1/4}
+@media(pointer:coarse),(max-width:760px){
+  .topic-rail-title~.topic-state.mine{z-index:1}
+  .topic-rail-title~.topic-state.mine::after{content:"";position:absolute;inset:-10px -3px}
+}
+@media(forced-colors:active){
+  .topic-rail-title~.topic-state.mine::before{forced-color-adjust:none;background:Highlight;color:HighlightText}
 }
 /* "Roomy" at the foot (rail-density.mjs): only where the dense rail applies. */
 .rail-density{display:none}

@@ -66,7 +66,7 @@
   --stack-sheet-edge:rgb(70 60 40 / .10);
   --stack-input-edge:rgb(70 60 40 / .28);
   /* signals */
-  --stack-new:var(--alert); --stack-star:#805b19;
+  --stack-star:#805b19;
   --stack-ring:var(--focus); --stack-ring-gap:var(--paper);
   /* shape */
   --stack-r:.95rem; --stack-r-tab:.75rem; --stack-r-sheet:.75rem;
@@ -242,9 +242,9 @@
 /* A folder an agent began wears that agent's colour, body and tab alike (item 477): a step deeper than its cards,
    so its sheets still read on it, with the tab's words kept at 4.5:1 or better on it and under the pointer. */
 .reply-stack[data-color=agent]{--stack-folder:color-mix(in srgb,var(--agent-tag) 70%,var(--agent-card));--stack-folder-deep:var(--agent-tag);
-  --stack-folder-ink:#2f363b;--stack-meta-ink:#4a545b;--stack-star:#6b4b12;--stack-new:#9f1f15}
+  --stack-folder-ink:#2f363b;--stack-meta-ink:#4a545b;--stack-star:#6b4b12}
 @media(prefers-color-scheme:dark){.reply-stack[data-color=agent]{--stack-folder:color-mix(in srgb,var(--agent-card) 70%,#0b1113);--stack-folder-deep:var(--agent-card);
-  --stack-folder-ink:#d3dcd9;--stack-meta-ink:#a8b8b5;--stack-star:#e8c67f;--stack-new:#ff8a80}}
+  --stack-folder-ink:#d3dcd9;--stack-meta-ink:#a8b8b5;--stack-star:#e8c67f}}
 /* Where the tab meets the body, a concave fillet: tab and body are one cut. The ring follows it. The focus ring's tab
    part is a layer under the tab that runs past the seam and drops its own bottom edge, so its sides run on into the
    body's. Both hang off the tab's box. */
@@ -305,7 +305,7 @@
 .stack-named{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--stack-meta-ink);font-style:italic}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta){margin-left:calc(.3em - .5rem)}
 .stack-tab-details>:is(.stack-named,.stack-new,.stack-star,.stack-meta)::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400;font-style:normal}
-.stack-new{flex:none;color:var(--stack-new);font-size:.72rem;font-weight:700}
+.stack-new{flex:none;color:var(--highlight-text);font-size:.72rem;font-weight:700}
 /*646: familiar star, transparent natural glyph box; keep the live title padding. */
 .stack-star{flex:none;color:var(--stack-meta-ink);cursor:pointer;background:transparent;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .stack-star[data-starred=true]{color:var(--stack-star)}
@@ -319,7 +319,7 @@
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count{flex:none}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>.stack-count::before{content:'·';margin-right:.3em;color:var(--stack-meta-ink);font-weight:400}
 .reply-stack:not([data-compact=true]) .stack-tab-details>.stack-meta>:is(.stack-repliers,.stack-fresh){flex:1 1 0;min-width:0;max-width:max-content;overflow:hidden;text-overflow:ellipsis}
-.stack-fresh{color:var(--stack-new);font-weight:700}
+.stack-fresh{color:var(--highlight-text);font-weight:700}
 .stack-tags{
   display:inline-flex;align-items:baseline;gap:.35rem;flex:1 1 0;min-width:0;max-width:max-content;
   color:var(--stack-meta-ink);overflow:hidden;
@@ -831,7 +831,7 @@
 .row-pill svg{flex:none;color:var(--ink)}
 .row-pill .pill-words{overflow:hidden;text-overflow:ellipsis}
 .row-pill[data-state=done],.row-pill[data-state=done] svg{color:var(--accent)}
-.row-pill[data-state=waiting]{color:var(--warn)}
+.row-pill[data-state=waiting]{background:var(--highlight-soft);color:var(--highlight-text)}
 .cover-wait>a.topic-state,a.pill-waits,a.cover-wait-met{text-decoration:none}
 /* A Waiting tap can move its opener behind the Reader before the browser
    drops its touch overlay. Keep that rectangle out of the reading pane. */
@@ -1530,8 +1530,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 }
 .no-agent-notified { color:var(--muted); font-size:.8rem; }
 
-/* The same red as dossier New, on each message that arrived this visit. */
-.message-visit-new{color:var(--stack-new);font-weight:700;margin-left:.4em;white-space:nowrap;flex:none}
+/* The same highlight as dossier New, on each message that arrived this visit. */
+.message-visit-new{color:var(--highlight-text);font-weight:700;margin-left:.4em;white-space:nowrap;flex:none}
 /* A between-others row keeps new beside the excerpt, even on a narrow page. */
 .fold-line:has(>.message-visit-new){display:flex;align-items:baseline}
 .fold-line:has(>.message-visit-new)>.fold-author{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -1699,6 +1699,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-menu-list[data-window-controls],.window-agent-card{overscroll-behavior:contain}
 .message-bar[data-window-controls],html body>.message-menu-list[data-window-controls]{z-index:61}
 .message-window{
+  --highlight-text:var(--highlight-text-dark);--highlight-soft:var(--highlight-soft-dark);
   position:absolute;inset:0 auto auto 0;display:grid;
   grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;
   max-height:min(calc(100vh - var(--message-window-top, 0px) - 8px),var(--message-window-height,100vh));
@@ -1802,7 +1803,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-preview{
   display:none;flex:1 1 4ch;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
-.message-window-new{display:none;flex:none;margin-inline-start:auto;color:var(--alert)}
+.message-window-new{display:none;flex:none;margin-inline-start:auto;color:var(--highlight-text)}
 .message-window-actions{display:flex;gap:.15rem;white-space:nowrap}
 .message-window-header :is(.message-window-close,.message-window-more,.message-window-update,.cover-refresh-glyph){
   min-inline-size:28px;padding:0;font-size:1rem;flex:none
@@ -2116,16 +2117,13 @@ a.cover-wait-source:hover{text-decoration:underline}
   padding-inline: 7px;
   border: 0;
   border-radius: 22px;
-  background: #e2b45f1a;
-  color: #76551b;
+  background: var(--highlight-soft);
+  color: var(--highlight-text);
   font-size: 14px;
   font-weight: 700;
   white-space: nowrap;
 }
-@media (prefers-color-scheme: dark) {
-  .for-you-chip { color: #f0cf8e; }
-}
-.for-you-chip:is(:active, [aria-expanded="true"]) { background: #e2b45f33; }
+.for-you-chip[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--highlight-text); }
 .for-you-chip:active { scale: .94; }
 .for-you-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .for-you-chip-mark {
@@ -2135,8 +2133,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   inline-size: 22px;
   block-size: 22px;
   border-radius: 50%;
-  background: #e2b45f;
-  color: #1b1404;
+  background: var(--highlight);
+  color: var(--highlight-ink);
 }
 .for-you-chip-label { overflow: hidden; text-overflow: ellipsis; }
 @container (width < 300px) {
