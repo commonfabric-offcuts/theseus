@@ -3062,7 +3062,7 @@ function paintMessageEntry(entry, item, messages) {
   paintReplyContext(card, item, messages);
   paintCardChoiceRows(card, item);
   paintAnswerLinks(card, item);
-  paintFeedDesign(card, item);
+  if (item.design || card.dataset.designed) paintFeedDesign(card, item);
 }
 
 
@@ -4340,7 +4340,7 @@ function paintMessageUpdates(ids = null) {
         : author.classList.contains('stack-tab-details') ? card.querySelector(':scope > .message-author') : author;
       paintVisitNew(entry, host, Boolean(visitNew?.has(id)));
       refreshFoldCue(card.querySelector(':scope > .message-fold-header'));
-      paintFeedDesign(card, item);
+      if (item.design || card.dataset.designed) paintFeedDesign(card, item);
     }
   }
   if (reader?.source?.source_ref.kind === 'message') {
@@ -6179,7 +6179,7 @@ function repaintEdited(ids, edits, releaseUpdate = false) {
     paintFoldWords(entry, item);
     paintCardChoiceRows(card, item);
     paintAnswerLinks(card, item);
-    paintFeedDesign(card, item);
+    if (item.design || card.dataset.designed) paintFeedDesign(card, item);
     if (keepingWhole) {
       // Keep the old whole source while its revision is read, rather than
       // briefly shrinking this reply's source to the arriving excerpt.
