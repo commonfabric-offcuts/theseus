@@ -2434,6 +2434,7 @@ function jumpToNewAbove(list, entry) {
   if (!entry || retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
+  if (topicAgents && !closeTopicAgents(false)) return;
   releaseTopArrivals();
   anchorHold = null;
   entry = messageEntries.get(id) ?? entry;
@@ -2456,7 +2457,7 @@ let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
-const canFollowRecord = () => document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+const canFollowRecord = () => !topicAgents && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
   !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
@@ -2490,8 +2491,9 @@ function sightNewArrivals(visible) {
   if (changed) paintNewBelow();
 }
 
-function arrivalPosition(id, item, entry) {
+function arrivalPosition(id, item, entry, measure = true) {
   const footprint = messageWindows?.placeholder(id) ?? entry;
+  if (!measure) return { id, item, entry, anchor: footprint };
   let anchor = footprint, box = anchor.getBoundingClientRect();
   if (!box.height) {
     // A Record can fold an offered card after it arrived. Its section
@@ -2509,11 +2511,14 @@ function arrivalEarlier(left, right) {
 }
 
 function nextNewArrival(list) {
-  const top = readingFeedTop();
+  const onAgents = Boolean(topicAgents);
+  const top = onAgents ? 0 : readingFeedTop();
+  // Agents offers replies in Feed order without measuring its hidden cards.
   // The feed can end before the document does, and the dock changes the
   // document height. Use the feed's bottom edge to choose the direction.
-  const atEnd = list.getBoundingClientRect().bottom <= innerHeight + 1;
+  const atEnd = !onAgents && list.getBoundingClientRect().bottom <= innerHeight + 1;
   let below, visible, above;
+  let count = 0;
   for (const id of newBelow.keys()) {
     const entry = messageEntries.get(id), item = views.messages.get(id);
     const readingHere = newBelow.get(id)?.revision === revisionOf(item);
@@ -2521,14 +2526,16 @@ function nextNewArrival(list) {
       newBelow.delete(id);
       continue;
     }
-    const arrival = arrivalPosition(id, item, entry), { box } = arrival;
-    if (atEnd || box.top < top - 1) {
+    if (onAgents && newAbove.has(id)) continue;
+    count++;
+    const arrival = arrivalPosition(id, item, entry, !onAgents), { box } = arrival;
+    if (!onAgents && (atEnd || box.top < top - 1)) {
       if (!above || !arrivalEarlier(arrival, above)) above = arrival;
-    } else if (box.bottom > innerHeight) {
+    } else if (onAgents || box.bottom > innerHeight) {
       if (!below || arrivalEarlier(arrival, below)) below = arrival;
     } else if (!visible || arrivalEarlier(arrival, visible)) visible = arrival;
   }
-  if (below || visible) return { arrival: below ?? visible, direction: 'below', count: newBelow.size };
+  if (below || visible || onAgents) return { arrival: below ?? visible, direction: 'below', count };
   let combined = 0, merged = false, upper = false;
   if (above || $('main').hasAttribute('data-arrivals-merged')) {
     for (const id of newAbove) {
@@ -2569,6 +2576,7 @@ function jumpToNewArrival(list) {
   if (!canJumpNew(list)) return;
   const { arrival, merged, upper } = nextNewArrival(list);
   if (!arrival) { paintNewBelow(); return; }
+  if (topicAgents && !closeTopicAgents(false)) return;
   if (upper) {
     jumpToNewAbove(list, arrival.entry);
     if (!newAbove.has(arrival.id)) newBelow.delete(arrival.id);
@@ -2658,10 +2666,11 @@ function paintNewBelow() {
     $('main').append(newBelowButton);
   }
   if (!newBelowButton) return;
-  const label = `${direction === 'above' ? '↑' : '↓'} ${count} new`;
+  const label = `${direction === 'above' ? '↑' : '↓'} ${count} new${topicAgents ? ' in Feed' : ''}`;
   if (arrival && newBelowButton.textContent !== label) {
     newBelowButton.textContent = label;
-    newBelowButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} ${direction}`);
+    const location = topicAgents ? 'in Feed' : direction;
+    newBelowButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} ${location}`);
   }
   const hidden = !arrival;
   if (newBelowButton.hidden !== hidden) newBelowButton.hidden = hidden;
@@ -2677,7 +2686,14 @@ function paintNewBelow() {
     }
   }
   if (!hidden) {
-    const column = list.getBoundingClientRect(), center = column.left + column.width / 2;
+    let center;
+    if (topicAgents) {
+      const css = getComputedStyle(main), inset = parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      center = main.getBoundingClientRect().left + main.clientLeft + (main.clientWidth + inset) / 2;
+    } else {
+      const column = list.getBoundingClientRect();
+      center = column.left + column.width / 2;
+    }
     const lower = newBelowButton.getBoundingClientRect();
     let offset = 0;
     if (docked) {
@@ -2689,8 +2705,8 @@ function paintNewBelow() {
     const left = `${Math.round(center + offset)}px`;
     if (newBelowButton.style.left !== left) newBelowButton.style.left = left;
     const gap = parseFloat(getComputedStyle(document.documentElement).fontSize) * .75;
-    setNewArrivalRoom(Math.ceil(lower.height + gap));
-    const composerTop = $('inline-composer').getBoundingClientRect().top;
+    setNewArrivalRoom(topicAgents ? 0 : Math.ceil(lower.height + gap));
+    const composerTop = topicAgents ? 0 : $('inline-composer').getBoundingClientRect().top;
     const inset = composerTop >= lower.height + gap && composerTop < innerHeight
       ? `${Math.round(innerHeight - composerTop + gap)}px` : '';
     if (main.style.getPropertyValue('--arrival-inset') !== inset) main.style.setProperty('--arrival-inset', inset);
@@ -2788,7 +2804,7 @@ function afterRecordArrival(saved) {
     for (const entry of arrivals) {
       const id = entry.dataset.id;
       if (newAbove.has(id) || messageEntries.get(id) !== entry || !list.contains(entry) || !drawn(list, id)) continue;
-      if (entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
+      if (topicAgents || entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
         if (!newBelow.has(id)) newBelow.set(id, null);
       }
     }
@@ -10358,8 +10374,11 @@ function closeTopicAgents(restore = true, force = false) {
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
   desktopTopicBar?.setAgents(false);
+  if (!force) {
+    paintNewAbove();
+    paintNewBelow();
+  }
   if (!restore) return true;
-  paintNewAbove();
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
   const focus = showing.opener?.isConnected ? showing.opener : toggle;
   focus.focus({ preventScroll: true });
@@ -10567,6 +10586,8 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   document.body.dataset.topicAgents = '';
   desktopTopicBar?.setAgents(true);
   window.scrollTo({ top: 0, behavior: 'instant' });
+  paintNewAbove();
+  paintNewBelow();
   const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
   return loadTopicAgents(showing, options, current, undoCurrent);
 }
