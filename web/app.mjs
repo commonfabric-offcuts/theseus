@@ -2564,8 +2564,9 @@ function jumpToNewArrival(list) {
   releaseTopArrivals();
   rememberListAnchor(true);
   const folded = !drawn(list, id) || !entry.getClientRects().length;
-  reveal(entry, { full: true, record: folded, loadCoverHistory: false });
-  // Opening a Record can replace a compact projection with a whole card.
+  const openDossier = entry.closest('.reply-stack')?.dataset.fold === 'open';
+  reveal(entry, { full: true, landing: true, record: openDossier && folded, loadCoverHistory: false });
+  // Revealing the target can replace its compact projection with a whole card.
   const card = opened(messageEntries.get(id));
   if (!card || !currentCard(card) || !list.contains(card) || !card.getClientRects().length) return;
   // When the last directional offer clears, New above returns to its
