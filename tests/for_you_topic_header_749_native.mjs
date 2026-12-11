@@ -485,7 +485,7 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
     await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
     await surface.waitFor({ state: 'hidden' });
     if (phone) {
-      const updatedChip = page.getByRole('button', { name: 'For you · 8', exact: true })
+      const updatedChip = trigger.and(page.getByRole('button', { name: 'For you · 1', exact: true }))
         .and(page.locator('[aria-haspopup=dialog]'));
       await activate(updatedChip);
       try {
