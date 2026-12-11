@@ -912,7 +912,7 @@
 .cover-payload-acceptance{display:inline-flex;align-items:center;gap:.25em;color:var(--muted);font-size:.74rem;min-inline-size:0}
 .cover-payload-accepted{display:inline-flex;align-items:center;gap:.25em}
 .cover-payload-accepted svg{flex:none}
-.cover-shipped-answer{display:inline-flex;align-items:center;gap:.25em;max-inline-size:100%;white-space:nowrap}
+.cover-shipped-answer{display:inline-flex;align-items:center;gap:.25em;min-inline-size:0;max-inline-size:100%;white-space:nowrap}
 .cover-shipped-answer .cover-payload-accepted{display:block;min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
 .cover-payload-files{grid-column:2/-1;min-inline-size:0}
 .cover-payload-image,.cover-payload-image>.image-thumb{inline-size:40px;block-size:40px}
@@ -966,6 +966,13 @@
   grid-row:2;grid-column:2/-1
 }
 .cover-payload:is([data-release=true],[data-answer=true]):has(>.cover-payload-acceptance)>.cover-delivery-credit{grid-row:3;grid-column:2/-1}
+.cover-payload[data-release=true][data-answer=true]{container:cover-receipt / inline-size}
+.cover-payload>.cover-payload-acceptance:has(>.cover-shipped-answer){flex-wrap:nowrap}
+.cover-payload-acceptance:has(>.cover-shipped-answer)>.cover-payload-accepted{flex:none}
+@container cover-receipt (width < 22rem){
+  .cover-payload-acceptance:has(>.cover-shipped-answer){flex-direction:column;align-items:flex-start}
+  .cover-shipped-answer>[aria-hidden=true]{display:none}
+}
 .cover-answer-option{display:inline-block;max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
 a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 
