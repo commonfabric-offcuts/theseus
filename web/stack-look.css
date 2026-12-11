@@ -2257,11 +2257,14 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-meta{display:flex;align-items:center;gap:.28rem;overflow:hidden;
   white-space:nowrap;color:var(--muted);font-size:.72rem}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-meta time{margin-inline-start:auto;flex:none}
-.for-you-place{display:inline-flex;align-items:center;gap:.3rem;flex:0 1 auto;min-width:0;max-width:55%;overflow:hidden}
+.for-you-place{display:inline-grid;grid-template-columns:minmax(min-content,max-content) .38rem minmax(1em,1fr);
+  align-items:center;gap:.3rem;flex:0 1 auto;min-width:min-content;max-width:55%;overflow:hidden}
 .for-you-topic,:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-dossier,.for-you-dossier-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-dossier{flex:1 1 0}
-.for-you-agent{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;border-radius:1rem;padding:.12rem .35rem;
+.for-you-agent{display:inline-grid;grid-template-columns:max-content;grid-auto-flow:column;grid-auto-columns:minmax(1em,auto);
+  border-radius:1rem;padding:.12rem .35rem;
   background:var(--agent-tag,var(--row-hover));color:var(--ink);font-weight:600}
+.for-you-agent-tail{overflow:hidden;text-overflow:ellipsis}
 .for-you-dot{flex:0 0 .38rem;height:.38rem;border-radius:50%;background:var(--agent-tag,var(--muted))}
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
