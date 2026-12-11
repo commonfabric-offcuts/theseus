@@ -1,6 +1,16 @@
 {
  "source": "Mode durations from the retained browser shard summaries for Checks attempt 1.",
  "runs": {
+  "48848138927": {
+   "tested_commit": "e4dc4320ec3f087edb15353b0f4eed385b4da3b3",
+   "mode_seconds": {},
+   "parts": {
+    "native-reading/1": {"cases": 498, "seconds": 808.284},
+    "native-reading/2": {"cases": 325, "seconds": 925.241},
+    "native-webkit-reading/1": {"cases": 494, "seconds": 900.779},
+    "native-webkit-reading/2": {"cases": 313, "seconds": 912.107}
+   }
+  },
   "46799527199": {
    "tested_commit": "73ad9730625bf062afe8754e11e948d53dfaa096",
    "mode_seconds": {

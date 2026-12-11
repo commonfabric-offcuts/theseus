@@ -40,13 +40,14 @@ class BrowserShards(unittest.TestCase):
         with mock.patch.object(release_check, 'NATIVE_STEPS', release_check.NATIVE_STEPS if native is None else native):
             return check_plan.plan(ROOT, 'push', {}, 'a' * 40, int(count), measured['minutes'], measured)['shards']
 
-    def test_full_plan_deals_whole_modes_and_each_browser_half_across_twelve_jobs(self):
+    def test_full_plan_deals_whole_modes_and_each_browser_half_across_twenty_five_jobs(self):
         plan = self.plan()
         ordinary = [n for shard in plan if not shard.get('python_shard') for n in shard['steps'].split(',')]
-        self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), 4)
+        self.assertEqual(sum(bool(shard.get('python_shard')) for shard in plan), 7)
+        self.assertEqual(len(plan), 25)
         self.assertEqual(sorted(['python-units'] + ordinary), sorted([*release_check.REQUIRED, *browser_parts.MODES]))
         browser = [shard for shard in plan if shard['name'].startswith('browser ')]
-        self.assertEqual(len(browser), 12)
+        self.assertEqual(len(browser), 15)
         self.assertEqual(browser_parts.planned_parts(browser), browser_parts.MODES)
         loads = self.browser_loads(browser)
         self.assertEqual([shard['minutes'] for shard in browser], loads)
@@ -58,7 +59,7 @@ class BrowserShards(unittest.TestCase):
     def test_scoped_rail_keeps_the_whole_mode_required_by_train_admission(self):
         base, head = 'a' * 40, 'b' * 40
         event = {'pull_request': {'base': {'sha': base}, 'head': {'sha': head}}}
-        selected = {'steps': ['native-rail'],
+        selected = {'steps': ['native-rail'], 'why': 'only Rail inputs changed',
                     'not_run': [step for step in release_check.REQUIRED if step.startswith('native-') and step != 'native-rail']}
         with mock.patch.object(check_plan.ci_input_reads, 'pr_record', return_value=selected):
             plan = check_plan.plan(ROOT, 'pull_request', event, head, 12)['shards']
@@ -201,20 +202,22 @@ class BrowserShards(unittest.TestCase):
 
     def test_a_half_never_reports_the_entire_browser_mode(self):
         plan = self.plan()
-        missing_index = next(i for i, job in enumerate(plan) if job.get('browser_parts', {}).get('native-rail') == 2)
-        code, summary, printed, _ = self.combine(absent=(missing_index,), plan=plan)
-        self.assertEqual(code, 1)
-        self.assertIn('native-rail', printed['missing'])
-        self.assertFalse(any(step['name'] == 'native-rail' for step in summary['steps']))
-        code, summary, _, _ = self.combine(plan=plan)
-        self.assertEqual(code, 0)
-        rail = next(step for step in summary['steps'] if step['name'] == 'native-rail')
-        self.assertEqual(rail['counts']['tests'], 2)
-        self.assertEqual([step['browser_part']['index'] for step in rail['browser_parts']], [1, 2])
-        invalid_plan = [dict(job) for job in plan]
-        invalid_plan[missing_index]['browser_parts'] = {'native-rail': 1}
-        with self.assertRaisesRegex(ValueError, 'two planned halves'):
-            browser_parts.planned_parts(invalid_plan)
+        for mode in ('native-rail', 'native-reading', 'native-webkit-reading'):
+            with self.subTest(mode=mode):
+                missing_index = next(i for i, job in enumerate(plan) if job.get('browser_parts', {}).get(mode) == 2)
+                code, summary, printed, _ = self.combine(absent=(missing_index,), plan=plan)
+                self.assertEqual(code, 1)
+                self.assertIn(mode, printed['missing'])
+                self.assertFalse(any(step['name'] == mode for step in summary['steps']))
+                code, summary, _, _ = self.combine(plan=plan)
+                self.assertEqual(code, 0)
+                combined = next(step for step in summary['steps'] if step['name'] == mode)
+                self.assertEqual(combined['counts']['tests'], 2)
+                self.assertEqual([step['browser_part']['index'] for step in combined['browser_parts']], [1, 2])
+                invalid_plan = [dict(job) for job in plan]
+                invalid_plan[missing_index]['browser_parts'] = {**plan[missing_index]['browser_parts'], mode: 1}
+                with self.assertRaisesRegex(ValueError, 'two planned halves'):
+                    browser_parts.planned_parts(invalid_plan)
 
     def cancellation(self):
         return json.loads((ROOT / 'tests/fixtures/cancelled-browser-44099688612.json').read_text())
@@ -258,8 +261,9 @@ class BrowserShards(unittest.TestCase):
                 python = [s for s in summary['steps'] if s['name'] == 'python-units']
                 self.assertEqual(len(python), int(not missing_python))
                 if python:
-                    self.assertEqual(python[0]['counts']['tests'], 4)
-                    self.assertEqual(len(python[0]['shards']), 4)
+                    python_shards = sum('python_shard' in job for job in units)
+                    self.assertEqual(python[0]['counts']['tests'], python_shards)
+                    self.assertEqual(len(python[0]['shards']), python_shards)
                 self.assertFalse(summary['passed'])
                 self.assertFalse(summary['quarantine']['green'])
                 self.assertFalse(summary['tree_unchanged'])
