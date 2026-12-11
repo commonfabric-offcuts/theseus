@@ -942,7 +942,6 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
     assert.fail(`the keys never reached ${id}`);
   };
   const said = p => p.evaluate(`document.getElementById('stack-said')?.textContent ?? ''`);
-  const alertColour = p => p.evaluate(`(()=>{const s=document.createElement('span');s.style.color='var(--alert)';document.body.append(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
   const focusedOn = p => p.evaluate(`document.activeElement?.closest?.('[data-id]')?.dataset.id ?? null`);
   // A right click (two fingers' click on a trackpad) on a card, where a person opens a message's menu with no bar:
   // in its corner, clear of its words, as Safari's engine selects the word a right click lands on, and the page leaves
@@ -3345,12 +3344,8 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       };
       await assertState('folded', ['two','five','six'], false);
       assert.match((await look(p,ids,'root')).meta,/^6 replies .*2 new$/,'counts remain in the header');
-      // The count is the alert red; on a folder an agent began it is a deeper red of the folder's own, kept at 4.5:1 on
-      // that colour (item 477, tests/ui_folder_colour.test.mjs).
-      const fresh = await p.evaluate(`(()=>{const f=document.querySelector('#messages .stack-fresh'),s=f.closest('.reply-stack'),probe=document.createElement('span');probe.style.color='var(--stack-new)';s.append(probe);const own=getComputedStyle(probe).color;probe.remove();return {color:getComputedStyle(f).color,own,coloured:s.dataset.color==='agent'}})()`);
-      const [fr, fg, fb] = fresh.color.match(/\d+/g).map(Number);
-      assert.ok(fr > fg + 60 && fr > fb + 60, `new count remains red: ${fresh.color}`);
-      assert.equal(fresh.color, fresh.coloured ? fresh.own : await alertColour(p), 'new count remains red: the alert red, or on a coloured folder its own deeper red');
+      const fresh = await p.evaluate(`(()=>{const f=document.querySelector('#messages .stack-fresh'),probe=document.createElement('span');probe.style.color='var(--highlight-text)';f.parentElement.append(probe);const highlight=getComputedStyle(probe).color;probe.remove();return {color:getComputedStyle(f).color,highlight}})()`);
+      assert.equal(fresh.color, fresh.highlight, 'the new count uses the shared highlight');
       assert.equal(await p.evaluate(`document.querySelectorAll('#messages .stack-fold-line').length`),0,'no repeated fold bars');
       assert.equal(await p.evaluate(`(()=>{const t=document.querySelector(${JSON.stringify(toggle)}).getBoundingClientRect(),n=document.querySelector(${JSON.stringify(card(ids.root)+' .stack-name')}).getBoundingClientRect();return t.right<=n.left+1&&t.top<n.bottom&&t.bottom>n.top})()`),true,'chevron beside the title');
       await shot(p,'stack-chat-'+device);
@@ -7767,7 +7762,7 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
       assert.deepEqual(q.errors, []); await q.close();
     }
     // Nine messages none of them read, a topic for each device since a visit reads what it shows: open, the row says
-    // how many of the two earlier ones are new, in the red of new.
+    // how many of the two earlier ones are new, in the shared highlight.
     for (const device of Object.keys(DEVICES)) {
       const fresh = await seed('stack-earlier-fresh-' + device, [['root', { sender: other, join: true, addressees: [facts.actor], body: 'Nine, none read.' }],
         ...Array.from({ length: 8 }, (_, n) => [`f${n + 1}`, { sender: other, reply_to: 'root', addressees: [facts.actor], body: `Nine, reply ${n + 1}.` }])]);
@@ -7777,9 +7772,9 @@ export async function stackChecks({ check, until, view, control, shot, facts, ob
         if (device === 'phone') await q.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: true });
         await becomes(async () => (await earlierLook(q, fresh)).button, '2 earlier messages · 2 new', `${device} ${width}px: the row counts the new among the earlier ones`);
         const look = await q.evaluate(`(()=>{const b=document.querySelector(${JSON.stringify(earlierButton(fresh.root))}),f=b.querySelector('.stack-fresh'),r=b.getBoundingClientRect(),w=b.querySelector('.stack-earlier-words').getBoundingClientRect(),n=f.getBoundingClientRect();
-          const t=document.createElement('span');t.style.color='var(--stack-new)';b.append(t);const want=getComputedStyle(t).color;t.remove();
-          return {red:getComputedStyle(f).color===want&&want!==getComputedStyle(b).color,oneLine:Math.abs(w.top-n.top)<3,height:r.height>=44,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
-        assert.deepEqual(look, { red: true, oneLine: true, height: true, sideways: false }, `${device} ${width}px: the count of new is red, on the row's one line`);
+          const t=document.createElement('span');t.style.color='var(--highlight-text)';b.append(t);const want=getComputedStyle(t).color;t.remove();
+          return {highlighted:getComputedStyle(f).color===want&&want!==getComputedStyle(b).color,oneLine:Math.abs(w.top-n.top)<3,height:r.height>=44,sideways:document.documentElement.scrollWidth>innerWidth}})()`);
+        assert.deepEqual(look, { highlighted: true, oneLine: true, height: true, sideways: false }, `${device} ${width}px: the new count uses the highlight and fits on the row's line`);
       }
       for (const theme of ['light', 'dark']) { await dossierTheme(q, theme); await shot(q, `stack-earlier-fresh-${device}-${theme}`); }
       assert.deepEqual(q.errors, []); await q.close();

@@ -395,17 +395,11 @@
   padding: 0 .23rem;
   border: 0;
   border-radius: 999px;
-  color: #1b1404;
-  background: var(--warn) padding-box;
+  color: var(--highlight-ink);
+  background: var(--highlight) padding-box;
   font-size: .66rem;
   font-weight: 800;
   line-height: 1;
-}
-@media (prefers-color-scheme: light) {
-  :is(#topic-people, .topic-header-folded-pills) .person-pill > .pill-wait-count,
-  .topic-header-more > .pill-wait-count {
-    background-color: color-mix(in srgb, var(--warn) 60%, var(--warn-bg));
-  }
 }
 @media (any-pointer: coarse) {
   #topic-people .person-pill > .pill-wait-count {
@@ -1184,20 +1178,20 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border: 0;
   border-radius: 8px;
   background: none;
-  color: var(--warn);
+  color: var(--highlight-text);
   font-size: .84375rem;
   font-weight: 700;
 }
-.topic-header-wait:is(:hover, :focus-visible, [aria-expanded="true"]) { background: #e2b45f1a; }
+.topic-header-wait:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--highlight-soft); }
 .topic-header-wait-mark {
   display: grid;
   place-items: center;
   width: 20px;
   height: 20px;
   border-radius: 50%;
-  background: #e2b45f;
-  box-shadow: 0 0 0 4px #e2b45f1f;
-  color: #1b1404;
+  background: var(--highlight);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--highlight) 12%, transparent);
+  color: var(--highlight-ink);
   font-weight: 900;
 }
 .topic-header-review { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .84375rem; font-weight: 650; }
@@ -1211,9 +1205,6 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font-weight: 650;
 }
 .topic-header-review .mark-done:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-@media (prefers-color-scheme: dark) {
-  .topic-header-wait { color: #f0cf8e; }
-}
 .topic-header-roster {
   position: relative;
   display: flex;
@@ -1428,8 +1419,6 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   margin: 0;
   padding-inline: 4px;
   line-height: 18px;
-  background: var(--accent);
-  color: var(--panel);
 }
 [data-rails] #main .phone-header-controls #rail-open .outcome-light {
   position: absolute;

@@ -75,7 +75,7 @@ try {
       assert.equal(await toolbar.getByRole('button', { name: 'Pop out message' }).count(), 0);
       assert.equal(await author.locator('.message-pop-out').count(), 0);
       const dossier = stack.locator(':scope > .stack-tools');
-      assert.equal(await dossier.getByRole('button', { name: 'Pop out message' }).count(), 1);
+      assert.equal(await dossier.locator('.message-pop-out').count(), 0, 'coverless dossier has no whole-dossier pop-out');
       await page.screenshot({ path: join(output, theme + '-message-toolbar.png') });
       const handle = source.locator(':scope > .message-author:visible, :scope > .stack-head > .stack-tab-title:visible').first();
       const bounds = await handle.boundingBox();

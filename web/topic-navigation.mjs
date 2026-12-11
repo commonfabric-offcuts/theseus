@@ -560,8 +560,14 @@ export class TopicRail {
     const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
-      link.textContent = item.title;
-      paintMarks(link, item, this.reader, this.nameOf);
+      const showWaitBadge = hasReaderWait(item, this.reader);
+      if (showWaitBadge) {
+        const title = document.createElement('span');
+        title.className = 'topic-rail-title';
+        title.textContent = item.title;
+        link.replaceChildren(title);
+      } else link.textContent = item.title;
+      paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
@@ -837,14 +843,14 @@ export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
-export function paintMarks(host, item, reader, nameOf) {
+export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   const count = paintUnread(host, item);
   if (count) {
     count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
-  paintState(host, item, reader, nameOf);
+  paintState(host, item, reader, nameOf, showWaitBadge);
   paintWork(host, item, reader, nameOf);
 }
 // The count, or null when nothing waits unread.

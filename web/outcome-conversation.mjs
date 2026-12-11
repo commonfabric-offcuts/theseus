@@ -58,7 +58,7 @@ export function paintAbout(card, message, reader, open, doc = document, nameOf =
 }
 
 // The small "Asks you" label after the author's name, on a card whose ask waits on the reader.
-export function paintAsksYou(author, message, waits, reader, doc = document) {
+export function paintAsksYou(author, message, waits, reader, doc = document, bylineChanged = () => {}) {
   const previous = author.querySelector(':scope > .asks-you');
   if (message?.withdrawal || message?.removal || terminalQuestion(message?.question) ||
       !(waits ?? []).some(wait => wait.on === reader && wait.ask_message_id === message?.id)) { previous?.remove(); return; }
@@ -66,7 +66,10 @@ export function paintAsksYou(author, message, waits, reader, doc = document) {
   if (!previous) author.insertBefore(label, authorTimeAnchor(author));
   watchAnswerFeedback(label, () => {
     const answered = waitingAnswered(doc, { ask_id: message.id, actor_id: reader, revision: message.revision });
-    if (Boolean(label.hidden) !== answered) label.hidden = answered;
+    if (Boolean(label.hidden) !== answered) {
+      label.hidden = answered;
+      bylineChanged(author);
+    }
   });
 }
 
