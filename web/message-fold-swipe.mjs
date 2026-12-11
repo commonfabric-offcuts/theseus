@@ -72,16 +72,25 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     return;
   }
   if (burst?.refused) {
-    if (burst.surface === surface && accepts(x) && Math.abs(x) >= Math.abs(y)) {
+    if (burst.surface === surface) {
       burst.last = Math.max(burst.last, event.timeStamp);
       return;
     }
     bursts.delete(doc);
     burst = null;
   }
+  const prevY = strictVertical && burst?.surface === surface && !burst.done ? burst.y : 0;
+  if (strictVertical && !burst?.done && Math.abs(prevY + y) >= VERTICAL) {
+    if (burst) endDrag(burst);
+    bursts.set(doc, { surface, x: 0, y: prevY + y, done: false, refused: true, last: event.timeStamp });
+    return;
+  }
   if (Math.abs(y) > Math.abs(x)) {
     if (burst?.done) burst.last = Math.max(burst.last, event.timeStamp);
-    else if (burst) {
+    else if (strictVertical) {
+      if (burst) endDrag(burst);
+      bursts.set(doc, { surface, x: 0, y: prevY + y, carryY: true, done: false, last: event.timeStamp });
+    } else if (burst) {
       endDrag(burst);
       bursts.delete(doc);
     }
@@ -92,16 +101,11 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     event.preventDefault();
     return;
   }
-  if (strictVertical && Math.abs((burst?.surface === surface ? burst.y : 0) + y) >= VERTICAL) {
-    if (burst) endDrag(burst);
-    bursts.set(doc, { surface, x: 0, y: (burst?.surface === surface ? burst.y : 0) + y, done: false, refused: true, last: event.timeStamp });
-    return;
-  }
-  if (!burst || burst.surface !== surface) {
+  if (!burst || burst.surface !== surface || burst.carryY) {
     if (burst) endDrag(burst);
     const act = release && !accepts(x) ? null : prepare(event.target, x);
     if (release && !act) { bursts.delete(doc); return; }
-    burst = { surface, x: 0, y: 0, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, trailing: 0 };
+    burst = { surface, x: 0, y: prevY, act, drag: act?.drag, accepts: act?.accepts ?? accepts, done: false, release, trailing: 0 };
     bursts.set(doc, burst);
   }
   burst.last = event.timeStamp;
@@ -154,8 +158,9 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
   };
   const cancel = () => endDrag(releaseFinger());
   const sidewaysMotion = (start, touch) => {
+    if (strictVertical && touch && Math.abs(touch.clientY - start.y) >= VERTICAL) start.refused = true;
     if (!touch || Math.abs(touch.clientY - start.y) > VERTICAL || doc.getSelection()?.isCollapsed === false) return null;
-    if (strictVertical && Math.abs(touch.clientY - start.y) >= VERTICAL) return null;
+    if (strictVertical && start.refused) return null;
     return touch.clientX - start.x;
   };
   surface.addEventListener('touchstart', event => {
@@ -170,6 +175,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
   surface.addEventListener('touchmove', event => {
     if (!finger) return;
     const touch = [...event.touches].find(each => each.identifier === finger.id);
+    if (strictVertical && touch && Math.abs(touch.clientY - finger.y) >= VERTICAL) finger.refused = true;
     const across = event.touches.length === 1 ? sidewaysMotion(finger, touch) : null;
     const down = touch ? Math.abs(touch.clientY - finger.y) : 0;
     if (finger.act.horizontal && across !== null && !finger.direction && Math.max(Math.abs(across), down) > 8)
@@ -208,9 +214,9 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
   return cancel;
 }
 
-export function messageFoldSwipe(surface, prepare) {
+export function messageFoldSwipe(surface, prepare, { strictVertical = true } = {}) {
   const start = touch => target => target?.closest?.(CONTROL) || sideways(target, surface) ||
     surface.ownerDocument.getSelection()?.isCollapsed === false ? null : prepare(target, { touch });
-  touchSwipe(surface, start(true), across => across > 0, { strictVertical: true });
-  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start(false), across => across < 0, { strictVertical: true }), { passive: false });
+  touchSwipe(surface, start(true), across => across > 0, { strictVertical });
+  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start(false), across => across < 0, { strictVertical }), { passive: false });
 }

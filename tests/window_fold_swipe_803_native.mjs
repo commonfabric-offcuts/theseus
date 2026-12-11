@@ -101,11 +101,11 @@ try {
       return box;
     };
 
-    const touchSwipeRight = async (locator, dx = 120, dy = 4) => {
+    const touchTraceRight = async (locator, moves, [endDx, endDy]) => {
       const box = await locator.boundingBox();
       assert.ok(box, 'touch target visible');
       const sx = Math.round(box.x + 28), sy = Math.round(box.y + Math.min(24, box.height / 2));
-      await locator.evaluate((el, { sx, sy, dx, dy }) => {
+      await locator.evaluate((el, { sx, sy, moves, endDx, endDy }) => {
         const pt = (x, y) => ({ identifier: 7, target: el, clientX: x, clientY: y, pageX: x, pageY: y });
         const fire = (type, touches, changedTouches) => {
           const ev = new Event(type, { bubbles: true, cancelable: true });
@@ -113,10 +113,11 @@ try {
           el.dispatchEvent(ev);
         };
         fire('touchstart', [pt(sx, sy)], [pt(sx, sy)]);
-        fire('touchmove', [pt(sx + dx, sy + dy)], [pt(sx + dx, sy + dy)]);
-        fire('touchend', [], [pt(sx + dx, sy + dy)]);
-      }, { sx, sy, dx, dy });
+        for (const [mx, my] of moves) fire('touchmove', [pt(sx + mx, sy + my)], [pt(sx + mx, sy + my)]);
+        fire('touchend', [], [pt(sx + endDx, sy + endDy)]);
+      }, { sx, sy, moves, endDx, endDy });
     };
+    const touchSwipeRight = (locator, dx = 120, dy = 4) => touchTraceRight(locator, [[dx, dy]], [dx, dy]);
 
     // --- PART 1: Popped-out message window (root + direct reply) ---
     // Clear touch-card-tools flag if hasTouch context triggers any touch event later; pop out first with fine pointer.
@@ -180,6 +181,18 @@ try {
     await page.mouse.wheel(-95, 40);
     await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-window-body`).scrollTop > 0, msgRoot);
     assert.equal(foldCommands.length, beforeBlocked, 'diagonal wheel (-95, 40) at 40 px vertical limit scrolls and folds nothing');
+
+    // Audit multi-event wheel trace: (-45,22), (-55,18), (0,3), (-85,5) 16 ms apart retains refusal and leaves scroll unprevented
+    await page.waitForTimeout(280);
+    await msgBody.evaluate(el => { el.scrollTop = 0; });
+    await waitFrames();
+    await moveCenter(winRootCard.locator('.message-preview'), 0.5, 0.35);
+    for (const [dx, dy] of [[-45, 22], [-55, 18], [0, 3], [-85, 5]]) {
+      await page.mouse.wheel(dx, dy);
+      await page.waitForTimeout(16);
+    }
+    await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-window-body`).scrollTop > 0, msgRoot);
+    assert.equal(foldCommands.length, beforeBlocked, 'multi-event wheel burst crossing 40 px vertical then wobbling (0,3)->(-85,5) stays refused');
     await page.waitForTimeout(280);
 
     // 1c. Two-finger right swipe + momentum burst over root message folds it ONCE, NEVER TWICE (#95),
@@ -305,17 +318,20 @@ try {
     await page.waitForTimeout(340);
     assert.equal(await c1.getAttribute('data-folded'), 'false', '⌘Z unfolded c1');
 
-    // 2d. Touch boundary at exactly 40 px vertical refuses fold, while < 40 px (e.g. 39 px and 5 px) folds and unfolds!
+    // 2d. Touch boundary at >= 40 px vertical (including move to (95,44) followed by release at (110,39)) refuses fold until lift, while a fresh < 40 px touch folds and unfolds!
     await c3.scrollIntoViewIfNeeded();
     await waitFrames();
     const beforeTouchBoundary = foldCommands.length;
     await touchSwipeRight(c3.locator('.message-preview'), 95, 40);
     await waitFrames();
     assert.equal(foldCommands.length, beforeTouchBoundary, 'touch swipe with exactly 40 px vertical movement refuses fold');
+    await touchTraceRight(c3.locator('.message-preview'), [[95, 44]], [110, 39]);
+    await waitFrames();
+    assert.equal(foldCommands.length, beforeTouchBoundary, 'touch move to (95,44) followed by release at (110,39) remembers vertical refusal until lift');
     assert.notEqual(await c3.getAttribute('data-folded'), 'true');
 
     const touchFoldDone = waitFoldCommit(coverReply3, true);
-    await touchSwipeRight(c3.locator('.message-preview'), 95, 39);
+    await touchTraceRight(c3.locator('.message-preview'), [[70, 20]], [110, 39]);
     await touchFoldDone;
     assert.equal(await c3.getAttribute('data-folded'), 'true');
 

@@ -138,7 +138,7 @@ export class Reader {
       const act = () => { if (available()) this.callbacks.foldMessage?.(source); };
       act.drag = this.callbacks.starredFoldDrag?.(source);
       return act;
-    });
+    }, { strictVertical: false });
   }
   $(id) { return this.dialog.querySelector(`#${id}`); }
   get editor() { return this.sessions?.[this.mode]; }

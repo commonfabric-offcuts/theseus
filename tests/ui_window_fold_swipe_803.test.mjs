@@ -308,7 +308,7 @@ function setupWindowFixture(t) {
 
   let stamp = 0;
   const wheel = (target, deltaX, deltaY = 0, extra = {}) => {
-    stamp += 20;
+    stamp += extra.dt ?? 20;
     const ev = Object.assign(new Event('wheel', { cancelable: true }), { deltaX, deltaY, deltaMode: 0, ...extra });
     Object.defineProperties(ev, {
       timeStamp: { value: extra.timeStamp ?? stamp },
@@ -318,35 +318,40 @@ function setupWindowFixture(t) {
     for (const fn of index.body._listeners.get('wheel') ?? []) fn(ev);
     return ev.defaultPrevented;
   };
-  const touch = (target, dx, dy = 0) => {
+  const touchTrace = (target, moves, release) => {
     const startEv = Object.assign(new Event('touchstart', { cancelable: true }), {
       touches: [{ identifier: 1, clientX: 20, clientY: 50 }],
     });
     Object.defineProperty(startEv, 'target', { value: target });
     for (const fn of index.body._listeners.get('touchstart') ?? []) fn(startEv);
 
-    const moveEv = Object.assign(new Event('touchmove', { cancelable: true }), {
-      touches: [{ identifier: 1, clientX: 20 + dx, clientY: 50 + dy }],
-    });
-    Object.defineProperty(moveEv, 'target', { value: target });
-    for (const fn of index.body._listeners.get('touchmove') ?? []) fn(moveEv);
+    for (const [dx, dy] of moves) {
+      const moveEv = Object.assign(new Event('touchmove', { cancelable: true }), {
+        touches: [{ identifier: 1, clientX: 20 + dx, clientY: 50 + dy }],
+      });
+      Object.defineProperty(moveEv, 'target', { value: target });
+      for (const fn of index.body._listeners.get('touchmove') ?? []) fn(moveEv);
+    }
 
+    const [endDx, endDy] = release;
     const endEv = Object.assign(new Event('touchend', { cancelable: true }), {
       touches: [],
-      changedTouches: [{ identifier: 1, clientX: 20 + dx, clientY: 50 + dy }],
+      changedTouches: [{ identifier: 1, clientX: 20 + endDx, clientY: 50 + endDy }],
     });
     Object.defineProperty(endEv, 'target', { value: target });
     for (const fn of index.body._listeners.get('touchend') ?? []) fn(endEv);
     return endEv.defaultPrevented;
   };
+  const touch = (target, dx, dy = 0) => touchTrace(target, [[dx, dy]], [dx, dy]);
 
   return {
     doc, layer, index, mw, rootCard, replyCard, foldedCalls,
     getUndone: () => undoneCount,
     setCollapsed: v => { collapsed = v; },
     setDragHook: fn => { dragHook = fn; },
-    wheel, touch,
+    wheel, touch, touchTrace,
     gap: () => { stamp += 300; },
+    waitMs: ms => { stamp += ms; },
   };
 }
 
@@ -399,15 +404,27 @@ test('803: window header, controls, sideways scrollers, active selection, short/
   f.gap();
   assert.equal(f.wheel(f.replyCard.preview, -95, -40), false, 'wheel at exactly -40 px vertical is refused and leaves scroll unprevented');
   f.gap();
-  // Multi-event diagonal wheel crossing 40 px vertical cancels drag, leaves scroll unprevented, and suppresses trailing horizontal events in the same stroke
-  assert.equal(f.wheel(f.replyCard.preview, -45, 22), true);
-  assert.equal(f.wheel(f.replyCard.preview, -55, 18), false, 'second event reaching 40 px vertical cancels fold and allows scroll');
-  assert.equal(f.wheel(f.replyCard.preview, -85, 5), false, 'trailing event in refused diagonal stroke stays unprevented and folds nothing');
+  // Multi-event diagonal wheel crossing 40 px vertical cancels drag, leaves scroll unprevented, and retains refusal across vertical and opposite-direction events in the same burst
+  assert.equal(f.wheel(f.replyCard.preview, -45, 22, { dt: 16 }), true);
+  assert.equal(f.wheel(f.replyCard.preview, -55, 18, { dt: 16 }), false, 'second event reaching 40 px vertical cancels fold and allows scroll');
+  assert.equal(f.wheel(f.replyCard.preview, 0, 3, { dt: 16 }), false, 'intermediate vertical wheel event does not clear refusal');
+  assert.equal(f.wheel(f.replyCard.preview, -85, 5, { dt: 16 }), false, 'fourth event after vertical intermediate stays refused and unprevented');
+  assert.equal(f.wheel(f.replyCard.preview, 30, -4, { dt: 16 }), false, 'intermediate opposite-direction wheel event does not clear refusal');
+  assert.equal(f.wheel(f.replyCard.preview, -95, 5, { dt: 16 }), false, 'subsequent rightwards wheel event in same burst stays refused');
+  f.gap();
+  // Vertical event mid-burst before 40 px still carries vertical displacement so crossing 40 px refuses fold
+  assert.equal(f.wheel(f.replyCard.preview, -45, 22, { dt: 16 }), true);
+  assert.equal(f.wheel(f.replyCard.preview, 0, 15, { dt: 16 }), false);
+  assert.equal(f.wheel(f.replyCard.preview, -85, 5, { dt: 16 }), false, '22 + 15 + 5 = 42 px vertical across burst refuses fold');
   f.gap();
   f.touch(f.replyCard.preview, 79, 0);
   f.touch(f.replyCard.preview, -100, 0);
   assert.equal(f.touch(f.replyCard.preview, 95, 40), false, 'touch swipe with exactly +40 px vertical is refused');
   assert.equal(f.touch(f.replyCard.preview, 95, -40), false, 'touch swipe with exactly -40 px vertical is refused');
+  // Touch reaching >= 40 px vertical during touchmove remembers refusal until finger lifts, even if release drifts back below 40 px
+  assert.equal(f.touchTrace(f.replyCard.preview, [[95, 44]], [110, 39]), false, 'touch move to (95,44) then release at (110,39) stays refused');
+  assert.equal(f.touchTrace(f.replyCard.preview, [[50, 10], [95, 40], [105, 12]], [110, 12]), false, 'touch move reaching +40 px mid-gesture stays refused until lift');
+  assert.equal(f.touchTrace(f.replyCard.preview, [[50, -10], [95, -40], [105, -5]], [110, -5]), false, 'touch move reaching -40 px mid-gesture stays refused until lift');
   f.touch(f.replyCard.preview, 100, 41);
 
   // Non-collapsed selection
@@ -433,6 +450,25 @@ test('803: window header, controls, sideways scrollers, active selection, short/
   f.replyCard.card.removeAttribute('data-card-edit');
 
   assert.deepEqual(f.foldedCalls, []);
+
+  // After the normal 250 ms wheel idle gap, a fresh below-limit wheel swipe folds cleanly; and after a refused touch lifts, a fresh below-limit touch folds cleanly
+  f.wheel(f.replyCard.preview, -45, 22, { dt: 16 });
+  f.wheel(f.replyCard.preview, -55, 18, { dt: 16 });
+  f.wheel(f.replyCard.preview, 0, 3, { dt: 16 });
+  f.wheel(f.replyCard.preview, -85, 5, { dt: 16 });
+  assert.equal(f.foldedCalls.length, 0);
+  assert.equal(f.wheel(f.replyCard.preview, -90, 20, { dt: 249 }), false, '249 ms is still inside the refused wheel burst');
+  assert.equal(f.foldedCalls.length, 0);
+  assert.equal(f.wheel(f.replyCard.preview, -90, 20, { dt: 250 }), true, '250 ms idle gap starts a fresh below-limit wheel swipe that folds');
+  assert.deepEqual(f.foldedCalls, [{ id: 'm2', options: { focus: true } }]);
+
+  assert.equal(f.touchTrace(f.rootCard.preview, [[95, 44]], [110, 39]), false);
+  assert.equal(f.foldedCalls.length, 1);
+  assert.equal(f.touchTrace(f.rootCard.preview, [[70, 20]], [110, 39]), true, 'new below-limit touch after lift folds cleanly');
+  assert.deepEqual(f.foldedCalls, [
+    { id: 'm2', options: { focus: true } },
+    { id: 'm1', options: { focus: false } },
+  ]);
 });
 
 test('803: ⌘Z and x inside a floating window invoke feed undo and message fold while leaving text inputs untouched', t => {
