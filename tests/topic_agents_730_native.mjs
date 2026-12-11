@@ -179,7 +179,7 @@ try {
             await page.keyboard.press('Escape');
             await picker.waitFor({ state: 'hidden' });
           }
-          const titleAdd = titlePeople.getByRole('button', { name: '+ Add', exact: true });
+          const titleAdd = titlePeople.getByRole('button', { name: 'Add to this topic', exact: true });
           await press(titleAdd);
           const remove = titlePeople.getByRole('button', { name: 'Remove Additional agent' });
           await press(remove);

@@ -1,6 +1,7 @@
 import { checkedView } from './freshness.mjs';
 import { closeOnOutsidePress } from './dismiss.mjs';
 import { actorChoice as distinctName, actorId, actorName, nameForId, opaquePersonId, paintActorChoice } from './actor-names.mjs';
+import { glyph } from './glyphs.mjs';
 
 // Who can be named. Two lists feed every input that names someone, as a
 // datalist the browser offers while the person types: the instance's
@@ -324,9 +325,12 @@ export class PeoplePanel {
     this.opener = element('button', { type: 'button', className: 'choice-chip add-chip', textContent: '+ Add' });
     this.opener.setAttribute('aria-expanded', 'false'); this.opener.title = label;
     this.opener.onclick = () => this.toggle();
-    // The topic's Team uses Done while its controls show. A second, hidden
-    // CSS label reserves + Add's width so neither the Team nor subtitle moves.
-    if (dismissible) {
+    if (topicAdd && placement) {
+      this.opener.classList.add('topic-empty-seat');
+      this.opener.setAttribute('aria-label', 'Add to this topic');
+      this.opener.title = 'Add to this topic';
+      this.opener.replaceChildren(glyph('person-add', host.ownerDocument, 17));
+    } else if (dismissible) {
       this.openerWord = element('span', { textContent: '+ Add' });
       this.opener.replaceChildren(this.openerWord);
     }
@@ -413,6 +417,12 @@ export class PeoplePanel {
     }
     this.row.hidden = !open; this.opener.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (!open) this.closed?.();
+    if (changed && this.topicAdd && this.placement) {
+      const label = open ? 'Done' : 'Add to this topic';
+      this.opener.setAttribute('aria-label', label);
+      this.opener.title = label;
+      this.opener.replaceChildren(glyph(open ? 'seat-done' : 'person-add', this.host.ownerDocument, 17));
+    }
     if (this.openerWord) {
       this.openerWord.textContent = open ? 'Done' : '+ Add';
       this.opener.title = open ? 'Done' : this.label;
