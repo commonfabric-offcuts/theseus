@@ -99,10 +99,33 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       assert.ok(reads.length > 0 && reads.every(args => !Object.hasOwn(args, 'exclude_root')));
       await page.screenshot({ path: join(output, label + '.png') });
       await activate(row.locator('.agent-card-wait-source'));
-      await page.locator(`#messages [data-question-source="${root}"]:focus, #messages [data-id="${root}"]:focus`).waitFor();
-      if (phone) assert.equal(await surface.isVisible(), false);
+      const landed = page.locator(`#messages [data-question-source="${root}"]:focus, #messages [data-id="${root}"]:focus`);
+      await landed.waitFor();
+      if (phone) {
+        assert.equal(await surface.isVisible(), false);
+        await activate(trigger);
+        const sameRow = surface.locator(`[data-dossier="${root}"]`);
+        const dossierName = sameRow.locator('a.agent-card-wait-dossier');
+        await dossierName.waitFor();
+        assert.equal(await dossierName.getAttribute('href'), await sameRow.locator('a.for-you-dossier').getAttribute('href'));
+        await activate(dossierName);
+        await landed.waitFor();
+        assert.equal(await surface.isVisible(), false);
+      } else {
+        const other = here.find(id => id !== root);
+        const otherRow = surface.locator(`[data-dossier="${other}"]`);
+        await otherRow.locator('button.for-you-pop').click();
+        const window = page.locator(`.message-window[data-window-message="${other}"]`);
+        await window.waitFor();
+        await otherRow.getByRole('button', { name: /^popped out/ }).waitFor();
+        assert.deepEqual((await rows()).sort(), [...here].sort());
+        assert.equal(await surface.locator('.floating-window-name').textContent(), 'For you · 2');
+        assert.equal(await trigger.getByText('2', { exact: true }).isVisible(), true);
+        await page.screenshot({ path: join(output, label + '-popped-out.png') });
+      }
       assert.deepEqual(errors, []);
-      results.push({ label, keptOpenRow: true, landedInFeed: true });
+      results.push({ label, keptOpenRow: true, landedInFeed: true,
+        ...(phone ? { titleLinkLandedInFeed: true } : { headerMatchesPoppedOutRows: true }) });
       continue;
     }
     if (kept) {

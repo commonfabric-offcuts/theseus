@@ -171,10 +171,10 @@ function forYouContext(doc, wait, heading, title) {
 
 export class ForYouWindow {
   constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk = null, uncheckAsk = null, now = () => Date.now(),
-    reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
+    reply, keepReply, popOut = null, isPoppedOut = () => false, raisePoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
     readSource, watchSourceChanges }) {
     Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge, checkAsk, uncheckAsk, now,
-      reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice, readSource });
+      reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, notice, readSource });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -367,16 +367,17 @@ export class ForYouWindow {
       this.rows.get(rowId(item))?.element.contains(origin));
   }
 
-  excludedRow(item) {
-    return !item.release && (this.isPoppedOut(item) || this.answeredRow(item));
-  }
-
   openRow(item) {
     return !item.release && item.root_id === this.root;
   }
 
+  poppedRow(item) {
+    return !item.release && this.isPoppedOut(item);
+  }
+
   keepRowReply(row) {
-    return row.item.release || (this.openRow(row.item) && !row.element.querySelector('.card-reply-composer:not([hidden])'))
+    return row.item.release || ((this.openRow(row.item) || this.poppedRow(row.item))
+      && !row.element.querySelector('.card-reply-composer:not([hidden])'))
       || this.keepReply(row.item);
   }
 
@@ -458,7 +459,7 @@ export class ForYouWindow {
 
   needsTopicPage() {
     return Boolean(this.scope?.searchPages && !this.scope.everywhere && this.cursor != null && this.topic.count &&
-      ![...this.rows.values()].some(row => !row.result && !row.item.release && !this.excludedRow(row.item) && this.readRows.get(rowId(row.item)) === this.topic.id));
+      ![...this.rows.values()].some(row => !row.result && !row.item.release && !this.answeredRow(row.item) && this.readRows.get(rowId(row.item)) === this.topic.id));
   }
 
   seekTopicPage() {
@@ -471,7 +472,7 @@ export class ForYouWindow {
       .filter(topic => topic !== undefined);
     const here = topics.filter(topic => topic === this.topic.id).length;
     const complete = this.loaded && (this.cursor == null || topics.length >= shownCount);
-    // Dismissed or peeled dossiers can still count in the header.
+    // Dismissed dossiers can still count in the header.
     // A partial list shows how many rows it knows about until it can place the rest.
     return { here: complete ? String(here) : `${here}+`,
       elsewhere: complete ? String(Math.max(0, shownCount - here)) : `${topics.length - here}+` };
@@ -756,6 +757,7 @@ export class ForYouWindow {
     if (!active || !row?.element.contains(active)) return null;
     if (active === row.checkControl) return { kind: 'check', item: row.item };
     if (active === row.replyButton) return { kind: 'reply', item: row.item };
+    if (active === row.poppedOut) return { kind: 'popped-out', item: row.item };
     if (active.classList?.contains('cover-answer') && active.dataset?.answer)
       return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
     const choices = optionChipsOf(row.element);
@@ -785,6 +787,8 @@ export class ForYouWindow {
         target = row.checkControl;
       } else if (saved.kind === 'reply') {
         target = row.replyButton;
+      } else if (saved.kind === 'popped-out' && row.poppedOut && !row.poppedOut.hidden) {
+        target = row.poppedOut;
       } else if (saved.kind === 'cover-answer') {
         target = [...row.element.querySelectorAll('button.cover-answer')]
           .find(btn => btn.dataset?.answer === saved.answer) ?? null;
@@ -1144,11 +1148,9 @@ export class ForYouWindow {
     const workspace = this.readWorkspace();
     const activeRows = [...this.rows.values()].filter(row =>
       !row.result && this.inWorkspace(row, workspace));
-    const unansweredRows = activeRows.filter(row => !this.answeredRow(row.item));
-    const visible = unansweredRows.filter(row => row.item.release || !this.isPoppedOut(row.item));
+    const visible = activeRows.filter(row => !this.answeredRow(row.item));
     // The Core total already dropped a draft that the latest read omitted.
-    const excludedCount = activeRows.filter(row => this.readRows.has(rowId(row.item)) && this.excludedRow(row.item)).length;
-    const poppedCount = unansweredRows.length - visible.length;
+    const excludedCount = activeRows.filter(row => this.readRows.has(rowId(row.item)) && this.answeredRow(row.item)).length;
     const settling = [...this.rows.values()].some(row => row.result);
     const shownCount = this.workspace && (this.loadedWorkspace ?? null) !== workspace
       ? visible.filter(row => !row.item.release).length : Math.max(0, this.count - excludedCount);
@@ -1163,7 +1165,7 @@ export class ForYouWindow {
     }
     const elsewhere = this.onDesktopOutcome() && !this.everywhere && (this.elsewhere > 0 || this.elsewhereReleases > 0);
     const checking = this.hasChecking;
-    if (this.closed && ((!unansweredRows.length && !more && !elsewhere && !checking) ||
+    if (this.closed && ((!visible.length && !more && !elsewhere && !checking) ||
         visible.some(row => !this.closed.has(this.key(row.item))) ||
         (checking && [...this.checkingRows.keys()].some(id => !this.closed.has(id))))) this.closed = null;
     if ((first || elsewhere || checking) && this.closed) return;
@@ -1171,13 +1173,6 @@ export class ForYouWindow {
       this.autoPaging = true;
       this.wantsMore = true;
       this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
-    }
-    if (!this.scope && !first && !elsewhere && !checking && !settling && poppedCount > 0 && !more && !keepWriting &&
-        !activeRows.some(row => row.superseded && this.showsRow(row))) {
-      this.win.clearTimeout(this.emptyTimer);
-      this.emptyTimer = null;
-      if (this.frame && !this.frame.panel.hidden) this.hideWindow();
-      return;
     }
     if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere && !checking) return;
     const frame = this.frame ?? this.create();
@@ -1206,10 +1201,10 @@ export class ForYouWindow {
       frame.byline.textContent = '';
     } else {
       frame.setName('For you');
-      frame.byline.textContent = poppedCount ? '' : ' — Nothing needs you';
+      frame.byline.textContent = ' — Nothing needs you';
     }
     this.mountRows(frame.body);
-    this.paintRows(first || (!this.scope && (more || (poppedCount && !elsewhere))), visible, shownCount);
+    this.paintRows(first || (!this.scope && more), visible, shownCount);
     this.paintChecking(frame.footer, frame.title);
     frame.footer.hidden = !checking && (!this.outcomeScopeButton || this.outcomeScopeButton.hidden);
     this.place();
@@ -1241,7 +1236,7 @@ export class ForYouWindow {
     const keepsDraft = row.superseded && row.item.root_id !== this.root &&
       row.element.querySelector('.card-reply-composer:not([hidden])');
     return matchesScope && this.inWorkspace(row, this.readWorkspace()) &&
-      (row.result || keepsDraft || !this.excludedRow(row.item));
+      (row.result || keepsDraft || !this.answeredRow(row.item));
   }
 
   paintRows(first, visible, shownCount) {
@@ -1284,8 +1279,11 @@ export class ForYouWindow {
     for (const row of rows) {
       const hidden = !this.showsRow(row);
       if (row.element.hidden !== hidden) row.element.hidden = hidden;
-      const open = !row.result && this.openRow(row.item);
+      const popped = !row.result && this.poppedRow(row.item);
+      const open = !popped && !row.result && this.openRow(row.item);
       if (row.element.hasAttribute('data-open-now') !== open) row.element.toggleAttribute('data-open-now', open);
+      if (row.element.hasAttribute('data-popped-out') !== popped) row.element.toggleAttribute('data-popped-out', popped);
+      if (row.poppedOut) row.poppedOut.hidden = !popped;
     }
     const focused = this.doc.activeElement;
     for (const [index, element] of ordered.entries()) {
@@ -1420,7 +1418,12 @@ export class ForYouWindow {
     dot.setAttribute('aria-hidden', 'true');
     if (AGENT_PALETTE.includes(item.outcome_color)) dot.classList.add('agent-' + item.outcome_color);
     place.append(pill, dot, node(doc, 'span', 'for-you-topic', item.topic_title));
-    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text }, null, place);
+    const target = dossierTarget(item);
+    const href = routeHref(target);
+    const dossierName = node(doc, 'a', 'agent-card-wait-dossier', title);
+    dossierName.href = href;
+    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text },
+      null, place, dossierName);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);
@@ -1465,7 +1468,7 @@ export class ForYouWindow {
     const host = node(doc, 'div', 'for-you-reply');
     host.tabIndex = -1;
     const openReply = opener => {
-      if (context.current() && !this.openRow(item)) {
+      if (context.current() && !this.openRow(item) && !this.poppedRow(item)) {
         this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
       }
     };
@@ -1598,29 +1601,45 @@ export class ForYouWindow {
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
     link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
-    const target = dossierTarget(item);
-    link.href = routeHref(target);
-    const followDossier = async () => {
+    link.href = href;
+    const followDossier = async opener => {
       if (!context.current()) return;
       try {
         if (this.sheet?.open && !await this.closeSheet()) return;
-        if (context.current()) this.navigate(target, title, link);
+        if (context.current()) this.navigate(target, title, opener);
       } catch (error) {
         this.notice(error);
       }
     };
-    link.onclick = event => {
+    link.onclick = dossierName.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault();
-      return followDossier();
+      return followDossier(event.currentTarget);
     };
     footer.append(link);
     if (!release) {
       footer.append(node(doc, 'span', 'for-you-open-now', 'open now'));
+      const popped = node(doc, 'button', 'for-you-popped-out', 'popped out');
+      popped.hidden = true;
+      popped.setAttribute('aria-label', `popped out · Bring ${title} forward`);
+      const raisePoppedOut = async () => {
+        if (!context.current() || !this.poppedRow(item)) return;
+        try {
+          if (this.sheet?.open && !await this.closeSheet()) return;
+          if (context.current() && this.poppedRow(item)) this.raisePoppedOut(item);
+        } catch (error) {
+          this.notice(error);
+        }
+      };
+      popped.onclick = raisePoppedOut;
+      entry.poppedOut = popped;
+      footer.append(popped);
       card.onclick = event => {
-        if (this.openRow(item) && plainClick(event) && !event.defaultPrevented &&
-            !event.target.closest('a, button, input, textarea, select, [contenteditable]') &&
-            !doc.defaultView.getSelection()?.toString()) return followDossier();
+        if (!plainClick(event) || event.defaultPrevented ||
+            event.target.closest('a, button, input, textarea, select, [contenteditable]') ||
+            doc.defaultView.getSelection()?.toString()) return;
+        if (this.poppedRow(item)) return raisePoppedOut();
+        if (this.openRow(item)) return followDossier(link);
       };
       if (this.popOut) {
         const pop = node(doc, 'button', 'for-you-pop', '⧉');
@@ -1656,7 +1675,8 @@ export class ForYouWindow {
 
   async peel(entry, { point = null, opener = null } = {}) {
     const { item, element } = entry;
-    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.checking || entry.superseded || !this.popOut) return false;
+    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.checking ||
+        entry.superseded || this.poppedRow(item) || !this.popOut) return false;
     const rect = element.getBoundingClientRect();
     const fromPanel = this.frame && !this.frame.panel.hidden ? this.frame.panel.getBoundingClientRect() : null;
     return this.popOut(item, { point, rect, fromPanel, opener: opener ?? element });
@@ -1669,7 +1689,8 @@ export class ForYouWindow {
     if (!meta || !this.list?.contains(meta) || event.target.closest('a, button, input, textarea, [contenteditable]')) return;
     const rowElement = meta.closest('.for-you-list-row');
     const entry = rowElement && this.rows.get(rowElement.dataset.dossier);
-    if (!entry || entry.item.release || this.openRow(entry.item) || entry.element !== rowElement || entry.result || entry.checking || entry.superseded || rowElement.hidden) return;
+    if (!entry || entry.item.release || this.openRow(entry.item) || this.poppedRow(entry.item) ||
+        entry.element !== rowElement || entry.result || entry.checking || entry.superseded || rowElement.hidden) return;
     const box = rowElement.getBoundingClientRect();
     this.tear = {
       pointerId: event.pointerId,

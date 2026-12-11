@@ -11093,6 +11093,8 @@ async function openForYouWindow() {
     isPoppedOut: item => Boolean(
       messageWindows && item.topic_id === topic?.id && messageWindows.isPoppedOut(sourceOf(item))
     ),
+    raisePoppedOut: item => current() && item.topic_id === topic?.id &&
+      messageWindows?.current() && messageWindows.raise(sourceOf(item), true),
     isAnswered: (item, { ignoreThumb = false, listReadPending = false } = {}) => {
       if (item.topic_id !== topic?.id) return false;
       const id = sourceOf(item);

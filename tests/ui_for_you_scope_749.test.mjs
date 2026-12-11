@@ -113,6 +113,7 @@ test('the phone sheet keeps its retained reply visible when its outcome has no w
     list: { children: [element] },
     showsRow: () => true,
     onDesktopOutcome: () => false,
+    isPoppedOut: () => false,
   });
 
   panel.paintRows(null, [], 0);
