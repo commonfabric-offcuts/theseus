@@ -1886,7 +1886,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-footer{grid-row:3;padding:.35rem .6rem .55rem;background:#080909;color:#eff2f2}
 .message-window[data-window-message]>.message-window-footer{border-block-start:1px solid #565b5c}
 .message-window-history{margin-bottom:.35rem}
-.cover-window-record>.message-window-history{min-height:2.75rem;margin:0;padding-inline:.7rem;text-align:start}
+.cover-window-record>.message-window-history{min-height:2.75rem;margin:0;padding-inline:.7rem;text-align:start;color:#c4cfd0}
 .message-window-footer-actions:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:.4rem;padding-inline-end:.4rem}
 .message-window-footer:not(:has(>:not([hidden]))),.cover-window-message-footer:not(:has(>:not([hidden]))){display:none}
 .message-window-footer:has(>.card-reply-composer:not([hidden]))>.message-window-footer-actions{display:none}
