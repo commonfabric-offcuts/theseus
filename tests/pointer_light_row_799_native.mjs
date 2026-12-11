@@ -22,7 +22,10 @@ const body = [short, wrapped, '- The first list item.\n- The second list item.',
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   const topic = 'pointer-light-row';
-  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Pointer light' }] });
+  const designTopic = topic + '-broadsheet';
+  await control({ method: 'navigation_topics', topics: [
+    { id: topic, title: 'Pointer light' }, { id: designTopic, title: 'Designed field report' },
+  ] });
   const commit = async envelope => {
     const receipt = await control(envelope);
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
@@ -35,6 +38,13 @@ try {
   const { message_id: reply } = await post('reply', agent, 'Ready for review.', { reply_to: coverId, reply_without_quote: 'Fixture setup' });
   await commit({ method: 'stack_act', kind: 'stack.birth', operation_id: 'row-799-birth', sender: agent, message_id: coverId,
     args: { reply_id: reply, nature: 'Fix', stands: short, done_when: 'The light reaches the row edge.' } });
+  const recipient = await control({ method: 'emoji_reactor', topic_id: designTopic, register: true });
+  const { message_id: designedId } = await post('broadsheet', 'person', short, {
+    topic_id: designTopic, whole_topic: true,
+    post_args: { addressees: [recipient], intent: 'tell',
+      design: { family: 'broadsheet', face: 'playfair-display',
+        palette: { ground: '#161315', ink: '#f5efe7', accent: '#e4b8a7' }, crop: 'whole', loudness: 1, seed: 4 } },
+  });
   const note = await control({ method: 'agent_view', name: 'memory_current', args: { item_id: 'fixture-notebook' } });
   await commit({ method: 'memory_revise', operation_id: 'row-799-note', item_id: 'fixture-notebook',
     expected_revision: note.source_ref.revision, title: 'Pointer light notebook', body: '## Card\n\n' + short + ' ' + noteTail });
@@ -190,6 +200,26 @@ try {
         assert.deepEqual(await lit('lit-passage'), [short], 'message window whitespace');
         band(await screenshot('window'), windowGeometry);
         await window.locator('.message-window-close').click();
+
+        await page.goto(origin + '/?topic=' + designTopic + '&message=' + designedId);
+        const designedWords = page.locator('#reader[open] #source-body .broadsheet-prose[data-designed-words]');
+        const designedLine = designedWords.locator('.md-p');
+        const designGeometry = await tail(designedLine);
+        assert.deepEqual(await lit('reader-designed-passage'), [short], 'designed Reader whitespace takes the same sentence');
+        const designImage = await screenshot('designed-reader');
+        assert.deepEqual(pixel(designImage, designGeometry.edge - 5, midpoint(designGeometry.lines[0])),
+          [245, 239, 231], 'the actual Broadsheet paint host uses the light ink from the selected design');
+        assert.equal(await designedLine.evaluate(node =>
+          getComputedStyle(node, '::highlight(reader-designed-passage)').color),
+        'rgb(22, 19, 21)', 'the Reader highlight inverts to the dark paper ink');
+        const designGlyph = designGeometry.lines[0];
+        let darkInk = false;
+        for (let y = Math.ceil(designGlyph.top + 2); y < Math.floor(designGlyph.bottom - 2) && !darkInk; y++) {
+          for (let x = Math.ceil(designGlyph.left + 1); x < Math.floor(designGlyph.right - 1) && !darkInk; x++) {
+            darkInk = pixel(designImage, x, y).every(channel => channel < 100);
+          }
+        }
+        assert.ok(darkInk, 'dark authored letters are visible on the light painted band');
 
         await page.goto(origin + '/?cards=fixture-notebook&view=cards');
         await page.locator('body[data-ready=true]').waitFor();
