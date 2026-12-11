@@ -399,8 +399,12 @@ toward black or white until the rendered hex color meets the ratio. Broadsheet
 requests only the Latin webfonts it uses. The license for each self-hosted
 family sits beside the font under `web/fonts`.
 
-**See the plain message** reveals the original source in the same card. Copy
-and Quote still use the canonical message and source revision. Reactions,
+**See the plain message** reveals the original source in the same card. The
+authored words in the design also support selection and Quote. They use the
+original source offsets and revision, including when a standalone link is
+drawn away from the prose. Generated headlines, mastheads and captions are
+outside the authored words. Copy and Quote still use the canonical message.
+Reactions,
 replies, stars, Archive and Select use the ordinary card tools. Editing
 opens the original words and redraws the design after saving. The existing
 byline shows the revision and its Changes control. The Reader,

@@ -2955,7 +2955,9 @@ const messageCards = {
       let sourcePress = null;
       card.addEventListener('pointerdown', event => {
         const words = event.target.closest?.('.message-preview');
-        sourcePress = event.button === 0 && words?.parentElement === card ?
+        const designedWords = event.target.closest?.('[data-designed-words]');
+        const inSource = words?.parentElement === card || designedWords?.closest?.('.message-card') === card;
+        sourcePress = event.button === 0 && inSource ?
           { id: event.pointerId, x: event.clientX, y: event.clientY, dragged: false } : null;
       });
       const sourceTravel = event => {
