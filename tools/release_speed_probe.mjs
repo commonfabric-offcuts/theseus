@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
-export function instrument({ instance, actor, delayed, outlineExpanded = true }) {
+export function instrument({ instance, actor, delayed, outlineExpanded = true, outcomeWorkspace = null }) {
   delayed ??= sessionStorage.getItem('release-speed-delay-editor') === '1';
   localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]),
     JSON.stringify({ every: outlineExpanded, marks: {} }));
@@ -22,6 +22,21 @@ export function instrument({ instance, actor, delayed, outlineExpanded = true })
     try {
       const response = await send(url, init);
       row.status = response.status;
+      const baseline = outcomeWorkspace !== null && payload.name === 'changes' &&
+        payload.args?.scope?.kind === 'workspace' && payload.args.scope.id === outcomeWorkspace && !payload.args.cursor;
+      const topics = outcomeWorkspace !== null && payload.name === 'workspace_topics' &&
+        payload.args?.workspace_id === outcomeWorkspace;
+      if (baseline || topics) {
+        // Observe the same decoded body the app receives. HTTP 200 can carry a Core refusal.
+        const decode = response.json.bind(response);
+        response.json = async () => {
+          const answer = await decode();
+          row.accepted = response.ok && answer?.instance_id === instance && !answer.error &&
+            Array.isArray(answer.items) && (!baseline || answer.baseline === true &&
+              answer.scope?.kind === 'workspace' && answer.scope.id === outcomeWorkspace && Boolean(answer.checkpoint));
+          return answer;
+        };
+      }
       return response;
     } finally { row.finished = performance.now(); }
   };
@@ -249,7 +264,8 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
   try {
     // Compare the window openings with the same collapsed outline on both
     // sides. The ordinary samples still open and measure the starred lists.
-    await context.addInitScript(instrument, { instance, actor, outlineExpanded: outcome });
+    await context.addInitScript(instrument, { instance, actor, outlineExpanded: outcome,
+      outcomeWorkspace: outcome ? workspaceId : null });
     await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
@@ -281,10 +297,11 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
         .every(read => read.started > end || read.finished != null), end);
       const reads = await page.evaluate(end => window.speedTrace.reads
         .filter(read => read.started <= end)
-        .map(({ name, args, started, finished, status }) => {
+        .map(({ name, args, started, finished, status, accepted }) => {
           const workspace = args?.scope?.kind === 'workspace' ? args.scope.id : null;
           return { name, workspaceId: args?.workspace_id ?? workspace,
-            baseline: name === 'changes' && workspace !== null && !args.cursor, started, finished, status };
+            baseline: name === 'changes' && workspace !== null && !args.cursor, started, finished, status,
+            ...(accepted !== undefined && { accepted }) };
         }), end);
       const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
       const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;

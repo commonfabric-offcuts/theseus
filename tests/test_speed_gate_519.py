@@ -310,12 +310,15 @@ class SpeedGateCase(unittest.TestCase):
                          "commit": 2, "views": []},
             outcome={"workspaceId": "w", "titlePainted": 42, "cardsAttached": 45, "navigationShown": 54,
                      "firstCard": 58, "ready": 60, "burst": 44, "afterReads": 14,
-                     "reads": [{"name": "changes", "workspaceId": "other", "baseline": True,
+                     "reads": [{"name": "changes", "workspaceId": "other", "baseline": True, "accepted": True,
                                 "started": 1, "finished": 4, "status": 200},
-                               {"name": "changes", "workspaceId": "w", "baseline": True,
-                                "started": 3, "finished": 36, "status": 200},
-                               {"name": "workspace", "workspaceId": "w", "started": 5, "finished": 42, "status": 200},
-                               {"name": "workspace_topics", "workspaceId": "w", "started": 6, "finished": 44, "status": 200}]},
+                               {"name": "changes", "workspaceId": "w", "baseline": True, "accepted": False,
+                                "started": 3, "finished": 6, "status": 200},
+                               {"name": "changes", "workspaceId": "w", "baseline": True, "accepted": True,
+                                "started": 7, "finished": 19, "status": 200},
+                               {"name": "workspace", "workspaceId": "w", "started": 20, "finished": 42, "status": 200},
+                               {"name": "workspace_topics", "workspaceId": "w", "started": 21, "finished": 44,
+                                "status": 200, "accepted": True}]},
         )
         self.assertEqual(release_speed.window_speed_values({"windowSpeed": measured}), (6, 18, 55, 0))
         later_start = deepcopy(measured)
@@ -332,7 +335,8 @@ class SpeedGateCase(unittest.TestCase):
             (lambda m: m["withWindows"]["opening"]["windowReads"][0].pop("started"), "complete its opening trace"),
             (lambda m: m["outcome"].pop("navigationShown"), "complete its cold-outcome trace"),
             (lambda m: m["outcome"]["reads"].clear(), "complete its cold-outcome trace"),
-            (lambda m: m["outcome"]["reads"][1].__setitem__("baseline", False), "missing its opening workspace reads"),
+            (lambda m: m["outcome"]["reads"][2].__setitem__("baseline", False), "missing its opening workspace reads"),
+            (lambda m: m["outcome"]["reads"][2].__setitem__("accepted", False), "missing its opening workspace reads"),
             (lambda m: m["outcome"]["reads"][-1].__setitem__("workspaceId", "other"), "missing its opening workspace reads"),
             (lambda m: m["withWindows"].pop("commit"), "did not observe a live commit"),
         ):
