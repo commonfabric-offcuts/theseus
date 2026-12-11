@@ -96,7 +96,7 @@ test('1036 actual updateStatus keeps Retry/authority/manual behavior and a close
  let reconnects=0, clearedDossiers=0, closedAgentCard=0, clearedImageWindows=0, clearedNotebookWindows=0, clearedArchiveFlights=0, fencedForYou=0;
  const chip=get('phone-for-you');chip.hidden=false;
  const update=vm.runInNewContext(fence+'\n'+body+';updateStatus',{$:get,finishPageNotice,updateState:null,reconnectRetried:null,listAccessEpoch:0,
-  phoneAttention:{elsewhere:2},paintPhoneForYou() {},
+  paintPhoneForYou() {},
   dossierHeads:null,views:null,reader:null,openDossiers:{clear:()=>clearedDossiers++},run:fn=>fn(),reconnect:()=>reconnects++,
   closeWindowAgentCard:()=>closedAgentCard++,imageWindows:{clear:()=>clearedImageWindows++},
   notebookWindows:{clear:()=>clearedNotebookWindows++},forYouWindow:{fence:()=>fencedForYou++},stackFeed:{cancelArchiveFlights:()=>clearedArchiveFlights++}});

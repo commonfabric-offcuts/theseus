@@ -13,6 +13,7 @@ const cases = [
   ['light', chromium, 'light', false],
   ['dark', webkit, 'dark', false],
   ['release-only', chromium, 'light', true],
+  ['release-external-source', chromium, 'light', true],
   ['pop-last-local', chromium, 'light', true],
 ];
 for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) => name.includes(filter))) {
@@ -21,7 +22,9 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    const externalSource = label === 'release-external-source';
     const seed = await fixture.control({ method: 'for-you-outcome', release_only: releaseOnly,
+      external_release_source: externalSource,
       pop_last_local: label === 'pop-last-local' });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme, reducedMotion: 'reduce' });
     page.setDefaultTimeout(15000);
@@ -54,6 +57,42 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
 
     if (releaseOnly) {
       await open('/?topic=' + seed.other_topic + (seed.note ? '&message=' + seed.note + '&land=dossier' : ''));
+      if (externalSource) {
+        const notice = panel.locator(`[data-release-item="${seed.item}"]`);
+        try {
+          await title.getByText('— Nothing here needs you', { exact: true }).waitFor();
+        } catch (error) {
+          throw new Error(JSON.stringify({ url: page.url(), panel: await panel.allTextContents(), reads, errors }), { cause: error });
+        }
+        await title.click();
+        await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
+        assert.equal(await notice.count(), 0);
+        const omitReleaseTitle = async route => {
+          const read = route.request().postDataJSON();
+          if (read?.name !== 'for_you' || read.args.workspace_id) return route.continue();
+          const response = await route.fetch();
+          const answer = await response.json();
+          const row = answer.items?.find(item => item.release?.item === seed.item);
+          if (row) delete row.release.title;
+          return route.fulfill({ response, json: answer });
+        };
+        await page.route('**/api/view', omitReleaseTitle);
+        await scopeLink.click();
+        await notice.getByText('Release 9', { exact: true }).waitFor();
+        await notice.getByText(`Live: item ${seed.item}`, { exact: true }).waitFor();
+        await page.unroute('**/api/view', omitReleaseTitle);
+        await loadDocument(() => page.goto(origin + '/?topic=t1'));
+        await title.getByText(`— Live: Ship the Design work (${seed.item})`, { exact: true }).waitFor();
+        await title.click();
+        await notice.waitFor();
+        assert.equal(await notice.locator('.for-you-topic').textContent(), 'Build topic');
+        const link = new URL(await notice.locator('.for-you-dossier').getAttribute('href'), origin);
+        assert.equal(link.searchParams.get('topic'), seed.other_topic);
+        assert.equal(link.searchParams.get('message'), seed.source);
+        assert.deepEqual(errors, []);
+        results.push({ label, shippingOutcome: true, sourceLink: true });
+        continue;
+      }
       if (seed.local) {
         await count(1);
         await title.click();

@@ -13,6 +13,9 @@ class ForYouCase(ReaderCase):
     on = PipelineCase.on
     add = PipelineCase.add
     item = PipelineCase.item
+    move = PipelineCase.move
+    stages = PipelineCase.stages
+    build_topic = PipelineCase.build_topic
 
     def for_you(self, reader="owner", **args):
         result = self.store.view(reader, "for_you", args)
@@ -51,10 +54,10 @@ class ForYouCase(ReaderCase):
         return self.committed(self.command("stack.cover", args, target={"message_id": root},
                                            expected={"cover_revision": revision}, actor="agent-a"))
 
-    def preview(self, subject, text, *, topic="t1", recipient="owner", waiting=False):
+    def preview(self, subject, text, *, topic="t1", recipient="owner", waiting=False, kind="preview"):
         root = self.post(subject, topic)
         delivery = self.post(text, topic, reply_to=root, intent="tell", addressees=[recipient])
-        fields = {"payload": {"kind": "preview", "message_id": delivery, "text": text}}
+        fields = {"payload": {"kind": kind, "message_id": delivery, "text": text}}
         if waiting:
             fields["waiting"] = [{"text": text, "default": "Wait for review", "message_id": delivery}]
         self.cover(root, **fields)
@@ -87,6 +90,122 @@ class ForYouCase(ReaderCase):
         })
         self.assertEqual(oldest("w2")["message_id"], outside_ask)
         self.assertNotIn("oldest_wait", self.store.view("owner", "outcome_light", {"workspace_id": "w1"}))
+
+    def test_an_owner_answer_settles_the_writers_preview_on_read(self):
+        for mode, kind in (("first", "preview"), ("second", "page"), ("reply", "preview"),
+                           ("stale", "preview"), ("go-ahead", "preview")):
+            with self.subTest(mode=mode):
+                prior_count = self.for_you()["count"]
+                root, _ = self.preview(mode, "Look at this proposal", waiting=True, kind=kind)
+                ask = self.ask("Choose what to do", root=root, go_ahead=mode == "go-ahead")
+                before = self.store.view("owner", "dossier_cover", {"message_id": root})
+                self.assertIsNone(before["cover"]["payload"]["done"])
+                self.assertEqual(self.for_you()["count"], prior_count + 1)
+                if mode in ("first", "second"):
+                    result = self.committed(self.command("message.choose", {"ordinal": int(mode == "second")},
+                        target={"message_id": ask}, expected={"message_revision": 1}, actor="owner"))
+                    answer = result["choice"]["reply_id"]
+                elif mode == "stale":
+                    result = self.committed(self.command("message.close_stale", {"generation": 0},
+                        target={"message_id": ask}, expected={"message_revision": 1}, actor="owner"))
+                    answer = result["choice"]["reply_id"]
+                elif mode == "go-ahead":
+                    result = self.committed(self.command("message.answer", {"answer": "no"},
+                        target={"message_id": ask}, expected={"answer_revision": 0}, actor="owner"))
+                    answer = result["reply_id"]
+                else:
+                    answer = self.post("Let's use the new plan.", actor="owner", reply_to=ask,
+                                       intent="tell", addressees=["agent-a"])
+                after = self.store.view("owner", "dossier_cover", {"message_id": root})
+                done = after["cover"]["payload"]["done"]
+                self.assertIsNotNone(done, "the answered Ask also settles the preview")
+                self.assertEqual((done["how"], done["message_id"]), ("answer", answer))
+                self.assertEqual(after["cover"]["waiting"], [])
+                topic = next(row for row in self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
+                             if row["id"] == "t1")
+                self.assertEqual((self.for_you()["count"], topic["cover_waiting"], topic["wait_counts"]),
+                                 (0, 0, {"questions": 0, "to_accept": 0}))
+                saved = self.sql("SELECT json_extract(value,'$.payload.done') FROM message_acts "
+                                 "WHERE message_id=? AND kind='cover' ORDER BY revision DESC LIMIT 1", (root,))
+                self.assertEqual(saved[0][0], None)
+
+    def test_a_thumb_answer_settles_the_preview_until_taken_back(self):
+        root, _ = self.preview("Review the layout", "A layout to review", waiting=True)
+        ask = self.ask("Is this the right layout?", root=root)
+
+        def thumb(value, revision):
+            return self.committed(self.command("message.thumb", {"thumbed": value}, target={"message_id": ask},
+                                               expected={"thumb_revision": revision}, actor="owner"))
+
+        self.assertTrue(thumb(True, 0)["answered"])
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        done = cover["payload"]["done"]
+        self.assertEqual((done["how"], done["ask_id"], done["thumb"]), ("answer", ask, True))
+        self.assertNotIn("message_id", done)
+        self.assertEqual(self.for_you()["count"], 0)
+        thumb(False, 1)
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertIsNone(cover["payload"]["done"])
+        self.assertEqual([row["root_id"] for row in self.for_you()["items"]], [root])
+
+    def test_a_changed_go_ahead_answer_can_settle_a_new_preview(self):
+        root = self.post("Prepare the handout")
+        ask = self.ask("May I prepare it?", root=root, go_ahead=True)
+
+        def answer(value, revision, at):
+            with patch("aim_next.conversation._now_ms", return_value=at), patch("aim_next.reactions._now_ms", return_value=at):
+                return self.committed(self.command("message.answer", {"answer": value}, target={"message_id": ask},
+                                                   expected={"answer_revision": revision}, actor="owner"))["reply_id"]
+
+        answer("yes", 0, 1000)
+        with patch("aim_next.conversation._now_ms", return_value=2000):
+            preview = self.post("The revised handout", reply_to=root)
+        self.cover(root, payload={"kind": "preview", "message_id": preview, "text": "The revised handout"})
+        self.assertEqual(self.for_you()["count"], 1)
+        new_answer = answer("no", 1, 3000)
+        done = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]["payload"]["done"]
+        self.assertIsNotNone(done)
+        self.assertEqual((done["message_id"], done["at_ms"]), (new_answer, 3000))
+        self.assertEqual(self.for_you()["count"], 0)
+
+    def test_a_private_answer_has_no_link_for_a_reader_outside_the_whisper(self):
+        root, _ = self.preview("A shared preview", "The preview can be shared")
+        ask = self.ask("Should we try this?", root=root)
+        answer = self.post("Yes. Let's try it privately.", actor="owner", reply_to=ask,
+                           whisper=True, addressees=["agent-a"])
+
+        def done(actor):
+            return self.store.view(actor, "dossier_cover", {"message_id": root})["cover"]["payload"]["done"]
+        self.assertEqual(done("owner")["message_id"], answer)
+        self.assertEqual(done("agent-a")["message_id"], answer)
+        self.assertEqual(done("agent-b"), {key: value for key, value in done("owner").items()
+                                          if key not in ("message_id", "seq")})
+
+    def test_a_preview_waits_after_another_writers_ask_a_withdrawal_or_an_earlier_answer(self):
+        for mode in ("other-writer", "other-dossier", "withdrawn", "older"):
+            with self.subTest(mode=mode):
+                if mode == "older":
+                    with patch("aim_next.conversation._now_ms", return_value=1000):
+                        root = self.post("Older plan")
+                        ask = self.ask("What should we do?", root=root)
+                        self.post("Go with the old plan.", actor="owner", reply_to=ask,
+                                  intent="tell", addressees=["agent-a"])
+                    with patch("aim_next.conversation._now_ms", return_value=2000):
+                        delivery = self.post("A newer preview", reply_to=root)
+                    self.cover(root, payload={"kind": "preview", "message_id": delivery, "text": "New preview"})
+                    self.post("Following up on the old plan.", actor="owner", reply_to=ask,
+                              intent="tell", addressees=["agent-a"])
+                else:
+                    root, _ = self.preview(mode, "This still waits")
+                    author = "agent-b" if mode == "other-writer" else "agent-a"
+                    ask = self.ask("What should we do?", root=None if mode == "other-dossier" else root, author=author)
+                    if mode == "withdrawn":
+                        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor=author))
+                    else:
+                        self.post("Use option two.", actor="owner", reply_to=ask, intent="tell", addressees=[author])
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                self.assertIsNone(cover["payload"]["done"])
+                self.assertIn(root, [row["root_id"] for row in self.for_you()["items"]])
 
     def test_three_waits_across_outcomes_share_question_cards_and_clear_when_settled(self):
         second_topic = self.conversation("w2")
@@ -324,16 +443,133 @@ class ForYouCase(ReaderCase):
     def release_rows(self, reader="owner", **args):
         return self.for_you(reader, window=True, releases=True, **args)
 
-    def acknowledge(self, item, release, **args):
-        return self.command("for_you.release_ack", {}, target={"item": item, "release": release},
-                            **args)
+    def acknowledge(self, item, release, group=None, **args):
+        target = {"item": item, "release": release}
+        if group is not None:
+            target["group"] = group
+        return self.command("for_you.release_ack", {}, target=target, **args)
+
+    def assert_grouped_release(self, row, item, release, items):
+        details = dict(row["release"])
+        group = details.pop("group")
+        self.assertRegex(group, r"^[0-9a-f]{64}$")
+        self.assertEqual(details, {"item": item, "number": release, "items": items})
+        return group
+
+    def test_split_release_waits_for_the_last_active_part_and_one_ok_settles_all(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Three parts of one request", actor="owner")
+        last, first, second = [self.file(title, root) for title in ("Last", "First", "Second")]
+        self.committed(self.move(second, section="now"))
+
+        self.ship(40, first)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.rejected(self.acknowledge(first, 40), "FOR_YOU_RELEASE_STALE")
+        self.ship(41, second)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.ship(42, last)
+
+        notice, = self.release_rows()["items"]
+        group = self.assert_grouped_release(notice, last, 42, [last, first, second])
+        self.assertEqual(notice["root_id"], root)
+        self.assertEqual(notice["wait"]["text"], "Live: Last + 2 more (%d–%d)" % (last, second))
+        self.assertTrue(self.committed(self.acknowledge(last, 42, group))["changed"])
+        self.assertEqual(self.release_rows()["items"], [])
+        for item, release in ((first, 40), (second, 41), (last, 42)):
+            self.assertFalse(self.committed(self.acknowledge(item, release))["changed"])
+
+    def test_parked_dropped_and_finished_siblings_do_not_hold_a_notice(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Ship one part of a request", actor="owner")
+        shipped = self.file("Ships now", root)
+        parked = self.file("Park this part", root)
+        dropped = self.file("Drop this part", root)
+        closed = self.file("Finish without a release", root)
+        self.committed(self.move(parked, section="later"))
+        self.committed(self.move(dropped, section="dropped"))
+        self.committed(self.move(closed, section="now"))
+        build_topic = "split-closed"
+        self.build_topic(build_topic)
+        self.stages({"stage_id": "build", "name": "Build"})
+        piece = self.committed(self.command("pipeline.piece_start",
+            {"numbers": [closed], "topic_id": build_topic, "stage_id": "build"},
+            {"workspace_id": "w1"}))["piece_id"]
+        self.ship(42, shipped)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.committed(self.command("pipeline.piece_finish", {}, {"piece_id": piece}))
+        notice, = self.release_rows()["items"]
+        self.assertEqual(notice["release"], {"item": shipped, "number": 42, "title": "Ships now"})
+
+    def test_split_groups_on_a_visible_shared_source_even_with_a_different_notice_link(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("My request", actor="owner")
+        shared = self.post("The split is specified here", reply_to=root)
+        first = self.file("First repair", root, shared)
+        last = self.file("Last repair", shared)
+
+        self.ship(40, first)
+        self.assertEqual(self.release_rows()["items"], [])
+        self.ship(41, last)
+        notice, = self.release_rows()["items"]
+        self.assert_grouped_release(notice, last, 41, [first, last])
+        self.assertEqual(notice["wait"]["message_id"], shared)
+
+    def test_an_old_ok_cannot_dismiss_newly_grouped_parts(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Earlier request", actor="owner")
+        second_source = self.post("Independent request", actor="owner")
+        third_source = self.post("Another independent request", actor="owner")
+        older = self.file("Older item", third_source)
+        first = self.file("First item", root)
+        latest = self.file("Latest item", second_source)
+        self.ship(39, older)
+        self.ship(40, first)
+        self.ship(41, latest)
+        self.assertEqual([row["release"]["item"] for row in self.release_rows()["items"]], [latest, first, older])
+
+        def link(source):
+            self.committed(self.command("pipeline.source_add", {"sources": [{"message_id": source}]},
+                                        {"workspace_id": "w1", "number": latest},
+                                        {"item_revision": self.item(latest)["version"]}))
+
+        link(root)
+        group, standalone = self.release_rows()["items"]
+        first_group = self.assert_grouped_release(group, latest, 41, [first, latest])
+        self.rejected(self.acknowledge(latest, 41), "FOR_YOU_RELEASE_STALE")
+        self.assertEqual(self.release_rows()["items"], [group, standalone])
+
+        link(third_source)
+        expanded, = self.release_rows()["items"]
+        latest_group = self.assert_grouped_release(expanded, latest, 41, [older, first, latest])
+        self.rejected(self.acknowledge(latest, 41, first_group), "FOR_YOU_RELEASE_STALE")
+        self.assertEqual(self.release_rows()["items"], [expanded])
+        self.assertTrue(self.committed(self.acknowledge(latest, 41, latest_group))["changed"])
+        self.assertEqual(self.release_rows()["items"], [])
+
+    def test_unreadable_common_source_does_not_group_visible_notices(self):
+        self.committed(self.on(ships_in_releases=True))
+        self.participation("other-reader", True)
+        root = self.post("My report", actor="owner")
+        private = self.post("Private advice", actor="other-reader", whisper=True, addressees=["agent-a"])
+        second_source = self.post("An unrelated follow-up", actor="owner", reply_to=root)
+        first = self.file("First repair", root, private, actor="agent-a")
+        second = self.file("Separate repair", second_source, private, actor="agent-a")
+
+        self.ship(40, first)
+        notice, = self.release_rows()["items"]
+        self.assertEqual(notice["release"], {"item": first, "number": 40, "title": "First repair"})
+        self.ship(41, second)
+        self.assertEqual([row["release"]["item"] for row in self.release_rows()["items"]], [second, first])
+        self.committed(self.acknowledge(second, 41))
+        self.assertEqual(self.release_rows()["items"], [notice])
 
     def test_verified_releases_are_named_once_and_acknowledged_per_reader_and_item(self):
         self.committed(self.on(ships_in_releases=True))
         root = self.post("My initial idea", actor="owner")
         ask = self.ask("One more question about the idea", root=root)
+        draft = self.post("Draft the approach", reply_to=root)
         delivered = self.post("Implement the idea", reply_to=root)
-        first = self.file("Implement it", delivered, root)
+        first = self.file("Implement it", draft, root)
         second = self.file("Follow through", delivered)
         deployment = self.ship(42, first, second)
 
@@ -342,7 +578,7 @@ class ForYouCase(ReaderCase):
         released = {row["release"]["item"]: row for row in page["items"] if "release" in row}
         self.assertEqual(set(released), {first, second})
         first_row = released[first]
-        self.assertEqual(first_row["release"], {"item": first, "number": 42})
+        self.assertEqual(first_row["release"], {"item": first, "number": 42, "title": "Implement it"})
         self.assertEqual(first_row["root_id"], root)
         self.assertEqual(first_row["wait"]["message_id"], root)
         self.assertEqual(first_row["wait"]["text"], "%d is live in Release 42" % first)
@@ -380,7 +616,10 @@ class ForYouCase(ReaderCase):
         foreign_topic = self.conversation("personal", owner="other-reader")
         self.participation("other-reader", True)
         foreign = self.post("Written outside the release workspace", topic=foreign_topic, actor="other-reader")
+        foreign_team = self.post("A shared report outside the release workspace", topic=foreign_topic, actor="other-reader")
+        foreign_member = self.post("A member's external report", topic=foreign_topic, actor="other-reader")
         own = self.post("My idea", actor="owner")
+        coauthored = self.post("My other idea", actor="owner")
         private = self.post("Private source", actor="other-reader", whisper=True, addressees=["agent-a"])
         before = self.file("Before rollout", own)
         backfilled = self.file("Backfill only", own)
@@ -405,12 +644,13 @@ class ForYouCase(ReaderCase):
         agent_root = self.post("Started and written by an agent")
         agent_only = self.file("No human source or opener", agent_root)
         agent_reply = self.post("A follow-up", reply_to=own)
-        together = self.file("From both contributors", agent_reply, own, foreign, actor="agent-a")
-        from_member = self.file("A member contributes to another person's dossier", agent_reply, foreign, actor="agent-a")
+        member_reply = self.post("A separate follow-up", reply_to=own)
+        together = self.file("From both contributors", agent_reply, coauthored, foreign_team, actor="agent-a")
+        from_member = self.file("A member contributes to another person's dossier", member_reply, foreign_member, actor="agent-a")
         self.ship(43, unrelated, hidden, included, agent_only, together, from_member)
         mine = {row["release"]["item"]: row for row in self.release_rows()["items"]}
         self.assertEqual(set(mine), {included, together})
-        self.assertEqual(mine[together]["wait"]["message_id"], own)
+        self.assertEqual(mine[together]["wait"]["message_id"], coauthored)
         other = self.release_rows("other-reader")
         self.assertEqual({row["release"]["item"] for row in other["items"]}, {unrelated, hidden, together, from_member})
         self.rejected(self.acknowledge(unrelated, 43), "FOR_YOU_RELEASE_STALE")
@@ -425,6 +665,7 @@ class ForYouCase(ReaderCase):
         personal = self.release_rows("other-reader", workspace_id="personal")
         self.assertEqual({row["release"]["item"] for row in personal["items"]}, {unrelated, together, from_member})
         self.assertEqual((personal["count"], personal["elsewhere"]), (0, 0))
+        self.assertEqual(personal["elsewhere_releases"], 1)
         # The reader can still scope to a participated topic in the shipping
         # outcome, even without membership in the outcome itself.
         shipping = self.release_rows("other-reader", workspace_id="w1")
@@ -441,7 +682,8 @@ class ForYouCase(ReaderCase):
     def test_release_cursor_pages_through_rows_sharing_a_dossier_and_deploy_time(self):
         self.committed(self.on(ships_in_releases=True))
         root = self.post("Items with a common dossier", actor="owner")
-        items = [self.file("Follow-up %d" % i, root) for i in range(7)]
+        sources = [self.post("Distinct source %d" % i, actor="owner", reply_to=root) for i in range(7)]
+        items = [self.file("Follow-up %d" % i, source) for i, source in enumerate(sources)]
         self.ship(42, *items)
         page = self.release_rows()
         self.assertEqual(page["count"], 0)
@@ -459,9 +701,11 @@ class ForYouCase(ReaderCase):
         shared = self.file("Sources in both outcomes", outside, root)
         self.ship(43, shared)
         local = self.release_rows(workspace_id="w1")
-        self.assertNotIn(shared, [row["release"]["item"] for row in local["items"]])
-        elsewhere, = self.release_rows(workspace_id="w2")["items"]
-        self.assertEqual((elsewhere["release"]["item"], elsewhere["root_id"]), (shared, outside))
+        notice = local["items"][0]
+        self.assertEqual(notice["release"], {"item": shared, "number": 43, "title": "Sources in both outcomes"})
+        self.assertEqual((notice["workspace_id"], notice["topic_id"], notice["root_id"]), ("w2", another_topic, outside))
+        outside_scope = self.release_rows(workspace_id="w2")
+        self.assertEqual((outside_scope["items"], outside_scope["elsewhere_releases"]), ([], 8))
 
         # The caller can still offer Everywhere when the only newer activity
         # is a release notice filed in another outcome.
@@ -473,7 +717,9 @@ class ForYouCase(ReaderCase):
             self.ask("A newer outside question %d" % index, topic=another_topic)
         release_only = self.release_rows(exclude_workspace_id="w1", release_only=True)
         self.assertEqual((release_only["count"], release_only["items"], release_only["next_cursor"]),
-                         (0, [elsewhere], None))
+                         (0, [], None))
+        outside_source = self.release_rows(exclude_workspace_id="w2", release_only=True)
+        self.assertEqual(outside_source["items"][0], notice)
         invalid = self.store.view("owner", "for_you", {"release_only": True})
         self.assertEqual(invalid["error"]["code"], "INVALID_ARGUMENT")
         without_outside = self.release_rows(workspace_id="empty-outcome", exclude_root=outside)
@@ -490,9 +736,72 @@ class ForYouCase(ReaderCase):
         self.ship(40, active)
         before, small = self.measured_read(window=True, releases=True)
         for release in range(41, 77):
-            item = self.file("Another completed follow-up", root)
+            source = self.post("A separate completed follow-up", actor="owner", reply_to=root)
+            item = self.file("Another completed follow-up", source)
             self.ship(release, item)
             self.committed(self.acknowledge(item, release))
         after, large = self.measured_read(window=True, releases=True)
         self.assertEqual(after, before)
         self.assertLessEqual(large, small + 20, (small, large))
+
+    def test_release_notices_keep_the_shipping_scope_and_read_old_pending_keys(self):
+        from aim_next.for_you_releases import _prefix
+
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.conversation("source-outcome")
+        root = self.post("A note from a different outcome", topic=topic, actor="owner")
+        distinct = self.post("A separate request in the same outcome", topic=topic, actor="owner")
+        current = self.file("Current notice", root)
+        legacy = self.file("Earlier notice", distinct)
+        self.ship(42, current, legacy)
+        self.sql("UPDATE metadata SET value=json_remove(value,'$[3]') WHERE key=?", (_prefix("owner") + str(legacy),))
+        scoped = self.release_rows(workspace_id="w1")
+        self.assertEqual([row["release"]["title"] for row in scoped["items"]], ["Earlier notice", "Current notice"])
+
+        self.committed(self.on(ships_in_releases=False))
+        recorded, = self.release_rows(workspace_id="w1")["items"]
+        self.assertEqual(recorded["release"], {"item": current, "number": 42, "title": "Current notice"})
+        inherited, = self.release_rows(workspace_id="source-outcome")["items"]
+        self.assertEqual(inherited["release"], {"item": legacy, "number": 42})
+        self.assertTrue(self.committed(self.acknowledge(legacy, 42))["changed"])
+
+    def test_grouped_notices_use_the_shipping_scope_with_legacy_pending_keys(self):
+        from aim_next.for_you_releases import _prefix
+
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.conversation("split-source")
+        root = self.post("A request in another outcome", topic=topic, actor="owner")
+        first = self.file("First repair", root)
+        last = self.file("Last repair", root)
+        self.ship(41, first)
+        self.sql("UPDATE metadata SET value=json_remove(value,'$[3]') WHERE key=?",
+                 (_prefix("owner") + str(first),))
+        self.assertEqual(self.release_rows(workspace_id="w1")["items"], [])
+        self.ship(42, last)
+
+        notice, = self.release_rows(workspace_id="w1")["items"]
+        group = self.assert_grouped_release(notice, last, 42, [first, last])
+        self.assertEqual((notice["topic_id"], notice["workspace_id"], notice["root_id"]),
+                         (topic, "split-source", root))
+        source = self.release_rows(workspace_id="split-source")
+        self.assertEqual((source["items"], source["elsewhere_releases"]), ([], 1))
+        self.assertEqual(self.release_rows(exclude_workspace_id="split-source")["items"], [notice])
+        self.assertTrue(self.committed(self.acknowledge(last, 42, group))["changed"])
+        self.assertFalse(self.committed(self.acknowledge(first, 41))["changed"])
+        self.assertEqual(self.release_rows(workspace_id="split-source")["elsewhere_releases"], 0)
+
+    def test_grouped_notices_do_not_show_titles_to_a_source_only_reader(self):
+        self.committed(self.on(ships_in_releases=True))
+        topic = self.conversation("split-source", owner="other-reader")
+        root = self.post("My report from another outcome", topic=topic, actor="other-reader")
+        first = self.file("Private pipeline title", root, actor="agent-a")
+        last = self.file("Another private title", root, actor="agent-a")
+        self.ship(41, first)
+        self.assertEqual(self.release_rows("other-reader", workspace_id="split-source")["items"], [])
+        self.ship(42, last)
+
+        notice, = self.release_rows("other-reader", workspace_id="split-source")["items"]
+        self.assertEqual(notice["wait"]["text"], "Live: items %d–%d" % (first, last))
+        self.assert_grouped_release(notice, last, 42, [first, last])
+        self.assertNotIn("Private pipeline title", str(notice))
+        self.assertEqual(self.release_rows("other-reader", workspace_id="w1")["items"], [])

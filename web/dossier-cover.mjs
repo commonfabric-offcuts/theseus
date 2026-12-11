@@ -175,11 +175,22 @@ export function coverOf(item) {
 // Who a cover's line names, as the reader reads it: "you" for the reader.
 const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
 
+function answerWords(done, context) {
+  if (done.stale) return [`done · ${whom(done.by, context)} closed the question`];
+  const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
+  if (done.thumb) return [`done · ${who} 👍 on the question`];
+  if (!done.option) return [`done · ${who} reply`];
+  const option = [...done.option];
+  const words = option.length > 32 ? option.slice(0, 32).join('') + '…' : done.option;
+  return [`done · ${who} answer`, `“${words}”`];
+}
+
 // How the payload got done, in the pill's words: "done · your 👍 at 6:06 AM",
 // "done · Ana's word at 9:29 PM"; or "payload proposed" until the owner gives it.
 export function doneWords(done, context) {
   if (!done) return 'payload proposed';
   if (done.how === 'release') return liveWords(done);
+  if (done.how === 'answer') return answerWords(done, context).join(' ');
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
@@ -198,7 +209,7 @@ export function payloadPill(doc, payload, context) {
     pill.append(element(doc, 'span', 'pill-words', text));
     return pill;
   }
-  if (context.ownerName) {
+  if (context.ownerName && done?.how !== 'answer') {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
@@ -212,7 +223,7 @@ export function payloadPill(doc, payload, context) {
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
+  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
     : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
   return pill;
 }
@@ -949,14 +960,34 @@ export function coverSheet(doc, cover, context, previous = null) {
       acceptance.append(status);
     }
     if (done && done.how !== 'release') {
-      const accepted = done.message_id ? linkNode(doc, '', {
-        route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
+      const source = done.message_id ?? done.ask_id;
+      const accepted = source ? linkNode(doc, '', {
+        route: { kind: 'topic', id: ctx.topicId, message: source }, written: true,
       }) : element(doc, 'span');
       accepted.classList.add('cover-payload-accepted');
-      if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
-      else accepted.append(glyph('kept', doc, 15), ' Accepted');
-      if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
-      acceptance.append(accepted);
+      if (done.how === 'answer') {
+        row.dataset.answer = 'true';
+        const [words, option] = answerWords(done, ctx);
+        const label = element(doc, 'span', '', words);
+        if (option) label.append(' ', element(doc, 'span', 'cover-answer-option', option));
+        if (Number.isSafeInteger(done.at_ms)) label.append(' · ', timeNode(done.at_ms, doc));
+        if (shipment) {
+          const answer = element(doc, 'span', 'cover-shipped-answer');
+          const separator = element(doc, 'span', '', '·');
+          separator.setAttribute('aria-hidden', 'true');
+          accepted.append(label);
+          answer.append(separator, accepted);
+          acceptance.append(answer);
+        } else {
+          accepted.append(glyph('kept', doc, 15), label);
+          acceptance.append(accepted);
+        }
+      } else {
+        if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
+        else accepted.append(glyph('kept', doc, 15), ' Accepted');
+        if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
+        acceptance.append(accepted);
+      }
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
