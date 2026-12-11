@@ -14,6 +14,10 @@ const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'shor
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const ratio = 4.5;
 
+export function cardDesignFamilies() {
+  return [...families].map(([family, { faces }]) => ({ family, faces: [...faces] }));
+}
+
 const channels = color => color.slice(1).match(/../g).map(part => Number.parseInt(part, 16));
 function luminance(color) {
   const weights = [0.2126, 0.7152, 0.0722];

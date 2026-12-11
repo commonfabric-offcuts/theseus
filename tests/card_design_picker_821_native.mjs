@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const [output, mode] = process.argv.slice(2);
+assert.ok(output);
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(fixture);
+const words = 'The end of a terrible era.\nI hope.\n\nhttps://www.bbc.com/news';
+
+try {
+  const facts = await control({ method: 'ready' });
+  for (const [width, engine] of [[1280, chromium], [390, webkit]]) {
+    const phone = width === 390;
+    const topic = 'design821-' + width;
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Card design picker fixture' }] });
+    const recipient = await control({ method: 'emoji_reactor', topic_id: topic, register: !phone });
+    const offeredAgent = await control({ method: 'agent_message', topic_id: topic, operation_id: topic + '-warmup',
+      sender: facts.agent, join: true, member: true, source: 'topic', whole_topic: true,
+      body: 'Here is a fixture opener.', post_args: { divergence_reason: 'Start an isolated preview fixture.' } });
+    assert.equal(offeredAgent.status, 'committed', JSON.stringify(offeredAgent));
+    const browser = await engine.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
+    try {
+      const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: phone, hasTouch: phone });
+      page.setDefaultTimeout(9000);
+      const faults = [];
+      page.on('pageerror', error => faults.push(error.message));
+      await page.goto(facts.origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const open = page.locator('#new-message');
+      const sheet = page.locator('#new-message-sheet');
+      const field = sheet.locator('#inline-writing-body');
+      const design = sheet.locator('#inline-design');
+      await open.click();
+      await field.fill(words);
+      assert.equal(await design.isVisible(), false);
+      const chooseRecipient = async id => {
+        await sheet.locator('#inline-who-chip').click();
+        const naming = sheet.locator('#inline-recipient-open');
+        const narrow = await naming.isVisible();
+        if (narrow) await naming.click();
+        await sheet.locator(`#inline-recipient-chips button[data-name="${id}"]`).click();
+        if (narrow) await sheet.locator('#inline-recipient-done').click();
+        const done = sheet.locator('#inline-who-done');
+        if (await done.isVisible()) await done.click();
+      };
+      await chooseRecipient(facts.agent);
+      assert.equal(await design.isVisible(), false);
+      await chooseRecipient(facts.agent);
+      await chooseRecipient(recipient);
+      await design.waitFor();
+      assert.equal(await design.getAttribute('aria-pressed'), 'true');
+      const options = sheet.locator('.design-picker-option');
+      const families = () => options.locator('.designed-card').evaluateAll(nodes => nodes.map(node => node.dataset.family));
+      const offered = await families();
+      assert.equal(offered.length, mode === '--frame-only' ? 1 : 6);
+      assert.equal(new Set(offered).size, offered.length);
+      assert.equal(await options.locator('.designed-card > div').count(), offered.length);
+      const selected = sheet.locator(phone ? '.design-picker-mobile .designed-card' : '#inline-design-preview .designed-card');
+      await selected.waitFor();
+      const select = options.last().getByRole('button');
+      await select.click();
+      assert.equal(await selected.getAttribute('data-family'), offered.at(-1));
+      const before = () => selected.evaluate(node => ({
+        family: node.dataset.family, crop: node.dataset.crop, face: node.dataset.face,
+        loudness: node.dataset.loudness, ground: node.style.getPropertyValue('--design-ground'),
+        ink: node.style.getPropertyValue('--design-ink'), accent: node.style.getPropertyValue('--design-accent'),
+      }));
+      const choice = await before();
+      await sheet.locator('#inline-writing-body').press('Escape');
+      await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+      await open.click();
+      assert.deepEqual(await before(), choice);
+      assert.equal(await field.inputValue(), words);
+      await design.click();
+      assert.equal(await options.first().isVisible(), false);
+      await chooseRecipient(recipient);
+      await chooseRecipient(recipient);
+      assert.equal(await design.getAttribute('aria-pressed'), 'false');
+      await design.click();
+      const why = sheet.locator('.design-picker-reason');
+      assert.match(await why.textContent(), /^Why /);
+      await sheet.getByRole('button', { name: 'This design', exact: false }).click();
+      await sheet.getByRole('button', { name: 'Colours', exact: false }).click();
+      const reroll = sheet.getByRole('button', { name: 'Six more', exact: false });
+      await reroll.click();
+      assert.deepEqual(await families(), Array(6).fill(choice.family));
+      assert.equal((await before()).ground, choice.ground);
+      const dial = sheet.getByRole('slider', { name: 'Design loudness' });
+      await dial.focus();
+      await dial.press('End');
+      assert.equal((await before()).loudness, '2');
+      assert.equal((await before()).ground, choice.ground);
+      const geometry = await sheet.evaluate(dialog => {
+        const options = dialog.querySelector('#inline-design-options').getBoundingClientRect();
+        const send = dialog.querySelector('#inline-send').getBoundingClientRect();
+        const outside = [...dialog.querySelectorAll('.design-picker-option')].some(tile => tile.scrollWidth > tile.clientWidth + 2);
+        return { optionsBelowSend: options.bottom > send.top + 2, outside, wide: dialog.scrollWidth > dialog.clientWidth + 2 };
+      });
+      assert.deepEqual(geometry, { optionsBelowSend: false, outside: false, wide: false });
+      await page.screenshot({ path: join(output, 'design-' + width + '.png') });
+      if (mode !== '--frame-only') {
+        const prepared = page.waitForRequest(request => request.method() === 'POST' &&
+          request.url().endsWith('/api/command') && request.postDataJSON()?.kind === 'submission.prepare');
+        const sent = page.waitForResponse(response => response.request().method() === 'POST' &&
+          response.url().endsWith('/api/command') && response.request().postDataJSON()?.kind === 'message.send');
+        await sheet.locator('#inline-send').click();
+        const record = (await prepared).postDataJSON().args.design;
+        assert.equal(record.family, choice.family);
+        assert.equal(record.loudness, 2);
+        const reply = await (await sent).json();
+        assert.equal(reply.status, 'committed', JSON.stringify(reply));
+        const card = page.locator(`#messages .message-card[data-id="${reply.result.message_id}"]`);
+        await card.locator('.designed-card[data-family="' + choice.family + '"]').waitFor();
+        assert.equal(await card.locator(':scope > .message-preview').evaluate(async node =>
+          (await import('/message-format.mjs')).drawnText(node)), words);
+      }
+      assert.deepEqual(faults, []);
+      console.log(JSON.stringify({ width, families: offered, frameOnly: mode === '--frame-only' }));
+    } finally { await browser.close(); }
+  }
+} finally {
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+}

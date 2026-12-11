@@ -8097,6 +8097,7 @@ async function initialize() {
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
+    designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -8117,7 +8118,9 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
+    send: (editor, p, replyArchiveConfirmed, design) => registry.send(editor, {
+      presentation: p, stay: true, replyArchiveConfirmed, design, timing: beginTiming('send'),
+    }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic') {

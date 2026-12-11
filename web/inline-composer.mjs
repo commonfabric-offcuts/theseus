@@ -21,6 +21,9 @@ import { PencilConversation } from './pencil-conversation.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
 import { holdsWriting, WRITING_FIELDS } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
+import { CardDesignPicker } from './card-design-picker.mjs';
+import { isPictureAttachment } from './api.mjs';
+import { messagePreview } from './message-preview.mjs';
 
 const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
   clientX >= left && clientX < right && clientY >= top && clientY < bottom;
@@ -142,6 +145,9 @@ export class InlineComposer {
     // place in the feed, just above More (reply-stacks.mjs), its writing kept. Shown only where the composer is
     // (aim.css), so it is never one more row of buttons.
     this.sheet = cardReply ? null : document.querySelector('#new-message-sheet');
+    if (callbacks.designAuthor) this.designPicker = new CardDesignPicker({
+      toggle: this.$('design'), panel: this.$('design-options'), preview: document.querySelector('#inline-design-preview'),
+    });
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
     const headerPencil = !cardReply && !outcome ? document.querySelector('#new-message') : null;
@@ -270,6 +276,7 @@ export class InlineComposer {
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
     this.dossier?.dispose();
+    this.designPicker?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
   }
   admits(p = this.presentation, editor = this.editor) { return Boolean(!this.disposed && editor && this.callbacks.admits(p, editor)); }
@@ -784,10 +791,31 @@ export class InlineComposer {
       reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
     });
   }
+  paintDesign(names, readOnly) {
+    if (!this.designPicker) return;
+    const { editor } = this;
+    const recipients = names.filter(name => this.kindOf(name) === 'human');
+    if (!this.admits() || !this.sheet?.open || !this.popped || this.agentDay ||
+        (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' ||
+        editor.draft.whisper === true || !recipients.length) {
+      this.designPicker.update(null);
+      return;
+    }
+    const attachments = currentImages(editor).map(image => ({
+      id: image.selection_id,
+      name: image.file?.name ?? image.ready_descriptor?.name,
+      content_type: image.file?.type ?? image.ready_descriptor?.content_type,
+    })).filter(isPictureAttachment);
+    const item = { id: 'writing-preview', body: editor.draft.body, attachments };
+    this.designPicker.update({ editor, recipients, readOnly, item,
+      context: { title: messagePreview(item) || 'Dossier', author: this.callbacks.designAuthor,
+        loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
+  }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
   paintChoice(readOnly = this.state().readOnly) {
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
+      this.designPicker?.update(null);
       this.input?.paintMentionProblem(null);
       this.visitorAddresses?.(editor, []);
       if (editor) this.paintKind();
@@ -805,6 +833,7 @@ export class InlineComposer {
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
+    this.paintDesign(names, readOnly);
   }
   choose(choice) {
     const p = this.presentation, editor = this.editor;
@@ -1047,7 +1076,8 @@ export class InlineComposer {
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       editor.edit(sending(editor.draft, this.names(editor), this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId)));
-      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive);
+      this.paintDesign(this.names(editor), false);
+      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, this.designPicker?.value());
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion, openSent,
