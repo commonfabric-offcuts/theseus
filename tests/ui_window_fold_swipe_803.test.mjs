@@ -368,10 +368,15 @@ test('803: trackpad wheel and touch right swipes fold only the message under the
   assert.equal(f.foldedCalls.length, 2);
   assert.deepEqual(f.foldedCalls[1], { id: 'm2', options: { focus: true } });
 
-  // Touch one-finger right swipe on root m1 folds m1 with focus: false.
+  // Touch one-finger right swipe on root m1 folds m1 with focus: false (including at 39 px vertical boundary).
   f.foldedCalls.length = 0;
-  assert.equal(f.touch(f.rootCard.preview, 90, 10), true);
+  assert.equal(f.touch(f.rootCard.preview, 95, 39), true);
   assert.deepEqual(f.foldedCalls, [{ id: 'm1', options: { focus: false } }]);
+
+  // Wheel right swipe at 39 px vertical boundary (< 40 px) folds once.
+  f.gap();
+  assert.equal(f.wheel(f.rootCard.preview, -95, 39), true);
+  assert.equal(f.foldedCalls.length, 2);
 });
 
 test('803: window header, controls, sideways scrollers, active selection, short/left/vertical gestures, and folded windows do nothing', t => {
@@ -383,13 +388,26 @@ test('803: window header, controls, sideways scrollers, active selection, short/
     f.gap();
     f.touch(blocked, 110);
   }
-  // Short (< 80 px), left (> 0 wheel / < 0 touch), and vertical (>= 40 px touch / |dy| > |dx| wheel)
+  // Short (< 80 px), left (> 0 wheel / < 0 touch), and strict vertical (< 40 px: >= 40 px refused without preventing scroll)
   f.wheel(f.replyCard.preview, -79); f.gap();
   f.wheel(f.replyCard.preview, 120); f.gap();
   assert.equal(f.wheel(f.replyCard.preview, -50, 120), false, 'vertical wheel is not consumed by fold swipe');
   f.gap();
+  assert.equal(f.wheel(f.replyCard.preview, -95, 55), false, 'diagonal wheel exceeding 40 px vertical leaves scroll unprevented and folds nothing');
+  f.gap();
+  assert.equal(f.wheel(f.replyCard.preview, -95, 40), false, 'wheel at exactly +40 px vertical is refused and leaves scroll unprevented');
+  f.gap();
+  assert.equal(f.wheel(f.replyCard.preview, -95, -40), false, 'wheel at exactly -40 px vertical is refused and leaves scroll unprevented');
+  f.gap();
+  // Multi-event diagonal wheel crossing 40 px vertical cancels drag, leaves scroll unprevented, and suppresses trailing horizontal events in the same stroke
+  assert.equal(f.wheel(f.replyCard.preview, -45, 22), true);
+  assert.equal(f.wheel(f.replyCard.preview, -55, 18), false, 'second event reaching 40 px vertical cancels fold and allows scroll');
+  assert.equal(f.wheel(f.replyCard.preview, -85, 5), false, 'trailing event in refused diagonal stroke stays unprevented and folds nothing');
+  f.gap();
   f.touch(f.replyCard.preview, 79, 0);
   f.touch(f.replyCard.preview, -100, 0);
+  assert.equal(f.touch(f.replyCard.preview, 95, 40), false, 'touch swipe with exactly +40 px vertical is refused');
+  assert.equal(f.touch(f.replyCard.preview, 95, -40), false, 'touch swipe with exactly -40 px vertical is refused');
   f.touch(f.replyCard.preview, 100, 41);
 
   // Non-collapsed selection

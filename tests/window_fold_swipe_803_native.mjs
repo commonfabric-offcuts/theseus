@@ -157,13 +157,30 @@ try {
     assert.equal(foldCommands.length, beforeBlocked, 'header and controls never fold');
     assert.equal(await msgWindow.getAttribute('data-folded'), 'false', 'window stays open');
 
-    // 1b. Vertical scrolling still scrolls .message-window-body without folding
+    // 1b. Vertical and diagonal (>= 40 px vertical) wheel gestures scroll .message-window-body without folding
     const msgBody = msgWindow.locator('.message-window-body');
     await msgBody.evaluate(el => { el.scrollTop = 0; });
     await moveCenter(winRootCard.locator('.message-preview'), 0.5, 0.35);
     await page.mouse.wheel(0, 180);
     await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-window-body`).scrollTop > 0, msgRoot);
     assert.equal(foldCommands.length, beforeBlocked, 'vertical scroll folds nothing');
+
+    await page.waitForTimeout(280);
+    await msgBody.evaluate(el => { el.scrollTop = 0; });
+    await waitFrames();
+    await moveCenter(winRootCard.locator('.message-preview'), 0.5, 0.35);
+    await page.mouse.wheel(-95, 55);
+    await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-window-body`).scrollTop > 0, msgRoot);
+    assert.equal(foldCommands.length, beforeBlocked, 'diagonal wheel (-95, 55) exceeding 40 px vertical scrolls and folds nothing');
+
+    await page.waitForTimeout(280);
+    await msgBody.evaluate(el => { el.scrollTop = 0; });
+    await waitFrames();
+    await moveCenter(winRootCard.locator('.message-preview'), 0.5, 0.35);
+    await page.mouse.wheel(-95, 40);
+    await page.waitForFunction(id => document.querySelector(`.message-window[data-window-message="${id}"] .message-window-body`).scrollTop > 0, msgRoot);
+    assert.equal(foldCommands.length, beforeBlocked, 'diagonal wheel (-95, 40) at 40 px vertical limit scrolls and folds nothing');
+    await page.waitForTimeout(280);
 
     // 1c. Two-finger right swipe + momentum burst over root message folds it ONCE, NEVER TWICE (#95),
     // keeping window header visible and reply open!
@@ -288,11 +305,17 @@ try {
     await page.waitForTimeout(340);
     assert.equal(await c1.getAttribute('data-folded'), 'false', '⌘Z unfolded c1');
 
-    // 2d. Touch one-finger right swipe on c3 folds c3, and swiping right again on touch unfolds c3!
+    // 2d. Touch boundary at exactly 40 px vertical refuses fold, while < 40 px (e.g. 39 px and 5 px) folds and unfolds!
     await c3.scrollIntoViewIfNeeded();
     await waitFrames();
+    const beforeTouchBoundary = foldCommands.length;
+    await touchSwipeRight(c3.locator('.message-preview'), 95, 40);
+    await waitFrames();
+    assert.equal(foldCommands.length, beforeTouchBoundary, 'touch swipe with exactly 40 px vertical movement refuses fold');
+    assert.notEqual(await c3.getAttribute('data-folded'), 'true');
+
     const touchFoldDone = waitFoldCommit(coverReply3, true);
-    await touchSwipeRight(c3.locator('.message-preview'), 120, 5);
+    await touchSwipeRight(c3.locator('.message-preview'), 95, 39);
     await touchFoldDone;
     assert.equal(await c3.getAttribute('data-folded'), 'true');
 

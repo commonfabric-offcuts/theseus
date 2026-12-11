@@ -55,7 +55,7 @@ export function finishRailWheel(surface, accept = true, caughtOnly = false) {
   return true;
 }
 
-export function wheelSwipe(surface, event, prepare, accepts = () => true, { release = false } = {}) {
+export function wheelSwipe(surface, event, prepare, accepts = () => true, { release = false, strictVertical = false } = {}) {
   const doc = surface.ownerDocument;
   const unitX = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? surface.clientWidth : 1;
   const unitY = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? doc.defaultView.innerHeight : 1;
@@ -71,6 +71,14 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
     finishRailWheel(surface, false);
     return;
   }
+  if (burst?.refused) {
+    if (burst.surface === surface && accepts(x) && Math.abs(x) >= Math.abs(y)) {
+      burst.last = Math.max(burst.last, event.timeStamp);
+      return;
+    }
+    bursts.delete(doc);
+    burst = null;
+  }
   if (Math.abs(y) > Math.abs(x)) {
     if (burst?.done) burst.last = Math.max(burst.last, event.timeStamp);
     else if (burst) {
@@ -82,6 +90,11 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
   if (burst?.done) {
     burst.last = Math.max(burst.last, event.timeStamp);
     event.preventDefault();
+    return;
+  }
+  if (strictVertical && Math.abs((burst?.surface === surface ? burst.y : 0) + y) >= VERTICAL) {
+    if (burst) endDrag(burst);
+    bursts.set(doc, { surface, x: 0, y: (burst?.surface === surface ? burst.y : 0) + y, done: false, refused: true, last: event.timeStamp });
     return;
   }
   if (!burst || burst.surface !== surface) {
@@ -129,7 +142,7 @@ export function wheelSwipe(surface, event, prepare, accepts = () => true, { rele
 }
 
 // A finger previews the same threshold and invokes its action only on release.
-export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false } = {}) {
+export function touchSwipe(surface, prepare, accepts = () => true, { suppressShortClick = false, strictVertical = false } = {}) {
   const doc = surface.ownerDocument;
   let finger = null;
   const otherContact = event => { if (event.touches.length !== 1) cancel(); };
@@ -142,6 +155,7 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
   const cancel = () => endDrag(releaseFinger());
   const sidewaysMotion = (start, touch) => {
     if (!touch || Math.abs(touch.clientY - start.y) > VERTICAL || doc.getSelection()?.isCollapsed === false) return null;
+    if (strictVertical && Math.abs(touch.clientY - start.y) >= VERTICAL) return null;
     return touch.clientX - start.x;
   };
   surface.addEventListener('touchstart', event => {
@@ -197,6 +211,6 @@ export function touchSwipe(surface, prepare, accepts = () => true, { suppressSho
 export function messageFoldSwipe(surface, prepare) {
   const start = touch => target => target?.closest?.(CONTROL) || sideways(target, surface) ||
     surface.ownerDocument.getSelection()?.isCollapsed === false ? null : prepare(target, { touch });
-  touchSwipe(surface, start(true), across => across > 0);
-  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start(false), across => across < 0), { passive: false });
+  touchSwipe(surface, start(true), across => across > 0, { strictVertical: true });
+  surface.addEventListener('wheel', event => wheelSwipe(surface, event, start(false), across => across < 0, { strictVertical: true }), { passive: false });
 }
