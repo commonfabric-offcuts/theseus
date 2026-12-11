@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import * as dossierWaits from '../web/dossier-waits.mjs';
 import { TopicHeaderBar, oldestCoverWait, placeTopicPeople, topicPeopleFit } from '../web/topic-header-bar.mjs';
+
+test('the header subtracts only active roots dismissed at the current cover revision', () => {
+  const { visibleWaitTotal } = dossierWaits;
+  const dismissal = new Map([['old-wait', 0], ['answered', 2], ['other-topic', 4]]);
+  const counts = { questions: 1, to_accept: 1 };
+  const roots = [{ root_id: 'old-wait', cover_revision: 0 }, { root_id: 'active', cover_revision: 1 }];
+  assert.equal(visibleWaitTotal(counts, roots, dismissal), 1);
+  assert.equal(visibleWaitTotal(counts, [{ ...roots[0], cover_revision: 1 }, roots[1]], dismissal), 2);
+  assert.equal(visibleWaitTotal({ questions: 1, to_accept: 0 }, [roots[1]], dismissal), 1);
+});
+
+test('an omitted array retains complete waiting roots only at the same commit', () => {
+  const { retainWaitingRoots } = dossierWaits;
+  const previous = { waiting_roots: [{ root_id: 'old-wait', cover_revision: 3 }] };
+  const pending = { wait_counts: { questions: 0, to_accept: 1 } };
+  assert.deepEqual(retainWaitingRoots(previous, pending, true), { ...pending, ...previous });
+  assert.equal(retainWaitingRoots(previous, pending, false), pending);
+  const empty = { ...pending, waiting_roots: [] };
+  assert.equal(retainWaitingRoots(previous, empty, true), empty);
+});
 
 test('desktop topic people start with waiting agents, then unread, then the reader last', () => {
   const people = ['rest', 'reader', 'later', 'unread', 'oldest', 'most'];
@@ -473,6 +494,22 @@ test('the pinned waiting button uses the first Ask in the visible-wait projectio
   h.firePin(-1);
   h.bar.wait.onclick();
   assert.deepEqual(h.jumps, ['visible-ask']);
+  h.bar.dispose();
+});
+
+test('the pinned waiting button skips Checking when using the raw topic Asks', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  h.bar.paintTopic({ id: 't1', title: 'Today', state: 'active',
+    wait_counts: { questions: 2, to_accept: 0 },
+    asks: [
+      { actor_id: 'tony', message_id: 'checked-ask', since_ms: 1, checking: true },
+      { actor_id: 'tony', message_id: 'newest-active-ask', since_ms: 3 },
+      { actor_id: 'tony', message_id: 'oldest-active-ask', since_ms: 2 },
+    ],
+  }, false, null);
+  h.firePin(-1);
+  h.bar.wait.onclick();
+  assert.deepEqual(h.jumps, ['oldest-active-ask']);
   h.bar.dispose();
 });
 

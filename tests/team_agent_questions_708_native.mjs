@@ -39,7 +39,7 @@ try {
       };
       const back = async () => {
         await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
-        await press(page.getByRole('button', { name: '‹ Feed', exact: true }));
+        await press(page.getByRole('tab', { name: 'Feed', exact: true }));
       };
       const count = async number => {
         await waiting.getByRole('heading', { name: `Waiting on you · ${number}`, exact: true }).waitFor();

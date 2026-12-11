@@ -18,13 +18,16 @@ const LABELS = { active: 'Active', waiting: 'Waiting', review: 'Ready for review
 
 const named = (id, reader, nameOf = nameForId) => id === reader ? 'you' : nameOf(id);
 
-// The open asks a topic carries: each waits on the person asked until they write in it.
-const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string') : [];
-// A Conversation's wait can be inspected by anyone who reads it. Prefer the
-// reader's own question; ordinary topics retain their personal destination.
+// Checking asks are still open, but the reader is waiting for the asker.
+const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string' && !ask.checking) : [];
+export const activeAskFor = (ask, reader) => ask?.actor_id === reader && !ask.checking &&
+  !ask.withheld && typeof ask.message_id === 'string';
+// A reader with no personal wait can inspect another person's Conversation question.
 export const waitingQuestion = (item, reader) => {
   const asks = asksOf(item).filter(ask => typeof ask.message_id === 'string');
-  return (asks.find(ask => ask.actor_id === reader) ?? (item?.kind === 'conversation' ? asks[0] : null))?.message_id ?? null;
+  const own = asks.find(ask => ask.actor_id === reader);
+  const inspect = item?.kind === 'conversation' && !waitTotal(item.wait_counts);
+  return (own ?? (inspect ? asks[0] : null))?.message_id ?? null;
 };
 
 // Who a topic waits on: those its waiting state names, then those asked and not yet answered.
