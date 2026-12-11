@@ -1030,6 +1030,44 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 
+// Only a standalone link in authored prose moves into a designed card's
+// link slot. Slice the original mapping so words on either side keep their
+// source positions. A quoted or fenced URL stays in its original block.
+export function formatDesignedWords(text, { doc, partial = false }) {
+  const blocks = parseBlocks(text, { partial });
+  const prose = [], links = [];
+  for (const [index, block] of blocks.entries()) {
+    const cut = partial && index === blocks.length - 1;
+    if (block.kind !== 'paragraph') {
+      prose.push(blockNode(block, doc, cut));
+      continue;
+    }
+    const { words } = block;
+    let from = 0;
+    const show = (to, excerpt = false) => {
+      if (to <= from) return;
+      const part = words.slice(from, to);
+      prose.push(blockNode({ ...block, words: part, start: part.left, end: part.end() }, doc, excerpt));
+    };
+    for (const { s, e } of linesOf(words)) {
+      const line = words.slice(s, e).trim();
+      if (!/^(?:https?:\/\/|\[)/i.test(line.text)) continue;
+      const linkCut = cut && e === words.text.length;
+      const span = readInlineSpans(line, { partial: linkCut })[0];
+      if (span?.kind !== 'link' || span.end !== line.text.length || !/^https?:\/\//i.test(span.link.href)) continue;
+      const title = span.inner ? inlineNodes(line.slice(...span.inner), { doc })
+        .map(node => node.textContent).join('').trim() : '';
+      const render = label => linkNode(doc, label, span.link,
+        node => placed(node, { start: line.left, end: line.end(), link: true, atomic: true }));
+      links.push({ href: span.link.href, title, render });
+      show(s - 1);
+      from = e + 1;
+    }
+    show(words.text.length, cut);
+  }
+  return { prose, links };
+}
+
 // A Notebook revision opened in place shows its source verbatim, with links.
 // Replace only fence lines, and, given images ({of, node}, as for drawPassages), each image line, by
 // images.node(image), the line break after it with it. Raw gaps keep even quote prefixes and CRLFs.

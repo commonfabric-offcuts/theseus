@@ -1,5 +1,4 @@
 import { cardImages, paintCardImages } from './card-images.mjs';
-import { formatWords } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 
 function element(doc, tag, className, words) {
@@ -14,10 +13,6 @@ function titleTail(title, count) {
     .slice(-count).join(' ').replace(/\p{P}+$/u, '');
 }
 
-function messageWords(doc, item) {
-  return formatWords(element(doc, 'div', 'design-family-copy'), item.body ?? '', { partial: item.preview === true, showChanges: false });
-}
-
 function leadPhoto(doc, item, loadImage) {
   const [attachment] = cardImages(item);
   if (!attachment) return null;
@@ -26,45 +21,41 @@ function leadPhoto(doc, item, loadImage) {
   return figure;
 }
 
-function storySite(copy) {
-  for (const link of copy.querySelectorAll('a[href]')) {
-    const href = link.getAttribute('href');
-    if (/^https?:\/\//i.test(href) && URL.canParse(href)) return new URL(href).hostname.replace(/^www\./i, '');
-  }
-  return '';
-}
-
-function drawPoster(doc, item, { title, loadImage }) {
+function drawPoster(doc, item, { title, loadImage, copy }) {
   const poster = element(doc, 'div', 'design-poster');
   const emphasis = titleTail(title, 1);
   if (emphasis) poster.append(element(doc, 'p', 'design-poster-word', `${emphasis}.`));
   const photo = leadPhoto(doc, item, loadImage);
   if (photo) poster.append(photo);
-  poster.append(messageWords(doc, item));
+  poster.append(...copy.words('design-family-copy'), ...copy.links('design-poster-link'));
   return poster;
 }
 
-function drawClipping(doc, item, { title, loadImage }) {
+function drawClipping(doc, item, { title, loadImage, copy }) {
   const clipping = element(doc, 'div', 'design-clipping');
   const photo = leadPhoto(doc, item, loadImage);
   if (photo) clipping.append(photo);
-  clipping.append(messageWords(doc, item));
+  clipping.append(...copy.words('design-family-copy'), ...copy.links('design-clipping-link'));
   const stamp = titleTail(title, 2);
   if (stamp) clipping.append(element(doc, 'p', 'design-clipping-stamp', stamp));
   return clipping;
 }
 
-function drawEditorial(doc, item, { title, author, loadImage }) {
+function drawEditorial(doc, item, { title, author, loadImage, copy }) {
   const editorial = element(doc, 'div', 'design-editorial');
-  const copy = messageWords(doc, item);
-  const site = storySite(copy);
+  const site = copy.site();
   editorial.append(element(doc, 'p', 'design-editorial-kicker', site ? `World · ${site}` : 'World'));
   if (title) editorial.append(element(doc, 'h3', 'design-editorial-headline', title));
 
   const feature = element(doc, 'div', 'design-editorial-feature');
   const photo = leadPhoto(doc, item, loadImage);
   if (photo) feature.append(photo);
-  feature.append(copy);
+  const words = [...copy.words('design-family-copy'), ...copy.links('design-editorial-link')];
+  if (words.length) {
+    const column = element(doc, 'div', 'design-editorial-text');
+    column.append(...words);
+    feature.append(column);
+  }
   editorial.append(feature);
 
   if (author) {

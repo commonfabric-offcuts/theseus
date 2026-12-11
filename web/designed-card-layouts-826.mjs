@@ -1,5 +1,4 @@
 import { cardImages, paintCardImages } from './card-images.mjs';
-import { formatNodes } from './message-format.mjs';
 
 const sheets = new WeakSet();
 const svgNamespace = 'http://www.w3.org/2000/svg';
@@ -27,12 +26,6 @@ function layout(doc, family) {
   return element(doc, 'div', `designed-edition designed-${family}`);
 }
 
-function words(doc, item) {
-  const body = element(doc, 'div', 'designed-edition-words');
-  body.append(...formatNodes(item.body, { doc, partial: item.preview === true }));
-  return body;
-}
-
 function photo(doc, item, loadImage) {
   const attachment = cardImages(item)[0];
   if (!attachment) return null;
@@ -41,17 +34,18 @@ function photo(doc, item, loadImage) {
   return picture;
 }
 
-function drawSwiss(doc, item, { title, loadImage }) {
+function drawSwiss(doc, item, { title, loadImage, copy }) {
   const sheet = layout(doc, 'swiss');
-  const copy = element(doc, 'div', 'design-swiss-copy');
+  const column = element(doc, 'div', 'design-swiss-copy');
   if (Number.isFinite(item.sent_ms)) {
     const date = element(doc, 'time', 'design-swiss-date', dayNumber.format(item.sent_ms));
     date.dateTime = new Date(item.sent_ms).toISOString();
     date.setAttribute('aria-label', pressDate.format(item.sent_ms));
-    copy.append(date);
+    column.append(date);
   }
-  copy.append(element(doc, 'h3', 'design-swiss-headline', title), words(doc, item));
-  sheet.append(copy);
+  if (title) column.append(element(doc, 'h3', 'design-swiss-headline', title));
+  column.append(...copy.words('designed-edition-words'), ...copy.links('design-swiss-link'));
+  sheet.append(column);
   const picture = photo(doc, item, loadImage);
   if (picture) sheet.append(picture);
   return sheet;
@@ -84,7 +78,7 @@ export function nightOpacity(ground, inks) {
   return 1;
 }
 
-function drawNight(doc, item, { title, author, loadImage }, adjustInk) {
+function drawNight(doc, item, { title, author, loadImage, copy }, adjustInk) {
   const sheet = layout(doc, 'night');
   const { ground, ink, accent } = item.design.palette;
   const alpha = nightOpacity(ground, [adjustInk(ink, ground), adjustInk(accent, ground)]);
@@ -92,10 +86,11 @@ function drawNight(doc, item, { title, author, loadImage }, adjustInk) {
   sheet.style.setProperty('--night-opacity', String(alpha));
   const picture = photo(doc, item, loadImage);
   if (picture) sheet.append(picture);
-  const copy = element(doc, 'div', 'design-night-copy');
-  if (author) copy.append(element(doc, 'div', 'design-night-kicker', author));
-  copy.append(element(doc, 'h3', 'design-night-headline', title), words(doc, item));
-  sheet.append(copy);
+  const column = element(doc, 'div', 'design-night-copy');
+  if (author) column.append(element(doc, 'div', 'design-night-kicker', author));
+  if (title) column.append(element(doc, 'h3', 'design-night-headline', title));
+  column.append(...copy.words('designed-edition-words'), ...copy.links('design-night-link'));
+  sheet.append(column);
   return sheet;
 }
 
@@ -126,25 +121,25 @@ function printInFirstInk(doc, picture, ground, ink) {
   picture.style.setProperty('--riso-ink-filter', `url("#${id}")`);
 }
 
-function drawRiso(doc, item, { title, loadImage }, adjustInk) {
+function drawRiso(doc, item, { title, loadImage, copy }, adjustInk) {
   const sheet = layout(doc, 'riso');
-  const headline = element(doc, 'h3', 'design-riso-headline');
   const last = /\S+(?=\s*$)/u.exec(title);
   if (last) {
+    const headline = element(doc, 'h3', 'design-riso-headline');
     headline.append(title.slice(0, last.index), element(doc, 'span', 'design-riso-lift', last[0]), title.slice(last.index + last[0].length));
+    sheet.append(headline);
   }
   const picture = photo(doc, item, loadImage);
-  sheet.append(headline);
   if (picture) {
     const { ground, ink } = item.design.palette;
     printInFirstInk(doc, picture, ground, adjustInk(ink, ground));
     sheet.append(picture);
   }
-  sheet.append(words(doc, item));
+  sheet.append(...copy.words('designed-edition-words'), ...copy.links('design-riso-link'));
   return sheet;
 }
 
-function drawTelegram(doc, item, { author, loadImage }) {
+function drawTelegram(doc, item, { author, loadImage, copy }) {
   const sheet = layout(doc, 'telegram');
   const header = element(doc, 'header', 'design-telegram-header', 'Telegram');
   if (Number.isFinite(item.sent_ms)) {
@@ -154,7 +149,7 @@ function drawTelegram(doc, item, { author, loadImage }) {
     header.append(' · ', timestamp);
   }
   const address = element(doc, 'div', 'design-telegram-address', `To: you / From: ${author}`);
-  sheet.append(header, address, words(doc, item));
+  sheet.append(header, address, ...copy.words('designed-edition-words'), ...copy.links('design-telegram-link'));
   const picture = photo(doc, item, loadImage);
   if (picture) sheet.append(picture);
   sheet.append(element(doc, 'span', 'design-telegram-stamp', 'Received'));
