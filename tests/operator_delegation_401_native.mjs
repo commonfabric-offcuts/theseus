@@ -92,6 +92,16 @@ try {
         assert.deepEqual(attempts[0], attempts[2]);
       }
       await composer.waitFor({state: 'hidden'});
+      if (width === 390) {
+        await tony.reload();
+        await tony.locator('body[data-ready=true] #open-dossiers-count').waitFor();
+        const rows = await start.evaluate(button => {
+          const title = document.getElementById('topic-title').getBoundingClientRect();
+          const count = document.getElementById('open-dossiers-count').getBoundingClientRect();
+          return { top: button.getBoundingClientRect().top, titleBottom: Math.max(title.bottom, count.bottom) };
+        });
+        assert.ok(rows.top >= rows.titleBottom, 'the operator trigger keeps its own line below the title and count');
+      }
 
       await cynthia.reload();
       await cynthia.locator('body[data-ready=true]').waitFor();

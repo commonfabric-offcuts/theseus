@@ -275,7 +275,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .rail-hotkey-guide{font-size:.75rem;line-height:1.5}
 @media(pointer:coarse){.message-menu-list .rail-hotkey-chips>button{min-height:44px}}
 
-.open-dossiers-count{position:relative;display:inline-flex;align-items:center;vertical-align:baseline;margin-inline-start:.3rem;
+.open-dossiers-count{position:relative;display:inline-flex;align-items:center;vertical-align:baseline;margin-inline:10px;
   min-height:0;padding:.05rem .35rem;border:1px solid transparent;border-radius:.35rem;background:transparent;color:var(--muted);
   font-size:.82rem;font-weight:550;line-height:1.3}
 .open-dossiers-count::after{content:"";position:absolute;z-index:1;inset:50% auto auto 50%;transform:translate(-50%,-50%);

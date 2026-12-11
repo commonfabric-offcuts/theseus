@@ -49,15 +49,26 @@ function measureTitleRow() {
   const titleLines = visibleTextBaselines(title);
   const countLines = visibleTextBaselines(count);
   const target = getComputedStyle(count, '::after');
+  const targetWidth = parseFloat(target.width), targetHeight = parseFloat(target.height);
+  const centerX = chip.x + chip.width / 2, centerY = chip.y + chip.height / 2;
   const x = Math.round(chip.x + chip.width / 2);
   const y = Math.round(chip.y + chip.height / 2 + 20);
+  const overlaps = selector => [...document.querySelectorAll(selector)].some(node => {
+    const box = node.getBoundingClientRect();
+    return box.width > 0 && box.height > 0 && getComputedStyle(node).visibility === 'visible' &&
+      box.left < centerX + targetWidth / 2 && box.right > centerX - targetWidth / 2 &&
+      box.top < centerY + targetHeight / 2 && box.bottom > centerY - targetHeight / 2;
+  });
   return {
     titleLines, countLines, renderedTitleLength: title.textContent.length,
     titleBox: { width: titleBox.width, right: titleBox.right },
     chip: { width: chip.width, height: chip.height, left: chip.left, top: chip.top },
-    hit: { x, y, height: parseFloat(target.height), width: parseFloat(target.width),
+    hit: { x, y, height: targetHeight, width: targetWidth,
       owner: document.elementFromPoint(x, y)?.closest('button')?.id,
-      atPoint: document.elementsFromPoint(x, y).slice(0, 4).map(node => node.id || node.className || node.tagName) },
+      atPoint: document.elementsFromPoint(x, y).slice(0, 4).map(node => node.id || node.className || node.tagName),
+      overlapsPencil: overlaps('#topic-title-rename'),
+      overlapsRoster: overlaps('.topic-header-roster button'),
+    },
     clamp: getComputedStyle(title).webkitLineClamp, pageWidth: document.documentElement.scrollWidth,
   };
 }
@@ -94,6 +105,8 @@ try {
       assert.ok(layout.chip.height < 32, 'the visible count is a compact chip');
       assert.ok(layout.hit.height >= 44 && layout.hit.width >= 44, 'the invisible target is at least 44 px');
       assert.equal(layout.hit.owner, 'open-dossiers-count', `the hit area works outside the visible chip: ${JSON.stringify(layout)}`);
+      assert.equal(layout.hit.overlapsPencil, false, 'the touch target leaves the title pencil clear');
+      assert.equal(layout.hit.overlapsRoster, false, 'the touch target leaves the roster controls clear');
       const outline = () => chip.evaluate(node => {
         const style = getComputedStyle(node);
         return style.outlineStyle === 'none' ? '0px' : style.outlineWidth;
