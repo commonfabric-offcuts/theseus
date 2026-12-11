@@ -267,9 +267,9 @@ function readLane(limit) {
     while (active < limit && waiting.length) {
       // A queued restore batch waits for the previous work to settle. Its
       // reads can then occupy the lane together without competing for slots.
-      const at = activeBatch ? waiting.findIndex(ticket => ticket.batch === activeBatch) : 0;
-      if (at < 0 || active && waiting[at].batch !== activeBatch) return;
-      waiting.splice(at, 1)[0].start();
+      const first = waiting[0];
+      if (active && first.batch && first.batch !== activeBatch) return;
+      waiting.shift().start();
     }
   };
   return (job, signal, batch = null) => new Promise((resolve, reject) => {
@@ -420,7 +420,7 @@ export class Api {
       if (reading && this.peopleChecking) await this.waitForPeople(options?.signal);
       timingCall(options?.timing, 'mark', 'api_queue');
       const admitted = timingCall(options?.timing, 'span', 'api_queue');
-      const answer = await attempted(this, () => {
+      const attempt = () => attempted(this, () => {
         const job = () => {
           admitted?.();
           if (reading && this.peopleChecking) return PEOPLE_CHECKING;
@@ -429,9 +429,9 @@ export class Api {
           this.rememberPeopleRead(reading);
           return this.attempt(path, data, options);
         };
-        if (!read) return job();
-        return foreground ? foregroundRead(job, options?.signal) : backgroundRead(job, options?.signal, options?.batch);
+        return foreground ? foregroundRead(job, options?.signal) : job();
       }, options?.signal, reading);
+      const answer = await (read && !foreground ? backgroundRead(attempt, options?.signal, options?.batch) : attempt());
       // A private read queued before the check must yield its foreground slot to confirmation.
       if (answer === PEOPLE_CHECKING) return send(reading);
       return answer;

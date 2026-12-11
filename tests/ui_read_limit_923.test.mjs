@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Api } from '../web/api.mjs';
+import { Api, Deadline, follow } from '../web/api.mjs';
 
 const turn = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 const held = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
@@ -104,9 +104,38 @@ test('687 a restore batch takes the background places together after the previou
   gates.get('opening').resolve(answer({}));
   await turn();
   assert.deepEqual(sent, ['opening', 'a', 'b', 'c']);
-  for (const id of ['a', 'b', 'c']) gates.get(id).resolve(answer({}));
+  gates.get('a').resolve(answer({}));
   await turn();
-  assert.equal(sent.at(-1), 'later');
+  assert.equal(sent.at(-1), 'later', 'a free place can be used while other restore answers are pending');
+  for (const id of ['b', 'c']) gates.get(id).resolve(answer({}));
   gates.get('later').resolve(answer({}));
   await Promise.all([opening, ...restore, later]);
+});
+
+test('687 a local background deadline does not reopen the live feed for an unsent read', async () => {
+  const sent = [], gates = [];
+  const api = new Api('fixture', (_path, options) => {
+    const id = JSON.parse(options.body).args.id, gate = held();
+    sent.push(id);
+    gates.push(gate);
+    return gate.promise;
+  });
+  let reopened = 0;
+  follow({ state: 'live', listen() {}, reopen() { reopened++; } });
+  const background = { readClass: 'background' }, batch = {};
+  const active = ['a', 'b', 'c'].map(id => api.view('topic_messages', { id }, { ...background, batch }));
+  try {
+    const deadline = new Deadline(10_000, 'Read timed out');
+    const queued = api.view('workspace', { id: 'queued' }, { ...background, signal: deadline.signal })
+      .catch(error => error);
+    await turn();
+    deadline.failure();
+    assert.equal((await queued).name, 'AbortError');
+    assert.equal(reopened, 0);
+    assert.deepEqual(sent, ['a', 'b', 'c']);
+  } finally {
+    for (const gate of gates) gate.resolve(answer({}));
+    await Promise.all(active);
+    follow(null);
+  }
 });

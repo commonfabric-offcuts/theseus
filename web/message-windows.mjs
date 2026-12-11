@@ -218,8 +218,15 @@ export class MessageWindows {
       // Reads are independent across dossiers. Opening in saved order still
       // determines the stacking order and which window owns each card.
       const batch = {};
-      const load = args => this.load({ ...args, current, batch });
-      for (const group of groups.values()) group.flight = this.readRestoreGroup(group, current, load);
+      for (const group of groups.values()) {
+        let firstRead = true;
+        const load = args => {
+          const read = this.load({ ...args, current, batch: firstRead ? batch : null });
+          firstRead = false;
+          return read;
+        };
+        group.flight = this.readRestoreGroup(group, current, load);
+      }
       for (const saved of records) {
         if (!current()) return;
         if (saved.cover === true) {
