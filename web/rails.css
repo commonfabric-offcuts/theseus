@@ -368,9 +368,9 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
     outline-color:var(--unread-ink)}
 }
 .open-dossier-unread-action:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.open-dossier-back{padding:0 .45rem;border:0;border-radius:.35rem;background:transparent;
+.open-dossier-back{padding:0 .45rem;border:1px solid var(--line);border-radius:999px;background:transparent;
   color:var(--muted);font-size:.75rem;white-space:nowrap;touch-action:pan-y pinch-zoom}
-.open-dossier-back:hover{color:var(--ink);background:var(--row-hover)}
+.open-dossier-back:hover{background:var(--row-hover)}
 .open-dossier-back:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
 .open-dossiers-rows>li[data-swipe-band]>:is(.open-dossier-unread-action,.open-dossier-back){visibility:hidden}
 .open-dossiers-status,.open-dossiers-more{margin:.25rem .35rem;color:var(--muted);font-size:.78rem}

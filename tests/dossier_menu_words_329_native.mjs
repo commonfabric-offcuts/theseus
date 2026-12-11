@@ -100,7 +100,18 @@ try {
       const back = await railBack.isVisible() ? railBack : popupBack;
       await back.waitFor();
       assert.equal(await back.textContent(), 'Back to feed');
-      assert.equal(await back.locator('..').locator(`button[data-open-dossier="${id}"]`).getAttribute('data-kept'), '');
+      const keptRow = back.locator('..');
+      assert.equal(await keptRow.locator(`button[data-open-dossier="${id}"]`).getAttribute('data-kept'), '');
+      const chip = await back.evaluate(button => {
+        const style = getComputedStyle(button);
+        return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, height: button.getBoundingClientRect().height };
+      });
+      assert.equal(chip.border, '1px');
+      assert.equal(chip.radius, '999px');
+      if (phone) {
+        assert.ok(chip.height >= 44);
+        await keptRow.screenshot({ path: join(out, `${label}-back-to-feed-chip.png`) });
+      }
       await snap('kept-row');
       const response = changed(d, args => args.through === null);
       await press(back);
