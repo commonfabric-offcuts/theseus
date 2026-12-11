@@ -1,7 +1,8 @@
 // The feed frame consumes the optional human-facing message design record.
 // The canonical message body and attachment controls stay on the original card.
 import { cardImages, paintCardImages, dropCardImages } from './card-images.mjs';
-import { formatNodes } from './message-format.mjs';
+import { composeFormattedWords, formatNodes } from './message-format.mjs';
+import { revisionOf } from './message-edit-writing.mjs';
 import { designedCardFamilies } from './designed-card-families.mjs';
 
 const hex = /^#[0-9a-f]{6}$/i;
@@ -83,13 +84,12 @@ function drawBroadsheet(doc, item, { title, author, loadImage }) {
   const prose = text(doc, 'div', 'broadsheet-prose');
   prose.append(...formatNodes(item.body, { doc, partial: item.preview === true }));
   const link = firstExternalLink(prose);
-  let site = null;
-  if (link) {
-    site = new URL(link.href).hostname.replace(/^www\./i, '');
-    const block = link.closest('.md-p');
-    if (block?.textContent.trim() === link.textContent.trim()) block.remove();
-    else link.replaceWith(doc.createTextNode(link.textContent));
-    link.classList.add('broadsheet-link');
+  const site = link ? new URL(link.href).hostname.replace(/^www\./i, '') : null;
+  const linkLine = link?.closest('.md-p');
+  const footerLink = linkLine && linkLine.textContent.trim() === link.textContent.trim() ? link : null;
+  if (footerLink) {
+    linkLine.remove();
+    footerLink.classList.add('broadsheet-link');
   }
   const rule = text(doc, 'div', 'broadsheet-rule');
   for (const part of ['World', author && `From ${author}`, site].filter(Boolean)) {
@@ -107,7 +107,7 @@ function drawBroadsheet(doc, item, { title, author, loadImage }) {
   }
   const margin = text(doc, 'div', 'broadsheet-margin');
   margin.append(prose);
-  if (link) margin.append(link);
+  if (footerLink) margin.append(footerLink);
   columns.append(margin);
   paper.append(masthead, rule, headline, columns);
   return paper;
@@ -148,8 +148,8 @@ export function paintDesignedCard(card, item, context) {
     states.delete(card);
     return false;
   }
-  const key = JSON.stringify([record, item.body, item.preview === true, item.sent_ms, item.attachments,
-    context.title, context.author]);
+  const revision = revisionOf(item);
+  const key = JSON.stringify([record, item.body, item.preview === true, revision, item.sent_ms, item.attachments, context.title, context.author]);
   if (state?.key === key) return false;
   if (!state) {
     const words = card.querySelector(':scope > .message-preview');
@@ -189,7 +189,14 @@ export function paintDesignedCard(card, item, context) {
   frame.style.setProperty('--design-dot-offset', (design.seed % 13) + 'px');
   state.loadPlain = item.preview ? context.loadPlain : null;
   dropCardImages(frame);
-  frame.replaceChildren(family.draw(frame.ownerDocument, item, context));
+  const layout = family.draw(frame.ownerDocument, item, context);
+  // The formatter put original offsets on these nodes. Keep them when the
+  // layout moves a piece such as a standalone link to a separate surface.
+  for (const words of layout.querySelectorAll('.broadsheet-prose, .broadsheet-link, .design-family-copy, .designed-edition-words')) {
+    composeFormattedWords(words, item.body, revision, []);
+    words.setAttribute('data-designed-words', '');
+  }
+  frame.replaceChildren(layout);
   state.key = key;
   return true;
 }

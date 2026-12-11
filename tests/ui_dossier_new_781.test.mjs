@@ -166,7 +166,9 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, openedIds = new Set(), sent = [], shown = [], focuses = [], focusCalls = [], lights = [], reveals = [];
   let serial = 0, fail = failure, epoch = 1, blockWhole = null, wholeWait = null, afterSend = null, afterRepaint = null, repaints = 0;
   const makeEntry = id => {
-    const card = { dataset: { id }, isConnected: true, querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
+    const card = { dataset: { id }, isConnected: true,
+      closest: selector => selector === '.reply-stack' ? { dataset: { fold: 'folded' } } : null,
+      querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
     card.focus = () => {
       focusCalls.push(id);
       // A browser does not move focus or emit another focus event when the
@@ -233,7 +235,7 @@ test('781 app consumes three replies one by one via exact Core range, never open
   assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [newest, middle, oldest].map(({ id, seq }) =>
     ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq, seen_revisions: { [id]: 1 } }]));
   assert.deepEqual(f.shown.map(each => each[0]), [newest.id, middle.id, oldest.id]);
-  assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true }));
+  assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true, landing: true }));
   assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, newest.id, oldest.id]);
   assert.deepEqual(f.writing, f.beforeWriting);
   assert.equal(f.repaintCount(), 3);

@@ -184,7 +184,7 @@ for(const loaded of [true,false]) test(`780 same-topic ${loaded?'loaded':'unload
   assert.equal(f.scope.reader.dialog.open,false);
   assert.equal(f.calls.some(c=>c[0]==='openSource'),false);
   assert.equal(f.doc.activeElement,f.card);
-  assert.deepEqual(f.calls.filter(c=>c[0]==='reveal').map(c=>copy(c[1])),[{full:true}]);
+  assert.deepEqual(f.calls.filter(c=>c[0]==='reveal').map(c=>copy(c[1])),[{full:true, landing:true}]);
   assert.equal(f.calls.filter(c=>c[0]==='scroll').length,1);
   if(!loaded){assert.ok(f.views.messages.has('root'));const reads=f.calls.filter(c=>c[0]==='read');
     assert.deepEqual(reads.map(c=>c[1]),['source','topic_messages']);
@@ -195,7 +195,7 @@ test('780 cross-topic initial anchor retains landing intent after URL consumptio
   const f=app();await f.initial(target());
   assert.equal(f.scope.reader.dialog.open,false);assert.equal(f.doc.activeElement,f.card);
   assert.equal(f.calls.some(c=>c[0]==='openSource'),false);
-  assert.deepEqual(copy(f.calls.find(c=>c[0]==='reveal')?.[1]),{full:true});
+  assert.deepEqual(copy(f.calls.find(c=>c[0]==='reveal')?.[1]),{full:true, landing:true});
 });
 
 for(const initial of [false,true]) test(`780 ordinary ${initial?'initial':'same-topic'} message still opens Reader`,async()=>{

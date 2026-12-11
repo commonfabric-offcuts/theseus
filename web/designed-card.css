@@ -8,6 +8,16 @@
 #messages .message-card[data-designed]:is([data-folded=true], [data-earlier=true]):not(.only-new *)
   > :is(.designed-card, .designed-card-toggle) { display: none; }
 
+#messages .message-card .designed-card [data-designed-words] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+#messages .message-card .designed-card [data-designed-words]::selection,
+#messages .message-card .designed-card [data-designed-words] ::selection {
+  color: var(--design-ground);
+  background-color: var(--design-ink);
+}
+
 /* Chrome and other engines with beforematch can also reveal the plain source
    through their native Find. Take up zero room until the browser reveals it. */
 @supports (content-visibility: hidden) {
