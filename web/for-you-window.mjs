@@ -30,7 +30,8 @@ const rowId = item => item.release
   : item.root_id;
 const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 
-function noticeHeading(release) {
+function noticeHeading({ release, wait }) {
+  if (release.items) return wait.text;
   return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
 }
 
@@ -784,7 +785,7 @@ export class ForYouWindow {
       this.win.clearTimeout(this.emptyTimer);
       this.emptyTimer = null;
       frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
-      const peek = first?.release ? noticeHeading(first.release)
+      const peek = first?.release ? noticeHeading(first)
         : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
       const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
       if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
@@ -922,7 +923,7 @@ export class ForYouWindow {
     dot.setAttribute('aria-hidden', 'true');
     if (AGENT_PALETTE.includes(item.outcome_color)) dot.classList.add('agent-' + item.outcome_color);
     place.append(pill, dot, node(doc, 'span', 'for-you-topic', item.topic_title));
-    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(release) : wait.text }, null, place);
+    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text }, null, place);
     const element = node(doc, 'div', 'for-you-list-row');
     element.dataset.dossier = item.root_id;
     if (release) element.dataset.releaseItem = String(release.item);

@@ -757,9 +757,9 @@ paging and `release_only: true` narrows a release-aware read to notices.
 An `outcome_light` read with `oldest_wait: true` still returns the outcome's
 oldest visible wait source, including cover waits.
 
-With `window: true, releases: true`, For you also returns one row per item
+With `window: true, releases: true`, For you also returns notices for items
 that went live with a verified deployment. Each person who wrote a filed
-message source gets their own row. When all filed message sources are by
+message source can get their own notice. When all filed message sources are by
 agents, the row goes to the person who opened each source dossier. The
 reader must be able to open the source dossier. The notice exposes the
 release and item numbers, and includes the item title for readers of the
@@ -782,9 +782,22 @@ unavailable. Release rows share the same paged list. With release rows
 enabled, pass the returned three-number cursor back as-is. Other reads keep
 their wait rows and integer cursors.
 
-OK sends `for_you.release_ack` with target `{item, release}` and
-empty args. Core moves the notice from the reader’s pending rows to their
-acknowledgments. Its dismissal survives refresh and reload. Retrying the same
+Items with a filed message source the reader can open in common share one
+notice within the shipping pipeline. A notice waits while a sibling remains in Now or
+Next, including work under way. Parked, dropped, closed and already shipped
+siblings do not hold it. Grouping uses current records and applies to queued
+notices. Only pending notices with a source the reader can open contribute to
+the group. A grouped row adds the sorted item numbers in `release.items` and
+carries the last shipment's item, release, and source dossier.
+Its heading uses the first part's title and number of other parts when that
+title is visible, or just the item numbers when it is unavailable.
+
+OK sends `for_you.release_ack` with target `{item, release}` and empty
+args. A grouped notice also passes its returned `release.group` as `group`
+in the target. Core checks that the grouped shipments still match and asks
+the reader to reopen a changed notice. It then moves the notice from pending to
+acknowledgments, one receipt per part when the row groups several shipments.
+Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or
 payload.
 
