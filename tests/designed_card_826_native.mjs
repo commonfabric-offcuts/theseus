@@ -89,6 +89,39 @@ async function nightContrast(frame) {
   return { ...sample, alpha: measure.alpha, gradient: measure.gradient };
 }
 
+async function risoPhotoInk(photo) {
+  const picture = await photo.screenshot({ scale: 'css' });
+  return photo.evaluate(async (root, image) => {
+    const bitmap = new Image();
+    bitmap.src = 'data:image/png;base64,' + image;
+    await bitmap.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const painter = canvas.getContext('2d');
+    painter.drawImage(bitmap, 0, 0);
+    const { data } = painter.getImageData(0, 0, bitmap.width, bitmap.height);
+    const style = getComputedStyle(root);
+    const rgb = name => style.getPropertyValue(name).trim().slice(1).match(/../g).map(value => parseInt(value, 16));
+    const ink = rgb('--design-ink'), stock = rgb('--design-ground');
+    const matches = (pixel, target) => pixel.every((channel, index) => Math.abs(channel - target[index]) <= 3);
+    const bandWidth = Math.floor(bitmap.width / 32) * 4;
+    const bands = Array(8).fill(0);
+    let inkDots = 0, paper = 0;
+    for (let index = 0; index < data.length; index += 4) {
+      const pixel = [data[index], data[index + 1], data[index + 2]];
+      if (matches(pixel, ink)) {
+        inkDots++;
+        const column = (index / 4) % bitmap.width;
+        if (column < bandWidth * bands.length) bands[Math.floor(column / bandWidth)]++;
+      }
+      if (matches(pixel, stock)) paper++;
+    }
+    return { inkDots, paper, ink, stock, pixels: data.length / 4,
+      photoVariation: (Math.max(...bands) - Math.min(...bands)) / (bandWidth * bitmap.height) };
+  }, picture.toString('base64'));
+}
+
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   await control({ method: 'navigation_topics', topics });
@@ -172,6 +205,8 @@ try {
                 body: [...body.children].map(block => block.textContent).join('\n\n'), bodyCase: getComputedStyle(body).textTransform,
                 heading: h?.textContent ?? null,
                 font: getComputedStyle(family === 'telegram' ? body : h).fontFamily,
+                loadedFonts: [...document.fonts].filter(face => face.status === 'loaded')
+                  .map(face => face.family.replace(/["']/g, '')),
                 photo: [img.getBoundingClientRect().width, img.getBoundingClientRect().height, img.getBoundingClientRect().top],
                 copyY: root.firstElementChild.getBoundingClientRect().top,
                 ink: foreground.map(node => {
@@ -189,13 +224,21 @@ try {
             assert.ok(appearance.scroll <= Math.ceil(appearance.width) + 1);
             assert.ok(appearance.viewport <= width);
             assert.match(appearance.font, new RegExp(patterns[family].font));
+            assert.ok(appearance.loadedFonts.includes(patterns[family].font), appearance.loadedFonts.join(', '));
             assert.equal(appearance.heading, family === 'telegram' ? null : title);
             if (family === 'swiss') {
               assert.equal(await frame.locator('h3').evaluate(el => getComputedStyle(el).textTransform), 'lowercase');
               if (phone) assert.ok(appearance.photo[2] > appearance.copyY);
               else assert.equal(appearance.photo[2], appearance.copyY);
             }
-            if (family === 'riso') assert.equal(await frame.locator('.design-riso-lift').textContent(), 'kaput');
+            if (family === 'riso') {
+              assert.equal(await frame.locator('.design-riso-lift').textContent(), 'kaput');
+              caseFacts.risoPhoto = await risoPhotoInk(frame.locator('.designed-edition-photo .card-image'));
+              assert.ok(caseFacts.risoPhoto.inkDots > 20 && caseFacts.risoPhoto.paper > caseFacts.risoPhoto.pixels / 2,
+                'the image prints in the first ink with paper between dots: ' + JSON.stringify(caseFacts.risoPhoto));
+              assert.ok(caseFacts.risoPhoto.photoVariation > .005,
+                'ink coverage varies across the image: ' + JSON.stringify(caseFacts.risoPhoto));
+            }
             if (family === 'telegram') {
               assert.equal(appearance.bodyCase, 'uppercase');
               assert.match(appearance.body, /^Two lines of commentary for the front page\.\s+Keep the originally written words\.\s+BBC News$/);
@@ -219,6 +262,17 @@ try {
               caseFacts.minimum = Math.min(...ratios);
             }
             await frame.screenshot({ path: join(directory, `${family}-${width}-${colorScheme}.png`) });
+            if (family === 'riso' && !phone) {
+              await picture.press('Enter');
+              const imageWindow = page.locator('.image-window');
+              const originalPhoto = imageWindow.locator('img');
+              await originalPhoto.waitFor();
+              assert.equal(await originalPhoto.evaluate(img => img.naturalWidth), await picture.evaluate(img => img.naturalWidth));
+              assert.equal(await originalPhoto.evaluate(img => getComputedStyle(img).filter), 'none');
+              await imageWindow.getByRole('button', { name: 'Close window', exact: true }).click();
+              await imageWindow.waitFor({ state: 'detached' });
+              caseFacts.opensOriginalPhoto = true;
+            }
             const toggle = card.getByRole('button', { name: 'See the plain message' });
             if (phone) await toggle.tap();
             else await toggle.click();

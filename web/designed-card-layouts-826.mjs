@@ -2,6 +2,8 @@ import { cardImages, paintCardImages } from './card-images.mjs';
 import { formatNodes } from './message-format.mjs';
 
 const sheets = new WeakSet();
+const svgNamespace = 'http://www.w3.org/2000/svg';
+let inkFilterId = 0;
 const css = new URL('./designed-card-layouts-826.css', import.meta.url).href;
 const pressDate = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const pressTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -97,7 +99,34 @@ function drawNight(doc, item, { title, author, loadImage }, adjustInk) {
   return sheet;
 }
 
-function drawRiso(doc, item, { title, loadImage }) {
+// Map grayscale coverage to this edition's selected first ink and paper.
+function printInFirstInk(doc, picture, ground, ink) {
+  const id = 'riso-ink-' + ++inkFilterId;
+  const svg = doc.createElementNS(svgNamespace, 'svg');
+  svg.setAttribute('width', '0');
+  svg.setAttribute('height', '0');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const defs = doc.createElementNS(svgNamespace, 'defs');
+  const filter = doc.createElementNS(svgNamespace, 'filter');
+  filter.id = id;
+  filter.setAttribute('color-interpolation-filters', 'sRGB');
+  const blend = doc.createElementNS(svgNamespace, 'feComponentTransfer');
+  const from = channels(ink), to = channels(ground);
+  for (const [index, channel] of ['R', 'G', 'B'].entries()) {
+    const component = doc.createElementNS(svgNamespace, 'feFunc' + channel);
+    component.setAttribute('type', 'table');
+    component.setAttribute('tableValues', `${from[index] / 255} ${to[index] / 255}`);
+    blend.append(component);
+  }
+  filter.append(blend);
+  defs.append(filter);
+  svg.append(defs);
+  picture.prepend(svg);
+  picture.style.setProperty('--riso-ink-filter', `url("#${id}")`);
+}
+
+function drawRiso(doc, item, { title, loadImage }, adjustInk) {
   const sheet = layout(doc, 'riso');
   const headline = element(doc, 'h3', 'design-riso-headline');
   const last = /\S+(?=\s*$)/u.exec(title);
@@ -106,7 +135,11 @@ function drawRiso(doc, item, { title, loadImage }) {
   }
   const picture = photo(doc, item, loadImage);
   sheet.append(headline);
-  if (picture) sheet.append(picture);
+  if (picture) {
+    const { ground, ink } = item.design.palette;
+    printInFirstInk(doc, picture, ground, adjustInk(ink, ground));
+    sheet.append(picture);
+  }
   sheet.append(words(doc, item));
   return sheet;
 }
@@ -133,7 +166,8 @@ export function additionalCardFamilies(adjustInk) {
     ['swiss', { faces: new Set(['archivo-black']), draw: drawSwiss }],
     ['night', { faces: new Set(['dm-serif-display', 'playfair-display']), draw: (doc, item, context) =>
       drawNight(doc, item, context, adjustInk) }],
-    ['riso', { faces: new Set(['archivo-black', 'anton']), draw: drawRiso }],
+    ['riso', { faces: new Set(['archivo-black', 'anton']), draw: (doc, item, context) =>
+      drawRiso(doc, item, context, adjustInk) }],
     ['telegram', { faces: new Set(['special-elite']), draw: drawTelegram }],
   ];
 }

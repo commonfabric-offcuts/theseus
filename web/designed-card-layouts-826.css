@@ -152,20 +152,16 @@
   text-shadow: .05em .045em color-mix(in srgb, var(--design-accent) 44%, var(--design-ground));
 }
 .designed-card[data-loudness="2"] .design-riso-lift { inset-block-start: .08em; }
-.designed-riso .designed-edition-photo .card-image { aspect-ratio: 2 / 1; isolation: isolate; }
-.designed-riso .designed-edition-photo img {
-  filter: grayscale(1) contrast(1.42);
-  mix-blend-mode: multiply;
-  opacity: .78;
+.designed-riso .designed-edition-photo > svg { position: absolute; }
+.designed-riso .designed-edition-photo .card-image { aspect-ratio: 2 / 1; }
+.designed-riso .designed-edition-photo .card-image:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
-.designed-riso .designed-edition-photo .card-image::after {
-  position: absolute;
-  content: "";
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(var(--design-ink) .8px, transparent 1.05px) 0 0 / 4px 4px;
-  mix-blend-mode: multiply;
-  opacity: .7;
+.designed-riso .designed-edition-photo img {
+  filter: grayscale(1) contrast(1.42) var(--riso-ink-filter);
+  mask-image: radial-gradient(#000 1px, transparent 1.3px);
+  mask-size: 4px 4px;
 }
 .designed-riso .designed-edition-words {
   background: var(--design-ground);
