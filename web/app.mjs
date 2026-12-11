@@ -762,6 +762,9 @@ function windowWritingPosition(body, target) {
 
 function settleWritingPlace() {
   if (anchorDepth) return;
+  // An outer list paint can consume the observer records for a receipt.
+  const released = releasedWritingRooms.get($('messages'));
+  if (released && pageSendPlaced(released)) trimWritingRooms();
   const place = activeWritingPlace();
   if (!place) return;
   if (pageSendPlaced(place)) {
@@ -970,7 +973,7 @@ function captureDossierSend(card, field) {
       // scroll range should hold the sent message in place.
       settledPageSends.add(item);
       if (writingPlace?.item === item) clearWritingPlace(true);
-      else trimWritingRooms();
+      else if (releasedWritingRooms.get(place.room)?.item === item) trimWritingRooms();
     });
   };
 }

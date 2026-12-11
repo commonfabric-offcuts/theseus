@@ -194,8 +194,9 @@ function pageSendRoom({ offset = 0, current = true } = {}) {
     releasedWritingRooms: new Map([[f.list, place]]), settledPageSends: new WeakSet(), pressHold,
     drawnSubmitted: () => flags.drawn, pendingSendCard: () => flags.pending,
     registry: { placingSubmissions }, rememberListAnchor: reset => anchorResets.push(reset),
+    activeWritingPlace: () => null,
   });
-  for (const name of ['setWritingRoom', 'pageSendPlaced', 'trimWritingRooms'])
+  for (const name of ['setWritingRoom', 'pageSendPlaced', 'trimWritingRooms', 'settleWritingPlace'])
     vm.runInContext(actual(name), f.c, { filename: 'actual-app:' + name });
   return {
     ...f, item, flags, placingSubmissions, pressHold, anchorResets,
@@ -206,14 +207,18 @@ function pageSendRoom({ offset = 0, current = true } = {}) {
 
 test('838 a later canonical paint releases room after failed foreground placement', () => {
   const f = pageSendRoom();
-  f.call('trimWritingRooms');
+  f.call('settleWritingPlace');
   assert.equal(f.space(), '100px');
   f.placingSubmissions.delete(f.item);
   f.flags.drawn = true;
-  f.call('trimWritingRooms');
+  f.call('settleWritingPlace');
   assert.equal(f.space(), '100px', 'a local card is still being shown');
   f.flags.pending = false;
-  f.call('trimWritingRooms');
+  f.c.anchorDepth = 1;
+  f.call('settleWritingPlace');
+  assert.equal(f.space(), '100px', 'wait for the outer list paint to finish');
+  f.c.anchorDepth = 0;
+  f.call('settleWritingPlace');
   assert.equal(f.space(), '');
   assert.equal(f.win.scrollY, 0);
   assert.deepEqual(f.anchorResets, [true]);
