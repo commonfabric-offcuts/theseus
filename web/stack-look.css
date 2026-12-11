@@ -912,6 +912,8 @@
 .cover-payload-acceptance{display:inline-flex;align-items:center;gap:.25em;color:var(--muted);font-size:.74rem;min-inline-size:0}
 .cover-payload-accepted{display:inline-flex;align-items:center;gap:.25em}
 .cover-payload-accepted svg{flex:none}
+.cover-shipped-answer{display:inline-flex;align-items:center;gap:.25em;max-inline-size:100%;white-space:nowrap}
+.cover-shipped-answer .cover-payload-accepted{display:block;min-inline-size:0;overflow:hidden;text-overflow:ellipsis}
 .cover-payload-files{grid-column:2/-1;min-inline-size:0}
 .cover-payload-image,.cover-payload-image>.image-thumb{inline-size:40px;block-size:40px}
 .cover-payload-image>.image-thumb{object-fit:cover;border-radius:.35rem;cursor:pointer;max-inline-size:none;margin:0}

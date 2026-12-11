@@ -964,13 +964,23 @@ export function coverSheet(doc, cover, context, previous = null) {
         const label = element(doc, 'span', '', words);
         if (option) label.append(' ', element(doc, 'span', 'cover-answer-option', option));
         if (Number.isSafeInteger(done.at_ms)) label.append(' · ', timeNode(done.at_ms, doc));
-        accepted.append(glyph('kept', doc, 15), label);
+        if (shipment) {
+          const answer = element(doc, 'span', 'cover-shipped-answer');
+          const separator = element(doc, 'span', '', '·');
+          separator.setAttribute('aria-hidden', 'true');
+          accepted.append(label);
+          answer.append(separator, accepted);
+          acceptance.append(answer);
+        } else {
+          accepted.append(glyph('kept', doc, 15), label);
+          acceptance.append(accepted);
+        }
       } else {
         if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
         else accepted.append(glyph('kept', doc, 15), ' Accepted');
         if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
+        acceptance.append(accepted);
       }
-      acceptance.append(accepted);
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');

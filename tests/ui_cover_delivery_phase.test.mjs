@@ -122,5 +122,7 @@ test('a shipped preview keeps a separate answer link beside the release', () => 
   assert.equal(release.href, '?topic=releases&message=m-live');
   assert.match(answer.text, /done · your answer “Second”/);
   assert.equal(answer.href, '?topic=t&message=m-answer');
+  assert.match(find(view, 'cover-shipped-answer')[0]?.text ?? '', /^·\s*done · your answer/);
+  assert.equal(find(view, 'cover-payload-acceptance')[0].text.match(/Live in Release 9\s*·\s*done/g)?.length, 1);
   assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
 });
