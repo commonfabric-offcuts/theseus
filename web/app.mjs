@@ -3044,8 +3044,10 @@ function exchangePlaceholder(item) {
 
 function paintFeedDesign(card, item) {
   if (bootstrap.actor_kind !== 'human' || (!item.design && !card.hasAttribute('data-designed'))) return;
+  const name = item.acts?.name?.text;
   const drawn = paintDesignedCard(card, item, {
-    title: item.acts?.name?.text || messagePreview(item) || 'Dossier',
+    title: name || messagePreview(item) || 'Dossier',
+    titleFromWords: !name,
     author: displayActor(item.author_id),
     loadImage: cardImageBytes(item.id),
     loadPlain: () => run(() => {

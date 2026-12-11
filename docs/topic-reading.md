@@ -409,6 +409,13 @@ its byline uses the existing author and sent time. The narrower frame stacks
 both families' columns. None of these renderers changes the source words,
 links or attachments, and they use the same frame and plain-message control.
 
+An article address on its own line appears in the family's link slot (831).
+The slot shows the address's hostname and an outward arrow, or the label from
+a standalone named link. Links in a sentence stay in the sentence and can wrap
+in sans-serif. A message containing only the address leaves out the empty
+prose area. The words that remain in the design map to their positions in the
+original message. Moving a link does not change the original words.
+
 **See the plain message** reveals the original source in the same card. The
 authored words in the design also support selection and Quote. They use the
 original source offsets and revision, including when a standalone link is
