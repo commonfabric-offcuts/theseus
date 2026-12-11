@@ -2390,7 +2390,7 @@ function jumpToNewAbove(list, entry) {
   releaseTopArrivals();
   anchorHold = null;
   entry = messageEntries.get(id) ?? entry;
-  const revealed = reveal(entry);
+  const revealed = reveal(entry, { landing: true });
   if (revealed) entry = revealed;
   entry.scrollIntoView({ block: 'start', behavior: 'instant' });
   const card = opened(entry);
@@ -3831,12 +3831,16 @@ function landOn(id, { full = false, waiting = false, question = false, windowOnl
   if (!entry || !windows && entry.closest?.('.message-window, [data-window-reference]')) return null;
   anchorHold = null;
   if (!open) {
-    const card = opened(reveal(entry, { full, ...(record && { record }) }));
+    const card = opened(reveal(entry, { full, landing: true, ...(record && { record }) }));
     revealLanding(card);
     rememberListAnchor(true);
     return card;
   }
-  reveal(entry, { full: true, open: true });
+  if (entry.closest('.reply-stack')?.dataset.fold === 'open') {
+    reveal(entry, { full: true, open: true });
+  } else {
+    reveal(entry, { full: true, open: true, landing: true });
+  }
   const card = opened(messageEntries.get(id) ?? entry);
   revealSelection(card);
   return card;
@@ -3880,6 +3884,14 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
       if (!current()) return false;
       if (source.source_ref?.kind !== 'message' || source.source_ref.id !== id || source.topic_id !== topic.id ||
           !Number.isSafeInteger(source.seq) || source.seq < 1) throw Error('This message could not be found in this topic.');
+      const root = source.dossier?.root_id;
+      if (root && root !== id && !views.messages.has(root) && views.dossierPaging) {
+        // An older dossier needs its normal page and continuation even when
+        // the jump shows just one message. Fetch the exact member if it falls
+        // before that page.
+        if (!await loadDossierMembers(root, null, null, current) || !current()) return false;
+        return views.messages.has(id) || await loadDossierMembers(root, null, id, current);
+      }
       cursor = source.seq + 1;
       args = { ...args, audience: 'all', direction: 'before', cursor };
     }
@@ -3896,11 +3908,7 @@ async function loadAnchoredMessagePage(id, { dossier = false, source = null, cur
         ...(dossier && views.dossierPaging ? { draw: false } : {}) });
       if (applied && dossier) {
         views.dossierPaging?.replies.set(id, page.next_cursor);
-        if (grouped) {
-          const state = stackState($('messages'));
-          state.exchangeViews.delete(id);
-          state.levels.set(id, 'open');
-        }
+        if (grouped) stackState($('messages')).exchangeViews.delete(id);
         if (views.dossierPaging) views.paintMessages();
       }
       return applied;
@@ -3928,7 +3936,10 @@ async function landOnMessage(id, { serial = ++landingSerial, current = () => tru
     return (!starRoot || local.stack_position?.root_id === starRoot) && Boolean(await openExact(true));
   }
   const reuseDrawn = dossier && typeof drawnStarredDossier === 'function' && drawnStarredDossier() && drawnStarredRoot(id);
-  if ((dossier && !reuseDrawn) || !(views.messages.has(id) || local && stackFeed.entryFor(id))) {
+  const resident = views.messages.get(id);
+  const root = resident?.stack_position?.root_id;
+  const missingRoot = root && root !== id && !views.messages.has(root) && !messageWindows?.isMoved(id);
+  if ((dossier && !reuseDrawn) || missingRoot || !(resident || local && stackFeed.entryFor(id))) {
     if (!await loadAnchoredMessagePage(id, { dossier, source, current: mine, windowReadStart })) return false;
   }
   const inStarDossier = () => !starRoot || feedMessages().get(id)?.stack_position?.root_id === starRoot;
@@ -4080,7 +4091,7 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
     const live = liveEntry();
     if (!live?.isConnected) return null;
     const inWindow = landOn(item.id, { windowOnly: true });
-    const card = inWindow ?? opened(open ? reveal(live, { full: true, open: true }) : live);
+    const card = inWindow ?? opened(open ? reveal(live, { full: true, open: true, landing: true }) : live);
     if (!inWindow) revealSelection(card);
     card.focus({ preventScroll: true }); menu?.light(live);
     return card;
@@ -5882,7 +5893,7 @@ async function editMessageInCard(id, point = null) {
     host.setAttribute('aria-label', 'Edit your message');
     keepListAnchor(() => {
       const entry = messageEntries.get(id);
-      if (!messageWindows?.isMoved(id) && !revealPendingQuestion(entry)) reveal(entry, { full: true, open: true });
+      if (!messageWindows?.isMoved(id) && !revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
       card = opened(messageEntries.get(id));
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
@@ -6369,7 +6380,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
     if (openDossierPage(paging, access)) { paintWindowGaps(); paintDossierGaps(); }
   }
 }
-async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true, openingTarget = null,
+async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
   { background = false, pin = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
@@ -6400,11 +6411,6 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
           draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
         if (!applied) return false;
         if (!wanted) paging.replies.set(root, page.next_cursor);
-        if (openingTarget && page.next_cursor === null && page.items.some(item =>
-            item.id === openingTarget && item.dossier_exchange?.labelled)) {
-          const state = stackState($('messages'));
-          if (!state.exchangeViews.has(root)) state.levels.set(root, 'open');
-        }
       }
       paintViews('messages');
       return true;
@@ -6429,7 +6435,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
       if (beforeRead) {
         if (!await beforeRead || !current()) return false;
       }
-      if (!await loadDossierMembers(root, null, null, current, wanted)) return false;
+      if (!await loadDossierMembers(root, null, null, current)) return false;
       if (wanted && !views.messages.has(wanted)) await loadDossierMembers(root, null, wanted, current);
     } catch (error) {
       if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ARGUMENT', 'SOURCE_UNAVAILABLE'].includes(error?.details?.error?.code)) return false;
@@ -6450,7 +6456,7 @@ async function landAtDossierHeader(root, offset = null, wanted = null, { current
   if (wanted && !views.dossierPaging?.replies.get(root) &&
       views.messages.get(wanted)?.dossier_exchange?.labelled) {
     const entry = messageEntries.get(wanted);
-    if (entry) opened(reveal(entry, { full: true, open: true }));
+    if (entry) opened(reveal(entry, { full: true, open: true, landing: true }));
   }
   const anchor = offset === null ? section.querySelector('.stack-head') ?? section : section;
   if (roomy) { roomy(); roomy = null; }
@@ -6842,10 +6848,9 @@ async function loadToUnread() {
 // oldest message still unread for the reader, as Core finds it by the rule
 // the count keeps, read in however far back it is, and on to its dossier's
 // first message (its stack_position's root), so the dossier is drawn whole
-// rather than from the message; its dossier open, its earlier-messages row
-// expanded as far as it, the message whole, brought into view and given the
-// focus, so it is plainly on the screen. Reading it there settles it, as any
-// card read on screen, and the count goes with it.
+// rather than from the message. Show the target whole and focus it, keeping
+// the dossier closed when it is already closed. In an open dossier, expand
+// as far as the target. Reading the card there settles its unread count.
 let unreadLanding = 0, unreadLandingBusy = false;
 // Both explicit ways to read the oldest unread message earn the same view
 // and the same revision-fenced mark clear. Capture before any page loads:
@@ -8177,20 +8182,10 @@ async function initialize() {
         }
         if (reason === 'parent' && !p.sourceUnavailable && p.source.source_ref.kind === 'message' && p.source.topic_id === topic.id) {
           const source = p.source, id = source.source_ref.id, accessEpoch = listAccessEpoch;
-          if (!views.messages.has(id)) {
-            const foreground = registry.cleanup.foreground();
-            try {
-              const page = checkedView(await foreground.read(options => api.view('topic_messages', { topic_id: topic.id, audience: 'all', direction: 'before', cursor: source.seq + 1, limit: 30 }, options)), bootstrap.instance_id);
-              if (accessEpoch !== listAccessEpoch || topicUnavailable || registry.current) return true;
-              windowTargets.add(id);
-              try { views.messagesPage(page, { anchored: true, cursor: source.seq + 1 }); }
-              finally { windowTargets.delete(id); }
-            } finally { foreground.release(); }
+          const current = () => accessEpoch === listAccessEpoch && !topicUnavailable && !registry.current;
+          if (!await landOnMessage(id, { current, cardOnly: true, source }) && current()) {
+            await openSource({ kind: 'message', id }, p.opener);
           }
-          if (accessEpoch !== listAccessEpoch || topicUnavailable || registry.current) return true;
-          const card = landOn(id, { full: true });
-          if (card) card.focus({ preventScroll: true });
-          else await openSource({ kind: 'message', id }, p.opener);
         }
         return true;
       } catch (error) { if (reader.dialog.open) reader.notice(error); else status(error); return false; }
@@ -8408,7 +8403,7 @@ async function initialize() {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
-        return loadDossierMembers(dossier, before ?? null, named ? id : null, stillOpen, null,
+        return loadDossierMembers(dossier, before ?? null, named ? id : null, stillOpen,
           { background: true, pin: id });
       },
       notice: status,
@@ -10655,7 +10650,7 @@ async function openForYouWindow() {
         if (!current() || !messageWindows.current()) return false;
         if (!feedMessages().has(id)) {
           const loaded = await loadDossierMembers(item.root_id, null, id === item.root_id ? null : id,
-            () => current() && messageWindows.current(), null, { background: false, pin: id });
+            () => current() && messageWindows.current(), { background: false, pin: id });
           if (!loaded || !current() || !messageWindows.current()) return false;
         }
         const avoidComposer = () => {

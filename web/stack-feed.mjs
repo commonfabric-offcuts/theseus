@@ -1942,7 +1942,11 @@ export class StackFeed {
     // The person's own move here ends what a link drew where it sits at once,
     // before Core answers, and also when Core finds the place unchanged (the
     // same through keeps its revision, so drawnBelow's place would hold).
-    for (const each of this.messages().values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
+    const messages = this.messages();
+    for (const id of this.state.landingPeeks) {
+      if (messages.get(id)?.stack_position?.root_id === root) this.state.landingPeeks.delete(id);
+    }
+    for (const each of messages.values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
     // Capture the dossier at release, before the optimistic redraw moves it.
     const flight = below && (!kept || railRow) ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
     const swipeFlight = phoneSwipe?.release(flight);
@@ -2267,11 +2271,11 @@ export class StackFeed {
     });
   }
 
-  // Lands on a message, opening its stack (and, for its first message, the full words).
+  // Lands on a message and keeps a closed dossier closed.
   land(id) {
     const entry = this.entryFor(id);
     if (!entry) return null;
-    reveal(entry, { full: true });
+    reveal(entry, { full: true, landing: true });
     return this.entryFor(id);
   }
 }

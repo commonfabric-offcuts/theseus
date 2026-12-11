@@ -740,23 +740,20 @@ their acts.
   phone) shows that message whole in its place, its images with it, and from
   there it opens in the Reader as any card does. Under Only new, which shows
   such a message as a whole card with no row in it, a press on it acts as on
-  any card. A link, search or Starred
-  that lands on an earlier reply opens the row and shows that message whole.
-  A full landing on the first message instead shows it whole and keeps the
-  earlier row closed.
-  The row then counts only hidden replies: fourteen messages give the first
-  message, the newest seven and "6 earlier replies". A row already opened
-  stays open; pressing a closed row keeps its existing behavior.
-  A topic's unread count lands the same way (item 613, docs/attention.md, "In
-  the browser"), and draws the dossier open first whatever its level
-  (`reveal`'s `open`), so a message waiting deep in a dossier at latest and
-  unread, or at its first message alone, is shown whole in its open folder.
-  All of this is the page's own for this visit: nothing is sent, nothing
-  moves below More, and a reload, changing the dossier's state, or coming back
-  to it off screen closes the row again (`earlierOf` and `rowsOf` in
-  `web/stack-order.mjs`, `earlier`, `whole` and `held` in the page's stack
-  state, `onEarlierRow` for where a press falls).
-  Latest plus unread, and a dossier of seven or fewer, are unchanged.
+  any card. In an open dossier, a link or search that lands on an earlier
+  reply opens the earlier row and shows the target whole. A full landing on
+  the first message shows it whole and keeps the earlier row closed. The row
+  then counts only hidden replies: fourteen messages give the first message,
+  the newest seven and "6 earlier replies". A row already opened stays open.
+  A landing into a closed dossier, including a topic's unread-count shortcut
+  (item 802), shows the target message whole in its place for that visit.
+  The other hidden messages stay hidden, the chevron stays closed, and no
+  level is saved. Folding the target keeps its one-line row in place.
+  Pressing the chevron opens the dossier and makes its earlier replies
+  reachable. A fresh visit restores the saved level without the landing's
+  peek. Starred still opens
+  the Record where that is the destination. The original reading order and
+  earlier-row rules apply to dossiers already open.
 - **First messages.** A dossier's first message is a message like any other
   (item 471): with the dossier fully open it folds to its own row under the
   head row, by its header, x, a swipe or Fold in ⋯. Pressing its row or x
