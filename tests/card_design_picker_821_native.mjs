@@ -59,6 +59,7 @@ try {
       await chooseRecipient(recipient);
       await design.waitFor();
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
+      assert.equal(await design.textContent(), '✦ Design: on');
       const options = sheet.locator('.design-picker-option');
       const families = () => options.locator('.designed-card').evaluateAll(nodes => nodes.map(node => node.dataset.family));
       let offered = await families();
@@ -75,11 +76,12 @@ try {
       const photo = selected.locator('img.image-thumb:not([hidden])').first();
       await photo.waitFor();
       await photo.evaluate(node => node.decode());
+      await page.locator('#inline-save-state[data-save="saved"]').waitFor();
       await page.waitForFunction(() => [...document.querySelectorAll('.design-picker-option .designed-card')].every(card => {
         const tile = card.parentElement.getBoundingClientRect();
         const face = card.getBoundingClientRect();
-        return face.width > 5 && face.height > 5 && face.left >= tile.left - 1 && face.right <= tile.right + 1 &&
-          face.top >= tile.top - 1 && face.bottom <= tile.bottom + 1;
+        return card.offsetWidth === 360 && Math.abs(face.left - tile.left) < 1 &&
+          Math.abs(face.right - tile.right) < 1 && Math.abs(face.top - tile.top) < 1;
       }));
       offered = await families();
       assert.equal(new Set(offered).size, offered.length);
@@ -122,6 +124,13 @@ try {
       await paletteLock.click();
       await design.click();
       assert.equal(await options.first().isVisible(), false);
+      assert.equal(await design.textContent(), '✦ Design: off');
+      const plainPreview = sheet.locator('.design-picker-plain');
+      assert.equal(await plainPreview.isVisible(), true);
+      assert.equal(await plainPreview.locator('.message-preview').evaluate(async node =>
+        (await import('/message-format.mjs')).drawnText(node)), words);
+      await plainPreview.locator('img.image-thumb:not([hidden])').waitFor();
+      await page.screenshot({ path: join(output, 'design-off-' + width + '.png') });
       await chooseRecipient(recipient);
       await chooseRecipient(recipient);
       assert.equal(await design.getAttribute('aria-pressed'), 'false');
@@ -153,6 +162,7 @@ try {
         return { optionsBelowSend: options.bottom > send.top + 2, outside, wide: dialog.scrollWidth > dialog.clientWidth + 2 };
       });
       assert.deepEqual(geometry, { optionsBelowSend: false, outside: false, wide: false });
+      await design.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, 'design-' + width + '.png') });
       if (mode !== '--frame-only') {
         const submit = async () => {

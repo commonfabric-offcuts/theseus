@@ -1,5 +1,6 @@
 import { cardDesignFamilies, isCardDesign, paintDesignedCard } from './designed-card.mjs';
-import { dropCardImages } from './card-images.mjs';
+import { dropCardImages, paintCardImages } from './card-images.mjs';
+import { paintCardWords } from './message-card-content.mjs';
 import { DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, rollCardDesigns } from './card-design-roll.mjs';
 
 const cropWords = { whole: 'Whole image', photo: 'Photo crop', headline: 'Headline crop' };
@@ -29,23 +30,27 @@ export class CardDesignPicker {
     this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
     this.wide.addEventListener('change', this.placePreview);
     this.mobile = node(doc, 'div', 'design-picker-mobile');
+    this.mobile.hidden = true;
+    panel.before(this.mobile);
     this.large = this.previewSlot(doc);
-    this.large.setAttribute('aria-hidden', 'true');
+    this.plain = node(doc, 'div', 'design-picker-plain');
+    this.previewArt = node(doc, 'div', 'design-picker-current');
+    this.previewArt.inert = true;
+    this.previewArt.setAttribute('aria-hidden', 'true');
+    this.previewArt.append(this.large, this.plain);
     this.grid = node(doc, 'div', 'design-picker-grid');
     const fitPending = new Set();
     const win = doc.defaultView;
     this.thumbnails = new ResizeObserver(entries => {
-      for (const { target } of entries) {
-        fitPending.add(target.matches('.design-picker-art') ? target : target.parentElement);
-      }
+      for (const { target } of entries) fitPending.add(target);
       if (this.fitFrame) return;
       this.fitFrame = win.requestAnimationFrame(() => {
         this.fitFrame = null;
         for (const host of fitPending) {
           if (!host?.isConnected || !this.grid.contains(host)) continue;
           const frame = host.querySelector(':scope > .designed-card');
-          if (!frame?.offsetWidth || !frame.offsetHeight) continue;
-          const scale = String(Math.min(host.clientWidth / frame.offsetWidth, host.clientHeight / frame.offsetHeight));
+          if (!frame?.offsetWidth) continue;
+          const scale = String(host.clientWidth / frame.offsetWidth);
           if (frame.style.getPropertyValue('--design-thumb-scale') !== scale) frame.style.setProperty('--design-thumb-scale', scale);
         }
         fitPending.clear();
@@ -112,7 +117,7 @@ export class CardDesignPicker {
       steer.append(control);
       return { ...option, control };
     });
-    panel.append(this.mobile, this.grid, this.reason, controls, steer);
+    panel.append(this.grid, this.reason, controls, steer);
   }
 
   previewSlot(doc) {
@@ -126,8 +131,9 @@ export class CardDesignPicker {
 
   placePreview = () => {
     const host = this.wide.matches ? this.preview : this.mobile;
-    if (this.large.parentElement !== host) host.append(this.large);
-    this.preview.hidden = !this.wide.matches || this.panel.hidden;
+    if (this.previewArt.parentElement !== host) host.append(this.previewArt);
+    this.preview.hidden = !this.wide.matches || !this.current;
+    this.mobile.hidden = this.wide.matches || !this.current;
   };
 
   get selected() { return this.state?.choices?.[this.state.index]; }
@@ -192,18 +198,31 @@ export class CardDesignPicker {
     this.toggle.hidden = !active;
     this.toggle.disabled = this.readOnly;
     this.toggle.setAttribute('aria-pressed', String(enabled));
+    const label = enabled ? '✦ Design: on' : '✦ Design: off';
+    if (this.toggle.textContent !== label) this.toggle.textContent = label;
     this.panel.hidden = !enabled;
+    this.large.hidden = !enabled;
+    this.plain.hidden = !active || enabled;
+    this.preview.setAttribute('aria-label', enabled ? 'Selected card design' : 'Plain card preview');
     this.placePreview();
     if (!enabled) {
-      this.imageReads.clear();
       if (this.last != null) {
         this.thumbnails.disconnect();
         for (const option of this.grid.children) this.clear(option.firstElementChild);
         this.clear(this.large);
       }
       this.last = null;
+      if (active) {
+        paintCardWords(this.plain, this.item);
+        paintCardImages(this.plain, this.item, this.context.loadImage, false);
+      } else {
+        this.imageReads.clear();
+        dropCardImages(this.plain);
+        this.plain.replaceChildren();
+      }
       return;
     }
+    dropCardImages(this.plain);
     if (!this.state.choices) { this.recompute(); return; }
     const { choices, index, lockFamily, lockPalette, loudness, steer } = this.state;
     const doc = this.panel.ownerDocument;
@@ -233,7 +252,6 @@ export class CardDesignPicker {
       if (render.design !== choices[slot] || render.key !== key || this.last === null) {
         this.paint(render, choices[slot], key);
         this.thumbnails.observe(render);
-        this.thumbnails.observe(render.querySelector(':scope > .designed-card'));
       }
     }
     if (this.large.design !== this.selected || this.large.key !== key || this.last === null) {
@@ -299,6 +317,7 @@ export class CardDesignPicker {
     if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
     this.toggle.removeEventListener('click', this.flip);
     this.wide.removeEventListener('change', this.placePreview);
+    this.mobile.remove();
     this.preview.replaceChildren();
     this.panel.replaceChildren();
   }

@@ -4,7 +4,7 @@
   border-color: var(--accent);
 }
 
-#inline-composer:has(.design-picker:not([hidden])) > .compose-head > .compose-actions {
+#inline-composer:has(#inline-design:not([hidden])) > .compose-head > .compose-actions {
   grid-area: auto;
   grid-row: 10;
   grid-column: 1 / -1;
@@ -63,7 +63,6 @@
 
 .design-picker-option .design-picker-art {
   position: relative;
-  container-type: inline-size;
   min-width: 0;
   aspect-ratio: 4 / 3;
   overflow: clip;
@@ -75,9 +74,10 @@
 
 .design-picker-option .designed-card {
   position: absolute;
-  inset: 50% auto auto 50%;
-  inline-size: 250cqi;
-  transform: translate(-50%, -50%) scale(var(--design-thumb-scale, .4));
+  inset: 0 auto auto 0;
+  inline-size: 360px;
+  transform: scale(var(--design-thumb-scale, .4));
+  transform-origin: top left;
 }
 
 .design-picker-reason {
@@ -112,9 +112,22 @@
 }
 
 .design-picker-mobile:not(:empty) {
+  grid-area: auto;
+  grid-row: 8;
+  grid-column: 1 / -1;
+  min-width: 0;
   max-block-size: min(34dvh, 24rem);
   overflow: auto;
   margin-block-end: .5rem;
+}
+
+.design-picker-plain {
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 @media (min-width: 900px) {
