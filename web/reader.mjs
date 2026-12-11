@@ -60,6 +60,19 @@ const node = (tag, text, className) => {
   return el;
 };
 const visible = el => el.getClientRects().length && !el.disabled && !el.hidden;
+// The design moves standalone links out of the prose. Its visible prose can
+// span an omitted source interval even when both selection ends are in it.
+function crossesRelocatedLink(words, start, end) {
+  const frame = words.closest('.designed-card');
+  if (!frame) return false;
+  for (const link of frame.querySelectorAll('a.design-story-link')) {
+    if (words.contains(link)) continue;
+    const from = sourcePosition(link, 0), to = sourcePosition(link, link.childNodes.length, true);
+    if (from !== null && to !== null && start < to && from < end) return true;
+  }
+  return false;
+}
+
 // The same message, shown again: its reply sent elsewhere (In), a saved
 // version adopted, its access checked. Your place holds through it.
 const sameSource = (a, b) => Boolean(a && b && a.kind === b.kind && a.id === b.id);
@@ -721,7 +734,12 @@ export class Reader {
     const { start, end } = bounds;
     const previous = extend && this.hover?.designWords === designWords ? this.hover : null;
     const anchor = previous?.anchor ?? { start, end };
-    this.hover = { anchor, designWords, start: Math.min(anchor.start, start), end: Math.max(anchor.end, end), pressed: pressed || Boolean(previous?.pressed) };
+    const lit = { anchor, designWords, start: Math.min(anchor.start, start), end: Math.max(anchor.end, end), pressed: pressed || Boolean(previous?.pressed) };
+    if (designWords && crossesRelocatedLink(designWords, lit.start, lit.end)) {
+      this.disarm();
+      return;
+    }
+    this.hover = lit;
     const mark = designWords && rangeOf(designWords, this.hover.start, this.hover.end);
     if (mark) globalThis.CSS?.highlights?.set(DESIGNED_PASSAGE, new Highlight(mark));
     else globalThis.CSS?.highlights?.delete(DESIGNED_PASSAGE);
@@ -884,16 +902,18 @@ export class Reader {
       const range = selection.getRangeAt(0);
       if (this.sourceBody.contains(range.startContainer) && this.sourceBody.contains(range.endContainer)) {
         const frame = this.designFrameIn(range);
+        let words;
         if (frame) {
           // A relocated link can be displayed after prose that follows it in
           // the source. Map one authored surface at a time, as the feed does.
           const start = range.startContainer;
-          const words = (start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement)?.closest('[data-designed-words]');
+          words = (start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement)?.closest('[data-designed-words]');
           if (!words || !frame.contains(words) || !words.contains(range.endContainer)) return null;
         }
         const from = this.sourceOffset(range.startContainer, range.startOffset), to = this.sourceOffset(range.endContainer, range.endOffset, true);
-        if (Number.isInteger(from) && Number.isInteger(to) && to > from) return { start: from, end: to };
-        return null;
+        if (!Number.isInteger(from) || !Number.isInteger(to) || to <= from ||
+            (words && crossesRelocatedLink(words, from, to))) return null;
+        return { start: from, end: to };
       }
     }
     if (!pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document) || !this.hover) return null;

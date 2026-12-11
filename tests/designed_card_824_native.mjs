@@ -452,6 +452,27 @@ try {
           await activate(fullReader.getByRole('button', { name: 'Hide the plain message' }));
           assert.equal(await readerWords.isVisible(), false);
           await readerDesign.screenshot({ path: join(directory, label + '-reader-design.png') });
+          if (colorScheme === 'light') {
+            await readerSource.focus();
+            await readerDesign.locator('.broadsheet-prose').evaluate(prose => {
+              const range = document.createRange();
+              range.selectNodeContents(prose);
+              getSelection().removeAllRanges();
+              getSelection().addRange(range);
+            });
+            const proseSelection = await page.evaluate(() => getSelection().toString());
+            assert.match(proseSelection, /^Two lines of commentary[\s\S]*Here are the words after the link\./);
+            assert.doesNotMatch(proseSelection, /BBC News/);
+            if (!phone) {
+              await page.evaluate(() => navigator.clipboard.writeText('Clipboard before copying across the link'));
+              await page.keyboard.press('Meta+c');
+              assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Clipboard before copying across the link');
+            }
+            await page.keyboard.press('Enter');
+            assert.equal(await fullReader.locator('#writing-body').inputValue(), '');
+            await page.evaluate(() => getSelection().removeAllRanges());
+            row.proseAcrossRelocatedLinkDeclined = true;
+          }
           if (!phone && colorScheme === 'light') {
             const authoredPoint = await readerDesign.locator('.broadsheet-prose').evaluate(words => {
               words.scrollIntoView({ block: 'nearest' });
@@ -501,6 +522,8 @@ try {
             assert.match(selection, /^Two lines of commentary/);
             assert.ok(selection.endsWith(afterLink));
             assert.doesNotMatch(selection, /The Evening|See the plain message/i);
+            await page.keyboard.press('Meta+c');
+            assert.equal(await page.evaluate(() => navigator.clipboard.readText()), readerBody);
             await page.keyboard.press('Enter');
             assert.match(await fullReader.locator('#writing-body').inputValue(), /^> Two lines of commentary/);
             row.readerSelectAll = true;
