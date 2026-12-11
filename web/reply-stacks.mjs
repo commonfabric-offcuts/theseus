@@ -1,6 +1,6 @@
 import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
-import { dossierArchiveLabel } from './stack-menu-items.mjs';
+import { KEEP_DOSSIER } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { compareReplies, compareReplyPositions, editPlacement, replyPosition } from './stack-order.mjs';
@@ -739,8 +739,8 @@ function makeStack(doc, id) {
 }
 
 // The title bar's glyphs (item 473), at the right of the dossier's title bar:
-// Reply to its first message, Archive (Bring back once it
-// is there) and ⋯, the menu a right-click on its first message opens. Each is
+// Reply to the latest message, Keep and ⋯, the menu a right-click on its first
+// message opens. Each is
 // a button of its own beside the head's card, never inside it (a card is
 // itself a button), so Tab reaches it; it is named, with that name as its
 // tooltip. stack-look.css shows them while the dossier is under the pointer,
@@ -748,7 +748,7 @@ function makeStack(doc, id) {
 function makeTools(doc) {
   const tools = element(doc, 'div', 'stack-tools');
   tools.setAttribute('role', 'group');
-  for (const name of ['reply', 'aside', 'menu']) {
+  for (const name of ['reply', 'keep', 'menu']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
     tools.append(button);
   }
@@ -764,8 +764,8 @@ function nameTool(button, words) {
 }
 
 function paintTools(tools, stack, shown, { state, doc, nameOf }) {
-  const reply = tools.querySelector('[data-tool=reply]'), aside = tools.querySelector('[data-tool=aside]'),
-    menu = tools.querySelector('[data-tool=menu]'), position = positionOf(stack);
+  const reply = tools.querySelector('[data-tool=reply]'), keep = tools.querySelector('[data-tool=keep]'),
+    menu = tools.querySelector('[data-tool=menu]');
   const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
   let kept = coverTools.get(tools);
   if (!kept || kept.key !== key) {
@@ -783,24 +783,17 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }) {
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
   nameTool(reply, 'Reply to the latest message'); showGlyph(reply, 'reply', doc);
   reply.onclick = () => state.on?.reply?.(stack);
-  // Core sends where a dossier sits with its messages; a page from a Core without positions has nowhere to move it.
-  const below = position?.below;
-  const keepOnArchive = state.keepArchivedStarred && archivedStarred(state, stack);
-  const asideGlyph = below ? 'back' : keepOnArchive ? 'dossier' : 'archive';
-  aside.hidden = !position;
-  nameTool(aside, dossierArchiveLabel(below, keepOnArchive));
-  showGlyph(aside, asideGlyph, doc);
-  aside.onclick = () => state.on?.aside?.(stack, !positionOf(stack)?.below);
+  keep.hidden = !state.on?.canKeepDossier?.(stack);
+  nameTool(keep, KEEP_DOSSIER);
+  showGlyph(keep, 'dossier', doc);
+  keep.onclick = () => state.on?.keepDossier?.(stack);
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
-  // On a phone stack-look.css folds Reply and Archive into ⋯: its menu then offers them first, by their names,
-  // each with the glyph of the button that does the same (item 602): Reply the title bar's own, Archive the
-  // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
+  // On a phone the title bar's Reply moves into ⋯ alongside its Keep and
+  // Archive actions, which come from the shared dossier menu.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: () => state.on?.reply?.(stack) },
-      ...(position ? [{ label: aside.getAttribute('aria-label'), glyph: asideGlyph,
-        keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
+    state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: () => state.on?.reply?.(stack) }] : []);
   };
 }
 

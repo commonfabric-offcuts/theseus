@@ -3678,7 +3678,7 @@ function feedOf() {
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
     // A title bar's ⋯ opens the menu a right-click on its first message opens (item 473).
-    // On a phone its menu offers the title bar's Reply and Archive first, as the glyphs fold into it (first).
+    // On a phone the title bar's Reply folds into this menu (first).
     menu: openFeedDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
     colorOf: item => messageColor(item, bootstrap.actor, colorShown) });
@@ -3691,9 +3691,6 @@ function openFeedDossierMenu(item, anchor, first = [], at = null) {
   const cover = anchor.closest('.reply-stack')?.querySelector(':scope > .dossier-cover');
   const copy = menu?.copyChoice?.(item, { say: anchor, cover });
   const items = messageMenuItems(item, null, anchor, copy ? [...first, copy] : first);
-  // The folded title bar has no visible Keep label of its own.
-  const keep = first.length && items.find(choice => choice.key === 'aside' && choice.glyph === 'dossier');
-  if (keep) keep.showLabel = true;
   return openMessageMenu({ anchor, at, items, label: 'This message', sheet: true });
 }
 // The topic's feed and its Team, drawn or not, with any other
@@ -8479,6 +8476,11 @@ async function initialize() {
     quote: (id, card, chosen) => run(() => replyMessage(id, card, chosen)) });
   menu = new MessageMenu({ host: $('messages'), feedTop: readingFeedTop, nameOf: displayActor, cardLayer: messageWindows?.layer, acted: clearVisitNew, item: id => feedMessages().get(id), viewer: bootstrap.actor, kind: bootstrap.actor_kind,
     pending: id => reactions?.pending.get(id) ?? null,
+    keepChoice: item => {
+      if (topicUnavailable || item.topic_id !== topic?.id || holdCardReplyRestores) return null;
+      const feed = stackFeed, stack = feed?.stackFor(item.id);
+      return feed?.canKeepDossier(stack) ? () => feed.keepDossier(stack) : null;
+    },
     canPopOut: item => messageWindows?.canPop(item),
     popOut: id => messageWindows?.popOut(id),
     paintWindowReaction: id => messageWindows?.paintReaction(id),
