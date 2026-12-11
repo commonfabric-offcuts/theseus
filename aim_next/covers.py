@@ -545,11 +545,17 @@ class Covers:
     def _topic_agent_attention(self, db, actor, topic_id):
         by_author, first_seqs = {}, {}
         counts = {"questions": 0, "to_accept": 0}
-        roots = []
+        roots = {}
         first_ask = None
         for row, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic_id):
             counts[kind] += 1
-            roots.append(row["message_id"])
+            entries = [entry for sources in authors.values() for entry in sources.values()]
+            answers = None
+            if kind == "questions" and all(wait.get("ask_id") or payload is not None for _, wait, payload in entries):
+                answers = {"asks": [[source["id"], source["revision"] if "revision" in source.keys() else None]
+                                    for source, wait, _ in entries if wait.get("ask_id")],
+                           "acceptance": any(payload is not None for _, _, payload in entries)}
+            roots[row["message_id"]] = answers
             for author, sources in authors.items():
                 summary = by_author.setdefault(author, {"count": 0, "first": row["message_id"],
                                                          "wait_counts": {"questions": 0, "to_accept": 0}})
@@ -568,10 +574,10 @@ class Covers:
         waiting_roots = []
         if roots:
             # A single statement seeks the newest shared cover revision for each counted root.
-            waiting_roots = [dict(row) for row in db.execute(
+            waiting_roots = [dict(row, answers=roots[row["root_id"]]) for row in db.execute(
                 "SELECT r.value AS root_id, coalesce((SELECT max(revision) FROM message_acts "
                 "WHERE message_id=r.value AND kind='cover' AND owner=''), 0) AS cover_revision "
-                "FROM json_each(?) r ORDER BY r.key", (json.dumps(roots),))]
+                "FROM json_each(?) r ORDER BY r.key", (json.dumps(list(roots)),))]
         return {"unread_by_author": dossier_unread_by_author(db, actor, topic_id),
                 "waiting_by_author": by_author, "wait_counts": counts,
                 "waiting_roots": waiting_roots,

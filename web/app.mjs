@@ -37,7 +37,7 @@ import { writeTopicOnArrival } from './topic-writing.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
-import { clearAnswerFeedbackReply, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
+import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
 import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
@@ -4484,8 +4484,10 @@ function askDossier(id, includeCover = true) {
 }
 
 function topicWithWaitCounts(current) {
-  const counts = views?.dossierPaging?.agentAttention?.wait_counts;
-  return current && counts ? { ...current, wait_counts: counts } : current;
+  const paging = views?.dossierPaging, attention = paging?.agentAttention;
+  return current && attention?.wait_counts
+    ? { ...current, wait_counts: attention.wait_counts, waiting_roots: attention.waiting_roots,
+      wait_counts_at: paging.agentAttentionAt } : current;
 }
 
 function forYouDismissals() {
@@ -4496,19 +4498,18 @@ function forYouDismissals() {
 }
 
 function topicForYouCount(record) {
-  const attention = views?.dossierPaging?.agentAttention;
-  return visibleWaitTotal(record.wait_counts, attention?.waiting_roots, forYouDismissals());
+  return visibleWaitTotal(record.wait_counts, record.waiting_roots, forYouDismissals());
 }
 
 function paintHeader(current) {
   // ✅ Done on a topic Ready for review, for a reader who may say where it stands: the Done chip's tap.
   const shown = topicWithWaitCounts(current);
-  const waiting = topicForYouCount(shown);
-  forYouWindow?.setTopic(shown.id, shown.title, waiting);
   paintTopicHeader({ title: $('topic-title'), subtitle: $('topic-description'), pencil: $('topic-title-rename') }, shown, bootstrap.actor,
     { settings: current.kind !== 'conversation', nameOf: displayActor, done: current.kind !== 'conversation' && topicState?.says ? () => topicState.markDone() : null,
       revisionOfAsk: askRevision, dossierForAsk: askDossier, question: id => run(() => openDestination(topicTarget(current.id, id), current.title)),
       paintBar: (record, canDone) => {
+        const waiting = topicForYouCount(record);
+        forYouWindow?.setTopic(record.id, record.title, waiting);
         desktopTopicBar?.paintTopic(record, canDone, views?.dossierPaging?.agentAttention, waiting);
         phoneTopicWaits = waiting;
         paintPhoneForYou();
@@ -6559,9 +6560,10 @@ function paintAgentAttention(counts, paging, commit) {
   const dismissed = forYouDismissals();
   const countChanged = visibleWaitTotal(previousHeading, previous?.waiting_roots, dismissed) !==
     visibleWaitTotal(counts.wait_counts, counts.waiting_roots, dismissed);
+  const answerAdvanced = commit > (paging.agentAttentionAt ?? -1) && hasLocalWaitCountFeedback(document);
   paging.agentAttentionAt = commit;
   paging.agentAttention = counts;
-  if (topic && (headingChanged || countChanged || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
+  if (topic && (headingChanged || countChanged || answerAdvanced || (waitsChanged && desktopTopicBar?.active))) paintHeader(topic);
   if (topic && headingChanged) topicRail?.updateCurrent(topicWithWaitCounts(topic));
   for (const name of topicTeamNames.values()) {
     if (name.dataset.topicAgent && name.dataset.topicTeam) paintTopicAgentAttention(name, counts);
@@ -8377,7 +8379,7 @@ async function initialize() {
       if (!topicId || topic?.id !== topicId || !opener.isConnected || landingSerial !== landing) return null;
       if (!panel) return false;
       return await run(() => {
-        const shown = topicWithWaitCounts(topic);
+        const shown = topicWaitFeedback(document, topicWithWaitCounts(topic), bootstrap.actor, askRevision, askDossier);
         panel.setTopic(shown.id, shown.title, topicForYouCount(shown));
         return panel.openTopic(opener);
       }) === true;

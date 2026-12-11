@@ -667,8 +667,11 @@ bar reads the target and count from the same snapshot. Core seeks indexed
 wait candidates in this topic and attributes each wait to its visible
 asker, payload author, or cover author.
 
-The same attention snapshot includes `waiting_roots`, with one
-`{root_id, cover_revision}` entry for each dossier counted in `wait_counts`.
+The same attention snapshot includes `waiting_roots`, with one entry for
+each dossier counted in `wait_counts`. Each entry names its root and cover
+revision. If answering its active Asks settles the question count, the entry
+also carries those Ask identities and revisions and says whether a payload
+will still need acceptance.
 The list covers the whole topic for this reader, even when the Open dossiers
 list has more pages. A dossier without a cover has revision zero. A dossier
 whose only wait is a checked, unconfirmed Ask stays under Checking and
@@ -680,7 +683,10 @@ existing attention refresh and dossier counts read include the complete array.
 
 In this document, the desktop For you count and phone chip omit a dismissed
 dossier while its current waiting root and cover revision both match the
-dismissal. A cover revision change returns the wait to both counts. An omitted
+dismissal. A cover revision change returns the wait to both counts. Local
+answers project against the Asks in the count snapshot. The count retains a
+saved local answer until a read reaches the reply's commit, independently of
+when the topic or the choice itself refreshes. An omitted
 array leaves the projection pending for a delayed count refresh and preserves
 a complete array already read at the same commit.
 

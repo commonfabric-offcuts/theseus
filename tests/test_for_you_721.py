@@ -105,7 +105,8 @@ class ForYouCase(ReaderCase):
             roots = attention["waiting_roots"]
             self.assertEqual(len(roots), 43)
             self.assertEqual({row["root_id"] for row in roots}, others | {oldest})
-            self.assertIn({"root_id": oldest, "cover_revision": current_revision}, roots)
+            self.assertIn({"root_id": oldest, "cover_revision": current_revision,
+                           "answers": {"asks": [[oldest, 1]], "acceptance": False}}, roots)
             self.assertEqual(attention["wait_counts"], {"questions": 43, "to_accept": 0})
         self.assertEqual(current["waiting_roots"], refreshed["waiting_roots"])
         other_reader = self.store.view("other-reader", "topic_dossier_counts", args)["counts"]
@@ -123,7 +124,8 @@ class ForYouCase(ReaderCase):
         self.assertEqual(projection(), ([], []))
         self.participation("other-reader", True)
         bare = self.post("A question without a cover", actor="other-reader", intent="ask", addressees=["owner"])
-        self.assertEqual(projection()[0], [{"root_id": bare, "cover_revision": 0}])
+        self.assertEqual(projection()[0], [{"root_id": bare, "cover_revision": 0,
+                                            "answers": {"asks": [[bare, None]], "acceptance": False}}])
         newer = [self.ask("Review question %d" % index) for index in range(6)]
         roots, reads = projection()
         self.assertEqual({entry["root_id"] for entry in roots}, {bare, *newer})
@@ -182,7 +184,8 @@ class ForYouCase(ReaderCase):
                 self.assertEqual(set(counts["waiting_by_author"]), {"agent-a"} if active else set())
                 cover = view("dossier_cover", message_id=ask)
                 self.assertEqual(counts["waiting_roots"],
-                                 [{"root_id": ask, "cover_revision": cover["cover_revision"]}] if active else [])
+                                 [{"root_id": ask, "cover_revision": cover["cover_revision"],
+                                   "answers": {"asks": [[ask, 1]], "acceptance": False}}] if active else [])
             topics = view("workspace_topics", workspace_id="w1")["items"]
             outcome_counts = view("workspace_counts", workspace_ids=["w1"])["items"]
             with self.subTest(surface="outline", active=active):
@@ -254,7 +257,8 @@ class ForYouCase(ReaderCase):
         current = counts()
         self.assertEqual(current["wait_counts"], {"questions": 0, "to_accept": 1})
         cover = self.store.view("owner", "dossier_cover", {"message_id": root})
-        self.assertEqual(current["waiting_roots"], [{"root_id": root, "cover_revision": cover["cover_revision"]}])
+        self.assertEqual(current["waiting_roots"], [{"root_id": root, "cover_revision": cover["cover_revision"],
+                                                     "answers": None}])
         self.assertEqual(set(current["waiting_by_author"]), {"agent-a"})
         self.assertEqual(current["waiting_by_author"]["agent-a"]["first_message_id"], preview)
         rows = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]

@@ -10,7 +10,7 @@ import { revisionOf } from './message-edit-writing.mjs';
 // module keeps what the page has read of them, sends the person's own, and
 // paints the small line each card carries.
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
-import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
+import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback, recordAnswerForWaitCount,
   watchAnswerFeedback, answerRefusal, paintAnswerMark, paintAnswerStatus } from './answer-feedback.mjs';
 import { samePin } from './upload-state.mjs';
 
@@ -435,6 +435,7 @@ export class Reactions {
       if (result?.message_id === item.id && result.answer === answer &&
           integer(result.answer_revision) && (typeof result.reply_id === 'string' && result.reply_id || result.changed === false)) {
         feedback.answerRevision = result.answer_revision;
+        recordAnswerForWaitCount(feedback, result.reply_id, result.reply_commit_seq);
         finishAnswerFeedback(feedback, 'saved', result.reply_id);
         await feedback.shown;
         if (!current()) { finishAnswerFeedback(feedback, 'clear'); return null; }

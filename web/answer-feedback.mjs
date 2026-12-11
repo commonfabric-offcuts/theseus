@@ -4,6 +4,7 @@ import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 
 const documents = new WeakMap();
+const countReceipts = new WeakMap();
 const painters = new WeakMap();
 const keyOf = (id, actor) => JSON.stringify([id, actor]);
 export const ANSWER_SAVED_MS = 650;
@@ -24,6 +25,19 @@ export function waitingAnswered(doc, row) {
   const record = documents.get(doc)?.get(keyOf(row.ask_id, row.actor_id));
   if (row.revision != null && record?.revision !== row.revision) return false;
   return Boolean(record && record.phase !== 'refused');
+}
+
+export function recordAnswerForWaitCount(record, replyId, commit) {
+  if (!record || !replyId || !Number.isSafeInteger(commit)) return;
+  let receipts = countReceipts.get(record.doc);
+  if (!receipts) countReceipts.set(record.doc, receipts = new Map());
+  record.countCommit = commit;
+  if ((receipts.get(record.key)?.commit ?? -1) > commit) return;
+  receipts.set(record.key, { revision: record.revision, replyId, commit });
+}
+
+export function hasLocalWaitCountFeedback(doc) {
+  return Boolean(documents.get(doc)?.size || countReceipts.get(doc)?.size);
 }
 
 export function watchAnswerFeedback(node, paint) {
@@ -122,9 +136,14 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
 }
 
 export function clearAnswerFeedbackReply(doc, replyId) {
+  let removed = false;
+  for (const [key, receipt] of countReceipts.get(doc) ?? []) {
+    if (receipt.replyId === replyId) removed = countReceipts.get(doc).delete(key) || removed;
+  }
   for (const record of documents.get(doc)?.values() ?? []) {
     if (record.replyId === replyId) finishAnswerFeedback(record, 'clear');
   }
+  if (removed) paintCopies(doc);
 }
 
 // Topic summaries identify an Ask by message id. Where the page has read
@@ -135,18 +154,49 @@ export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => unde
   const pending = asks.filter(ask => ask.checking || ask.actor_id !== reader || !waitingAnswered(doc, {
     ask_id: ask.message_id, actor_id: reader, revision: revisionOfAsk(ask.message_id),
   }));
+  if (dossierForAsk && hasLocalWaitCountFeedback(doc) && validWaitCounts(topic.wait_counts) &&
+      Number.isSafeInteger(topic.wait_counts_at) && Array.isArray(topic.waiting_roots) &&
+      topic.waiting_roots.every(row => Object.hasOwn(row, 'answers'))) {
+    return projectCountedWaits(doc, reader, { ...topic, asks: pending }, revisionOfAsk);
+  }
   if (pending.length === asks.length) return topic;
   const projected = { ...topic, asks: pending };
   if (dossierForAsk && validWaitCounts(topic.wait_counts))
-    projected.wait_counts = projectDossierCounts(doc, reader, topic.wait_counts, asks, pending, dossierForAsk);
+    projectDossierCounts(doc, reader, projected, asks, dossierForAsk);
   return projected;
 }
 
-function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk) {
+function projectCountedWaits(doc, reader, topic, revisionOfAsk) {
+  const { wait_counts_at: at, waiting_roots: roots } = topic;
+  const receipts = countReceipts.get(doc), active = documents.get(doc);
+  for (const [key, receipt] of receipts ?? []) {
+    if (receipt.commit <= at) receipts.delete(key);
+  }
+  const answered = ([id, revision]) => {
+    const key = keyOf(id, reader), knownRevision = revision ?? revisionOfAsk(id);
+    const feedback = active?.get(key), receipt = receipts?.get(key);
+    const sameRevision = record => record && (knownRevision == null || record.revision === knownRevision);
+    if (sameRevision(receipt)) return true;
+    return sameRevision(feedback) && feedback.phase !== 'refused' && (feedback.countCommit ?? Infinity) > at;
+  };
+  const counts = { ...topic.wait_counts };
+  topic.waiting_roots = roots.filter(root => {
+    const answers = root.answers;
+    if (!answers?.asks?.length || !answers.asks.every(answered)) return true;
+    counts.questions--;
+    if (answers.acceptance) counts.to_accept++;
+    return answers.acceptance;
+  });
+  topic.wait_counts = counts;
+  return topic;
+}
+
+function projectDossierCounts(doc, reader, topic, asks, dossierForAsk) {
+  const { asks: pending, wait_counts: counts, waiting_roots: waitingRoots } = topic;
   const checking = new Set(asks.filter(ask => ask.checking).map(ask => ask.message_id));
   const stillOpen = new Set(pending.filter(ask => ask.actor_id === reader && !ask.checking)
     .map(ask => dossierForAsk(ask.message_id, false)?.root));
-  if (stillOpen.has(undefined)) return counts;
+  if (stillOpen.has(undefined)) return;
   const unanswered = new Set(pending);
   const answeredRoots = new Map();
   for (const ask of asks) {
@@ -155,14 +205,18 @@ function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk)
     if (dossier && !stillOpen.has(dossier.root)) answeredRoots.set(dossier.root, dossier.cover);
   }
   const projected = { ...counts };
-  for (const cover of answeredRoots.values()) {
+  const remaining = Array.isArray(waitingRoots) ? new Map(waitingRoots.map(row => [row.root_id, row])) : null;
+  for (const [root, cover] of answeredRoots) {
+    if (remaining && !remaining.has(root)) continue;
     const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !checking.has(wait.ask_id) &&
       (wait.actor_id ?? cover.owner) === reader);
     if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
     projected.questions--;
     if (cover?.owner === reader && pendingPayload(cover.payload)) projected.to_accept++;
+    else remaining?.delete(root);
   }
-  return projected;
+  topic.wait_counts = projected;
+  if (remaining) topic.waiting_roots = [...remaining.values()];
 }
 
 export function answerRefusal(error, kind) {
