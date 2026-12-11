@@ -1,10 +1,13 @@
 // Local presentation for one revision of an Ask. Core still owns the answer.
 // All copies in this document read the same selection and redraw in place.
 import { pendingPayload, validWaitCounts } from './dossier-waits.mjs';
+import { glyph } from './glyphs.mjs';
 
 const documents = new WeakMap();
 const painters = new WeakMap();
 const keyOf = (id, actor) => JSON.stringify([id, actor]);
+export const ANSWER_SAVED_MS = 650;
+export const ANSWER_UNCONFIRMED = 'Answer unconfirmed. Press the same option again to check.';
 
 function states(doc) {
   let entries = documents.get(doc);
@@ -33,12 +36,51 @@ function paintCopies(doc) {
   for (const node of doc.querySelectorAll?.('[data-answer-feedback]') ?? []) painters.get(node)?.();
 }
 
-export function startAnswerFeedback(doc, id, actor, revision, selection, changed = () => {}) {
+export function paintAnswerMark(button, phase) {
+  const show = phase === 'sending' || phase === 'saved';
+  let mark = button.querySelector('.answer-mark');
+  if (!show) { mark?.remove(); return; }
+  if (!mark) {
+    mark = button.ownerDocument.createElement('span');
+    mark.className = 'answer-mark';
+    mark.setAttribute('aria-hidden', 'true');
+    button.prepend(mark);
+  }
+  if (mark.dataset.answerMark === phase) return;
+  mark.dataset.answerMark = phase;
+  if (phase === 'saved') mark.replaceChildren(glyph('answer-saved', button.ownerDocument, 13));
+  else mark.replaceChildren();
+}
+
+export function paintAnswerStatus(status, phase, words) {
+  phase ??= '';
+  const saving = phase === 'sending' && words;
+  const text = saving ? 'Saving your answer…' : words;
+  if (status.dataset.answerStatus === phase && status.dataset.answerWords === text) return;
+  status.dataset.answerStatus = phase;
+  status.dataset.answerWords = text;
+  status.textContent = text;
+  if (saving) {
+    const doc = status.ownerDocument;
+    const spoken = doc.createElement('span');
+    spoken.className = 'sr-only';
+    spoken.textContent = text;
+    const visible = doc.createElement('span');
+    visible.className = 'answer-saving-short';
+    visible.setAttribute('aria-hidden', 'true');
+    visible.textContent = 'Saving…';
+    status.replaceChildren(spoken, visible);
+  }
+}
+
+export function startAnswerFeedback(doc, id, actor, revision, selection, changed = () => {}, origin = null) {
   if (!doc?.defaultView || !id || !actor || !Number.isSafeInteger(revision)) return null;
   const key = keyOf(id, actor), entries = states(doc);
   const prior = entries.get(key);
   if (prior) clearTimeout(prior.timer);
+  prior?.endHold?.();
   const record = { doc, key, revision, selection, phase: 'sending', slow: false, replyId: null };
+  if (origin) record.origin = new WeakRef(origin);
   entries.set(key, record);
   record.timer = setTimeout(() => {
     if (entries.get(key) !== record || record.phase !== 'sending') return;
@@ -55,11 +97,27 @@ export function finishAnswerFeedback(record, phase, replyId = null, words = '') 
   const { doc, key } = record, entries = states(doc);
   clearTimeout(record.timer);
   if (entries.get(key) !== record) return;
+  record.endHold?.();
   record.slow = false;
   record.replyId = replyId;
   record.words = words;
+  record.phase = phase;
   if (phase === 'clear') entries.delete(key);
-  else record.phase = phase;
+  if (phase === 'saved' && doc.defaultView?.setTimeout) {
+    record.showingSaved = true;
+    record.shown = new Promise(resolve => {
+      const timer = doc.defaultView.setTimeout(() => {
+        record.endHold();
+        paintCopies(doc);
+      }, ANSWER_SAVED_MS);
+      record.endHold = () => {
+        doc.defaultView.clearTimeout(timer);
+        record.endHold = null;
+        record.showingSaved = false;
+        resolve();
+      };
+    });
+  }
   paintCopies(doc);
 }
 

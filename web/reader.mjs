@@ -935,10 +935,16 @@ export class Reader {
     this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
   }
 
-  async sendCoverChoices(ref, body) {
+  async sendCoverChoices(ref, body, submission) {
     if (!this.reply(ref)) return;
     const editor = this.sessions.reply;
     if (!this.admits(editor) || editor.context.topicId !== this.source.topic_id) return;
+    if (submission) {
+      const item = editor.submissions.find(each => each.id === submission && !each.detached);
+      if (!item) return;
+      if (['preparing', 'prepared'].includes(item.status)) await this.callbacks.reconcile(editor, item);
+      return item;
+    }
     if (editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
       this.notice('A reply is still sending. Use Check confirmation if it stays pending.');
       return;
@@ -1580,6 +1586,7 @@ export class Reader {
       const result = await publication;
       if (!handed && returnToCard && result?.status === 'confirmed' && !result.detached &&
           this.admits(editor, presentation) && returning()) await this.callbacks.sent?.(presentation, result, returning);
+      return result;
     } catch (error) { this.callbacks.error?.(error); }
   }
 

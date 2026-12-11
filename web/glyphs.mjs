@@ -95,6 +95,7 @@ const DRAWN = {
   // the outcome's owner, a question in a circle.
   payload: { d: 'M4 8l8-4 8 4v8l-8 4-8-4z M4 8l8 4 8-4 M12 12v8' },
   kept: { d: 'M5 12.5l4.5 4.5L19 7.5' },
+  'answer-saved': { vb: '0 0 16 16', sw: '2', d: 'M3.5 8.5l3 3 6-7' },
   waits: { d: 'M12 12m-8 0a8 8 0 1 0 16 0a8 8 0 1 0-16 0 M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5 M12 16.5v.01' },
 };
 // Glyphs another control of the page draws (index.html), by its id and the drawing to clone.
