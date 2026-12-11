@@ -13,6 +13,7 @@ const cases = [
   ['light', chromium, 'light', false],
   ['dark', webkit, 'dark', false],
   ['release-only', chromium, 'light', true],
+  ['release-external-source', chromium, 'light', true],
   ['pop-last-local', chromium, 'light', true],
 ];
 for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) => name.includes(filter))) {
@@ -21,7 +22,9 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
   const fixture = fixtureControl(child);
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    const externalSource = label === 'release-external-source';
     const seed = await fixture.control({ method: 'for-you-outcome', release_only: releaseOnly,
+      external_release_source: externalSource,
       pop_last_local: label === 'pop-last-local' });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme, reducedMotion: 'reduce' });
     page.setDefaultTimeout(15000);
@@ -54,6 +57,26 @@ for (const [label, engine, colorScheme, releaseOnly] of cases.filter(([name]) =>
 
     if (releaseOnly) {
       await open('/?topic=' + seed.other_topic + (seed.note ? '&message=' + seed.note + '&land=dossier' : ''));
+      if (externalSource) {
+        const notice = panel.locator(`[data-release-item="${seed.item}"]`);
+        await title.getByText('— Nothing here needs you', { exact: true }).waitFor();
+        await title.click();
+        await scopeLink.getByText('1 release notice elsewhere ›').waitFor();
+        assert.equal(await notice.count(), 0);
+        await scopeLink.click();
+        await notice.getByText('Release 9', { exact: true }).waitFor();
+        await loadDocument(() => page.goto(origin + '/?topic=t1'));
+        await title.getByText(`— Ship the Design work is live (${seed.item})`, { exact: true }).waitFor();
+        await title.click();
+        await notice.waitFor();
+        assert.equal(await notice.locator('.for-you-topic').textContent(), 'Build topic');
+        const link = new URL(await notice.locator('.for-you-dossier').getAttribute('href'), origin);
+        assert.equal(link.searchParams.get('topic'), seed.other_topic);
+        assert.equal(link.searchParams.get('message'), seed.source);
+        assert.deepEqual(errors, []);
+        results.push({ label, shippingOutcome: true, sourceLink: true });
+        continue;
+      }
       if (seed.local) {
         await count(1);
         await title.click();

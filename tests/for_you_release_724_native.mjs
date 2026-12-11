@@ -12,7 +12,8 @@ const results = [];
 const cases = [
   { theme: 'Bookends', engine: chromium, scheme: 'light', phone: false },
   { theme: 'Paper', engine: webkit, scheme: 'dark', phone: false },
-  { theme: 'Phone', engine: webkit, scheme: 'light', phone: true },
+  { theme: 'Phone light', engine: webkit, scheme: 'light', phone: true },
+  { theme: 'Phone dark', engine: webkit, scheme: 'dark', phone: true },
 ];
 for (const { theme, engine, scheme, phone } of cases) {
   const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
@@ -53,8 +54,22 @@ for (const { theme, engine, scheme, phone } of cases) {
     await panel.getByText('Review the revised mock', { exact: true }).waitFor();
     assert.equal(await release.count(), 0);
     assert.equal((await fixture.control({ method: 'record-dossier-preview-release', item })).recorded, true);
-    await release.getByText(item + ' is live in Release 9', { exact: true }).waitFor();
+    const releaseHeading = `Ship the revised mock is live (${item})`;
+    await release.getByText(releaseHeading, { exact: true }).waitFor();
     assert.equal(await release.count(), 1);
+    const pill = release.locator('.for-you-agent');
+    assert.equal(await pill.textContent(), 'Release 9');
+    assert.ok((await pill.getAttribute('class')).split(/\s+/).every(name => !/^agent-/.test(name)));
+    const neutral = await pill.evaluate(element => {
+      const style = getComputedStyle(element), sample = element.cloneNode(false);
+      sample.style.cssText = 'color:var(--ink);background:var(--soft)';
+      element.after(sample);
+      const expected = getComputedStyle(sample);
+      const matches = style.color === expected.color && style.backgroundColor === expected.backgroundColor;
+      sample.remove();
+      return matches;
+    });
+    assert.equal(neutral, true);
     const link = release.locator('a.for-you-dossier');
     const href = new URL(await link.getAttribute('href'), origin);
     assert.equal(href.searchParams.get('message'), preview);
@@ -69,7 +84,7 @@ for (const { theme, engine, scheme, phone } of cases) {
         assert.ok(box.width >= 44 && box.height >= 44);
       }
     } else {
-      assert.equal((await peek.textContent()).trim(), '— ' + item + ' is live in Release 9');
+      assert.equal((await peek.textContent()).trim(), '— ' + releaseHeading);
       assert.equal((await page.locator('#outline-only-waiting').textContent()).trim(), '4 waiting on you');
       await press(heading);
       await page.screenshot({ path: join(output, theme + '-folded.png') });
@@ -94,20 +109,10 @@ for (const { theme, engine, scheme, phone } of cases) {
     }
     await panel.getByText('For you', { exact: true }).waitFor();
     if (phone) {
-      await press(panel.getByRole('button', { name: 'Close For you' }));
-      for (const width of [390, 320]) {
-        await page.setViewportSize({ width, height: 880 });
-        const chip = page.getByRole('button', { name: 'For you: 1 release notice', exact: true });
-        await chip.waitFor();
-        assert.equal((await chip.innerText()).trim(), 'For you');
-        assert.equal(await chip.evaluate(button => getComputedStyle(button).backgroundColor),
-          await page.locator('#rail-open').evaluate(button => getComputedStyle(button).backgroundColor));
-        await page.screenshot({ path: join(output, 'phone-release-only-' + width + '.png') });
-        await press(chip);
-        await release.waitFor();
-        if (width === 390) await press(panel.getByRole('button', { name: 'Close For you' }));
-      }
-    } else assert.equal((await peek.textContent()).trim(), '— ' + item + ' is live in Release 9');
+      await page.setViewportSize({ width: 320, height: 880 });
+      await release.getByText(releaseHeading, { exact: true }).waitFor();
+      await page.screenshot({ path: join(output, theme + '-release-only-320.png') });
+    } else assert.equal((await peek.textContent()).trim(), '— ' + releaseHeading);
     assert.equal(await release.isVisible(), true);
     await press(link);
     await page.locator('#messages .reply-stack[data-stack="' + preview + '"]').waitFor();

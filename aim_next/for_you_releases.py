@@ -25,16 +25,23 @@ def _ack_key(actor, item):
 
 
 def _notice_sources(db, actor, selected, **params):
-    # Each selected value is [item, release, source IDs].
+    # Each selected value is [item, release, source IDs, shipping workspace].
+    # Older pending notices use the instance's configured release pipeline.
     # Start at the caller's pending key range or exact key, never at the
     # release ledger. Resolve current visibility and dossier roots each time.
     rows = db.execute(
         "WITH notices AS (" + selected + ") "
         "SELECT r.number AS release,r.recorded_ms AS sent_ms,json_extract(n.value,'$[0]') AS item,"
-        " m.id AS source_id,m.topic_id,t.workspace_id,m.author_id "
+        " m.id AS source_id,m.topic_id,t.workspace_id,m.author_id,"
+        " ship.id AS shipping_workspace_id,i.title AS item_title "
         "FROM notices n CROSS JOIN releases r ON r.number=json_extract(n.value,'$[1]') "
         "CROSS JOIN json_each(n.value,'$[2]') source CROSS JOIN messages m ON m.id=source.value "
         "CROSS JOIN topics t ON t.id=m.topic_id CROSS JOIN workspaces w ON w.id=t.workspace_id "
+        "LEFT JOIN workspaces ship ON ship.id=coalesce(json_extract(n.value,'$[3]'),"
+        " (SELECT workspace_id FROM pipelines WHERE ships_in_releases=1)) "
+        "LEFT JOIN pipeline_items i ON i.workspace_id=ship.id AND i.number=json_extract(n.value,'$[0]') "
+        " AND (ship.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members wm "
+        " WHERE wm.workspace_id=ship.id AND wm.actor_id=:actor)) "
         "WHERE t.replaced_by IS NULL AND " + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
         " ORDER BY r.number,item,source.key",
         dict(params, actor=actor)).fetchall()
@@ -86,14 +93,14 @@ def queue_notices(db, release):
             readership[reader][item].append(source)
 
     for reader, items in readership.items():
-        candidates = [[item, number, sources] for item, sources in items.items()]
+        candidates = [[item, number, sources, workspace] for item, sources in items.items()]
         visible = defaultdict(list)
         for row in _notice_sources(db, reader, "SELECT value FROM json_each(:candidates)", candidates=_json(candidates)):
             visible[row["item"]].append(row["source_id"])
         for item, sources in visible.items():
             db.execute("INSERT OR IGNORE INTO metadata(key,value) SELECT ?,? "
                        "WHERE NOT EXISTS(SELECT 1 FROM metadata WHERE key=?)",
-                       (_prefix(reader) + str(item), _json([item, number, sources]), _ack_key(reader, item)))
+                       (_prefix(reader) + str(item), _json([item, number, sources, workspace]), _ack_key(reader, item)))
 
 
 def release_notices(db, actor):

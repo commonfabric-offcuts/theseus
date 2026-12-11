@@ -764,18 +764,22 @@ With `window: true, releases: true`, For you also returns one row per item
 that went live with a verified deployment. Each person who wrote a filed
 message source gets their own row. When all filed message sources are by
 agents, the row goes to the person who opened each source dossier. The
-reader must be able to open the source dossier. The notice only exposes
-release and item numbers, and its link opens the source dossier. Archived
+reader must be able to open the source dossier. The notice exposes the
+release and item numbers, and includes the item title for readers of the
+shipping pipeline. Its link opens the source dossier. Archived
 dossiers still qualify. Links filed after deployment and backfilled
 releases do not count. A deployment queues only its own release notices.
 
 The row uses the first eligible source in filing order. Its `release` object
-has `item` and `number`, and its `root_id` names the source
-dossier. An Ask and a release can appear for the same dossier. The count
-includes only waits, as does `elsewhere`. A scoped release row follows its
-selected source topic's outcome. Scoped reads with releases enabled report
-`elsewhere_releases` for visible notices from other outcomes, honoring
-`exclude_root`. Release rows share the same paged list. With release rows
+has `item`, `number`, and an optional `title`. Its `root_id`, `topic_id`,
+`workspace_id`, and outcome color describe the source dossier and topic.
+An Ask and a release can appear for the same dossier. The count includes
+only waits, as does `elsewhere`. Scoped reads, including
+`exclude_workspace_id` and `elsewhere_releases`, place release notices in
+the outcome whose pipeline shipped them. They honor `exclude_root` for
+the source dossier. The window and sheet show the release number in a
+neutral pill and the work title in the heading when available, with the
+item number as the fallback. Release rows share the same paged list. With release rows
 enabled, pass the returned three-number cursor back as-is. Other reads keep
 their wait rows and integer cursors.
 

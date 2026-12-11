@@ -64,7 +64,8 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         await page.waitForFunction(() => document.querySelector('#outline-only-waiting')?.disabled === true);
         assert.equal(await chip.isVisible(), false);
         assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
-        const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true });
+        const seed = await fixture.control({ method: 'for-you-outcome', phone: true, release_only: true,
+          external_release_source: true });
         await open(seed.other_topic, 'for-you-build');
         await page.getByRole('button', { name: 'For you: 1 release notice elsewhere', exact: true }).waitFor();
         assert.equal(await chip.textContent().then(words => words.trim().endsWith('For you')), true);
@@ -75,7 +76,19 @@ for (const [width, engine, colorScheme] of [[390, webkit, 'light'], [320, chromi
         await footer.getByRole('button', { name: 'Only this outcome ›', exact: true }).waitFor();
         await snap('release-elsewhere');
         await close();
-        results.push({ width, colorScheme, releaseElsewhere: true, empty: true });
+
+        await open('t1');
+        await page.getByRole('button', { name: 'For you: 1 release notice', exact: true }).waitFor();
+        assert.equal(await chip.getAttribute('data-waits'), null);
+        assert.equal(await chip.evaluate(button => getComputedStyle(button).backgroundColor),
+          await page.locator('#rail-open').evaluate(button => getComputedStyle(button).backgroundColor));
+        await openSheet();
+        const notice = sheet.locator(`[data-release-item="${seed.item}"]`);
+        await notice.getByText(`Ship the Design work is live (${seed.item})`, { exact: true }).waitFor();
+        assert.equal(await notice.locator('.for-you-agent').textContent(), 'Release 9');
+        await snap('release-shipping-outcome');
+        await close();
+        results.push({ width, colorScheme, releaseElsewhere: true, releaseInShippingOutcome: true, empty: true });
       } else if (fixtureMode === 'mixed') {
         await fixture.control({ method: 'for-you-outcome', phone: true, split: true });
         await open('t1');
