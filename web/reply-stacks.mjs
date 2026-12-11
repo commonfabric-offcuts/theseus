@@ -782,10 +782,8 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   reply.disabled = false; menu.disabled = !original;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
   const coverAsk = !state.only && sheet?.querySelector('.cover-ask-field');
-  nameTool(reply, coverAsk ? 'Ask about this dossier' : 'Reply to the latest message');
-  showGlyph(reply, 'reply', doc);
-  const replyAction = () => {
-    if (!coverAsk) return state.on?.reply?.(stack);
+  const latestReply = { label: 'Reply to the latest message', glyph: 'reply', act: () => state.on?.reply?.(stack) };
+  const replyChoice = coverAsk ? { label: 'Ask about this dossier', glyph: latestReply.glyph, act: () => {
     if (coverAsk.disabled || !coverAsk.isConnected) return;
     if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
     else if (tools.parentElement?.dataset.compact === 'true') {
@@ -793,8 +791,9 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
       state.on?.arrange?.();
     }
     coverAsk.focus();
-  };
-  reply.onclick = replyAction;
+  } } : latestReply;
+  nameTool(reply, replyChoice.label); showGlyph(reply, replyChoice.glyph, doc);
+  reply.onclick = replyChoice.act;
   // Core sends where a dossier sits with its messages; a page from a Core without positions has nowhere to move it.
   const below = position?.below;
   const keepOnArchive = state.keepArchivedStarred && archivedStarred(state, stack);
@@ -818,7 +817,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: replyAction },
+    state.on?.menu?.(stack, menu, folded ? [replyChoice,
       ...(position ? [{ label: aside.getAttribute('aria-label'), glyph: asideGlyph,
         keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
   };
