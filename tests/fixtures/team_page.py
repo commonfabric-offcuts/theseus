@@ -920,6 +920,9 @@ def main():
                                                  "reason": None if options else "This asks for a go-ahead."}]})
 
                     two_day = aged_ask("agent-a", "Keep the earlier migration script?", now - 2 * day, ["Keep", "Drop"])
+                    if tag := request.get("checked_ask_tag"):
+                        case.committed(case.command("stack.tag", {"name": tag, "applied": True},
+                                                    {"message_id": two_day}, {"tag_revision": 0}))
                     day_preview = case.post("Day-old layout preview", ms=now - (day + 6 * hour),
                                             divergence_reason="781 day-old preview dossier")
                     delivered = case.post("Revised day-old mock", ms=now - (day + 5 * hour), actor="agent-b",

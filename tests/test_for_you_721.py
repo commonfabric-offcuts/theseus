@@ -80,9 +80,11 @@ class ForYouCase(ReaderCase):
 
     def test_unconfirmed_ask_leaves_the_wait_counts_and_confirmed_ask_returns(self):
         ask = self.ask("Choose the review date")
+        self.committed(self.command("stack.tag", {"name": "Reviews", "applied": True},
+                                    {"message_id": ask}, {"tag_revision": 0}))
 
-        def view(name, **args):
-            result = self.store.view("owner", name, args)
+        def view(kind, **args):
+            result = self.store.view("owner", kind, args)
             self.assertNotIn("error", result, result)
             return result
 
@@ -95,8 +97,21 @@ class ForYouCase(ReaderCase):
             topics = view("workspace_topics", workspace_id="w1")["items"]
             outcome_counts = view("workspace_counts", workspace_ids=["w1"])["items"]
             with self.subTest(surface="outline", active=active):
-                self.assertEqual(next(row for row in topics if row["id"] == "t1")["wait_counts"], expected)
+                topic = next(row for row in topics if row["id"] == "t1")
+                self.assertEqual(topic["wait_counts"], expected)
                 self.assertEqual(outcome_counts[0]["wait_counts"], expected)
+            for topic in (topic, view("topic", topic_id="t1")["topic"]):
+                raw = next(entry for entry in topic["asks"] if entry["message_id"] == ask)
+                self.assertEqual(raw.get("checking", False), not active)
+            for name, args in (("topic_open_dossiers", {}),
+                               ("topic_open_dossiers_by_tag", {"name": "Reviews"}),
+                               ("dossier_tagged", {"name": "Reviews"})):
+                with self.subTest(surface=name, active=active):
+                    row = next(row for row in view(name, topic_id="t1", **args)["items"]
+                               if row["root_id"] == ask)
+                    self.assertEqual((row["waits"], row["stage"]),
+                                     (active, "Waiting on you" if active else "Checking"))
+                    self.assertEqual(row.get("wait_counts"), expected if active else None)
             oldest = view("outcome_light", workspace_id="w1", oldest_wait=True)["oldest_wait"]
             with self.subTest(surface="oldest wait", active=active):
                 self.assertEqual(oldest and oldest["message_id"], ask if active else None)
@@ -120,6 +135,9 @@ class ForYouCase(ReaderCase):
         assert_counts(True)
         checked = self.committed(self.check_ask(ask))
         assert_counts(False)
+        other = self.store.view("agent-a", "topic", {"topic_id": "t1"})["topic"]
+        raw = next(entry for entry in other["asks"] if entry["message_id"] == ask)
+        self.assertNotIn("checking", raw)
         page = self.for_you()
         self.assertEqual(page["count"], 0)
         self.assertEqual([row["ask_id"] for row in page["checking"]], [ask])
@@ -148,6 +166,10 @@ class ForYouCase(ReaderCase):
         self.assertEqual(current["wait_counts"], {"questions": 0, "to_accept": 1})
         self.assertEqual(set(current["waiting_by_author"]), {"agent-a"})
         self.assertEqual(current["waiting_by_author"]["agent-a"]["first_message_id"], preview)
+        rows = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
+        row = next(row for row in rows if row["root_id"] == root)
+        self.assertEqual((row["stage"], row["waits"], row["wait_counts"]),
+                         ("Waiting on you", True, {"questions": 0, "to_accept": 1}))
         self.assertEqual([item["root_id"] for item in self.for_you()["items"]], [root])
         self.post("Yes, please answer", actor="agent-b", reply_to=checked["question_id"],
                   intent="tell", addressees=["owner"])
@@ -171,7 +193,7 @@ class ForYouCase(ReaderCase):
         self.committed(self.command("for_you.uncheck", target=target, expected=expected))
         after = changes(reader, cursor=personal)
         self.assertEqual([(row["resource_kind"], row["resource_id"]) for row in after["items"]],
-                         [("source_cover", "t1")])
+                         [("waiting", "t1")])
         self.assertEqual(changes(topic, cursor=shared)["items"], [])
         self.committed(self.command("for_you.uncheck", target=target, expected=expected))
         self.assertEqual(changes(reader, cursor=after["checkpoint"])["items"], [])

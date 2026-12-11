@@ -2,6 +2,7 @@ import { closeOnOutsidePress } from './dismiss.mjs';
 import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { arrange } from './topic-navigation.mjs';
+import { activeAskFor } from './topic-state.mjs';
 
 const GAP = 6;
 const count = (waiting, id) => waiting[id]?.count ?? 0;
@@ -401,7 +402,7 @@ export class TopicHeaderBar {
     if (attention?.first_ask_id !== undefined) {
       this.askTarget = attention.first_ask_id;
     } else if (topic.asks?.length) {
-      const ownAsks = topic.asks.filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
+      const ownAsks = topic.asks.filter(ask => activeAskFor(ask, this.reader));
       this.askTarget = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0]?.message_id;
     } else {
       this.askTarget = undefined;

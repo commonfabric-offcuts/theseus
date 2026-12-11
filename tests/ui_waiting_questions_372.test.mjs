@@ -5,6 +5,7 @@ import { presses, QuestionPresses, questionTarget } from '../web/waiting-questio
 
 test('item 372 topic painting never advances and same-page presses reach both questions then wrap', () => {
   const item = { id: 'synthetic-372-a', asks: [
+    { actor_id: 'reader', message_id: 'm-checking', since_ms: 5, checking: true },
     { actor_id: 'reader', message_id: 'm-a2', since_ms: 20 },
     { actor_id: 'someone-else', message_id: 'm-private', since_ms: 0 },
     { actor_id: 'reader', message_id: 'm-a1', since_ms: 10 },
@@ -45,4 +46,8 @@ test('item 372 Conversation inspection retains another actor destination without
   assert.equal(TopicRail.prototype.question.call(rail,item.id,true),'other-ask');
   assert.equal(presses.last.has('topic:'+item.id),false);
   assert.equal(questionOf({...item,kind:'topic'},'observer'),null);
+  const checked = { actor_id: 'observer', message_id: 'checked-ask', since_ms: 0, checking: true };
+  const checking = { ...item, asks: [checked, ...item.asks] };
+  assert.equal(questionOf(checking, 'observer'), 'other-ask');
+  assert.equal(questionOf({ ...checking, wait_counts: { questions: 0, to_accept: 1 } }, 'observer'), null);
 });

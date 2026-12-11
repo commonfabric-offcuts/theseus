@@ -783,12 +783,12 @@ class Team(TeamOutputs):
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
         if changed:
             # Pull back can restore a count without publishing a message.
-            topic = db.execute("SELECT t.id FROM messages m JOIN topics t ON t.id=m.topic_id "
+            topic = db.execute("SELECT t.id,t.version FROM messages m JOIN topics t ON t.id=m.topic_id "
                                "JOIN workspaces w ON w.id=t.workspace_id "
                                "WHERE m.id=:ask AND m.private_to IS NULL AND " + READABLE,
                                {"ask": ask_id, "actor": actor}).fetchone()
             if topic is not None:
-                self._change(db, "actor", actor, "source_cover", topic["id"], 1)
+                self._change(db, "actor", actor, "waiting", topic["id"], topic["version"])
         return {"ask_id": ask_id, "changed": changed}, []
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):

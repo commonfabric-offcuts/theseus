@@ -64,7 +64,7 @@ import { captureArchivedNew } from './archive-new.mjs';
 import { resolveTopicLink, topicLinkNeedsLookup } from './topic-link-route.mjs';
 import { openingTopic, readTopicOpening } from './topic-opening.mjs';
 import { readBuildUnread } from './things-rail.mjs';
-import { readTopicList, readOutcomeUnread, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, questionOf as topicQuestionOf } from './topic-navigation.mjs';
+import { readTopicList, readOutcomeUnread, TopicPages, TopicNavigation, TopicRail, parseRoute, routeHref, routeKey, topicTarget, paintChanged, changedSince, firstActiveQuestionOf, questionOf as topicQuestionOf } from './topic-navigation.mjs';
 import { ImagePage } from './image-page.mjs';
 import { OnboardingPrompt } from './onboarding.mjs';
 import { OutcomeRail } from './outcomes.mjs';
@@ -86,7 +86,7 @@ import { ReadThrough, sightingArgs } from './read-through.mjs';
 import { Live, liveOffered, refreshesContent, refreshesReading, reloader } from './live.mjs';
 import { railReadOrder } from './rail-read-order.mjs';
 import { Attention } from './attention.mjs';
-import { TopicStatePanel, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
+import { TopicStatePanel, activeAskFor, paintWaiting, managesTopic, organises, topicUpdateEnvelope } from './topic-state.mjs';
 import { paintTopicHeader } from './topic-header.mjs';
 import { TopicHeaderBar } from './topic-header-bar.mjs';
 import { TopicSettings } from './topic-settings.mjs';
@@ -4175,8 +4175,9 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     showLine($('topic-navigation-status'), '');
     let waits = Object.values(views.dossierPaging?.agentAttention?.waiting_by_author ?? {});
     const coverWait = message && waits.find(wait => wait.first_message_id === message && !wait.first_is_question);
-    let ask = coverWait ? null : message ?? topicQuestionOf(topic, bootstrap.actor);
-    if (!ask && topic.kind === 'conversation') {
+    const checking = message && topic.asks?.some(ask => ask.message_id === message && ask.checking);
+    let ask = coverWait ? null : (checking ? null : message) ?? firstActiveQuestionOf(topic, bootstrap.actor);
+    if (!ask && !coverWait && topic.kind === 'conversation') {
       const answer = checkedView(await registry.cleanup.list(options =>
         api.view('topic_dossier_counts', { topic_id: id }, options)), bootstrap.instance_id);
       if (!current()) return false;
@@ -4184,6 +4185,7 @@ async function landOnTopicWait(message, serial = ++landingSerial, { fromHeader =
     }
     const wait = coverWait || (!ask && waits[0]);
     if (!ask && wait?.first_is_question) ask = wait.first_message_id;
+    if (!ask && !wait) ask = topicQuestionOf(topic, bootstrap.actor);
     if (ask) {
       if (await landOnMessage(ask, { serial, current, exact: true, waiting: !fromHeader, question: fromHeader })) return true;
     } else if (wait?.first) {
@@ -6860,9 +6862,11 @@ function learnRailTagCount({ key, count, count_more: more }) {
 function projectOpenDossierWait(row) {
   if (!row.waits) return row;
   const cover = stackFeed?.dossierCover(row.root_id, { alone: true })?.cover;
+  const checking = (topic?.asks ?? []).filter(ask => ask.checking);
   const waits = (cover?.waiting ?? []).filter(wait => !wait.met);
-  const own = waits.filter(wait => (wait.actor_id ?? cover.owner) === bootstrap.actor);
-  const open = topic?.asks?.filter(ask => ask.actor_id === bootstrap.actor) ?? [];
+  const own = waits.filter(wait => (wait.actor_id ?? cover.owner) === bootstrap.actor &&
+    !checking.some(ask => ask.message_id === wait.ask_id));
+  const open = topic?.asks?.filter(ask => activeAskFor(ask, bootstrap.actor)) ?? [];
   const pending = topicWaitFeedback(document, topic, bootstrap.actor, askRevision)?.asks ?? [];
   const root = ask => feedMessages().get(ask.message_id)?.stack_position?.root_id ??
     (ask.message_id === row.root_id ? row.root_id : null);
@@ -6871,8 +6875,9 @@ function projectOpenDossierWait(row) {
   const payload = cover?.payload;
   const needsAcceptance = pendingPayload(payload) && cover.owner === bootstrap.actor;
   if (!answered || needsAcceptance || own.some(wait => !waitingAnswered(document, wait)) ||
-      pending.some(ask => ask.actor_id === bootstrap.actor && (!root(ask) || root(ask) === row.root_id))) return row;
-  const stage = waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
+      pending.some(ask => activeAskFor(ask, bootstrap.actor) && (!root(ask) || root(ask) === row.root_id))) return row;
+  const stage = checking.some(ask => root(ask) === row.root_id) ? 'Checking'
+    : waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
     : payload?.kind === 'release' || payloadShipment(payload) ? releasePayloadStage(payload)
     : payload ? (payload.done ? 'Accepted' : 'Delivered') : cover?.sections ? 'Working' : 'Open';
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };

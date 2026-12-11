@@ -476,6 +476,22 @@ test('the pinned waiting button uses the first Ask in the visible-wait projectio
   h.bar.dispose();
 });
 
+test('the pinned waiting button skips Checking when using the raw topic Asks', () => {
+  const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
+  h.bar.paintTopic({ id: 't1', title: 'Today', state: 'active',
+    wait_counts: { questions: 2, to_accept: 0 },
+    asks: [
+      { actor_id: 'tony', message_id: 'checked-ask', since_ms: 1, checking: true },
+      { actor_id: 'tony', message_id: 'newest-active-ask', since_ms: 3 },
+      { actor_id: 'tony', message_id: 'oldest-active-ask', since_ms: 2 },
+    ],
+  }, false, null);
+  h.firePin(-1);
+  h.bar.wait.onclick();
+  assert.deepEqual(h.jumps, ['oldest-active-ask']);
+  h.bar.dispose();
+});
+
 test('fitting opens skip overflow popover creation, make zero ResizeObserver DOM mutations, and skip no-op attention rAFs', () => {
   const h = makeHeaderHarness({ trayWidth: 400, pillWidth: 60 });
   const { pills, rows } = h.makeRoster(['agent-a', 'agent-b', 'tony']);

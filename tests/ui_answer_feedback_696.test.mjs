@@ -186,6 +186,12 @@ test('answering one question keeps its dossier counted while another answer or a
   assert.deepEqual(feedback(question).wait_counts, { questions: 0, to_accept: 1 });
   assert.deepEqual(feedback(question, () => ({ root: 'dossier', cover: null })).wait_counts,
     { questions: 0, to_accept: 0 });
+  const checking = { ...other, checking: true };
+  const mixed = { ...question, asks: [current, checking] };
+  const linkedCheck = () => ({ root: 'dossier', cover: { owner: 'tony', waiting: [{ ask_id: 'other' }] } });
+  assert.deepEqual(feedback(mixed, linkedCheck).wait_counts, { questions: 0, to_accept: 0 });
+  const countsElsewhere = { ...question, asks: [{ ...current, checking: true }, other] };
+  assert.equal(feedback(countsElsewhere), countsElsewhere);
   first.resolve({ ...receipt(first.request, null), status: 'rejected',
     error: { code: 'QUESTION_CHANGED', message: 'Review the edited Ask.' } });
   await sent;

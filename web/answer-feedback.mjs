@@ -132,7 +132,7 @@ export function clearAnswerFeedbackReply(doc, replyId) {
 export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => undefined, dossierForAsk) {
   const asks = topic?.asks;
   if (!Array.isArray(asks)) return topic;
-  const pending = asks.filter(ask => ask.actor_id !== reader || !waitingAnswered(doc, {
+  const pending = asks.filter(ask => ask.checking || ask.actor_id !== reader || !waitingAnswered(doc, {
     ask_id: ask.message_id, actor_id: reader, revision: revisionOfAsk(ask.message_id),
   }));
   if (pending.length === asks.length) return topic;
@@ -143,7 +143,8 @@ export function topicWaitFeedback(doc, topic, reader, revisionOfAsk = () => unde
 }
 
 function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk) {
-  const stillOpen = new Set(pending.filter(ask => ask.actor_id === reader)
+  const checking = new Set(asks.filter(ask => ask.checking).map(ask => ask.message_id));
+  const stillOpen = new Set(pending.filter(ask => ask.actor_id === reader && !ask.checking)
     .map(ask => dossierForAsk(ask.message_id, false)?.root));
   if (stillOpen.has(undefined)) return counts;
   const unanswered = new Set(pending);
@@ -155,7 +156,8 @@ function projectDossierCounts(doc, reader, counts, asks, pending, dossierForAsk)
   }
   const projected = { ...counts };
   for (const cover of answeredRoots.values()) {
-    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && (wait.actor_id ?? cover.owner) === reader);
+    const waits = (cover?.waiting ?? []).filter(wait => !wait.met && !checking.has(wait.ask_id) &&
+      (wait.actor_id ?? cover.owner) === reader);
     if (!projected.questions || waits.some(wait => !waitingAnswered(doc, { ...wait, actor_id: reader }))) continue;
     projected.questions--;
     if (cover?.owner === reader && pendingPayload(cover.payload)) projected.to_accept++;

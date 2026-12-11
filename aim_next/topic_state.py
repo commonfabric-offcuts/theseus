@@ -20,6 +20,7 @@ it is said, else the ask's.
 
 from .contract import LIMITS, READABLE, Refusal, organises, _body, _identifier, _prefix, _revision
 from .delivery import _now_ms
+from .for_you_checks import pending_checks
 from .whispers import VISIBLE, redact_topic
 from .message_edit import mark, revision, words, withheld
 from .standing_conversation import excerpt, is_conversation
@@ -452,10 +453,11 @@ class TopicState:
 
     def _waits_by_topic(self, db, topic_ids, reader=None):
         """{topic_id: (waiting_on, asks)} for the given topics: who the topic was said to wait
-        on, and each open ask, {actor_id, message_id, by, since_ms}, both in actor order."""
+        on, and each open ask in actor order, including the reader's Checking state."""
         from .dossier_feed import VisibleWaitDossiers
 
         waits = {topic_id: ([], []) for topic_id in topic_ids}
+        own_asks = []
         visibility = VisibleWaitDossiers(db, reader) if reader is not None else None
         if topic_ids:
             marks = ",".join("?" * len(topic_ids))
@@ -478,11 +480,16 @@ class TopicState:
                         ask["excerpt"] = mark(ask["message_id"], preview["revision"], excerpt(preview["body"]))
                         ask["withheld"] = withheld(ask["message_id"])
                     asks.extend(questions)
+                    own_asks.extend(ask for ask in questions if not ask["withheld"])
                 elif row["ask_message_id"] is not None:
                     asks.append({"actor_id": row["actor_id"], "message_id": row["ask_message_id"],
                                  "by": row["author_id"], "since_ms": row["sent_ms"],
                                  "excerpt": mark(row["ask_message_id"], row["revision"], excerpt(row["body"])),
                                  "withheld": withheld(row["ask_message_id"])})
+        checking = pending_checks(db, reader, {ask["message_id"] for ask in own_asks})
+        for ask in own_asks:
+            if ask["message_id"] in checking:
+                ask["checking"] = True
         return waits
 
     def _waiting_on_reader(self, db, actor, workspace_id=None, limit=5):

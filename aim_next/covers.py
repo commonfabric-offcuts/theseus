@@ -25,7 +25,7 @@ from .contract import READABLE, Refusal, _bounded_page, _page_size
 from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, pending_preview, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
-from .for_you_checks import check_confirmations, checking_records
+from .for_you_checks import pending_checks
 from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
 from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
@@ -455,16 +455,21 @@ class Covers:
 
     def _dossier_wait_kinds(self, db, actor, topic_id):
         return {row["message_id"]: kind
-                for row, _, kind in self._waiting_dossiers(db, actor, topic_id=topic_id)}
+                for row, _, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id)}
 
     def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
         """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
+        for row, authors, kind in self._dossiers_with_checking(
+                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only):
+            if authors:
+                yield row, authors, kind
+
+    def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
         dossiers = list(self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id,
                                               topics=topics, public_only=public_only))
         asks = {wait["ask_id"] for _, authors, _ in dossiers for sources in authors.values()
                 for _, wait, _ in sources.values() if wait.get("ask_id")}
-        checked = checking_records(db, actor, asks)
-        pending = checked.keys() - check_confirmations(db, checked).keys()
+        pending = pending_checks(db, actor, asks)
         if not pending:
             yield from dossiers
             return
@@ -475,8 +480,7 @@ class Covers:
                           if entry[1].get("ask_id") not in pending}
                 if active:
                     remaining[author] = active
-            if remaining:
-                yield row, remaining, dossier_wait_kind(remaining)
+            yield row, remaining, dossier_wait_kind(remaining) if remaining else "checking"
 
     def _reader_wait_counts(self, db, actor, *, topic_id=None, workspace_id=None, topics=None):
         counts = {}
