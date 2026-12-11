@@ -2407,8 +2407,10 @@ function paintNewAbove() {
         item.topic_id !== topic?.id || item.author_id === bootstrap.actor) newAbove.delete(id);
   }
   if (!newAboveButton && newAbove.size) {
-    newAboveButton = button('New above ↑', () =>
-      jumpToNewAbove(list, entries(list).find(card => newAbove.has(card.dataset.id))));
+    newAboveButton = button('New above ↑', () => {
+      const first = entries(list).find(card => newAbove.has(card.dataset.id));
+      if (first) jumpToNewAbove(list, messageEntries.get(first.dataset.id));
+    });
     newAboveButton.className = 'new-above';
     newAboveButton.setAttribute('aria-label', 'Read new messages above');
     $('main').append(newAboveButton);
@@ -2437,6 +2439,18 @@ function jumpToNewAbove(list, entry) {
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
   if (topicAgents && !closeTopicAgents(false)) return;
+  if (messageWindows?.isMoved(id)) {
+    const card = messageWindows.land(id);
+    if (!card) return;
+    card.focus({ preventScroll: true });
+    lightWaitingCard(card);
+    if (card === document.activeElement) {
+      newAbove.delete(id);
+      newBelow.delete(id);
+      paintNewAbove(); paintNewBelow();
+    }
+    return;
+  }
   releaseTopArrivals();
   anchorHold = null;
   entry = messageEntries.get(id) ?? entry;
@@ -2520,7 +2534,7 @@ function nextNewArrival(list) {
   // document height. Use the feed's bottom edge to choose the direction.
   const atEnd = !onAgents && list.getBoundingClientRect().bottom <= innerHeight + 1;
   let below, visible, above;
-  let count = 0;
+  let count = 0, inWindow = false;
   for (const id of newBelow.keys()) {
     const entry = messageEntries.get(id), item = views.messages.get(id);
     const readingHere = newBelow.get(id)?.revision === revisionOf(item);
@@ -2529,6 +2543,7 @@ function nextNewArrival(list) {
       continue;
     }
     if (onAgents && newAbove.has(id)) continue;
+    if (!onAgents && messageWindows?.isMoved(id)) inWindow = true;
     count++;
     const arrival = arrivalPosition(id, item, entry, !onAgents), { box } = arrival;
     if (!onAgents && (atEnd || box.top < top - 1)) {
@@ -2537,9 +2552,11 @@ function nextNewArrival(list) {
       if (!below || arrivalEarlier(arrival, below)) below = arrival;
     } else if (!visible || arrivalEarlier(arrival, visible)) visible = arrival;
   }
-  if (below || visible || onAgents) return { arrival: below ?? visible, direction: 'below', count };
+  const windowAbove = !onAgents && messageWindows?.hasWindows && [...newAbove].some(id => messageWindows.isMoved(id));
+  if (onAgents || (below || visible) && !inWindow && !windowAbove)
+    return { arrival: below ?? visible, direction: 'below', count };
   let combined = 0, merged = false, upper = false;
-  if (above || $('main').hasAttribute('data-arrivals-merged')) {
+  if (above || inWindow || windowAbove || $('main').hasAttribute('data-arrivals-merged')) {
     for (const id of newAbove) {
       const entry = messageEntries.get(id), item = views.messages.get(id);
       if (!entry?.isConnected || !item || item.topic_id !== topic.id || item.removal) continue;
@@ -2551,6 +2568,13 @@ function nextNewArrival(list) {
         upper = true;
       }
     }
+  }
+  if (inWindow || windowAbove) {
+    // Each window card keeps its reading position in the feed by its reference.
+    const first = [above, visible, below].filter(Boolean)
+      .reduce((oldest, arrival) => !oldest || arrivalEarlier(arrival, oldest) ? arrival : oldest, null);
+    return { arrival: first, direction: first === above ? 'above' : 'below',
+      count: newBelow.size + combined, merged, upper: first === above && upper };
   }
   return { arrival: above, direction: 'above', count: newBelow.size + combined, merged, upper };
 }
@@ -2611,6 +2635,7 @@ function jumpToNewArrival(list) {
     const body = card?.closest('.message-window-body');
     if (!body || !currentCard(card)) return;
     card.focus({ preventScroll: true });
+    lightWaitingCard(card);
     const top = Math.max(0, body.getBoundingClientRect().top + body.clientTop);
     if (arrived(card, body, top)) clearArrival();
     paintNewBelow();
@@ -2797,16 +2822,20 @@ function afterRecordArrival(saved) {
   const arrivals = [...saved.ids].flatMap(id => {
     const item = views.messages.get(id), entry = messageEntries.get(id);
     return item && item.author_id !== bootstrap.actor && entry?.isConnected &&
-      !messageWindows?.isMoved(id) && drawn(list, id) ? [entry] : [];
+      (messageWindows?.isMoved(id) || drawn(list, id)) ? [entry] : [];
   });
-  const newest = arrivals.sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
+  const newest = arrivals.filter(entry => !messageWindows?.isMoved(entry.dataset.id))
+    .sort((a, b) => Number(b.dataset.seq) - Number(a.dataset.seq))[0];
   const follow = Boolean(saved.nearBottom && untouched() && newest && canFollowRecord());
   const offerBelow = (covered = null) => {
     if (!current()) return;
     for (const entry of arrivals) {
-      const id = entry.dataset.id;
-      if (newAbove.has(id) || messageEntries.get(id) !== entry || !list.contains(entry) || !drawn(list, id)) continue;
-      if (topicAgents || entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
+      const id = entry.dataset.id, item = views.messages.get(id);
+      if (!item || newAbove.has(id) || messageEntries.get(id) !== entry) continue;
+      const floating = messageWindows?.isMoved(id);
+      const offer = floating ? dossierForYou(item) : list.contains(entry) && drawn(list, id) &&
+        (topicAgents || entry === covered || entry.getBoundingClientRect().bottom > innerHeight);
+      if (offer) {
         if (!newBelow.has(id)) newBelow.set(id, null);
       }
     }
@@ -4254,7 +4283,10 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
   // Use the current stack, not a header closure from before a join or a read.
   const now = stackState($('messages')).stacks.find(each => each.id === stack.id);
   if (!now) return;
-  const selected = newestNew(now, unread);
+  const fresh = messageWindows?.hasWindows ? [now.head, ...now.replies].filter(unread) : null;
+  const selected = fresh?.some(item => messageWindows.isMoved(item.id))
+    ? fresh.reduce((first, item) => item.seq < first.seq ? item : first)
+    : newestNew(now, unread);
   if (!selected) { await checkDossierNew($('messages'), now, mark); return; }
   const item = views.messages.get(selected.id);
   if (!item) return;
@@ -4269,7 +4301,9 @@ async function readDossierNew(stack, mark, unread = newOnPage) {
     const inWindow = landOn(item.id, { windowOnly: true });
     const card = inWindow ?? opened(open ? reveal(live, { full: true, open: true, landing: true }) : live);
     if (!inWindow) revealSelection(card);
-    card.focus({ preventScroll: true }); menu?.light(live);
+    card.focus({ preventScroll: true });
+    if (inWindow) lightWaitingCard(card);
+    else menu?.light(live);
     return card;
   };
   let card = select(true);
@@ -7191,9 +7225,11 @@ async function landUnreadMessage(wanted, { root: dossier = null, still = () => t
       if (landWindow) await landWindow();
     }
     if (!current() || !inDossier()) return;
+    const inWindow = Boolean(card);
     card ??= landOn(id, { full: true, open: true });
     if (!card) return;
     card.focus({ preventScroll: true });
+    if (inWindow) lightWaitingCard(card);
     marks.read(act, () => current() && inDossier() && card.isConnected && document.activeElement === card && onScreen(card));
     if (dossier) openDossiers?.setCurrent(dossier);
     return true;

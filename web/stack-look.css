@@ -1995,7 +1995,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-window-messages :is(.message-card[data-cover-window-new],[data-cover-window-new]>.message-card){
   outline:1px solid var(--highlight);outline-offset:-1px
 }
-[data-cover-window-entry] .message-visit-new{display:none}
+[data-floating-entry] .message-visit-new{display:none}
 .cover-window-new-label{
   color:var(--highlight-text);background:var(--highlight-soft);font-size:.72rem;
   border-radius:.2em;padding-inline:.15rem

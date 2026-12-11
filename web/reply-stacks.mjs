@@ -1463,6 +1463,11 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
       : forYou !== null ? 'Open and read the newest message for you' : 'Open and read the newest new message');
     // Binding is refreshed independently of DOM identity. Retired controls
     // cannot act, and current owners still decide permission/refusal.
+    mark.onclick = event => {
+      if (event.button !== 0 || !current(mark)) return;
+      event.stopPropagation();
+      state.on?.newest?.(stack, mark);
+    };
     mark.onkeydown = event => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       if (!current(mark)) return;
