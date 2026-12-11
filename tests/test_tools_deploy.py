@@ -1766,9 +1766,10 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.assertIn(words, refusal)
         self.assertEqual(self.records(), ["00-release-check"])
         reads = [call for call in host.calls if "rev-parse" not in call and not any(POLICY in part for part in call)]
-        self.assertTrue(all(call[:4] == ["git", "-C", str(self.config.live), "show"]
-                            and call[-1].endswith(":" + release_check.COMPOSE) for call in reads),
-                        "read only the live HEAD, policy and Compose harness before refusing")
+        self.assertTrue(all(call[:3] == ["git", "-C", str(self.config.live)]
+                            and (call[3] == "show" and call[-1].endswith(":" + release_check.COMPOSE)
+                                 or call[3:5] == ["ls-tree", "--name-only"] and call[-1] == "tools/compose-parts.json")
+                            for call in reads), "read only the live HEAD, policy and Compose source before refusing")
         self.assertEqual(self.kills, [])
         written = self.evidence_of("00-release-check")
         self.assertFalse(written["passed"])
@@ -2017,6 +2018,18 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.planned(FakeHost(self.config), known_reds=self.known)
         self.assertEqual([(red["step"], red["case"]) for red in self.evidence_of("02-release")["record"]["measurements"]["known_reds"]],
                          [(COMPOSE_STEP, RED_CASE)])
+
+    def test_composer_plan_at_tested_commit_requires_downloaded_parts(self):
+        class WithBoundedCompose(FakeHost):
+            def __call__(self, argv, **kwargs):
+                if argv[:1] == ["git"] and argv[3:] == ["ls-tree", "--name-only", SHA, "--", "tools/compose-parts.json"]:
+                    return subprocess.CompletedProcess(argv, 0, "tools/compose-parts.json\n", "")
+                return super().__call__(argv, **kwargs)
+
+        self.candidate_fails()
+        refusal = self.refused(WithBoundedCompose(self.config))
+        self.assertIn("current Compose requires the original bounded job receipts", refusal)
+        self.assertEqual(self.kills, [])
 
     def test_composer_pencil_plan_comes_from_the_checked_source(self):
         class CurrentCompose(FakeHost):

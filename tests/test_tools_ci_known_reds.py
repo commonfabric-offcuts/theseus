@@ -36,7 +36,7 @@ class Evidence(unittest.TestCase):
         self.command('init', '-q')
         paths = set(release_check.harnesses()) | {'tests/reader_inline_native.mjs', 'tools/ci_known_reds.py',
                                                 'tools/known_reds.py', 'tools/release_check.py', 'tools/browser_parts.py',
-                                                'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/compose-parts.json', 'tools/unit_shards.py',
+                                                'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/unit_shards.py',
                                                 'tests/test_example.py', 'tests/fixtures/at_names.json', 'docs/tools.md',
                                                 'tools/ci_input_reads.py', 'tools/ci-input-reads.json', 'tools/steps_for.py', ci.PRODUCER_WORKFLOW}
         for path in paths:

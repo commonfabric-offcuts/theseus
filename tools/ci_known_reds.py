@@ -348,8 +348,11 @@ def python_partition(step, raw, job, receipt, out):
             'wrong Python partition command')
     text = (out / 'python-units.log').read_text()
     metadata = [json.loads(line) for line in text.splitlines() if line.startswith('{"unit_shards":')]
-    require(len(metadata) == 1 and metadata[0].get('python_shard') == assignment
-            and metadata[0].get('timing') == step.get('timing')
+    timing = step.get('timing')
+    require(len(metadata) == 1 and type(metadata[0].get('unit_shards')) is int and metadata[0]['unit_shards'] == 1
+            and metadata[0].get('python_shard') == assignment
+            and isinstance(timing, dict) and isinstance(timing.get('files'), dict)
+            and set(timing['files']) <= set(files) and metadata[0].get('timing') == timing
             and metadata[0].get('tests') == step['counts'].get('tests'), 'wrong Python partition log metadata')
     return unit_evidence(step, out, [], allow_empty=True)
 
@@ -629,7 +632,7 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
     require(baseline.read_bytes() == source(base_root, base['sha'], relative), 'policy differs from event base')
     for path in ('tools/ci_known_reds.py', 'tools/known_reds.py', 'tools/release_check.py',
                  'tools/ci_input_reads.py', 'tools/ci-input-reads.json', 'tools/steps_for.py',
-                 'tools/browser_parts.py', 'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/compose-parts.json', 'tools/unit_shards.py'):
+                 'tools/browser_parts.py', 'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/unit_shards.py'):
         require((ROOT / path).read_bytes() == source(base_root, base['sha'], path), 'validator differs from event base: ' + path)
     known = load_policy(read_json(baseline), base_root)
     policy, transition_review = select_plan(known, candidate_root, commit, base['sha'])
@@ -681,10 +684,16 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
     require(set(planned_counts) == expected and
             all(count == split_counts.get(name, 1)
                 for name, count in planned_counts.items()), 'incomplete or duplicated shard plan')
+    manifest = str(compose_parts.MANIFEST.relative_to(ROOT))
     if compose_parts.MODE in split_modes:
-        manifest = str(compose_parts.MANIFEST.relative_to(ROOT))
-        require(source(candidate_root, commit, manifest) == compose_parts.MANIFEST.read_bytes(),
+        reviewed_manifest = compose_parts.MANIFEST.read_bytes()
+        require(source(base_root, base['sha'], manifest) == reviewed_manifest,
+                'Compose validator manifest differs from the event base')
+        require(source(candidate_root, commit, manifest) == reviewed_manifest,
                 'Compose assignments differ from the reviewed plan')
+    if compose_parts.MODE in expected and compose_parts.MODE not in split_modes:
+        present = git(candidate_root, 'ls-tree', '--name-only', commit, '--', manifest)
+        require(not present.strip(), 'current Compose requires the original bounded job receipts')
     split_results = {name: [] for name in split_modes}
     split_cases = {name: set() for name in split_modes}
     entries = provenance['shards']

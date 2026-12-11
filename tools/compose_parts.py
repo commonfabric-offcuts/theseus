@@ -170,6 +170,8 @@ def read_part(report, part, index, *, report_bytes=None):
         digest = sha256(json.dumps(names, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
         if digest != group['sha256']:
             raise ValueError('Compose ordered case identities differ from the assignment')
+        if group['select'] == 'mutation-controls' and any(not row['passed'] for row in selected):
+            raise ValueError('a Pencil mutation ran after a failed normal control')
         if group['phase'] == 'runPencilMutants':
             verify_mutations(selected, report)
     return rows
