@@ -75,7 +75,7 @@ export class CardDesignPicker {
       }
       this.show();
     };
-    toggle.addEventListener('click', this.flip);
+    toggle?.addEventListener('click', this.flip);
     const controls = node(doc, 'div', 'design-picker-controls');
     this.reroll = button(doc, '⟳ Six more', () => {
       this.state.customized = true;
@@ -148,15 +148,15 @@ export class CardDesignPicker {
     this.readOnly = current?.readOnly ?? true;
     if (!current) { this.show(); return; }
     const { editor, recipients, item, context } = current;
-    current.preferenceKeys = recipients.map(id => 'theseus-design-preference:' +
-      JSON.stringify([editor.context.instanceId, editor.context.actor, id]));
+    current.preferenceKeys = editor ? recipients.map(id => 'theseus-design-preference:' +
+      JSON.stringify([editor.context.instanceId, editor.context.actor, id])) : [];
     this.item = item;
-    if (this.editor !== editor || this.cycle !== editor.clientCycleId) {
+    if (!this.state || this.editor !== editor || this.cycle !== editor?.clientCycleId) {
       this.editor = editor;
-      this.cycle = editor.clientCycleId;
+      this.cycle = editor?.clientCycleId;
       this.imageReads.clear();
-      this.state = this.recoveredDesign(editor) ?? { index: 0, loudness: 1, steer: null, lockFamily: false, lockPalette: false,
-        choices: null, writtenAt: Date.now() };
+      this.state = (editor && this.recoveredDesign(editor)) ?? { index: 0, loudness: item.design?.loudness ?? 1,
+        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now() };
     }
     const subject = [isNewsDraft(item.body), item.attachments.length > 0].join(':');
     if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
@@ -192,11 +192,13 @@ export class CardDesignPicker {
   show() {
     const active = Boolean(this.current);
     const enabled = active && this.enabled();
-    this.toggle.hidden = !active;
-    this.toggle.disabled = this.readOnly;
-    this.toggle.setAttribute('aria-pressed', String(enabled));
-    const label = enabled ? '✦ Design: on' : '✦ Design: off';
-    if (this.toggle.textContent !== label) this.toggle.textContent = label;
+    if (this.toggle) {
+      this.toggle.hidden = !active;
+      this.toggle.disabled = this.readOnly;
+      this.toggle.setAttribute('aria-pressed', String(enabled));
+      const label = enabled ? '✦ Design: on' : '✦ Design: off';
+      if (this.toggle.textContent !== label) this.toggle.textContent = label;
+    }
     this.panel.hidden = !enabled;
     this.large.hidden = !enabled;
     this.plain.hidden = !active || enabled;
@@ -289,7 +291,7 @@ export class CardDesignPicker {
 
   rememberDesign() {
     const editor = this.editor;
-    if (!editor.draft?.generation) return;
+    if (!editor?.draft?.generation) return;
     const key = 'theseus-design-draft:' + editor.key;
     const value = JSON.stringify({ id: editor.draft.id, generation: editor.draft.generation, state: this.state });
     if (this.savedDesign?.key === key && this.savedDesign.value === value) return;
@@ -302,7 +304,7 @@ export class CardDesignPicker {
   paint(host, design, key) {
     host.design = design;
     host.key = key;
-    paintDesignedCard(host, { ...this.item, sent_ms: this.state.writtenAt, design }, this.context);
+    paintDesignedCard(host, { ...this.item, preview: false, sent_ms: this.state.writtenAt, design }, this.context);
   }
 
   clear(host) {
@@ -313,7 +315,7 @@ export class CardDesignPicker {
   dispose() {
     this.update(null);
     if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
-    this.toggle.removeEventListener('click', this.flip);
+    this.toggle?.removeEventListener('click', this.flip);
     this.wide.removeEventListener('change', this.placePreview);
     this.mobile.replaceChildren();
     this.preview.replaceChildren();
