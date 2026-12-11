@@ -160,7 +160,10 @@ try {
           }
           const copy = layout.locator('.design-family-copy');
           assert.match(await copy.textContent(), /Passing this along/);
-          assert.equal(await copy.locator('a[href="' + url + '"]').count(), 1);
+          assert.equal(await copy.locator('a[href="' + url + '"]').count(), 0);
+          const story = layout.locator('.design-' + design.family + '-link');
+          assert.equal(await story.getAttribute('href'), url);
+          assert.equal(await story.textContent(), 'bbc.com ↗');
           if (design.family === 'poster') assert.equal(await layout.locator('.design-poster-word').textContent(), 'kaput.');
           if (design.family === 'clipping') {
             assert.equal(await layout.locator('.design-clipping-stamp').textContent(), 'officially kaput');

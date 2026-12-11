@@ -64,6 +64,7 @@ from .health import HEALTH_BACKFILL, HEALTH_DOWN, HEALTH_OCCUPIED, HEALTH_SCHEMA
 from .health_watchers import POST_ANSWER_DOWN, POST_ANSWER_OCCUPIED, POST_ANSWER_UP, WATCHER_DOWN, WATCHER_UP
 from .reactions import REACTION_DOWN, REACTION_OCCUPIED, REACTION_SCHEMA
 from .emoji_reactions import EMOJI_DOWN, EMOJI_OCCUPIED, EMOJI_UP
+from .message_design import DESIGN_DOWN, DESIGN_OCCUPIED, DESIGN_UP
 from .outline_order import (ORDER_DOWN, ORDER_OCCUPIED, ORDER_SCHEMA, TOPIC_POSITION_DOWN,
                             TOPIC_POSITION_OCCUPIED, TOPIC_POSITION_SCHEMA)
 from .stacks import (ACT_DOWN, ACT_OCCUPIED, ACT_SCHEMA, FOLD_DOWN, FOLD_OCCUPIED, FOLD_UP, ASIDE_UP, ASIDE_DOWN, ASIDE_OCCUPIED,
@@ -308,6 +309,7 @@ STEPS = (
     ("95", "96", MESSAGE_LINK_SCHEMA + [backfill_message_links], MESSAGE_LINK_DOWN, None),
     # Item 434. Even a taken-back emoji keeps its revision across restarts.
     ("96", "97", EMOJI_UP, EMOJI_DOWN, EMOJI_OCCUPIED),
+    ("97", "98", DESIGN_UP, DESIGN_DOWN, DESIGN_OCCUPIED),
 )
 
 

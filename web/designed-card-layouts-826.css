@@ -75,6 +75,11 @@
   text-transform: lowercase;
 }
 .designed-swiss .designed-edition-words { font: .85rem/1.38 ui-sans-serif, system-ui, sans-serif; }
+.design-swiss-link {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: .35rem;
+  letter-spacing: .04em;
+}
 .designed-swiss .designed-edition-photo { position: relative; min-height: 14rem; }
 .designed-swiss .designed-edition-photo .card-images,
 .designed-swiss .designed-edition-photo .card-image { position: absolute; inset: 0; }
@@ -126,6 +131,7 @@
 }
 .design-night-headline { font: var(--night-weight) clamp(1.7rem, 6cqi, 3.8rem)/1.02 var(--night-face); }
 .designed-night .designed-edition-words { font: 400 clamp(1.15rem, 3.6cqi, 1.75rem)/1.23 var(--night-face); }
+.design-night-link { text-underline-offset: .24em; }
 
 .designed-riso {
   --riso-grain: color-mix(in srgb, var(--design-ink) 11%, var(--design-ground));
@@ -168,6 +174,11 @@
   padding: .4em;
   font: 600 .95rem/1.35 ui-sans-serif, system-ui, sans-serif;
 }
+.design-riso-link {
+  padding: .25em .5em;
+  border-block-start: 1px solid currentColor;
+  background: var(--design-ground);
+}
 
 .designed-telegram {
   display: grid;
@@ -185,6 +196,7 @@
   font-size: clamp(1rem, 3.9cqi, 1.45rem);
 }
 .designed-telegram .designed-edition-words { text-transform: uppercase; }
+.design-telegram-link { font-family: "Special Elite", ui-monospace, monospace; }
 .designed-telegram .designed-edition-photo {
   position: relative;
   inline-size: min(82%, 28rem);
