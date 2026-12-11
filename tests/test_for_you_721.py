@@ -98,9 +98,10 @@ class ForYouCase(ReaderCase):
         page = self.for_you(window=True, exclude_root=ask)
         self.assertEqual((page["count"], page["checking_count"]), (0, 1))
         row, = page["checking"]
+        sent_ms, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (ask,))[0]
         self.assertEqual(row, {"ask_id": ask, "question_id": question, "root_id": ask, "topic_id": "t1",
                                "title": "Context for Choose the review date", "text": "Choose the review date",
-                               "checked_ms": checked["checked_ms"]})
+                               "checked_ms": checked["checked_ms"], "sent_ms": sent_ms})
         self.assertIsNone(page["checking_next_cursor"])
         undone = self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
         self.assertEqual(undone, {"ask_id": ask, "changed": True})
@@ -128,7 +129,7 @@ class ForYouCase(ReaderCase):
         confirmed_ms, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (reply,))[0]
         sent_ms, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (ask,))[0]
 
-        for args in ({}, {"window": True, "releases": True}):
+        for args in ({}, {"window": True, "releases": True}, {"window": True, "exclude_root": ask}):
             page = self.for_you(**args)
             self.assertEqual(page["checking_count"], 0)
             self.assertEqual([item["root_id"] for item in page["items"]], [ask, newer])
@@ -179,6 +180,23 @@ class ForYouCase(ReaderCase):
         page = self.for_you()
         self.assertEqual(page["checking"], [])
         self.assertEqual(page["items"][0]["wait"]["confirmed_ms"], confirmed_ms)
+
+    def test_pull_back_leaves_a_replacement_check_or_a_confirmation_alone(self):
+        ask = self.ask("Choose the review time")
+
+        def pull_back(question):
+            return self.committed(self.command("for_you.uncheck", target={"ask_id": ask},
+                                               expected={"checking_question_id": question}))
+
+        first = self.committed(self.check_ask(ask))["question_id"]
+        self.assertTrue(pull_back(first)["changed"])
+        second = self.committed(self.check_ask(ask))["question_id"]
+        self.assertFalse(pull_back(first)["changed"])
+        self.assertEqual([row["question_id"] for row in self.for_you()["checking"]], [second])
+
+        self.post("Still needed", reply_to=second, intent="tell", addressees=["owner"])
+        self.assertFalse(pull_back(second)["changed"])
+        self.assertIn("confirmed_ms", self.for_you()["items"][0]["wait"])
 
     def test_edited_age_is_available_for_an_ask_that_was_never_checked(self):
         ask = self.ask("Choose a time")
