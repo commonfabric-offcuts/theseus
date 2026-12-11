@@ -97,10 +97,13 @@ try {
         await tony.locator('body[data-ready=true] #open-dossiers-count').waitFor();
         const rows = await start.evaluate(button => {
           const title = document.getElementById('topic-title').getBoundingClientRect();
-          const count = document.getElementById('open-dossiers-count').getBoundingClientRect();
-          return { top: button.getBoundingClientRect().top, titleBottom: Math.max(title.bottom, count.bottom) };
+          const count = document.getElementById('open-dossiers-count');
+          const chip = count.getBoundingClientRect();
+          const hitHeight = parseFloat(getComputedStyle(count, '::after').height);
+          const hitBottom = chip.y + (chip.height + hitHeight) / 2;
+          return { top: button.getBoundingClientRect().top, titleBottom: Math.max(title.bottom, hitBottom) };
         });
-        assert.ok(rows.top >= rows.titleBottom, 'the operator trigger keeps its own line below the title and count');
+        assert.ok(rows.top >= rows.titleBottom, 'the operator trigger stays below the count hit area');
       }
 
       await cynthia.reload();

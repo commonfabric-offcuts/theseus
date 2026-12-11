@@ -1059,7 +1059,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   grid-template-columns: minmax(0, max-content) max-content max-content;
   align-items: last baseline;
   > #topic-title { min-inline-size: 0; max-inline-size: 100%; }
-  > .operator-writing-button { grid-column: 1 / -1; justify-self: start; }
+  > .operator-writing-button { grid-column: 1 / -1; justify-self: start; margin-block-start: max(.45rem, 16px); }
 }
 .topic-header[data-topic-header-layout="phone"] .topic-title-area:has(> #topic-title:not([hidden]) + .open-dossiers-count:not([hidden])) {
   padding-block-end: 8px;
