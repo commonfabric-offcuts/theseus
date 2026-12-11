@@ -22,8 +22,8 @@ Swiping a message itself uses the personal fold. The menu offers Archive
 and Bring back. In a topic, the Reader's More menu describes the Archive
 action for a starred dossier as “Close · it stays in the Dock”. Command-Z
 reverses the act. More works even with no older page. On desktop with Open
-dossiers open, swiping a starred
-dossier in the feed makes its rail row current at release. Focus moves to
+dossiers open, swiping a starred dossier in the feed makes its rail row
+current at release. Focus moves to
 that row when the flight lands, using only the rail's scroll. A newer press,
 key or focus change keeps its own focus while the swiped row remains current.
 Keep and Bring back stay quiet. Archive, moving to or

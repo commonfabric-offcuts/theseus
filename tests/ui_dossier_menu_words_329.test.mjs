@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
+import { messagePaletteParts } from '../web/message-palette.mjs';
 
 test('a dossier menu names the action and shows its glyph', () => {
   for (const [below, keepOnArchive, label, glyph, keys] of [
@@ -15,6 +16,8 @@ test('a dossier menu names the action and shows its glyph', () => {
     const archive = first.find(item => item.key === 'aside');
     const trash = first.find(item => item.key === 'trash');
     assert.deepEqual([archive.label, archive.glyph, archive.keys], [label, glyph, keys]);
+    const palette = messagePaletteParts(first);
+    assert.ok((glyph === 'close' ? palette.rows : palette.marks).includes(archive));
     assert.deepEqual([trash.label, trash.keys], ['Move to Trash', '⌘⌫']);
     archive.act();
     trash.act();

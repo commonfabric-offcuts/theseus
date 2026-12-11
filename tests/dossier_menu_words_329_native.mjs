@@ -111,8 +111,8 @@ try {
     if (closeMatrix) {
       await page.goto(`${origin}/?topic=${topic_id}&message=${reply.message_id}`);
       await press(page.locator('#reader-menu'));
-      const starredClose = menu.locator('[data-menu-key=aside]');
-      assert.equal(await starredClose.getAttribute('data-menu-label'), titleClose);
+      const starredClose = menu.getByRole('menuitem', { name: titleClose, exact: true });
+      assert.equal(await starredClose.evaluate(button => button.closest('.palette-rows') !== null), true);
       await assertCloseGlyph(starredClose);
       await snap('starred-close-menu');
       await page.keyboard.press('Escape');
@@ -130,6 +130,7 @@ try {
       await trigger();
       assert.equal((await (await response).json()).status, 'committed');
       await section(d).waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#stack-said').textContent(), 'Closed');
     };
     const backToFeed = async () => {
       const id = d.message_id, selector = `[data-open-dossier-back="${id}"]`;
