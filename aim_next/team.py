@@ -18,7 +18,7 @@ from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page
 from .covers import dossier_question_ids
 from .delivery import _now_ms
 from .dossier_feed import dossier_title, public_open_roots
-from .for_you_releases import acknowledge_release, release_notices
+from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
 from .message_edit import mark, plain, revision, withheld, words
 from .outcome_end import ENDED
@@ -569,7 +569,7 @@ class Team(TeamOutputs):
             if notice:
                 source = notice
                 wait = {"kind": "release", "message_id": notice["source_id"],
-                        "text": "%d is live in Release %d" % (notice["item"], notice["release"])}
+                        "text": release_notice_words(notice)}
             else:
                 source, prompt, preview = row["source"]
                 wait = self._team_wait_row(db, actor, source, prompt, preview)
@@ -637,9 +637,10 @@ class Team(TeamOutputs):
         elsewhere_releases = 0
         if releases:
             for notice in release_notices(db, actor):
-                if notice["root_id"] == excluded or notice["workspace_id"] == excluded_workspace:
+                scope = notice["shipping_workspace_id"] or notice["workspace_id"]
+                if notice["root_id"] == excluded or scope == excluded_workspace:
                     continue
-                if workspace is not None and notice["workspace_id"] != workspace:
+                if workspace is not None and scope != workspace:
                     elsewhere_releases += 1
                     continue
                 rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
@@ -658,6 +659,11 @@ class Team(TeamOutputs):
             item["wait"].update(author_id=source["author_id"], sent_ms=source["sent_ms"])
             if row.get("notice"):
                 item["release"] = {"item": source["item"], "number": source["release"]}
+                if len(source["shipments"]) > 1:
+                    item["release"]["items"] = sorted(source["shipments"])
+                    item["release"]["group"] = source["group"]
+                elif source["item_title"]:
+                    item["release"]["title"] = source["item_title"]
             elif row["source"][2] is not None:
                 item["wait"]["payload_kind"] = row["source"][2].get("kind")
 

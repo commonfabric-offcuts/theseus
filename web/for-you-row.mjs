@@ -11,7 +11,8 @@ function element(doc, tag, className, text = '') {
 export function forYouRow(doc, wait, open, place = null) {
   const row = element(doc, 'div', 'agent-card-wait-row');
   const words = element(doc, place ? 'strong' : 'span', 'agent-card-wait-source');
-  words.append(...inlineNodes(wait.text, { doc }));
+  if (wait.kind === 'release') words.textContent = wait.text;
+  else words.append(...inlineNodes(wait.text, { doc }));
   // Only the row's open control leaves the current view.
   for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   words.title = words.textContent;
