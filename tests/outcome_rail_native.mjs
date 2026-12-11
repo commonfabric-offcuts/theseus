@@ -3275,6 +3275,20 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await until(async () => (await drawer(livePhone)).open, 'the outline opens with both counts');
     assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-new').textContent.trim()`), '1 new');
     assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-waiting').textContent.trim()`), '1 waiting on you');
+    await answer('rail-head-answer-read', 'The short one.', readQuestion);
+    await until(async () => {
+      const h = await header(livePhone);
+      return h.fresh === 1 && h.waiting === 0 && h.dot && !h.waitBadge;
+    }, 'answering the Ask reveals the New dot without reopening the page');
+    await send('rail-head-live-clear', 'Read, thanks.', { sender: 'person', whole_topic: true, read: true });
+    await until(async () => {
+      const h = await header(livePhone);
+      return h.fresh === 0 && h.waiting === 0 && !h.dot && !h.waitBadge;
+    }, 'reading the message clears the dot without reopening the page');
+    assert.deepEqual(livePhone.errors, []);
+    await livePhone.close();
+    const outcomeAsk = await ask('rail-head-outcome-ask', 'Which outcome?', true);
+    await news(11, 12);
     const workspacePhone = await openHead('rail-head-workspace-badge', 390, 'dark', { path: '/?workspace=w1', blue: true });
     const workspaceBoth = await until(async () => {
       const h = await header(workspacePhone);
@@ -3284,23 +3298,17 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.match(workspaceBoth.highlight, /^(blue|sky)$/);
     assert.equal(workspaceBoth.waitFill, 'rgb(226, 180, 95)');
     await shot(workspacePhone, 'rail-head-workspace-waiting-blue');
-    await answer('rail-head-answer-read', 'The short one.', readQuestion);
-    await until(async () => {
-      const h = await header(livePhone);
-      return h.fresh === 1 && h.waiting === 0 && h.dot && !h.waitBadge;
-    }, 'answering the Ask reveals the New dot without reopening the page');
+    await answer('rail-head-outcome-answer', 'This outcome.', outcomeAsk);
     await until(async () => {
       const h = await header(workspacePhone);
       return h.fresh === 1 && h.waiting === 0 && h.dot && !h.waitBadge;
     }, 'the outcome home also reveals the New dot');
     await shot(workspacePhone, 'rail-head-workspace-new-blue');
-    await send('rail-head-live-clear', 'Read, thanks.', { sender: 'person', whole_topic: true, read: true });
+    await send('rail-head-outcome-clear', 'Read, thanks.', { sender: 'person', whole_topic: true, read: true });
     await until(async () => {
-      const h = await header(livePhone);
+      const h = await header(workspacePhone);
       return h.fresh === 0 && h.waiting === 0 && !h.dot && !h.waitBadge;
-    }, 'reading the message clears the dot without reopening the page');
-    assert.deepEqual(livePhone.errors, []);
-    await livePhone.close();
+    }, 'reading the message also clears the dot from the outcome home');
     assert.deepEqual(workspacePhone.errors, []);
     await workspacePhone.close();
     assert.equal(failed.length, 0, `${failed.length} of 60 measurements failed:\n${failed.join('\n')}`);
