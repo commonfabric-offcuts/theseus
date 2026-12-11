@@ -5275,16 +5275,13 @@ async function toggleMark() {
 function openMessageMore(item, more, floating = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
-  let items = messageMenuItems(item, more, more, copy ? [copy] : []);
-  if (floating) {
-    items = items.filter(choice => choice.key !== 'Ask for update');
-    if (floating.folded && !topic.archived && !outcomeReached) {
-      const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
-        : updateMenuItem(document, item, updateContext(item.topic_id));
-      if (choice) {
-        const { pending, busy } = choice.state();
-        items.unshift({ ...choice, awaiting: pending || busy, tooltip: pending ? 'Update requested' : undefined });
-      }
+  const items = messageMenuItems(item, more, more, copy ? [copy] : []).filter(choice => choice.key !== 'Ask for update');
+  if (floating?.folded && !topic.archived && !outcomeReached) {
+    const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
+      : updateMenuItem(document, item, updateContext(item.topic_id));
+    if (choice) {
+      const { pending, busy } = choice.state();
+      items.unshift({ ...choice, awaiting: pending || busy, tooltip: pending ? 'Update requested' : undefined });
     }
   }
   openMessageMenu({ anchor: more, items, label: floating?.cover ? 'This cover' : 'This message', sheet: true });
@@ -8487,6 +8484,11 @@ async function initialize() {
     editChoice: (item, card) => {
       const edit = messageEditChoice(item, card);
       if (edit) return cardMenuActs(item, [edit], card)[0];
+    },
+    updateChoice: (item, card) => {
+      if (topicUnavailable || outcomeReached) return null;
+      const update = updateMenuItem(document, item, updateContext(item.topic_id));
+      return update && cardMenuActs(item, [update], card)[0];
     },
     navigate: () => releaseTopArrivals(),
     reply: (id, card) => run(() => replyMessage(id, card)),
