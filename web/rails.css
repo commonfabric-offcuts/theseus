@@ -89,7 +89,7 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 /* Seven visible rows chosen so nothing needing the reader folds, followed by
    an explicit "＋ N more topics" / "− Show fewer" button (item 828). */
 .ol-own{position:relative}
-.ol-topics a.nav-item[hidden],.ol-topics .ol-dossiers[hidden],.ol-topics [data-rail-fold=folded],
+.ol-topics a.nav-item[hidden],.ol-topics .ol-dossiers[hidden],.ol-topic-list>[data-rail-fold=folded],
 .ol-own[data-rail-folded] .ol-core-more,
 .ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers{display:none!important}
 .ol-topics button.ol-topic-more{display:flex;align-items:center;width:100%;min-height:28px;height:28px;margin:.1rem 0;padding:0 .65rem 0 calc(.65rem + 1px);border:0;border-radius:.5rem;background:transparent;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.2;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}

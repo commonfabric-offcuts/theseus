@@ -33,6 +33,7 @@ export class RailTopicFold {
     this.storage = storage ?? this.win?.localStorage ?? null;
     this.frame = null; this.disposed = false; this.dirty = true;
     this.pointed = false; this.owed = false; this.visibleIds = null;
+    this.foldedNodes = new Set();
     this.button = button ?? area.querySelector?.('.ol-topic-more') ?? null;
     if (!this.button && doc?.createElement) {
       const made = doc.createElement('button');
@@ -150,7 +151,28 @@ export class RailTopicFold {
     if (this.frame !== null) { this.win?.cancelAnimationFrame?.(this.frame); this.frame = null; }
     this.measure(true);
   }
+  foldNode(node) {
+    if (node.dataset.railFold !== 'folded') node.dataset.railFold = 'folded';
+    if (!node.hidden) node.hidden = true;
+    this.foldedNodes.add(node);
+  }
+  unfoldNode(node) {
+    if (node.dataset?.railFold === 'folded') {
+      delete node.dataset.railFold;
+      if (node.hidden) node.hidden = false;
+    }
+    this.foldedNodes.delete(node);
+  }
+  clearMovedRows() {
+    for (const node of [...this.foldedNodes]) {
+      if ((node.parentNode ?? node.parent) !== this.host) this.unfoldNode(node);
+    }
+    for (const node of this.area.querySelectorAll?.('[data-rail-fold=folded]') ?? []) {
+      if ((node.parentNode ?? node.parent) !== this.host) this.unfoldNode(node);
+    }
+  }
   syncDossiers() {
+    this.clearMovedRows();
     const children = [...(this.host?.children ?? [])];
     const parents = new Map();
     for (const node of children) if (node.matches?.('a[data-topic-id]')) parents.set(node.dataset.topicId, node);
@@ -158,18 +180,16 @@ export class RailTopicFold {
       const parentId = node.dataset?.parentTopicId;
       if (!parentId) continue;
       const parent = parents.get(parentId);
-      if (!parent) continue;
-      if (parent.dataset.railFold === 'folded' || parent.hidden) {
-        if (node.dataset.railFold !== 'folded') node.dataset.railFold = 'folded';
-        if (!node.hidden) node.hidden = true;
+      if (parent && (parent.dataset.railFold === 'folded' || parent.hidden)) {
+        this.foldNode(node);
       } else if (node.dataset.railFold === 'folded') {
-        delete node.dataset.railFold;
-        if (node.hidden) node.hidden = false;
+        this.unfoldNode(node);
       }
     }
   }
   soon() {
     const records = this.mutations?.takeRecords?.();
+    this.syncDossiers();
     if (records?.length && this.changed(records)) this.dirty = true;
     if (!this.dirty) return;
     if (this.disposed || this.frame !== null || !this.win?.requestAnimationFrame) return;
@@ -179,16 +199,14 @@ export class RailTopicFold {
     if (this.disposed || !this.win) return;
     this.dirty = false;
     this.refreshScope();
+    this.clearMovedRows();
     const current = this.area.querySelector?.('a[aria-current=page]');
     revealTopicGroup(current?.closest?.('details.topic-group'));
     const onlyNew = this.area.closest?.('.outline')?.dataset?.only === 'new';
     const all = [...(this.host?.children ?? [])].filter(node =>
       node.matches?.('a[data-topic-id]') && (!node.hidden || node.dataset.railFold === 'folded'));
     if (onlyNew || all.length <= TOPICS_AT_REST) {
-      for (const row of all) {
-        if (row.dataset.railFold !== undefined) delete row.dataset.railFold;
-        if (row.hidden) row.hidden = false;
-      }
+      for (const row of all) this.unfoldNode(row);
       this.syncDossiers();
       this.area.removeAttribute?.('data-rail-folded');
       if (this.button) {
@@ -227,13 +245,8 @@ export class RailTopicFold {
       const inFoldedSet = !activeIds.has(row.dataset.topicId);
       if (inFoldedSet) foldableCount++;
       const show = this.expanded || !inFoldedSet;
-      if (show) {
-        if (row.dataset.railFold !== undefined) delete row.dataset.railFold;
-        if (row.hidden) row.hidden = false;
-      } else {
-        if (row.dataset.railFold !== 'folded') row.dataset.railFold = 'folded';
-        if (!row.hidden) row.hidden = true;
-      }
+      if (show) this.unfoldNode(row);
+      else this.foldNode(row);
     }
     this.syncDossiers();
 
@@ -266,5 +279,6 @@ export class RailTopicFold {
     this.frame = null;
     for (const args of this.localEvents ?? []) this.area.removeEventListener?.(...args);
     if (this.button && this.button.onclick === this.onToggle) this.button.onclick = null;
+    this.foldedNodes.clear();
   }
 }

@@ -152,6 +152,94 @@ for (const name of ['done', 'archived']) test('828 current ' + name + ' topic st
   assert.equal(group.details.open, true);
 });
 
+test('828 folded quiet row and its starred children clear fold hiding when moved to Done or Archived', t => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-footer-move', list_position: 100 - i,
+    unread: 0, state: 'active', archived: false,
+  }));
+  const f = fixture(t, { workspaceId: 'fold-footer-move', rows });
+  f.rail.paint();
+  const row8 = [...f.host.children].find(node => node.dataset.topicId === 't8');
+  const star8 = f.doc.createElement('div');
+  star8.className = 'ol-dossiers';
+  star8.dataset.parentTopicId = 't8';
+  star8.append(f.doc.createElement('a'));
+  row8.after(star8);
+  f.flush();
+
+  assert.equal(row8.hidden, true);
+  assert.equal(row8.dataset.railFold, 'folded');
+  assert.equal(star8.hidden, true);
+  assert.equal(star8.dataset.railFold, 'folded');
+  assert.equal(f.button.textContent, '＋ 2 more topics');
+
+  // Move previously folded t8 + star8 into open Done group (reusing the same elements).
+  const doneList = f.rail.lists[1], archList = f.rail.lists[2];
+  f.outcome.parts.done.details.open = true;
+  f.rail.lists[0].pages.loaded.delete('t8');
+  f.rail.lists[0].pages.readAt = 1;
+  doneList.pages.loaded = new Map([['t8', { ...rows[8], state: 'done' }]]);
+  doneList.pages.started = true;
+  doneList.pages.readAt = 2;
+  f.rail.pages.groups = { active: 8, done: 1, archived: 0 };
+  f.rail.paint();
+  f.flush();
+
+  assert.equal(row8.parent, f.outcome.parts.done.host);
+  assert.equal(row8.hidden, false);
+  assert.equal(row8.dataset.railFold, undefined);
+  // TopicRail detaches star8 when active arranges before done; OutlineDossiers re-places it after row8.
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+  row8.after(star8);
+  f.outcome.fold.mutations.callback([{ type: 'childList', target: f.outcome.parts.done.host }]);
+  f.flush();
+  assert.equal(star8.parent, f.outcome.parts.done.host);
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+  assert.equal(f.button.textContent, '＋ 1 more topic');
+
+  // Reopen t8 back to folded active (active arranges first while row8+star8 sit in done, moving both together).
+  doneList.pages.loaded.clear();
+  doneList.pages.readAt = 3;
+  f.rail.lists[0].pages.loaded.set('t8', rows[8]);
+  f.rail.lists[0].pages.readAt = 4;
+  f.rail.pages.groups = { active: 9, done: 0, archived: 0 };
+  f.rail.paint();
+  f.flush();
+  assert.equal(row8.parent, f.host);
+  assert.equal(star8.parent, f.host);
+  assert.equal(row8.hidden, true);
+  assert.equal(row8.dataset.railFold, 'folded');
+  assert.equal(star8.hidden, true);
+  assert.equal(star8.dataset.railFold, 'folded');
+
+  // Archive t8 into open Archived group (including when star8 is re-placed with stale fold flags).
+  f.outcome.parts.archived.details.open = true;
+  f.rail.lists[0].pages.loaded.delete('t8');
+  f.rail.lists[0].pages.readAt = 5;
+  archList.pages.loaded = new Map([['t8', { ...rows[8], archived: true }]]);
+  archList.pages.started = true;
+  archList.pages.readAt = 6;
+  f.rail.pages.groups = { active: 8, done: 0, archived: 1 };
+  f.rail.paint();
+  f.flush();
+
+  assert.equal(row8.parent, f.outcome.parts.archived.host);
+  assert.equal(row8.hidden, false);
+  assert.equal(row8.dataset.railFold, undefined);
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+  star8.dataset.railFold = 'folded';
+  star8.hidden = true;
+  row8.after(star8);
+  f.outcome.fold.mutations.callback([{ type: 'childList', target: f.outcome.parts.archived.host }]);
+  f.flush();
+  assert.equal(star8.parent, f.outcome.parts.archived.host);
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+});
+
 test('828 visible unread topic and unread badge navigate directly on first press on phone and desktop', t => {
   const f = fixture(t, { phone: true }); f.flush();
   // t7 has unread=3 so it is one of the 7 visible rows in list order.

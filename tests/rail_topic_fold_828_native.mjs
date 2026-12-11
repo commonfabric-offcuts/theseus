@@ -398,6 +398,93 @@ try {
       }, wOther);
       await context.close();
     }
+
+    // Check 9: Live transition of a folded quiet row + its starred dossier child into open Done and open Archived (and back).
+    {
+      const context = await chrome.newContext({ viewport: { width: 1280, height: 920 }, colorScheme: 'light' });
+      const pageErrors = [];
+      await context.addInitScript(({ instance, actor, wMain }) => {
+        localStorage.setItem(`aim-next.outline-open.${JSON.stringify([instance, actor])}`,
+          JSON.stringify({ [wMain]: true }));
+      }, { instance: facts.instance_id, actor: facts.actor, wMain });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      page.on('pageerror', e => pageErrors.push(e.message));
+      await page.goto(`${facts.origin}/?topic=main-01`);
+      await page.locator('body[data-ready=true]').waitFor();
+
+      const mainBtnSel = `.ol-outcome[data-workspace-id="${wMain}"] button.ol-topic-more`;
+      await page.locator(mainBtnSel).waitFor({ state: 'visible' });
+
+      // Expand once so OutlineDossiers mounts and caches .ol-dossiers for main-05, then fold again so both carry fold state.
+      await page.locator(mainBtnSel).click();
+      await page.waitForFunction(wid => {
+        const star = document.querySelector(`.ol-outcome[data-workspace-id="${wid}"] .ol-dossiers[data-parent-topic-id="main-05"] a`);
+        return Boolean(star && star.getClientRects().length > 0);
+      }, wMain);
+      await page.locator(mainBtnSel).click();
+      await page.waitForFunction(wid => {
+        const row = document.querySelector(`.ol-outcome[data-workspace-id="${wid}"] .ol-topic-list > a[data-topic-id="main-05"]`);
+        return Boolean(row && row.hidden && row.dataset.railFold === 'folded');
+      }, wMain);
+
+      // Open Done and Archived disclosures in wMain's footer, then move focus and pointer out of the rail.
+      const summaries = page.locator(`.ol-outcome[data-workspace-id="${wMain}"] .ol-topic-foot details.topic-group > summary`);
+      const sumCount = await summaries.count();
+      for (let idx = 0; idx < sumCount; idx++) await summaries.nth(idx).click();
+      await page.locator('#main').click({ position: { x: 600, y: 200 } });
+      await page.mouse.move(900, 500);
+
+      // 1) Another tab marks folded main-05 Done -> reused row and its starred dossier child must appear visible in open Done!
+      await control({ method: 'topic_state', operation_id: '828-live-footer-done', topic_id: 'main-05', args: { state: 'done' } });
+      await page.waitForFunction(wid => {
+        const foot = document.querySelector(`.ol-outcome[data-workspace-id="${wid}"] .ol-topic-foot`);
+        const row = foot?.querySelector('details.topic-group[open] a[data-topic-id="main-05"]');
+        const star = foot?.querySelector('details.topic-group[open] .ol-dossiers[data-parent-topic-id="main-05"]');
+        const starLink = star?.querySelector('a');
+        return Boolean(
+          row && !row.hidden && !row.hasAttribute('data-rail-fold') &&
+          getComputedStyle(row).display !== 'none' && row.getBoundingClientRect().height >= 24 &&
+          star && !star.hidden && !star.hasAttribute('data-rail-fold') &&
+          getComputedStyle(star).display !== 'none' && starLink && starLink.getClientRects().length > 0
+        );
+      }, wMain);
+      assert.equal(await page.locator(mainBtnSel).textContent(), '＋ 4 more topics');
+
+      // 2) Reopen main-05 back to active (folds again in active list), then archive into open Archived!
+      await control({ method: 'topic_state', operation_id: '828-live-footer-reopen', topic_id: 'main-05', args: { state: 'active' } });
+      await page.waitForFunction(wid => {
+        const row = document.querySelector(`.ol-outcome[data-workspace-id="${wid}"] .ol-topic-list > a[data-topic-id="main-05"]`);
+        return Boolean(row && row.hidden && row.dataset.railFold === 'folded');
+      }, wMain);
+      assert.equal(await page.locator(mainBtnSel).textContent(), '＋ 5 more topics');
+
+      await control({ method: 'topic_state', operation_id: '828-live-footer-archive', topic_id: 'main-05', args: { archived: true } });
+      await page.waitForFunction(wid => {
+        const foot = document.querySelector(`.ol-outcome[data-workspace-id="${wid}"] .ol-topic-foot`);
+        const row = foot?.querySelector('details.topic-group[open] a[data-topic-id="main-05"]');
+        const star = foot?.querySelector('details.topic-group[open] .ol-dossiers[data-parent-topic-id="main-05"]');
+        const starLink = star?.querySelector('a');
+        return Boolean(
+          row && !row.hidden && !row.hasAttribute('data-rail-fold') &&
+          getComputedStyle(row).display !== 'none' && row.getBoundingClientRect().height >= 24 &&
+          star && !star.hidden && !star.hasAttribute('data-rail-fold') &&
+          getComputedStyle(star).display !== 'none' && starLink && starLink.getClientRects().length > 0
+        );
+      }, wMain);
+      assert.equal(await page.locator(mainBtnSel).textContent(), '＋ 4 more topics');
+
+      // Restore main-05 back to active before 390 WebKit checks run.
+      await control({ method: 'topic_state', operation_id: '828-live-footer-unarchive', topic_id: 'main-05', args: { archived: false } });
+      await page.waitForFunction(wid => {
+        const row = document.querySelector(`.ol-outcome[data-workspace-id="${wid}"] .ol-topic-list > a[data-topic-id="main-05"]`);
+        return Boolean(row && row.hidden && row.dataset.railFold === 'folded');
+      }, wMain);
+      assert.equal(await page.locator(mainBtnSel).textContent(), '＋ 5 more topics');
+      assert.deepEqual(pageErrors, []);
+      report.footerTransition = { done: true, archived: true, restored: true };
+      await context.close();
+    }
   } finally {
     await chrome.close();
   }
