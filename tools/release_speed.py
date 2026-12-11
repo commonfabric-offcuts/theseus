@@ -118,6 +118,12 @@ def steps(report):
     if (any(fixture.get(key, 0) < expected for key, expected in required.items())
             or (fixture.get("large_messages"), fixture.get("medium_messages")) != (6235, 1458)):
         raise ValueError("The speed report used an undersized fixture")
+    arrival = report.get("desktop_arrival") or {}
+    probes = arrival.get("probes_ms", [])
+    if (arrival.get("error") or not arrival.get("message_id") or arrival.get("message_seen") is not True
+            or arrival.get("jump_seen") is not True or len(probes) != 10
+            or any(type(ms) is not int or not 0 <= ms <= 1000 for ms in [arrival.get("first_probe_ms"), *probes])):
+        raise ValueError("The speed report did not complete Desktop incoming message")
     measured = {}
     for side in ("base", "candidate"):
         values = [sample_values(sample) for sample in report[side]]
@@ -192,6 +198,15 @@ def measure(repo, base, candidate, evidence, *, chrome=None, playwright=None, no
                 if receipt.is_file():
                     shutil.copyfile(receipt, evidence / "speed.json")
             if run.returncode:
+                if receipt.is_file():
+                    try:
+                        reading = json.loads(receipt.read_text())
+                    except ValueError:
+                        reading = {}
+                    arrival = reading.get("desktop_arrival") or {}
+                    if arrival.get("error"):
+                        raise ValueError("Desktop incoming message failed: %s. Read %s." %
+                                         (arrival["error"], evidence / "browser.log"))
                 raise ValueError("The speed browser check failed. Read %s." % (evidence / "browser.log"))
             report = json.loads(receipt.read_text())
         finally:

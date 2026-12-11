@@ -124,6 +124,22 @@ class SpeedGateCase(unittest.TestCase):
                     release_speed.steps({"repetitions": speed_checks.REPEATS, "version": "test",
                                          "fixture": {field: {}}})
 
+    def test_landing_receipt_requires_desktop_arrival(self):
+        reading = {"repetitions": speed_checks.REPEATS, "version": "test",
+                   "fixture": {"messages": 30000, "dossiers": 7085, "notebooks": 14800, "topics": 181,
+                               "stars": 890, "notebook_stars": 2752, "large_messages": 6235, "medium_messages": 1458},
+                   "base": [{}] * speed_checks.REPEATS, "candidate": [{}] * speed_checks.REPEATS}
+        full = {"message_id": "m-new", "message_seen": True, "jump_seen": True,
+                "first_probe_ms": 12, "probes_ms": [12] * 10}
+        for arrival in (None, dict(full, probes_ms=[12] * 9), dict(full, probes_ms=[12] * 9 + [1001]),
+                        dict(full, first_probe_ms=None), dict(full, message_seen=False),
+                        dict(full, jump_seen=False), dict(full, error="stalled")):
+            with self.subTest(arrival=arrival):
+                with self.assertRaisesRegex(ValueError, "Desktop incoming message"):
+                    release_speed.steps(dict(reading, desktop_arrival=arrival))
+        with patch.object(release_speed, "sample_values", return_value=[1] * len(speed_checks.SOURCES)):
+            self.assertTrue(release_speed.steps(dict(reading, desktop_arrival=full))["candidate"]["passed"])
+
     def test_speed_comparison_puts_disposable_data_in_the_selected_instance_temp(self):
         with TemporaryDirectory(prefix="speed-owned-") as directory:
             root = Path(directory)
