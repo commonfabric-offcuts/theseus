@@ -660,6 +660,7 @@ class Team(TeamOutputs):
                 item["release"] = {"item": source["item"], "number": source["release"]}
                 if len(source["shipments"]) > 1:
                     item["release"]["items"] = sorted(source["shipments"])
+                    item["release"]["group"] = source["group"]
             elif row["source"][2] is not None:
                 item["wait"]["payload_kind"] = row["source"][2].get("kind")
 

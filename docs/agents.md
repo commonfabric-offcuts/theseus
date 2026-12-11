@@ -787,8 +787,10 @@ notices. Only pending notices with a source the reader can open contribute to
 the group. A grouped row adds the sorted item numbers in `release.items` and
 carries the last shipment's item, release, and source dossier.
 
-OK sends `for_you.release_ack` with target `{item, release}` and
-empty args. Core moves the notice from the reader’s pending rows to their
+OK sends `for_you.release_ack` with target `{item, release}` and empty
+args. A grouped notice also passes its returned `release.group` as `group`
+in the target. Core checks that the grouped shipments still match and asks
+the reader to reopen a changed notice. It then moves the notice from pending to
 acknowledgments, one receipt per part when the row groups several shipments.
 Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or

@@ -327,9 +327,18 @@ class ForYouCase(ReaderCase):
     def release_rows(self, reader="owner", **args):
         return self.for_you(reader, window=True, releases=True, **args)
 
-    def acknowledge(self, item, release, **args):
-        return self.command("for_you.release_ack", {}, target={"item": item, "release": release},
-                            **args)
+    def acknowledge(self, item, release, group=None, **args):
+        target = {"item": item, "release": release}
+        if group is not None:
+            target["group"] = group
+        return self.command("for_you.release_ack", {}, target=target, **args)
+
+    def assert_grouped_release(self, row, item, release, items):
+        details = dict(row["release"])
+        group = details.pop("group")
+        self.assertRegex(group, r"^[0-9a-f]{64}$")
+        self.assertEqual(details, {"item": item, "number": release, "items": items})
+        return group
 
     def test_split_release_waits_for_the_last_active_part_and_one_ok_settles_all(self):
         self.committed(self.on(ships_in_releases=True))
@@ -345,10 +354,10 @@ class ForYouCase(ReaderCase):
         self.ship(42, last)
 
         notice, = self.release_rows()["items"]
-        self.assertEqual(notice["release"], {"item": last, "number": 42, "items": [last, first, second]})
+        group = self.assert_grouped_release(notice, last, 42, [last, first, second])
         self.assertEqual(notice["root_id"], root)
         self.assertEqual(notice["wait"]["text"], "Live: items %d–%d" % (last, second))
-        self.assertTrue(self.committed(self.acknowledge(last, 42))["changed"])
+        self.assertTrue(self.committed(self.acknowledge(last, 42, group))["changed"])
         self.assertEqual(self.release_rows()["items"], [])
         for item, release in ((first, 40), (second, 41), (last, 42)):
             self.assertFalse(self.committed(self.acknowledge(item, release))["changed"])
@@ -386,8 +395,40 @@ class ForYouCase(ReaderCase):
         self.assertEqual(self.release_rows()["items"], [])
         self.ship(41, last)
         notice, = self.release_rows()["items"]
-        self.assertEqual(notice["release"], {"item": last, "number": 41, "items": [first, last]})
+        self.assert_grouped_release(notice, last, 41, [first, last])
         self.assertEqual(notice["wait"]["message_id"], shared)
+
+    def test_an_old_ok_cannot_dismiss_newly_grouped_parts(self):
+        self.committed(self.on(ships_in_releases=True))
+        root = self.post("Earlier request", actor="owner")
+        second_source = self.post("Independent request", actor="owner")
+        third_source = self.post("Another independent request", actor="owner")
+        older = self.file("Older item", third_source)
+        first = self.file("First item", root)
+        latest = self.file("Latest item", second_source)
+        self.ship(39, older)
+        self.ship(40, first)
+        self.ship(41, latest)
+        self.assertEqual([row["release"]["item"] for row in self.release_rows()["items"]], [latest, first, older])
+
+        def link(source):
+            self.committed(self.command("pipeline.source_add", {"sources": [{"message_id": source}]},
+                                        {"workspace_id": "w1", "number": latest},
+                                        {"item_revision": self.item(latest)["version"]}))
+
+        link(root)
+        group, standalone = self.release_rows()["items"]
+        first_group = self.assert_grouped_release(group, latest, 41, [first, latest])
+        self.rejected(self.acknowledge(latest, 41), "FOR_YOU_RELEASE_STALE")
+        self.assertEqual(self.release_rows()["items"], [group, standalone])
+
+        link(third_source)
+        expanded, = self.release_rows()["items"]
+        latest_group = self.assert_grouped_release(expanded, latest, 41, [older, first, latest])
+        self.rejected(self.acknowledge(latest, 41, first_group), "FOR_YOU_RELEASE_STALE")
+        self.assertEqual(self.release_rows()["items"], [expanded])
+        self.assertTrue(self.committed(self.acknowledge(latest, 41, latest_group))["changed"])
+        self.assertEqual(self.release_rows()["items"], [])
 
     def test_unreadable_common_source_does_not_group_visible_notices(self):
         self.committed(self.on(ships_in_releases=True))

@@ -3,6 +3,7 @@ from __future__ import annotations
 """Reader-scoped notices of verified deployments and their durable OK."""
 
 from collections import defaultdict
+from hashlib import sha256
 from itertools import groupby
 
 from .contract import READABLE, Refusal, _json
@@ -170,7 +171,11 @@ def release_notices(db, actor):
                 pending.extend(items_by_source[source])
         if not held:
             last = max(members, key=lambda row: (row["release"], row["item"]))
-            visible.append(dict(last, shipments={member["item"]: member["release"] for member in members}))
+            shipments = {member["item"]: member["release"] for member in members}
+            notice = dict(last, shipments=shipments)
+            if len(shipments) > 1:
+                notice["group"] = sha256(_json(sorted(shipments.items())).encode("utf-8")).hexdigest()
+            visible.append(notice)
     return visible
 
 
@@ -185,17 +190,20 @@ def release_notice_words(notice):
 
 def acknowledge_release(store, db, actor, envelope):
     target = envelope["target"]
-    if set(target) != {"item", "release"} or envelope["args"]:
+    if set(target) not in ({"item", "release"}, {"item", "release", "group"}) or envelope["args"]:
         raise Refusal("INVALID_ARGUMENT", "Name the release notice to acknowledge")
     item, release = target["item"], target["release"]
     if any(type(n) is not int or not 0 < n < 2**63 for n in (item, release)):
         raise Refusal("INVALID_ARGUMENT", "Item and release are positive integers")
+    group = target.get("group")
+    if "group" in target and (not isinstance(group, str) or len(group) != 64):
+        raise Refusal("INVALID_ARGUMENT", "Use the group from the release notice")
     key = _ack_key(actor, item)
     if db.execute("SELECT 1 FROM metadata WHERE key=?", (key,)).fetchone():
         return {"changed": False}, []
     match = next((row for row in release_notices(db, actor) if (row["item"], row["release"]) == (item, release)), None)
-    if match is None:
-        raise Refusal("FOR_YOU_RELEASE_STALE", "This release notice is no longer available")
+    if match is None or match.get("group") != group:
+        raise Refusal("FOR_YOU_RELEASE_STALE", "This release notice changed. Open For you again to review it.")
     for member, shipped in match["shipments"].items():
         db.execute("DELETE FROM metadata WHERE key=?", (_prefix(actor) + str(member),))
         db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (_ack_key(actor, member), str(shipped)))
