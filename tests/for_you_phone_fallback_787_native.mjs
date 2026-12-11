@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, quietFilter] = process.argv.slice(2);
+const [output] = process.argv.slice(2);
 if (output) await mkdir(output, { recursive: true });
 
 const results = [];
 const phoneSizes = [[390, webkit], [320, chromium]];
-for (const [width, engine] of quietFilter ? [] : phoneSizes) {
+for (const [width, engine] of phoneSizes) {
   const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
   const fixture = fixtureControl(child);
@@ -57,97 +57,20 @@ for (const [width, engine] of quietFilter ? [] : phoneSizes) {
     assert.deepEqual(errors, []);
     await page.close();
 
-    // A reader without a sheet still reaches the oldest wait elsewhere in the outcome.
-    await fixture.control({ method: 'for-you-paging', count: 4 });
     const fallback = await browser.newPage(options);
     await fallback.addInitScript(() => { HTMLDialogElement.prototype.showModal = undefined; });
-    const requests = [];
-    fallback.on('request', request => {
-      if (request.url().endsWith('/api/view')) requests.push(request.postDataJSON());
-    });
-    await fallback.goto(origin + '/?topic=t-for-you-paging-elsewhere');
+    await fallback.goto(origin + '/?topic=t1');
     await fallback.locator('body[data-ready=true]').waitFor();
-    const outcomeChip = fallback.locator('#phone-for-you[data-waits]:visible');
-    await outcomeChip.waitFor();
-    const oldest = fallback.waitForResponse(response => response.url().endsWith('/api/view') &&
-      response.request().postDataJSON()?.args?.oldest_wait === true);
-    await outcomeChip.tap();
-    const answer = await (await oldest).json();
-    // The first fixture's oldest wait precedes the second fixture's new waits.
-    assert.equal(answer.oldest_wait.message_id, here[0]);
-    assert.ok(requests.some(request => request.name === 'outcome_light' &&
-      request.args.workspace_id === 'w1' && request.args.oldest_wait === true));
-    await fallback.waitForURL(url => url.searchParams.get('topic') === answer.oldest_wait.topic_id);
+    const localChip = fallback.getByRole('button', { name: 'For you · 2', exact: true });
+    await localChip.tap();
+    await fallback.locator(`[data-question-source="${here[0]}"]:focus, #messages [data-id="${here[0]}"]:focus`).waitFor();
     assert.equal(await fallback.locator('#for-you-sheet[open]').count(), 0);
-    if (output) await fallback.screenshot({ path: join(output, `outcome-${width}.png`) });
-    results.push({ width, topicWaitsWhileBlocked: 2, failedReadJump: true, noSheetOutcomeJump: true });
     await fallback.close();
+    results.push({ width, topicWaitsWhileBlocked: 2, failedReadJump: true, noSheetTopicJump: true });
   } finally {
     await browser.close();
     child.stdin.end();
     assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
-  }
-}
-for (const [width, engine] of phoneSizes) {
-  const browser = await engine.launch(engine === chromium ? { executablePath: process.env.AIM_CHROME } : {});
-  try {
-    for (const kind of ['quiet-wait', 'quiet-paged', 'quiet-release']) {
-      if (quietFilter && kind !== quietFilter) continue;
-      const release = kind === 'quiet-release';
-      const paged = kind === 'quiet-paged';
-      const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
-      const fixture = fixtureControl(child);
-      try {
-        const { origin } = await fixture.control({ method: 'ready' });
-        const seed = await fixture.control(release ? { method: 'for-you-outcome', release_only: true }
-          : { method: 'for-you-quiet-wait', sibling_waits: paged });
-        const page = await browser.newPage({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true,
-          reducedMotion: 'reduce' });
-        page.setDefaultTimeout(8000);
-        await page.addInitScript(() => { HTMLDialogElement.prototype.showModal = undefined; });
-        let heldOutline = false;
-        if (paged) await page.route('**/api/view', route => {
-          if (route.request().postDataJSON()?.name !== 'workspaces') return route.continue();
-          heldOutline = true;
-        });
-        await page.goto(origin + '/?topic=' + (release ? seed.other_topic : 't1'));
-        const name = release ? 'For you: 1 release notice elsewhere' : 'For you: 1 elsewhere';
-        const chip = page.getByRole('button', { name, exact: true });
-        await chip.waitFor();
-        assert.equal(await chip.getAttribute('aria-haspopup'), null);
-        assert.equal(await page.locator('.topic-header-wait:visible').count(), 0);
-        const read = page.waitForResponse(response => {
-          if (!response.url().endsWith('/api/view')) return false;
-          const view = response.request().postDataJSON();
-          return view?.name === 'for_you' && view.args.window && !view.args.workspace_id;
-        });
-        await chip.tap();
-        const response = await read;
-        assert.equal(response.request().headers()['x-aim-read-class'], 'foreground');
-        const { items } = await response.json();
-        const destination = release ? items.find(row => row.release?.item === seed.item) : items[0];
-        assert.ok(destination, 'the foreground read returns the advertised work');
-        if (!release) assert.equal(destination.wait.ask_id, seed.source,
-          'the outside question is chosen even when newer sibling waits fill an unfiltered page');
-        if (paged) assert.equal(heldOutline, true);
-        const { args } = response.request().postDataJSON();
-        assert.equal(args.exclude_workspace_id, release ? 'for-you-build' : 'w1');
-        if (release) assert.equal(args.release_only, true);
-        const message = release ? destination.root_id : seed.source;
-        await page.waitForURL(url => url.searchParams.get('topic') === destination.topic_id &&
-          url.searchParams.get('message') === message && url.searchParams.get('land') === (release ? 'dossier' : 'question'));
-        await page.locator('body[data-ready=true]').waitFor();
-        assert.equal(await page.locator('#for-you-sheet[open]').count(), 0);
-        if (output) await page.screenshot({ path: join(output, `${kind}-${width}.png`) });
-        results.push({ width, kind, route: release ? 'release dossier' : 'question', foreground: true });
-        await page.close();
-      } finally {
-        child.stdin.end();
-        assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
-      }
-    }
-  } finally {
-    await browser.close();
   }
 }
 if (output) await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');

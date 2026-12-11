@@ -30,7 +30,7 @@ import { coverCredit, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
 import { payloadShipment, pendingPayload } from './dossier-waits.mjs';
-import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -175,11 +175,22 @@ export function coverOf(item) {
 // Who a cover's line names, as the reader reads it: "you" for the reader.
 const whom = (id, { viewer, nameOf }) => (id === viewer ? 'you' : nameOf(id));
 
+function answerWords(done, context) {
+  if (done.stale) return [`done · ${whom(done.by, context)} closed the question`];
+  const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
+  if (done.thumb) return [`done · ${who} 👍 on the question`];
+  if (!done.option) return [`done · ${who} reply`];
+  const option = [...done.option];
+  const words = option.length > 32 ? option.slice(0, 32).join('') + '…' : done.option;
+  return [`done · ${who} answer`, `“${words}”`];
+}
+
 // How the payload got done, in the pill's words: "done · your 👍 at 6:06 AM",
 // "done · Ana's word at 9:29 PM"; or "payload proposed" until the owner gives it.
 export function doneWords(done, context) {
   if (!done) return 'payload proposed';
   if (done.how === 'release') return liveWords(done);
+  if (done.how === 'answer') return answerWords(done, context).join(' ');
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
@@ -198,7 +209,7 @@ export function payloadPill(doc, payload, context) {
     pill.append(element(doc, 'span', 'pill-words', text));
     return pill;
   }
-  if (context.ownerName) {
+  if (context.ownerName && done?.how !== 'answer') {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
@@ -212,7 +223,7 @@ export function payloadPill(doc, payload, context) {
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
+  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
     : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
   return pill;
 }
@@ -360,6 +371,13 @@ function coverFooter(doc, cover, context, previous) {
 }
 
 const sheetRows = new WeakMap();
+
+// A cover may already know the wait is met while its pressed control is held
+// for the saved mark. Repaint that cover when the hold ends.
+export function refreshAnswerCover(origin) {
+  const sheet = origin?.closest('.dossier-cover');
+  sheetRows.get(sheet)?.waitState.refresh();
+}
 const peekQuotes = new WeakMap();
 const coverWaitPositions = new WeakMap();
 const coverFoldParts = new WeakMap();
@@ -942,14 +960,34 @@ export function coverSheet(doc, cover, context, previous = null) {
       acceptance.append(status);
     }
     if (done && done.how !== 'release') {
-      const accepted = done.message_id ? linkNode(doc, '', {
-        route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
+      const source = done.message_id ?? done.ask_id;
+      const accepted = source ? linkNode(doc, '', {
+        route: { kind: 'topic', id: ctx.topicId, message: source }, written: true,
       }) : element(doc, 'span');
       accepted.classList.add('cover-payload-accepted');
-      if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
-      else accepted.append(glyph('kept', doc, 15), ' Accepted');
-      if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
-      acceptance.append(accepted);
+      if (done.how === 'answer') {
+        row.dataset.answer = 'true';
+        const [words, option] = answerWords(done, ctx);
+        const label = element(doc, 'span', '', words);
+        if (option) label.append(' ', element(doc, 'span', 'cover-answer-option', option));
+        if (Number.isSafeInteger(done.at_ms)) label.append(' · ', timeNode(done.at_ms, doc));
+        if (shipment) {
+          const answer = element(doc, 'span', 'cover-shipped-answer');
+          const separator = element(doc, 'span', '', '·');
+          separator.setAttribute('aria-hidden', 'true');
+          accepted.append(label);
+          answer.append(separator, accepted);
+          acceptance.append(answer);
+        } else {
+          accepted.append(glyph('kept', doc, 15), label);
+          acceptance.append(accepted);
+        }
+      } else {
+        if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
+        else accepted.append(glyph('kept', doc, 15), ' Accepted');
+        if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
+        acceptance.append(accepted);
+      }
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
       const button = element(doc, 'button', 'cover-answer cover-accept', 'Accept');
@@ -1208,7 +1246,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (message && !hasAction && !wait.go_ahead_changed) {
         row.append(replyToWait(doc, message, ctx, 'Reply'));
       }
-      readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), ...order });
+      readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
     }
   }
   const decided = [];
@@ -1312,20 +1350,33 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
-    refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
-    refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
+    const showingChoices = refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+    refreshCoverChoiceSections(doc, previous, showingChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     finishWaits(previous, desired);
     return previous;
   }
   refreshCoverItemStages(sheet, cover.items);
-  refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
-  refreshCoverChoiceSections(doc, sheet, choiceSections);
+  const showingChoices = refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+  refreshCoverChoiceSections(doc, sheet, showingChoices ? choiceSections : null);
   refreshSettledCredit(doc, sheet, cover, ctx);
   finishWaits(sheet, rows);
   return sheet;
 
   function finishWaits(host, keptRows) {
+    // Freshness can confirm the answer before the press has shown its receipt.
+    // Keep that control in place for the current Ask and originating cover.
+    for (const prior of sameScope ? kept.readerWaits : []) {
+      const wait = prior.answerWait;
+      if (!wait?.ask_id || readerWaits.some(row => row.sourceId === prior.sourceId)) continue;
+      const current = waits.find(row => row.ask_id === wait.ask_id);
+      if (current && current.revision !== wait.revision) continue;
+      const feedback = answerFeedback(doc, wait.ask_id, ctx.viewer, wait.revision);
+      const origin = feedback?.origin?.deref();
+      if (origin && prior.node.contains(origin) && (feedback.phase === 'sending' || feedback.showingSaved)) {
+        readerWaits.push(prior);
+      }
+    }
     const decision = host.querySelector('.cover-decided');
     // A later cover write can make retained decision words quotable.
     decision?.querySelectorAll('.cover-decision-words').forEach((words, index) => {

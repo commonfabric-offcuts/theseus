@@ -1243,7 +1243,6 @@ export class OutlineRail {
   // page's (a move puts them back fresh), so they are found each time.
   paintHeader() {
     const doc = this.doc, items = this.pages?.items ?? [], sum = totals(items);
-    this.handles?.outcomeWaitCount?.(waitingIn(items.find(item => item.id === this.here)));
     const control = doc.getElementById('rail-open');
     if (control) {
       let badge = control.querySelector('.unread-count'), lamp = control.querySelector('.outcome-light');
