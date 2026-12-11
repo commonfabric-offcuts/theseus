@@ -145,12 +145,13 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
 
   const highlights = win.CSS?.highlights;
   const mac = onMac(win.navigator);
-  let lit = null, fielded = [], paintedRow = null, shiftPress = false;
+  let lit = null, fielded = null, paintedRow = null, shiftPress = false;
   const tableLight = new LightTableRows();
   const changes = new win.MutationObserver(() => clear());
   const sizes = new win.ResizeObserver(() => paintBand());
   function paintBand() {
     clearLitField(fielded, doc, LIGHT);
+    fielded = null;
     if (lit?.band) fielded = paintLitField(lit.range, lit.words, LIGHT);
   }
   function clear() {
@@ -164,6 +165,7 @@ export function installCoverQuote({ host, floatingHost, readerHost, agentDayHost
   }
   function clearPaint() {
     clearLitField(fielded, doc, LIGHT);
+    fielded = null;
     paintedRow?.classList.remove('cover-light-row');
     paintedRow = null;
   }

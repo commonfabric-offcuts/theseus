@@ -17,6 +17,14 @@
   font-display: swap;
 }
 
+/* Keeping the Telegram dateline near Special Elite's advance widths prevents
+   the narrow header from wrapping just while the webfont is on its way. */
+@font-face {
+  font-family: "Telegram Dateline Fallback";
+  src: local("Courier New"), local("Liberation Mono");
+  size-adjust: 83%;
+}
+
 .designed-edition {
   --ink: var(--design-ink);
   --muted: var(--design-ink);
@@ -193,6 +201,7 @@
 }
 .design-telegram-header {
   border-block-start: 3px double var(--line);
+  font-family: "Special Elite", "Telegram Dateline Fallback", ui-monospace, monospace;
   font-size: clamp(1rem, 3.9cqi, 1.45rem);
 }
 .designed-telegram .designed-edition-words { text-transform: uppercase; }

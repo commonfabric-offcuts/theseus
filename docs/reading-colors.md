@@ -70,7 +70,8 @@ the same full-width line field as the Reader. `web/lit-field.mjs` measures the
 visual lines from the current words and paints a background band per line in
 `--pointer-lit-field` or `--lit-field`. The fill extends .3rem past the words
 on each side where the reading box has room, with .2rem outer corners.
-Wrapped lines share one continuous fill. The CSS highlight carries the ink.
+Wrapped lines share one continuous fill. The CSS highlight carries the ink on
+only the text elements measured for the lit passage and its shared rows.
 The field
 is black in the light scheme. In the dark scheme every card's field is the same
 grey, `#5e6160`, the ink at 42% over black, because black read as nothing on the

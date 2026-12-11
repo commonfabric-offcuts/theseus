@@ -184,21 +184,20 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 }
 /* Keep the Reader fallback independent of the Custom Highlight selectors. */
 #source-body .hover-quote { color: var(--light-words,var(--reader-lit-ink,#fff)); }
-:is(#source-body,#source-body *)::highlight(reader-lit-passage),
-:is(#source-body,#source-body *)::highlight(reader-lit-passage-ink),
-:is(#source-body,#source-body *)::highlight(reader-lit-passage-quote) {
+.pointer-light-ink::highlight(reader-lit-passage),
+.pointer-light-ink::highlight(reader-lit-passage-ink),
+.pointer-light-ink::highlight(reader-lit-passage-quote) {
   color: var(--light-words,var(--reader-lit-ink,#fff));
 }
 #source-body .hover-quote:is(.md-list-passage,.md-rule,.md-image,.html-source,.html-block),
 #source-body:not(.reader-line-field) .hover-quote {
   background-color: var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)));
 }
-/* When other words share a lit row, distinguish just the words Return quotes. */
-::highlight(lit-passage-quote),
-::highlight(reader-lit-passage-quote),
-::highlight(reader-designed-passage-quote),
-::highlight(notebook-lit-passage-quote),
-::highlight(cover-lit-passage-quote) { text-decoration: underline; }
+/* Limit highlight styling to glyphs on the painted rows. When other words
+   share a lit row, underline just the words Return quotes. */
+.pointer-light-ink::highlight(reader-lit-passage-quote),
+.pointer-light-ink::highlight(lit-passage-quote),
+.pointer-light-ink::highlight(notebook-lit-passage-quote) { text-decoration: underline; }
 /* A background layer paints each lit line. The highlight supplies the ink. */
 :is(.message-card,.message-pane,.dossier-cover) { --lit-field:#000; }
 :is(.message-card,.message-pane) { --message-passage-background:var(--pointer-lit-field,var(--lit-field)); }
@@ -210,14 +209,14 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
 :is(.message-card.own-message,.message-pane.own-message-pane) { --lit-field:#5e6160; }
 .message-preview { --passage-ink:var(--light-words,#fff); }
 .own-message > .message-preview { --passage-ink:var(--light-words,var(--ink)); }
-:is(.message-preview,.message-preview *)::highlight(lit-passage),
-:is(.message-preview,.message-preview *)::highlight(lit-passage-ink),
-:is(.message-preview,.message-preview *)::highlight(lit-passage-quote) { color:var(--passage-ink); }
+.pointer-light-ink::highlight(lit-passage),
+.pointer-light-ink::highlight(lit-passage-ink),
+.pointer-light-ink::highlight(lit-passage-quote) { color:var(--passage-ink); }
 /* Notebook display shares the passage paint, scoped away from messages. */
 .notebook-reading-words { --lit-field:var(--ink); --notebook-lit-ink:var(--panel); }
-:is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage),
-:is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage-ink),
-:is(.notebook-reading-words,.notebook-reading-words *)::highlight(notebook-lit-passage-quote){color:var(--light-words,var(--notebook-lit-ink))}
+.pointer-light-ink::highlight(notebook-lit-passage),
+.pointer-light-ink::highlight(notebook-lit-passage-ink),
+.pointer-light-ink::highlight(notebook-lit-passage-quote){color:var(--light-words,var(--notebook-lit-ink))}
 .notebook-reading-words::selection,.notebook-reading-words *::selection{background-color:var(--lit-field);color:var(--notebook-lit-ink)}
 .notebook-title-words>.md-block{display:inline;margin:0;font:inherit}
 .notebook-title-words>.md-pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}

@@ -78,7 +78,8 @@ export function passageAt(words, doc, x, y, target = doc.elementFromPoint?.(x, y
 // The range itself stays available for quoting.
 export function paintLitField(range, words, name) {
   const fill = 'var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)))';
-  const painted = [], { layers: groups, ink } = litFieldLayers(range, words);
+  const boxes = [], { layers: groups, ink, inkTargets } = litFieldLayers(range, words);
+  for (const target of inkTargets) target.classList.add('pointer-light-ink');
   const win = words.ownerDocument.defaultView;
   if (ink.length && win.CSS?.highlights) {
     win.CSS.highlights.set(name + '-ink', new win.Highlight(...ink));
@@ -93,9 +94,9 @@ export function paintLitField(range, words, name) {
       backgroundSize: layers.map(layer => `${layer.width}px ${layer.height}px`).join(','),
       backgroundRepeat: 'no-repeat', backgroundAttachment: 'local',
     });
-    painted.push(box);
+    boxes.push(box);
   }
-  return painted;
+  return { boxes, inkTargets };
 }
 
 export class FeedPassages {
@@ -105,7 +106,7 @@ export class FeedPassages {
   constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = (entry, target) => cardPassageWords(cardIn(entry), target), highlight = NAME }) {
     Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight });
     this.win = doc.defaultView;
-    this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.tableLight = new LightTableRows();
+    this.lit = null; this.pointer = null; this.shifted = false; this.fielded = null; this.tableLight = new LightTableRows();
     this.listItems = new Set();
     // An edit puts the light out: its old offsets cannot stand for other
     // words. Loading the rest of the same revision can keep a complete
@@ -241,17 +242,18 @@ export class FeedPassages {
   }
   field(range = this.range()) {
     clearLitField(this.fielded, this.doc, this.highlight);
+    this.fielded = null;
     if (!range || this.tableLight.whole) return;
     const words = this.lit.words, height = words.getBoundingClientRect().height;
     if (!height) return;
-    for (const box of paintLitField(range, words, this.highlight)) {
-      this.fielded.push(box);
-    }
+    this.fielded = paintLitField(range, words, this.highlight);
   }
   clear() {
     this.lit = null; this.pointer = null;
     this.redrawn.disconnect(); this.sized.disconnect(); this.sizing = null;
-    clearLitField(this.fielded, this.doc, this.highlight); this.tableLight.clear();
+    clearLitField(this.fielded, this.doc, this.highlight);
+    this.fielded = null;
+    this.tableLight.clear();
     for (const row of this.listItems) row.classList.remove('light-list-item');
     this.listItems.clear();
     if (this.supported) this.win.CSS.highlights.delete(this.highlight);

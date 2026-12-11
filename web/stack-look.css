@@ -1178,9 +1178,10 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   --lit-field: inherit;
   --pointer-lit-field: inherit;
 }
-.dossier-cover *::highlight(cover-lit-passage),
-.dossier-cover *::highlight(cover-lit-passage-ink),
-.dossier-cover *::highlight(cover-lit-passage-quote) { color:var(--light-words,#fff); }
+.pointer-light-ink::highlight(cover-lit-passage),
+.pointer-light-ink::highlight(cover-lit-passage-ink),
+.pointer-light-ink::highlight(cover-lit-passage-quote) { color:var(--light-words,#fff); }
+.pointer-light-ink::highlight(cover-lit-passage-quote) { text-decoration: underline; }
 .dossier-cover .cover-light-row {
   background-color: var(--pointer-lit-field,var(--lit-field));
   color: var(--light-words,#fff);

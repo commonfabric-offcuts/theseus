@@ -21,14 +21,12 @@
   color: var(--design-ground);
   background-color: var(--design-ink);
 }
-#source-body [data-designed-words]::highlight(reader-designed-passage),
-#source-body [data-designed-words] ::highlight(reader-designed-passage),
-#source-body [data-designed-words]::highlight(reader-designed-passage-ink),
-#source-body [data-designed-words] ::highlight(reader-designed-passage-ink),
-#source-body [data-designed-words]::highlight(reader-designed-passage-quote),
-#source-body [data-designed-words] ::highlight(reader-designed-passage-quote) {
+.pointer-light-ink::highlight(reader-designed-passage),
+.pointer-light-ink::highlight(reader-designed-passage-ink),
+.pointer-light-ink::highlight(reader-designed-passage-quote) {
   color: var(--design-ground);
 }
+.pointer-light-ink::highlight(reader-designed-passage-quote) { text-decoration: underline; }
 #source-body .designed-card { --pointer-lit-field: var(--design-ink); }
 
 /* Chrome and other engines with beforematch can also reveal the plain source

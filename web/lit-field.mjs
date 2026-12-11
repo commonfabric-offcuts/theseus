@@ -37,7 +37,7 @@ const blockOf = node => {
 // and the box they show in (clipBox, below stop): what a field is painted
 // behind, and on. Elements a range holds whole give boxes of their own (a
 // paragraph's spans every line it has), so only characters are read.
-export function wordLines(range, stop, activeClips = false) {
+export function wordLines(range, stop, activeClips = false, inkTargets) {
   const doc = range.startContainer.ownerDocument, common = range.commonAncestorContainer;
   const walk = doc.createTreeWalker(common.nodeType === 1 ? common : common.parentNode, 4), boxes = [];
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
@@ -46,7 +46,10 @@ export function wordLines(range, stop, activeClips = false) {
     part.selectNodeContents(node);
     if (node === range.startContainer) part.setStart(node, range.startOffset);
     if (node === range.endContainer) part.setEnd(node, range.endOffset);
-    for (const rect of part.getClientRects()) if (rect.width > 0 && rect.height > 0) boxes.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, box, block });
+    for (const rect of part.getClientRects()) if (rect.width > 0 && rect.height > 0) {
+      inkTargets?.add(node.parentElement);
+      boxes.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, box, block });
+    }
   }
   boxes.sort((a, b) => a.top - b.top);
   const rows = [], active = new Map();
@@ -232,8 +235,8 @@ function roundedBands(layers, radius) {
 export function litFieldLayers(range, words) {
   const doc = words.ownerDocument, win = doc.defaultView;
   const rem = parseFloat(win.getComputedStyle(doc.documentElement).fontSize);
-  const boxes = new Map(), painted = [], edges = new Map();
-  for (const line of wordLines(range, surfaceOf(words), true)) {
+  const boxes = new Map(), painted = [], edges = new Map(), inkTargets = new Set();
+  for (const line of wordLines(range, surfaceOf(words), true, inkTargets)) {
     if (line.block.closest('.light-table-row,.light-list-item,.md-list-passage.hover-quote')) continue;
     const rows = boxes.get(line.box) ?? [];
     const row = { ...rowBox(line, true), block: line.block }, previous = rows.at(-1);
@@ -252,16 +255,18 @@ export function litFieldLayers(range, words) {
     boxes.set(line.box, rows);
     painted.push(row);
   }
-  return { layers: [...boxes].map(([box, rows]) => [box, roundedBands(fieldLayers(box, rows, 0), .2 * rem)]),
-    ink: [...neighbouringInk(range, painted, 'start'), ...neighbouringInk(range, painted, 'end')] };
+  const ink = [...neighbouringInk(range, painted, 'start'), ...neighbouringInk(range, painted, 'end')];
+  for (const part of ink) inkTargets.add(part.startContainer.parentElement);
+  return { layers: [...boxes].map(([box, rows]) => [box, roundedBands(fieldLayers(box, rows, 0), .2 * rem)]), ink, inkTargets };
 }
 
-export function clearLitField(boxes = [], doc, ...names) {
+export function clearLitField(field, doc, ...names) {
   const highlights = doc?.defaultView?.CSS?.highlights;
   for (const name of names) {
     highlights?.delete(name + '-ink');
     highlights?.delete(name + '-quote');
   }
-  for (const box of boxes.splice(0)) for (const name of ['background-image', 'background-position', 'background-size',
+  for (const target of field?.inkTargets ?? []) target.classList.remove('pointer-light-ink');
+  for (const box of field?.boxes ?? []) for (const name of ['background-image', 'background-position', 'background-size',
     'background-repeat', 'background-attachment']) box.style.removeProperty(name);
 }

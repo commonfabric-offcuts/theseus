@@ -112,7 +112,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
-    this.passageField = [];
+    this.passageField = null;
     this.sourcePictures = node('div', undefined, 'reader-pictures');
     this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
@@ -767,6 +767,7 @@ export class Reader {
 
   paintPassageField() {
     clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
+    this.passageField = null;
     const lit = this.hover;
     if (!lit?.range || this.tableLight?.whole || !this.sourceBody.classList.contains('reader-line-field')) return;
     const words = lit.designWords ?? this.sourceBody, name = lit.designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
@@ -843,6 +844,7 @@ export class Reader {
     this.hover = null;
     this.pointer = null;
     clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
+    this.passageField = null;
     globalThis.CSS?.highlights?.delete(READER_PASSAGE);
     globalThis.CSS?.highlights?.delete(DESIGNED_PASSAGE);
     for (const span of this.sourceBody.querySelectorAll('.hover-quote')) span.classList.remove('hover-quote');

@@ -254,6 +254,8 @@ try {
         assert.deepEqual(await lit('notebook-lit-passage'), [short], 'the glyph selects the first sentence');
         assert.deepEqual(await lit('notebook-lit-passage-ink'), [noteTail], 'the next sentence has separate ink on the shared row');
         assert.deepEqual(await lit('notebook-lit-passage-quote'), [short], 'the quoted words stay visibly distinct');
+        assert.equal(await noteLine.evaluate(node => getComputedStyle(node, '::highlight(notebook-lit-passage-quote)').textDecorationLine),
+          'underline', 'only the quoted range receives underline styling');
         await tail(noteLine);
         assert.deepEqual(await lit('notebook-lit-passage'), [noteTail], 'space at the end of the line selects its last sentence');
         assert.deepEqual(await lit('notebook-lit-passage-ink'), [short], 'the first sentence keeps legible ink');
@@ -276,6 +278,7 @@ try {
         await page.evaluate(() => { document.documentElement.dataset.pointerLight = 'off'; });
         await tail(noteLine);
         assert.deepEqual(await lit('notebook-lit-passage'), [], 'Light off clears the row');
+        assert.equal(await page.locator('.pointer-light-ink').count(), 0, 'Light off releases the styled text');
         assert.deepEqual(faults, []);
         console.log('PASS', key);
       } catch (error) {
