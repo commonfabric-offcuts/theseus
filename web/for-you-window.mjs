@@ -50,6 +50,22 @@ function sameAskWait(previous, next) {
     previous.wait.ask_id === next?.wait?.ask_id &&
     previous.wait.revision === next?.wait?.revision);
 }
+
+function sameWaitTarget(previous, next) {
+  if (!previous || !next) return false;
+  if (previous.release || next.release) {
+    return Boolean(previous.release && next.release &&
+      previous.release.item === next.release.item &&
+      previous.release.number === next.release.number);
+  }
+  if (previous.wait?.ask_id || next.wait?.ask_id) {
+    return sameAskWait(previous, next);
+  }
+  return previous.cover_revision === next.cover_revision &&
+    previous.wait?.kind === next.wait?.kind &&
+    previous.wait?.message_id === next.wait?.message_id &&
+    previous.wait?.revision === next.wait?.revision;
+}
 const rowId = item => item.release
   ? `release:${item.release.item}`
   : item.root_id;
@@ -583,52 +599,61 @@ export class ForYouWindow {
   captureRowFocus(row) {
     const active = this.doc?.activeElement;
     if (!active || !row?.element.contains(active)) return null;
-    if (active === row.checkControl) return { kind: 'check' };
-    if (active === row.replyButton) return { kind: 'reply' };
+    if (active === row.checkControl) return { kind: 'check', item: row.item };
+    if (active === row.replyButton) return { kind: 'reply', item: row.item };
     if (active.classList?.contains('cover-answer') && active.dataset?.answer)
-      return { kind: 'cover-answer', answer: active.dataset.answer };
+      return { kind: 'cover-answer', answer: active.dataset.answer, item: row.item };
     const choices = optionChipsOf(row.element);
     const choiceIndex = choices.indexOf(active);
-    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title };
+    if (choiceIndex >= 0) return { kind: 'choice', index: choiceIndex, title: active.title, item: row.item };
     for (const cls of [
       'cover-accept', 'cover-answer-retry', 'ask-choice-retry', 'ask-choice-close',
-      'ask-choice-reopen', 'for-you-dossier', 'for-you-pop', 'for-you-dismiss',
+      'ask-choice-reopen', 'for-you-dismiss',
     ]) {
-      if (active.classList?.contains(cls)) return { kind: 'class', cls };
+      if (active.classList?.contains(cls)) return { kind: 'committing-class', cls, item: row.item };
     }
-    const links = [...row.element.querySelectorAll('a')];
-    const linkIndex = links.indexOf(active);
-    if (linkIndex >= 0) return { kind: 'link', index: linkIndex, href: active.href || active.getAttribute?.('href') };
-    const buttons = [...row.element.querySelectorAll('button')];
-    const buttonIndex = buttons.indexOf(active);
-    if (buttonIndex >= 0) return { kind: 'button', index: buttonIndex };
-    return { kind: 'row' };
+    if (active.classList?.contains('for-you-dossier')) return { kind: 'dossier', item: row.item };
+    if (active.classList?.contains('for-you-pop')) return { kind: 'pop', item: row.item };
+    if (active.localName === 'a' || active.tagName === 'A') {
+      const href = active.getAttribute?.('href') || active.href;
+      return href ? { kind: 'link', href, item: row.item } : { kind: 'dossier', item: row.item };
+    }
+    return { kind: 'dossier', item: row.item };
   }
 
   restoreRowFocus(row, saved) {
     if (!row || !saved) return;
+    const sameWait = sameWaitTarget(saved.item, row.item);
     let target = null;
-    if (saved.kind === 'check') {
-      target = row.checkControl;
-    } else if (saved.kind === 'reply') {
-      target = row.replyButton;
-    } else if (saved.kind === 'cover-answer') {
-      target = [...row.element.querySelectorAll('button.cover-answer')]
-        .find(btn => btn.dataset?.answer === saved.answer) ?? null;
-    } else if (saved.kind === 'choice') {
-      const choices = optionChipsOf(row.element);
-      target = choices[saved.index] ?? choices.find(chip => chip.title === saved.title) ?? null;
-    } else if (saved.kind === 'class') {
-      target = row.element.querySelector('.' + saved.cls);
-    } else if (saved.kind === 'link') {
-      const links = [...row.element.querySelectorAll('a')];
-      target = (saved.href ? links.find(el => (el.href || el.getAttribute?.('href')) === saved.href) : null) ??
-        links[saved.index] ?? null;
-    } else if (saved.kind === 'button') {
-      target = [...row.element.querySelectorAll('button')][saved.index] ?? null;
+    if (sameWait) {
+      if (saved.kind === 'check') {
+        target = row.checkControl;
+      } else if (saved.kind === 'reply') {
+        target = row.replyButton;
+      } else if (saved.kind === 'cover-answer') {
+        target = [...row.element.querySelectorAll('button.cover-answer')]
+          .find(btn => btn.dataset?.answer === saved.answer) ?? null;
+      } else if (saved.kind === 'choice') {
+        const choices = optionChipsOf(row.element);
+        const exact = choices[saved.index];
+        target = exact && exact.title === saved.title
+          ? exact
+          : choices.find(chip => chip.title === saved.title) ?? null;
+      } else if (saved.kind === 'committing-class') {
+        target = row.element.querySelector('.' + saved.cls);
+      }
+    }
+    if (saved.kind === 'dossier') {
+      target = row.element.querySelector('.for-you-dossier');
+    } else if (saved.kind === 'pop' && sameWait) {
+      target = row.element.querySelector('.for-you-pop');
+    } else if (saved.kind === 'link' && saved.href) {
+      target = [...row.element.querySelectorAll('a')]
+        .find(el => !el.classList?.contains('for-you-dossier') &&
+          (el.getAttribute?.('href') || el.href) === saved.href) ?? null;
     }
     if (target?.disabled) target = null;
-    (target ?? row.replyButton ?? row.element.querySelector('.for-you-dossier') ??
+    (target ?? row.element.querySelector('.for-you-dossier') ??
       (this.sheet?.open ? this.sheetTitle : this.frame?.title))?.focus({ preventScroll: true });
   }
 

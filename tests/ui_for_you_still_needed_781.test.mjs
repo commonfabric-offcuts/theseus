@@ -520,6 +520,92 @@ test('781: age-boundary redraws at 4h and 24h preserve focused Reply…, answer 
     assert.equal(ops.length, 2);
     assert.notEqual(ops[1], ops[0], 'edited Ask revision mints a new operation_id');
   }
+
+  // 5. Replacement Ask or edited Ask revision in the same dossier never transfers committing focus; links match by destination
+  {
+    const firstAsk = {
+      ...mkChoice('a-old-ask', BASE_NOW - 10 * 60 * 1000),
+      root_id: 'root-shared-dossier',
+      wait: {
+        ...mkChoice('a-old-ask', BASE_NOW - 10 * 60 * 1000).wait,
+        options: ['Hold', 'Approve'],
+        default: 'Hold',
+        text: 'Check https://example.test/one and https://example.test/two',
+      },
+    };
+    const env = setupEnv([firstAsk]);
+    t.after(() => env.fy.dispose());
+    await env.fy.load();
+    env.fy.frame.state.folded = false;
+    env.fy.paint();
+
+    // Focus "Hold" (index 0) on firstAsk, then deliver a newer Ask in the same dossier with ["Approve", "Hold"]
+    const firstChoices = [...env.fy.rows.get('root-shared-dossier').element.querySelectorAll('.ask-choice-group button.ask-choice-chip')]
+      .filter(c => !c.classList.contains('ask-choice-other') && !c.classList.contains('for-you-still-needed'));
+    assert.equal(firstChoices[0].title, 'Hold');
+    firstChoices[0].focus();
+    assert.equal(env.doc.activeElement, firstChoices[0]);
+
+    const newerAsk = {
+      ...firstAsk,
+      wait: {
+        ...firstAsk.wait,
+        ask_id: 'a-newer-ask',
+        message_id: 'a-newer-ask',
+        options: ['Approve', 'Hold'],
+        default: 'Approve',
+        text: 'Check https://example.test/zero and https://example.test/two',
+      },
+    };
+    env.setAnswer({ count: 1, next_cursor: null, items: [newerAsk] });
+    await env.fy.load();
+    const updatedRow = env.fy.rows.get('root-shared-dossier');
+    assert.equal(
+      env.doc.activeElement,
+      updatedRow.element.querySelector('.for-you-dossier'),
+      'newer Ask in same dossier focuses stable dossier link instead of new choice or Reply…'
+    );
+
+    // Focus inline link https://example.test/two (index 1) -> update row keeping /two at index 0 -> matches by destination!
+    const linksBefore = [...updatedRow.element.querySelectorAll('a')].filter(a => !a.classList.contains('for-you-dossier'));
+    const linkTwo = linksBefore.find(a => (a.getAttribute('href') || a.href) === 'https://example.test/two');
+    assert.ok(linkTwo);
+    linkTwo.focus();
+
+    const reorderedLinksAsk = {
+      ...newerAsk,
+      wait: {
+        ...newerAsk.wait,
+        revision: 2,
+        text: 'Now only https://example.test/two remains',
+      },
+    };
+    env.setAnswer({ count: 1, next_cursor: null, items: [reorderedLinksAsk] });
+    await env.fy.load();
+    const rowAfterReorder = env.fy.rows.get('root-shared-dossier');
+    assert.equal(
+      env.doc.activeElement?.getAttribute?.('href') || env.doc.activeElement?.href,
+      'https://example.test/two',
+      'inline link matches by destination href even at a new position'
+    );
+
+    // When that link destination disappears, focus falls back to stable .for-you-dossier
+    const noLinkAsk = {
+      ...reorderedLinksAsk,
+      wait: {
+        ...reorderedLinksAsk.wait,
+        revision: 3,
+        text: 'No links remain here',
+      },
+    };
+    env.setAnswer({ count: 1, next_cursor: null, items: [noLinkAsk] });
+    await env.fy.load();
+    assert.equal(
+      env.doc.activeElement,
+      env.fy.rows.get('root-shared-dossier').element.querySelector('.for-you-dossier'),
+      'removed link falls back to stable dossier link instead of positional link'
+    );
+  }
 });
 
 

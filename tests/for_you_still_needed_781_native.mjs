@@ -347,6 +347,39 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
       await r.waitFor({ state: 'detached' });
     }
 
+    // 7d. Newer Ask arriving in the same dossier with reversed options [Approve, Hold] moves focus to stable .for-you-dossier, NOT "Approve"!
+    {
+      const { root } = await control({
+        method: 'for-you-still-needed-781-boundary',
+        edge: '4h',
+        lead_ms: 60_000,
+        options: ['Hold', 'Approve'],
+        text: `Initial dossier Ask (${label})?`,
+      });
+      const r = row(root);
+      await r.waitFor({ state: 'visible' });
+      const holdFirst = r.getByRole('button', { name: /Hold/ });
+      await holdFirst.focus();
+      assert.equal(await holdFirst.evaluate(el => document.activeElement === el), true);
+
+      await control({
+        method: 'for-you-still-needed-781-replace-ask',
+        root,
+        options: ['Approve', 'Hold'],
+        text: `Replacement dossier Ask (${label})?`,
+      });
+      await r.getByText(`Replacement dossier Ask (${label})?`).waitFor();
+      assert.equal(
+        await r.locator('a.for-you-dossier').evaluate(el => document.activeElement === el),
+        true,
+        `${label}: replacement Ask in same dossier focuses stable dossier navigation link, never committing choice`
+      );
+      await press(r.getByRole('button', { name: /Approve/ }));
+      await r.locator('.agent-card-wait-source').filter({ hasText: `Initial dossier Ask (${label})?` }).waitFor();
+      await press(r.getByRole('button', { name: /Hold/ }));
+      await r.waitFor({ state: 'detached' });
+    }
+
     assert.deepEqual(pageErrors, []);
     reports.push({
       label,

@@ -47,7 +47,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     if (phone) {
       let replyReveal = null;
       const chip = page.locator('.phone-header-controls .for-you-chip');
-      await page.getByRole('button', { name: 'For you · 5', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
       assert.equal(await panel.count(), 0, 'touch uses the sheet even above 760 pixels');
       const chipBox = await chip.boundingBox();
@@ -185,12 +185,12 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
         .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
       await answer(go, /Go ahead/, 'For you · 4');
-      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'For you · 3', exact: true }).waitFor();
       await page.screenshot({ path: join(output, label + '-four.png') });
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');
-      await answer(other, /First/, 'For you · 1');
-      await answer(distant.root, /Hide this dossier/, 'For you');
+      await answer(distant.root, /Accept/, 'For you · 1');
+      await answer(other, /Ask if still needed|Still needed\?/, 'For you');
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'For you · 1', exact: true }).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();

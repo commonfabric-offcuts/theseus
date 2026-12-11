@@ -953,6 +953,19 @@ def main():
                                                "default": options[0] if options else None,
                                                "reason": None if options else "This asks for a go-ahead."}]})
                     answer = {"root": ask_id}
+                elif request["method"] == "for-you-still-needed-781-replace-ask":
+                    now = int(time.time() * 1000)
+                    root = request["root"]
+                    text = request["text"]
+                    options = request["options"]
+                    cover_rev = case.store.view("agent-b", "dossier_cover", {"message_id": root})["cover_revision"]
+                    reply_id = case.post(text, ms=now, actor="agent-b", reply_to=root,
+                                         reply_without_quote="Follow-up Ask in the same dossier.",
+                                         addressees=["owner"], intent="ask",
+                                         ask_wait={"root_id": root, "cover_revision": cover_rev,
+                                             "questions": [{"actor_id": "owner", "text": text, "options": options,
+                                                 "default": options[0], "reason": None}]})
+                    answer = {"ask_id": reply_id}
                 else:
                     raise ValueError(request)
                 print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
