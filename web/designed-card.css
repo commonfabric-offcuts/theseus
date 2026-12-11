@@ -39,6 +39,19 @@
   border-radius: .45rem;
   overflow: clip;
 }
+.designed-card [data-designed-words] a {
+  font: 500 .9rem/1.35 ui-sans-serif, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  text-transform: none;
+}
+.design-story-link {
+  display: block;
+  justify-self: start;
+  max-inline-size: 100%;
+  color: var(--design-accent);
+  font: 600 .8rem/1.35 ui-sans-serif, system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
 #messages .designed-card-toggle {
   margin-block: .3rem;
   padding: 0;
@@ -304,18 +317,15 @@
   font: 700 clamp(1.05rem, 3.5cqi, 1.55rem)/1.25 system-ui, sans-serif;
 }
 
-.design-poster .design-family-copy a {
-  display: inline-block;
-  max-inline-size: 100%;
+.design-poster-link {
   padding: .25em .55em;
   border: 1px solid currentColor;
   color: var(--design-ink);
-  font-size: .72em;
   text-decoration: none;
 }
 
-.design-poster .design-family-copy a:hover,
-.design-poster .design-family-copy a:focus-visible { text-decoration: underline; }
+.design-poster-link:hover,
+.design-poster-link:focus-visible { text-decoration: underline; }
 
 .design-clipping {
   display: grid;
@@ -389,6 +399,15 @@
 .design-clipping:not(:has(.design-family-photo)) .design-family-copy {
   grid-column: 1 / -1;
   margin: 0;
+}
+.design-clipping-link {
+  grid-column: 1 / -1;
+  margin-block-start: .95rem;
+  padding: .24rem .55rem;
+  background: #fff2ac;
+  color: #752726;
+  border: 1px solid currentColor;
+  border-radius: .18rem;
 }
 
 .design-clipping-stamp {
@@ -465,6 +484,8 @@
 }
 
 .design-editorial .design-family-copy a { color: var(--design-ink); }
+.design-editorial-text { min-inline-size: 0; }
+.design-editorial-link { margin-block-start: .55rem; }
 
 .design-family-copy :is(code, pre, .md-pre, .md-fence, .md-table, .md-cell, button) {
   background: var(--paper);
