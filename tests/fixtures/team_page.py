@@ -454,27 +454,30 @@ def main():
                     case.topic(notes, "Release records")
                     case.committed(case.on(ships_in_releases=True))
                     root = case.post("The field guide is live", ms=now)
-                    source = case.post("The printed guide is available.", ms=now + 1, actor="agent-a",
-                        reply_to=root, reply_without_quote="This is the release notice.")
                     item = case.add("Ship the field guide", size="small", sources=[{"message_id": root}])
+                    item_payload = request.get("item_payload", False)
+                    subjects = {"subjects": [{"kind": "item", "ref": item}]} if item_payload else {}
+                    source = case.post("The printed guide is available.", ms=now + 1, actor="agent-a",
+                        reply_to=root, reply_without_quote="This delivery concerns the field guide.", **subjects)
                     card = case.committed(case.command("release_card.create", {
                         "payload": release_card(commit="%040x" % 9),
                         "divergence_reason": "A separate synthetic release record.",
                     }, {"topic_id": notes}))["message_id"]
+                    delivery_link = "https://example.test/field-guide" if item_payload else "?topic=" + notes + "&message=" + card
+                    case.committed(case.command("stack.cover", {"nature": "Release",
+                        "stands": "The printed guide is available.",
+                        "payload": {"text": "Print edition in Release 9", "message_id": source,
+                                    "link": delivery_link, "kind": "decision" if item_payload else "release"}},
+                        {"message_id": root}, {"cover_revision": 0}, actor="agent-a"))
+                    if request.get("accepted"):
+                        case.committed(case.command("message.thumb", {"thumbed": True},
+                                       {"message_id": source}, {"thumb_revision": 0}))
                     case.store.record_release({"release": 9, "commit": "%040x" % 9, "items": [item],
                         "deployed_at": datetime.now(timezone.utc).isoformat(), "source": "deploy"})
                     case.committed(case.command("release_card.update",
                         {"payload": release_card(commit="%040x" % 9, state="live")},
                         {"message_id": card}, {"message_revision": 1}))
-                    case.committed(case.command("stack.cover", {"nature": "Release",
-                        "stands": "The printed guide is available.",
-                        "payload": {"text": "Print edition in Release 9", "message_id": source,
-                                    "link": "?topic=" + notes + "&message=" + card, "kind": "release"}},
-                        {"message_id": root}, {"cover_revision": 0}, actor="agent-a"))
-                    if request.get("accepted"):
-                        case.committed(case.command("message.thumb", {"thumbed": True},
-                                       {"message_id": source}, {"thumb_revision": 0}))
-                    answer = {"root": root, "card": card, "release_topic": notes}
+                    answer = {"root": root, "card": card, "release_topic": notes, "delivery_link": delivery_link}
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")

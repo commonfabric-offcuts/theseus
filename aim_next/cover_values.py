@@ -398,11 +398,11 @@ def payload_wait(wait, payload, root, owner):
             and (wait.get("message_id") or root) == payload["message_id"])
 
 
-def pending_preview(payload):
-    return payload is not None and payload["kind"] in ("preview", "page") and not payload.get("done")
+def item_shipment_payload(payload):
+    return payload is not None and payload["kind"] != "release"
 
 
-def shown_live_preview(cover, authored_waits, root, done):
+def shown_item_shipment(cover, authored_waits, root, shipment):
     payload, owner = cover["payload"], cover["owner"]
     waiting, indices = [], []
     positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))
@@ -410,7 +410,12 @@ def shown_live_preview(cover, authored_waits, root, done):
         if not payload_wait(authored_waits[index], payload, root, owner):
             waiting.append(wait)
             indices.append(index)
-    projected = dict(cover, payload=dict(payload, done=done), waiting=waiting)
+    delivery = {key: value for key, value in payload.items() if key != "choice_context"}
+    if delivery.get("done"):
+        delivery["shipment"] = shipment
+    else:
+        delivery["done"] = shipment
+    projected = dict(cover, payload=delivery, waiting=waiting)
     if len(waiting) != len(cover["waiting"]):
         projected["quote_wait_indices"] = indices
     return projected

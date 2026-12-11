@@ -1,4 +1,4 @@
-import { pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
+import { payloadShipment, pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
@@ -6559,7 +6559,7 @@ function projectOpenDossierWait(row) {
   if (!answered || needsAcceptance || own.some(wait => !waitingAnswered(document, wait)) ||
       pending.some(ask => ask.actor_id === bootstrap.actor && (!root(ask) || root(ask) === row.root_id))) return row;
   const stage = waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
-    : payload?.kind === 'release' ? releasePayloadStage(payload)
+    : payload?.kind === 'release' || payloadShipment(payload) ? releasePayloadStage(payload)
     : payload ? (payload.done ? 'Accepted' : 'Delivered') : cover?.sections ? 'Working' : 'Open';
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }
@@ -8499,10 +8499,9 @@ async function initialize() {
     answer: (item, answer) => act(reactions.answer(item, answer, cardSaid('message.answer', item, { answer }, 'reaction:' + item.id))),
     more: openMessageMore, copy: copyMessage,
     expand: (card, item) => cardScroll.expand(card, item),
-    // The bar's Show full message and Fold (item 473), as ⋯ offers them.
-    clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)), showFull: (card, item) => run(() => cardScroll.showFull(card, item)),
-    foldState: item => (stackFeed && !topicUnavailable ? stackFeed.foldState(item) : null),
-    fold: item => { stackFeed?.toggleFold(item); if (menu?.lit) menu.paintBar(); } });
+    // The reaction row's Show all uses the same whole-message action as ⋯.
+    clipped: (card, item) => Boolean(cardScroll?.clipped(card, item)),
+    showFull: (card, item) => run(() => cardScroll.showFull(card, item)) });
   // The Reader's 👍 is a reply of one thumb, whether the reply is its quiet
   // line or being written: once Core holds it the Reader closes, as after
   // Send, keeping what the reply holds. Refused, or taken back, it stays.
@@ -8817,6 +8816,7 @@ async function initialize() {
   if (retired) return;
   document.body.dataset.ready = 'true';
   const forYouMedia = watchForYouViewport();
+  if (messageWindows) menu.paint();
   if (messageWindows || forYouMedia?.matches) {
     const restore = () => run(async () => {
       void run(openForYouWindow);

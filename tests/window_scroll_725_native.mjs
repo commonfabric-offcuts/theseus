@@ -133,7 +133,7 @@ try {
 
     const card = page.locator(`#messages .message-card[data-id="${short}"]`);
     await card.locator(':scope > .message-author').hover();
-    await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+    await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
     const shortWindow = page.locator(`[data-window-message="${short}"]`);
     await shortWindow.waitFor();
     await page.evaluate(() => scrollTo(0, 140));

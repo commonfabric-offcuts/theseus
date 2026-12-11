@@ -57,7 +57,7 @@ try {
         {
           kind: 'message',
           source: page.locator(`#messages .message-card[data-id="${message}"]`),
-          open: page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }),
+          open: page.locator(`#messages .message-card[data-id="${message}"]`).getByRole('button', { name: 'Pop out message', exact: true }),
           panel: page.locator(`.message-window[data-window-message="${message}"]`),
         },
         {

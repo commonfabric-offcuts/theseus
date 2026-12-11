@@ -98,7 +98,7 @@ try {
     if (mode === 'windows' && goAhead) {
       const card = page.locator(`#messages .message-card[data-id="${id}"]`);
       await card.locator('.message-author').hover();
-      await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+      await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
       button = page.locator(`[data-window-message="${id}"]`).getByRole('button', { name: label, exact: true });
     }
     try { await button.waitFor(); }

@@ -131,7 +131,7 @@ def sources_by_root(db, actor, topic, requested, roots):
     return grouped
 
 
-def preview_releases(db, actor, requested, roots):
+def payload_releases(db, actor, requested, roots):
     """Find the first verified shipment for {topic: {root: pending payload}}."""
     if not requested:
         return {}
@@ -151,18 +151,37 @@ def preview_releases(db, actor, requested, roots):
     workspace = pipeline["workspace_id"]
     params = {"workspace": workspace, "actor": actor, "topics": json.dumps(list(requested)),
               "payloads": json.dumps(list(by_message))}
+    members = {}
+    rows = db.execute(
+        "SELECT p.topic_id,p.id,m.number FROM pipeline_pieces p "
+        "LEFT JOIN pipeline_piece_members m ON m.piece_id=p.id "
+        "AND (m.left_ms IS NULL OR m.left_reason='combined' OR (m.left_reason='returned' "
+        "AND EXISTS(SELECT 1 FROM source_cover_releases s WHERE s.item=m.number))) "
+        "WHERE p.workspace_id=:workspace AND p.kind='piece' "
+        "AND p.topic_id IN (SELECT value FROM json_each(:topics))",
+        params)
+    for row in rows:
+        # An empty piece still prevents matching the old topic as an outside
+        # item subject after the work moves elsewhere.
+        groups = members.setdefault(row["topic_id"], {})
+        if row["number"] is not None:
+            groups.setdefault(row["id"], []).append(row["number"])
+
     # Include unshipped items when deciding whether a dossier has a unique
     # source. Looking only at shipped rows would make the first shipment win.
+    preview_topics = [topic for topic, group in requested.items() if topic not in members
+                      and any(payload.get("kind") in ("preview", "page") for payload in group.values())]
     rows = db.execute(
         "SELECT m.id,m.topic_id,s.number FROM pipeline_item_sources s INDEXED BY source_cover_topics "
         "CROSS JOIN messages m ON m.id=s.message_id WHERE s.workspace_id=:workspace AND s.message_id IS NOT NULL "
         "AND m.topic_id IN (SELECT value FROM json_each(:topics)) AND " + VISIBLE,
-        params).fetchall()
+        dict(params, topics=json.dumps(preview_topics))).fetchall() if preview_topics else []
     roots.prefetch(row["id"] for row in rows)
     linked, direct = {}, {}
     for row in rows:
         for root in by_message.get(row["id"], ()):
-            direct.setdefault(root, set()).add(row["number"])
+            if payloads[root].get("kind") in ("preview", "page"):
+                direct.setdefault(root, set()).add(row["number"])
         root = roots.root(row["id"])
         if root in requested[row["topic_id"]]:
             linked.setdefault(root, set()).add(row["number"])
@@ -178,31 +197,55 @@ def preview_releases(db, actor, requested, roots):
             direct.setdefault(root, set()).add(int(subject["ref"]))
 
     matches = []
-    for root, payload in payloads.items():
-        numbers = direct.get(root)
-        if numbers is None:
-            numbers = linked.get(root, ())
-            if len(numbers) != 1:
+    for topic, group in requested.items():
+        for root, payload in group.items():
+            if topic in members:
+                for numbers in members[topic].values():
+                    matches.append(dict(root=root, message=payload["message_id"], numbers=numbers, piece=True))
                 continue
-        matches.append(dict(root=root, message=payload["message_id"], numbers=sorted(numbers)))
+            numbers = direct.get(root)
+            if numbers is None and payload.get("kind") in ("preview", "page"):
+                candidates = linked.get(root, ())
+                if len(candidates) == 1:
+                    numbers = candidates
+            if numbers:
+                matches.append(dict(root=root, message=payload["message_id"], numbers=sorted(numbers), piece=False))
     if not matches:
         return {}
 
-    # A cover can pin its payload after release. The payload message, rather
-    # than the first cover revision that pinned it, sets the lower time bound.
+    # A piece settles on its final member's first shipment. Earlier members
+    # may have shipped before the payload, and the cover can pin it afterward.
     rows = db.execute(
-        "SELECT json_extract(request.value,'$.root') AS root,s.item,s.release "
+        "SELECT request.key AS match,s.item,s.release,r.deployed_ms,m.sent_ms "
         "FROM json_each(:matches) request "
         "CROSS JOIN messages m ON m.id=json_extract(request.value,'$.message') "
         "CROSS JOIN json_each(json_extract(request.value,'$.numbers')) item "
         "CROSS JOIN source_cover_releases s ON s.item=item.value JOIN releases r ON r.number=s.release "
-        "WHERE r.deployed_ms>=m.sent_ms AND " + VISIBLE + " ORDER BY r.deployed_ms,s.release,s.item",
+        "WHERE (json_extract(request.value,'$.piece') OR r.deployed_ms>=m.sent_ms) "
+        "AND " + VISIBLE + " ORDER BY r.deployed_ms,s.release,s.item",
         {"matches": json.dumps(matches), "actor": actor})
-    shipped = {}
+    first = {}
+    sent = {}
     for row in rows:
-        shipped.setdefault(row["root"], {"how": "release", "release": row["release"],
-                                         "workspace_id": workspace, "item": row["item"]})
-    return shipped
+        sent[row["match"]] = row["sent_ms"]
+        first.setdefault(row["match"], {}).setdefault(row["item"],
+                                                       (row["deployed_ms"], row["release"], row["item"]))
+    shipped = {}
+    for index, items in first.items():
+        match = matches[index]
+        if match["piece"]:
+            if len(items) != len(match["numbers"]):
+                continue
+            shipment = max(items.values())
+            if shipment[0] < sent[index]:
+                continue
+        else:
+            shipment = min(items.values())
+        root = match["root"]
+        if root not in shipped or shipment < shipped[root]:
+            shipped[root] = shipment
+    return {root: {"how": "release", "release": release, "workspace_id": workspace, "item": item}
+            for root, (_, release, item) in shipped.items()}
 
 
 def release_payload_shipment(db, actor, payload):
@@ -436,17 +479,27 @@ def notify(store, db, workspace, record, access_reader=None, source_messages=Non
         query += " GROUP BY m.topic_id,m.author_id,m.private_to"
     rows = db.execute(query, values).fetchall()
     if release_subjects:
-        # An item subject can settle a preview in a different topic from
-        # every recorded source. Shipping mode changes can reopen that wait.
+        # A shipment also settles piece-topic and explicit item-subject
+        # payloads with no recorded pipeline source. Refresh only pinned covers.
         subject_key = " AND s.ref=?" if isinstance(record, int) else ""
         rows += db.execute(
             "SELECT DISTINCT m.id,m.topic_id,m.author_id,m.private_to FROM message_subjects s INDEXED BY subject_ref "
             "JOIN messages m ON m.id=s.message_id WHERE s.workspace_id=? AND s.kind='item'" + subject_key +
             " AND EXISTS(SELECT 1 FROM message_acts a INDEXED BY cover_payloads "
             "WHERE a.kind='cover' AND a.owner='' AND json_extract(a.value,'$.payload.message_id')=+m.id "
-            "AND json_extract(a.value,'$.payload.kind') IN ('preview','page') AND json_extract(a.value,'$.payload.done') IS NULL "
+            "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
             "AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner=''))",
             (workspace, str(record)) if subject_key else (workspace,)).fetchall()
+        item_key = " AND member.number=?" if isinstance(record, int) else ""
+        rows += db.execute(
+            "WITH piece_topics AS (SELECT DISTINCT p.topic_id FROM pipeline_piece_members member "
+            "JOIN pipeline_pieces p ON p.id=member.piece_id WHERE member.workspace_id=? AND p.kind='piece'" + item_key + ") "
+            "SELECT DISTINCT m.id,m.topic_id,m.author_id,m.private_to FROM piece_topics p "
+            "CROSS JOIN message_acts a INDEXED BY topic_acts ON a.topic_id=p.topic_id "
+            "JOIN messages m ON m.id=json_extract(a.value,'$.payload.message_id') "
+            "WHERE a.kind='cover' AND a.owner='' AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
+            "AND a.revision=(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind='cover' AND b.owner='')",
+            (workspace, record) if item_key else (workspace,)).fetchall()
     # Coalesced refresh notices can stand for more than one dossier. Use the
     # source keys before coalescing to update the counts of all affected roots.
     if rows:

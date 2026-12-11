@@ -55,8 +55,12 @@ try {
     await page.goto(origin + '/?topic=t1');
     const card = id => page.locator(`.message-card[data-id="${id}"]`);
     for (const id of ids) await card(id).waitFor();
-    // Fold four real dossier messages with the message bar's native controls.
-    for (const id of ids.slice(1)) { await card(id).hover(); await page.locator('.message-bar [data-act="fold"]').click(); }
+    // Fold four real dossier messages with the message menu.
+    for (const id of ids.slice(1)) {
+      await card(id).hover();
+      await page.getByRole('button', { name: 'More for this message', exact: true }).click();
+      await page.getByRole('menuitem', { name: 'Fold', exact: true }).click();
+    }
     const sourceId = index === 0 ? ids[2] : ids[0], sourceCard = card(sourceId);
     if (index === 0) await sourceCard.locator(':scope > .message-folded').click();
     const foldedBefore = await page.locator(`[data-stack="${ids[0]}"] .message-card[data-folded="true"]`).count();

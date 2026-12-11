@@ -52,7 +52,7 @@ try {
       const title = panel => panel.locator('.message-window-title');
       const pop = async id => {
         await message(id).hover();
-        await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        await message(id).getByRole('button', { name: 'Pop out message', exact: true }).click();
         await popup(id).waitFor();
       };
       const rail = id => page.locator(`#outline a[data-topic-id="${id}"]:visible`);
