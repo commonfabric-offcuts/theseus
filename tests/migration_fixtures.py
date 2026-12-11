@@ -707,7 +707,8 @@ def everything(path):
             if table == "metadata" or table in derived:
                 continue
             columns = [row[1] for row in db.execute("PRAGMA table_info(" + table + ")")
-                       if row[1] != "list_position" and (table, row[1]) != ("operations", "recorded_ms")]
+                       if row[1] != "list_position"
+                       and (table, row[1]) not in {("operations", "recorded_ms"), ("deliveries", "unjoined_for_reader")}]
             rows[table] = sorted(db.execute("SELECT " + ",".join(columns) + " FROM " + table).fetchall(), key=repr)
         return rows
 
@@ -738,6 +739,17 @@ def current_legacy_rows(path):
         release_items = db.execute("SELECT number,items FROM releases").fetchall()
         expected_carriers = db.execute("SELECT s.media_id,m.topic_id,m.id FROM attachment_sources s "
                                        "JOIN messages m ON m.id=s.source_id WHERE s.source_kind='message'").fetchall()
+        unscored_subscriptions = db.execute(
+            "SELECT count(*) FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
+            "JOIN actors a ON a.id=g.recipient_id "
+            "WHERE g.kind='subscription' AND a.kind='human' AND d.message_id IS NOT NULL "
+            "AND d.unjoined_for_reader NOT IN (0,1)").fetchone()[0]
+        scored_other = db.execute(
+            "SELECT count(*) FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
+            "JOIN actors a ON a.id=g.recipient_id "
+            "WHERE NOT (g.kind='subscription' AND a.kind='human' AND d.message_id IS NOT NULL) "
+            "AND d.unjoined_for_reader IS NOT NULL").fetchone()[0]
+    assert (unscored_subscriptions, scored_other) == (0, 0), "human subscription deliveries alone carry derived unjoined scores"
     assert rows.pop("message_file_carriers") == sorted(expected_carriers, key=repr), \
         "every original message attachment has its exact topic carrier"
     expected_links = {(item, number) for number, items in release_items for item in json.loads(items)}

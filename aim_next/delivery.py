@@ -72,6 +72,151 @@ DELIVERY_GROUP_TOPIC_UP += BETWEEN_OTHERS_SETTLE
 # A fresh instance has the column and the version-25 index and trigger.
 DELIVERY_TOPIC_FRESH = DELIVERY_TOPIC_SCHEMA[:1] + DELIVERY_GROUP_TOPIC_SCHEMA
 
+
+def _unjoined_for_reader(db, message_id, recipient):
+    """Whether message_id counts as directed-New for a person in an unjoined, unmoved topic they did not create."""
+    from .removal import unsent
+    from .stacks import JOIN_DEPTH
+    from .whispers import visible
+
+    message = db.execute(
+        "SELECT id,topic_id,author_id,reply_to,addressees,private_to FROM messages WHERE id=?",
+        (message_id,)).fetchone()
+    if message is None or message["author_id"] == recipient:
+        return 0
+    addressees = json.loads(message["addressees"])
+    if addressees and recipient in addressees:
+        return 1
+    parent_id = message["reply_to"]
+    parent = (db.execute(
+        "SELECT id,topic_id,author_id,reply_to,private_to FROM messages WHERE id=?",
+        (parent_id,)).fetchone() if parent_id else None)
+    if parent is not None and parent["author_id"] == recipient:
+        return 1
+    if addressees or parent is None or parent["reply_to"] is None:
+        return 0
+    topic_id = message["topic_id"]
+    if parent["topic_id"] != topic_id or not visible(parent, recipient) or unsent(db, parent["id"]):
+        return 0
+    at, seen = parent, {message_id, parent["id"]}
+    for _ in range(JOIN_DEPTH - 1):
+        next_id = at["reply_to"]
+        if next_id is None:
+            return 1 if at["author_id"] == recipient else 0
+        nxt = db.execute(
+            "SELECT id,topic_id,author_id,reply_to,private_to FROM messages WHERE id=?",
+            (next_id,)).fetchone()
+        if nxt is None or nxt["topic_id"] != topic_id or not visible(nxt, recipient) or unsent(db, nxt["id"]):
+            return 1 if at["author_id"] == recipient else 0
+        if nxt["id"] in seen:
+            return 0
+        seen.add(nxt["id"])
+        at = nxt
+    return 0
+
+
+def backfill_directed_deliveries(db):
+    """Populate unjoined_for_reader on human subscription message deliveries."""
+    from .stacks import JOIN_DEPTH
+    from .whispers import visible
+
+    rows = db.execute(
+        "SELECT d.seq,d.message_id,g.recipient_id "
+        "FROM delivery_groups g "
+        "JOIN actors a ON a.id=g.recipient_id "
+        "JOIN deliveries d ON d.group_id=g.id "
+        "WHERE g.kind='subscription' AND a.kind='human' AND d.message_id IS NOT NULL"
+    ).fetchall()
+    if not rows:
+        return
+    unsent_ids = {
+        row[0] for row in db.execute("SELECT message_id FROM message_removals WHERE kind='unsent'")
+    }
+    messages = {
+        row["id"]: row
+        for row in db.execute("SELECT id,topic_id,author_id,reply_to,addressees,private_to FROM messages")
+    }
+    parsed_addressees = {}
+    root_author_cache = {}
+
+    def root_author(recipient, start_parent, topic_id, child_id):
+        key = (recipient, start_parent["id"], topic_id)
+        if key in root_author_cache:
+            return root_author_cache[key]
+        at, seen, path = start_parent, {child_id, start_parent["id"]}, [key]
+        answer, cached = "", False
+        for _ in range(JOIN_DEPTH - 1):
+            next_id = at["reply_to"]
+            if next_id is None:
+                answer, cached = at["author_id"], True
+                break
+            nxt = messages.get(next_id)
+            if nxt is None or nxt["topic_id"] != topic_id or not visible(nxt, recipient) or nxt["id"] in unsent_ids:
+                answer, cached = at["author_id"], True
+                break
+            if nxt["id"] in seen:
+                answer, cached = "", True
+                break
+            nxt_key = (recipient, nxt["id"], topic_id)
+            if nxt_key in root_author_cache:
+                answer, cached = root_author_cache[nxt_key], True
+                break
+            seen.add(nxt["id"])
+            path.append(nxt_key)
+            at = nxt
+        if cached:
+            for item in path:
+                root_author_cache[item] = answer
+        return answer
+
+    updates = []
+    for row in rows:
+        mid, recipient = row["message_id"], row["recipient_id"]
+        message = messages.get(mid)
+        if message is None or message["author_id"] == recipient:
+            updates.append((0, row["seq"]))
+            continue
+        raw_addressees = message["addressees"]
+        if raw_addressees == "[]":
+            addressees = ()
+        else:
+            addressees = parsed_addressees.get(raw_addressees)
+            if addressees is None:
+                addressees = tuple(json.loads(raw_addressees))
+                parsed_addressees[raw_addressees] = addressees
+        if addressees and recipient in addressees:
+            updates.append((1, row["seq"]))
+            continue
+        parent_id = message["reply_to"]
+        parent = messages.get(parent_id) if parent_id else None
+        if parent is not None and parent["author_id"] == recipient:
+            updates.append((1, row["seq"]))
+            continue
+        if addressees or parent is None or parent["reply_to"] is None:
+            updates.append((0, row["seq"]))
+            continue
+        topic_id = message["topic_id"]
+        if parent["topic_id"] != topic_id or not visible(parent, recipient) or parent["id"] in unsent_ids:
+            updates.append((0, row["seq"]))
+            continue
+        updates.append((1 if root_author(recipient, parent, topic_id, mid) == recipient else 0, row["seq"]))
+    db.executemany("UPDATE deliveries SET unjoined_for_reader=? WHERE seq=?", updates)
+
+
+DIRECTED_DELIVERY_FRESH = [
+    "ALTER TABLE deliveries ADD COLUMN unjoined_for_reader INTEGER",
+    "CREATE INDEX pending_directed_group_deliveries ON deliveries(group_id,seq) WHERE state='pending' AND unjoined_for_reader=1",
+    "CREATE INDEX pending_unscored_group_deliveries ON deliveries(group_id) WHERE state='pending' AND unjoined_for_reader IS NULL",
+    "CREATE INDEX topic_join_acts ON message_acts(topic_id) WHERE kind='join'",
+]
+DIRECTED_DELIVERY_UP = [DIRECTED_DELIVERY_FRESH[0], backfill_directed_deliveries] + DIRECTED_DELIVERY_FRESH[1:]
+DIRECTED_DELIVERY_DOWN = (
+    "DROP INDEX topic_join_acts",
+    "DROP INDEX pending_unscored_group_deliveries",
+    "DROP INDEX pending_directed_group_deliveries",
+    "ALTER TABLE deliveries DROP COLUMN unjoined_for_reader",
+)
+
 # A message sent by name in an archived topic still waits in the attention view for
 # a recipient who has no list of the outcome's topics (neither its owner nor a
 # member: a participant from outside it, or someone who lost the topic), so there
@@ -170,16 +315,22 @@ class Delivery:
         # A message its author has open in Edit is holding (docs/message-edit.md): an agent's unsettled delivery of it
         # waits in the state 'held', counted nowhere, and its release counts it as an arrival. The one session row's
         # primary key answers whether it is holding.
+        need_kind = ((kind == "subscription" and message_id is not None)
+                     or (staged_retirement is None and message_id is not None and request_id is None and answer_id is None
+                         and not settled))
+        recipient_kind = db.execute("SELECT kind FROM actors WHERE id=?", (recipient,)).fetchone()[0] if need_kind else None
         held = (staged_retirement is None and message_id is not None and request_id is None and answer_id is None
-                and not settled and holding(db, message_id)
-                and db.execute("SELECT kind FROM actors WHERE id=?", (recipient,)).fetchone()[0] == "agent")
+                and not settled and recipient_kind == "agent" and holding(db, message_id))
         state = "acknowledged" if settled else "held" if held else "pending"
         if staged_retirement is not None:
             state = "retirement_held"
-        seq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,request_id,retraction_id,answer_id,retirement_id)"
-                         " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        unjoined_for_reader = (_unjoined_for_reader(db, message_id, recipient)
+                               if kind == "subscription" and message_id is not None and recipient_kind == "human"
+                               else None)
+        seq = db.execute("INSERT INTO deliveries(id,message_id,recipient_id,group_id,topic_id,state,revision,request_id,retraction_id,answer_id,retirement_id,unjoined_for_reader)"
+                         " VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                          (delivery_id, message_id, recipient, group, topic_id, state, revision, request_id, retraction_id,
-                          answer_id, staged_retirement)).lastrowid
+                          answer_id, staged_retirement, unjoined_for_reader)).lastrowid
         db.executemany("INSERT INTO delivery_reasons VALUES (?,?,?,?)", [(delivery_id, reason, topic_id, epoch) for reason, epoch in reasons.items()])
         if held:
             # Its release counts it and reads the recipient's schedule, so the schedule row exists from now (it counts nothing).
@@ -330,33 +481,52 @@ class Delivery:
             sent_to_reader = sent_to_person("g.recipient_id", creator="g.creator_id", parent="p",
                                            simple_ancestry=unjoined, starter_test=starter_test)
             exact = db.execute(
-                "WITH listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
-                " t.workspace_id,t.creator_id,EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_acts "
-                " WHERE a.topic_id=t.id AND a.kind='join') AS has_joins " + listeners + "), "
+                "WITH unsent_topics AS MATERIALIZED ("
+                " SELECT DISTINCT rm.topic_id FROM message_removals r"
+                " CROSS JOIN messages rm ON rm.id=r.message_id WHERE r.kind='unsent'), "
+                "moved_topics AS MATERIALIZED ("
+                " SELECT from_topic_id AS topic_id FROM dossier_moves"
+                " UNION SELECT topic_id FROM dossier_moves), "
+                "unscored_groups AS MATERIALIZED ("
+                " SELECT DISTINCT group_id FROM deliveries INDEXED BY pending_unscored_group_deliveries"
+                " WHERE state='pending' AND unjoined_for_reader IS NULL), "
+                "listeners AS MATERIALIZED (SELECT g.id,g.recipient_id,g.topic_id,g.pending_count,"
+                " t.workspace_id,t.creator_id,EXISTS (SELECT 1 FROM message_acts a INDEXED BY topic_join_acts "
+                " WHERE a.topic_id=t.id AND a.kind='join') AS has_joins,"
+                " (t.id IN (SELECT topic_id FROM unsent_topics)"
+                "  OR t.id IN (SELECT topic_id FROM moved_topics)"
+                "  OR g.id IN (SELECT group_id FROM unscored_groups)"
+                " ) AS needs_live_ancestry " + listeners + "), "
                 "qualified AS MATERIALIZED ("
                 " SELECT g.topic_id,g.workspace_id,m.id," + sent_to_reader + " AS eligible "
                 " FROM listeners g CROSS JOIN deliveries d INDEXED BY pending_group_deliveries "
                 " ON d.group_id=g.id AND d.state='pending' CROSS JOIN messages m ON m.id=d.message_id "
-                " LEFT JOIN messages p ON p.id=m.reply_to WHERE g.creator_id<>g.recipient_id) "
+                " LEFT JOIN messages p ON p.id=m.reply_to"
+                " WHERE g.creator_id<>g.recipient_id AND (g.has_joins OR g.needs_live_ancestry)) "
                 "SELECT topic_id,workspace_id,sum(eligible) AS pending,"
                 " json_group_array(id) FILTER(WHERE eligible IS NULL) AS unresolved "
                 " FROM qualified GROUP BY topic_id "
-                "UNION ALL SELECT topic_id,workspace_id,sum(pending_count),'[]' FROM listeners "
-                "WHERE creator_id=recipient_id GROUP BY topic_id", (actor,) + values).fetchall()
-            unresolved = {row["topic_id"]: json.loads(row["unresolved"]) for row in exact}
-            roots = StackRoots(db, actor)
-            owned = dossiers_started_by(db, actor, [mid for ids in unresolved.values() for mid in ids], roots)
+                "UNION ALL SELECT g.topic_id,g.workspace_id,"
+                " sum(CASE WHEN g.creator_id=g.recipient_id THEN g.pending_count"
+                "          ELSE (SELECT count(*) FROM deliveries d INDEXED BY pending_directed_group_deliveries"
+                "                WHERE d.group_id=g.id AND d.state='pending' AND d.unjoined_for_reader=1) END),'[]' "
+                "FROM listeners g WHERE g.creator_id=g.recipient_id OR NOT (g.has_joins OR g.needs_live_ancestry) "
+                "GROUP BY g.topic_id", (actor,) + values).fetchall()
+            parsed = [(row, json.loads(row["unresolved"])) for row in exact]
+            all_unresolved = [mid for _, ids in parsed for mid in ids]
+            owned = dossiers_started_by(db, actor, all_unresolved, StackRoots(db, actor)) if all_unresolved else set()
             subscriptions = [
                 {"topic_id": row["topic_id"], "workspace_id": row["workspace_id"], "pending": pending}
-                for row in exact
-                if (pending := (row["pending"] or 0) + sum(mid in owned for mid in unresolved[row["topic_id"]]))
+                for row, ids in parsed
+                if (pending := (row["pending"] or 0) + sum(mid in owned for mid in ids))
             ]
         else:
             subscriptions = db.execute(
                 "SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending " + listeners +
                 " GROUP BY g.topic_id", (actor,) + values)
         for row in subscriptions:
-            counts[row["topic_id"]] = [row["pending"], 0, row["workspace_id"]]
+            entry = counts.setdefault(row["topic_id"], [0, 0, row["workspace_id"]])
+            entry[0] += row["pending"]
         for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "
                               "CROSS JOIN deliveries d INDEXED BY pending_group_deliveries ON d.group_id=g.id AND d.state='pending' "
                               "CROSS JOIN messages m ON m.id=d.message_id CROSS JOIN topics t ON t.id=m.topic_id "

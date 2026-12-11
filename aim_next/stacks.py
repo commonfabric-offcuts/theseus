@@ -703,7 +703,9 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
         if entry["oldest_unread"] is None or row["seq"] < entry["oldest_unread"]["seq"]:
             entry["oldest_unread"] = {key: row[key] for key in ("id", "seq", "sent_ms")}
 
-    for row in dossier_unread_rows(db, actor, topic_id, roots=roots):
+    eligible = list(dossier_unread_rows(db, actor, topic_id, roots=roots))
+    roots.prefetch([row["id"] for row in eligible])
+    for row in eligible:
         count(row)
     return result
 
@@ -712,15 +714,26 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
     """The eligible delivery and mark rows used by dossier unread counts."""
     human = human_reader(db, actor, {})
     if human:
-        eligibility = sent_to_person(":actor", creator="t.creator_id", parent="p",
-                                     simple_ancestry=":simple", starter_test="NULL")
         simple = not db.execute(
-            "SELECT 1 FROM message_acts INDEXED BY topic_acts WHERE topic_id=? AND kind='join' LIMIT 1",
+            "SELECT 1 FROM message_acts INDEXED BY topic_join_acts WHERE topic_id=? AND kind='join' LIMIT 1",
             (topic_id,)).fetchone()
+        fast = simple and not db.execute(
+            "SELECT 1 WHERE EXISTS (SELECT 1 FROM message_removals r CROSS JOIN messages rm ON rm.id=r.message_id "
+            "WHERE r.kind='unsent' AND rm.topic_id=?) "
+            "OR EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_from_topic WHERE from_topic_id=?) "
+            "OR EXISTS (SELECT 1 FROM dossier_moves INDEXED BY moves_to_topic WHERE topic_id=?)",
+            (topic_id, topic_id, topic_id)).fetchone()
+        fallback = sent_to_person(":actor", creator="t.creator_id", parent="p",
+                                  simple_ancestry=":simple", starter_test="NULL")
+        eligibility = (
+            "CASE WHEN t.creator_id=:actor THEN 1 "
+            "WHEN :fast AND d.unjoined_for_reader IS NOT NULL THEN d.unjoined_for_reader "
+            "ELSE " + fallback + " END"
+        )
         roots = StackRoots(db, actor) if roots is None else roots
         extra_joins = " CROSS JOIN topics t ON t.id=m.topic_id LEFT JOIN messages p ON p.id=m.reply_to"
     else:
-        eligibility, simple, extra_joins = "1", False, ""
+        eligibility, simple, fast, extra_joins = "1", False, False, ""
     for group in unread_groups(db, actor, topic_id):
         rows = db.execute(
             "SELECT m.id,m.seq,m.sent_ms,m.author_id," + eligibility + " AS eligible "
@@ -729,13 +742,13 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
             " WHERE d.group_id=:group AND d.topic_id=:topic AND d.state='pending' "
             "AND d.recipient_id=:actor AND d.answer_id IS NULL "
             "AND m.author_id<>:actor AND " + VISIBLE,
-            {"group": group, "topic": topic_id, "actor": actor, "simple": simple})
+            {"group": group, "topic": topic_id, "actor": actor, "simple": simple, "fast": fast})
         if not human:
             yield from rows
             continue
         rows = rows.fetchall()
         unresolved = [row["id"] for row in rows if row["eligible"] is None]
-        owned = dossiers_started_by(db, actor, unresolved, roots)
+        owned = dossiers_started_by(db, actor, unresolved, roots) if unresolved else set()
         yield from (row for row in rows if row["eligible"] or row["id"] in owned)
     yield from db.execute(
             "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM message_marks k INDEXED BY reader_marks "

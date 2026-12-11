@@ -388,6 +388,155 @@ class AttentionCase(AgentLoopCase):
             self.wait_on("owner", "w%d" % n, "t%d" % n)
         self.assertEqual(self.waiting_outcomes(workspace_id="w1"), {"count": 6, "here": True})
 
+    def test_directed_delivery_migration_backfills_and_steps_back_cleanly(self):
+        from aim_next.delivery import DIRECTED_DELIVERY_UP
+        from aim_next.migrations import STEPS, migrate
+        from tests.migration_fixtures import everything, fresh_schema, schema
+
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        previous, current = next(step[:2] for step in STEPS if step[2] is DIRECTED_DELIVERY_UP)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, previous)["schema_version"], previous)
+        before_layout = schema(self.path)
+
+        # Build legacy-shaped rows at the previous version by posting after re-upgrading, then stepping down and back up.
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
+        self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
+
+        def post(body, actor="agent-a", **args):
+            return self.committed(self.post(actor=actor, **post_fields(self, actor, dict(body=body, **args))))["message_id"]
+
+        quiet = post("Quiet broadcast")
+        mine = post("Reader dossier", actor=reader)
+        d1 = post("Depth 1", reply_to=mine)
+        d2 = post("Depth 2", reply_to=d1, actor="agent-b")
+        d3 = post("Depth 3", reply_to=d2)
+        d4 = post("Depth 4", reply_to=d3, actor="agent-b")
+        named = post("Named to reader", reply_to=quiet, addressees=[reader])
+
+        # Step down to previous, verify layout and retained records, then upgrade and verify backfill + fresh_schema parity.
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, previous)["schema_version"], previous)
+        self.assertEqual(schema(self.path), before_layout)
+        old_rows = everything(self.path)
+
+        self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
+        self.assertEqual(schema(self.path), fresh_schema(self.temp.name))
+        self.assertEqual(everything(self.path), old_rows)
+
+        scores = dict(self.sql(
+            "SELECT d.message_id,d.unjoined_for_reader FROM deliveries d "
+            "JOIN delivery_groups g ON g.id=d.group_id "
+            "WHERE g.recipient_id=? AND g.kind='subscription' AND d.message_id IN (?,?,?,?,?,?,?)",
+            (reader, quiet, mine, d1, d2, d3, d4, named)))
+        self.assertEqual(scores, {quiet: 0, d1: 1, d2: 1, d3: 1, d4: 1})
+        direct_scores = self.sql(
+            "SELECT d.unjoined_for_reader FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
+            "WHERE g.recipient_id=? AND g.kind='direct' AND d.message_id=?",
+            (reader, named))
+        self.assertEqual(direct_scores, [(None,)])
+
+        self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
+        self.assertEqual(self.counts(reader)[2], (5, 1))
+
+    def test_directed_counts_stay_exact_across_joins_splits_removals_moves_edits_and_unscored_rows(self):
+        reader = "other-reader"
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                    target={"workspace_id": "w1"}, expected={"workspace_revision": version}))
+        self.participation(reader, True)
+        self.participation("agent-b", True)
+
+        # Create t_reader (created by reader) and t_other2 (created by owner) so moves cross creator boundaries.
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "t-reader", "title": "Reader space",
+            "participants": ["owner", "agent-a", "agent-b"], "body": "Reader topic opening", "attachments": []
+        }, target={"opening_id": "o-reader"}, expected={"opening_revision": 0}, actor=reader))
+        self.committed(self.command("opening.publish", {}, target={"opening_id": "o-reader"},
+                                    expected={"opening_revision": 1}, actor=reader))
+        self.committed(self.command("opening.save", {
+            "workspace_id": "w1", "topic_id": "t-other2", "title": "Owner second space",
+            "participants": [reader, "agent-a", "agent-b"], "body": "Owner second opening", "attachments": []
+        }, target={"opening_id": "o-other2"}, expected={"opening_revision": 0}, actor="owner"))
+        self.committed(self.command("opening.publish", {}, target={"opening_id": "o-other2"},
+                                    expected={"opening_revision": 1}, actor="owner"))
+        self.committed(self.through(10**6, actor=reader, topic="t1"))
+        self.committed(self.through(10**6, actor=reader, topic="t-reader"))
+        self.committed(self.through(10**6, actor=reader, topic="t-other2"))
+        self.assertEqual(self.counts(reader)[2], (0, 0))
+
+        def post(body, actor="agent-a", topic="t1", **args):
+            fields = post_fields(self, actor, dict(body=body, topic=topic, **args))
+            fields.pop("topic", None)
+            return self.committed(self.post(topic=topic, actor=actor, **fields))["message_id"]
+
+        # 1. Unjoined fast path + raw-SQL unscored fallback in t1.
+        other_root = post("Someone else's dossier")
+        other_reply = post("Quiet reply in other dossier", reply_to=other_root, actor="agent-b")
+        my_root = post("Reader's own dossier", actor=reader)
+        r1 = post("Direct reply to reader", reply_to=my_root)
+        r2 = post("Depth 2 broadcast in reader dossier", reply_to=r1, actor="agent-b")
+        r3 = post("Depth 3 broadcast in reader dossier", reply_to=r2)
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+
+        # Raw-SQL NULL unjoined_for_reader triggers pending_unscored_group_deliveries fallback seamlessly.
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE deliveries SET unjoined_for_reader=NULL WHERE recipient_id=? AND message_id=?",
+                       (reader, r3))
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+        with sqlite3.connect(str(self.path)) as db:
+            db.execute("UPDATE deliveries SET unjoined_for_reader=1 WHERE recipient_id=? AND message_id=?",
+                       (reader, r3))
+
+        # 2. Joining someone else's quiet dossier into reader's dossier makes its pending messages count; splitting restores.
+        self.committed(self.command("stack.join", {"into": my_root}, target={"message_id": other_root},
+                                    actor="owner", expected={"join_revision": 0}))
+        self.assertEqual(self.counts(reader)[0]["t1"], (5, 0))
+        self.committed(self.command("stack.join", {"into": None}, target={"message_id": other_root},
+                                    actor="owner", expected={"join_revision": 1}))
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+
+        # 3. Unsend removes an unread human reply from counts; retract keeps surviving replies counted.
+        ephemeral = post("Owner reply before exposure", actor="owner", reply_to=my_root)
+        post("Quiet latest message so workspace_topics does not expose ephemeral")
+        self.assertEqual(self.counts(reader)[0]["t1"], (4, 0))
+        self.committed(self.command("message.unsend", {}, target={"message_id": ephemeral}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t1"], (3, 0))
+        seen_reply = post("Owner reply that gets a child reply", actor="owner", reply_to=my_root)
+        post("Agent reply under owner's reply before retraction", reply_to=seen_reply)
+        self.assertEqual(self.counts(reader)[0]["t1"], (5, 0))
+        self.committed(self.command("message.retract", {}, target={"message_id": seen_reply}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t1"], (4, 0))
+
+        # 4. Agent edit (_unread_again) re-opens directed deep reply r3, but NOT quiet other_reply.
+        self.committed(self.through(10**6, actor=reader, topic="t1"))
+        self.assertEqual(self.counts(reader)[2], (0, 0))
+        other_body = self.store.view("agent-b", "source", {"source_ref": {"kind": "message", "id": other_reply}})["body"]
+        self.committed(self.command("message.edit", {"body": other_body + " (edited)"},
+                                    target={"message_id": other_reply}, expected={"message_revision": 1}, actor="agent-b"))
+        self.assertEqual(self.counts(reader)[2], (0, 0))
+        r3_body = self.store.view("agent-a", "source", {"source_ref": {"kind": "message", "id": r3}})["body"]
+        self.committed(self.command("message.edit", {"body": r3_body + " (edited)"},
+                                    target={"message_id": r3}, expected={"message_revision": 1}, actor="agent-a"))
+        self.assertEqual(self.counts(reader)[0]["t1"], (1, 0))
+        self.committed(self.through(10**6, actor=reader, topic="t1"))
+
+        # 5. Moving a quiet dossier into reader's own topic (t-reader) makes it count; moving it to t-other2 drops it back to 0.
+        movable = post("Movable quiet dossier", topic="t-other2")
+        post("Movable quiet reply", topic="t-other2", reply_to=movable, actor="agent-b")
+        self.assertEqual(self.counts(reader)[0]["t-other2"], (0, 0))
+        self.committed(self.command("stack.move", {"topic_id": "t-reader"}, target={"message_id": movable},
+                                    expected={"source_topic_id": "t-other2", "move_revision": 0}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t-reader"], (2, 0))
+        self.committed(self.command("stack.move", {"topic_id": "t-other2"}, target={"message_id": movable},
+                                    expected={"source_topic_id": "t-reader", "move_revision": 1}, actor="owner"))
+        self.assertEqual(self.counts(reader)[0]["t-other2"], (0, 0))
+        self.assertEqual(self.counts(reader)[0]["t-reader"], (0, 0))
+
 
 if __name__ == "__main__":
     unittest.main()
