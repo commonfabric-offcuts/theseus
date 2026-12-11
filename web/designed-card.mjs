@@ -4,12 +4,14 @@ import { cardImages, paintCardImages, dropCardImages } from './card-images.mjs';
 import { composeFormattedWords, formatNodes } from './message-format.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { designedCardFamilies } from './designed-card-families.mjs';
+import { additionalCardFamilies } from './designed-card-layouts-826.mjs';
 
 const hex = /^#[0-9a-f]{6}$/i;
 const crops = new Set(['whole', 'photo', 'headline']);
 const families = new Map([
   ['broadsheet', { faces: new Set(['playfair-display', 'dm-serif-display']), draw: drawBroadsheet }],
   ...designedCardFamilies,
+  ...additionalCardFamilies(designedInk),
 ]);
 const states = new WeakMap();
 const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
