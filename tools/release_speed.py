@@ -103,8 +103,38 @@ def sample_values(sample):
         reader["ms"], max(0, sample["delayed"]["ms"] - reader["ms"]), link["ms"],
         sum(r["name"] == "topic" and r["args"].get("topic_id") == link["topic"] and r["started"] < opening for r in link["reads"]),
     )
-    if len(values) != len(speed_checks.SOURCES) or any(not math.isfinite(value) or value < 0 for value in values):
+    if len(values) != len(speed_checks.METRICS) or any(not math.isfinite(value) or value < 0 for value in values):
         raise ValueError("The speed run did not produce every measure")
+    return tuple(round(value) for value in values)
+
+
+def window_speed_values(sample):
+    window = sample["windowSpeed"]
+    control, opened = window["noWindows"], window["withWindows"]
+    if type(opened.get("commit")) is not int or opened["commit"] < 2 or not isinstance(opened.get("views"), list):
+        raise ValueError("The window speed run did not observe a live commit")
+    control_times = [control["opening"][name] for name in ("firstCard", "ready")]
+    if any(not math.isfinite(value) or value < 0 for value in control_times):
+        raise ValueError("The window speed run did not measure the zero-window control")
+    opening = opened["opening"]
+    endpoints = [opening["firstCard"], opening["ready"]]
+    read_ends = [read["finished"] for read in opening["windowReads"] if read["finished"] is not None]
+    if any(not math.isfinite(value) or value < 0 for value in [*endpoints, opening["burst"], *read_ends]):
+        raise ValueError("The window speed run did not complete its opening trace")
+
+    # Use the page work after the opening reads, as the cold-card check does.
+    # Reads that finish after an endpoint cannot contribute to it.
+    page_work = []
+    for endpoint in endpoints:
+        window_end = max((end for end in read_ends if end <= endpoint), default=0)
+        page_work.append(max(0, endpoint - max(opening["burst"], window_end)))
+    values = (
+        *page_work,
+        window["outcome"]["firstCard"],
+        len(opened["views"]),
+    )
+    if any(not math.isfinite(value) or value < 0 for value in values):
+        raise ValueError("The speed run did not produce every window measure")
     return tuple(round(value) for value in values)
 
 
@@ -120,7 +150,7 @@ def steps(report):
         raise ValueError("The speed report used an undersized fixture")
     measured = {}
     for side in ("base", "candidate"):
-        values = [sample_values(sample) for sample in report[side]]
+        values = [sample_values(sample) + window_speed_values(sample) for sample in report[side]]
         if len(values) != speed_checks.REPEATS:
             raise ValueError("The %s speed samples are incomplete" % side)
         measured[side] = {"name": speed_checks.STEP, "passed": True,
@@ -266,7 +296,7 @@ def seed_equivalence(fresh, copied):
     for side, fresh_series, copied_series in zip(("base", "candidate"), original, repeated):
         for check in checks:
             source = check["source"]
-            if source not in speed_checks.TIMINGS:
+            if check["unit"] != "ms":
                 continue
             baseline, reading = fresh_series[source], copied_series[source]
             if (speed_checks.timing_trips(check, baseline, reading)
@@ -291,9 +321,10 @@ def confirm(repo, base, candidate, evidence, checks, *, instance=None, seeds=Non
     archives = first["archives"]
     matching = trees["live"] == trees["candidate"] and archives["live"] == archives["candidate"]
     replay = None
-    tripped = [check["source"] for check in checks if check["source"] in speed_checks.TIMINGS
-               and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]])]
-    if tripped and not matching:
+    relative_tripped = not matching and any(check["source"] in speed_checks.TIMINGS
+        and speed_checks.timing_trips(check, baseline[check["source"]], current[check["source"]]) for check in checks)
+    hard_tripped = any(speed_checks.hard_timing_trips(check, current[check["source"]]) for check in checks)
+    if relative_tripped or hard_tripped:
         if seeds is not None:
             options["prepare"] = partial(prepare, reuse=qualified, retain=False)
         replay = measure(repo, base, candidate, evidence / "confirmation", instance=instance, **options)

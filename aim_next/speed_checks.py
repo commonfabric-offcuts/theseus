@@ -25,8 +25,19 @@ METRICS = (
     ("topic-link", "Authored topic link to first card", "ms", 116),
     ("topic-confirmation", "Serial topic confirmations on an authored link", "reads", 0),
 )
-SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS)
+# Release 573, 86559b08, production-scale baseline: three Chrome samples.
+# Keep the relative checks above in their existing order.
+HARD_METRICS = (
+    ("window-card", "First card after reads with three restored pop-out windows", "ms", 133),
+    ("window-ready", "Writing ready after reads with three restored pop-out windows", "ms", 133),
+    ("outcome-card", "Cold outcome open to first card", "ms", 194),
+    ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5),
+)
+HARD_SOURCES = frozenset(PREFIX + name for name, _, _, _ in HARD_METRICS)
+HARD_TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in HARD_METRICS if unit == "ms")
+SOURCES = tuple(PREFIX + name for name, _, _, _ in METRICS + HARD_METRICS)
 TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
+WINDOW_COMMIT_READS = PREFIX + "window-commit-reads"
 MATCHING_TREES = "matching-trees"
 CONFIRM_TIMINGS = "confirm-timings"
 
@@ -48,8 +59,27 @@ def timing_trips(check, live, candidate):
     return gap > max(floor, boundary * (check.get("tolerance") or 0))
 
 
+def reading_value(source, runs):
+    return max(runs) if source == WINDOW_COMMIT_READS else median(runs)
+
+
+def hard_timing_trips(check, runs):
+    target = check.get("target_value")
+    return (check["source"] in HARD_TIMINGS and target is not None
+            and complete_runs(runs, check.get("repeats") or 1)
+            and median(runs) > target)
+
+
+def confirmed_runs(check, first, replay):
+    if hard_timing_trips(check, first) and complete_runs(replay, check.get("repeats") or 1):
+        return replay
+    return first
+
+
 def definitions():
+    hard = tuple((slug, name, unit, baseline if unit == "reads"
+                  else baseline + max(5, baseline * 0.15)) for slug, name, unit, baseline in HARD_METRICS)
     return [dict(check_id="speed-" + slug, group_name="Release speed", position=index, name=name,
                  kind="measure", source=PREFIX + slug, unit=unit, better="lower", target_value=target,
                  tolerance=0, repeats=REPEATS)
-            for index, (slug, name, unit, target) in enumerate(METRICS, 1)]
+            for index, (slug, name, unit, target) in enumerate(METRICS + hard, 1)]
