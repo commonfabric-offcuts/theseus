@@ -12,6 +12,16 @@ const reportedOnly = process.argv.includes('--reported-only');
 const rows = [];
 let browser;
 
+function lightBackground(words) {
+  const boxes = [words, ...words.querySelectorAll('*')];
+  const host = words.closest('#source-body,.message-card');
+  if (host && host !== words) boxes.push(host);
+  const paint = boxes.map(box => getComputedStyle(box).backgroundImage).join(';');
+  return paint.match(/linear-gradient\(((?:rgba?|color)\([^)]*\))/)?.[1] ??
+    (host?.id === 'source-body' ? getComputedStyle(words).backgroundColor
+      : getComputedStyle(words, '::highlight(lit-passage)').backgroundColor);
+}
+
 async function hoverWords(page, locator) {
   await locator.scrollIntoViewIfNeeded();
   const point = await locator.evaluate(element => {
@@ -64,7 +74,7 @@ try {
                 const card = document.querySelector(selector);
                 return [...(CSS.highlights.get('lit-passage') ?? [])].some(range => card?.contains(range.commonAncestorContainer));
               }, card);
-              const feed = await preview.evaluate(el => getComputedStyle(el, '::highlight(lit-passage)').backgroundColor);
+              const feed = await preview.evaluate(lightBackground);
               await page.keyboard.press('Enter');
               await page.locator('#reader[open]').waitFor();
               const first = page.locator('#source-body [data-start]').first();
@@ -72,7 +82,7 @@ try {
               await hoverWords(page, first);
               const passage = page.locator('#source-body .hover-quote').first();
               await passage.waitFor();
-              const reader = await passage.evaluate(el => getComputedStyle(el).backgroundColor);
+              const reader = await passage.evaluate(lightBackground);
               rows.push({ theme, look, palette, tone, swatch, author, feed, reader });
               assert.notEqual(feed, 'rgba(0, 0, 0, 0)', 'feed paints a visible highlight');
               await page.locator('#reader-close').click();
