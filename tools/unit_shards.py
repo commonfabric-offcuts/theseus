@@ -408,7 +408,7 @@ def unit_main(argv=None):
 import os
 if __package__ in (None, ''):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import browser_parts, release_check as check, ci_input_reads
+from tools import browser_parts, compose_parts, release_check as check, ci_input_reads
 
 
 def scope_record(base, changed, chosen, notes):
@@ -441,6 +441,9 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
             why = scoped['why']
         except (check.Refused, ci_input_reads.Refused, OSError, ValueError, KeyError, TypeError, AttributeError, SyntaxError) as error:
             why = 'full run: scope unavailable: %s' % error
+    has_bounded_compose = (root / 'tools/compose-parts.json').is_file()
+    if scoped is not None and compose_parts.MODE in scoped['steps'] and has_bounded_compose:
+        scoped, why = None, 'full run: Compose requires complete bounded-job receipts'
     native = scoped['steps'] if scoped is not None else ['native-' + step.name for step in check.NATIVE_STEPS]
     measured = measured or {}
     known = sorted(minutes for name, minutes in measured.items() if '/' not in name)
@@ -448,10 +451,11 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
     # Scoped train admission uses the original whole-mode receipts. A full
     # Checks run can divide the long modes and still prove every case.
     split = browser_parts.MODES & set(native) if browser_shards >= 12 and scoped is None else set()
+    split_compose = compose_parts.MODE in native and scoped is None and has_bounded_compose
     assignments = [
         (name, part, measured.get(f'{name}/{part}', measured.get(name, median) / 2))
         for name in native if name in split for part in (1, 2)
-    ] + [(name, None, measured.get(name, median)) for name in native if name not in split]
+    ] + [(name, None, measured.get(name, median)) for name in native if name not in split and not (split_compose and name == compose_parts.MODE)]
     loads = [[0.0, [], {}] for _ in range(browser_shards)]
     for name, part, minutes in sorted(assignments, key=lambda job: -job[2]):
         lightest = min((load for load in loads if name not in load[1]), key=lambda load: load[0])
@@ -467,7 +471,10 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
                'timeout_source': 'ceil(longest dealt %.1f minutes * 1.5); .github/check-weights.json sources' % longest,
                **({'browser_parts': parts} if parts else {})}
               for i, (load, names, parts) in enumerate(loads) if names]
-    assert browser_parts.planned_parts(shards) == split
+    if split_compose:
+        shards.extend(compose_parts.jobs())
+    split_modes = split | ({compose_parts.MODE} if split_compose else set())
+    assert browser_parts.planned_parts(shards) == split_modes
     if weights is None:
         weights = select_python_weights(root, json.loads((root / '.github/check-weights.json').read_text()))
     for job in jobs(root, weights):
@@ -476,7 +483,8 @@ def plan(root, event_name, event, head, browser_shards=4, measured=None, weights
     shards.append({'name': 'wake replay', 'steps': check.WAKE_REPLAY, 'timeout_minutes': 45})
     expected = set(check.REQUIRED) - set(scoped['not_run'] if scoped else [])
     ordinary = [s for shard in shards if not shard.get('python_shard') for s in shard['steps'].split(',')]
-    assert sorted(ordinary + ['python-units']) == sorted([*expected, *split])
+    repeated = [name for name in split_modes for _ in browser_parts.indices(name)[1:]]
+    assert sorted(ordinary + ['python-units']) == sorted([*expected, *repeated])
     return {'shards': shards, 'scoped': scoped, 'why': why}
 
 

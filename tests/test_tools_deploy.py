@@ -22,7 +22,7 @@ from unittest import mock
 from aim_next import admin, cli, outcome_rules, pipeline_state, speed_checks, supervisor as runner_supervisor
 from aim_next.contract import Refusal
 from aim_next.profile import profile_bytes
-from tools import deploy, known_reds, release_check, releases
+from tools import compose_receipts, deploy, known_reds, release_check, releases
 import test_agent_cli
 from test_pipeline_steering import PipelineCase
 import test_targets
@@ -1765,8 +1765,10 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.assertIn("known reds: ", refusal)
         self.assertIn(words, refusal)
         self.assertEqual(self.records(), ["00-release-check"])
-        self.assertEqual([call for call in host.calls if "rev-parse" not in call and not any(POLICY in part for part in call)], [],
-                         "nothing but the live HEAD and the policy at it is read")
+        reads = [call for call in host.calls if "rev-parse" not in call and not any(POLICY in part for part in call)]
+        self.assertTrue(all(call[:3] == ["git", "-C", str(self.config.live)]
+                            and call[3] == "show" and call[-1].endswith(":" + release_check.COMPOSE)
+                            for call in reads), "read only the live HEAD, policy and Compose source before refusing")
         self.assertEqual(self.kills, [])
         written = self.evidence_of("00-release-check")
         self.assertFalse(written["passed"])
@@ -2015,6 +2017,49 @@ class DeployRefusesKnownReds(KnownRedsFiles, DeployCase):
         self.planned(FakeHost(self.config), known_reds=self.known)
         self.assertEqual([(red["step"], red["case"]) for red in self.evidence_of("02-release")["record"]["measurements"]["known_reds"]],
                          [(COMPOSE_STEP, RED_CASE)])
+
+    def test_composer_plan_at_tested_commit_requires_downloaded_parts(self):
+        class WithBoundedCompose(FakeHost):
+            def __call__(self, argv, **kwargs):
+                if argv[:1] == ["git"] and argv[3:] == ["show", SHA + ":" + release_check.COMPOSE]:
+                    return subprocess.CompletedProcess(argv, 0, "new URL('../tools/compose-parts.json', import.meta.url)", "")
+                return super().__call__(argv, **kwargs)
+
+        self.candidate_fails()
+        refusal = self.refused(WithBoundedCompose(self.config))
+        self.assertIn("current Compose requires the original bounded job receipts", refusal)
+        self.assertEqual(self.kills, [])
+
+    def test_composer_pencil_plan_comes_from_the_checked_source(self):
+        class CurrentCompose(FakeHost):
+            def __call__(self, argv, **kw):
+                if argv[:1] == ["git"] and argv[3:] == ["show", SHA + ":" + release_check.COMPOSE]:
+                    source = "const PHASES = [[run], [runAnswering], [runPencil], [runPencilMutants], [runSending]];"
+                    return subprocess.CompletedProcess(argv, 0, source, "")
+                return super().__call__(argv, **kw)
+
+        phases = compose_receipts.PHASES
+        complete = {
+            "plannedPhases": phases, "completedPhases": phases, "fixtureErrors": "", "harnessError": None,
+            "filter": "", "partition": None,
+            "shortFixture": {"exitCode": 0, "exitSignal": None, "errors": ""},
+            "phaseCleanupEvidence": [
+                {"phase": phase, "engine": engine, "primary": None, "browserCloseError": None, "browserClosed": True}
+                for phase, engine in (label.split(":") for label in phases)
+            ],
+        }
+        self.candidate_fails((COMPOSE_STEP, self.composed(more=complete)))
+        self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, self.COMPOSED))))
+        self.planned(CurrentCompose(self.config), known_reds=self.known)
+        for fields, reason in (({}, "its plannedPhases are"),
+                               (dict(complete, shortFixture=dict(complete["shortFixture"], exitCode=1)), "short Compose fixture"),
+                               (dict(complete, phaseCleanupEvidence=complete["phaseCleanupEvidence"][::-1]), "ordered Compose phase cleanup"),
+                               (dict(complete, filter="a selected case"), "partial execution selector")):
+            with self.subTest(reason=reason):
+                self.again()
+                self.candidate_fails((COMPOSE_STEP, self.composed(more=fields)))
+                self.listing((COMPOSE_STEP, RED_CASE, self.live_summary("live-check", (COMPOSE_STEP, self.COMPOSED))))
+                self.refused_known(CurrentCompose(self.config), reason)
 
     def test_a_composer_step_whose_run_did_not_attest_its_end_is_refused(self):
         # Cleanup closes the composer's browsers and writes native.json however its run ended; only these fields say

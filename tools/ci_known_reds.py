@@ -21,11 +21,10 @@ import sys
 # on sys.path, including when invoked with python3 -I.
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import ci_input_reads, known_reds, release_check
+from tools import browser_parts, ci_input_reads, compose_parts, compose_receipts, known_reds, release_check, unit_shards
 
 NATIVE = known_reds.NATIVE
-PHASES = [phase + ':' + engine for phase in ('run', 'runAnswering', 'runSending')
-          for engine in ('chromium', 'webkit')]
+PHASES = compose_receipts.LEGACY_PHASES
 FRAME = re.compile(r'^\s*at (?:async )?(?:[^\s(]+ \()?(?:file://)?(\S*?/tests/[^\s():]+):(\d+):\d+\)?\s*$')
 GENERATED_ID = re.compile(r'(?<![0-9A-Za-z])([mtpd])-[0-9a-f]{32}(?![0-9A-Za-z])')
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -127,14 +126,11 @@ def fingerprint(error, checkout, root, commit):
     return {'chain': chain, 'values': normalize('\n'.join(values).rstrip(), checkout)}
 
 
-def compose_completed(report):
-    return (report.get('browserClosed') is True and report.get('harnessCompleted') is True
-            and type(report.get('fixtureExitCode')) is int and report['fixtureExitCode'] == 0
-            and 'fixtureExitSignal' in report and report['fixtureExitSignal'] is None
-            and report.get('plannedPhases') == PHASES and report.get('completedPhases') == PHASES)
+def compose_completed(report, phases=None):
+    return compose_receipts.completion_problem(report, phases) is None
 
 
-def cases(step, out, expected):
+def cases(step, out, expected, *, compose_phases=None):
     name = step['name']
     native = NATIVE[name]
     report = read_json(out / 'native' / native.name / native.results)
@@ -149,7 +145,17 @@ def cases(step, out, expected):
     require(counts['browser_closed'] is True, name + ': browser cleanup failed')
     log = (out / (name + '.log')).read_text()
     if native.harness == release_check.COMPOSE:
-        require(compose_completed(report), name + ': phases or fixture cleanup unattested')
+        part = step.get('browser_part')
+        problem = None
+        if part is not None:
+            try:
+                compose_parts.read_part(report, part, part['index'],
+                                        report_bytes=(out / 'native' / native.name / native.results).read_bytes())
+            except (KeyError, TypeError, ValueError) as error:
+                problem = str(error)
+        else:
+            problem = compose_receipts.completion_problem(report, compose_phases)
+        require(problem is None, name + ': phases or fixture cleanup unattested: ' + str(problem))
     elif native.results == 'results.json':
         final = known_reds._final_json(log)
         require(isinstance(final, dict) and final.get('closed') is True and final.get('results') == rows,
@@ -306,10 +312,11 @@ def unit_records(text, node=False):
     return rows
 
 
-def unit_evidence(step, out, expected):
+def unit_evidence(step, out, expected, *, allow_empty=False):
     name = step['name']
     text = (out / (name + '.log')).read_text()
-    counts, good = release_check.node_counts(text) if name == 'node-units' else release_check.python_counts(text)
+    counts, good = (release_check.node_counts(text) if name == 'node-units'
+                    else release_check.python_counts(text, allow_empty=allow_empty))
     require(good and step.get('counts') == counts, 'non-browser log/count mismatch')
     require(not any(counts.get(k, 0) for k in ('skipped', 'todo', 'cancelled', 'expected failures', 'unexpected successes')),
             name + ': unapproved skipped, todo or incomplete checks')
@@ -322,6 +329,32 @@ def unit_evidence(step, out, expected):
     require(all(actual[k] == count for k, count in plan.items())
             and all(count == plan.get(k, 1) for k, count in actual.items()),
             name + ': reviewed check inventory omitted or duplicated')
+
+    return set(actual)
+
+
+def python_partition(step, raw, job, receipt, out):
+    """Verify an original Python job before folding its cases into the suite."""
+    index, total = unit_shards.partition(job['python_shard'])
+    files = job['files']
+    assignment = {'index': index, 'total': total, 'files': files}
+    require(step.get('python_shard') == raw.get('python_shard') == assignment
+            and receipt['shard'].get('name') == job['name'], 'wrong Python partition assignment')
+    checkout = raw['checkout']
+    argv = step.get('argv')
+    require(isinstance(checkout, str) and Path(checkout).is_absolute()
+            and isinstance(argv, list) and len(argv) == 6
+            and argv[1:] == [checkout + '/tools/unit_shards.py', '--root', checkout, '--shard', job['python_shard']],
+            'wrong Python partition command')
+    text = (out / 'python-units.log').read_text()
+    metadata = [json.loads(line) for line in text.splitlines() if line.startswith('{"unit_shards":')]
+    timing = step.get('timing')
+    require(len(metadata) == 1 and type(metadata[0].get('unit_shards')) is int and metadata[0]['unit_shards'] == 1
+            and metadata[0].get('python_shard') == assignment
+            and isinstance(timing, dict) and isinstance(timing.get('files'), dict)
+            and set(timing['files']) <= set(files) and metadata[0].get('timing') == timing
+            and metadata[0].get('tests') == step['counts'].get('tests'), 'wrong Python partition log metadata')
+    return unit_evidence(step, out, [], allow_empty=True)
 
 
 def frame_at(data, frame):
@@ -391,7 +424,8 @@ def load_policy(policy, base_root, steps=own_steps):
                     'admission %s %r: source frame %s %r does not resolve at plan %s; review first'
                     % (red['step'], red['case']['name'], frame['path'], frame['text'], policy['source_commit']))
         if native[red['step']] == release_check.COMPOSE:
-            require(compose_completed(red['completion']), 'baseline Compose completion unattested')
+            phases = compose_receipts.phases_at(source(base_root, red['source_commit'], release_check.COMPOSE))
+            require(compose_completed(red['completion'], phases), 'baseline Compose completion unattested')
         else:
             require(red['completion'] == {'browserClosed': True, 'fixtureExitCode': 0, 'ended': True},
                     'baseline completion unattested')
@@ -597,7 +631,8 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
     relative = str(baseline.relative_to(Path(base_root).resolve()))
     require(baseline.read_bytes() == source(base_root, base['sha'], relative), 'policy differs from event base')
     for path in ('tools/ci_known_reds.py', 'tools/known_reds.py', 'tools/release_check.py',
-                 'tools/ci_input_reads.py', 'tools/ci-input-reads.json', 'tools/steps_for.py'):
+                 'tools/ci_input_reads.py', 'tools/ci-input-reads.json', 'tools/steps_for.py',
+                 'tools/browser_parts.py', 'tools/compose_parts.py', 'tools/compose_receipts.py', 'tools/unit_shards.py'):
         require((ROOT / path).read_bytes() == source(base_root, base['sha'], path), 'validator differs from event base: ' + path)
     known = load_policy(read_json(baseline), base_root)
     policy, transition_review = select_plan(known, candidate_root, commit, base['sha'])
@@ -629,8 +664,39 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
         require(all(release_check.ran_whole(step) for step in combined if step['name'] in NATIVE),
                 'scoped native step did not run whole')
     by_name = {s['name']: s for s in combined}
-    plan = plan_steps(provenance['plan'])
-    require(Counter(s for shard in plan for s in shard) == Counter(expected), 'incomplete or duplicated shard plan')
+    raw_plan = provenance['plan']
+    plan = plan_steps(raw_plan)
+    try:
+        split_modes = browser_parts.planned_parts(raw_plan)
+    except ValueError as error:
+        raise Refused(str(error)) from error
+    python_jobs = [job for job in raw_plan if job.get('python_shard')]
+    if python_jobs:
+        partitions = [job['python_shard'] for job in python_jobs]
+        paths = [path for job in python_jobs for path in job['files']]
+        require(set(partitions) == {'%d/%d' % (i, len(partitions)) for i in range(1, len(partitions) + 1)}
+                and len(paths) == len(set(paths)) and set(paths) == set(unit_shards.test_files(candidate_root)),
+                'incomplete or duplicated Python partition plan')
+    planned_counts = Counter(s for shard in plan for s in shard)
+    split_counts = {name: len(browser_parts.indices(name)) for name in split_modes}
+    if python_jobs:
+        split_counts['python-units'] = len(python_jobs)
+    require(set(planned_counts) == expected and
+            all(count == split_counts.get(name, 1)
+                for name, count in planned_counts.items()), 'incomplete or duplicated shard plan')
+    manifest = str(compose_parts.MANIFEST.relative_to(ROOT))
+    if compose_parts.MODE in split_modes:
+        reviewed_manifest = compose_parts.MANIFEST.read_bytes()
+        require(source(base_root, base['sha'], manifest) == reviewed_manifest,
+                'Compose validator manifest differs from the event base')
+        require(source(candidate_root, commit, manifest) == reviewed_manifest,
+                'Compose assignments differ from the reviewed plan')
+    if compose_parts.MODE in expected:
+        bounded = compose_receipts.bounded_at(source(candidate_root, commit, release_check.COMPOSE))
+        require((compose_parts.MODE in split_modes) == bounded,
+                'Compose whole or bounded job receipts do not match the checked harness')
+    split_results = {name: [] for name in split_modes}
+    split_cases = {name: set() for name in split_modes}
     entries = provenance['shards']
     require(len(entries) == len(plan), 'missing shard provenance')
     artifacts = [s['artifact'] for s in entries]
@@ -639,6 +705,10 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
             {name + '/summary.json' for name in artifacts}, 'combined artifact inventory differs')
     require({p.name for p in Path(shards).iterdir()} == set(artifacts), 'missing or extra downloaded shard')
     observed, ran = [], []
+    python_docs, python_receipts, python_cases = [], [], set()
+    def checked_source(path):
+        return source(candidate_root, commit, path)
+
     for entry in entries:
         artifact = entry['artifact']
         out = Path(shards) / artifact
@@ -672,11 +742,46 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
             require(profile.get(runtime) == tools.get(runtime) and bool(profile.get(runtime)),
                     'producer profile differs from measured runtime: ' + runtime)
         require(raw.get('passed') is all(s.get('passed') is True for s in steps), 'inconsistent raw shard verdict')
+        require(unique(raw['required'], 'shard required steps') == set(summary['required']), 'shard required plan differs')
+        assignments = raw_plan[index].get('browser_parts', {})
+        require(not assignments or receipt['shard'].get('name') == raw_plan[index].get('name'),
+                'producer job differs from the planned browser partition')
         for step in steps:
-            require(step == by_name[step['name']], 'aggregate step differs from original shard')
-            ran.append(step['name'])
-            if step['name'] in NATIVE:
-                observed.append((step['name'], cases(step, out, policy['inventory'][step['name']]), profile, raw['checkout']))
+            name = step['name']
+            if name == 'python-units' and python_jobs:
+                job = raw_plan[index]
+                require(bool(job.get('python_shard')) and step.get('passed') is True
+                        and type(step.get('exit')) is int and step['exit'] == 0, 'failed or unplanned Python partition')
+                identities = python_partition(step, raw, job, receipt, out)
+                require(not python_cases.intersection(identities), 'Python case ran in two partitions')
+                python_cases.update(identities)
+                python_docs.append(raw)
+                python_receipts.append(receipt)
+                continue
+            require(name in assignments or 'browser_part' not in step, 'unassigned browser partition')
+            if name not in assignments:
+                require(step == by_name[name], 'aggregate step differs from original shard')
+                ran.append(name)
+            if name in NATIVE:
+                phases = (compose_receipts.phases_at(source(candidate_root, commit, release_check.COMPOSE))
+                          if step['name'] == 'native-compose' else None)
+                inventory = policy['inventory'][name]
+                if name in assignments:
+                    native = NATIVE[name]
+                    report_path = out / 'native' / native.name / native.results
+                    try:
+                        report_bytes = report_path.read_bytes()
+                        inventory = browser_parts.reviewed_cases(name, step, assignments[name], native,
+                                                                  json.loads(report_bytes), inventory,
+                                                                  report_bytes=report_bytes, read_source=checked_source)
+                    except (KeyError, TypeError, ValueError, OSError) as error:
+                        raise Refused(str(error)) from error
+                    identities = {key(row) for row in inventory}
+                    require(not split_cases[name].intersection(identities), 'browser case ran in more than one part')
+                    split_cases[name].update(identities)
+                    split_results[name].append(step)
+                rows = cases(step, out, inventory, compose_phases=phases)
+                observed.append((name, rows, profile, raw['checkout']))
             else:
                 require(step.get('passed') is True and type(step.get('exit')) is int and step['exit'] == 0,
                         step['name'] + ': non-browser failure cannot be excepted')
@@ -686,7 +791,25 @@ def _validate_attempt(summary_path, provenance_path, shards, baseline, base_root
                     unit_evidence(step, out, policy['inventory'][step['name']])
                 elif step['name'] == 'wake-replay':
                     replay_evidence(step, out, traffic)
-        require(raw['required'] == summary['required'], 'shard required plan differs')
+    if python_jobs:
+        require({key(row) for row in policy['inventory']['python-units']} <= python_cases,
+                'partitioned Python case inventory omits reviewed tests')
+        try:
+            folded, _, _, missing_jobs, _ = release_check.combine_unit_results(python_docs, python_jobs, python_receipts)
+        except release_check.Refused as error:
+            raise Refused(str(error)) from error
+        require(not missing_jobs and folded == [by_name['python-units']],
+                'aggregate Python step differs from original partitions')
+        ran.append('python-units')
+    for name, parts in split_results.items():
+        require(split_cases[name] == {key(row) for row in policy['inventory'][name]},
+                'partitioned browser case inventory differs from reviewed plan')
+        try:
+            joined = browser_parts.join(name, parts)
+        except (KeyError, TypeError, ValueError) as error:
+            raise Refused(str(error)) from error
+        require(joined == by_name[name], 'aggregate partitioned browser step differs from original shards')
+        ran.append(name)
     require(Counter(ran) == Counter(expected), 'incomplete whole-run coverage')
     require(unique(summary.get('failed'), 'combined failures') ==
             {s['name'] for s in combined if s['passed'] is not True}, 'combined failure union differs')

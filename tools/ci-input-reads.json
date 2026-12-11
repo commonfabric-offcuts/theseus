@@ -243,6 +243,14 @@
       "scope": "generated/system/product"
     }
   },
+  "tests/reader_compose_native.mjs": {
+    "d8d64997aa3e67d343c8cd47974dbe3ddc0e3d1aa84ec18beffcd13f41d206dc": {
+      "inputs": [
+        "tools/compose-parts.json"
+      ],
+      "scope": "repository"
+    }
+  },
   "tests/reader_images_native.mjs": {
     "b18fe37654baa75ab83f386a6567cb7d21cd67b421aca1f4e2d2b931382c370b": {
       "inputs": [],

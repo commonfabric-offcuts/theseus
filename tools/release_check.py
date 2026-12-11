@@ -25,6 +25,7 @@ import collections
 from contextlib import ExitStack
 import datetime
 from functools import partial
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -635,7 +636,7 @@ def combine_unit_results(docs, plan, receipts):
                           'shards': parts})
     steps = [step for step in steps if step['name'] not in split_modes]
     for name, parts_for_mode in sorted(native_parts.items()):
-        if len(parts_for_mode) == 2:
+        if len(parts_for_mode) == len(browser_parts.indices(name)):
             try:
                 steps.append(browser_parts.join(name, parts_for_mode))
             except (KeyError, TypeError, ValueError) as error:
@@ -703,7 +704,7 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
             raise Refused(str(error))
         if names != ['python-units']:
             raise Refused('--python-shard runs only python-units')
-    from tools import browser_parts
+    from tools import browser_parts, compose_parts
     try:
         halves = browser_parts.assignment(json.loads(os.environ.get('AIM_BROWSER_PARTS', '{}')), names)
     except ValueError as error:
@@ -820,10 +821,16 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
                               playwright=playwright if step.harness in PLAYWRIGHT_HARNESSES else None)
             if half is not None:
                 try:
-                    report = json.loads((evidence / step.results).read_text())
-                    part = report['browserPart']
-                    if [row['name'] for row in report['results']] != browser_parts.case_names(name, part, half):
-                        raise ValueError('executed cases differ from the assigned browser half')
+                    receipt = (evidence / step.results).read_bytes()
+                    report = json.loads(receipt)
+                    if name == compose_parts.MODE:
+                        part = report['composePart']
+                        compose_parts.read_part(report, part, half)
+                        part = dict(part, report_sha256=sha256(receipt).hexdigest())
+                    else:
+                        part = report['browserPart']
+                        if [row['name'] for row in report['results']] != browser_parts.case_names(name, part, half):
+                            raise ValueError('executed cases differ from the assigned browser half')
                     result['browser_part'] = part
                 except (OSError, KeyError, TypeError, ValueError) as error:
                     result['passed'] = False

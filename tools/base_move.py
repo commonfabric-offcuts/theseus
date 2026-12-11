@@ -15,7 +15,7 @@ import tempfile
 import tarfile
 from collections import Counter
 
-from tools import browser_parts, ci_known_reds as ci, release_check
+from tools import browser_parts, ci_known_reds as ci, compose_parts, compose_receipts, release_check
 
 
 class Refused(Exception):
@@ -449,6 +449,24 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
             split_modes = browser_parts.planned_parts(provenance['plan'])
         except ValueError as error:
             raise Refused('base move: ' + str(error)) from error
+        compose_phases = None
+        manifest = 'tools/compose-parts.json'
+        def checked_source(path):
+            return ask(git, 'show', tested + ':' + path).encode('utf-8')
+
+        if compose_parts.MODE in required:
+            checked_harness = checked_source(release_check.COMPOSE)
+            bounded = compose_receipts.bounded_at(checked_harness)
+            require((compose_parts.MODE in split_modes) == bounded,
+                    'Compose whole or bounded job receipts do not match the checked harness')
+            if bounded:
+                require(loads(checked_source(manifest)) == compose_parts.plan(),
+                        'Compose assignments differ from the reviewed plan')
+            else:
+                try:
+                    compose_phases = compose_receipts.phases_at(checked_harness)
+                except ValueError as error:
+                    raise Refused('base move: ' + str(error)) from error
         coverage = Counter(s for shard in plan for s in shard)
         require(set(coverage) == set(required)
                 and all(count == 1 or name == 'python-units' or name in split_modes for name, count in coverage.items())
@@ -549,6 +567,7 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
             require(canonical(by_name['python-units']) == canonical(combined_python), 'source Python aggregate differs')
         ran, reds, raw_steps, reports = [], [], [], []
         verified_browser_parts = {name: [] for name in split_modes}
+        checked_browser_cases = {name: set() for name in split_modes}
         for shard in shards:
             name = shard['artifact']; out = root / name
             raw = read(name + '/summary.json'); receipt = read(name + '/run.json')
@@ -590,17 +609,23 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
                 require(isinstance(inventory[name], (list, dict)) and bool(inventory[name]), 'empty source inventory')
                 if name in ci.NATIVE:
                     native = ci.NATIVE[name]
-                    report = read(shard['artifact'] + '/native/' + native.name + '/' + native.results)
+                    report_path = shard['artifact'] + '/native/' + native.name + '/' + native.results
+                    report = read(report_path)
                     expected = inventory[name]
                     if name in halves:
                         try:
-                            expected = browser_parts.reviewed_cases(name, step, halves[name], native, report, expected)
+                            expected = browser_parts.reviewed_cases(name, step, halves[name], native, report, expected,
+                                                                    report_bytes=(out / 'native' / native.name / native.results).read_bytes(),
+                                                                    read_source=checked_source)
                         except (KeyError, TypeError, ValueError) as error:
                             raise Refused('base move: ' + str(error)) from error
+                        identities = {ci.key(row) for row in expected}
+                        require(not checked_browser_cases[name].intersection(identities), 'browser case ran in two partitions')
+                        checked_browser_cases[name].update(identities)
                         verified_browser_parts[name].append(step)
                     else:
                         require(release_check.ran_whole(step), 'partial source browser mode')
-                    rows = ci.cases(step, out, expected)
+                    rows = ci.cases(step, out, expected, compose_phases=compose_phases)
                     for row in rows:
                         if row['passed'] is False and not (row.get('expectedFailure') and row.get('mutationCaught') is True):
                             words(row.get('error'))
@@ -626,6 +651,8 @@ def full_source(source, judgment, git, github, repository, head, merged_context)
         if partitioned:
             ran = [name for name in ran if name != 'python-units'] + ['python-units']
         for name, parts in verified_browser_parts.items():
+            require(checked_browser_cases[name] == {ci.key(row) for row in inventory[name]},
+                    'partitioned browser cases differ from reviewed inventory')
             try:
                 combined_browser = browser_parts.join(name, parts)
             except (KeyError, TypeError, ValueError) as error:

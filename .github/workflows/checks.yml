@@ -80,13 +80,13 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: macos-26
-    # Item 813: browser jobs have a named 100-minute cap while measured weights await refresh.
+    # Bounded Compose jobs use their assigned budget. The other browser jobs keep the 100-minute cap.
     # Replay keeps 45. Item1071: Python's generated matrix cap is
     # max(30, ceil((dealt file minutes + setup minutes) * 2)).
     # Node and deploy-refusals retain ceil((step minutes + setup) * 1.5).
     # The planner owns these limits, using refreshed or checked-in weights;
     # consume each nonbrowser job's timeout_minutes without another override.
-    timeout-minutes: ${{ startsWith(matrix.name, 'browser ') && 100 || matrix.timeout_minutes }}
+    timeout-minutes: ${{ matrix.compose_part && matrix.timeout_minutes || startsWith(matrix.name, 'browser ') && 100 || matrix.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
