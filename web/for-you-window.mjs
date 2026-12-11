@@ -526,7 +526,7 @@ export class ForYouWindow {
     this.cursor = after;
     this.rows = next;
     this.retryLinkReads();
-    if (this.linkReads.size) {
+    if (this.linkReads?.size) {
       const sources = new Set([...next.values()].filter(row => row.linkPreview).map(row => row.item.wait.message_id));
       for (const id of this.linkReads.keys()) if (!sources.has(id)) this.linkReads.delete(id);
     }
@@ -982,6 +982,7 @@ export class ForYouWindow {
   }
 
   scheduleLinkReads() {
+    if (!this.readSource) return;
     const body = this.linkReadBody();
     if (body !== this.linkViewport) {
       this.linkViewport = body;
