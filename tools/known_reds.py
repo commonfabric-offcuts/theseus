@@ -276,8 +276,11 @@ def joined_compose_cases(summary, out, step, *, expected_tree=None, read_source=
             raise ValueError("the Compose aggregate does not cover its assigned parts")
         if not summary.get('combined_from'):
             raise ValueError("the Compose aggregate does not name its original job summaries")
-        if read_source is not None and read_source('tools/compose-parts.json') != compose_parts.MANIFEST.read_bytes():
-            raise ValueError("Compose assignments differ from the reviewed plan")
+        if read_source is not None:
+            if not compose_receipts.bounded_at(read_source(release_check.COMPOSE)):
+                raise ValueError("the checked Compose harness does not run bounded jobs")
+            if read_source('tools/compose-parts.json') != compose_parts.MANIFEST.read_bytes():
+                raise ValueError("Compose assignments differ from the reviewed plan")
         jobs = compose_parts.jobs()
         found, run_identity = {}, None
         for part in step["browser_parts"]:
