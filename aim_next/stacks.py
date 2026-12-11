@@ -283,7 +283,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)" % marks,
         list(message_ids) + [actor]).fetchall()
-    owners, preview_topics, preview_waits = {}, {}, {}
+    owners, shipment_topics, preview_topics, settlement_waits = {}, {}, {}, {}
     for row in rows:
         kind = row["kind"]
         acts = found.setdefault(row["message_id"], dict(EMPTY))
@@ -300,10 +300,13 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
                 value["section_written_ms"] = cover_values.section_written_times(db, row["message_id"], value)
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
-                                               owner_name=owner["owner_name"])
-            if actor == owner["owner_id"] and acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
+                                               root=row["message_id"], owner_name=owner["owner_name"])
+            if actor == owner["owner_id"] and acts["cover"] and cover_values.item_shipment_payload(acts["cover"]["payload"]):
+                shipment_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
+                settlement_waits[row["message_id"]] = value["waiting"]
+            if acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
                 preview_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
-                preview_waits[row["message_id"]] = value["waiting"]
+                settlement_waits[row["message_id"]] = value["waiting"]
             if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
                 acts["cover_nature"] = nature
             if source_items:
@@ -323,12 +326,16 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         from .dossier_tags import shown_tags
         for message_id, tags in shown_tags(db, actor, message_ids).items():
             found.setdefault(message_id, dict(EMPTY))["tags"] = tags
-    from .source_item_covers import bulk_sequence, preview_releases, project, release_destination, source_sequences_by_root, sources_by_root
+    from .source_item_covers import bulk_sequence, payload_releases, project, release_destination, source_sequences_by_root, sources_by_root
+    from .preview_answers import preview_answers
     roots = context.setdefault('roots', StackRoots(db, actor))
-    live_previews = preview_releases(db, actor, preview_topics, roots)
-    for mid, done in live_previews.items():
+    live_payloads = payload_releases(db, actor, shipment_topics, roots)
+    for mid, answer in preview_answers(db, actor, preview_topics).items():
+        found[mid]["cover"] = cover_values.shown_preview_answer(found[mid]["cover"], settlement_waits[mid], mid, answer)
+    for mid, shipment in live_payloads.items():
         cover = found[mid]["cover"]
-        found[mid]["cover"] = cover_values.shown_live_preview(cover, preview_waits[mid], mid, release_destination(db, actor, done))
+        found[mid]["cover"] = cover_values.shown_item_shipment(
+            cover, settlement_waits[mid], mid, release_destination(db, actor, shipment))
     snapshots = context.setdefault('clocks', {})
     bulk = context.setdefault('bulk', {})
     dossiers = context.setdefault('dossiers', {})
@@ -339,7 +346,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             by_topic.setdefault(row['topic_id'], {})[mid] = row['seq']
     for topic, topic_roots in by_topic.items():
         sources = sources_by_root(db, actor, topic, topic_roots, roots)
-        clock_roots = sources.keys() | (topic_roots.keys() & live_previews.keys())
+        clock_roots = sources.keys() | (topic_roots.keys() & live_payloads.keys())
         member_sequences = source_sequences_by_root(db, actor, topic, clock_roots, roots)
         if topic not in snapshots:
             snapshots[topic] = _seen_acts(db, actor, topic)
@@ -1089,6 +1096,7 @@ class Stacks:
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
         version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
+        self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
                   "through": through, "aside_revision": revision, "acts_version": version}
         return result, [{"kind": "acts", "id": topic["id"], "version": version}]
@@ -1228,6 +1236,8 @@ class Stacks:
             return version
         for reader in [actor] if owner else self._message_readers(db, message, actor):
             self._change(db, "actor", reader, "acts", message["topic_id"], version)
+            if kind in ("aside", "trash", "join"):
+                self._change(db, "actor", reader, "waiting", message["topic_id"], version)
         return version
 
     def _command_message_fold_through(self, db, actor, envelope):

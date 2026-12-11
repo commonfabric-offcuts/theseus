@@ -203,6 +203,8 @@ export class Freshness {
         if (item.resource_kind === 'actors' && item.resource_id === this.bootstrap.instance_id && integer(item.version))
           this.invalidate('actors', item.version);
         if (item.resource_kind === 'dossier_move' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('dossier_move', item.version);
+        // Archive and Trash change which of this reader's asks can be reached from the topic bar.
+        if (item.resource_kind === 'waiting' && item.resource_id === this.topicId) this.invalidate('topic');
         if (item.resource_kind === 'whisper' && item.resource_id === this.topicId && integer(item.version)) this.invalidate('whisper:' + item.version, item.version);
         if (item.resource_kind === 'topic_links' && item.resource_id === this.topicId) this.invalidate('topic_links', item.seq);
         // A thumbs-up or go-ahead answer on a message (docs/thumbs.md): its key names the message.
@@ -216,6 +218,9 @@ export class Freshness {
         if (item.resource_kind === 'withdrawal' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('withdrawal:' + item.resource_id, item.version);
         if (item.resource_kind === 'removal' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('removal:' + item.resource_id, item.version);
         if (item.resource_kind === 'edit' && typeof item.resource_id === 'string' && integer(item.version)) this.invalidate('edit:' + item.resource_id, item.version);
+        // Design-only changes leave the words and files cached by the rail intact.
+        if (item.resource_kind === 'message_design' && typeof item.resource_id === 'string' && integer(item.version))
+          this.invalidate('design:' + item.resource_id, item.version);
         if (item.resource_kind === 'edit_placement' && typeof item.resource_id === 'string' &&
             item.resource_id.startsWith(this.topicId + '/') && integer(item.version))
           this.invalidate('edit_placement:' + item.resource_id.slice(this.topicId.length + 1), item.version);

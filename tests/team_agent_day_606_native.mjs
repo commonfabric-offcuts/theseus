@@ -74,7 +74,7 @@ try {
           strength: document.documentElement.dataset.agentColors ?? '' };
       });
       assert.equal(layout.overflow, false, id);
-      assert.equal(layout.columns, width === 390 ? 1 : 2, id);
+      assert.equal(layout.columns, 1, id);
       assert.equal(layout.pillColor, layout.headerColor, id);
       assert.equal(layout.pillHeight, 32, id);
       assert.ok(layout.pillPadding < 30, `the pill fits its name (${layout.pillPadding}px extra)`);
@@ -82,8 +82,8 @@ try {
       assert.ok(layout.queueFont < 16, `the Now text uses body sizing (${layout.queueFont}px)`);
       assert.equal(layout.outgoingFont, layout.queueFont, 'Waiting on others and Now use the same size');
       if (width === 1280) {
-        assert.ok(layout.unused < 8, `the agent day uses the right-hand space (${layout.unused}px left)`);
-        assert.equal(layout.rightRail, 'none');
+        assert.ok(layout.unused > 200, `the right rail keeps its space (${layout.unused}px)`);
+        assert.notEqual(layout.rightRail, 'none');
       }
       assert.equal(layout.strength, strength === 'vivid' ? 'vivid' : '');
       await page.evaluate(() => scrollTo(0, 0));
@@ -154,7 +154,7 @@ try {
       await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
       await day.waitFor({ state: 'detached' });
       assert.equal(await agent.isVisible(), true);
-      await press(page.locator('#topic-team-link'));
+      await press(page.locator('.topic-agents-list .team-back'));
       await page.locator('#messages').waitFor();
       assert.deepEqual(errors, []);
       report.push({ id, layout, reads });

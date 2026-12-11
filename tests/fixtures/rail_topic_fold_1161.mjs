@@ -7,9 +7,23 @@ import { book } from '../../web/outline-order.mjs';
 
 class Row extends Element {
   constructor(tag, doc) {
-    super(tag, doc); this.height = 44;
+    super(tag, doc); this.height = 44; this.listenerMap = new Map();
     const values = new Map(); this.style = { setProperty: (k,v) => values.set(k,v), getPropertyValue: k => values.get(k) ?? '' };
   }
+  get href() { return this.getAttribute('href') ?? ''; }
+  set href(value) { this.setAttribute('href', value); }
+  addEventListener(type, listener) {
+    const list = this.listenerMap.get(type) ?? [];
+    if (!list.includes(listener)) list.push(listener);
+    this.listenerMap.set(type, list);
+    this.listeners[type] = list[0];
+  }
+  removeEventListener(type, listener) {
+    const list = (this.listenerMap.get(type) ?? []).filter(fn => fn !== listener);
+    if (list.length) { this.listenerMap.set(type, list); this.listeners[type] = list[0]; }
+    else { this.listenerMap.delete(type); delete this.listeners[type]; }
+  }
+  dispatch(type, event) { for (const fn of [...(this.listenerMap.get(type) ?? [])]) fn(event); }
   get ownerDocument() { return this.document; }
   get firstChild() { return this.children[0] ?? null; }
   get nextElementSibling() { return this.parent?.children[this.parent.children.indexOf(this)+1] ?? null; }
@@ -33,26 +47,30 @@ class Row extends Element {
   }
 }
 
-export function foldFixture({ count = 10, phone = false, view = 'full' } = {}) {
+export function foldFixture({ count = 10, phone = false, view = 'full', storage = null, workspaceId = 'fold-1161', rows: customRows = null } = {}) {
   const previous = globalThis.document, listeners = new Set(book.listeners), scopes = new Map(book.scopes);
   const observers = [], frames = new Map(); let serial = 0;
   class Observer {
     constructor(callback) { this.callback = callback; this.stopped = false; observers.push(this); }
     observe() {} disconnect() { this.stopped = true; }
   }
+  const store = storage ?? (() => {
+    const map = new Map();
+    return { map, getItem: k => map.has(k) ? map.get(k) : null, setItem: (k, v) => map.set(k, String(v)), removeItem: k => map.delete(k) };
+  })();
   const doc = { activeElement: null, createElement: tag => new Row(tag, doc) };
   const pencil = doc.createElement('button'); pencil.append(doc.createElement('svg'));
   doc.getElementById = id => id === 'new-message' ? pencil : null;
   doc.createElementNS = (_ns,tag) => doc.createElement(tag);
-  doc.defaultView = { matchMedia: () => ({matches:phone}), MutationObserver: Observer, ResizeObserver: Observer,
+  doc.defaultView = { localStorage: store, matchMedia: () => ({matches:phone}), MutationObserver: Observer, ResizeObserver: Observer,
     requestAnimationFrame: callback => { const id = ++serial; frames.set(id,callback); return id; }, cancelAnimationFrame: id => frames.delete(id) };
   if (view === 'none') delete doc.defaultView;
-  else if (view === 'partial') doc.defaultView = {matchMedia: () => ({matches:phone})};
+  else if (view === 'partial') doc.defaultView = {localStorage: store, matchMedia: () => ({matches:phone})};
   globalThis.document = doc;
   const list = doc.createElement('div'); list.root = true;
-  const moved = [], source = { doc, list, outcomes: new Map(), topicLine() {}, open: (...args) => moved.push(args) };
-  const outcome = OutlineRail.prototype.outcome.call(source, {id:'fold-1161',title:'Fold fixture'});
-  const rows = Array.from({length:count},(_,i) => ({id:'t'+i,title:'Topic '+i,workspace_id:outcome.id,list_position:100-i,unread:i===7?3:0,state:'active',archived:false}));
+  const moved = [], source = { doc, list, storage: store, outcomes: new Map(), topicLine() {}, open: (...args) => moved.push(args) };
+  const outcome = OutlineRail.prototype.outcome.call(source, {id:workspaceId,title:'Fold fixture'});
+  const rows = customRows ?? Array.from({length:count},(_,i) => ({id:'t'+i,title:'Topic '+i,workspace_id:outcome.id,list_position:100-i,unread:i===7?3:0,state:'active',archived:false}));
   const pages = new TopicPages('fold-1161-instance',outcome.id,null);
   pages.loaded = new Map(rows.map(row => [row.id,row])); pages.started = true;
   const opens = [], reads = [];
@@ -65,10 +83,10 @@ export function foldFixture({ count = 10, phone = false, view = 'full' } = {}) {
   const flush = () => { const queued = [...frames.values()]; frames.clear(); for (const fn of queued) fn(); };
   const emit = (target,type,options = {}) => {
     const event = {target,button:0,detail:1,prevented:false,stopped:false,preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;},...options};
-    outcome.own.listeners[type]?.(event);
+    outcome.own.dispatch(type, event);
     if (type === 'click' && !event.stopped) target.onclick?.(event);
     return event;
   };
   const close = () => { outcome.fold?.dispose(); rail.disposeProjection(); globalThis.document = previous; book.listeners = listeners; book.scopes = scopes; };
-  return {doc,outcome,area:outcome.own,host:outcome.parts.host,footer:outcome.own.querySelector('.ol-topic-foot'),rail,rows,opens,reads,observers,frames,flush,emit,close};
+  return {doc,storage:store,outcome,area:outcome.own,host:outcome.parts.host,button:outcome.parts.foldButton,footer:outcome.own.querySelector('.ol-topic-foot'),rail,rows,opens,reads,observers,frames,flush,emit,close};
 }

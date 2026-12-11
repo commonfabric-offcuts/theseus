@@ -35,16 +35,16 @@ class BuildTopicsCase(PipelineCase):
         self.workspace()
         return self.topic("t1", "Topic")
 
-    def topic(self, topic_id, title="Another topic", actor="agent-a"):
+    def topic(self, topic_id, title="Another topic", actor="agent-a", *, workspace_id="w1"):
         # These fixtures exercise Build topics, so create them as an agent.
         # Human-created topics have their own cases below; no identity/history
         # is rewritten to manufacture either kind.
         draft, submission, operation = "draft-" + topic_id, "sub-" + topic_id, "open-" + topic_id
         self.committed(self.command("draft.save", {
-            "source_ref": {"kind": "new_topic", "id": "opening-" + topic_id, "workspace_id": "w1"},
+            "source_ref": {"kind": "new_topic", "id": "opening-" + topic_id, "workspace_id": workspace_id},
             "topic_id": topic_id, "generation": "gA", "body": "Opening " + title,
             "attachments": [], "quotes": [], "addressees": [],
-            "opening": {"workspace_id": "w1", "title": title, "participants": ["owner", "agent-a"]},
+            "opening": {"workspace_id": workspace_id, "title": title, "participants": ["owner", "agent-a"]},
         }, target={"draft_id": draft}, expected={"draft_revision": 0}, actor=actor))
         self.committed(self.command("submission.prepare", {
             "draft_id": draft, "submission_id": submission, "send_operation_id": operation,

@@ -5,10 +5,10 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, only] = process.argv.slice(2);
+const [output, only, engine = 'chromium'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
-const { chromium } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const browser = await (engine === 'webkit' ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
 try {
   for (const theme of only ? [only] : ['light', 'dark']) {
     const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
@@ -28,8 +28,7 @@ try {
 
       async function pop(source) {
         await source.locator(':scope > .message-author').hover();
-        await page.getByRole('toolbar', { name: 'This message' })
-          .getByRole('button', { name: 'Pop out message' }).click();
+        await source.getByRole('button', { name: 'Pop out message', exact: true }).click();
         return page.locator('.message-window').filter({ has: source });
       }
 
@@ -39,9 +38,10 @@ try {
       const card = page.locator('[data-window-agent-card]');
       await pill.click();
       await card.locator('.agent-card-status').waitFor();
-      await card.getByRole('heading', { name: 'For you · 2 questions · 1 to accept', exact: true }).waitFor();
-      await card.getByText('When should this ship?', { exact: true }).waitFor();
-      assert.equal(await card.getByRole('button', { name: 'Agent view ›', exact: true }).count(), 1);
+      await card.getByRole('heading', { name: 'For you · 3', exact: true }).waitFor();
+      await card.locator('.agent-card-wait-source').filter({ hasText: 'When should this ship?' }).waitFor();
+      assert.equal(await card.getByRole('button', { name: 'All 3 ›', exact: true }).count(), 1);
+      assert.match(await card.locator('.agent-card-wait-meta').innerText(), /^Question · When should this ship\?/);
       assert.ok(await card.evaluate(element => {
         const { left, right, top, bottom } = element.getBoundingClientRect();
         return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight;
@@ -54,7 +54,7 @@ try {
       assert.equal(await pill.evaluate(element => element === document.activeElement), true);
 
       await pill.press('Enter');
-      await card.getByRole('heading', { name: 'For you · 2 questions · 1 to accept', exact: true }).waitFor();
+      await card.getByRole('heading', { name: 'For you · 3', exact: true }).waitFor();
       await page.mouse.click(5, 5);
       await card.waitFor({ state: 'detached' });
       const before = await panel.boundingBox();
@@ -79,13 +79,18 @@ try {
       assert.equal((await (await saved).json()).status, 'committed');
       await card.getByRole('status').filter({ hasText: '✓ Tonight' }).waitFor();
       await page.waitForFunction(() => document.querySelector('[data-topic-team="agent-a"]')?.dataset.agentWaiting === '2');
-      await card.getByRole('heading', { name: 'For you · 1 question · 1 to accept', exact: true }).waitFor();
-      await card.getByText('Go ahead with the follow-up?', { exact: true }).waitFor();
+      await card.getByRole('heading', { name: 'For you · 2', exact: true }).waitFor();
+      await card.locator('.agent-card-wait-source').filter({ hasText: 'Go ahead with the follow-up?' }).waitFor();
       assert.equal(await waiting.getAttribute('data-agent-waiting'), '2');
-      await card.getByRole('button', { name: /Go ahead/ }).click();
+      await card.getByRole('button', { name: '✅ Go ahead', exact: true }).click();
       await card.getByRole('status').filter({ hasText: '✓ Go ahead' }).waitFor();
-      await card.getByRole('button', { name: 'Accept', exact: true }).click();
-      await card.getByRole('status').filter({ hasText: '✓ Accepted' }).waitFor();
+      const accept = card.getByRole('button', { name: 'Accept', exact: true });
+      await accept.waitFor();
+      assert.ok(await card.locator('.agent-card-wait-meta').evaluate(meta =>
+        meta.scrollWidth > meta.clientWidth && getComputedStyle(meta).textOverflow === 'ellipsis'));
+      await card.screenshot({ path: join(output, theme + '-agent-card-preview.png') });
+      await accept.click();
+      await card.getByRole('status').filter({ hasText: '✓ Accepted · You · just now' }).waitFor();
       await card.locator('.agent-card-waits').waitFor({ state: 'hidden' });
       assert.equal(await waiting.getAttribute('data-agent-waiting'), null);
       await card.getByRole('button', { name: 'Agent view ›', exact: true }).click();
@@ -96,6 +101,9 @@ try {
       const latest = await fixture.control({ method: 'agent-card-written-waits' });
       await pill.click();
       const reply = card.getByRole('button', { name: '↩ Reply', exact: true });
+      await reply.waitFor();
+      assert.ok(await card.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      await card.screenshot({ path: join(output, theme + '-agent-card-written.png') });
       await reply.click();
       const field = card.getByRole('textbox', { name: 'Reply', exact: true });
       const written = 'The summary is ready to share.';
@@ -127,7 +135,7 @@ try {
       assert.equal(await card.count(), 0);
       assert.equal(await personWindow.getAttribute('data-folded'), 'false', 'the person pill leaves its window alone');
       assert.deepEqual(errors, []);
-      console.log(`PASS ${theme} 1280 px`);
+      console.log(`PASS ${engine} ${theme} 1280 px`);
     } catch (error) {
       await context.pages()[0]?.screenshot({ path: join(output, theme + '-failure.png') }).catch(() => {});
       throw error;

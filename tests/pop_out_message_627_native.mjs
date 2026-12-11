@@ -38,7 +38,7 @@ try {
       try { await page.locator('body[data-ready=true]').waitFor(); }
       catch (error) { console.error(await page.locator('#app-status').textContent()); throw error; }
       const feedCard = page.locator(`#messages .message-card[data-id="${id}"]`);
-      const pop = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
+      const pop = feedCard.getByRole('button', { name: 'Pop out message', exact: true });
       const window = page.locator(`.message-window[data-window-message="${id}"]`);
       const title = window.locator('.message-window-title');
       const header = feedCard.locator(':scope > .message-author');

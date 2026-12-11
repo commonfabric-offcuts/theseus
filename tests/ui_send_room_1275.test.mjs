@@ -36,17 +36,18 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     documentElement:{get scrollHeight(){return height+padding('padding-top')+padding('padding-bottom');}}};
   list.ownerDocument=doc;list.querySelectorAll=()=>card.dataset.pendingSend?[card]:[];
   const home={style,open:false,parentElement:list,contains:()=>false};
-  const main={contains:()=>false,addEventListener(){},removeEventListener(){}};
+  const main={style,contains:()=>false,addEventListener(){},removeEventListener(){},removeAttribute(){}};
   const observers=[];
   class Observer{constructor(cb){this.cb=cb;observers.push(this);}observe(){}unobserve(){}disconnect(){this.stopped=true;}takeRecords(){return [];}}
-  const c=vm.createContext({document:doc,window:win,innerHeight:900,innerWidth:1512,
+  const c=vm.createContext({desktopTopicBar:null,document:doc,window:win,innerHeight:900,innerWidth:1512,
     $:id=>({messages:list,main,'new-message-sheet':home})[id],
     getComputedStyle:n=>({getPropertyValue:k=>n.style.getPropertyValue(k)}),Node:{DOCUMENT_POSITION_FOLLOWING:4},
     roomy:null,anchorHold:null,listActAnchor:null,retired:false,topicUnavailable:false,anchorDepth:0,anchorActing:false,anchorWatch:null,
     inline:null,registry:{},views:{},typingField:()=>false,actedListCard:()=>null,firstInView:()=>card,
-    entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),
+    entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),newAboveButton:null,
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
-    rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){}});
+    rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){},
+    clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
   const recordStart=source.indexOf('const newBelow =');
   const recordEnd=source.indexOf('function watchListAnchor(',recordStart);
   assert.ok(recordStart>=0&&recordEnd>recordStart,'Record arrival state used by the anchor watcher');
@@ -172,4 +173,69 @@ test('413 a focused submission outside the viewport does not own placement compe
   const f=fixture({cardTop:1600,height:3000});
   keepPendingSendPlace(f.list,()=>{f.move(-100);f.doc.activeElement=f.doc.body;});
   assert.equal(f.doc.activeElement,f.card);assert.deepEqual(f.scrolls,[]);
+});
+
+function pageSendRoom({ offset = 0, current = true } = {}) {
+  const f = fixture({ y: offset });
+  const item = { id: 'A', status: 'confirmed', receipt: { result: { message_id: 'canonical' } } };
+  const place = { port: f.win, room: f.list, item, startRoom: 100, endRoom: 0, current: () => current };
+  const flags = { drawn: false, pending: true }, anchorResets = [];
+  let endPress;
+  const pressHold = { down: false, over: () => new Promise(resolve => { endPress = resolve; }) };
+  const edge = '--sent-room-start';
+  f.style.setProperty(edge, '100px');
+  Object.defineProperty(f.win, 'scrollTop', { get: () => f.win.scrollY });
+  f.list.children = [{
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ top: f.top() + (f.style.getPropertyValue(edge) ? 112 : 0) }),
+  }];
+  const placingSubmissions = new Set([item]);
+  Object.assign(f.c, {
+    releasedWritingRooms: new Map([[f.list, place]]), settledPageSends: new WeakSet(), pressHold,
+    drawnSubmitted: () => flags.drawn, pendingSendCard: () => flags.pending,
+    registry: { placingSubmissions }, rememberListAnchor: reset => anchorResets.push(reset),
+    activeWritingPlace: () => null,
+  });
+  for (const name of ['setWritingRoom', 'pageSendPlaced', 'trimWritingRooms', 'settleWritingPlace'])
+    vm.runInContext(actual(name), f.c, { filename: 'actual-app:' + name });
+  return {
+    ...f, item, flags, placingSubmissions, pressHold, anchorResets,
+    space: () => f.style.getPropertyValue(edge),
+    finishPress: async () => { pressHold.down = false; endPress(); await Promise.resolve(); },
+  };
+}
+
+test('838 a later canonical paint releases room after failed foreground placement', () => {
+  const f = pageSendRoom();
+  f.call('settleWritingPlace');
+  assert.equal(f.space(), '100px');
+  f.placingSubmissions.delete(f.item);
+  f.flags.drawn = true;
+  f.call('settleWritingPlace');
+  assert.equal(f.space(), '100px', 'a local card is still being shown');
+  f.flags.pending = false;
+  f.c.anchorDepth = 1;
+  f.call('settleWritingPlace');
+  assert.equal(f.space(), '100px', 'wait for the outer list paint to finish');
+  f.c.anchorDepth = 0;
+  f.call('settleWritingPlace');
+  assert.equal(f.space(), '');
+  assert.equal(f.win.scrollY, 0);
+  assert.deepEqual(f.anchorResets, [true]);
+});
+
+test('838 a settled send waits for a newer held press before releasing its room', async () => {
+  const f = pageSendRoom({ offset: 280, current: false });
+  f.flags.drawn = true;
+  f.flags.pending = false;
+  f.placingSubmissions.delete(f.item);
+  f.pressHold.down = true;
+  f.call('trimWritingRooms');
+  f.call('trimWritingRooms');
+  assert.equal(f.space(), '100px');
+  assert.equal(f.win.scrollY, 280, 'held control stays in place');
+  await f.finishPress();
+  assert.equal(f.space(), '');
+  assert.equal(f.win.scrollY, 168, 'restore the exact displacement including the list gap');
+  assert.deepEqual(f.anchorResets, [], 'retain the newer reading anchor');
 });

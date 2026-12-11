@@ -192,6 +192,13 @@ export class OutlineRail {
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.listen = listen;
     this.phoneMedia.addEventListener?.('change', () => this.paint());
+    const scrollport = host.closest('.rail');
+    if (scrollport) {
+      const ownScroll = () => { this.savedScrollTop = null; };
+      for (const type of ['pointerdown', 'wheel', 'keydown']) {
+        scrollport.addEventListener(type, ownScroll, { capture: true, passive: true });
+      }
+    }
     this.dimming = new RailDimming({ host, storage, doc, enabled: () => Boolean(this.handles) });
     this.menus = new OutlineMenus(this);
     this.starMove = 0;
@@ -258,6 +265,7 @@ export class OutlineRail {
   // a topic and a Conversation, and stays put while the run reads. The place
   // before is no longer current; its loaded rows stay while the next run reads.
   begin(feed) {
+    this.savedScrollTop = null;
     this.menus.reset();
     this.host.hidden = !feed || !this.started;
     this.dossiers.begin();
@@ -452,6 +460,7 @@ export class OutlineRail {
     this.snapshotKey = null;
     this.savedProjection = null;
     this.savedTopicPages = null;
+    this.savedScrollTop = null;
     this.dossiers.saved = null;
     this.notebookStars.saved = null;
   }
@@ -475,7 +484,7 @@ export class OutlineRail {
   saveSnapshot() {
     if (!this.tabStorage) return;
     clearTimeout(this.snapshotTimer);
-    if (!this.handles || !this.listRead || !this.pages.started || this.failed) return;
+    if (!this.handles || !(this.listRead || this.restored) || !this.pages.started || this.failed) return;
     if (this.sessionFenced() || this.snapshotKey !== outlineSnapshotKey(this.bootstrap, this.sessionMarker())) {
       this.clearSnapshot();
       return;
@@ -495,7 +504,8 @@ export class OutlineRail {
     }
     writeOutlineSnapshot(this.tabStorage, this.snapshotKey, this.readOutcomesKey ?? this.bootstrap.outline_version,
       { outcomes: snapshotPage(this.pages), topics,
-        dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known) });
+        dossiers: this.dossiers.snapshot(known), pages: this.notebookStars.snapshot(known),
+        scrollTop: this.phone ? undefined : this.savedScrollTop ?? this.host.closest('.rail')?.scrollTop });
   }
   initialize(bootstrap, pageMax = PAGE) {
     this.confirmSnapshot(bootstrap);
@@ -509,6 +519,7 @@ export class OutlineRail {
     this.restored = Boolean(this.savedProjection);
     this.pages = this.savedProjection?.outcomes ?? new WorkspacePages(bootstrap.instance_id);
     this.savedTopicPages = this.savedProjection?.topics;
+    this.savedScrollTop = this.savedProjection?.scrollTop ?? null;
     if (this.savedProjection) {
       book.learn(scopeOf(null), this.pages.order);
       const known = new Set();
@@ -585,7 +596,7 @@ export class OutlineRail {
         this.clearRows();
         this.pages = this.pages.empty();
       }
-      this.failed = error; this.listRead = true; this.paint(); return false;
+      this.failed = error; this.listRead = true; this.paint(); this.restoreSnapshotScroll(true); return false;
     }
     this.listRead = true;
     this.restored = false;
@@ -606,6 +617,7 @@ export class OutlineRail {
     // (including More/visible-row sync) which may predate the changed window.
     const stars = [...(wants('stars') || !dirty?.sidebar && wants('topics') ? await this.dossiers.refresh(starReads, dirty?.starTopics) : []),
       ...(wants('pages') || !dirty?.sidebar && wants('topics') ? await this.notebookStars.refresh(starReads, dirty?.pageTopics) : [])];
+    if (mine()) this.restoreSnapshotScroll(true);
     return firstRead !== false && settled.every(read => read !== false) && stars.every(Boolean);
   }
   async loadCounts(view, handles, mine) {
@@ -683,7 +695,7 @@ export class OutlineRail {
     // Attached before its lists are made, so every listener they add is the outline's (in-place-navigation.mjs).
     this.list.append(li);
     const part = (tag, props) => element(doc, tag, props);
-    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', textContent: 'More topics', hidden: true });
+    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', className: 'ol-core-more', textContent: 'More topics', hidden: true });
     const retry = part('button', { type: 'button', textContent: 'Retry topics', hidden: true }), message = part('div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
     const group = name => {
@@ -695,13 +707,17 @@ export class OutlineRail {
     };
     const done = group('done'), archived = group('archived');
     const own = part('div', { className: 'ol-own' });
+    const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
+    foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
     footer.append(more, retry, done.details, archived.details);
-    own.append(message, host, footer);
+    own.append(message, host, foldButton, footer);
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, more, retry, message, done, archived } };
-    outcome.fold = new RailTopicFold({ area: own, host, footer, doc, listen: this.listen });
+      parts: { host, foldButton, more, retry, message, done, archived } };
+    outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
+      scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
+      storage: this.storage, doc, listen: this.listen });
     disclosure.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault(); event.stopPropagation();
@@ -848,7 +864,7 @@ export class OutlineRail {
         if (group && el !== summary && !group.open) continue;
         const deep = Boolean(group) && el !== summary;
         if(el.hidden||el.closest('[inert]')||!el.getClientRects().length)continue;
-        const said = el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
+        const said = el.dataset.foldToggle ? 'topic-fold' : el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
         const dossiers = el.closest('.ol-dossiers');
         const parent = dossiers ? [...outcome.topics.querySelectorAll('a[data-topic-id]')].find(a => a.dataset.topicId === dossiers.dataset.parentTopicId) : null;
         rows.push({ el, level: dossiers ? (deep ? 4 : 3) : deep ? 3 : 2, set: dossiers ?? (deep ? group : li), key: `${id}|${dossiers ? (el.dataset.pageId?'page:':'dossier:') + (el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said}`, parent: parent ?? (deep ? summary : outcome.name),
@@ -896,6 +912,9 @@ export class OutlineRail {
       visible = new Set(placeable.filter(li => !li.hidden).map(li => li.dataset.workspaceId));
       title = row.outcome.item.title;
     } else if (row.el.dataset.topicId) {
+      if (row.outcome.fold && !row.outcome.fold.expanded && row.outcome.fold.button && !row.outcome.fold.button.hidden) {
+        row.outcome.fold.setExpanded(true);
+      }
       scope = scopeOf(row.outcome.id);
       // The list the row is drawn in: the page's own under the outcome being read, else the outline's.
       const box = row.outcome.own;
@@ -1088,6 +1107,16 @@ export class OutlineRail {
       } });
     const close = lineFromButton({ button: this.newOutcome, after: this.newOutcome.closest('.ol-heading'), line });
   }
+  restoreSnapshotScroll(settled = false) {
+    const saved = this.savedScrollTop;
+    if (saved == null) return;
+    const rail = this.phone ? null : this.host.closest('.rail');
+    // Early paints can have only part of the rail mounted. Writing too soon
+    // clamps the offset. Allow a clamp once the first refresh has settled.
+    if (rail && !settled && (!rail.clientHeight || rail.scrollHeight - rail.clientHeight < saved)) return;
+    if (rail) rail.scrollTop = saved;
+    this.savedScrollTop = null;
+  }
   // Everything the outline says, as it now stands. Rows are kept and only
   // their words change; an outcome's place is its place in the list Core gives.
   paint() {
@@ -1168,11 +1197,13 @@ export class OutlineRail {
     // Restore rows before revealing the host. Cold workspace arrival still
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
+    for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.();
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.pages.items, this.failed || null, () => this.reload());
     this.publishTopics();
     this.dimming.paintRows();
     for (const outcome of this.outcomes.values()) outcome.fold.soon();
+    this.restoreSnapshotScroll();
     this.scheduleSnapshot();
   }
   waitingCountFor(items) {
@@ -1209,7 +1240,10 @@ export class OutlineRail {
     if (!lamp) return;
     lamp.hidden = !waiting;
     const { fresh } = totals(items);
-    control.setAttribute('aria-label', ['Outcomes', fresh ? `${fresh} new` : '', waiting ? `${waiting} waiting on you` : ''].filter(Boolean).join(', '));
+    const phone = control.parentElement?.classList.contains('phone-header-controls');
+    const label = phone ? 'Outcomes and topics' : 'Outcomes';
+    const wait = waiting ? phone ? 'waiting on you' : `${waiting} waiting on you` : '';
+    control.setAttribute('aria-label', [label, fresh ? `${fresh} new` : '', wait].filter(Boolean).join(', '));
   }
 
   // On a phone: "☰ Outcomes" carries the total and the lit light, and a line
@@ -1223,7 +1257,8 @@ export class OutlineRail {
       if (!badge) {
         badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true');
         lamp = element(doc, 'span', { className: 'outcome-light' }); lamp.dataset.light = 'waiting'; lamp.setAttribute('aria-hidden', 'true');
-        control.replaceChildren(element(doc, 'span', { textContent: '☰' }), ' Outcomes', badge, lamp);
+        control.replaceChildren(element(doc, 'span', { className: 'rail-open-glyph', textContent: '☰' }),
+          element(doc, 'span', { className: 'rail-open-label', textContent: ' Outcomes' }), badge, lamp);
         control.firstChild.setAttribute('aria-hidden', 'true');
       }
       badge.textContent = String(sum.fresh); badge.hidden = !sum.fresh;
@@ -1237,7 +1272,7 @@ export class OutlineRail {
       let badge = things.querySelector('.unread-count');
       if (!badge) { badge = element(doc, 'span', { className: 'unread-count' }); badge.setAttribute('aria-hidden', 'true'); things.append(badge); }
       badge.textContent = String(fresh); badge.hidden = !fresh;
-      if (fresh) things.setAttribute('aria-label', `Pipeline & pages, ${fresh} new in Build topics`); else things.removeAttribute('aria-label');
+      things.setAttribute('aria-label', fresh ? `Pipeline & pages, ${fresh} new in Build topics` : 'Pipeline & pages');
     }
     const line = doc.getElementById('outline-elsewhere');
     if (line) {

@@ -71,6 +71,30 @@ guarantee a database connection or override a user interruption.
 Claude Code uses its own shell session and the ongoing assignment above;
 the invitation does not ask it to use Codex goal tools.
 
+### Ongoing assignment in Carbon
+
+Carbon (Antigravity) uses `run_command` with reactive background wakeups;
+the invitation does not ask it to use Codex goal tools (`get_goal`,
+`create_goal`, `update_goal`). Use your existing workspace access.
+If access to the bound CLI, instance folder, or outbox is missing, ask the
+operator to grant only that access.
+If the runtime cannot grant it, stop at sign-in and report the limitation.
+Run each `aim-next` call as a standalone command using the literal CLI and
+profile paths from your invitation. Carbon loads workspace `AGENTS.md`
+automatically rather than `~/.claude/CLAUDE.md` or `~/.codex/AGENTS.md`; follow any repository or
+outcome instructions referenced there alongside this guide, and never place
+sign-in file contents in artifacts, scratch files, or checkpoints.
+
+Wait for deliveries by launching `watch --once` via `run_command` with
+`WaitMsBeforeAsync: 500`, `IsDaemon: false`, and no
+`NotificationTimeoutSeconds`. If nothing is queued, let it background and end
+your turn with no further tool calls: do not poll `manage_task`, do not set
+`schedule` timers, and check `manage_task` `list` after any interruption so
+you never start a duplicate watcher. When a delivery arrives, `watch --once`
+prints it and exits, waking Carbon automatically so you can read the topic,
+handle and verify the reply, `ack` the delivery, and start the next
+`watch --once`.
+
 ## Waiting safely with `watch --once`
 
 `watch --once` prints the oldest delivery waiting for you and exits. When

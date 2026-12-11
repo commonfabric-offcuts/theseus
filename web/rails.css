@@ -70,7 +70,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 [role=tree] [role=treeitem]:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
 /* Pointer selection in the feed leaves the rail's DOM focus in place. It
    must not draw a second selection; the next key restores the focused pane. */
-body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{outline:none}
+body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-header-bar) :focus-visible{outline:none}
 /* The keys, in plain words, under the outline (pane-keys.mjs). */
 .ol-keys{margin:.8rem 0 0;font-size:.78rem}
 .ol-keys>summary{cursor:pointer;width:fit-content;min-height:2.25rem;padding:.4rem 0}
@@ -86,23 +86,19 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 .ol-adopted #topics a.nav-item{display:block;width:100%;max-width:none;margin:.15rem 0}
 .ol-adopted #outcome-empty{padding:.3rem .5rem;font-size:.85rem}
 .ol-own[hidden]{display:none}
-/* Seven full topics and a fading eighth. Clipping leaves all existing links
-   in the accessibility/keyboard tree; focus opens before any next key step.
-   Heights come from the actual rows, including earlier stars and wrapping. */
-.ol-own[data-topic-fold]>.ol-topic-list{overflow:clip;max-height:var(--topic-fold-end);mask-image:linear-gradient(to bottom,#000 var(--topic-fold-start),transparent var(--topic-fold-end));transition:max-height .22s ease .35s}
-.ol-own[data-topic-fold]>.ol-topic-foot{overflow:clip;max-height:0;transition:max-height .22s ease .35s}
-.ol-own[data-topic-fold]:is([data-topic-keys],[data-topic-revealed])>.ol-topic-list{max-height:var(--topic-fold-full);mask-image:none;transition-delay:0s}
-.ol-own[data-topic-fold]:is([data-topic-keys],[data-topic-revealed])>.ol-topic-foot{max-height:var(--topic-fold-foot);transition-delay:0s}
-/* Reveal the new row and its full focus ring before measuring its position. */
-.ol-own[data-topic-fold][data-topic-keys]>:is(.ol-topic-list,.ol-topic-foot){overflow:visible;transition:none}
+/* Seven visible rows chosen so nothing needing the reader folds, followed by
+   an explicit "＋ N more topics" / "− Show fewer" button (item 828). */
 .ol-own{position:relative}
-.ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed])>.ol-topic-list>[data-rail-fold=peek]{opacity:0;pointer-events:none}
-#outline .ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed]) a[data-topic-id][aria-current=page]{position:absolute;inset:var(--topic-fold-current-top) 0 auto;margin:0;z-index:1}
-.ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed])>.ol-topic-foot a[data-topic-id][aria-current=page]{max-height:var(--topic-fold-peek-height);overflow:clip;mask-image:linear-gradient(to bottom,#000,transparent)}
-@media(prefers-reduced-motion:reduce){.ol-own[data-topic-fold]>:is(.ol-topic-list,.ol-topic-foot){transition:none}}
+.ol-topics a.nav-item[hidden],.ol-topics .ol-dossiers[hidden],.ol-topic-list>[data-rail-fold=folded],
+.ol-own[data-rail-folded] .ol-core-more,
+.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers{display:none!important}
+.ol-topics button.ol-topic-more{display:flex;align-items:center;width:100%;min-height:28px;height:28px;margin:.1rem 0;padding:0 .65rem 0 calc(.65rem + 1px);border:0;border-radius:.5rem;background:transparent;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.2;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+.ol-topics button.ol-topic-more:hover{background:var(--rail-hover,var(--row-hover));color:var(--ink)}
+@media(prefers-color-scheme:light){:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
+@media(max-width:760px),(pointer:coarse){.ol-topics button.ol-topic-more{min-height:44px;height:44px}}
 /* Only New hides rows. Waiting keeps the rail's shape with 973's dim paint. */
 .outline[data-only=new] .ol-topics :is(.topic-list,#topics) a.nav-item:not(:has(.unread-count)),
-.outline[data-only=new] .ol-topics :is(.topic-group,.one-line,.rail-heading,#outcome-empty){display:none!important}
+.outline[data-only=new] .ol-topics :is(.topic-group,.ol-topic-more,.one-line,.rail-heading,#outcome-empty){display:none!important}
 
 /* ---- The outcome's things ---- */
 .things{--things-inline-inset:1rem;--things-top-inset:1.3rem;padding:var(--things-top-inset) var(--things-inline-inset) 1.3rem;background:var(--paper)}
@@ -252,8 +248,8 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header) :focus-visible{o
 }
 @media(prefers-reduced-motion:reduce){.things{transition:none!important}}
 
-.ol-waiting{align-self:stretch;text-align:left;margin:0 .55rem .35rem;padding:.15rem .4rem;min-height:2rem;background:var(--soft);border:1px solid var(--line);border-radius:.45rem;color:var(--ink)}
-.ol-waiting:hover{border-color:var(--accent)}
+.ol-waiting{align-self:stretch;text-align:left;margin:0 .55rem .35rem;padding:.15rem .4rem;min-height:2rem;background:var(--highlight-soft);border:1px solid var(--line);border-radius:.45rem;color:var(--highlight-text)}
+.ol-waiting:hover{border-color:var(--highlight)}
 
 /* Starred dossiers (715): a quiet child line under its actual topic. The
    warning-text token is readable on both theme papers; the star is a mark, not a button. */
@@ -337,12 +333,12 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-detail{color:var(--muted);font-size:.72rem;margin-top:.1rem}
 .open-dossier-mark{justify-self:center}
 .open-dossier-mark[data-state=waiting]{margin:0}
-.open-dossier-mark:not(.open-dossier-folder)[data-state=new]{width:.4rem;height:.4rem;border-radius:50%;background:var(--stack-new,var(--alert))}
+.open-dossier-mark:not(.open-dossier-folder)[data-state=new]{width:.4rem;height:.4rem;border-radius:50%;background:var(--highlight)}
 .open-dossier-mark[data-state=starred]{color:var(--stack-star,var(--warn))}
 .open-dossier-folder{display:flex;color:var(--muted)}
 .open-dossier-folder .glyph{width:14px;height:14px}
-.open-dossier-folder[data-state=new]{color:var(--stack-new,var(--alert))}
-.open-dossier-folder[data-state=waiting]{color:var(--accent)}
+.open-dossier-folder[data-state=new]{color:var(--highlight-text)}
+.open-dossier-folder[data-state=waiting]{color:var(--highlight-text)}
 .open-dossier-folder[data-state=new] path{fill:color-mix(in srgb,currentColor 26%,transparent)}
 .open-dossier-folder[data-state=waiting] path{fill:color-mix(in srgb,currentColor 30%,transparent)}
 @media(forced-colors:active){
@@ -352,30 +348,38 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   .open-dossier-folder[data-state=waiting]{color:Highlight}
   .open-dossier-folder[data-state=waiting] path{fill:Highlight;stroke:HighlightText;stroke-dasharray:3 1}
 }
-.open-dossier-unread{color:var(--stack-new,var(--alert));font-size:.72rem;font-weight:650}
+.open-dossier-unread{display:none;margin:0}
+.open-dossier-unread[data-signal=waiting]{display:inline-block;min-width:1.4rem;padding:0 .4rem;border-radius:1rem;
+  background:var(--highlight);color:var(--highlight-ink);font-size:.72rem;font-weight:650;line-height:1.4rem;text-align:center}
+.open-dossier-unread[data-signal=new]{display:inline-grid;place-items:center;min-width:1.4rem;height:1.4rem;padding:0;background:none}
+.open-dossier-unread[data-signal=new]::before{content:"";width:.45rem;height:.45rem;border-radius:50%;background:var(--highlight)}
 .open-dossier-unread.unread-count:not([data-lands]){display:none}
-.open-dossier-unread.unread-count[data-lands]{--unread-ink:var(--stack-new,var(--alert));margin-left:0;
-  color:var(--unread-ink);background:color-mix(in srgb,var(--unread-ink) 14%,transparent);outline:1px solid transparent;outline-offset:-1px}
-.open-dossiers-rows>li:not([hidden]):has(>.open-dossier-unread-action:not([hidden])){
-  display:grid;grid-template-columns:minmax(0,1fr) auto}
+@media(forced-colors:active){
+  .open-dossier-unread[data-signal=new]::before{background:CanvasText}
+}
+.open-dossiers-rows>li:not([hidden]):has(>:is(.open-dossier-unread-action,.open-dossier-back):not([hidden])){
+  display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:column;grid-auto-columns:auto}
 .open-dossiers-rows>li:has(>.open-dossier-unread-action:not([hidden]))>.open-dossier-row{
   grid-template-columns:.8rem minmax(0,1fr)}
 .open-dossier-unread-action:not([hidden]){display:grid;place-items:center;padding:0 .4rem;
   min-width:2rem;border:0;border-radius:.35rem;background:transparent;touch-action:pan-y pinch-zoom}
 @media(hover:hover){
-  .open-dossier-unread.unread-count[data-lands]:hover,
-  .open-dossier-unread-action:hover>.unread-count[data-lands]{background:color-mix(in srgb,var(--unread-ink) 24%,transparent);
-    outline-color:var(--unread-ink)}
+  .open-dossier-unread[data-lands]:hover,
+  .open-dossier-unread-action:hover>.open-dossier-unread{outline:1px solid var(--highlight-text);outline-offset:-1px}
 }
 .open-dossier-unread-action:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.open-dossiers-rows>li[data-swipe-band]>.open-dossier-unread-action{visibility:hidden}
+.open-dossier-back{padding:0 .45rem;border:1px solid var(--line);border-radius:999px;background:transparent;
+  color:var(--muted);font-size:.75rem;white-space:nowrap;touch-action:pan-y pinch-zoom}
+.open-dossier-back:hover{background:var(--row-hover)}
+.open-dossier-back:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.open-dossiers-rows>li[data-swipe-band]>:is(.open-dossier-unread-action,.open-dossier-back){visibility:hidden}
 .open-dossiers-status,.open-dossiers-more{margin:.25rem .35rem;color:var(--muted);font-size:.78rem}
 .open-dossiers-more{min-height:2rem}
 @media(max-width:760px){
   .open-dossiers-popup{inset:auto 0 0;width:100%;max-width:100%;border-radius:.9rem .9rem 0 0;padding:.8rem .9rem max(.8rem,env(safe-area-inset-bottom))}
 }
 @media(max-width:760px),(pointer:coarse){
-  .open-dossiers-count,.open-dossier-row,.open-dossiers-more,.open-dossiers-below{min-height:44px}
+  .open-dossiers-count,.open-dossier-row,.open-dossier-more,.open-dossiers-below,.open-dossier-back{min-height:44px}
   .open-dossiers-count{min-width:44px;justify-content:center}
 }
 

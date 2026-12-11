@@ -6,7 +6,7 @@ import { DossierHeads } from '../web/stack-order.mjs';
 import { VisitNew } from '../web/visit-new.mjs';
 import { CardReplies } from '../web/card-replies.mjs';
 import { stackState, forgetStackMessages, drawn, arrangeStacks, fillFrom } from '../web/reply-stacks.mjs';
-import { paintPendingSends, adoptPendingSend } from '../web/pending-sends.mjs';
+import { paintPendingSends, adoptPendingSend, pendingSendReplyTo } from '../web/pending-sends.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
@@ -186,6 +186,39 @@ const appFunctions = (start, end, env, ports) => {
   env.$ ??= () => ({ querySelectorAll: () => [] });
   return new Function(...Object.keys(env), readTracking + app.slice(app.indexOf(start), app.indexOf(end)) + '\nreturn ' + ports)(...Object.values(env));
 };
+test('818 a dossier window keeps its cursor when the next page would crowd out a live batch', async () => {
+  const windowTargets = new Set(), held = new Set(['m1', 'm8', 'm9', 'm10']);
+  const views = new TopicViews({ instanceId: 'i', topicId: 't',
+    window: () => ({ budget: 37, pins: [...held, ...windowTargets] }) });
+  const initial = page(8, 10), earlier = page(4, 7, 4);
+  initial.items.unshift(item(1));
+  for (const row of [...initial.items, ...earlier.items])
+    row.stack_position = { root_id: 'm1', at: { acts: 0, messages: 10 } };
+  assert.equal(views.messagesPage(initial, { initial: true }), true);
+  views.dossierPaging = { topicId: 't', replies: new Map([['m1', 8]]) };
+  const load = appFunctions('async function loadDossierMembers(', 'async function dossierRootForMessage(', {
+    views, windowTargets, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
+    api: { view: async () => structuredClone(earlier) }, pressHold: { over: async () => {} },
+    checkedView: answer => answer, paintViews: () => {},
+  }, 'loadDossierMembers');
+  const loadEarlier = () => load('m1', 8, null, () => true, { background: true, keepPage: true });
+  assert.equal(await loadEarlier(), false);
+  assert.equal(views.dossierPaging.replies.get('m1'), 8);
+  assert.deepEqual([...views.messages.keys()], ['m1', 'm8', 'm9', 'm10']);
+  assert.equal(windowTargets.size, 0);
+
+  held.delete('m10');
+  assert.equal(await loadEarlier(), true);
+  assert.equal(views.dossierPaging.replies.get('m1'), 4);
+  for (const row of earlier.items) {
+    assert.ok(views.messages.has(row.id));
+    held.add(row.id);
+  }
+  const arrivals = page(11, 40);
+  assert.equal(views.messagesPage(arrivals, { live: true, cursor: 10 }), true);
+  assert.ok(arrivals.items.every(row => views.messages.has(row.id)));
+});
+
 test('1247 actual app retirement releases DOM, observers, stack/body owners but preserves original writing and operations', () => {
   const gone = { dataset: { id: 'm1', seq: '1' }, isConnected: true, remove() { this.isConnected = false; } };
   const kept = { dataset: { id: 'm2', seq: '2' }, isConnected: true };
@@ -222,7 +255,7 @@ test('1247 focus, edit, Reader, held press and exact placing receipt consume pro
     reader: { source: { source_ref: { kind: 'message', id: 'reader' } } }, registry: { current: null, sessions: new Map([['reply', { editor: { submissions: [
       { id: 'placing', status: 'confirmed', receipt: { result: { message_id: 'placed' } } }, { id: 'old', status: 'confirmed', receipt: { result: { message_id: 'old-sent' } } }, { id: 'unknown', status: 'unknown' }] } }]]) },
     messageEdit: { id: 'edit' }, menu: null, views: { messages: new Map([['m1', item(1)]]) }, listActAnchor: null, anchorHold: null,
-    pendingSendCard: id => id === 'placing' };
+    pendingSendCard: id => id === 'placing', pendingSendReplyTo, writtenMessageId: () => null };
   const getOptions = appFunctions('function topicWindowOptions', 'function queueWindowEvictions', env, 'topicWindowOptions');
   const options = getOptions();
   assert.deepEqual([...options.pins], ['target', 'm1', 'reader', 'edit', 'placed']); assert.equal(options.budget, 298);
@@ -251,7 +284,8 @@ test('1247 pending reply placement survives window pressure; actual adoption han
     const entries = new Map([['m1', r.list.querySelector('[data-id=m1]')], ['m2', parent]]);
     const env = { messageWindows: null, windowTargets: new Set(), document: doc, messageEntries: entries, halfShown: new Set(), atMiddle: new Set(), pressHold: { down: false },
       reader: null, registry: { cards: new Map(), current: null, sessions: new Map([['writing', { editor }]]) }, messageEdit: null, menu: null,
-      views: null, listActAnchor: null, anchorHold: null, pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
+      views: null, listActAnchor: null, anchorHold: null, pendingSendReplyTo, writtenMessageId: () => null,
+      pendingSendCard: id => r.list.querySelectorAll('[data-pending-send]').find(card => card.dataset.pendingSend === id) };
     Object.assign(env, { windowEvictions: new Set(), newAbove: new Set(), coldArrivals: null, halfShown: new Set(), atMiddle: new Set(), openedIds: new Set(),
       dropCardDocuments: entry => assert.notEqual(entry, local), dropCardImages: entry => assert.notEqual(entry, local), cardScroll: null, cardIn: entry => entry,
       cardObserver: null, middleObserver: null, cardReplies: null, messageChanges: null, questionStates: null, visitNew: null, forgetStackMessages, $: () => r.list, stackFeed: null });

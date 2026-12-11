@@ -54,7 +54,7 @@ export function revealBy(selection, area, margin = MARGIN) {
 
 // A box's scroll-padding on one side, in pixels: how much of its edge a bar
 // that stays put there (sticky or fixed) covers, as the page declares it.
-function padding(style, side) {
+export function scrollPadding(style, side) {
   const value = parseFloat(style[`scrollPadding${side}`]);
   return Number.isFinite(value) ? value : 0;
 }
@@ -68,7 +68,7 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   const style = view.getComputedStyle(box ?? doc.documentElement);
   const top = viewport?.offsetTop ?? 0;
   const bottom = top + (viewport?.height ?? view.innerHeight);
-  const area = { top: Math.max(shown.top, top) + padding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - padding(style, 'Bottom') };
+  const area = { top: Math.max(shown.top, top) + scrollPadding(style, 'Top'), bottom: Math.min(shown.bottom, bottom) - scrollPadding(style, 'Bottom') };
   const selection = el.getBoundingClientRect();
   // Sticky controls and the bottom shelf declare what they cover.
   for (const cover of box?.querySelectorAll?.('[data-selection-occluder]') ?? []) {
@@ -84,4 +84,16 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   if (!by) return;
   if (box) box.scrollBy({ top: by, behavior: 'instant' });
   else view.scrollBy({ top: by, behavior: 'instant' });
+}
+
+export function flashAttention(element, id, duration) {
+  const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
+  for (const animation of element.getAnimations()) {
+    if (animation.id === id) animation.cancel();
+  }
+  const flash = element.animate([
+    { backgroundColor: accent, boxShadow: 'inset 0 0 0 2px var(--accent)' },
+    { backgroundColor: getComputedStyle(element).backgroundColor, boxShadow: 'inset 0 0 0 2px transparent' },
+  ], { duration, easing: 'ease-out' });
+  flash.id = id;
 }

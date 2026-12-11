@@ -108,13 +108,22 @@ const pillMarked = item => STATES.includes(item?.state) && !(item.state === 'act
 
 // A row in a topic list says where its topic stands unless it is simply active
 // and waits on nobody. The caller has just set the row's text, so the row holds no earlier mark.
-export function paintState(host, item, reader, nameOf) {
+export function paintState(host, item, reader, nameOf, showWaitBadge = false) {
   if (!pillMarked(item)) return;
   const mark = document.createElement('span');
-  const mine = waitTotal(item.wait_counts) > 0;
+  const count = waitTotal(item.wait_counts);
+  const mine = count > 0;
   mark.className = 'topic-state'; mark.dataset.state = mine || waitsOn(item).length ? 'waiting' : item.state;
-  if (mine || waitsOn(item).includes(reader)) mark.classList.add('mine');
-  mark.textContent = stateLabel(item, reader, nameOf);
+  if (mine || waitsOn(item).includes(reader)) {
+    mark.classList.add('mine');
+    mark.dataset.lands = 'waiting';
+  }
+  const label = stateLabel(item, reader, nameOf);
+  if (showWaitBadge && mark.dataset.lands === 'waiting') {
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', count ? `${label} · ${waitWords(item.wait_counts)}` : label);
+    if (count) mark.textContent = String(count);
+  } else mark.textContent = label;
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
   mark.title = stateTitle(item, reader, nameOf);
   host.append(mark);
@@ -602,6 +611,11 @@ export class TopicStatePanel {
   reconnected() {
     for (const field of Object.values(this.fields)) if (field.out?.lost) this.post(field, true);
     return this.queue;
+  }
+
+  get hasUnprotectedWriting() {
+    return Object.values(this.fields).some(field =>
+      field.out || field.next || (field.line && field.start && !this.same(field)));
   }
 
   // Settles once no answer is awaited.

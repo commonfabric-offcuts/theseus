@@ -43,7 +43,7 @@ export class TeamAgentDay {
       return button;
     };
     this.back = this.control(backLabel, back);
-    this.pill = element(this.doc, 'h2', 'person-pill agent-day-pill');
+    this.pill = element(this.doc, 'h2', 'person-pill agent-pill agent-day-pill');
     this.turn = element(this.doc, 'p', 'agent-day-turn');
     this.location = element(this.doc, 'p', 'agent-day-location');
     this.gear = this.control('⚙', () => this.setup(!this.setupOpen), 'agent-day-button agent-day-gear');

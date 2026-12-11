@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pointTopicSettings, topicSettingsChoice } from './topic-settings-native.mjs';
 import { desktopOutcomeDisclosure944Checks } from './desktop_outcome_disclosure_944_native.mjs';
 import { fileURLToPath } from 'node:url';
 import { withPageCleanup } from './native-page-cleanup.mjs';
@@ -608,10 +609,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       assert.equal((await view('topic', { topic_id: id })).topic.workspace_id, 'w1', at + ': the topic is in the outcome whose pencil was tapped');
       const after = await top(p);
       assert.deepEqual([(await drawer(p)).open, after.rail, after.main[0]], [false, [], 'topic-header'], at + ': with the rail folded and the new topic first');
-      await until(() => p.evaluate(`document.activeElement?.id === 'inline-writing-body' &&
-        document.activeElement.closest('#main') && !document.activeElement.closest('dialog[open], [inert]')`), at + ': the in-page editor has the caret');
+      await until(() => p.evaluate(`document.querySelector('.topic-roster-heading[data-pick-topic-agents] h2')?.textContent === 'Pick who works here'`),
+        at + ': the new topic opens on the Agents picker');
       assert.equal(await p.evaluate("document.querySelectorAll('dialog[open]').length"), 0);
       await shot(p, 'rail-new-topic-started-' + width + '-' + theme);
+      await tap(p, '.topic-roster-heading[data-pick-topic-agents] > button');
       await tap(p, '#new-message');
       await until(() => p.evaluate("document.getElementById('new-message-sheet').open"), at + ': explicit New message still opens its sheet');
       assert.deepEqual(p.errors, []); await p.close();
@@ -629,7 +631,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // Where it stands is in Topic settings, which the gear beside the title
     // opens: the note saves on Return, and the chip tapped after it is lost.
     await p.evaluate('scrollTo(0,0)');
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => p.evaluate("document.querySelector('#topic-settings').open"), 'Topic settings is open');
     await p.point('#topic-state-note'); await p.send('Input.insertText', { text: 'Ready for a read' }); await p.key('Enter');
     await until(async () => (await view('topic', { topic_id: 't1' })).topic.state_note === 'Ready for a read', 'the note is saved');
@@ -2490,13 +2492,11 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const p = await open('rail-header-keys', '/?topic=t1');
     await settled(p, 'the topic is up');
     await until(() => p.evaluate("document.querySelectorAll('#messages [data-id]').length > 1"), 'the messages are drawn');
-    // The header's buttons at 1280: Topic settings, New message, then the Team's pills and "+ Add" (item 465).
-    const buttons = await p.evaluate("[...document.querySelectorAll('#main > .topic-header button')].filter(b=>b.checkVisibility()).map(b=>b.id||(b.closest('#topic-people')?'team':b.tagName))");
-    const team = buttons.filter(b => b === 'team').length;
-    assert.ok(team >= 1, 'the Team shows at least "+ Add": ' + JSON.stringify(buttons));
-    assert.deepEqual(buttons, ['settings-open', 'new-message', ...Array(team).fill('team')], 'Topic settings and New message are the header\'s buttons at 1280, then the Team\'s');
-    const onTeam = () => p.evaluate("Boolean(document.activeElement?.closest('#topic-people'))");
-    const onAdd = () => p.evaluate("Boolean(document.activeElement?.matches('#participants .add-chip'))");
+    const titleActions = await p.evaluate(`[...document.querySelectorAll('#main > .topic-header .title-row button')]
+      .filter(button => !button.hidden && ['new-message', 'topic-menu'].includes(button.id)).map(button => button.id)`);
+    assert.deepEqual(titleActions, ['new-message', 'topic-menu']);
+    const inHeader = () => p.evaluate(`Boolean(document.activeElement.closest('.topic-header, .topic-header-bar, #outline-elsewhere, .feed-filters'))`);
+    const inTitle = () => p.evaluate(`Boolean(document.activeElement.closest('.topic-header'))`);
     const firstId = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
     await tabToOutline(p);
     await p.key('ArrowRight');
@@ -2509,35 +2509,33 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + firstId, '↑ from the second message goes to the first, not to the header');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'settings-open', '↑ from the top message goes to the header\'s first button');
-    assert.equal(await ringed(p), 'solid', 'which wears the keys\' ring');
-    await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'new-message', '→ goes to the next button');
-    assert.equal(await ringed(p), 'solid');
-    for (let n = 1; n <= team; n++) { await p.key('ArrowRight'); assert.equal(await onTeam(), true, `→ goes on along the Team's buttons (${n} of ${team})`); }
-    assert.equal(await onAdd(), true, '"+ Add" is the row\'s last button');
-    await p.key('ArrowRight');
-    assert.match(await keyedAt(p), /^things:/, '→ past the last button goes to the right rail');
-    await p.key('ArrowLeft');
-    if (/^things:/.test(await keyedAt(p))) await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'message:' + firstId, '← from the right rail comes back to the message');
-    await p.key('ArrowUp');
-    assert.equal(await onAdd(), true, '↑ again finds the button the keys were last on, "+ Add"');
-    for (let n = 1; n <= team; n++) await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'new-message', '← goes back along the Team to New message');
-    await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'settings-open', '← goes to the button before');
-    await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'topic:t1', '← past the first button goes to the outline, on the topic being read');
-    await p.key('ArrowRight');
-    await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'settings-open');
+    assert.equal(await inHeader(), true, '↑ from the top message reaches the lowest header row');
+    assert.equal(await ringed(p), 'solid', 'the header control wears the keys’ ring');
+    const lowest = await keyedAt(p);
     await p.key('ArrowDown');
-    assert.equal(await keyedAt(p), 'message:' + firstId, '↓ from the header goes back to the message the keys left');
-    assert.notEqual(second, 'message:' + firstId);
+    assert.equal(await keyedAt(p), 'message:' + firstId, '↓ from the lowest row returns to the message');
     await p.key('ArrowUp');
+    assert.equal(await keyedAt(p), lowest, '↑ returns to the header control last used');
+    for (let n = 0; n < 4 && !await inTitle(); n++) await p.key('ArrowUp');
+    assert.equal(await inTitle(), true, '↑ reaches the title row through the header rows');
+    await p.evaluate("document.getElementById('new-message').focus()");
+    await p.key('ArrowRight');
+    assert.equal(await keyedAt(p), 'topic-menu', '→ from New message reaches the topic menu');
+    assert.equal(await ringed(p), 'solid');
+    for (let n = 0; n < 12 && await inTitle(); n++) await p.key('ArrowRight');
+    assert.match(await keyedAt(p), /^things:/, '→ past the title controls goes to the right rail');
+    await p.evaluate("document.getElementById('topic-menu').focus()");
+    await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), 'new-message', '← from the topic menu reaches New message');
+    for (let n = 0; n < 12 && await inTitle(); n++) await p.key('ArrowLeft');
+    assert.equal(await keyedAt(p), 'topic:t1', '← past the title controls goes to the outline');
+    assert.notEqual(second, 'message:' + firstId);
+    await p.evaluate("document.getElementById('new-message').focus()");
+    await p.key('ArrowRight');
     await p.key('Enter');
-    await until(() => p.evaluate("document.getElementById('topic-settings').open"), 'Return on the gear opens Topic settings');
+    await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(topicSettingsChoice)}))`), 'Return opens the topic menu');
+    await p.point(topicSettingsChoice);
+    await until(() => p.evaluate("document.getElementById('topic-settings').open"), 'the menu opens Topic settings');
     await p.key('Escape');
     await until(() => p.evaluate("!document.getElementById('topic-settings').open"), 'Escape closes it');
     assert.deepEqual(p.errors, []); await p.close();
@@ -3009,19 +3007,28 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     const first = await p.evaluate("[...document.querySelectorAll('#messages [data-id]')].find(e=>e.checkVisibility()).dataset.id");
     for (let n = 0; n < 40 && await keyedAt(p) !== 'message:' + first; ++n) await p.key('ArrowUp');
     assert.equal(await keyedAt(p), 'message:' + first, '↑ reaches the message at the top');
-    await edge("document.getElementById('settings-open')", '↑ onto the header');
+    const lowestHeaderControl = `(() => {
+      const selectors = ['#main > .feed-filters button', '#main > #outline-elsewhere',
+        '#main > .topic-header-bar :is(button, a[href])', '#main > .topic-header :is(button, a[href])'];
+      return selectors.flatMap(selector => [...document.querySelectorAll(selector)])
+        .find(control => control.checkVisibility() && !control.disabled && !control.closest('[inert]'));
+    })()`;
+    await edge(lowestHeaderControl, '↑ onto the lowest header row');
     await p.key('ArrowUp');
-    assert.equal(await keyedAt(p), 'settings-open', '↑ from the top message goes to the header\'s first button');
-    await roomy('↑ onto the header\'s first button, from the window\'s top edge');
-    await edge("document.getElementById('new-message')", '→ along the header');
+    assert.equal(await p.evaluate(`document.activeElement === ${lowestHeaderControl}`), true,
+      '↑ reaches the first control in the lowest header row');
+    await roomy('↑ onto the lowest header row, from the window’s top edge');
+    await p.evaluate("document.getElementById('new-message').focus({preventScroll:true})");
+    await edge("document.getElementById('topic-menu')", '→ along the header');
     await p.key('ArrowRight');
-    assert.equal(await keyedAt(p), 'new-message', '→ goes to the next button');
+    assert.equal(await keyedAt(p), 'topic-menu', '→ goes to the next button');
     await roomy('→ along the header\'s buttons, from the window\'s top edge');
-    await edge("document.getElementById('settings-open')", '← along the header');
+    await edge("document.getElementById('new-message')", '← along the header');
     await p.key('ArrowLeft');
-    assert.equal(await keyedAt(p), 'settings-open', '← goes to the button before');
+    assert.equal(await keyedAt(p), 'new-message', '← goes to the button before');
     await roomy('← along the header\'s buttons, from the window\'s top edge');
-    // ↓ from the header back to the message at the top, standing at the window's top edge.
+    // ↓ from the lowest row returns to the first message at the window's top edge.
+    await p.evaluate(`${lowestHeaderControl}.focus({preventScroll:true})`);
     await edge(`document.querySelector('#messages [data-id="${first}"]')`, '↓ from the header');
     await p.key('ArrowDown');
     assert.equal(await keyedAt(p), 'message:' + first, '↓ from the header goes to the message at the top');
@@ -3107,19 +3114,28 @@ export async function railChecks({ check, page, until, control, view, facts, sho
 
   // The header's pills in each state "☰ Outcomes" has (item 516), its count hidden or shown and its waiting light off or
   // on: nothing new and nothing waiting, a one-digit count, a one-digit count with the light, a two-digit count with the
-  // light, a two-digit count without it, and the light alone (the question read and not yet answered). Every state is
-  // measured at 320, 375, 390, a narrow laptop and a laptop, light and dark. On a phone the header row holds "☰ Outcomes",
-  // the outcome's name and "Pipeline & pages". The name gives up its room first, down to none, and its place then costs
-  // nothing beyond the one gap between the pills; so "Pipeline & pages" goes under, on the row's second line, whole and
-  // inside the screen, exactly when "☰ Outcomes", one gap and "Pipeline & pages" are wider than the row (at 320, the light
-  // with a count of one or two digits), and otherwise the two share the first line with the name between them, its
-  // words a gap from each pill, clipped only when they are longer than the room left. At a narrow laptop (1024) the
-  // outline is beside the page, so only "Pipeline & pages" shows, on the name's line; on a laptop both rails are beside
-  // the page and neither pill shows. Nothing scrolls sideways: no element's box, where no box around it clips it, ends
-  // past the right edge of the screen the page was opened at. (A page wider than a phone's screen widens Chromium's
-  // layout viewport with it, so scrollWidth against innerWidth grows with the page and is no measure on its own.)
-  await check('rail the header at 320, 375, 390, a narrow laptop and a laptop, light and dark, in each state of "☰ Outcomes" (nothing, a count, a count and the light, two digits with and without the light, the light alone): "Pipeline & pages" goes under "☰ Outcomes" only when the two pills and one gap do not fit the row, otherwise the outcome\'s name gives up its room and the two share one line, and nothing scrolls sideways', async () => {
-    const news = async (from, to) => { for (let n = from; n < to; n++) await control({ method: 'agent_message', operation_id: `rail-head-${n}`, body: `News ${n} for the header`, topic_id: 'rail-head-t' }); };
+  // light, a two-digit count without it, and the light alone. On a phone the
+  // two rail buttons share the action row and the outcome name is below them.
+  // The medium desktop width keeps the right rail button beside the name.
+  await check('rail the header at 320, 375, 390, a narrow laptop and a laptop, light and dark, keeps both rails reachable and fits the viewport as unread counts and waits change', async () => {
+    const send = (operation, words, options = {}) => control({ method: 'agent_message',
+      operation_id: operation, body: words, topic_id: 'rail-head-t',
+      divergence_reason: 'Separate fixture message for measuring the header.', ...options });
+    const news = async (from, to) => {
+      for (let n = from; n < to; n++) await send(`rail-head-${n}`, `News ${n} for the header`);
+    };
+    const ask = (operation, words, read = false) => send(operation, words, { whole_topic: true, read,
+      post_args: { intent: 'ask', addressees: [facts.actor], go_ahead: false,
+        divergence_reason: 'Separate fixture question for measuring the header.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{
+          actor_id: facts.actor, text: words, options: [], default: null,
+          reason: 'The fixture measures a wait for a written reply.'
+        }] }
+      }
+    });
+    const answer = (operation, words, question) => control({ method: 'agent_message',
+      operation_id: operation, body: words, topic_id: 'rail-head-t', sender: 'person',
+      reply_to: question.result.message_id, reply_without_quote: 'Answers the fixture question.' });
     const SIZE_HEAD = { ...SIZE_464, 1024: { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false } };
     const openHead = (name, size, theme) => page(name, null, true, { url: facts.origin + '/?topic=t1', beforeNavigate: async q => {
       await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -3152,26 +3168,18 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         else await control({ method: 'topic_state', operation_id: `rail-head-active-${question.topic_id}`, topic_id: question.topic_id, args: { state: 'active' } });
       }
     };
-    // Each part of the header row as drawn, or null where it takes no room: its box (unrounded widths, so a fit is
-    // judged as layout judges it), whether its content is wider than its box (clipped), and how many lines its words
-    // take (text boxes whose middles are within 8px are a line). For the name, also where its words start and how wide
-    // its words are when nothing clips them (measured in its own font); for the row, its top, its content width and the
-    // gap between its parts.
-    const header = p => p.evaluate(`(()=>{const el=id=>document.getElementById(id),c=el('rail-open'),row=document.querySelector('#main .eyebrow-row');
+    // The actual control boxes and the visible number of text lines.
+    const header = p => p.evaluate(`(()=>{const el=id=>document.getElementById(id),c=el('rail-open');
       const lines=e=>{const mids=[];const walk=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);for(let n=walk.nextNode();n;n=walk.nextNode()){
         if(!n.textContent.trim())continue;const r=document.createRange();r.selectNodeContents(n);for(const b of r.getClientRects())if(b.width>0)mids.push(b.top+b.height/2);}
         mids.sort((a,b)=>a-b);return mids.filter((m,i)=>i===0||m-mids[i-1]>8).length;};
       const part=e=>{if(!e||!e.getClientRects().length)return null;const b=e.getBoundingClientRect();
         return {left:b.left,right:b.right,top:Math.round(b.top),bottom:Math.round(b.bottom),mid:Math.round(b.top+b.height/2),
           width:b.width,half:b.height/2,clipped:e.scrollWidth>e.clientWidth+1,lines:lines(e)};};
-      const words=e=>{const t=document.createTreeWalker(e,NodeFilter.SHOW_TEXT).nextNode();if(!t)return null;const r=document.createRange();r.selectNodeContents(t);return r.getClientRects()[0]?.left??null;};
-      const natural=e=>{const s=getComputedStyle(e),g=document.createElement('canvas').getContext('2d');g.font=[s.fontStyle,s.fontWeight,s.fontSize,s.fontFamily].join(' ');return g.measureText(e.textContent).width;};
-      const s=getComputedStyle(row);
       return {count:Number(c.querySelector('.unread-count:not([hidden])')?.textContent??0),light:Boolean(c.querySelector('.outcome-light:not([hidden])')),
         rows:[...document.querySelectorAll('#outline .ol-outcome')].map(li=>li.dataset.workspaceId),
-        outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),words:words(el('workspace-name')),natural:natural(el('workspace-name')),
-        row:row.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),rowTop:Math.round(row.getBoundingClientRect().top+parseFloat(s.paddingTop)),gap:parseFloat(s.columnGap)||0,
-        scroll:document.documentElement.scrollWidth,width:innerWidth};})()`);
+        outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),
+        phoneRow:part(document.querySelector('.phone-header-controls')),scroll:document.documentElement.scrollWidth,width:innerWidth};})()`);
     // The element whose box ends furthest right, each box cut at the right edge of every box around it (below the
     // body) that clips its overflow, as it is drawn.
     const rightmost = p => p.evaluate(`(()=>{const cut=e=>{let r=Infinity;for(let a=e.parentElement;a&&a!==document.body;a=a.parentElement)
@@ -3181,15 +3189,9 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         if(right>far.right)far={right,what:e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.classList[0]?'.'+e.classList[0]:'')};}
       return far;})()`);
     const sameLine = (a, b) => Math.abs(a.mid - b.mid) < Math.min(a.half, b.half);
-    // Every measurement's first failed assertion, so one run says which states and widths fail, and the names seen
-    // whole and clipped between the two pills.
-    const failed = [], names = { whole: [], clipped: [] };
-    // state: its words, which counts and light it is, and at 320 whether the two pills and one gap fit the row
-    // ("Pipeline & pages" shares the line). Both engines give the same answer at 320 in every state; at 375 and 390
-    // they fit in every state.
-    // rows: the outcomes the outline must have drawn, so the total is read from them and not before they are read.
-    const measure = async ({ state, is, fitsAt320, rows = ['w1', 'rail-head-o'] }) => {
-      assert.equal(typeof fitsAt320, 'boolean', `${state}: the case says whether the two pills fit at 320`);
+    const failed = [];
+    // Wait for the outline to read these outcomes before measuring counts.
+    const measure = async ({ state, is, rows = ['w1', 'rail-head-o'] }) => {
       for (const size of [320, 375, 390, 1024, 'laptop']) for (const theme of ['light', 'dark']) {
         const at = `${state}, ${size} ${theme}`, phone = SIZE_HEAD[size].mobile;
         const p = await openHead(`rail-head-${state.replace(/\W+/g, '-')}-${size}-${theme}`, size, theme);
@@ -3204,33 +3206,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
           assert.ok(far.right <= screen + 0.5, `${at}: nothing scrolls sideways: ${far.what} ends at ${far.right}, past the right edge of the ${screen}px screen (scrollWidth ${seen.scroll}, innerWidth ${seen.width}) (${drawn})`);
           assert.ok(seen.scroll <= screen && seen.width <= screen, `${at}: no sideways scroll (${seen.scroll}, ${seen.width}, ${screen})`);
           if (phone) {
-            const { outcomes, pages, name, row, gap } = seen;
-            assert.ok(outcomes && pages, `${at}: both pills show (${drawn})`);
-            for (const [pill, what] of [[outcomes, '"☰ Outcomes"'], [pages, '"Pipeline & pages"']]) {
-              assert.ok(pill.left >= 0 && pill.right <= screen, `${at}: ${what} is inside the screen (${drawn})`);
-              assert.ok(!pill.clipped && pill.lines === 1, `${at}: ${what} is whole, on one line of its own words (${drawn})`);
+            const { outcomes, pages, name, phoneRow } = seen;
+            assert.ok(outcomes && pages && phoneRow, `${at}: both rail buttons show in the phone row (${drawn})`);
+            for (const button of [outcomes, pages]) {
+              assert.ok(button.left >= 0 && button.right <= screen, `${at}: the button fits on screen (${drawn})`);
+              assert.equal(button.width, 44, `${at}: both rail buttons keep their size (${drawn})`);
             }
-            const fits = outcomes.width + gap + pages.width <= row;
-            assert.equal(fits, size === 320 ? fitsAt320 : true, `${at}: the two pills and one gap ${size === 320 && !fitsAt320 ? 'do not fit' : 'fit'} the row (${drawn})`);
-            // The row's lines: "☰ Outcomes" starts the first; the name stays on it; "Pipeline & pages" is on the first
-            // when the two pills fit with one gap, and wholly under "☰ Outcomes", on the second, when they do not.
-            const line = part => !part ? 'none' : sameLine(part, outcomes) ? 1 : part.top >= outcomes.bottom ? 2 : 'neither';
-            assert.ok(Math.abs(outcomes.top - seen.rowTop) <= 1, `${at}: "☰ Outcomes" starts the header row's first line (${drawn})`);
-            assert.deepEqual({ outcomes: 1, name: line(name), pages: line(pages) }, { outcomes: 1, name: 1, pages: fits ? 1 : 2 },
-              `${at}: the line each is on: "☰ Outcomes" and the name the first, "Pipeline & pages" the ${fits ? 'first' : 'second'} (${drawn})`);
-            assert.ok(seen.words >= outcomes.right + gap - 1, `${at}: the outcome's name starts a gap after "☰ Outcomes" (${drawn})`);
-            if (fits) {
-              assert.ok(name.left >= outcomes.right - 1 && name.right <= pages.left - gap + 1, `${at}: the outcome's name gives up its room, between the two pills, a gap before "Pipeline & pages" (${drawn})`);
-              // Judged where its words and the room differ by more than 2px: scrollWidth is a whole number of pixels
-              // and the words are measured apart from the line they are laid out on.
-              const room = name.right - seen.words, longer = seen.natural > room;
-              if (Math.abs(seen.natural - room) > 2) {
-                assert.equal(name.clipped, longer, `${at}: the outcome's name is clipped exactly when its words (${seen.natural}px) are longer than the room left between the pills (${room}px) (${drawn})`);
-                names[longer ? 'clipped' : 'whole'].push(at);
-              }
-            } else {
-              assert.ok(name.right <= outcomes.left + row + 1, `${at}: the outcome's name ends inside the row (${drawn})`);
-            }
+            assert.equal(outcomes.mid, pages.mid, `${at}: both rail buttons stay on the same line (${drawn})`);
+            assert.ok(phoneRow.bottom <= name.top, `${at}: the outcome name is below the controls (${drawn})`);
           } else if (size === 1024) {
             assert.equal(seen.outcomes, null, `${at}: no "☰ Outcomes" with the outline beside the page (${drawn})`);
             assert.ok(seen.pages.right <= screen && !seen.pages.clipped && seen.pages.lines === 1 && sameLine(seen.pages, seen.name), `${at}: "Pipeline & pages" is whole on the name's line (${drawn})`);
@@ -3250,23 +3233,22 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
     };
     await settle();
-    await measure({ state: 'nothing', is: h => h.count === 0 && !h.light, fitsAt320: true, rows: ['w1'] });
+    await measure({ state: 'nothing', is: h => h.count === 0 && !h.light, rows: ['w1'] });
     await control({ method: 'light_outcome', outcome: 'rail-head-o', title: 'Header outcome', topic: { id: 'rail-head-t', title: 'Header topic' } });
     await news(0, 3);
-    await measure({ state: 'a count', is: h => h.count >= 1 && h.count <= 9 && !h.light, fitsAt320: true });
-    await control({ method: 'agent_message', operation_id: 'rail-head-ask', body: 'Which header do we keep?', topic_id: 'rail-head-t', addressees: [facts.actor], intent: 'ask' });
-    await measure({ state: 'a count and the light', is: h => h.count >= 1 && h.count <= 9 && h.light, fitsAt320: false });
+    await measure({ state: 'a count', is: h => h.count >= 1 && h.count <= 9 && !h.light });
+    const question = await ask('rail-head-ask', 'Which header do we keep?');
+    await measure({ state: 'a count and the light', is: h => h.count >= 1 && h.count <= 9 && h.light });
     await news(3, 10);
-    await measure({ state: 'two digits and the light', is: h => h.count >= 10 && h.count <= 99 && h.light, fitsAt320: false });
-    await control({ method: 'agent_message', operation_id: 'rail-head-answer', sender: 'person', topic_id: 'rail-head-t', whole_topic: true, body: 'This one.' });
-    await measure({ state: 'two digits without the light', is: h => h.count >= 10 && h.count <= 99 && !h.light, fitsAt320: true });
+    await measure({ state: 'two digits and the light', is: h => h.count >= 10 && h.count <= 99 && h.light });
+    await answer('rail-head-answer', 'This one.', question);
+    await measure({ state: 'two digits without the light', is: h => h.count >= 10 && h.count <= 99 && !h.light });
     // A second question, which the person reads through and has not answered: the light with the count hidden.
-    await control({ method: 'agent_message', operation_id: 'rail-head-ask-read', body: 'And which footer?', topic_id: 'rail-head-t', addressees: [facts.actor], intent: 'ask', read: true });
-    await measure({ state: 'the light alone', is: h => h.count === 0 && h.light, fitsAt320: true });
+    const readQuestion = await ask('rail-head-ask-read', 'And which footer?', true);
+    await measure({ state: 'the light alone', is: h => h.count === 0 && h.light });
     // It is answered, so the checks after this one start with nothing new and no light this one lit.
-    await control({ method: 'agent_message', operation_id: 'rail-head-answer-read', sender: 'person', topic_id: 'rail-head-t', whole_topic: true, body: 'The short one.' });
+    await answer('rail-head-answer-read', 'The short one.', readQuestion);
     assert.equal(failed.length, 0, `${failed.length} of 60 measurements failed:\n${failed.join('\n')}`);
-    assert.ok(names.whole.length && names.clipped.length, `the case sees the outcome's name both whole and clipped between the two pills (whole: ${names.whole.join('; ')}; clipped: ${names.clipped.join('; ')})`);
   });
 
   await check('rail the side rail shows no Outcome Notebook on a topic, a Conversation, a pipeline page or the outcome\'s page, with pages or none, at 320 375 390 and a laptop, light and dark', async () => {
@@ -3615,7 +3597,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     assert.equal((await buildCounts('w1')).build, 0);
     await until(async () => { const now = (await outline(quiet)).outcomes; return now.w1?.open && Boolean(now['rail-build-o']); }, 'the outline has read the outcomes, the Build topics\' outcome among them');
     const none = await thingsButton(quiet);
-    assert.deepEqual([none.badge, none.label], [0, null], 'no count, and no words for one');
+    assert.deepEqual([none.badge, none.label], [0, 'Pipeline & pages'], 'the icon keeps its accessible name with no count');
     assert.deepEqual(quiet.errors, []); await quiet.close();
   });
 
@@ -4475,7 +4457,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
   await check('rail arrows in Topic settings and the Reader move between their controls and never leave the pop-up for the page behind', async () => {
     const p = await arrowsAt('rail-arrows-popups', '/?topic=t1', 'laptop');
     await settled(p, 'the topic is up');
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => p.evaluate("document.getElementById('topic-settings')?.open"), 'Topic settings is open');
     await p.evaluate("document.querySelector('#topic-settings button:not([disabled])').focus()");
     const start = await focusAt(p);
@@ -4679,7 +4661,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       }
       // Each press that went wrong, so a failure names every one.
       const wrong = Object.entries(nothing).filter(([, at]) => at === 'page').map(([key]) => `${key} with nothing focused leaves the focus on the page`);
-      if (ARROW_SIZES[size].width <= 760) for (const id of ['settings-open', 'new-message']) {
+      if (ARROW_SIZES[size].width <= 760) for (const id of ['topic-menu', 'new-message']) {
         if (!(await p.evaluate(`(e=>Boolean(e)&&e.checkVisibility()&&!e.closest('[inert]'))(document.getElementById('${id}'))`))) continue;
         const top = await p.evaluate(`(e=>{scrollTo(0,0);e.focus();return e.getBoundingClientRect().top})(document.getElementById('${id}'))`);
         const lies = await p.evaluate(LIES('ArrowUp'));
@@ -4693,12 +4675,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       // header's buttons comes to it, ↓ from it goes on into the feed, and ↑ from it goes back up to the buttons.
       if (ARROW_SIZES[size].width <= 760 && name === 'topic' && await p.evaluate("(e=>Boolean(e)&&e.checkVisibility()&&!e.closest('[inert]'))(document.getElementById('outline-elsewhere'))")) {
         elsewhere.push(size);
-        await p.evaluate("(scrollTo(0,0),document.getElementById('settings-open').focus())");
+        await p.evaluate("(scrollTo(0,0),document.getElementById('topic-menu').focus())");
         await p.key('ArrowDown');
-        if (await focusAt(p) !== 'main:outline-elsewhere') wrong.push(`↓ from Topic settings lands on ${await focusAt(p)}, not the line under the header`);
+        if (await p.evaluate("Boolean(document.querySelector('#main > .topic-header-bar')?.checkVisibility())")) {
+          if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header-bar'))")) wrong.push('↓ from the topic menu misses the topic bar');
+          await p.key('ArrowDown');
+        }
+        if (await focusAt(p) !== 'main:outline-elsewhere') wrong.push(`↓ from the header lands on ${await focusAt(p)}, not the line under it`);
         await p.evaluate("document.getElementById('outline-elsewhere').focus()");
         await p.key('ArrowUp');
-        if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header'))")) wrong.push(`↑ from the line under the header lands on ${await focusAt(p)}, not the header's buttons`);
+        if (!await p.evaluate("Boolean(document.activeElement.closest('#main > .topic-header, #main > .topic-header-bar'))")) wrong.push(`↑ from the line under the header lands on ${await focusAt(p)}, not the header's buttons`);
         await p.evaluate("document.getElementById('outline-elsewhere').focus()");
         await p.key('ArrowDown');
         if (!await p.evaluate("Boolean(document.activeElement.closest('#messages, #main > .feed-filters'))")) wrong.push(`↓ from the line under the header lands on ${await focusAt(p)}, not the feed`);
@@ -5386,7 +5372,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       const at = `${width} ${theme}`, phone = width < SIZES.laptop.width;
       const p = await sized(`tools-settings-${width}-${theme}`, '/?topic=kite-spools', width, theme);
       await toolTopicUp(p, at + ': the topic is up');
-      await pressAt(p, width, '#settings-open');
+      await pointTopicSettings(p, until, selector => pressAt(p, width, selector));
       const open = await until(async () => { const seen = await chips(p); return seen.shown && seen.chips.length === 2 && seen; }, at + ': Topic settings shows Tools this topic improves');
       assert.deepEqual([open.heading, open.chips, open.tall], ['Tools this topic improves', ['Knot guide:false', 'Spool winder:false'], true], at + ': the home\'s tools as chips, none pressed, each a finger\'s size');
       await shot(p, `tools-settings-${width}-${theme}`);
@@ -5412,7 +5398,7 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await settled(p, 'the topic is up');
     const rail = () => p.evaluate(`(()=>{const d=document.querySelector('#things .things-sec[data-key=tools]');return d&&d.getClientRects().length>0?[...d.querySelectorAll('.things-list a.row')].map(a=>a.textContent+' '+a.getAttribute('href')):null})()`);
     assert.equal(await rail(), null, 'a topic about no tool shows no Skills and tools');
-    await pressAt(p, 1280, '#settings-open');
+    await pointTopicSettings(p, until, selector => pressAt(p, 1280, selector));
     await until(async () => (await chips(p)).chips.length === 2, 'Topic settings is open');
     await pressAt(p, 1280, '#topic-tools .tool-chip:nth-child(1)');
     await until(async () => (await chips(p)).chips[0] === 'Knot guide:true', 'Knot guide is linked');

@@ -11,18 +11,18 @@ import { Reader } from '../web/reader.mjs';
 const context = { viewer: 'reader', nameOf: id => id, topicId: 't1', rootId: 'root' };
 const wait = more => ({ text: 'Choose a date', default: 'Keep it', ...more });
 const cover = waiting => ({ owner: 'reader', stands: 'Date pending', waiting, payload: null });
-const target = link => {assert.ok(link,'the waiting pill is an anchor');return new URL(link.href, 'https://fixture/').searchParams.get('message');};
+const target = link => {assert.ok(link,'the wait source is an anchor');return new URL(link.href, 'https://fixture/').searchParams.get('message');};
 
 test('770 each sheet wait links to message, recorded ask, or canonical root in that order', () => {
   const doc = miniDocument(), waits = [wait({message_id:'source', ask_id:'ask'}), wait({ask_id:'ask'}), wait({}), wait({message_id:null})];
   const sheet = coverSheet(doc, cover(waits), context);
-  const links = sheet.querySelectorAll('a.topic-state');
+  const links = sheet.querySelectorAll('a.cover-wait-source');
   assert.deepEqual(links.map(target), ['source','ask','root','root']);
-  assert.deepEqual(links.map(link=>link.text), Array(4).fill('Waits on you'));
+  assert.deepEqual(links.map(link=>link.text), Array(4).fill('asks you'));
   assert.deepEqual(sheet.querySelectorAll('.cover-note').map(node=>node.text), Array(4).fill('Default: Keep it.'));
   // Core removes inaccessible IDs; this is the exact projection shape after
   // both source fields are withheld, and therefore must open the root.
-  assert.equal(target(coverSheet(doc,cover([wait({})]),context).querySelector('a.topic-state')),'root');
+  assert.equal(target(coverSheet(doc,cover([wait({})]),context).querySelector('a.cover-wait-source')),'root');
 });
 
 test('770 summary follows first wait and retains per-person words, choices and answer controls', async () => {
@@ -42,10 +42,10 @@ test('770 summary follows first wait and retains per-person words, choices and a
 });
 
 test('770 wait anchors use existing navigation and preserve modified clicks', () => {
-  const doc=miniDocument(), link=coverSheet(doc,cover([wait({message_id:'source'})]),context).querySelector('a.topic-state'), opened=[];
+  const doc=miniDocument(), link=coverSheet(doc,cover([wait({message_id:'source'})]),context).querySelector('a.cover-wait-source'), opened=[];
   openLinksWith(route=>opened.push(route));
   try {
-    assert.ok(link,'the waiting pill uses the shared anchor');
+    assert.ok(link,'the wait source uses the shared anchor');
     let stopped=0,prevented=0;
     const event={button:0,stopPropagation:()=>stopped++,preventDefault:()=>prevented++};
     link.listeners.click(event);
@@ -60,7 +60,7 @@ test('770 partial feed and Reader lookup use the recorded canonical root and rep
   const r=renderer799('reader'), c=cover([wait({})]);
   const place=root=>({root_id:root,through:9,aside_revision:0,below:false,at:{messages:9,acts:2},cover:c,cover_revision:1});
   r.add([{id:'reply',seq:9,author_id:'reader',author_kind:'human',topic_id:'t1',reply_to:'root',acts:{cover:null},stack_position:place('root')}]);
-  const link=()=>r.list.querySelector('a.topic-state');
+  const link=()=>r.list.querySelector('a.cover-wait-source');
   assert.equal(target(link()),'root','the loaded reply is not the fallback');
   const feed=Object.assign(Object.create(StackFeed.prototype),{list:r.list});
   assert.equal(feed.dossierCover('root')?.rootId,'root','Reader can ask by a root above the loaded page');
@@ -71,7 +71,7 @@ test('770 partial feed and Reader lookup use the recorded canonical root and rep
   try {
     const reader=Object.assign(Object.create(Reader.prototype),{$:id=>doc.byId(id),callbacks:{dossierCover:()=>feed.dossierCover('joined'),actor:()=> 'reader'}});
     reader.paintCover({source_ref:{kind:'message',id:'reply'}});
-    assert.equal(target(doc.byId('reader-cover').querySelector('a.topic-state')),'joined','Reader passes the same canonical fallback');
+    assert.equal(target(doc.byId('reader-cover').querySelector('a.cover-wait-source')),'joined','Reader passes the same canonical fallback');
   } finally {if(prior===undefined)delete globalThis.document;else globalThis.document=prior;}
 });
 

@@ -22,14 +22,20 @@ function page(below = false) {
 
 test('601 dossier archive action has the Reader drawing and the return action keeps its own meaning', () => {
   for (const below of [false, true]) {
-    const f = page(below), button = f.tools.children[1], name = below ? 'Bring back' : 'Archive';
-    assert.equal(button.getAttribute('aria-label'), name);
-    assert.equal(button.title, name);
-    assert.equal(drawing(button.firstElementChild), approved(below ? 'back' : 'archive'));
+    const f = page(below), actions = [];
+    arrangeStacks(f.list, f.messages, { doc: f.doc, on: {
+      canKeepDossier: () => !below, keepDossier: stack => actions.push(stack.id),
+    } });
+    const button = f.tools.children[1];
+    assert.equal(button.hidden, below);
+    assert.equal(button.getAttribute('aria-label'), 'Keep in Open dossiers');
+    assert.equal(button.title, 'Keep in Open dossiers');
+    assert.equal(drawing(button.firstElementChild), approved('dossier'));
     assert.equal(button.firstElementChild.getAttribute('aria-hidden'), 'true');
-    if (!below) assert.equal(drawing(button.firstElementChild), drawing(f.doc.getElementById('reader-aside').querySelector('svg')));
-    const actions = []; f.state.on = { aside: (stack, next) => actions.push([stack.id, next]) };
-    button.onclick(); assert.deepEqual(actions, [['a', !below]], 'same dossier and archive direction');
+    if (!below) {
+      button.onclick();
+      assert.deepEqual(actions, ['a'], 'the title tool keeps the whole dossier');
+    }
   }
 });
 
@@ -46,14 +52,16 @@ test('601 desktop and phone menus name Archive or Bring back and retain their ac
       const action = menu.first.find(item => item.label === expected); assert.ok(action, `${phone ? 'phone' : 'desktop'} ${expected}`);
       assert.equal(moves.some(item => item.label === expected), false, '861: archive belongs to the shared message actions');
       assert.equal(drawing(glyph(action.glyph, f.doc)), approved(below ? 'back' : 'archive'));
+      if (!below) assert.equal(drawing(glyph(action.glyph, f.doc)),
+        drawing(f.doc.getElementById('reader-aside').querySelector('svg')));
       action.act();
     }
     assert.deepEqual(calls, [['a', !below], ['a', !below]]);
     const reply = f.tools.children[0]; reply.getClientRects = () => [];
     let titleMenu; f.state.on = { menu: (_stack, _anchor, first) => titleMenu = first };
     f.tools.children[2].onclick();
-    assert.equal(titleMenu[1].label, expected);
-    assert.equal(drawing(glyph(titleMenu[1].glyph, f.doc)), approved(below ? 'back' : 'archive'));
+    assert.deepEqual(titleMenu.map(({ label }) => label), ['Reply to the latest message'],
+      'the title menu takes Archive and Bring back from the shared message actions');
   }
 });
 
@@ -102,7 +110,8 @@ test('322 a loaded kept dossier stays out of the feed, More and the archive proj
 
 test('367 a confirmed Keep reserves its Undo order and a no-op or refusal creates no Undo', () => {
   const sent = [];
-  const items = new Map(['kept', 'ordinary'].map((id, index) => [id, { id, seq: index + 1 }]));
+  const items = new Map(['kept', 'ordinary'].map((id, index) => [id, { id, seq: index + 1,
+    stack_position: { root_id: id } }]));
   const feed = Object.assign(Object.create(StackFeed.prototype), {
     instanceId: 'i', authority: () => ({ authority_id: 'a', authority_epoch: 1 }),
     list: {}, keepArchivedStarred: true, undos: [], messages: () => items,
@@ -111,9 +120,11 @@ test('367 a confirmed Keep reserves its Undo order and a no-op or refusal create
     rootOf: stack => ({ item: items.get(stack.id), position: { through: null, at: { messages: 2 } } }),
     act: (_kind, item, args, _others, callbacks) => sent.push({ id: item.id, args, callbacks }),
   });
-  Object.defineProperty(feed, 'state', { value: { starred: new Set(['kept']), peeked: new Set(), here: new Map() } });
+  Object.defineProperty(feed, 'state', { value: { starred: new Set(['kept']), peeked: new Set(), landingPeeks: new Set(), here: new Map() } });
   const keep = () => feed.setAside({ id: 'kept' }, true, { focus: false });
+  feed.state.landingPeeks.add('kept').add('ordinary');
   keep();
+  assert.deepEqual([...feed.state.landingPeeks], ['ordinary'], 'moving a dossier clears only its own landing');
   assert.equal(feed.undo(), false, 'Undo waits for the Keep receipt');
   feed.setAside({ id: 'ordinary' }, true, { focus: false });
   sent[0].callbacks.recorded({ changed: true, aside_revision: 3 });
@@ -161,7 +172,7 @@ for (const stale of [false, true]) test(stale
       throw readError;
     },
   });
-  Object.defineProperty(feed, 'state', { value: { starred: new Set([item.id]), peeked: new Set(), here: new Map() } });
+  Object.defineProperty(feed, 'state', { value: { starred: new Set([item.id]), peeked: new Set(), landingPeeks: new Set(), here: new Map() } });
   feed.setAside(item, true, { focus: false });
   await feed.chain;
   assert.equal(undoReadyBeforeRead, true);
@@ -196,7 +207,7 @@ function archiveFocus(before) {
     focusOn() { a.focus(); }, arrange() {}, say() {}, dossierName: () => 'First dossier',
     act: (_kind, _item, args, _others, callbacks) => commands.push({ args, callbacks }),
   });
-  Object.defineProperty(feed, 'state', { value: { starred: new Set(), peeked: new Set(), here: new Map() } });
+  Object.defineProperty(feed, 'state', { value: { starred: new Set(), peeked: new Set(), landingPeeks: new Set(), here: new Map() } });
   return { doc, feed, commands, current, a, b, c, item };
 }
 
@@ -257,7 +268,7 @@ test('328 rail Undo of Bring back uses its receipt revision and says Archived', 
         aside_revision: 1 + commands.length } };
     },
   });
-  Object.defineProperty(feed, 'state', { value: { peeked: new Set(), here: new Map() } });
+  Object.defineProperty(feed, 'state', { value: { peeked: new Set(), landingPeeks: new Set(), here: new Map() } });
   feed.setAside(item, false, { focus: false });
   await feed.chain;
   assert.equal(feed.undoRailDossier(words => notices.push(words)), true);
@@ -346,7 +357,7 @@ test('714 an archive with no drawn replica can still slide away', () => {
     arrange() {}, say() {}, act() {},
     rootOf: () => ({ item, position: { through: null, aside_revision: 1, at: { messages: 1 } } }),
   });
-  Object.defineProperty(feed, 'state', { value: { starred: new Set(), peeked: new Set(), here: new Map() } });
+  Object.defineProperty(feed, 'state', { value: { starred: new Set(), peeked: new Set(), landingPeeks: new Set(), here: new Map() } });
   const phoneSwipe = { release(captured) {
     assert.equal(captured, flight);
     return { duration: 0, start: (_finished, landed) => { fallback.push(landed); return () => {}; } };

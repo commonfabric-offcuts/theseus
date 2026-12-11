@@ -128,7 +128,7 @@ export async function dossierCommandDown705Checks(
         const star = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: ids.child,
           operation_id: prefix + '-star', args: { starred: true } });
         assert.equal(star.status, 'committed');
-        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#messages .reply-stack[data-stack="${ids.root}"] .dossier-reply-star`)}))`), 'dossier reads the saved reply star');
+        await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(`#messages .reply-stack[data-stack="${ids.root}"] .stack-star[data-starred="true"]`)}))`), 'dossier reads the saved reply star');
         await centre(p, toggle()); if (device === 'phone') await press(p, device, toggle()); else await hover(toggle());
         await until(() => p.evaluate(`document.activeElement===document.querySelector(${JSON.stringify(toggle())})`), 'starred dossier header owns the selection');
         await archived(surface === 'topic' ? 'dossier with a starred reply stays in Open dossiers'

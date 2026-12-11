@@ -279,7 +279,7 @@ def cover_wait_open(db, wait):
     ).fetchone() is None
 
 
-def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None):
+def shown(db, actor, value, by, at_ms, owner, archived=False, *, root, owner_name=None):
     """The cover as actor reads it, or None when every field is clear: its fields, who wrote it last and when, and the
     outcome's owner (whose 👍 or word gives Done). A word given in a whisper actor is outside shows as given, with no
     message to open."""
@@ -298,8 +298,14 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     waiting, quote_wait_indices = [], []
     from .ask_choice_views import cover_wait_actions
     indexed = any(each.get("ask_id") or each.get("message_id") for each in value["waiting"])
+    is_release = payload is not None and payload.get("kind") == "release"
+    if is_release:
+        from .source_item_covers import release_payload_shipment
+        shipment = release_payload_shipment(db, actor, payload)
+        if shipment:
+            payload["shipment"] = shipment
     for index, each in enumerate(() if archived else value["waiting"]):
-        if not cover_wait_open(db, each):
+        if (is_release and payload_wait(each, payload, root, owner)) or not cover_wait_open(db, each):
             continue
         # A reopened wait describes the question, even if an older runtime
         # copied the link's settled choice into a saved cover.
@@ -311,7 +317,7 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     # Only the asked person gets the answer fence. Check the recorded recipients
     # and visibility rather than trusting cover text.
     human = db.execute("SELECT kind FROM actors WHERE id=?", (actor,)).fetchone()[0] == "human"
-    if human and actor == owner and not archived and payload and not payload.get("done") and payload.get("message_id"):
+    if human and actor == owner and not archived and payload and not is_release and not payload.get("done") and payload.get("message_id"):
         context = choice_context(db, actor, payload["message_id"])
         if context is not None:
             payload["choice_context"] = context
@@ -321,12 +327,14 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
         for key in ("message_id", "ask_id"):
             if not wait.get(key):
                 continue
-            source = db.execute("SELECT m.seq FROM messages m WHERE m.id=:id AND " + VISIBLE,
+            source = db.execute("SELECT m.seq,m.author_id,m.sent_ms FROM messages m WHERE m.id=:id AND " + VISIBLE,
                                 {"id": wait[key], "actor": actor}).fetchone()
             if source is None:
                 del wait[key]
-            elif key == "ask_id" and wait.get("actor_id") == actor:
-                wait["ask_seq"] = source["seq"]
+            elif (wait.get("actor_id") or owner) == actor:
+                wait.update(source_seq=source["seq"], author_id=source["author_id"], sent_ms=source["sent_ms"])
+                if key == "ask_id" and wait.get("actor_id") == actor:
+                    wait["ask_seq"] = source["seq"]
         if not human or wait.get("actor_id") != actor or not wait.get("ask_id"):
             continue
         context = choice_context(db, actor, wait["ask_id"], ask=True)
@@ -384,28 +392,47 @@ def shown(db, actor, value, by, at_ms, owner, archived=False, *, owner_name=None
     return cover
 
 
-def preview_wait(wait, payload, root, owner):
+def payload_wait(wait, payload, root, owner):
     """A linked Ask and a separate wait still need their own answer."""
     return ((wait.get("actor_id") or owner) == owner and not wait.get("ask_id")
             and (wait.get("message_id") or root) == payload["message_id"])
+
+
+def item_shipment_payload(payload):
+    return payload is not None and payload["kind"] != "release"
 
 
 def pending_preview(payload):
     return payload is not None and payload["kind"] in ("preview", "page") and not payload.get("done")
 
 
-def shown_live_preview(cover, authored_waits, root, done):
+def _settled_payload(cover, authored_waits, root, delivery):
     payload, owner = cover["payload"], cover["owner"]
     waiting, indices = [], []
     positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))
     for index, wait in zip(positions, cover["waiting"]):
-        if not preview_wait(authored_waits[index], payload, root, owner):
+        if not payload_wait(authored_waits[index], payload, root, owner):
             waiting.append(wait)
             indices.append(index)
-    projected = dict(cover, payload=dict(payload, done=done), waiting=waiting)
+    projected = dict(cover, payload=delivery, waiting=waiting)
     if len(waiting) != len(cover["waiting"]):
         projected["quote_wait_indices"] = indices
     return projected
+
+
+def shown_preview_answer(cover, authored_waits, root, answer):
+    delivery = {key: value for key, value in cover["payload"].items() if key != "choice_context"}
+    delivery["done"] = answer
+    return _settled_payload(cover, authored_waits, root, delivery)
+
+
+def shown_item_shipment(cover, authored_waits, root, shipment):
+    delivery = {key: value for key, value in cover["payload"].items() if key != "choice_context"}
+    if delivery.get("done"):
+        delivery["shipment"] = shipment
+    else:
+        delivery["done"] = shipment
+    return _settled_payload(cover, authored_waits, root, delivery)
 
 
 def payload_images(db, actor, covers):
@@ -418,7 +445,7 @@ def payload_images(db, actor, covers):
     if not ids:
         return
     sources = {row["id"]: row for row in db.execute(
-        "SELECT m.id,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
+        "SELECT m.id,m.seq,m.author_id,m.sent_ms,json_array_length(m.attachments) AS attachment_count "
         "FROM json_each(:ids) p CROSS JOIN messages m ON m.id=p.value "
         "JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id WHERE "
         + READABLE + " AND " + VISIBLE + " AND " + ACTIVE +
@@ -442,7 +469,7 @@ def payload_images(db, actor, covers):
         source = payload.get("message_id")
         if source in sources:
             row = sources[source]
-            payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"],
+            payload.update(author_id=row["author_id"], sent_ms=row["sent_ms"], source_seq=row["seq"],
                            has_other_attachments=row["attachment_count"] > (source in images))
         if payload.get("link"):
             from .message_links import _kind

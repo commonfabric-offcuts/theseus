@@ -77,12 +77,13 @@ function replaceDetail(node, key, children, fallback) {
 const refused = error => ['authority', 'forbidden', 'reconnect'].includes(readFailure(error).kind);
 
 export class WindowAgentCard {
-  constructor({ anchor, agent, name, valid, shell, live, read, readSingle, waiting, waitingAt, topicAgents, onClose }) {
+  constructor({ anchor, agent, name, color, valid, shell, live, read, readSingle, waiting, waitingAt, topicAgents, onClose }) {
     Object.assign(this, { anchor, agent, valid, readSingle, waiting, waitingAt, topicAgents, onClose });
     const doc = this.doc = anchor().ownerDocument;
     const win = this.win = doc.defaultView;
     const panel = this.panel = doc.createElement('section');
     panel.className = 'window-agent-card';
+    if (color) panel.classList.add(`agent-${color}`);
     panel.dataset.windowAgentCard = '';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', name);
@@ -94,7 +95,7 @@ export class WindowAgentCard {
     const waitHost = element(doc, 'section', 'agent-card-waits');
     const count = waiting(agent)?.count;
     waitHost.hidden = !count;
-    if (count) waitHost.append(element(doc, 'h3', 'agent-card-waits-title', `For you · ${count}`));
+    if (count) waitHost.append(element(doc, 'h3', 'agent-card-label agent-card-waits-title', `For you · ${count}`));
     const queue = element(doc, 'section', 'window-agent-queue');
     this.queue = pendingRow(element(doc, 'p', 'window-agent-queue-line'));
     queue.append(element(doc, 'h3', 'window-agent-label', 'Its queue'), this.queue);
@@ -185,7 +186,7 @@ export class WindowAgentCard {
       words = ['Idle · ', state.detail[0].toLowerCase() + state.detail.slice(1)];
     }
     status.dataset.tone = state.tone;
-    replaceDetail(status, JSON.stringify([words.map(word => word.textContent ?? word), where?.topic_id]), words, this.link);
+    replaceDetail(status, JSON.stringify([words.map(word => word.textContent ?? word), where?.topic_id]), words, this.entry.waitLink ?? this.link);
   }
 
   paintQueue() {
@@ -204,7 +205,7 @@ export class WindowAgentCard {
         if (pieces.count > 1) words.push(` +${pieces.count - 1}`);
       } else words.push(`${pieces.count} Build item${pieces.count === 1 ? '' : 's'}`);
     }
-    replaceDetail(queue, JSON.stringify([parts, pieces?.count, pieces?.targets]), words.length ? words : ['Nothing waiting'], this.link);
+    replaceDetail(queue, JSON.stringify([parts, pieces?.count, pieces?.targets]), words.length ? words : ['Nothing waiting'], this.entry.waitLink ?? this.link);
   }
 
   loadDetails({ outputHref, outputLabel }) {
@@ -260,7 +261,7 @@ export class WindowAgentCard {
       space.setAttribute('aria-hidden', 'true');
       rows.push(space);
     }
-    replaceDetail(this.outputs, JSON.stringify(latest ?? null), rows, this.link);
+    replaceDetail(this.outputs, JSON.stringify(latest ?? null), rows, this.entry.waitLink ?? this.link);
     this.schedulePlacement();
   }
 
@@ -280,7 +281,7 @@ export class WindowAgentCard {
       waitSummary: agent => topicAgentWaitSummary(this.detail, this.waiting(agent), this.detailAt, this.waitingAt?.()),
       paint: () => this.paint(),
       reload: () => this.refresh.afterAction(),
-      topicAgents: { ...this.topicAgents, externalAgentLink: true, openAgent: (row, options) => this.openAgent(row, options) },
+      topicAgents: { ...this.topicAgents, openAgent: (row, options) => this.openAgent(row, options) },
     }, this.row, this.entry);
     this.schedulePlacement();
   }

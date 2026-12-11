@@ -2,6 +2,7 @@ import { nameForId } from './actor-names.mjs';
 // How a message is sent: Whisper, Tell or Ask (docs/whispers.md), and the
 // line above Send that says in words who will see it.
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
+import { questionOf } from './question-state.mjs';
 import { parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
 //
 // The draft holds the person's own choice: `whisper` true when they chose
@@ -20,24 +21,32 @@ const node = (tag, text, className) => {
 
 export const DEFAULT_REPLY = 'reply_default';
 
-// Keep in step with the positive acknowledgement rule in aim_next/reply_intent.py.
+// Keep both patterns in step with aim_next/reply_intent.py.
 const acknowledgement = /^(?:thank(?:s| you)(?: (?:very much|so much|a lot|again|for (?:the (?:update|help|explanation)|checking|looking into (?:this|that))))?|(?:this|that) (?:is|was) (?:(?:very|really|super) )?helpful|(?:(?:ah|oh)[,! ]+)?that['’]s (?:probably |prob )?it|i think (?:this|that) is (?:already )?resolved(?: below)?|got it|that makes sense|sounds good|i see|i agree|agreed|ok(?:ay)?|understood|👍|🙏|🙌)[.! ]*$/u;
+const asking = /\?|\bplease\b|\b(?:can|could|would|will|do|did|have|are) you\b|\bi (?:want|need|wonder)\b|(?:^|[.!]\s+)(?:what|why|how|which|where|when|who|is|are|do|did|add|build|change|check|choose|explain|find|fix|get|give|make|move|open|put|read|remove|run|send|show|take|tell|try|use|verify|write)\b/u;
+
+export function replyChoiceContext(source, topicId) {
+  const replyDefault = source?.source_ref?.kind === 'message' && topicId === source.topic_id;
+  const answeringWhisper = Boolean(source?.whisper);
+  const answeringAsk = replyDefault && !answeringWhisper && questionOf(source)?.can_answer_by_reply ? source.author : null;
+  return { replyDefault, answeringWhisper, answeringAsk };
+}
+
 function infersReply(draft, names, kindOf, options) {
   const untouched = draft.intent === DEFAULT_REPLY || draft.intent == null && draft.whisper == null;
   return options.replyDefault && untouched && names.length > 0 && names.every(name => kindOf(name) === 'agent');
 }
 
-function acknowledges(draft) {
+function replyWords(draft) {
   const body = draft.body ?? '';
-  const parts = /[*_]/u.test(body)
+  const parts = /[*_`~]/u.test(body)
     ? parseBlocks(body).filter(block => block.kind !== 'quote').map(({ kind, start, end }) => {
       const written = body.slice(start, end);
       return kind === 'code' ? written : withoutInlineEmphasis(written);
     })
     : body.split(/\r\n|[\r\n]/u).filter(line => !/^ {0,3}>/u.test(line));
-  const words = parts.join(' ').toLowerCase().replace(/[\p{Zs}\t\n\f\r]+/gu, ' ')
+  return parts.join(' ').toLowerCase().replace(/[\p{Zs}\t\n\f\r]+/gu, ' ')
     .replace(/^ +| +$/gu, '').replace(/^(?:@[a-z0-9_.-]+[ ,:;]+)+/u, '');
-  return !draft.attachments?.length && acknowledgement.test(words);
 }
 
 const CHOICES = [['ask', 'Ask'], ['tell', 'Tell'], ['whisper', 'Whisper']];
@@ -68,7 +77,9 @@ export function defaultChoice(names, kindOf, { answeringWhisper = false } = {}) 
 export function choiceOf(draft, names, kindOf, options = {}) {
   if (!names.length) return { choice: 'tell', switched: false };
   if (!options.answeringWhisper && infersReply(draft, names, kindOf, options)) {
-    return { choice: acknowledges(draft) ? 'tell' : 'ask', switched: false };
+    const words = replyWords(draft);
+    const answers = names.includes(options.answeringAsk) && !asking.test(words);
+    return { choice: answers || !draft.attachments?.length && acknowledgement.test(words) ? 'tell' : 'ask', switched: false };
   }
   if (draft.intent === 'ask') return { choice: 'ask', switched: false };
   if (draft.whisper === true) {
@@ -173,7 +184,7 @@ export function sendWord(state, names) {
 // place: where the writing is posted when that is not the topic being read (audienceWords).
 // to: the quiet line that says who it goes to (toWords), when the composer has one.
 export function paintChoice(row, { draft, names, kindOf, everyone, send, field, chip = null, lineHost = null, readOnly = false, answeringWhisper = false, replyDefault = false,
-  place = null, to = null, onChoose, nameOf = nameForId }) {
+  answeringAsk = null, place = null, to = null, onChoose, nameOf = nameForId }) {
   if (!row.querySelector('.intent-choice')) {
     const group = node('div', undefined, 'intent-choice');
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
@@ -197,7 +208,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   }
   row.choose = onChoose;
   row.infersReply = !answeringWhisper && infersReply(draft, names, kindOf, { replyDefault });
-  const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault });
+  const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault, answeringAsk });
+  const asker = names.includes(answeringAsk) ? nameOf(answeringAsk) : null;
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
     const why = value === 'whisper' && !canWhisper(names, kindOf) ? (names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)
@@ -205,8 +217,10 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     chip.setAttribute('aria-pressed', value === state.choice ? 'true' : 'false');
     chip.disabled = readOnly || Boolean(why);
     // Why a choice is greyed out is part of its name, as words a screen reader says after it.
+    const label = value === 'ask' && asker ? `Ask ${asker} back (keeps the question open)` : WORDS[value];
+    if (value === 'ask' && chip.textContent !== label) chip.textContent = label;
     chip.title = why;
-    if (why) chip.setAttribute('aria-label', `${WORDS[value]}, ${why}`); else chip.removeAttribute('aria-label');
+    if (why) chip.setAttribute('aria-label', `${label}, ${why}`); else chip.removeAttribute('aria-label');
   }
   const shownNames = names.map(nameOf), shownEveryone = everyone.map(nameOf);
   const [who, words, more] = audienceWords(state, shownNames, shownEveryone, { answeringWhisper, place });
@@ -217,7 +231,12 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   const word = send?.querySelector('.send-word');
   if (word) word.textContent = sendWord(state, names);
   // Painted on every keystroke: only a change is written, so a screen reader hears it once.
-  if (to) { const words = toWords(shownNames, place); if (to.textContent !== words) to.textContent = words; to.hidden = false; }
+  if (to) { const words = toWords(shownNames, place);
+    const label = asker && state.choice === 'tell' ? `Answering ${asker}'s question`
+      : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
+    if (to.textContent !== label) to.textContent = label;
+    to.hidden = false;
+  }
   if (chip) {
     const label = chip.firstElementChild;
     if (label?.classList.contains('who-chip-label')) {
