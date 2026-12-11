@@ -135,10 +135,11 @@ export class MessageWindows {
       Array.isArray(records) && records.some(record => record?.seen > recent))
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     if (this.windows.size || this.unrestored.size) saved[this.topicId] = [
-      ...Array.from(this.windows.values(), ({ id, dossier, cover, first, x, y, width, height, folded, foldedThrough, seen, openedThrough, priorUnread, tornFromCover }) =>
+      ...Array.from(this.windows.values(), ({ id, dossier, cover, first, x, y, width, height, folded, foldedThrough, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
         ({ id, dossier: first ? true : dossier, x, y, width, height, folded, foldedThrough, seen,
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
+          ...(first && { historyCursor, recordBefore }),
           ...((cover || first) && { openedThrough, priorUnread: [...priorUnread],
             tornOut: [...this.coverTearouts].filter(([, root]) => root === id).map(([message]) => message) }) })),
       ...this.unrestored.values(),
@@ -194,21 +195,28 @@ export class MessageWindows {
         continue;
       }
       if (saved.dossier === true) {
-        let cursor = this.earlier(saved.id);
-        while (cursor !== null && !this.findCover(saved.id)) {
-          try {
-            if (!await this.load({ id: saved.id, dossier: saved.id, cursor, current })) break;
-          } catch {
-            // Keep the saved window available when its dossier returns to the list.
-            break;
+        this.restoringDossier = saved.id;
+        try {
+          let cursor = this.earlier(saved.id);
+          while (cursor !== null && !this.findCover(saved.id) &&
+                 (saved.historyCursor == null || cursor === undefined || cursor > saved.historyCursor)) {
+            try {
+              if (!await this.load({ id: saved.id, dossier: saved.id, cursor, current,
+                stopAt: saved.historyCursor, keepPage: true })) break;
+            } catch {
+              // Keep the saved window available when its dossier returns to the list.
+              break;
+            }
+            if (!current()) return;
+            const next = this.earlier(saved.id);
+            if (next !== null && !(next < (cursor ?? Infinity))) break;
+            cursor = next;
           }
           if (!current()) return;
-          const next = this.earlier(saved.id);
-          if (next !== null && !(next < (cursor ?? Infinity))) break;
-          cursor = next;
+          if (!this.openLoadedDossier(saved.id, { saved, focus: false })) this.unrestored.set(dossierKey(saved.id), saved);
+        } finally {
+          this.restoringDossier = null;
         }
-        if (!current()) return;
-        if (!this.openLoadedDossier(saved.id, { saved, focus: false })) this.unrestored.set(dossierKey(saved.id), saved);
         continue;
       }
       const resident = this.messages().get(saved.id);
@@ -261,6 +269,10 @@ export class MessageWindows {
   }
 
   *pins() {
+    // Keep each admitted page resident until the restored window takes its cards.
+    if (this.restoringDossier) for (const item of this.messages().values()) {
+      if (item.stack_position?.root_id === this.restoringDossier && available(item)) yield item.id;
+    }
     for (const [id, record] of this.moved) if (!record.window.cover) yield id;
     for (const index of this.windows.values()) {
       if (index.cover) yield index.id;
@@ -582,7 +594,7 @@ export class MessageWindows {
   canOpenLoadedDossier(root) {
     const item = this.messages().get(root);
     return this.desktop.matches && available(item) && item.topic_id === this.topicId &&
-      item.stack_position?.root_id === root && this.earlier(root) === null &&
+      item.stack_position?.root_id === root &&
       !this.findCover(root) && !this.windows.has(coverKey(root));
   }
 
@@ -625,8 +637,16 @@ export class MessageWindows {
     dossier.onclick = () => { if (this.current()) this.openDossier(id); };
     footer.append(index.newest, dossier);
     body.append(index.since, index.stream);
+    if (index.first) {
+      const cursor = this.earlier(id);
+      index.historyCursor = saved ? saved.historyCursor ?? null : cursor;
+      index.recordBefore = saved ? saved.recordBefore ?? null : cursor;
+      index.history = element(doc, 'button', 'message-window-history', 'Earlier messages');
+      index.history.onclick = () => void this.loadHistory(index, this.earlier(id));
+    }
     index.record = new DossierWindowRecord({
-      id, body, stream: index.stream, heading: index.since,
+      id, body, stream: index.stream, heading: index.since, history: index.history,
+      earlier: item => Number.isSafeInteger(index.recordBefore) && item.seq < index.recordBefore,
       viewer: this.viewer, unread: this.unread, writing: this.writing,
       current: () => this.current() && this.windows.get(index.key) === index && !index.folded,
       reading: () => this.scheduleReading(),
@@ -702,7 +722,7 @@ export class MessageWindows {
     const messages = this.messages();
     let count = 0;
     for (const item of index.thread ?? []) {
-      const fresh = this.unread(messages.get(item.id) ?? item);
+      const fresh = !index.record.ids.has(item.id) && this.unread(messages.get(item.id) ?? item);
       if (fresh) count++;
       const moved = this.moved.get(item.id);
       if (moved?.window === index) {
@@ -721,13 +741,16 @@ export class MessageWindows {
 
   async loadHistory(index, cursor) {
     if (index.loading) return;
-    const current = () => this.current() && this.windows.get(index.id) === index;
+    const current = () => this.current() && this.windows.get(index.key) === index;
     index.loading = true;
     this.paintHistory(index);
     try {
-      await this.load({ id: index.id, dossier: index.dossier, cursor, current });
+      const loaded = await this.load({ id: index.id, dossier: index.dossier, cursor, current, keepPage: Boolean(index.first) });
+      if (index.first && !loaded && current())
+        this.notice(Error('Earlier messages could not load. Try again.'));
     } catch (error) {
-      if (current()) this.notice(Error('Earlier replies could not load. Try again.', { cause: error }));
+      const words = index.first ? 'Earlier messages' : 'Earlier replies';
+      if (current()) this.notice(Error(words + ' could not load. Try again.', { cause: error }));
     } finally {
       index.loading = false;
       if (current()) this.paintHistory(index);
@@ -735,8 +758,12 @@ export class MessageWindows {
   }
 
   paintHistory(index) {
+    const focused = this.doc.activeElement === index.history;
     index.history.hidden = index.folded || this.earlier(index.dossier) === null;
-    index.history.disabled = Boolean(index.loading);
+    if (index.first) {
+      index.history.setAttribute('aria-disabled', String(Boolean(index.loading)));
+      if (focused && index.history.hidden && !index.folded) index.record.toggle.focus({ preventScroll: true });
+    } else index.history.disabled = Boolean(index.loading);
   }
 
   beside(rect, box, index, fromPanel = null, avoidComposer = null) {
@@ -993,13 +1020,21 @@ export class MessageWindows {
       }
       index.thread = thread.sort((a, b) => a.seq - b.seq);
     }
-    let rememberedUnread = false;
+    let rememberedUnread = false, rememberedHistory = false;
     for (const index of coverWindows) {
       const opening = messages.get(index.id);
       index.designedOpening = opening?.design && this.eligible(opening) ? opening : null;
       if (index.designedOpening && !wanted.has(index.id)) wanted.set(index.id, index);
       index.coverReplies = this.coverReplies(index.id, messages.values());
-      if (index.first && !wanted.has(index.id)) wanted.set(index.id, index);
+      if (index.first) {
+        if (!wanted.has(index.id)) wanted.set(index.id, index);
+        const cursor = this.earlier(index.id);
+        if (index.historyCursor !== null && cursor !== index.historyCursor &&
+            (cursor === null || index.historyCursor === undefined || cursor < index.historyCursor)) {
+          index.historyCursor = cursor;
+          rememberedHistory = true;
+        }
+      }
       index.thread = index.first ? index.coverReplies : index.coverReplies.filter(item => {
         if (this.coverTearouts.get(item.id) === index.id) return this.windows.get(item.id)?.tornFromCover === index.id;
         if (item.seq > index.openedThrough || index.priorUnread.has(item.id)) return true;
@@ -1042,7 +1077,7 @@ export class MessageWindows {
       if (index.first) this.paintDossierFirst(index, wanted.get(index.id));
       this.paintCoverThread(index, wanted, arrivals);
     }
-    if (rememberedUnread) this.save();
+    if (rememberedUnread || rememberedHistory) this.save();
     if (poppedChanged) this.windowsChanged();
   }
 
@@ -1130,6 +1165,7 @@ export class MessageWindows {
     }
     for (const [id, row] of index.references) if (!references.has(id)) row.remove();
     index.references = references;
+    if (index.history) this.paintHistory(index);
     index.record.paint(rows, arrivals);
     this.paint(index);
   }

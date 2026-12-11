@@ -3,7 +3,10 @@ import { oldestUnreadOf } from './unanswered.mjs';
 import { learnReactions, reactionsOf } from './reactions.mjs';
 import { laterActs, laterPosition } from './stack-order.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
-import { planTopicWindow, boundMap, topicActRanges } from './topic-working-set.mjs';
+import { planTopicWindow, boundMap, topicActRanges, TOPIC_RECORD_BUDGET, TOPIC_RUN_BUDGET } from './topic-working-set.mjs';
+
+const LIVE_MESSAGE_BATCH_SIZE = 30;
+
 // The version of the person's own writing on a message (0 before any, or from an older server), and the marks it shows.
 const yoursVersion = yours => (Number.isSafeInteger(yours?.version) ? yours.version : 0);
 const carried = yours => [yours?.note === true, yours?.reply === true];
@@ -280,7 +283,7 @@ export class TopicViews {
     return answer;
   }
   messagesPage(answer, { initial = false, cursor, live = false, anchored = false, contiguous = false, draw = true, sparse = false,
-    windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge } = {}) {
+    windowEpoch = this.windowEpoch, windowReadStart = this.windowKnowledge, reserveArrival = false } = {}) {
     if (windowEpoch !== this.windowEpoch || windowReadStart < this.windowReadFloor) return false;
     // An explicit return to an old message adds one bounded run without moving the ordinary paging frontier.
     this.page(answer, 'topic');
@@ -338,7 +341,11 @@ export class TopicViews {
     // Reserve the pinned dossier root and give the latest replies priority
     // when the page spans more history runs than the window can retain.
     const preferred = sparse ? [...answer.items].reverse() : answer.items;
-    const windowOptions = this.windowOptions?.(answer.items) ?? null;
+    const capacity = this.windowOptions?.(answer.items) ?? null;
+    const windowOptions = capacity && reserveArrival ? { ...capacity,
+      budget: Math.max(0, (capacity.budget ?? TOPIC_RECORD_BUDGET) - LIVE_MESSAGE_BATCH_SIZE),
+      maxRuns: Math.max(0, (capacity.maxRuns ?? TOPIC_RUN_BUDGET) - 1),
+    } : capacity;
     if (windowOptions) {
       const candidate = new Map(this.messages), candidateRuns = new Map(this.runs);
       for (const [id, other] of candidateRuns) if (joined.has(other)) candidateRuns.set(id, run);
@@ -852,7 +859,7 @@ export class TopicViews {
       if (!this.messageTarget || this.messages.has(this.messageTarget)) return true;
       const cursor = this.newest;
       const windowEpoch = this.windowEpoch;
-      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: 30 });
+      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: LIVE_MESSAGE_BATCH_SIZE });
       if (!current()) return false;
       if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
       if (!answer.items.length && !this.messages.has(this.messageTarget)) {
@@ -867,7 +874,7 @@ export class TopicViews {
       if (this.newest >= seq) return true;
       const cursor = this.newest;
       const windowEpoch = this.windowEpoch;
-      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: 30 });
+      const answer = await read('topic_messages', { topic_id: this.topicId, audience: 'all', direction: 'after', cursor, limit: LIVE_MESSAGE_BATCH_SIZE });
       if (!current()) return false;
       if (!this.messagesPage(answer, { live: true, cursor, windowEpoch })) return false;
       return this.newest >= seq || !answer.items.length;

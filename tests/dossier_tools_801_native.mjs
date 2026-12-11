@@ -34,7 +34,9 @@ for (const width of [1280, 390]) {
     committed(await control({ method: 'stack_act', sender: actor, kind: 'message.fold',
       message_id: plain, operation_id: '817-open-first', args: { folded: false } }));
     const partial = await post('817-partial', 'person', 'A longer dossier has earlier pages.');
-    for (let i = 0; i < 6; i++) await post('817-earlier-' + i, agent, 'Earlier registration reply ' + i, partial);
+    const partialReplies = [];
+    for (let i = 0; i < 58; i++)
+      partialReplies.push(await post('818-earlier-' + i, agent, 'Earlier registration reply ' + i, partial));
     const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
     const ownLatest = await post('801-own-latest', agent, 'Print two extra copies for the presenters.', own);
     committed(await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
@@ -138,9 +140,10 @@ for (const width of [1280, 390]) {
       await writing.press('Escape');
       await writing.waitFor({ state: 'hidden' });
       const popPlain = coverless.getByRole('button', { name: 'Pop out dossier', exact: true });
-      const popPartial = tools(partial).locator('.message-pop-out');
+      const popPartial = tools(partial).getByRole('button', { name: 'Pop out dossier', exact: true });
       await stack(partial).waitFor();
-      assert.equal(await popPartial.count(), 0, 'an earlier page is still missing');
+      assert.equal(await popPartial.count(), phone ? 0 : 1,
+        'desktop offers a coverless dossier window while earlier pages are missing');
       if (phone) {
         assert.equal(await popPlain.count(), 0);
         assert.equal(await pop.count(), 0);
@@ -293,9 +296,70 @@ for (const width of [1280, 390]) {
         assert.equal(new Set(restoredPages).size, restoredPages.length, 'each recovery cursor advances');
         await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await panel.waitFor({ state: 'detached' });
+
+        await tools(partial).getByRole('button', { name: 'More for this dossier' }).hover();
+        await popPartial.click();
+        const historyPanel = page.locator(`[data-window-dossier="${partial}"]`);
+        const recordRows = historyPanel.locator('.cover-window-record');
+        const earlierMessages = recordRows.getByRole('button', { name: 'Earlier messages', exact: true });
+        await historyPanel.waitFor();
+        const idsWithin = parent => parent.locator('[data-floating-entry]').evaluateAll(
+          entries => entries.map(entry => entry.dataset.id));
+        const initial = await idsWithin(historyPanel);
+        const older = partialReplies.filter(id => !initial.includes(id));
+        assert.ok(older.length > 30 && older.length <= 60, 'exactly two earlier pages are outstanding');
+        await historyPanel.locator('.cover-window-record-toggle').click();
+        const readsEarlier = request => {
+          if (!request.url().endsWith('/api/view')) return false;
+          const view = request.postDataJSON();
+          return view.name === 'topic_messages' && view.args.dossier_id === partial && view.args.limit === 30;
+        };
+        let release;
+        const resumeEarlier = new Promise(resolve => { release = resolve; });
+        const pauseFirstPage = async route => {
+          if (readsEarlier(route.request())) await resumeEarlier;
+          await route.continue();
+        };
+        await page.route('**/api/view', pauseFirstPage);
+        try {
+          await Promise.all([page.waitForRequest(readsEarlier), earlierMessages.click()]);
+          const arrival = await post('818-during-history', agent, 'Registration now closes at one.', partial);
+          const newest = historyPanel.locator(`.cover-window-messages [data-floating-entry][data-id="${arrival}"]`);
+          await newest.waitFor({ state: 'attached' });
+          release();
+          await earlierMessages.waitFor();
+          await page.waitForFunction(el => el.getAttribute('aria-disabled') === 'false',
+            await earlierMessages.elementHandle());
+          const firstPage = new Set(await idsWithin(recordRows));
+          assert.ok(firstPage.has(older.at(-1)) && !firstPage.has(older[0]), 'the nearer page loads first');
+
+          // A partial restore stops at the loaded page. The reader can ask for the rest.
+          await page.reload();
+          await recordRows.locator(`[data-floating-entry][data-id="${older.at(-1)}"]`).waitFor({ state: 'attached' });
+          assert.equal(await historyPanel.locator(`[data-floating-entry][data-id="${older[0]}"]`).count(), 0);
+          await historyPanel.locator('.cover-window-record-toggle').click();
+          await earlierMessages.scrollIntoViewIfNeeded();
+          await page.screenshot({ path: join(output, '1280-dossier-earlier-control.png') });
+          await earlierMessages.focus();
+          await earlierMessages.press('Enter');
+          await earlierMessages.waitFor({ state: 'hidden' });
+          assert.equal(await historyPanel.locator('.cover-window-record-toggle').evaluate(
+            control => control === control.ownerDocument.activeElement), true, 'the last page returns focus to Record');
+          assert.deepEqual((await idsWithin(recordRows)).filter(id => older.includes(id)), older);
+          assert.equal(await newest.count(), 1, 'the concurrent arrival remains single in the stream');
+          await page.reload();
+          await recordRows.locator(`[data-floating-entry][data-id="${older[0]}"]`).waitFor({ state: 'attached' });
+          assert.deepEqual((await idsWithin(recordRows)).filter(id => older.includes(id)), older);
+          assert.equal((await idsWithin(historyPanel)).filter(id => id === arrival).length, 1);
+          await historyPanel.locator('.cover-window-record-toggle').click();
+          await page.screenshot({ path: join(output, '1280-dossier-window-history.png') });
+        } finally {
+          release();
+          await page.unroute('**/api/view', pauseFirstPage);
+        }
       }
       results.push({ width, ask: true, latest: true, selfCoverLatest: true,
-        changingAsk: true, coverlessPop: !phone, mixedInput: !phone });
+        changingAsk: true, coverlessPop: !phone, dossierHistory: !phone, mixedInput: !phone });
       await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
       console.log(width + ': dossier Reply and Pop out checks passed');
     } finally { await browser.close(); }
