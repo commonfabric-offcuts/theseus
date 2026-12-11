@@ -50,7 +50,9 @@
   max-inline-size: 100%;
   color: var(--design-accent);
   font: 600 .8rem/1.35 ui-sans-serif, system-ui, sans-serif;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 #messages .designed-card-toggle {
   margin-block: .3rem;
@@ -472,6 +474,7 @@
 }
 
 .design-editorial .design-family-copy {
+  display: flow-root;
   font: clamp(1rem, 3.1cqi, 1.22rem)/1.48 Georgia, serif;
 }
 
