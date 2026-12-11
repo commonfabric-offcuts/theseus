@@ -766,8 +766,7 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .message-preview.scroll-in-place{display:block}
 .message-card.show-full{max-height:none;overflow:visible}
 .message-card.show-full>.message-preview{max-height:none;overflow:visible}
-.message-card[data-dossier-end]:is([data-whole="shown"],:not(:has(>.message-preview-cue))){max-height:none!important;overflow:visible;scrollbar-gutter:auto}
-.message-card[data-dossier-end]:is([data-whole="shown"],:not(:has(>.message-preview-cue)))>.message-preview{max-height:none;overflow:visible}
+.message-card[data-dossier-end]{max-height:none!important;overflow:visible;scrollbar-gutter:auto}
 .message-card[data-dossier-end][data-whole="shown"]>.message-preview-cue{display:none}
 #thumb-source{flex-shrink:0;min-width:2.75rem}
 .reader-reactions{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem .45rem;margin:0;padding:.3rem .2rem 0;color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
@@ -783,7 +782,9 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 /* A finger can hold the thumbs-up count for names. The message controls
    keep a 44px target, and a cut-off card scrolls under the finger. */
 .reaction-who{display:none}
-@media(pointer:coarse){.message-bar button{min-width:2.75rem;min-height:2.75rem}.reaction-count,.reaction-choice{min-height:2.75rem}.guide-open{min-height:2.75rem}.message-card:has(>.message-preview-cue)>.message-preview:not(.scroll-in-place){display:block;max-height:60dvh;overflow:hidden}}
+@media(pointer:coarse){.message-bar button{min-width:2.75rem;min-height:2.75rem}.reaction-count,.reaction-choice{min-height:2.75rem}.guide-open{min-height:2.75rem}.message-card:not([data-dossier-end]):has(>.message-preview-cue)>.message-preview:not(.scroll-in-place){display:block;max-height:60dvh;overflow:hidden}}
+/* CardScroll retains the same touch cap when a new reply demotes an endpoint. */
+@media(pointer:coarse){.message-card{--card-excerpt-height:60dvh}}
 @media(pointer:coarse){button:is(.reaction-count:not(.reaction-stale),.reaction-first){min-width:2.75rem;min-height:2.75rem}}
 @media(hover:none){.reaction-count:hover,.reaction-choice:hover,.message-bar button:hover:not([aria-pressed=true]){background:transparent}.message-bar button,.guide-open{-webkit-tap-highlight-color:transparent}}
 /* How a topic reads (docs/topic-reading.md). A card the person has read sits back on a quieter fill; talk between agents is dimmed until the pointer or focus is on it; a reply arrow says the person replied; replies gather in stacks; words show their Markdown. No coloured edge anywhere. */
@@ -1886,7 +1887,7 @@ textarea.message-edit-field:focus-visible{outline:none}
 .message-card[data-card-reply]{max-height:none!important;overflow:visible;cursor:default}
 #messages .message-card[data-card-reply]{display:block;height:auto;min-height:0}
 #messages .message-card[data-card-reply]>#reader{display:block!important}
-.message-card[data-card-reply]:not(.show-full)>.message-preview{display:block;max-height:var(--reply-message-height);overflow-y:auto;overscroll-behavior:auto}
+.message-card[data-card-reply]:not(.show-full,[data-dossier-end])>.message-preview{display:block;max-height:var(--reply-message-height);overflow-y:auto;overscroll-behavior:auto}
 #reader[data-card-reply]{position:relative;inset:auto;width:100%;max-width:none;height:auto;max-height:none;margin:.65rem 0 0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;overflow:visible;animation:none;cursor:default}
 #reader[data-card-reply] .reader-main{display:grid;height:auto;grid-template-areas:"header" "reading" "writing";grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto}
 #reader[data-card-reply] .reader-header{display:flex;flex-wrap:nowrap;min-height:0;padding:0 0 .25rem;border:0}

@@ -378,7 +378,7 @@
   .message-edit-in-card .reply-echo-marker{min-height:2.75rem}
   /* The composer caps the reading height. Leave room outside that cap for the
      overhang so a short preview neither clips the target nor scrolls. */
-  [data-card-reply]:not(.show-full)>.message-preview:has(.reply-echo-marker){
+  [data-card-reply]:not(.show-full,[data-dossier-end])>.message-preview:has(.reply-echo-marker){
     box-sizing:content-box;padding-block:.6rem .75rem
   }
 }
@@ -429,6 +429,18 @@
 :is(.stack-split,.stack-unplace){min-height:1.75rem;padding:0 .2rem;border:0;border-radius:.3rem;background:transparent;color:var(--stack-folder-ink);
   font-size:.76rem;text-decoration:underline;text-underline-offset:3px}
 :is(.stack-split,.stack-unplace):hover{background:var(--stack-folder-deep)}
+
+/* Item 800: the topic card's centered fold glyph shares the header hover.
+   The card's 1px border is outside the absolute positioning box. */
+.message-header-fold-glyph{display:none}
+#messages .message-header-foldable>.message-header-fold-glyph[data-byline-clear]{
+  display:block;position:absolute;left:50%;top:11px;transform:translateX(-50%);
+  width:14px;height:14px;pointer-events:none;color:var(--muted);opacity:0}
+#messages .message-header-foldable>.message-fold-header:hover~.message-header-fold-glyph{
+  opacity:.55;transition:opacity 160ms ease}
+@media(prefers-reduced-motion:reduce){
+  #messages .message-header-foldable>.message-fold-header:hover~.message-header-fold-glyph{transition:none}
+}
 
 /* 1167/1176: ink7% / no line, band and chevron only on header hover.
    Balanced margins/padding reach the sheet's edges without moving its words.
