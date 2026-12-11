@@ -1178,10 +1178,10 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   --lit-field: inherit;
   --pointer-lit-field: inherit;
 }
-.pointer-light-ink::highlight(cover-lit-passage),
-.pointer-light-ink::highlight(cover-lit-passage-ink),
-.pointer-light-ink::highlight(cover-lit-passage-quote) { color:var(--light-words,#fff); }
-.pointer-light-ink::highlight(cover-lit-passage-quote) { text-decoration: underline; }
+[data-pointer-light-ink]::highlight(cover-lit-passage),
+[data-pointer-light-ink]::highlight(cover-lit-passage-ink),
+[data-pointer-light-ink]::highlight(cover-lit-passage-quote) { color:var(--light-words,#fff); }
+[data-pointer-light-ink]::highlight(cover-lit-passage-quote) { text-decoration: underline; }
 .dossier-cover .cover-light-row {
   background-color: var(--pointer-lit-field,var(--lit-field));
   color: var(--light-words,#fff);
@@ -1189,7 +1189,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   outline: 1px solid var(--muted);
   outline-offset: -1px;
 }
-.dossier-cover .cover-light-row .md-cell { color: inherit; }
+.dossier-cover .cover-light-row :is(.md-cell, a) { color: inherit; }
 #reader-cover-line>.reader-cover-status{color:var(--muted);flex:none}
 #reader-cover[open] #reader-cover-line>.reader-cover-status{display:none}
 .stack-cover-preview{display:flex;align-items:center;flex:1 1 0;min-width:0;gap:.45rem;color:var(--stack-folder-ink)}

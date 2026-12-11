@@ -266,7 +266,7 @@ export function clearLitField(field, doc, ...names) {
     highlights?.delete(name + '-ink');
     highlights?.delete(name + '-quote');
   }
-  for (const target of field?.inkTargets ?? []) target.classList.remove('pointer-light-ink');
+  for (const target of field?.inkTargets ?? []) target.removeAttribute('data-pointer-light-ink');
   for (const box of field?.boxes ?? []) for (const name of ['background-image', 'background-position', 'background-size',
     'background-repeat', 'background-attachment']) box.style.removeProperty(name);
 }

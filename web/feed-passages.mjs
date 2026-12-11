@@ -79,7 +79,7 @@ export function passageAt(words, doc, x, y, target = doc.elementFromPoint?.(x, y
 export function paintLitField(range, words, name) {
   const fill = 'var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)))';
   const boxes = [], { layers: groups, ink, inkTargets } = litFieldLayers(range, words);
-  for (const target of inkTargets) target.classList.add('pointer-light-ink');
+  for (const target of inkTargets) target.setAttribute('data-pointer-light-ink', '');
   const win = words.ownerDocument.defaultView;
   if (ink.length && win.CSS?.highlights) {
     win.CSS.highlights.set(name + '-ink', new win.Highlight(...ink));
@@ -106,7 +106,7 @@ export class FeedPassages {
   constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = (entry, target) => cardPassageWords(cardIn(entry), target), highlight = NAME }) {
     Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight });
     this.win = doc.defaultView;
-    this.lit = null; this.pointer = null; this.shifted = false; this.fielded = null; this.tableLight = new LightTableRows();
+    this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.fieldInk = null; this.tableLight = new LightTableRows();
     this.listItems = new Set();
     // An edit puts the light out: its old offsets cannot stand for other
     // words. Loading the rest of the same revision can keep a complete
@@ -241,18 +241,25 @@ export class FeedPassages {
     this.listItems = next;
   }
   field(range = this.range()) {
-    clearLitField(this.fielded, this.doc, this.highlight);
-    this.fielded = null;
+    this.clearField();
     if (!range || this.tableLight.whole) return;
     const words = this.lit.words, height = words.getBoundingClientRect().height;
     if (!height) return;
-    this.fielded = paintLitField(range, words, this.highlight);
+    const { boxes, inkTargets } = paintLitField(range, words, this.highlight);
+    for (const box of boxes) {
+      this.fielded.push(box);
+    }
+    this.fieldInk = inkTargets;
+  }
+  clearField() {
+    clearLitField({ boxes: this.fielded, inkTargets: this.fieldInk }, this.doc, this.highlight);
+    this.fielded.length = 0;
+    this.fieldInk = null;
   }
   clear() {
     this.lit = null; this.pointer = null;
     this.redrawn.disconnect(); this.sized.disconnect(); this.sizing = null;
-    clearLitField(this.fielded, this.doc, this.highlight);
-    this.fielded = null;
+    this.clearField();
     this.tableLight.clear();
     for (const row of this.listItems) row.classList.remove('light-list-item');
     this.listItems.clear();

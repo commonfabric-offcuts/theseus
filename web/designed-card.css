@@ -21,13 +21,18 @@
   color: var(--design-ground);
   background-color: var(--design-ink);
 }
-.pointer-light-ink::highlight(reader-designed-passage),
-.pointer-light-ink::highlight(reader-designed-passage-ink),
-.pointer-light-ink::highlight(reader-designed-passage-quote) {
+[data-pointer-light-ink]::highlight(reader-designed-passage),
+[data-pointer-light-ink]::highlight(reader-designed-passage-ink),
+[data-pointer-light-ink]::highlight(reader-designed-passage-quote) {
   color: var(--design-ground);
 }
-.pointer-light-ink::highlight(reader-designed-passage-quote) { text-decoration: underline; }
+[data-pointer-light-ink]::highlight(reader-designed-passage-quote) { text-decoration: underline; }
 #source-body .designed-card { --pointer-lit-field: var(--design-ink); }
+#source-body .designed-card .light-table-row > td { --light-words: var(--design-ground); }
+#source-body .designed-card .light-table-row :is(.md-cell, .md-cell a, .md-cell code) {
+  background-color: transparent;
+  color: inherit;
+}
 
 /* Chrome and other engines with beforematch can also reveal the plain source
    through their native Find. Take up zero room until the browser reveals it. */

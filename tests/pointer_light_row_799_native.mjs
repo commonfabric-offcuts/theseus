@@ -43,10 +43,13 @@ try {
   const { message_id: reply } = await post('reply', agent, 'Ready for review.', { reply_to: coverId, reply_without_quote: 'Fixture setup' });
   await commit({ method: 'stack_act', kind: 'stack.birth', operation_id: 'row-799-birth', sender: agent, message_id: coverId,
     args: { reply_id: reply, nature: 'Fix', stands: short, done_when: 'The light reaches the row edge.' } });
+  await commit({ method: 'stack_act', kind: 'stack.cover', operation_id: 'row-799-cover-link', sender: agent, message_id: coverId,
+    args: { sections: { how: '| Slot | Work |\n| --- | --- |\n| Now | [Read the plan](https://example.org/plan) |\n| Next | Open the gate |' } } });
   for (const [index, specimen] of designs.entries()) {
     const { topic: designTopic, family, face, ground, ink, accent } = specimen;
     const recipient = await control({ method: 'emoji_reactor', topic_id: designTopic, register: index === 0 });
-    const { message_id: id } = await post(family, 'person', short, {
+    const words = family === 'broadsheet' ? short + '\n\n| Area | State |\n| --- | --- |\n| North | Ready |' : short;
+    const { message_id: id } = await post(family, 'person', words, {
       topic_id: designTopic, whole_topic: true,
       post_args: { addressees: [recipient], intent: 'tell',
         design: { family, face, palette: { ground, ink, accent }, crop: 'whole', loudness: 1, seed: 4 } },
@@ -201,6 +204,15 @@ try {
         band(coverImage, coverGeometry);
         paddedEdge(coverImage, coverGeometry);
         await crop('cover', coverGeometry);
+        const how = cover.locator('.cover-structured-section').filter({ has: page.getByText('How', { exact: true }) });
+        if (!await how.evaluate(section => section.open)) await how.locator('summary').click();
+        await how.locator('summary').focus();
+        const slot = cover.locator('.cover-slot-box').first();
+        await slot.locator('.cover-slot-label').hover();
+        assert.equal(await slot.evaluate(row => row.classList.contains('cover-light-row')), true);
+        assert.equal(await slot.getByRole('link', { name: 'Read the plan' }).evaluate(link =>
+          getComputedStyle(link).color), await slot.evaluate(row => getComputedStyle(row).color),
+        'a link on a lit cover row uses the row ink');
         await card.locator('.message-author').hover();
         await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
         const window = page.locator(`[data-window-message="${cardId}"]`);
@@ -243,6 +255,19 @@ try {
             }
           }
           assert.ok(legible, family + ' has visible letters on the painted band');
+          if (family === 'broadsheet') {
+            const cell = designedWords.locator('.md-table tbody td').first();
+            await cell.hover();
+            assert.equal(await cell.evaluate(td => td.closest('tr').classList.contains('light-table-row')), true);
+            const table = await cell.locator('.md-cell').evaluate(words => ({
+              ink: getComputedStyle(words).color,
+              fill: getComputedStyle(words.closest('td')).backgroundColor,
+              backing: getComputedStyle(words).backgroundColor,
+            }));
+            assert.deepEqual(table, { ink: 'rgb(' + rgb(ground).join(', ') + ')',
+              fill: 'rgb(' + rgb(ink).join(', ') + ')', backing: 'rgba(0, 0, 0, 0)' },
+            'whole table rows keep the designed paper colour for the ink');
+          }
         }
 
         await page.goto(origin + '/?cards=fixture-notebook&view=cards');
@@ -278,7 +303,7 @@ try {
         await page.evaluate(() => { document.documentElement.dataset.pointerLight = 'off'; });
         await tail(noteLine);
         assert.deepEqual(await lit('notebook-lit-passage'), [], 'Light off clears the row');
-        assert.equal(await page.locator('.pointer-light-ink').count(), 0, 'Light off releases the styled text');
+        assert.equal(await page.locator('[data-pointer-light-ink]').count(), 0, 'Light off releases the styled text');
         assert.deepEqual(faults, []);
         console.log('PASS', key);
       } catch (error) {
