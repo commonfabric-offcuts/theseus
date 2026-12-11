@@ -43,7 +43,6 @@ import { activateEditEcho, makeEditEcho } from './edit-echo.mjs';
 import { firstCoverTarget, firstCoverControl, refreshLine } from './cover-refresh.mjs';
 import { coverRevisionLabels, drawCoverRevision } from './cover-revision-detail.mjs';
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
-import { dismissMenuIn } from './message-menu.mjs';
 
 const ENTRIES = ':scope > [data-id], :scope > .reply-stack > [data-id], :scope > .reply-stack > .stack-replies > [data-id]';
 const states = new WeakMap(), drawnIndexes = new WeakMap();
@@ -789,7 +788,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   const replyLabel = () => canAsk() ? 'Ask about this dossier' : latestReply.label;
   const updateReplyLabel = () => {
     const label = replyLabel();
-    if (reply.title !== label) dismissMenuIn(menu);
+    if (reply.title !== label) state.on?.dismissMenu?.(menu);
     nameTool(reply, label);
   };
   const replyAction = () => {
