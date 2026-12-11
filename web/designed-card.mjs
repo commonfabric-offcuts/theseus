@@ -2,11 +2,13 @@
 // The canonical message body and attachment controls stay on the original card.
 import { cardImages, paintCardImages, dropCardImages } from './card-images.mjs';
 import { formatNodes } from './message-format.mjs';
+import { additionalCardFamilies } from './designed-card-layouts-826.mjs';
 
 const hex = /^#[0-9a-f]{6}$/i;
 const crops = new Set(['whole', 'photo', 'headline']);
 const families = new Map([
   ['broadsheet', { faces: new Set(['playfair-display', 'dm-serif-display']), draw: drawBroadsheet }],
+  ...additionalCardFamilies(designedInk),
 ]);
 const states = new WeakMap();
 const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });

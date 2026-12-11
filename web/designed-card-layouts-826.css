@@ -1,0 +1,240 @@
+@font-face {
+  font-family: "Archivo Black";
+  src: url("./fonts/archivo-black/archivo-black-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Anton";
+  src: url("./fonts/anton/anton-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Special Elite";
+  src: url("./fonts/special-elite/special-elite-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+.designed-edition {
+  --ink: var(--design-ink);
+  --muted: var(--design-ink);
+  --accent: var(--design-accent);
+  --focus: var(--design-accent);
+  --paper: var(--design-ground);
+  --panel: var(--design-ground);
+  --soft: var(--design-ground);
+  --line: color-mix(in srgb, var(--design-ink) 26%, var(--design-ground));
+  background: var(--design-ground);
+  color: var(--design-ink);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.designed-edition-words {
+  min-inline-size: 0;
+  line-height: 1.38;
+}
+.designed-edition-words .md-block + .md-block { margin-block-start: .55em; }
+.designed-edition-words a { color: var(--design-accent); }
+.designed-edition-words :is(.md-code, .md-pre, .md-table th, .md-cell) { background: none; }
+.designed-edition-photo { margin: 0; min-inline-size: 0; }
+.designed-edition-photo .card-images { display: block; margin: 0; }
+.designed-edition-photo .card-image {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border: 0;
+  border-radius: 0;
+  background: var(--design-ground);
+}
+.designed-edition-photo .card-image:not(:has(> img)) > .card-image-name { display: none; }
+.designed-edition-photo .card-image > img.image-thumb { object-fit: cover; }
+
+.designed-swiss { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.designed-swiss:not(:has(.designed-edition-photo)) { grid-template-columns: minmax(0, 1fr); }
+.design-swiss-copy {
+  padding: clamp(.85rem, 4cqi, 2rem);
+  display: grid;
+  align-content: start;
+  gap: .9rem;
+  min-inline-size: 0;
+}
+.design-swiss-date {
+  display: block;
+  inline-size: max-content;
+  min-inline-size: 35%;
+  border-block-end: .23rem solid var(--design-accent);
+  padding-block-end: .45rem;
+  font: 400 clamp(3.25rem, 14cqi, 7rem)/.85 "Archivo Black", ui-sans-serif, sans-serif;
+  letter-spacing: -.09em;
+}
+.design-swiss-headline {
+  font: 400 clamp(1.4rem, 5.4cqi, 3.2rem)/.98 "Archivo Black", ui-sans-serif, sans-serif;
+  letter-spacing: -.065em;
+  text-transform: lowercase;
+}
+.designed-swiss .designed-edition-words { font: .85rem/1.38 ui-sans-serif, system-ui, sans-serif; }
+.designed-swiss .designed-edition-photo { position: relative; min-height: 14rem; }
+.designed-swiss .designed-edition-photo .card-images,
+.designed-swiss .designed-edition-photo .card-image { position: absolute; inset: 0; }
+.designed-swiss .designed-edition-photo img { filter: grayscale(1) contrast(1.95); }
+.designed-card[data-crop=whole] .designed-swiss .designed-edition-photo img { object-position: center; }
+.designed-card[data-crop=headline] .designed-swiss .designed-edition-photo { min-height: 9rem; }
+
+.designed-night {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-content: end;
+  --night-veil: rgb(var(--night-paper) / var(--night-opacity));
+  --night-face: "DM Serif Display", Georgia, serif;
+  --night-weight: 400;
+}
+.designed-card[data-face=playfair-display] .designed-night {
+  --night-face: "Playfair Display", Georgia, serif;
+  --night-weight: 900;
+}
+.designed-night:has(.designed-edition-photo) { min-block-size: clamp(17rem, 73cqi, 34rem); }
+.designed-night > .designed-edition-photo,
+.designed-night .designed-edition-photo .card-images,
+.designed-night .designed-edition-photo .card-image { position: absolute; inset: 0; }
+.designed-night .designed-edition-photo .card-image > img.image-thumb { height: 100%; }
+.design-night-copy {
+  position: relative;
+  display: grid;
+  gap: .65rem;
+  overflow-wrap: anywhere;
+  padding: .45rem clamp(.85rem, 4.5cqi, 2.1rem) clamp(1rem, 4.5cqi, 2.1rem);
+  background: linear-gradient(to bottom, var(--night-veil), var(--design-ground));
+}
+.designed-night:has(.designed-edition-photo) .design-night-copy { margin-block-start: clamp(6rem, 25cqi, 14rem); }
+.designed-night:has(.designed-edition-photo) .design-night-copy::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  block-size: clamp(3rem, 14cqi, 7rem);
+  background: linear-gradient(to bottom, transparent, var(--night-veil));
+  pointer-events: none;
+}
+.design-night-kicker {
+  color: var(--design-accent);
+  font: 650 .8rem/1.2 ui-sans-serif, system-ui, sans-serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .09em;
+}
+.design-night-headline { font: var(--night-weight) clamp(1.7rem, 6cqi, 3.8rem)/1.02 var(--night-face); }
+.designed-night .designed-edition-words { font: 400 clamp(1.15rem, 3.6cqi, 1.75rem)/1.23 var(--night-face); }
+
+.designed-riso {
+  --riso-grain: color-mix(in srgb, var(--design-ink) 11%, var(--design-ground));
+  --riso-face: "Archivo Black", ui-sans-serif, sans-serif;
+  padding: clamp(.9rem, 4cqi, 2.1rem);
+  display: grid;
+  gap: 1rem;
+  background-image: radial-gradient(var(--riso-grain) .6px, transparent .8px),
+    radial-gradient(var(--riso-grain) .4px, transparent .8px);
+  background-position: var(--design-dot-offset) 0, 1px 2px;
+  background-size: 4px 5px, 7px 3px;
+}
+.designed-card[data-face=anton] .designed-riso { --riso-face: "Anton", ui-sans-serif, sans-serif; }
+.design-riso-headline {
+  padding: .2em .16em .3em;
+  background: var(--design-ground);
+  font: 400 clamp(1.8rem, 8cqi, 4.7rem)/.94 var(--riso-face);
+  letter-spacing: -.03em;
+}
+.design-riso-lift {
+  position: relative;
+  inset-block-start: .045em;
+  color: var(--design-accent);
+  text-shadow: .05em .045em color-mix(in srgb, var(--design-accent) 44%, var(--design-ground));
+}
+.designed-card[data-loudness="2"] .design-riso-lift { inset-block-start: .08em; }
+.designed-riso .designed-edition-photo .card-image { aspect-ratio: 2 / 1; isolation: isolate; }
+.designed-riso .designed-edition-photo img {
+  filter: grayscale(1) contrast(1.42);
+  mix-blend-mode: multiply;
+  opacity: .78;
+}
+.designed-riso .designed-edition-photo .card-image::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(var(--design-ink) .8px, transparent 1.05px) 0 0 / 4px 4px;
+  mix-blend-mode: multiply;
+  opacity: .7;
+}
+.designed-riso .designed-edition-words {
+  background: var(--design-ground);
+  padding: .4em;
+  font: 600 .95rem/1.35 ui-sans-serif, system-ui, sans-serif;
+}
+
+.designed-telegram {
+  display: grid;
+  gap: .9rem;
+  padding: clamp(.85rem, 4cqi, 2rem);
+  border: 1px solid var(--line);
+  font: 400 .92rem/1.35 "Special Elite", ui-monospace, monospace;
+}
+.design-telegram-header, .design-telegram-address {
+  padding-block: .45rem;
+  border-block-end: 1px solid var(--line);
+}
+.design-telegram-header {
+  border-block-start: 3px double var(--line);
+  font-size: clamp(1rem, 3.9cqi, 1.45rem);
+}
+.designed-telegram .designed-edition-words { text-transform: uppercase; }
+.designed-telegram .designed-edition-photo {
+  position: relative;
+  inline-size: min(82%, 28rem);
+  padding: .38rem;
+  border: 1px solid var(--line);
+  background: var(--design-ground);
+  transform: rotate(-.8deg);
+}
+.designed-telegram .designed-edition-photo::before {
+  position: absolute;
+  content: "";
+  inset-block-start: .1rem;
+  inset-inline-start: 50%;
+  z-index: 1;
+  background: var(--design-accent);
+  width: .55rem;
+  height: .55rem;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.design-telegram-stamp {
+  justify-self: end;
+  display: grid;
+  place-items: center;
+  inline-size: 5.4rem;
+  block-size: 5.4rem;
+  border: 3px double var(--design-accent);
+  border-radius: 50%;
+  color: var(--design-accent);
+  font-size: .8rem;
+  text-transform: uppercase;
+  transform: rotate(-10deg);
+}
+
+@container designed-card (max-width: 429.99px) {
+  .designed-swiss { grid-template-columns: minmax(0, 1fr); }
+  .design-swiss-copy { gap: .65rem; }
+  .design-swiss-date { font-size: clamp(2.8rem, 14cqi, 4.2rem); }
+  .design-swiss-headline { font-size: clamp(1.35rem, 6cqi, 2rem); }
+  .designed-swiss .designed-edition-photo { min-height: clamp(10rem, 64cqi, 16rem); }
+  .designed-telegram .designed-edition-photo { inline-size: min(96%, 28rem); }
+}
+
+.designed-swiss .designed-edition-photo .card-image,
+.designed-night .designed-edition-photo .card-image {
+  inline-size: 100%;
+  block-size: 100%;
+  aspect-ratio: auto;
+}
