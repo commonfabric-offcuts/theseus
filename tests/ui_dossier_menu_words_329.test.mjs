@@ -40,7 +40,7 @@ test('a set menu counts the stars read for that set while keeping one archive ba
   for (const [stars, label] of [
     [[false, false, false], 'Archive 3'],
     [[true, false, false], 'Archive 2, keep 1'],
-    [[true, true, true], 'Keep 3 in Open dossiers'],
+    [[true, true, true], 'Keep 3 in the Dock'],
   ]) {
     const menu = new DossierSetMenu({});
     const calls = [];

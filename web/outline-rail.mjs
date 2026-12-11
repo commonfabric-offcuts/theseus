@@ -251,7 +251,7 @@ export class OutlineRail {
     key.setAttribute('aria-hidden', 'true');
     // The keys, in plain words, under the outline (pane-keys.mjs).
     const keys = element(doc, 'details', { className: 'ol-keys muted', id: 'outline-keys' }, element(doc, 'summary', { textContent: 'Keys' }),
-      ...[[null, KEY_WORDS], ['In the messages', MESSAGE_KEY_WORDS], ['In Open dossiers', DOSSIER_RAIL_KEY_WORDS]]
+      ...[[null, KEY_WORDS], ['In the messages', MESSAGE_KEY_WORDS], ['In the Dock', DOSSIER_RAIL_KEY_WORDS]]
         .flatMap(([title, rows]) => [
           ...(title ? [element(doc, 'p', { className: 'ol-keys-part', textContent: title })] : []),
           element(doc, 'dl', {}, ...rows.flatMap(([keys, words]) => [

@@ -246,7 +246,7 @@ export class DossierSetMenu {
     const kept = handles.topic.kind === 'topic' ? state.items.filter(item => item.starred).length : 0;
     const archived = size - kept;
     const archiveLabel = kept === 0 ? `Archive ${size}` :
-      archived === 0 ? `Keep ${kept} in Open dossiers` : `Archive ${archived}, keep ${kept}`;
+      archived === 0 ? `Keep ${kept} in the Dock` : `Archive ${archived}, keep ${kept}`;
     const starred = !state.items.every(item => item.starred);
     const run = (act, options, targets, key) => () => {
       if (!session.current()) return;
@@ -631,7 +631,7 @@ export class DossierSetMenu {
       const action = fileArchive || session?.shortcut?.key === 'trash' ? null :
         operation.unstarKept ? 'unstar-kept' : args.act;
       // The committed write makes its Undo available even while the rail
-      // checks which of the changed dossiers actually left Open dossiers.
+      // checks which of the changed dossiers actually left the Dock.
       if (dossierUndo) Object.assign(dossierUndo, {
         operationId: request.operation_id, words: undoWords, title: names, quiet: !fileArchive && args.act === 'stack.aside',
       });
