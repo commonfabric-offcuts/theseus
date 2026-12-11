@@ -126,6 +126,15 @@ class ComposeParts(unittest.TestCase):
         self.assertFalse(combined['passed'])
         self.assertEqual(combined['counts']['tests'], 4)
 
+    def test_deploy_refuses_bounded_jobs_on_the_reader_only_source(self):
+        one, _, _ = self.receipt(1)
+        two, _, _ = self.receipt(2)
+        combined = browser_parts.join(compose_parts.MODE, [one, two])
+        checked = {release_check.COMPOSE: b'const PHASES = [[run], [runAnswering], [runSending]];'}
+        with self.assertRaisesRegex(known_reds.Refused, 'checked Compose harness does not run bounded jobs'):
+            known_reds.joined_compose_cases(self.summary(combined), self.root / 'release-check',
+                                            combined, expected_tree=self.tree, read_source=checked.__getitem__)
+
     def test_deploy_refuses_a_part_from_the_wrong_job(self):
         one, _, _ = self.receipt(1, job_name='browser Compose webkit')
         two, _, _ = self.receipt(2)
