@@ -411,8 +411,7 @@ async function run() {
       const topic = `compose-menus-${engine}-${shape}-${scheme}`;
       await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Menus ' + shape }] });
       const say = async (n, more) => (await control({ method: 'agent_message', operation_id: `${topic}-${n}`, topic_id: topic, join: true, source: 'topic', ...more })).result.message_id;
-      const theirs = await say('theirs', { divergence_reason: 'Use a separate agent message to exercise the Reader menu.',
-        body: Array.from({ length: 30 }, (_, i) => `Fence passage ${i + 1}, a sentence long enough to wrap on a phone.`).join(' ') });
+      const theirs = await say('theirs', { body: Array.from({ length: 30 }, (_, i) => `Fence passage ${i + 1}, a sentence long enough to wrap on a phone.`).join(' ') });
       await say('mine', { sender: 'person', body: 'Mine to edit: the gate goes on the left.' });
       const p = await page(shape, scheme, `/?topic=${topic}`);
       // The ⋯ opened by a press, its rows read and pictured, then put away by Escape; what it held, by its words.

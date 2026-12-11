@@ -502,8 +502,7 @@ export async function whisperOutlineCompose({ check, control, facts, engine, pag
         const topic = `outline704-compose-${engine}-${state}-${shape}-${scheme}-${phase}`;
         await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Private outlines' }] });
         const say = async (suffix, more) => (await control({ method: 'agent_message', operation_id: topic + suffix, topic_id: topic, source: 'topic', ...more })).result.message_id;
-        await say('-join', { sender: facts.agent, join: true, body: 'Public source control.',
-          divergence_reason: 'Keep the public comparison source separate from the private exchange.' });
+        await say('-join', { sender: facts.agent, join: true, body: 'Public source control.' });
         const root = await say('-root', { sender: 'person', whisper: true, addressees: [facts.agent], body: 'Exact private question.' });
         const reply = await say('-reply', { sender: facts.agent, whisper: true, reply_to: root, addressees: [facts.actor], body: 'Exact private answer.' });
         await control({ method: 'private_writing', operation_id: topic + '-other-note', topic_id: topic,

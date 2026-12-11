@@ -45,8 +45,7 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     await topics({ id: 'links-a', title: 'Links in messages' }, { id: 'links-b', title: 'Where the plan carried on' });
     // The topic's link opens the words, so it starts its line however narrow the column beside the rails.
     const body = `${facts.origin}/?topic=links-b is where the plan carried on today. The preview is at ${ELSEWHERE} now.`;
-    const id = (await control({ method: 'agent_message', operation_id: 'links-card', topic_id: 'links-a',
-      join: true, source: 'topic', divergence_reason: 'Use a separate message as the card link source.', body })).result.message_id;
+    const id = (await control({ method: 'agent_message', operation_id: 'links-card', topic_id: 'links-a', join: true, source: 'topic', body })).result.message_id;
     const p = await page('links-card', null, true, { url: facts.origin + '/?topic=links-a' });
     const card = `#messages [data-id="${id}"]`;
     await until(() => p.evaluate(`document.querySelectorAll(${JSON.stringify(card + ' a.words-link')}).length === 2`), 'the card shows its two links');
@@ -70,8 +69,7 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     await topics({ id: 'links-r', title: 'Links in the Reader' });
     // The sentence rules end a passage after the "?" inside the address.
     const body = `First sentence here. The preview is at ${ELSEWHERE} now. Last sentence.`;
-    const id = (await control({ method: 'agent_message', operation_id: 'links-reader', topic_id: 'links-r',
-      join: true, source: 'topic', divergence_reason: 'Use a separate message as the Reader link source.', body })).result.message_id;
+    const id = (await control({ method: 'agent_message', operation_id: 'links-reader', topic_id: 'links-r', join: true, source: 'topic', body })).result.message_id;
     const p = await page('links-reader', null, true, { url: facts.origin + '/?topic=links-r' });
     const card = `#messages [data-id="${id}"] .message-preview`;
     await until(() => p.evaluate(`Boolean(document.querySelector(${JSON.stringify(card)}))`), 'the card is drawn');
