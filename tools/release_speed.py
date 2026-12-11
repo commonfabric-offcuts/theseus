@@ -140,6 +140,18 @@ def window_speed_values(sample):
                    or not _finite_mark(read.get("finished")) or read["finished"] < read["started"]
                    for read in outcome_reads)):
         raise ValueError("The window speed run did not complete its cold-outcome trace")
+    workspace = outcome.get("workspaceId")
+    opening_reads = [read for read in outcome_reads if read.get("workspaceId") == workspace
+                     and read["started"] <= outcome["firstCard"]]
+    baseline = [read for read in opening_reads if read.get("name") == "changes" and read.get("baseline") is True]
+    accepted = [read for read in opening_reads
+                if _finite_mark(read.get("acceptedAt"))
+                and read["finished"] <= read["acceptedAt"] <= outcome["firstCard"]]
+    if (not isinstance(workspace, str) or not workspace
+            or not any(read in accepted for read in baseline)
+            or not any(read.get("name") == "workspace_topics" for read in accepted)):
+        raise ValueError("The cold-outcome trace is missing its opening workspace reads")
+    outcome_start = min(read["started"] for read in baseline)
 
     # Use the page work after the opening reads, as the cold-card check does.
     # Reads that finish after an endpoint cannot contribute to it.
@@ -149,7 +161,7 @@ def window_speed_values(sample):
         page_work.append(max(0, endpoint - max(opening["burst"], window_end)))
     values = (
         *page_work,
-        outcome["firstCard"],
+        outcome["firstCard"] - outcome_start,
         len(opened["views"]),
     )
     if not all(_finite_mark(value) for value in values):

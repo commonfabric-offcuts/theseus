@@ -2,16 +2,32 @@ import assert from 'node:assert/strict';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
-export function instrument({ instance, actor, delayed }) {
+export function instrument({ instance, actor, delayed, outlineExpanded = true, outcomeWorkspace = null }) {
   delayed ??= sessionStorage.getItem('release-speed-delay-editor') === '1';
-  localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ every: true, marks: {} }));
+  localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]),
+    JSON.stringify({ every: outlineExpanded, marks: {} }));
   const trace = window.speedTrace = { reads: [], opens: [], action: null, endpoint: null };
   const send = window.fetch;
   window.fetch = async (url, init) => {
     const payload = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
     const open = payload?.kind === 'performance.record' && payload.args.records.find(record => record.kind === 'topic_open');
     if (open) trace.opens.push(open);
-    if (!payload?.name) return send(url, init);
+    if (!payload?.name) {
+      if (outcomeWorkspace === null || typeof url !== 'string' || url.split('?')[0] !== '/api/bootstrap') {
+        return send(url, init);
+      }
+      const response = await send(url, init);
+      const decode = response.json.bind(response);
+      response.json = async () => {
+        const answer = await decode();
+        if (response.ok && answer?.instance_id === instance && answer.actor === actor && !answer.error) {
+          const { authority_id, authority_epoch } = answer.authority ?? {};
+          trace.bootstrap = { instance_id: instance, actor, authority: { authority_id, authority_epoch } };
+        }
+        return answer;
+      };
+      return response;
+    }
     const editorDelay = delayed && trace.action?.kind === 'reader' && payload.name === 'editor_state' &&
       payload.args?.source_ref?.id === trace.action.id ? 80 : 0;
     const row = { name: payload.name, args: payload.args, started: performance.now(), editorDelay };
@@ -21,6 +37,27 @@ export function instrument({ instance, actor, delayed }) {
     try {
       const response = await send(url, init);
       row.status = response.status;
+      const baseline = outcomeWorkspace !== null && payload.name === 'changes' &&
+        payload.args?.scope?.kind === 'workspace' && payload.args.scope.id === outcomeWorkspace && !payload.args.cursor;
+      const topics = outcomeWorkspace !== null && payload.name === 'workspace_topics' &&
+        payload.args?.workspace_id === outcomeWorkspace;
+      if (baseline || topics) {
+        // Observe the same decoded body the app receives. HTTP 200 can carry a Core refusal.
+        const decode = response.json.bind(response);
+        response.json = async () => {
+          const answer = await decode();
+          const decodedAt = performance.now();
+          if (response.ok && answer?.instance_id === instance && !answer.error) {
+            if (baseline) {
+              row.baselineAnswer = answer;
+              row.decodedAt = decodedAt;
+            } else if (Array.isArray(answer.items)) {
+              row.acceptedAt = decodedAt;
+            }
+          }
+          return answer;
+        };
+      }
       return response;
     } finally { row.finished = performance.now(); }
   };
@@ -243,13 +280,17 @@ async function quietViews(page) {
 
 async function openingSample(browser, server, { windowIds = [], outcome = false } = {}) {
   const { instance, actor, target_topic: topic } = server;
+  const workspaceId = 'w';
   const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   try {
-    await context.addInitScript(instrument, { instance, actor });
+    // Compare the window openings with the same collapsed outline on both
+    // sides. The ordinary samples still open and measure the starred lists.
+    await context.addInitScript(instrument, { instance, actor, outlineExpanded: outcome,
+      outcomeWorkspace: outcome ? workspaceId : null });
     await context.addInitScript(measureOpening, { instance, actor, topic, windowIds, outcome });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.goto(server.origin + (outcome ? '/?workspace=w' : '/?topic=' + topic));
+    await page.goto(server.origin + (outcome ? '/?workspace=' + workspaceId : '/?topic=' + topic));
     try {
       await page.waitForFunction(outcome => {
         const marks = window.speedOpening;
@@ -275,12 +316,27 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
       const end = Math.max(times.firstCard, times.ready);
       await page.waitForFunction(end => window.speedTrace.reads
         .every(read => read.started > end || read.finished != null), end);
-      const reads = await page.evaluate(end => window.speedTrace.reads
-        .filter(read => read.started <= end)
-        .map(({ name, started, finished, status }) => ({ name, started, finished, status })), end);
+      const { bootstrap, observed } = await page.evaluate(end => ({
+        bootstrap: window.speedTrace.bootstrap,
+        observed: window.speedTrace.reads.filter(read => read.started <= end),
+      }), end);
+      const scope = { kind: 'workspace', id: workspaceId };
+      const reads = observed.map(({ name, args, started, finished, status, acceptedAt, baselineAnswer, decodedAt }) => {
+        const workspace = args?.scope?.kind === 'workspace' ? args.scope.id : null;
+        const baseline = name === 'changes' && workspace !== null && !args.cursor;
+        if (baselineAnswer && bootstrap?.authority.authority_id && bootstrap.authority.authority_epoch != null) {
+          try {
+            // Use the sampled build's validator after paint, before including the receipt in evidence.
+            server.validateChangesPage(baselineAnswer, bootstrap, scope);
+            acceptedAt = decodedAt;
+          } catch { /* A refused receipt still marks an attempted read. */ }
+        }
+        return { name, workspaceId: args?.workspace_id ?? workspace, baseline, started, finished, status,
+          ...(acceptedAt !== undefined && { acceptedAt }) };
+      });
       const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
       const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;
-      return { ...times, burst, afterReads: Math.max(0, times.firstCard - burst), reads };
+      return { ...times, workspaceId, burst, afterReads: Math.max(0, times.firstCard - burst), reads };
     }
 
     const cold = await openTrace(page, topic, 'cold');

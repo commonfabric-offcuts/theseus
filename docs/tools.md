@@ -770,10 +770,16 @@ and the topic's writing controls are ready. Each window timing measures the
 page work after the latest opening or window read that finished by that
 endpoint. The fixture restores two resident roots and one older root that
 requires a history read. The trace retains restore start, each window read's
-start and finish, and both endpoints from navigation start. It also records a
-cold outcome's first visible topic card from navigation start alongside its
-opening marks and reads. The timing limits use the 18-sample medians from three
-same-code paired runs on Release 702 (`e393049e`) plus the largest of 15%, 5 ms
+start and finish, and both endpoints from navigation start. The zero-window
+and saved-window samples use the same collapsed outline. The separate
+relative opening samples expand the outline to measure its star reads.
+The cold outcome timing runs from its first workspace-scoped changes
+baseline request to its first visible topic card. The trace retains the
+navigation-relative marks and the opening reads, including the topic list
+response. The clock starts at the earliest matching baseline attempt,
+including time spent retrying. Both opening reads must return accepted
+bodies before the first card. Timing limits use the 18-sample medians from three
+same-code paired runs on the approved item 678 source (`c4fc773a`) plus the largest of 15%, 5 ms
 or the widest gap between those runs' medians. The fixture follows one committed
 edit until the new words appear inside a window and counts the resulting views.
 Each sample must stay at or below the baseline read count. The fixed limits
@@ -781,6 +787,11 @@ apply even when the paired live reading is slower or the trees match.
 A timing over its limit triggers a confirmation run against that same
 fixed limit, and the release stops when the median of the candidate's first and
 confirmation samples together exceeds it.
+
+When a release changes a speed clock, use the installed guard and Live
+targets for that landing. After verifying the release, install and verify
+its guard, including the probe and reducer, before activating its calibrated
+check definitions on Live.
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one

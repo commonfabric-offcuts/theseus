@@ -25,14 +25,14 @@ METRICS = (
     ("topic-link", "Authored topic link to first card", "ms", 116),
     ("topic-confirmation", "Serial topic confirmations on an authored link", "reads", 0),
 )
-# Release 702, e393049e, production-scale baseline: 18 Chrome samples across
-# three same-code paired runs (r702-cal-1-a369970d, r702-cal-2-7a80f995,
-# r702-cal-3-57b6013b), with widest three-sample run-median spread.
+# Production-scale baseline on the approved item 678 source, c4fc773a.
+# Eighteen Chrome samples across three same-code pairs, with the widest
+# three-sample run-median spread.
 # Keep the relative checks above in their existing order.
 HARD_METRICS = (
-    ("window-card", "First card after reads with three restored pop-out windows", "ms", 195, 43),
-    ("window-ready", "Writing ready after reads with three restored pop-out windows", "ms", 195, 43),
-    ("outcome-card", "Cold outcome open to first card", "ms", 198.5, 39),
+    ("window-card", "First card after reads with three restored pop-out windows", "ms", 183, 13),
+    ("window-ready", "Writing ready after reads with three restored pop-out windows", "ms", 183, 13),
+    ("outcome-card", "Cold outcome baseline read to first card", "ms", 112, 5),
     ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5, 0),
 )
 HARD_SOURCES = frozenset(PREFIX + name for name, _, _, _, _ in HARD_METRICS)
