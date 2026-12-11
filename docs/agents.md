@@ -755,6 +755,9 @@ Web links in the window and phone sheet appear as pills with the authored
 label or a shortened address. A pill opens its full destination in a new
 tab and keeps the For you row open. Repeated question or title text is left
 out of the context so the additional words and links stand on their own.
+For a bare address at the end of a clipped message preview, the window
+confirms the destination with its message source after the row appears.
+An address whose source is unavailable stays as text.
 
 On a phone, the top-row For you chip shows the current topic's wait count
 and appears only while something waits in that topic. Press it to open

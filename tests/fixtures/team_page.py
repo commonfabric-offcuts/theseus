@@ -656,6 +656,27 @@ def main():
                         "long": ask("Read the notes?", "The details are in this paragraph. " * 115 +
                                     "\n\n[Workshop notes](https://example.test/notes)", 6),
                     }
+                elif request["method"] == "for-you-link-boundaries":
+                    now = int(time.time() * 1000)
+                    answer = {}
+                    cases = {"complete": "https://example.test/complete",
+                             "clipped": "https://example.test/" + "p" * 290,
+                             "denied": "https://example.test/denied"}
+                    for offset, (kind, url) in enumerate(cases.items()):
+                        prefix = "Read [background](https://example.test/background) then   " if kind == "complete" else "Read   "
+                        body = prefix + url
+                        source = case.post(body, ms=now + offset, actor="agent-a", intent="tell",
+                                           addressees=["owner"], divergence_reason="A separate fixture wait.")
+                        cover = case.store.view("agent-a", "dossier_cover", {"message_id": source})
+                        case.committed(case.command("stack.cover",
+                            {"waiting": [{"text": "Read this", "default": "Leave open", "message_id": source}]},
+                            {"message_id": cover["root_id"]}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
+                        answer[kind] = {"id": source, "url": url}
+                elif request["method"] == "for-you-link-edit":
+                    answer = case.committed(case.command("message.edit", {"body": "Read   " + request["url"]},
+                        {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
+                elif request["method"] == "for-you-link-unrelated":
+                    answer = case.post("Unrelated fixture words.", ms=int(time.time() * 1000))
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)

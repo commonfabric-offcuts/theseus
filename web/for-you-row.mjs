@@ -2,6 +2,8 @@ import { linkNode } from './links.mjs';
 import { inlineNodes } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 
+export const waitExcerptCharacters = 280;
+
 function element(doc, tag, className, text = '') {
   const node = doc.createElement(tag);
   node.className = className;
@@ -27,7 +29,14 @@ function pillLink(doc, label, link, mark) {
 }
 
 export function forYouWords(doc, text, { partial = false } = {}) {
-  return inlineNodes(text, { doc, partial, renderLink: pillLink });
+  const content = doc.createElement('span');
+  content.append(...inlineNodes(text, { doc, partial, renderLink: pillLink }));
+  for (const link of content.querySelectorAll('.for-you-link')) {
+    const label = element(doc, 'span', 'for-you-link-label');
+    label.append(...link.childNodes);
+    link.append(label);
+  }
+  return [...content.childNodes];
 }
 
 export function forYouRow(doc, wait, open, place = null) {
@@ -37,7 +46,7 @@ export function forYouRow(doc, wait, open, place = null) {
   else if (place) {
     // Core folds the 280-character message excerpt and slices preview text at 280.
     // A bare address at the unmarked cut has no trustworthy end.
-    const partial = wait.kind === 'message' || (wait.kind === 'preview' && [...wait.text].length >= 280);
+    const partial = wait.kind === 'message' || (wait.kind === 'preview' && [...wait.text].length >= waitExcerptCharacters);
     words.append(...forYouWords(doc, wait.text, { partial }));
   }
   else {

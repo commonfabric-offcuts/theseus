@@ -34,7 +34,10 @@ for (const width of [1280, 390]) {
       const before = page.url();
       const opened = context.waitForEvent('page');
       if (keyboard) await link.press('Enter');
-      else await press(link);
+      else if (phone) {
+        const box = await link.boundingBox();
+        await link.tap({ position: { x: box.width / 2, y: 2 } });
+      } else await press(link);
       const tab = await opened;
       await tab.waitForURL(url => url.href === new URL(href, origin).href);
       assert.equal(await tab.evaluate(() => window.opener), null);
@@ -57,6 +60,15 @@ for (const width of [1280, 390]) {
     assert.doesNotMatch(await row(ids.bare).locator('.for-you-context').textContent(), /Which mock|\*\*/);
     const box = await bare.boundingBox();
     assert.ok(box.width > 0 && box.height >= (phone ? 44 : 22));
+    const painted = await bare.locator('.for-you-link-label').boundingBox();
+    assert.ok(painted.height >= 22 && painted.height <= 25, JSON.stringify(painted));
+    const answerButton = row(ids.bare).getByRole('button', { name: /^Keep/ });
+    await answerButton.scrollIntoViewIfNeeded();
+    await answerButton.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      const atCenter = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      if (!button.contains(atCenter)) throw Error('The link press area covers the answer button.');
+    });
     await row(ids.named).screenshot({ path: join(output, width + '-named.png') });
     await row(ids.bare).screenshot({ path: join(output, width + '-bare.png') });
     await tapOrKey(named, 'https://example.test/header');
@@ -86,8 +98,73 @@ for (const width of [1280, 390]) {
 
     await press(row(ids.named).locator('a.for-you-dossier'));
     await page.locator(`#messages [data-id="${ids.named}"]`).waitFor();
+    const boundary = await control({ method: 'for-you-link-boundaries' });
+    const boundaryPage = await context.newPage();
+    boundaryPage.setDefaultTimeout(8000);
+    const sources = new Map();
+    let allowComplete;
+    const held = new Promise(resolve => { allowComplete = resolve; });
+    const sourceId = response => {
+      if (!response.url().endsWith('/api/view') || response.request().method() !== 'POST') return null;
+      const request = response.request().postDataJSON();
+      return request.name === 'source' ? request.args?.source_ref?.id : null;
+    };
+    await boundaryPage.route('**/api/view', async route => {
+      const request = route.request().postDataJSON();
+      const id = request.name === 'source' && request.args?.source_ref?.id;
+      if (!Object.values(boundary).some(source => source.id === id)) return route.continue();
+      sources.set(id, (sources.get(id) ?? 0) + 1);
+      if (id === boundary.complete.id) await held;
+      if (id === boundary.denied.id)
+        return route.fulfill({ status: 200, json: { error: { code: 'FORBIDDEN', message: 'Fixture denial' } } });
+      return route.continue();
+    });
+    const boundaryPanel = boundaryPage.locator(phone ? '#for-you-sheet' : '.for-you-window');
+    const boundaryRow = ({ id }) => boundaryPanel.locator(`.for-you-list-row[data-dossier="${id}"]`);
+    const deny = boundaryPage.waitForResponse(response => sourceId(response) === boundary.denied.id);
+    let firstLink;
+    try {
+      await boundaryPage.goto(origin + '/?topic=t1');
+      await boundaryPage.locator('body[data-ready=true]').waitFor();
+      const title = phone ? boundaryPage.locator('.for-you-chip[aria-haspopup="dialog"]') : boundaryPanel.locator('.floating-window-title');
+      await press(title);
+      await boundaryRow(boundary.denied).scrollIntoViewIfNeeded();
+      await (await deny).finished();
+      const completeRow = boundaryRow(boundary.complete);
+      await completeRow.scrollIntoViewIfNeeded();
+      firstLink = completeRow.locator('.for-you-link[href="https://example.test/background"]');
+      await firstLink.focus();
+      assert.equal(await completeRow.locator('.for-you-link').count(), 1, 'unconfirmed target stays as words');
+      assert.match(await completeRow.locator('.agent-card-wait-source').textContent(), /example\.test\/complete/);
+    } finally { allowComplete(); }
+    const complete = boundaryRow(boundary.complete).locator(`.for-you-link[href="${boundary.complete.url}"]`);
+    const clipped = boundaryRow(boundary.clipped).locator('.for-you-link');
+    await complete.waitFor();
+    assert.equal(await firstLink.evaluate(element => document.activeElement === element), true, 'confirmation keeps link focus');
+    await boundaryRow(boundary.clipped).scrollIntoViewIfNeeded();
+    await clipped.waitFor();
+    assert.equal(await complete.getAttribute('href'), boundary.complete.url);
+    assert.equal(await clipped.getAttribute('href'), boundary.clipped.url);
+    const denied = boundaryRow(boundary.denied);
+    assert.equal(await denied.locator('.for-you-link').count(), 0);
+    assert.match(await denied.locator('.agent-card-wait-source').textContent(), /example\.test\/denied/);
+    assert.equal(await denied.locator('.for-you-dossier').isVisible(), true);
+    const reread = boundaryPage.waitForResponse(response => response.url().endsWith('/api/view') &&
+      response.request().method() === 'POST' && response.request().postDataJSON().name === 'for_you');
+    await control({ method: 'for-you-link-unrelated' });
+    await (await reread).finished();
+    await boundaryPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const counts = () => Object.fromEntries(Object.entries(boundary).map(([kind, source]) => [kind, sources.get(source.id)]));
+    assert.deepEqual(counts(), { complete: 1, clipped: 1, denied: 1 }, 'the same projected rows reuse their source reads');
+    const corrected = boundary.clipped.url.slice(0, -1) + 'q';
+    await control({ method: 'for-you-link-edit', source: boundary.clipped.id, url: corrected });
+    await boundaryRow(boundary.clipped).locator(`.for-you-link[href="${corrected}"]`).waitFor();
+    assert.equal(await boundaryRow(boundary.clipped).locator(`.for-you-link[href="${boundary.clipped.url}"]`).count(), 0);
+    assert.equal(sources.get(boundary.clipped.id), 2, 'an edited source is confirmed again');
     console.log(JSON.stringify({ width, named: true, bare: true, originalFragment: true, duplicateRemoved: true,
-      titleOnlyLink: true, longContextClamped: true, clippedUrlIgnored: true, agentButtonUnchanged: true }));
+      titleOnlyLink: true, longContextClamped: true, clippedPreviewIgnored: true, agentButtonUnchanged: true,
+      paintedPillSmall: true, transparentHitArea: phone, confirmedMessageUrls: true, deniedSourceStaysWords: true,
+      sourceReadsReused: true, editedSourceRechecked: true, focusedLinkKept: true }));
   } finally {
     await browser.close();
     child.stdin.end();
