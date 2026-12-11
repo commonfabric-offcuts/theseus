@@ -112,6 +112,66 @@ class ForYouCase(ReaderCase):
         self.assertEqual(self.check_ask(ask, op="first-check"), receipt)
         self.assertEqual(self.for_you()["checking"], [])
 
+    def test_askers_answer_confirms_the_original_ask_in_both_orderings(self):
+        ask = self.ask("Older review")
+        checked = self.committed(self.check_ask(ask))
+        newer = self.ask("Newer question", author="agent-b")
+        page = self.for_you()
+        self.assertEqual([item["root_id"] for item in page["items"]], [newer])
+        self.assertEqual([row["ask_id"] for row in page["checking"]], [ask])
+        self.post("Unrelated news", intent="tell", addressees=["owner"])
+        question = checked["question_id"]
+        edited = self.committed(self.command("message.edit", {"body": "Review the revised draft"},
+                                            target={"message_id": ask}, expected={"message_revision": 1},
+                                            actor="agent-a"))
+        reply = self.post("Yes, please review it", reply_to=question, intent="tell", addressees=["owner"])
+        confirmed_ms, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (reply,))[0]
+        sent_ms, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (ask,))[0]
+
+        for args in ({}, {"window": True, "releases": True}):
+            page = self.for_you(**args)
+            self.assertEqual(page["checking_count"], 0)
+            self.assertEqual([item["root_id"] for item in page["items"]], [ask, newer])
+            wait = page["items"][0]["wait"]
+            self.assertEqual((wait["ask_id"], wait["text"]), (ask, "Review the revised draft"))
+            self.assertEqual((wait["sent_ms"], wait["edited_ms"], wait["confirmed_ms"]),
+                             (sent_ms, edited["edited_ms"], confirmed_ms))
+
+        self.post("A follow-up detail", reply_to=question, intent="tell", addressees=["owner"])
+        self.assertEqual(self.for_you()["items"][0]["wait"]["confirmed_ms"], confirmed_ms)
+        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+        self.assertEqual([item["root_id"] for item in self.for_you()["items"]], [newer])
+        self.assertEqual(self.for_you()["checking_count"], 0)
+
+    def test_a_late_answer_to_a_pulled_back_check_keeps_the_current_check_pending(self):
+        ask = self.ask("Is the draft ready?")
+        first = self.committed(self.check_ask(ask))["question_id"]
+        self.committed(self.command("for_you.uncheck", target={"ask_id": ask}))
+        current = self.committed(self.check_ask(ask))["question_id"]
+        self.assertNotEqual(first, current)
+        self.post("Yes, it is", reply_to=first, intent="tell", addressees=["owner"])
+        page = self.for_you()
+        self.assertEqual(page["items"], [])
+        self.assertEqual([row["question_id"] for row in page["checking"]], [current])
+
+        reply = self.post("Still needed", reply_to=current, intent="tell", addressees=["owner"])
+        confirmed_ms, = self.sql("SELECT sent_ms FROM messages WHERE id=?", (reply,))[0]
+        page = self.for_you()
+        self.assertEqual(page["checking"], [])
+        self.assertEqual(page["items"][0]["wait"]["confirmed_ms"], confirmed_ms)
+
+    def test_edited_age_is_available_for_an_ask_that_was_never_checked(self):
+        ask = self.ask("Choose a time")
+        before = self.for_you()["items"][0]["wait"]
+        self.assertNotIn("edited_ms", before)
+        edited = self.committed(self.command("message.edit", {"body": "Choose an afternoon time"},
+                                            target={"message_id": ask}, expected={"message_revision": 1},
+                                            actor="agent-a"))
+        wait = self.for_you()["items"][0]["wait"]
+        self.assertEqual((wait["sent_ms"], wait["edited_ms"], wait["text"]),
+                         (before["sent_ms"], edited["edited_ms"], "Choose an afternoon time"))
+        self.assertNotIn("confirmed_ms", wait)
+
     def test_check_rolls_back_the_question_if_the_marker_cannot_be_written(self):
         ask = self.ask("Which draft?")
         page = self.for_you()
