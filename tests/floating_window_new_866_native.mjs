@@ -27,6 +27,13 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: 'dark', reducedMotion: 'reduce' });
   const faults = [], read = [];
+  let holdRead = null;
+  await page.route('**/api/command', async route => {
+    const command = route.request().postDataJSON();
+    const held = holdRead;
+    if (held && command.kind === 'topic.read_through' && command.args.seen_revisions?.[held.id]) await held.wait;
+    await route.continue();
+  });
   page.on('pageerror', error => faults.push(error.message));
   page.on('request', request => {
     if (!request.url().endsWith('/api/command') || request.method() !== 'POST') return;
@@ -88,6 +95,12 @@ try {
   const chosen = trigger === 'dossier' ? '#messages .stack-new-action:visible' : '.new-below:visible, .new-above:visible';
   const signal = page.locator(chosen).first();
   let order = [...pending.keys()];
+  if (!second) {
+    const reference = page.locator(`#messages [data-window-reference="reply"][data-id="${order[0]}"]`);
+    const box = await reference.boundingBox();
+    assert.ok(box && box.y < 900, 'the popped-out reply has a reading position above or in view');
+    await page.getByRole('button', { name: 'Read 1 new message above', exact: true }).waitFor();
+  }
   if (second) {
     await page.evaluate(() => window.scrollTo(0, document.scrollingElement.scrollHeight));
     await page.waitForFunction(() => document.querySelector('#messages').getBoundingClientRect().bottom <= innerHeight + 1);
@@ -111,9 +124,16 @@ try {
       const receipt = await response.json();
       return receipt.status === 'committed' && receipt.result?.seen_revisions?.[arrival] === target.revision;
     }).then(() => null, error => error);
-    await signal.click();
+    let releaseRead;
+    holdRead = { id: arrival, wait: new Promise(resolve => { releaseRead = resolve; }) };
     try {
+      await signal.click();
       await target.card.and(page.locator('.waiting-landing:focus')).waitFor();
+      assert.equal(await target.panel.getAttribute('data-folded'), 'false');
+      await target.entry.locator('.cover-window-new-label').filter({ hasText: /^new$/ }).waitFor();
+      assert.equal(await target.entry.getAttribute('data-cover-window-new'), '');
+      assert.equal(await target.card.evaluate(card => getComputedStyle(card).outlineWidth), '2px');
+      if (!second) await page.screenshot({ path: join(output, label + '-landed.png') });
     } catch (error) {
       const state = await page.evaluate(() => ({
         active: document.activeElement?.closest('[data-id]')?.dataset.id,
@@ -122,17 +142,27 @@ try {
           .map(node => [node.getClientRects().length > 0, node.textContent]),
       }));
       throw Error(JSON.stringify({ chosen, spoken, position, state, order, arrival, read, faults }), { cause: error });
+    } finally {
+      holdRead = null;
+      releaseRead();
     }
-    assert.equal(await target.panel.getAttribute('data-folded'), 'false');
     const y = await page.evaluate(() => scrollY);
     assert.equal(y, position, 'the feed stays at its reading place when the New count changes');
     const readError = await readArrival;
     if (readError) throw readError;
     await target.entry.locator('.cover-window-new-label:not([hidden])').waitFor({ state: 'hidden' });
+    assert.equal(await target.entry.getAttribute('data-cover-window-new'), null);
     assert.ok(read.some(seen => seen?.[arrival]), 'the shared read receipt includes the focused reply');
     landings.push({ arrival, spoken, position, y, revision: target.revision });
   }
   await signal.waitFor({ state: 'hidden' });
+  await page.locator('#messages .stack-new-action:visible, .new-below:visible, .new-above:visible').waitFor({ state: 'hidden' });
+  if (!second) {
+    await page.screenshot({ path: join(output, label + '-read.png') });
+    await title.press('Enter');
+    assert.equal(await title.getAttribute('aria-label'), 'Expand message window');
+    assert.equal(await panel.getByText('↩ 1', { exact: true }).count(), 0);
+  }
   await record({ before, order, landings });
   assert.deepEqual(faults, []);
 } finally {

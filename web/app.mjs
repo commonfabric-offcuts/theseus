@@ -2548,10 +2548,11 @@ function nextNewArrival(list) {
       continue;
     }
     if (onAgents && newAbove.has(id)) continue;
-    if (windows?.isMoved(id)) inWindow = true;
+    const moved = windows?.isMoved(id);
+    if (moved) inWindow = true;
     count++;
     const arrival = arrivalPosition(id, item, entry, !onAgents), { box } = arrival;
-    const isAbove = !onAgents && (atEnd || box.top < top - 1);
+    const isAbove = !onAgents && (atEnd || box.top < top - 1 || moved && box.top < innerHeight);
     rememberFirst(arrival, isAbove ? 'above' : 'below');
     if (isAbove) {
       if (!above || !arrivalEarlier(arrival, above)) above = arrival;

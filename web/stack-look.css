@@ -1992,7 +1992,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 :is(.cover-window-messages,.cover-window-record,.cover-window-record-exchange)>.message-card[data-floating-entry]{inline-size:auto}
 :is(.cover-window-messages,.cover-window-record,.cover-window-record-exchange)>[data-cover-window-reply]{margin-inline-start:.65rem}
 :is(.cover-window-messages,.cover-window-record) .message-card[data-reply-parent-visible]>.message-reply-to{display:none}
-.cover-window-messages :is(.message-card[data-cover-window-new],[data-cover-window-new]>.message-card){
+.message-window-body :is(.message-card[data-cover-window-new],[data-cover-window-new]>.message-card){
   outline:1px solid var(--highlight);outline-offset:-1px
 }
 [data-floating-entry] .message-visit-new{display:none}

@@ -733,7 +733,7 @@ export class MessageWindows {
         this.unread(messages.get(item.id) ?? item);
       if (fresh) count++;
       if (owned) {
-        if (index.record) moved.entry.toggleAttribute('data-cover-window-new', fresh);
+        moved.entry.toggleAttribute('data-cover-window-new', fresh);
         if (moved.newLabel.hidden === fresh) moved.newLabel.hidden = !fresh;
       }
     }
