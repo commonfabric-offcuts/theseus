@@ -678,7 +678,7 @@ A kept row says “not in the feed” in its detail and accessible label.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
 Tags…, Copy link and Move to Trash. The last Unstar on a kept archive
 moves the dossier to Archived and adds one Undo for the stars removed by
-that choice. A hidden dossier stays in Open dossiers when its last star
+that choice. A hidden dossier stays in the Dock when its last star
 is removed. An explicit Archive or Back to the feed clears its hide act.
 
 Pressing the row brings the dossier into the feed and lands at its header.
