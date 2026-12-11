@@ -1,4 +1,4 @@
-import { pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
+import { payloadShipment, pendingPayload, releasePayloadStage, waitTotal, waitWords } from './dossier-waits.mjs';
 import { actorChoice, actorId, actorName, opaquePersonId } from './actor-names.mjs';
 import { delegationLabel, messageWriter } from './message-attribution.mjs';
 import { ActionTimings, TopicOpeningTiming, actionReporter, timingCall } from './action-timing.mjs';
@@ -6559,7 +6559,7 @@ function projectOpenDossierWait(row) {
   if (!answered || needsAcceptance || own.some(wait => !waitingAnswered(document, wait)) ||
       pending.some(ask => ask.actor_id === bootstrap.actor && (!root(ask) || root(ask) === row.root_id))) return row;
   const stage = waits.some(wait => (wait.actor_id ?? cover.owner) !== bootstrap.actor) ? 'Waiting'
-    : payload?.kind === 'release' ? releasePayloadStage(payload)
+    : payload?.kind === 'release' || payloadShipment(payload) ? releasePayloadStage(payload)
     : payload ? (payload.done ? 'Accepted' : 'Delivered') : cover?.sections ? 'Working' : 'Open';
   return { ...row, waits: false, stage: row.stage === 'Waiting on you' ? stage : row.stage };
 }

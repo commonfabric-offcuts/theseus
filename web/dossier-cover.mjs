@@ -29,7 +29,7 @@ import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 import { coverCredit, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
-import { pendingPayload } from './dossier-waits.mjs';
+import { payloadShipment, pendingPayload } from './dossier-waits.mjs';
 import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const element = (doc, tag, className, text) => {
@@ -40,8 +40,8 @@ const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const liveWords = done => `Live in Release ${done.release}`;
 const phaseWords = (cover, phase) => {
   const payload = cover.payload;
-  if (payload?.kind === 'release') return payload.shipment ? 'Live' : 'Release';
-  return payload?.done?.how === 'release' ? 'Live' : PHASES[phase];
+  if (payloadShipment(payload)) return 'Live';
+  return payload?.kind === 'release' ? 'Release' : PHASES[phase];
 };
 const DECISION_RECENCY_MS = 10 * 60 * 1000;
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
@@ -189,16 +189,13 @@ const proposedTitle = ([whose, theirs]) => `Proposed: done by ${whose} thumbs up
 // The payload's pill: a box while proposed, a tick once done, with how and when.
 export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
+  const shipment = payloadShipment(payload);
   const pill = element(doc, 'span', 'row-pill pill-payload');
-  pill.dataset.state = done || payload.shipment ? 'done' : 'proposed';
-  if (payload.kind === 'release') {
-    const text = payload.shipment ? liveWords(payload.shipment) : 'Release';
-    if (payload.shipment) pill.append(glyph('kept', doc, 15));
+  pill.dataset.state = done || shipment ? 'done' : 'proposed';
+  if (shipment || payload.kind === 'release') {
+    const text = shipment ? liveWords(shipment) : 'Release';
+    if (shipment) pill.append(glyph('kept', doc, 15));
     pill.append(element(doc, 'span', 'pill-words', text));
-    return pill;
-  }
-  if (done?.how === 'release') {
-    pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', liveWords(done)));
     return pill;
   }
   if (context.ownerName) {
@@ -231,7 +228,7 @@ export function coverPreview(doc, cover, context) {
     snippet.title = lead;
     preview.append(snippet);
   }
-  if (cover.payload?.done?.how === 'release' || (pendingPayload(cover.payload) && cover.owner_name)) {
+  if (payloadShipment(cover.payload) || (pendingPayload(cover.payload) && cover.owner_name)) {
     preview.append(payloadPill(doc, cover.payload, { ...context, ownerName: cover.owner_name }));
   } else if (next || phase !== null) {
     preview.append(element(doc, 'span', 'stack-cover-status', next ?? phaseWords(cover, phase)));
@@ -932,7 +929,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
     const releasePayload = payload.kind === 'release';
-    const shipment = releasePayload ? payload.shipment : done?.how === 'release' ? done : null;
+    const shipment = payloadShipment(payload);
     acceptance.dataset.state = shipment ? 'live' : done ? 'done' : 'proposed';
     if (shipment) {
       const route = shipment.message_id ? { kind: 'topic', id: shipment.topic_id, message: shipment.message_id }
@@ -949,9 +946,9 @@ export function coverSheet(doc, cover, context, previous = null) {
         route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
       }) : element(doc, 'span');
       accepted.classList.add('cover-payload-accepted');
-      if (releasePayload) accepted.append(shipment ? '· Accepted' : 'Accepted');
+      if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
       else accepted.append(glyph('kept', doc, 15), ' Accepted');
-      if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload ? ' ' : ' · ', timeNode(done.at_ms, doc));
+      if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
@@ -975,7 +972,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       const name = ctx.ownerName ?? (cover.owner ? ctx.nameOf(cover.owner) : 'the owner');
       acceptance.textContent = 'Waiting for ' + name;
     }
-    if (releasePayload) {
+    if (releasePayload || shipment) {
       row.dataset.release = 'true';
       if (shipment || done) row.prepend(acceptance);
     } else row.append(acceptance);
