@@ -50,7 +50,7 @@ for (const [label, width, scheme] of [['desktop', 1280, 'light'], ['phone', 390,
     await light(agent);
     const before = await bar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act));
     await page.screenshot({ path: join(output, label + '-before.png') });
-    assert.deepEqual(before, ['thumb', 'reply', 'update', 'more'], label + ': hover bar action order');
+    assert.deepEqual(before, ['thumb', 'reply', 'update', 'keep', 'more'], label + ': hover bar action order');
     await bar.getByRole('button', { name: 'More for this message' }).click();
     const menu = page.locator('.message-menu-list');
     await menu.waitFor();
