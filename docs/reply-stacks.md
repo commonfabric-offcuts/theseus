@@ -740,23 +740,20 @@ their acts.
   phone) shows that message whole in its place, its images with it, and from
   there it opens in the Reader as any card does. Under Only new, which shows
   such a message as a whole card with no row in it, a press on it acts as on
-  any card. A link, search or Starred
-  that lands on an earlier reply opens the row and shows that message whole.
-  A full landing on the first message instead shows it whole and keeps the
-  earlier row closed.
-  The row then counts only hidden replies: fourteen messages give the first
-  message, the newest seven and "6 earlier replies". A row already opened
-  stays open; pressing a closed row keeps its existing behavior.
-  A topic's unread count lands the same way (item 613, docs/attention.md, "In
-  the browser"), and draws the dossier open first whatever its level
-  (`reveal`'s `open`), so a message waiting deep in a dossier at latest and
-  unread, or at its first message alone, is shown whole in its open folder.
-  All of this is the page's own for this visit: nothing is sent, nothing
-  moves below More, and a reload, changing the dossier's state, or coming back
-  to it off screen closes the row again (`earlierOf` and `rowsOf` in
-  `web/stack-order.mjs`, `earlier`, `whole` and `held` in the page's stack
-  state, `onEarlierRow` for where a press falls).
-  Latest plus unread, and a dossier of seven or fewer, are unchanged.
+  any card. In an open dossier, a link or search that lands on an earlier
+  reply opens the earlier row and shows the target whole. A full landing on
+  the first message shows it whole and keeps the earlier row closed. The row
+  then counts only hidden replies: fourteen messages give the first message,
+  the newest seven and "6 earlier replies". A row already opened stays open.
+  A landing into a closed dossier, including a topic's unread-count shortcut
+  (item 802), shows the target message whole in its place for that visit.
+  The other hidden messages stay hidden, the chevron stays closed, and no
+  level is saved. Folding the target keeps its one-line row in place.
+  Pressing the chevron opens the dossier and makes its earlier replies
+  reachable. A fresh visit restores the saved level without the landing's
+  peek. Starred still opens
+  the Record where that is the destination. The original reading order and
+  earlier-row rules apply to dossiers already open.
 - **First messages.** A dossier's first message is a message like any other
   (item 471): with the dossier fully open it folds to its own row under the
   head row, by its header, x, a swipe or Fold in ⋯. Pressing its row or x
@@ -959,26 +956,26 @@ focus, ⋯'s menu open), they show, take a press and take their room together: o
 glyphs; a dossier being renamed and Only new show none.
 
 Each glyph is a real button beside the first message's card, after its
-chevron, so Tab reaches them in order (Reply, Move below More, ⋯), then the
+chevron, so Tab reaches them in order (Reply, Keep in Open dossiers, ⋯), then the
 dossier's messages (an open dossier's earlier-messages row first), and
 Shift-Tab comes back; each has its name as its accessible name and its
 tooltip, and by touch each is 44px square. They stand in a row with the
 chevron, as a message bar's buttons stand with each other, so ← and → go along
-that row to the nearest control that way (from ⋯ to Move below More, Reply and
+that row to the nearest control that way (from ⋯ to Keep, Reply and
 the chevron) and past its end on to the pane beside, as from the messages;
 ↑ and ↓ stay the messages' keys there.
 
-On a phone, and in any window 760px or narrower, Reply and Move below More
+On a phone, and in any window 760px or narrower, Reply and Keep
 fold into ⋯, which then shows alone: there the tab may reach 85% of the
 folder, and the paper past its corner holds one glyph, not three (three 44px
 glyphs and the corner need 146px of it, a 970px folder; three of a pointer's
 28px, 106px, a 704px folder). ⋯ keeps its name, its
-tooltip and its 44px, and its menu offers Reply to the first message and Move
-below More (or Bring back above More) first, by those names, before what the
-first message's own ⋯ offers. As every menu item (docs/links.md, "A message's
-menu"), each shows the glyph of the button that does the same: Reply the title
-bar's Reply, Move below More the Reader's archive tray and Bring back above
-More the tray with an arrow out. Each does what its glyph does, by touch and by
+tooltip and its 44px, and its menu offers Reply to the latest message and Keep
+in Open dossiers. Archive is in ⋯ at every width and ⌘→ still archives.
+Keep uses the folder glyph on both the dossier tools and the card hover bar.
+It leaves a starred or unstarred dossier in Open dossiers as the feed closes
+the gap. Back to feed restores a kept row. Keep is available in topics.
+Each menu choice does what its glyph does, by touch and by
 the keys (Tab reaches ⋯ alone, Return opens its menu on Reply). The tab is
 never narrower at rest than once selected: the two glyphs folded into ⋯
 reserve nothing, and ⋯ takes only the room it needs once it shows.

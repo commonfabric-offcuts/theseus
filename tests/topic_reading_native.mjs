@@ -957,8 +957,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
     }
   });
 
-  // A go-ahead ask shows all five buttons in one row. The bar also fits while
-  // its More button reads "Link copied." Clipping and folding have their own controls.
+  // A go-ahead Ask keeps its five primary controls in one row. Update and Keep
+  // can fold into More, including while its button reads "Link copied."
   await check('reading a go-ahead ask\'s bar keeps every button in the window at 390, 375 and 320 pixels, even with "Link copied" on its ⋯', async () => {
     const long = Array.from({ length: 70 }, (_, i) => `Step ${i}. What the deploy will do, in words that need the whole card.`).join('\n\n');
     // The bar as it stands: its buttons in order, each one's box, and the bar's and its card's boxes.
@@ -981,11 +981,14 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       await p.evaluate(`(()=>{if(!navigator.clipboard)Object.defineProperty(navigator,'clipboard',{configurable:true,value:{}});Object.defineProperty(navigator.clipboard,'writeText',{configurable:true,value:async text=>{(window.copied??=[]).push(text)}});return true})()`);
       const problems = [];
       const look = async (width, id, state) => {
-        const want = ['thumb', 'yes', 'no', 'reply', 'more'];
+        const primary = ['thumb', 'yes', 'no', 'reply'];
         const at = await barNow(p, id), where = `${device} ${width} ${id === ids.long ? 'long' : 'short'} ask, ${state}`;
         if (!at) { problems.push(`${where}: no bar`); return; }
         const shown = at.buttons.map(b => b.act);
-        if (JSON.stringify(shown) !== JSON.stringify(want)) problems.push(`${where}: the bar is ${shown.join(' ')}, expected ${want.join(' ')}`);
+        const optionalOrders = width < 360 ? [[]] : state === 'plain' && width >= 390
+          ? [['update', 'keep']] : [['update', 'keep'], ['keep'], []];
+        const valid = optionalOrders.some(extras => JSON.stringify(shown) === JSON.stringify([...primary, ...extras, 'more']));
+        if (!valid) problems.push(`${where}: the bar has the wrong controls or fold order: ${shown.join(' ')}`);
         if (state === 'Link copied' && at.said !== 'Link copied') problems.push(`${where}: the ⋯ says ${JSON.stringify(at.said)}`);
         for (const b of at.buttons) {
           if (b.left < 0 || b.right > at.window) problems.push(`${where}: ${b.act} runs off the window (${b.left}–${b.right} in ${at.window})`);
@@ -998,20 +1001,36 @@ export async function readingChecks({ check, page, until, view, control, shot, f
         if (at.sideways) problems.push(`${where}: the page scrolls sideways`);
         observations.push({ name: 'ask bar in the window', engine, device, width, message: id === ids.long ? 'long' : 'short', state, rows, shown, bar: at.bar, window: at.window });
       };
-      const offers = async () => {
+      const offers = async width => {
         await press(p, device, `${BAR} [data-act=more]`);
         await until(() => p.evaluate(`Boolean(document.querySelector('.message-menu-list [data-menu-key="Copy Link"]'))`),
           `${device}: the ⋯ menu offers Copy Link`);
+        if (width < 360) {
+          const top = await p.evaluate(`[...document.querySelectorAll('.message-menu-list button[data-menu-key]')].slice(0,2)
+            .map(button=>[button.dataset.menuLabel,Boolean(button.querySelector('svg.glyph'))])`);
+          assert.deepEqual(top, [['Ask for update', true], ['Keep in Open dossiers', true]],
+            'folded actions head More in order with their glyphs');
+        }
       };
       // Copy Link from that menu, and the ⋯ says "Link copied".
-      const copy = async id => {
-        await offers();
+      const copy = async (id, width) => {
+        await offers(width);
         await press(p, device, '.message-menu-list [data-menu-key="Copy Link"]');
         await until(() => p.evaluate(`!document.querySelector('.message-menu-list') && document.querySelector('${BAR} [data-act=more]').textContent === 'Link copied'`), `${device}: the ⋯ says Link copied`);
         await frames(p);
         assert.ok((await lit(p)).includes(id), `${device}: the message keeps its light`);
       };
-      const lightAsk = id => light(p, device, id, true, () => centre(p, card(id) + ' > .message-author'));
+      const lightAsk = id => {
+        const author = card(id) + ' > .message-author';
+        const target = device === 'phone' ? words(id) : author;
+        return light(p, device, id, true, () => until(async () => {
+          await p.evaluate(`document.querySelector(${JSON.stringify(author)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+          await frames(p);
+          return p.evaluate(`(()=>{const element=document.querySelector(${JSON.stringify(target)}),r=element?.getBoundingClientRect();
+            if(!r?.width||!r.height)return false; const x=r.x+Math.min(12,r.width/2),y=r.y+Math.min(12,r.height/2);
+            return x>0&&x<innerWidth&&y>0&&y<innerHeight&&element.contains(document.elementFromPoint(x,y));})()`);
+        }, `${device}: the ask is in view after the feed settles`));
+      };
       const widths = device === 'phone' ? [390, 375, 320] : [DEVICES.laptop.width];
       for (const width of widths) {
         if (width !== DEVICES[device].width) await p.send('Emulation.setDeviceMetricsOverride', { ...DEVICES[device], width });
@@ -1026,10 +1045,10 @@ export async function readingChecks({ check, page, until, view, control, shot, f
             await frames(p); await shot(p, `ask-bar-${device}-${width}-${name}-${theme}`);
           }
           await p.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
-          await copy(id);
+          await copy(id, width);
           await look(width, id, 'Link copied');
           if (width === 320) await shot(p, `ask-bar-${device}-${width}-${name}-copied`);
-          await offers();
+          await offers(width);
           await p.key('Escape');
           await until(() => p.evaluate(`!document.querySelector('.message-menu-list')`), `${device}: Escape closes the ⋯ menu`);
           await until(() => p.evaluate(`document.querySelector('${BAR} [data-act=more]').textContent === '⋯'`), `${device}: the ⋯ says ⋯ again`);
@@ -1039,6 +1058,11 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       }
       assert.deepEqual(problems, [], `${device}: every button of the bar in the window, in one row`);
       assert.equal(await readerOn(p), null, `${device}: nothing opened`);
+      if (device === 'phone') {
+        await p.send('Emulation.setDeviceMetricsOverride', DEVICES.phone);
+        await until(() => p.evaluate(`innerWidth === ${DEVICES.phone.width}`), 'phone: the ordinary width is restored before the two answers');
+        await frames(p);
+      }
       // Both asks are answered, so no topic is left waiting on the reader: the rail's waiting light it would leave lit
       // widens the rail's first row for every check after this one. Each answer is a reply, which folds its ask into its
       // stack's head row and moves the cards: the page shows the reply and the bar's ✅ holds its place across two
@@ -1046,8 +1070,24 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       for (const id of [ids.long, ids.short]) {
         const name = id === ids.long ? 'long' : 'short';
         if (!(await lit(p)).includes(id)) await lightAsk(id);
-        await until(() => p.evaluate(`new Promise(done=>{const at=()=>JSON.stringify(document.querySelector('${BAR} [data-act=yes]')?.getBoundingClientRect()??null),first=at();requestAnimationFrame(()=>requestAnimationFrame(()=>done(first!=='null'&&first===at())))})`), `${device}: the ${name} ask's ✅ holds its place`);
-        await press(p, device, `${BAR} [data-act=yes]`);
+        const yes = `${BAR} [data-act=yes]`;
+        if (device === 'phone') {
+          const author = card(id) + ' > .message-author';
+          await p.evaluate(`document.querySelector(${JSON.stringify(author)})?.scrollIntoView({block:'center',behavior:'instant'})`);
+          await until(async () => {
+            await frames(p);
+            return p.evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(yes)}),box=button?.getBoundingClientRect();
+              return Boolean(box?.width && box.height &&
+                button.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)));})()`);
+          }, `${device}: the ${name} ask's ✅ is exposed after the previous answer`);
+          await tap(p, yes, 'centre');
+        } else {
+          await until(() => p.evaluate(`(()=>{const button=document.querySelector(${JSON.stringify(yes)});
+            if(!button||button.hidden||button.disabled)return false;
+            button.focus({preventScroll:true});
+            return document.activeElement===button;})()`), `${device}: the ${name} ask's ✅ takes focus`);
+          await p.key('Enter');
+        }
         await until(async () => (await reactions(id)).answers.some(a => a.actor_id === facts.actor && a.answer === 'yes'), `${device}: Core holds ✅ on the ${name} ask`);
         const reply = await until(async () => (await view('topic_messages', { topic_id: topic, direction: 'before', limit: 10 })).items.find(item => item.reply_to === id && item.author_id === facts.actor)?.id, `${device}: the ${name} ask's answer is a reply`);
         await until(() => p.evaluate(`Boolean(document.querySelector('#messages [data-id="${reply}"]')) && window.fetchesOut === 0`), `${device}: the page shows the ${name} ask's answer`);

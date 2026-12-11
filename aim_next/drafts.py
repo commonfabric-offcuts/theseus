@@ -8,7 +8,7 @@ from .authority import AuthorityError
 
 from .contract import LIMITS, Refusal, _body, _identifier, _json, _page_size, _revision
 from .conversation import INTENT_REQUIRED
-from . import addressing, whispers, reply_passages
+from . import addressing, message_design, reply_passages, whispers
 from .root_posts import reason
 from .topic_reading import DISCARDED_COUNT, DISCARDED_OPS, DISCARDED_SAVED, SENT, writing_version
 
@@ -280,6 +280,14 @@ class Drafts:
         # so (addressing.py); a new topic's opening names its people as it is made.
         if "opening" not in snapshot:
             snapshot["addressees"] = addressing.addressed(db, row["topic_id"], actor, snapshot)
+        if args.get("design") is not None:
+            design = message_design.validated(args["design"])
+            resolved = dict(snapshot)
+            self._resolve_reply(db, resolved, row["topic_id"])
+            topic_kind = "topic" if "opening" in snapshot else self._topic(db, actor, row["topic_id"])["kind"]
+            message_design.require_opening(db, topic_kind, snapshot["addressees"], reply=bool(resolved.get("reply_to")),
+                                           private=whispers.whispering(snapshot), delegated=act is not None)
+            snapshot["design"] = design
         # A message to someone says whether it asks or tells; a person's that
         # says neither is a tell, frozen as one. An agent's is refused here, so
         # the writing stays in its draft to be corrected; frozen without it, it
@@ -493,6 +501,8 @@ class Drafts:
         receipt = db.execute("SELECT outcome FROM operations WHERE actor_id=? AND id=?", (author, row["send_operation_id"])).fetchone()
         # Its shape stays as it was: a page checks it field for field (cleanup.mjs), so whether the reply is set
         # aside is said only by the unsent list leaving it out.
+        if self._actor_kind(db, actor) != "human":
+            snapshot.pop("design", None)
         return dict(snapshot, instance_id=self.instance_id, send_receipt=json.loads(receipt[0]) if receipt else None)
 
     # Whether the reply is set aside now, and whether its words went back into the writing.
@@ -590,6 +600,7 @@ class Drafts:
             # with its words and whether they went back into the writing: a
             # page keeps them in reach on their lines (item 548), after a
             # reload and on another device too.
+            human = self._actor_kind(db, actor) == "human"
             page["aside"] = []
             used = len(_json(page).encode("utf-8")) if byte_budget is not None else 0
             for row in db.execute(
@@ -597,6 +608,8 @@ class Drafts:
                 " LEFT JOIN operations o ON o.actor_id=" + delegation.SUBMISSION_AUTHOR + " AND o.id=s.send_operation_id WHERE " + writing +
                     " AND " + NOT_SENT + " AND " + ASIDE + " ORDER BY s.seq", writing_values):
                 item = dict(json.loads(row["snapshot"]), restored=bool(row["restored"]))
+                if not human:
+                    item.pop("design", None)
                 if byte_budget is not None:
                     used += len(_json(item).encode("utf-8")) + bool(page["aside"])
                     if used > byte_budget:
