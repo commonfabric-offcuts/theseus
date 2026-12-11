@@ -238,9 +238,9 @@ for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => nam
       results.push({ label, oldestWaitLanded: true, usedForYou: false });
       continue;
     }
-    const global = phone ? page.getByRole('button', { name: `For you · ${total}`, exact: true })
+    const entry = phone ? trigger.and(page.getByRole('button', { name: `For you · ${here.length}`, exact: true }))
       : surface.locator('.floating-window-name').filter({ hasText: new RegExp(`^For you · ${total}$`) });
-    await global.waitFor();
+    await entry.waitFor();
     assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
     if (label === 'short-dock') {
       const title = surface.locator('.floating-window-title');
