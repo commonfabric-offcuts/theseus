@@ -33,7 +33,7 @@ function nearBottom() {
   };
   const main = { append() {}, hasAttribute: () => false, style: style() };
   const context = vm.createContext({
-    window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, views: { messages: new Map([[id, item]]) },
+    window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
     activeWritingPlace: () => null,

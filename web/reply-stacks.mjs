@@ -580,11 +580,11 @@ export function onEarlierRow(entry, target) {
 // earlier message's row shows whole in place, for this visit, recording
 // nothing (item 476). Answers whether the click was the row's.
 export function foldedClick(list, entry, event) {
-  if (!entry) return false;
-  const state = stackState(list), id = entry.dataset.id;
+  if (!entry || event?.target?.closest?.('.message-window-header')) return false;
+  const state = stackState(list), id = entry.dataset.id, floating = 'floatingEntry' in entry.dataset;
   if (onEarlierRow(entry, event?.target) && state.earlierRows.has(id)) { state.whole.add(id); state.again(); return true; }
-  if (cardIn(entry).dataset.folded !== 'true' || !state.folded.has(id)) return false;
-  if (state.contextRows.has(id) || state.recordRows.has(id)) { state.peeked.add(id); state.again(); return true; }
+  if (cardIn(entry).dataset.folded !== 'true' || (!floating && !state.folded.has(id))) return false;
+  if (!floating && (state.contextRows.has(id) || state.recordRows.has(id))) { state.peeked.add(id); state.again(); return true; }
   state.on?.unfold?.(id);
   return true;
 }
@@ -651,7 +651,11 @@ function foldCueLayout(doc) {
         }
         const box = header.getBoundingClientRect();
         const left = box.left + (box.width - Number(drawn.foldGlyph.getAttribute('width'))) / 2;
-        words.selectNodeContents(header);
+        const update = header.querySelector(':scope > .message-update:not([hidden])');
+        if (update && header.firstElementChild && update.getBoundingClientRect().top >= header.firstElementChild.getBoundingClientRect().bottom - 1) {
+          words.setStart(header, 0);
+          words.setEndBefore(update);
+        } else words.selectNodeContents(header);
         const clear = box.width > 0 && [...words.getClientRects()].every(rect => rect.width === 0 || rect.right <= left - 12);
         changes.push([drawn.foldGlyph, clear]);
       }
@@ -897,11 +901,14 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
   const pop = tools.querySelector(':scope > .message-pop-out');
-  if (sheet && state.on?.openCover && !state.only) {
+  const open = sheet && state.on?.openCover ? button => state.on.openCover(sheet, button)
+    : !sheet && original && state.on?.canOpenLoadedDossier?.(stack.dossier)
+      ? button => state.on.openLoadedDossier(stack.dossier, button) : null;
+  if (open && !state.only) {
     const button = pop ?? element(doc, 'button', 'stack-tool message-pop-out', '⧉');
     button.type = 'button';
     nameTool(button, 'Pop out dossier');
-    button.onclick = () => state.on.openCover(sheet, button);
+    button.onclick = () => open(button);
     if (!pop) tools.insertBefore(button, menu);
   } else pop?.remove();
   // On a phone, More provides the same Reply action as the title tools.
@@ -922,6 +929,8 @@ function paintFolderColor(section, stack, colorOf) {
   for (const name of AGENT_PALETTE) section.classList.toggle(`agent-${name}`, name === color);
   const shown = color === null ? '' : 'agent';
   if (section.dataset.color !== shown) section.dataset.color = shown;
+  if (color && stack.head?.author_kind === 'agent') section.dataset.agentTint = '';
+  else delete section.dataset.agentTint;
 }
 
 // Each drawn dossier's folder in the colour the reader now sees its first
@@ -976,6 +985,8 @@ function paintEchoColor(echo, colorOf) {
   const color = parent ? colorOf(parent) : null;
   for (const name of AGENT_PALETTE) echo.classList.toggle(`agent-${name}`, name === color);
   echo.dataset.color = color ? 'agent' : '';
+  if (color && parent.author_kind === 'agent') echo.dataset.agentTint = '';
+  else delete echo.dataset.agentTint;
 }
 
 function makeEchoButton(doc) {
@@ -1659,21 +1670,31 @@ export function paintRecordEmoji(row, item, nameOf) {
 }
 
 function paintFolded(entry, item, folded, { nameOf, doc, context, record }) {
+  const floating = 'floatingEntry' in entry.dataset;
   if (context || record) entry.dataset.stackContext = 'true';
-  else delete entry.dataset.stackContext;
+  else if (!floating) delete entry.dataset.stackContext;
   const card = cardIn(entry);
-  if (!folded) { foldedRows.get(card)?.remove(); if (card.dataset.folded) card.dataset.folded = 'false'; return; }
-  let row = foldedRows.get(card);
-  if (!row) {
-    row = element(doc, 'span', 'message-folded');
-    row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'), element(doc, 'span', 'folded-cue', 'Folded'));
-    foldedRows.set(card, row);
+  try {
+    if (!folded) { foldedRows.get(card)?.remove(); if (card.dataset.folded) card.dataset.folded = 'false'; return; }
+    let row = foldedRows.get(card);
+    if (!row) {
+      row = element(doc, 'span', 'message-folded');
+      row.append(element(doc, 'span', 'folded-author'), element(doc, 'span', 'folded-words'), element(doc, 'span', 'folded-cue', 'Folded'));
+      foldedRows.set(card, row);
+    }
+    if (floating) row.firstElementChild?.classList.remove('sr-only');
+    row.classList.toggle('stack-record-row', Boolean(record));
+    paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
+    const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
+    if (at !== row) card.insertBefore(row, at);
+    card.dataset.folded = 'true';
+  } finally {
+    if (floating) placeReplyMarker(entry);
   }
-  row.classList.toggle('stack-record-row', Boolean(record));
-  paintFoldedWords(row, item, doc, nameOf, record, !record && foldHeaderContext(entry));
-  const title = card.querySelector(':scope > .stack-head'), at = title ? title.nextElementSibling : card.firstElementChild;
-  if (at !== row) card.insertBefore(row, at);
-  card.dataset.folded = 'true';
+}
+
+export function paintFloatingFolded(entry, item, folded, options) {
+  paintFolded(entry, item, folded, options);
 }
 
 // Item 645: consecutive drawn folded rows share one visible sender name.

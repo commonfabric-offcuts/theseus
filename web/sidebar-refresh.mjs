@@ -45,7 +45,7 @@ export function sidebarInvalidation(windows, context) {
         dirty.add('counts'); topic(id); stars(context.topics.has(id) ? id : null);
       } else if (['source_cover', 'source_cover_read'].includes(kind)) { topic(id); stars(); }
       else if (['edit', 'withdrawal', 'removal', 'reaction', 'question'].includes(kind)) stars();
-      else if (!['actors', 'draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat'].includes(kind)) return all();
+      else if (!['actors', 'draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat', 'message_design'].includes(kind)) return all();
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
     else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));

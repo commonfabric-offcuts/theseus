@@ -195,9 +195,11 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    openCover = null, coverSlot = null, writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
+    openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, coverSlot = null, floatingEntry = null,
+    writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
+    this.floatingEntry = floatingEntry;
     this.keepArchivedStarred = keepArchivedStarred;
     this.unsent = unsent;
     this.dossierNotice = dossierNotice;
@@ -211,6 +213,8 @@ export class StackFeed {
     this.continueExchange = continueExchange;
     this.exchangeEntry = exchangeEntry;
     this.openCover = openCover;
+    this.canOpenLoadedDossier = canOpenLoadedDossier;
+    this.openLoadedDossier = openLoadedDossier;
     this.coverSlot = coverSlot;
     this.writingSource = writingSource;
     this.heldReply = heldReply;
@@ -427,7 +431,8 @@ export class StackFeed {
       landReply: (id, options) => this.landReply(id, options),
       exchangeHref: this.exchangeHref, continueExchange: this.continueExchange,
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
-      openCover: this.openCover, coverSlot: this.coverSlot,
+      openCover: this.openCover, canOpenLoadedDossier: this.canOpenLoadedDossier,
+      openLoadedDossier: this.openLoadedDossier, coverSlot: this.coverSlot,
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
@@ -895,6 +900,7 @@ export class StackFeed {
   }
   // The message's entry, its stack and its card.
   entryFor(id) { return entries(this.list).find(entry => entry.dataset.id === id) ?? null; }
+  cardEntryFor(id) { return this.floatingEntry?.(id) ?? this.entryFor(id); }
   // Puts the keys on a message, and scrolls it into view with room beyond it
   // (reveal.mjs). Where the page's one view does not draw it (drawn: its stack
   // folds it away, or Only new draws other messages of its stack), the keys go
@@ -902,6 +908,11 @@ export class StackFeed {
   // none (below a closed More). above: something over it to bring into view
   // with it where both fit (a join line).
   focusOn(id, { above = null } = {}) {
+    const floating = this.floatingEntry?.(id);
+    if (floating?.isConnected) {
+      cardIn(floating).focus({ preventScroll: true });
+      return;
+    }
     const found = stackOf(this.list, this.entryFor(id));
     const target = [id, found?.stack.id, ...(found?.stack.replies ?? []).map(item => item.id)]
       .map(each => each && drawn(this.list, each) && this.entryFor(each)).find(Boolean);
@@ -1554,15 +1565,21 @@ export class StackFeed {
     } : null });
     if (undoable) this.remember(() => { this.setFold(item, !on, { undoable: false }); });
     // In motion (fold-motion.mjs): the message closes to its row, or opens out of it.
-    foldInMotion(this.list.ownerDocument, () => this.entryFor(item.id), () => this.arrange(), on);
+    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), on);
     if (focus) this.focusOn(item.id);
     this.say(on ? item.yours?.note === true ? NOTE_FOLD : 'Folded to one line, for you only' : 'Unfolded');
     return sent;
   }
-  hasOpenCardReply(id) { return cardIn(this.entryFor(id))?.getAttribute('data-card-reply') != null; }
+  toggleFold(item, { focus = true } = {}) {
+    if (!item) return false;
+    const acts = this.actsOf(item.id, item);
+    const on = !acts.folded || (!acts.starred && (this.hasOpenCardReply(item.id) || this.state.peeked.has(item.id)));
+    return this.setFold(item, on, { focus });
+  }
+  hasOpenCardReply(id) { return cardIn(this.cardEntryFor(id))?.getAttribute('data-card-reply') != null; }
   applySavedFold(item, focus) {
     this.state.peeked.delete(item.id);
-    foldInMotion(this.list.ownerDocument, () => this.entryFor(item.id), () => this.arrange(), true);
+    foldInMotion(this.list.ownerDocument, () => this.cardEntryFor(item.id), () => this.arrange(), true);
     if (focus) this.focusOn(item.id);
     if (item.yours?.note === true) this.say(NOTE_FOLD);
     return true;
@@ -1585,9 +1602,11 @@ export class StackFeed {
         !readerView.presentation?.availabilityUnconfirmed && this.actsOf(item.id, item).starred;
       return { surface, host: surface?.closest('.reading-pane'), star: readerView.$('reader-star'), current };
     }
-    const surface = card ?? cardIn(this.entryFor(item.id));
-    return { surface, host: surface, header: lineOf(surface), star: surface?.querySelector('.card-star'),
-      current: () => !this.gone && surface?.isConnected && this.actsOf(item.id, item).starred };
+    const base = card ?? cardIn(this.cardEntryFor(item.id));
+    const floatingRoot = base?.hasAttribute?.('data-floating-root') || base?.parentElement?.hasAttribute?.('data-floating-root');
+    const surface = floatingRoot ? (base.querySelector(':scope > .designed-card:not([hidden]), :scope > .message-preview') ?? base) : base;
+    return { surface, host: base, header: lineOf(base), star: base?.querySelector('.card-star'),
+      current: () => !this.gone && base?.isConnected && this.actsOf(item.id, item).starred };
   }
   starredDrag(item, readerView = null, card = null) {
     const target = this.starredFoldSurface(item, readerView, card);

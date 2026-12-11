@@ -410,7 +410,7 @@
     border: 13px solid transparent;
   }
 }
-[data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above) {
+[data-topic-agents] :is(#messages, #topic-pending, #starred-status, .feed-filters, .dossier-window-gap, .new-above:not([data-arrival-dock])) {
   display: none;
 }
 /* The pencil rests inside the feed. Its modal can open over the Agents roster. */

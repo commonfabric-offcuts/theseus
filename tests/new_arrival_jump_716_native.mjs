@@ -39,7 +39,7 @@ try {
           } : callback);
         }
       };
-    }, { look, watch: mode === 'quiet', unownedReading: mode === 'directions' || mode === 'same-direction' });
+    }, { look, watch: mode === 'quiet', unownedReading: ['directions', 'same-direction', 'agents'].includes(mode) });
     const page = await context.newPage(), faults = [], reads = [], levelWrites = [];
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => faults.push(error.message));
@@ -48,7 +48,14 @@ try {
       if (request.method() === 'POST' && request.url().endsWith('/api/command') &&
           request.postDataJSON()?.kind === 'stack.level') levelWrites.push(request.postDataJSON());
     });
-    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop arrivals' }] });
+    const workspace = topic + '-team';
+    if (mode === 'agents') {
+      const team = await control({ method: 'team_outcome', operation_id: workspace, workspace_id: workspace,
+        title: 'Workshop team', team: [agent] });
+      assert.equal(team.status, 'committed', JSON.stringify(team));
+    }
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop arrivals',
+      ...(mode === 'agents' && { workspace_id: workspace }) }] });
     let serial = 0;
     const post = async (body, { parent, sender = 'person', read = false } = {}) => {
       const receipt = await control({
@@ -178,6 +185,108 @@ try {
     const later = await post(tall('Second new message in feed order'), { parent: second, sender: agent });
     await card(later).waitFor();
     await page.getByRole('button', { name: 'Read 1 new message below', exact: true }).waitFor();
+    if (mode === 'agents') {
+      const agentsTab = page.getByRole('tab', { name: /^Agents/ });
+      const feedTab = page.getByRole('tab', { name: 'Feed', exact: true });
+      const agentCard = page.locator(`#team-page .team-grid [data-team-actor="${agent}"]`);
+      const showAgents = async () => {
+        await activate(agentsTab);
+        await page.locator('body[data-topic-agents]').waitFor({ state: 'attached' });
+        await page.locator('#messages').waitFor({ state: 'hidden' });
+        await agentCard.waitFor();
+      };
+      const dock = async (name, paired = false) => {
+        const state = await page.evaluate(() => {
+          const main = document.getElementById('main'), css = getComputedStyle(main);
+          const contentLeft = main.getBoundingClientRect().left + main.clientLeft + parseFloat(css.paddingLeft);
+          const contentRight = contentLeft + main.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+          const box = selector => document.querySelector(selector)?.getBoundingClientRect().toJSON();
+          return { contentLeft, contentRight, width: innerWidth, feed: box('#messages'),
+            above: box('.new-above:not([hidden])'), below: box('.new-below:not([hidden])'),
+            label: document.querySelector('.new-below:not([hidden])')?.textContent };
+        });
+        if (output) await page.screenshot({ path: join(output, variant + '-agents-' + name + '.png') });
+        assert.equal(state.feed.width, 0);
+        assert.ok(state.below?.width > 0 && state.below.left >= 0 && state.below.right <= state.width, JSON.stringify(state));
+        if (paired) {
+          assert.ok(state.above?.width > 0 && state.above.left >= 0, JSON.stringify(state));
+          assert.ok(Math.abs(state.above.top - state.below.top) <= 1, JSON.stringify(state));
+          assert.ok(Math.abs(state.below.left - state.above.right - 8) <= 1, JSON.stringify(state));
+          assert.equal(await upper.textContent(), '↑ 1 new in Feed');
+          assert.equal(await upper.getAttribute('aria-label'), 'Read 1 new message above in Feed');
+          if (output && phone) {
+            const y = Math.floor(state.below.top) - 16;
+            await page.screenshot({ path: join(output, variant + '-agents-pair-crop.png'),
+              clip: { x: 0, y, width, height: Math.ceil(state.below.bottom) - y + 16 } });
+          }
+        }
+        assert.ok(Math.abs((paired ? state.above.left : state.below.left) + state.below.right -
+          state.contentLeft - state.contentRight) <= 2, JSON.stringify(state));
+        assert.equal(state.label, '↓ 1 new in Feed');
+        return state;
+      };
+      const showFeedAt = async (button, id) => {
+        await activate(button);
+        assert.equal(await feedTab.getAttribute('aria-selected'), 'true');
+        await landed(id);
+      };
+      const feedBefore = await geometry();
+      assert.equal(feedBefore.label, '↓ 1 new');
+      await showAgents();
+      const retained = await dock('retained');
+      await activate(feedTab);
+      assert.equal(await feedTab.getAttribute('aria-selected'), 'true');
+      assert.equal(await pill.textContent(), '↓ 1 new');
+      const higher = await post('A new dossier above the reader.', { sender: agent });
+      await upper.waitFor();
+
+      await showAgents();
+      const paired = await dock('paired', true);
+      await activate(upper);
+      assert.equal(await feedTab.getAttribute('aria-selected'), 'true');
+      await page.waitForFunction(id => document.activeElement?.closest('[data-id]')?.dataset.id === id, higher);
+      await upper.waitFor({ state: 'hidden' });
+      assert.equal(await pill.textContent(), '↓ 1 new');
+
+      await showAgents();
+      await showFeedAt(pill, later);
+      await pill.waitFor({ state: 'hidden' });
+
+      await showAgents();
+      await activate(agentCard.locator('.person-pill button'));
+      await page.locator('body[data-agent-day]').waitFor({ state: 'attached' });
+      const freshWords = tall('Arrived while viewing the Agents tab');
+      const fresh = await post(freshWords, { parent: first, sender: agent });
+      await card(fresh).waitFor({ state: 'attached' });
+      await pill.waitFor();
+      const arriving = await dock('fresh');
+      const followup = await post(tall('The second reply in this dossier'), { parent: first, sender: agent });
+      await card(followup).waitFor({ state: 'attached' });
+      const source = await control({ method: 'agent_view', actor: agent, name: 'source',
+        args: { source_ref: { kind: 'message', id: fresh } } });
+      assert.ok(source.body.includes(freshWords));
+      const revised = await control({ method: 'agent_edit', sender: agent, message_id: fresh,
+        operation_id: topic + '-edit-' + ++serial,
+        body: source.body.replace(freshWords, tall('The moved reply now contains different workshop notes')) });
+      assert.equal(revised.status, 'committed', JSON.stringify(revised));
+      await page.waitForFunction(({ firstId, secondId }) => {
+        const find = id => document.querySelector(`#messages .message-card[data-id="${id}"]`);
+        const firstCard = find(firstId), secondCard = find(secondId);
+        return firstCard && secondCard &&
+          Boolean(secondCard.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING);
+      }, { firstId: fresh, secondId: followup });
+      await page.getByRole('button', { name: 'Read 2 new messages in Feed', exact: true }).waitFor();
+      await showFeedAt(pill, followup);
+      await showAgents();
+      await showFeedAt(pill, fresh);
+      await pill.waitFor({ state: 'hidden' });
+
+      assert.deepEqual(faults, []);
+      evidence.push({ mode, variant, retained, arriving, paired, landed: [higher, later, followup, fresh] });
+      releaseReads();
+      await context.close();
+      continue;
+    }
     if (mode === 'same-direction') {
       const root = await post('A separate question about Friday’s workshop opening.', { sender: agent });
       await upper.waitFor();

@@ -695,7 +695,7 @@ export class OutlineRail {
     // Attached before its lists are made, so every listener they add is the outline's (in-place-navigation.mjs).
     this.list.append(li);
     const part = (tag, props) => element(doc, tag, props);
-    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', textContent: 'More topics', hidden: true });
+    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', className: 'ol-core-more', textContent: 'More topics', hidden: true });
     const retry = part('button', { type: 'button', textContent: 'Retry topics', hidden: true }), message = part('div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
     const group = name => {
@@ -707,13 +707,17 @@ export class OutlineRail {
     };
     const done = group('done'), archived = group('archived');
     const own = part('div', { className: 'ol-own' });
+    const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
+    foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
     footer.append(more, retry, done.details, archived.details);
-    own.append(message, host, footer);
+    own.append(message, host, foldButton, footer);
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, more, retry, message, done, archived } };
-    outcome.fold = new RailTopicFold({ area: own, host, footer, doc, listen: this.listen });
+      parts: { host, foldButton, more, retry, message, done, archived } };
+    outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
+      scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
+      storage: this.storage, doc, listen: this.listen });
     disclosure.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault(); event.stopPropagation();
@@ -860,7 +864,7 @@ export class OutlineRail {
         if (group && el !== summary && !group.open) continue;
         const deep = Boolean(group) && el !== summary;
         if(el.hidden||el.closest('[inert]')||!el.getClientRects().length)continue;
-        const said = el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
+        const said = el.dataset.foldToggle ? 'topic-fold' : el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
         const dossiers = el.closest('.ol-dossiers');
         const parent = dossiers ? [...outcome.topics.querySelectorAll('a[data-topic-id]')].find(a => a.dataset.topicId === dossiers.dataset.parentTopicId) : null;
         rows.push({ el, level: dossiers ? (deep ? 4 : 3) : deep ? 3 : 2, set: dossiers ?? (deep ? group : li), key: `${id}|${dossiers ? (el.dataset.pageId?'page:':'dossier:') + (el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said}`, parent: parent ?? (deep ? summary : outcome.name),
@@ -908,6 +912,9 @@ export class OutlineRail {
       visible = new Set(placeable.filter(li => !li.hidden).map(li => li.dataset.workspaceId));
       title = row.outcome.item.title;
     } else if (row.el.dataset.topicId) {
+      if (row.outcome.fold && !row.outcome.fold.expanded && row.outcome.fold.button && !row.outcome.fold.button.hidden) {
+        row.outcome.fold.setExpanded(true);
+      }
       scope = scopeOf(row.outcome.id);
       // The list the row is drawn in: the page's own under the outcome being read, else the outline's.
       const box = row.outcome.own;
@@ -1190,6 +1197,7 @@ export class OutlineRail {
     // Restore rows before revealing the host. Cold workspace arrival still
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
+    for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.();
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.pages.items, this.failed || null, () => this.reload());
     this.publishTopics();

@@ -9,7 +9,8 @@ const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
-import { paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
+import { clearDesignedCard, paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
+import { openCardRedesign } from './card-redesign.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -138,7 +139,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, barMoreMenuItems, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -159,10 +160,10 @@ import { InteractionGuide, asksForGuide } from './interaction-guide.mjs';
 // How a topic reads (docs/topic-reading.md): read cards, quiet agent talk, replies and stacks, formatted words.
 import { agentTalk, readNow, learnReply, learnAnswered, paintAwaiting, paintReading, seenRanges, wakeOnPress } from './card-reading.mjs';
 import { captureRecordFolds, animateRecordFolds } from './fold-motion.mjs';
-import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
+import { entries, entryOf, lineSeq, reveal, revealPendingQuestion, headClick, foldedClick, stackState, stackPage, shownView, drawn, paintHeadCarries, paintFolderColors, fillFrom, paintFloatingFolded, paintFoldedNames, checkDossierNew, forgetStackMessages, readingLatest, firstCoverReading, recordHistoryReading, regroupDossierAfterReply } from './reply-stacks.mjs';
 import { cardImages, paintCardImages, adoptCardImages, dropCardImages } from './card-images.mjs';
 import { openThumbnail, paintThumb, readInTurn, setInlineImageRatio } from './image-pick.mjs';
-import { newestNew } from './stack-order.mjs';
+import { newestNew, rowFolded } from './stack-order.mjs';
 import { StackFeed } from './stack-feed.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { linkURL } from './workspace-links.mjs';
@@ -177,7 +178,7 @@ import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords,
 import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -642,6 +643,7 @@ async function showCorrection(editor, item, opener, presentation = presentationF
 // (docs/replies-in-doubt.md).
 const restoredSendViews = new WeakSet();
 const sendWindows = new WeakMap();
+const settledPageSends = new WeakSet();
 const releasedWritingRooms = new Map();
 let writingPlace = null;
 
@@ -665,10 +667,39 @@ function clearWritingPlace(afterPress = false) {
   else release();
 }
 
+function pageSendPlaced({ body, item }) {
+  if (body || item?.status !== 'confirmed' || item.detached) return false;
+  // A later live paint can place the receipt if the foreground read failed.
+  return settledPageSends.has(item) || (!registry.placingSubmissions.has(item) &&
+    drawnSubmitted(item.receipt.result.message_id) && !pendingSendCard(item.id));
+}
+
 function trimWritingRooms(retiring = false) {
   for (const [room, place] of releasedWritingRooms) {
     const { port, startRoom, endRoom } = place;
     const discard = retiring || !room.isConnected;
+    if (!discard && pageSendPlaced(place)) {
+      if (pressHold.down) {
+        if (!place.releaseQueued) {
+          place.releaseQueued = true;
+          void pressHold.over().then(() => {
+            place.releaseQueued = false;
+            if (releasedWritingRooms.get(room) === place) trimWritingRooms();
+          });
+        }
+        continue;
+      }
+      releasedWritingRooms.delete(room);
+      if (!startRoom && !endRoom) continue;
+      // Measure the real shift, including the list gap beside its spacer.
+      const anchor = startRoom && [...room.children].find(node => node.getClientRects().length);
+      const before = anchor && anchor.getBoundingClientRect().top;
+      setWritingRoom(room, 'start', 0);
+      setWritingRoom(room, 'end', 0);
+      if (anchor) port.scrollBy({ top: anchor.getBoundingClientRect().top - before, behavior: 'instant' });
+      if (place.current()) rememberListAnchor(true);
+      continue;
+    }
     const offset = port.scrollTop;
     const start = discard ? startRoom : Math.min(startRoom, Math.floor(offset));
     const endOutside = port.scrollHeight - port.clientHeight - offset >= endRoom;
@@ -731,8 +762,15 @@ function windowWritingPosition(body, target) {
 
 function settleWritingPlace() {
   if (anchorDepth) return;
+  // An outer list paint can consume the observer records for a receipt.
+  const released = releasedWritingRooms.get($('messages'));
+  if (released && pageSendPlaced(released)) trimWritingRooms();
   const place = activeWritingPlace();
   if (!place) return;
+  if (pageSendPlaced(place)) {
+    clearWritingPlace(true);
+    return;
+  }
   if (place.body) {
     writingPlaceScrolled(place.port);
     if (writingPlace !== place) return;
@@ -921,13 +959,21 @@ function captureDossierSend(card, field) {
       sendWindows.set(item, place.body);
       paintSubmittedWriting();
     } else settleWritingPlace();
-    if (!root) return;
-    dossierSends.set(item, (id, current) => {
-      if (!current() || feed !== stackFeed || !place.current() || registry.current || registry.pendingOpen) return;
+    const fold = (id, current) => {
+      if (!root || !current() || feed !== stackFeed || !place.current() || registry.current || registry.pendingOpen) return;
       const active = document.activeElement;
       if (active !== document.body && !card.contains(active) && !pendingSendCard(item.id)?.contains(active) &&
           !messageEntries.get(id)?.contains(active)) return;
       feed.foldAfterSend(id, root, settleWritingPlace);
+    };
+    dossierSends.set(item, (id, current) => {
+      fold(id, current);
+      if (place.body) return;
+      // Once the receipt and any fold are drawn, only the page's natural
+      // scroll range should hold the sent message in place.
+      settledPageSends.add(item);
+      if (writingPlace?.item === item) clearWritingPlace(true);
+      else if (releasedWritingRooms.get(place.room)?.item === item) trimWritingRooms();
     });
   };
 }
@@ -986,7 +1032,7 @@ function placeSubmittedWriting(editor, item) {
   task.then(placed => {
     if (submittedPlacements.get(item.id) === task) submittedPlacements.delete(item.id);
     registry.placingSubmissions.delete(item);
-    if (!placed && current() && pendingSendCard(item.id)) paintSubmittedWriting();
+    if (!placed && current() && (pendingSendCard(item.id) || dossierSends.has(item))) paintSubmittedWriting();
   });
   return task;
 }
@@ -2381,16 +2427,19 @@ function paintNewAbove() {
 }
 function paintNewAboveLabel() {
   const count = newAbove.size;
-  const words = newAboveButton.dataset?.arrivalDock !== undefined ? `↑ ${count} new` : `New above · ${count} ↑`;
+  const docked = newAboveButton.dataset?.arrivalDock !== undefined;
+  const destination = docked && topicAgents ? ' in Feed' : '';
+  const words = docked ? `↑ ${count} new${destination}` : `New above · ${count} ↑`;
   if (newAboveButton.textContent !== words) {
     newAboveButton.textContent = words;
-    newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above`);
+    newAboveButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} above${destination}`);
   }
 }
 function jumpToNewAbove(list, entry) {
   if (!entry || retired || topicUnavailable || authorityReviewPending() || !list.isConnected || list.hidden) return;
   const id = entry.dataset.id, currentTopic = topic, message = views.messages.get(id);
   if (!message || message.topic_id !== currentTopic?.id || messageEntries.get(id) !== entry) return;
+  if (topicAgents && !closeTopicAgents(false)) return;
   releaseTopArrivals();
   anchorHold = null;
   entry = messageEntries.get(id) ?? entry;
@@ -2413,7 +2462,7 @@ let newArrivalSightTimer = null;
 let newBelowButton = null, recordFoldEnd = null, newBelowJump = null;
 let newBelowRoom = 0, newBelowTail = 0;
 const feedDistance = () => Math.max(0, document.scrollingElement.scrollHeight - innerHeight - window.scrollY);
-const canFollowRecord = () => document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
+const canFollowRecord = () => !topicAgents && document.visibilityState !== 'hidden' && !document.querySelector('dialog[open]') &&
   !typingField(document.activeElement) && !activeWritingPlace();
 const smoothRecord = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 const canJumpNew = list => !retired && !topicUnavailable && !authorityReviewPending() && list.isConnected &&
@@ -2447,8 +2496,9 @@ function sightNewArrivals(visible) {
   if (changed) paintNewBelow();
 }
 
-function arrivalPosition(id, item, entry) {
+function arrivalPosition(id, item, entry, measure = true) {
   const footprint = messageWindows?.placeholder(id) ?? entry;
+  if (!measure) return { id, item, entry, anchor: footprint };
   let anchor = footprint, box = anchor.getBoundingClientRect();
   if (!box.height) {
     // A Record can fold an offered card after it arrived. Its section
@@ -2466,13 +2516,16 @@ function arrivalEarlier(left, right) {
 }
 
 function nextNewArrival(list) {
-  const top = readingFeedTop();
+  const onAgents = Boolean(topicAgents);
+  const top = onAgents ? 0 : readingFeedTop();
+  // Agents offers replies in Feed order without measuring its hidden cards.
   // The feed can end before the document does, and the dock changes the
   // document height. Use the feed's bottom edge to choose the direction.
-  const atEnd = list.getBoundingClientRect().bottom <= innerHeight + 1;
+  const atEnd = !onAgents && list.getBoundingClientRect().bottom <= innerHeight + 1;
   const human = bootstrap.actor_kind === 'human';
   const countsForReader = id => !human || visitNew?.has(id);
   let below, visible, above;
+  let count = 0;
   for (const id of newBelow.keys()) {
     const entry = messageEntries.get(id), item = views.messages.get(id);
     const readingHere = newBelow.get(id)?.revision === revisionOf(item);
@@ -2481,14 +2534,16 @@ function nextNewArrival(list) {
       newBelow.delete(id);
       continue;
     }
-    const arrival = arrivalPosition(id, item, entry), { box } = arrival;
-    if (atEnd || box.top < top - 1) {
+    if (onAgents && newAbove.has(id)) continue;
+    count++;
+    const arrival = arrivalPosition(id, item, entry, !onAgents), { box } = arrival;
+    if (!onAgents && (atEnd || box.top < top - 1)) {
       if (!above || !arrivalEarlier(arrival, above)) above = arrival;
-    } else if (box.bottom > innerHeight) {
+    } else if (onAgents || box.bottom > innerHeight) {
       if (!below || arrivalEarlier(arrival, below)) below = arrival;
     } else if (!visible || arrivalEarlier(arrival, visible)) visible = arrival;
   }
-  if (below || visible) return { arrival: below ?? visible, direction: 'below', count: newBelow.size };
+  if (below || visible || onAgents) return { arrival: below ?? visible, direction: 'below', count };
   let combined = 0, merged = false, upper = false;
   if (above || $('main').hasAttribute('data-arrivals-merged')) {
     for (const id of newAbove) {
@@ -2529,6 +2584,7 @@ function jumpToNewArrival(list) {
   if (!canJumpNew(list)) return;
   const { arrival, merged, upper } = nextNewArrival(list);
   if (!arrival) { paintNewBelow(); return; }
+  if (topicAgents && !closeTopicAgents(false)) return;
   if (upper) {
     jumpToNewAbove(list, arrival.entry);
     if (!newAbove.has(arrival.id)) newBelow.delete(arrival.id);
@@ -2618,10 +2674,11 @@ function paintNewBelow() {
     $('main').append(newBelowButton);
   }
   if (!newBelowButton) return;
-  const label = `${direction === 'above' ? '↑' : '↓'} ${count} new`;
+  const label = `${direction === 'above' ? '↑' : '↓'} ${count} new${topicAgents ? ' in Feed' : ''}`;
   if (arrival && newBelowButton.textContent !== label) {
     newBelowButton.textContent = label;
-    newBelowButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} ${direction}`);
+    const location = topicAgents ? 'in Feed' : direction;
+    newBelowButton.setAttribute('aria-label', `Read ${count} new ${count === 1 ? 'message' : 'messages'} ${location}`);
   }
   const hidden = !arrival;
   if (newBelowButton.hidden !== hidden) newBelowButton.hidden = hidden;
@@ -2637,7 +2694,14 @@ function paintNewBelow() {
     }
   }
   if (!hidden) {
-    const column = list.getBoundingClientRect(), center = column.left + column.width / 2;
+    let center;
+    if (topicAgents) {
+      const css = getComputedStyle(main), inset = parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      center = main.getBoundingClientRect().left + main.clientLeft + (main.clientWidth + inset) / 2;
+    } else {
+      const column = list.getBoundingClientRect();
+      center = column.left + column.width / 2;
+    }
     const lower = newBelowButton.getBoundingClientRect();
     let offset = 0;
     if (docked) {
@@ -2649,8 +2713,8 @@ function paintNewBelow() {
     const left = `${Math.round(center + offset)}px`;
     if (newBelowButton.style.left !== left) newBelowButton.style.left = left;
     const gap = parseFloat(getComputedStyle(document.documentElement).fontSize) * .75;
-    setNewArrivalRoom(Math.ceil(lower.height + gap));
-    const composerTop = $('inline-composer').getBoundingClientRect().top;
+    setNewArrivalRoom(topicAgents ? 0 : Math.ceil(lower.height + gap));
+    const composerTop = topicAgents ? 0 : $('inline-composer').getBoundingClientRect().top;
     const inset = composerTop >= lower.height + gap && composerTop < innerHeight
       ? `${Math.round(innerHeight - composerTop + gap)}px` : '';
     if (main.style.getPropertyValue('--arrival-inset') !== inset) main.style.setProperty('--arrival-inset', inset);
@@ -2749,7 +2813,7 @@ function afterRecordArrival(saved) {
     for (const entry of arrivals) {
       const id = entry.dataset.id;
       if (newAbove.has(id) || messageEntries.get(id) !== entry || !list.contains(entry) || !drawn(list, id)) continue;
-      if (entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
+      if (topicAgents || entry === covered || entry.getBoundingClientRect().bottom > innerHeight) {
         if (!newBelow.has(id)) newBelow.set(id, null);
       }
     }
@@ -3051,8 +3115,15 @@ function exchangePlaceholder(item) {
 
 function paintFeedDesign(card, item) {
   if (bootstrap.actor_kind !== 'human' || (!item.design && !card.hasAttribute('data-designed'))) return;
-  const drawn = paintDesignedCard(card, item, {
-    title: item.acts?.name?.text || messagePreview(item) || 'Dossier',
+  const preview = item.preview && card.dataset.whole === 'shown'
+    ? card.querySelector(':scope > .message-preview') : null;
+  const whole = preview && drawnText(preview);
+  const presented = typeof whole === 'string'
+    ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
+  const name = item.acts?.name?.text;
+  const drawn = paintDesignedCard(card, presented, {
+    title: name || messagePreview(presented) || 'Dossier',
+    titleFromWords: !name,
     author: displayActor(item.author_id),
     loadImage: cardImageBytes(item.id),
     loadPlain: () => run(() => {
@@ -3064,6 +3135,79 @@ function paintFeedDesign(card, item) {
     }),
   });
   if (drawn) bindCardImageMenus(card, item);
+}
+
+const confirmedReaderDesignItems = new WeakMap();
+
+function readableDesignRoot(source) {
+  return bootstrap.actor_kind === 'human' && source?.source_ref?.kind === 'message' &&
+    source.dossier?.root_id === source.source_ref.id && !source.withheld &&
+    !source.removal && !source.withdrawal && !source.whisper && !source.reply_to;
+}
+
+function matchingDesignItem(source, item) {
+  const id = source.source_ref.id;
+  return item?.id === id && item.topic_id === source.topic_id &&
+    item.stack_position?.root_id === id && !item.stack_position.trashed &&
+    revisionOf(item) === revisionOf(source) &&
+    !item.withheld && !item.removal && !item.withdrawal && !item.whisper;
+}
+
+function paintReaderDesign(host, source) {
+  if (!readableDesignRoot(source)) return clearDesignedCard(host);
+  const id = source.source_ref.id;
+  const displayed = feedMessages().get(id);
+  const loaded = confirmedReaderDesignItems.get(source)?.item;
+  const item = matchingDesignItem(source, displayed) ? displayed :
+    matchingDesignItem(source, loaded) ? loaded : null;
+  const design = Object.hasOwn(source, 'design') ? source.design : item?.design;
+  if (!design) return clearDesignedCard(host);
+  const name = item ? item.stack_position.name?.text : source.dossier?.name?.text;
+  return paintDesignedCard(host, { ...source, id, design }, {
+    reader: true,
+    title: name || messagePreview(source) || 'Dossier',
+    titleFromWords: !name,
+    author: displayActor(source.author) ?? '',
+    loadImage: cardImageBytes(id),
+  });
+}
+
+async function readReaderDesign(host, source, presentation) {
+  if (!readableDesignRoot(source) || Object.hasOwn(source, 'design')) return;
+  const id = source.source_ref.id, revision = revisionOf(source);
+  if (matchingDesignItem(source, feedMessages().get(id))) return;
+  const previous = confirmedReaderDesignItems.get(source);
+  if (previous?.revision === revision && previous.presentation === presentation) return;
+  // Paint the ordinary authorized source first. This bounded read supplies only
+  // the optional design for the same opening in the still-current Reader.
+  const current = () => !retired && !shell.peopleFenced && !authorityReviewPending() &&
+    reader.dialog.open && !reader.card && !reader.editing && !reader.pendingSource &&
+    reader.source === source && revisionOf(source) === revision && reader.presentation === presentation && registry.isCurrent(presentation) &&
+    !presentation.sourceUnavailable && !presentation.availabilityUnconfirmed;
+  if (!current()) return;
+  const request = { revision, presentation, item: null };
+  confirmedReaderDesignItems.set(source, request);
+  try {
+    const answer = checkedView(await api.view('topic_messages',
+      { topic_id: source.topic_id, message_ids: [id] }, { readClass: 'background', whileBusy: current }), bootstrap.instance_id);
+    const item = answer.items?.[0];
+    if (!current() || answer.items?.length !== 1 || !matchingDesignItem(source, item)) return;
+    request.item = item;
+    request.paint = () => {
+      if (!current()) {
+        request.paint = null;
+        return;
+      }
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed &&
+          (host.contains(selection.anchorNode) || host.contains(selection.focusNode))) return;
+      request.paint = null;
+      paintReaderDesign(host, source);
+    };
+    request.paint();
+  } catch {
+    // The authorized plain message stays available if the optional read is refused.
+  }
 }
 
 function paintMessageEntry(entry, item, messages) {
@@ -3078,6 +3222,14 @@ function paintMessageEntry(entry, item, messages) {
 
 function paintViews(kind, reactionId = null) {
   if (kind === 'reactions' && reactionId !== null) { paintThumbMessage(reactionId, false); return; }
+  if (kind === 'message_design') {
+    const id = reactionId;
+    if (pressHold.down) { pressHold.after('design:' + id, () => paintViews(kind, id)); return; }
+    const item = feedMessages().get(id), entry = messageEntries.get(id);
+    const card = entry && cardIn(entry);
+    if (item && card) keepListAnchor(() => paintFeedDesign(card, item));
+    return;
+  }
   if (questionStates) for (const item of feedMessages().values()) questionStates.of(item);
   // Notebook pages remain admitted in TopicViews for reads and links. Their
   // visible list belongs to the right rail, so a memory update moves no feed.
@@ -3645,7 +3797,10 @@ function feedOf() {
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
     openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
+    canOpenLoadedDossier: root => messageWindows?.canOpenLoadedDossier(root),
+    openLoadedDossier: (root, opener) => messageWindows?.openLoadedDossier(root, { opener }),
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
+    floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
       const place = activeWritingPlace();
       return place?.body ? null : writtenMessageId(place);
@@ -4305,7 +4460,8 @@ function paintTopicAgentAttention(name, counts) {
 function participantPill(person) {
   if (person.actor_id === bootstrap.actor) return 'own-pill';
   const color = colorShown(person.actor_id, person.kind);
-  return color ? `agent-${color}` : '';
+  const tint = color ? `agent-${color}` : '';
+  return person.kind === 'agent' ? ['agent-pill', tint].filter(Boolean).join(' ') : tint;
 }
 function askRevision(id) {
   const loaded = views?.messages.get(id) ?? (views && feedMessages().get(id));
@@ -5325,14 +5481,12 @@ function openMessageMore(item, more, floating = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
   const choices = messageMenuItems(item, more, more, copy ? [copy] : []);
-  const overflow = more === menu?.buttons?.more ? menu.barFit?.overflow ?? [] : [];
-  const overflowKeys = overflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
-  const leading = overflowKeys.flatMap(key => {
-    const choice = choices.find(each => each.key === key);
-    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
+  const fromBar = more === menu?.buttons?.more;
+  const items = barMoreMenuItems(choices, {
+    fromBar,
+    overflow: menu?.barFit?.overflow ?? [],
+    keepShown: Boolean(menu?.barActions?.keep && !menu?.buttons?.keep?.hidden),
   });
-  const items = [...leading, ...choices.filter(choice =>
-    choice.key !== 'Ask for update' && !overflowKeys.includes(choice.key))];
   if (floating?.folded && !topic.archived && !outcomeReached) {
     const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
       : updateMenuItem(document, item, updateContext(item.topic_id));
@@ -5391,6 +5545,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   const edit = messageEditChoice(item, anchor, { rights, inReader, remote });
   if (edit) items.push(edit);
+  if (!inReader && !remote && anchor && canManageCardDesign(item, rights)) items.push(...cardDesignChoices(item, anchor));
   if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
     const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
     items.push(
@@ -5433,6 +5588,122 @@ function messageEditChoice(item, anchor, { rights = editRights(), inReader = fal
       return editMessage(item.id, inReader ? anchor : editOpener(item, anchor));
     }) };
 }
+
+const designWrites = new Map();
+const designWriteKey = id => JSON.stringify([bootstrap.instance_id, bootstrap.actor, id]);
+function designAuthority() {
+  const { authority_id, authority_epoch } = registry?.runtime.current ?? bootstrap.authority;
+  return { authority_id, authority_epoch };
+}
+function canManageCardDesign(item, rights = editRights()) {
+  return item?.topic_id === topic?.id && Number.isSafeInteger(item?.design_revision) &&
+    item.design_revision > 0 && item.stack_position?.root_id === item.id && mayEdit(item, rights);
+}
+const canRedesign = item => canManageCardDesign(item) && Boolean(item.design);
+
+function cardDesignChoices(item, anchor) {
+  const current = () => feedMessages().get(item.id);
+  const pending = designWrites.get(designWriteKey(item.id));
+  if (pending) return [{ label: 'Retry design change', glyph: 'pencil',
+    act: () => run(() => changeCardDesign(item, pending.envelope.args.design)) }];
+  if (!item.design) return [];
+  const removalSource = { ...item };
+  return [
+    { label: 'Redesign…', glyph: 'pencil', act: () => run(async () => {
+      const shown = current(), page = shell.page;
+      if (!canRedesign(shown) || document.querySelector('.card-redesign[open]')) return;
+      let copy = { ...shown, attachments: shown.attachments ?? [] };
+      if (shown.preview) {
+        const full = checkedView(await api.view('source', { source_ref: { kind: 'message', id: shown.id } },
+          { readClass: 'foreground' }), bootstrap.instance_id);
+        if (full.source_ref?.kind !== 'message' || full.source_ref.id !== shown.id || full.topic_id !== shown.topic_id ||
+            full.removal || full.withdrawal || full.withheld || typeof full.body !== 'string')
+          throw Error('The full message could not be read.');
+        if (revisionOf(full) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
+        copy = { ...copy, body: full.body, attachments: full.attachments ?? copy.attachments, preview: false };
+      }
+      const latest = current();
+      if (page !== shell.page || !canRedesign(latest) || latest.design_revision !== copy.design_revision ||
+          document.querySelector('.card-redesign[open]')) return;
+      if (revisionOf(latest) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
+      const name = shown.acts?.name?.text;
+      // Feed freshness can advance its design revision while this picker is open.
+      openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
+        title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
+        design => changeCardDesign(copy, design));
+    }) },
+    { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(removalSource, null)) },
+  ];
+}
+
+async function changeCardDesign(item, design) {
+  const id = item.id, key = designWriteKey(id), client = api;
+  let write = designWrites.get(key);
+  const retry = Boolean(write);
+  if (!write) {
+    const current = feedMessages().get(id);
+    if (!canRedesign(current) || current.design_revision !== item.design_revision)
+      throw Error('The design changed. Open the card menu again.');
+    if (design && revisionOf(current) !== revisionOf(item)) throw Error('The words changed. Open the card menu again.');
+    const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+      kind: 'message.design', target: { message_id: id }, args: { design },
+      expected: { design_revision: item.design_revision, authority: designAuthority() } };
+    write = { envelope, wordRevision: design ? revisionOf(item) : null, busy: false };
+    designWrites.set(key, write);
+  }
+  const { envelope } = write;
+  const sameSession = () => api === client && key === designWriteKey(id);
+  const sameAuthority = () => sameSession() && same(envelope.expected.authority, designAuthority());
+  const visibleWordRevision = () => {
+    const shown = topic?.id === item.topic_id && feedMessages().get(id);
+    return shown ? revisionOf(shown) : null;
+  };
+  const current = () => sameAuthority() && (write.wordRevision === null || visibleWordRevision() === write.wordRevision);
+  if (!same(envelope.args.design, design)) throw Error('The earlier design change is unconfirmed. Retry it from the card menu.');
+  if (write.busy) throw Error('The design change is still saving.');
+  write.busy = true;
+  const deadline = new Deadline(8000, 'The design change was not confirmed. Retry it from the card menu.');
+  try {
+    let receipt;
+    if (retry) {
+      receipt = checkedView(await deadline.bound(client.view('operation', { operation_id: envelope.operation_id },
+        { readClass: 'foreground', signal: deadline.signal })), envelope.instance_id);
+      if (receipt.operation_id !== envelope.operation_id) throw Error('The design change is still unconfirmed.');
+      if (receipt.status === 'unknown' && receipt.recorded === false) {
+        if (!current()) {
+          if (!sameSession()) throw Error('The session changed while checking the design change.');
+          if (sameAuthority() && visibleWordRevision() === null)
+            throw Error('Open the original card to retry the design change.');
+          designWrites.delete(key);
+          if (sameAuthority()) throw Error('The words changed. Open the card menu again.');
+          throw Error('The earlier design change was not recorded. Open the card menu to start again.');
+        }
+        receipt = null;
+      }
+    }
+    receipt ??= await deadline.bound(client.command(envelope, { whileBusy: current, signal: deadline.signal }));
+    if (receipt?.operation_id !== envelope.operation_id || receipt.instance_id !== envelope.instance_id ||
+        receipt.kind !== envelope.kind) throw Error('The design change was unconfirmed. Retry it from the card menu.');
+    if (receipt.status === 'rejected') {
+      designWrites.delete(key);
+      if (receipt.error?.code === 'REVISION_CONFLICT') {
+        freshness?.invalidate('design:' + id, envelope.expected.design_revision + 1);
+        freshness?.request();
+      }
+      throw Error(receipt.error?.message || 'The design change was refused.');
+    }
+    const revision = receipt.result?.design_revision;
+    if (receipt.status !== 'committed' || receipt.result?.message_id !== id ||
+        !Number.isSafeInteger(revision) || revision !== envelope.expected.design_revision + 1)
+      throw Error('The design change was unconfirmed. Retry it from the card menu.');
+    designWrites.delete(key);
+    if (topic?.id === item.topic_id && key === designWriteKey(id)) {
+      freshness?.invalidate('design:' + id, revision);
+      freshness?.request();
+    }
+  } finally { write.busy = false; }
+}
+
 async function readDossierTagNames(workspaceId, id, prefix) {
   return checkedView(await api.view('dossier_tag_names', {
     workspace_id: workspaceId, message_id: id, prefix,
@@ -5933,7 +6204,8 @@ async function editMessageInCard(id, point = null) {
     host.setAttribute('aria-label', 'Edit your message');
     keepListAnchor(() => {
       const entry = messageEntries.get(id);
-      if (!messageWindows?.isMoved(id) && !revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
+      if (messageWindows?.isMoved(id)) messageWindows.sync();
+      else if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
       card = opened(messageEntries.get(id));
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
@@ -6422,7 +6694,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
@@ -6444,12 +6716,17 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
           new Set(page.items.map(item => item.id)).size !== batch.length) ||
         page.items.some(item => item.topic_id !== topic_id || batch && !batch.includes(item.id) ||
           (!background || !wanted) && item.stack_position?.root_id !== root))) return false;
-    const addedPins = [...new Set([root, wanted, pin])].filter(id => id && !windowTargets.has(id));
+    // A restored dossier stops at the saved older boundary even if the server page extends past it.
+    const admittedPages = pages.map(({ page }) => Number.isSafeInteger(stopAt) && page.items[0]?.seq < stopAt
+      ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
+    // Pin the entire in-window page until the window takes it. A trimmed page cannot advance its cursor.
+    const pagePins = keepPage ? admittedPages.flatMap(page => page.items.map(item => item.id)) : [];
+    const addedPins = [...new Set([root, wanted, pin, ...pagePins])].filter(id => id && !windowTargets.has(id));
     for (const id of addedPins) windowTargets.add(id);
     try {
-      for (const { page } of pages) {
+      for (const page of admittedPages) {
         const applied = views.messagesPage(page, { anchored: true, cursor: Number.MAX_SAFE_INTEGER, sparse: true,
-          draw: false, windowReadStart, ...(background ? { windowEpoch: epoch } : {}) });
+          draw: false, windowReadStart, reserveArrival: keepPage, ...(background ? { windowEpoch: epoch } : {}) });
         if (!applied) return false;
         if (!wanted) paging.replies.set(root, page.next_cursor);
       }
@@ -8130,6 +8407,7 @@ async function initialize() {
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
+    designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -8150,7 +8428,9 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
+    send: (editor, p, replyArchiveConfirmed, design) => registry.send(editor, {
+      presentation: p, stay: true, replyArchiveConfirmed, design, timing: beginTiming('send'),
+    }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic') {
@@ -8182,6 +8462,9 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
+    paintDesign: (host, source) => paintReaderDesign(host, source),
+    readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
+    paintPendingDesign: source => confirmedReaderDesignItems.get(source)?.paint?.(),
     images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules, editableSource: editableReaderSource,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
@@ -8309,6 +8592,7 @@ async function initialize() {
       captureDossierSend, sent: focusPendingSend }, offer: offerAuthor, discover, say: status,
     changed: id => {
       messageWindows?.writingChanged(id);
+      if (id && messageWindows?.isMoved(id)) messageWindows.sync();
       forYouWindow?.replyChanged(id);
       const feed = stackFeed;
       // The Fold action arranges immediately after keeping its draft. Other
@@ -8449,15 +8733,15 @@ async function initialize() {
       placeReply: id => cardReplies.place(id), moving: forgetReadEntry, returned: id => {
         const entry = messageEntries.get(id);
         if (entry?.isConnected && views.messages.has(id)) observeReadEntry(entry);
-        stackFeed?.state.peeked.add(id);
+        if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, stopAt, keepPage, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
         return loadDossierMembers(dossier, before ?? null, named ? id : null, stillOpen,
-          { background: true, pin: id });
+          { background: true, pin: id, stopAt, keepPage });
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
@@ -8467,13 +8751,54 @@ async function initialize() {
         placeDesignedCard(card);
         paintCardAuthor(card.querySelector(':scope > .message-author'), item);
       },
+      paintFold: (entry, item) => {
+        const feed = feedOf(), card = cardIn(entry);
+        const shown = { ...item, acts: feed.actsOf(item.id, item) };
+        const starred = String(Boolean(shown.acts?.starred));
+        if (card.dataset.starred !== starred) card.dataset.starred = starred;
+        feed.paintStar(card.querySelector(':scope > .message-author'), shown);
+        const folded = !cardReplies.shown(item.id) && messageEdit?.id !== item.id &&
+          rowFolded(shown, { peeked: each => feed.state.peeked.has(each.id) });
+        paintFloatingFolded(entry, shown, folded, {
+          nameOf: id => id === bootstrap.actor ? 'You' : displayActor(id),
+          doc: document,
+        });
+        feed.paintFoldedThumb(card, shown);
+      },
+      starMessage: id => {
+        const item = feedMessages().get(id);
+        if (current() && item) feedOf().star(item);
+      },
+      messageStarred: item => Boolean(feedOf().actsOf(item.id, item).starred),
+      foldMessage: (id, options) => {
+        const item = feedMessages().get(id);
+        if (current() && item) return feedOf().toggleFold(item, options);
+      },
+      peekMessage: id => {
+        if (stackFeed?.actsOf(id)?.folded && !stackFeed.state.peeked.has(id)) {
+          stackFeed.state.peeked.add(id);
+          messageWindows?.sync();
+        }
+      },
+      starredFoldDrag: (id, card) => {
+        const item = feedMessages().get(id);
+        return current() && item ? feedOf().starredDrag(item, null, card) : null;
+      },
+      clearStarredFold: scope => {
+        const row = stackFeed?.starredFoldFeedback?.active?.row;
+        if (row && (!scope || scope.contains(row))) stackFeed.starredFoldFeedback.clear();
+      },
+      undo: () => current() && Boolean(stackFeed?.undo()),
       paintAgentPill: wireWindowAgentPill,
       closeAgentCard: closeWindowAgentCard,
     });
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
-  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => {
+      paintCardAuthor(card.querySelector(':scope > .message-author'), item);
+      if (card.dataset?.designed) paintFeedDesign(card, item);
+    },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
@@ -10076,8 +10401,11 @@ function closeTopicAgents(restore = true, force = false) {
   const toggle = $('topic-team-link');
   toggle.setAttribute('aria-expanded', 'false');
   desktopTopicBar?.setAgents(false);
+  if (!force) {
+    paintNewAbove();
+    paintNewBelow();
+  }
   if (!restore) return true;
-  paintNewAbove();
   window.scrollTo({ top: showing.scroll, behavior: 'instant' });
   const focus = showing.opener?.isConnected ? showing.opener : toggle;
   focus.focus({ preventScroll: true });
@@ -10285,6 +10613,8 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   document.body.dataset.topicAgents = '';
   desktopTopicBar?.setAgents(true);
   window.scrollTo({ top: 0, behavior: 'instant' });
+  paintNewAbove();
+  paintNewBelow();
   const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
   return loadTopicAgents(showing, options, current, undoCurrent);
 }
@@ -10583,8 +10913,10 @@ function paintPhoneForYou() {
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
   const count = phoneTopicWaits;
-  chip.hidden = count === 0;
-  if (phoneSheetAvailable()) {
+  const sheetAvailable = phoneSheetAvailable();
+  const checking = sheetAvailable && forYouWindow.hasChecking;
+  chip.hidden = count === 0 && !checking;
+  if (sheetAvailable) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
       chip.setAttribute('aria-expanded', 'false');
@@ -10595,15 +10927,15 @@ function paintPhoneForYou() {
     for (const attribute of ['aria-haspopup', 'aria-controls', 'aria-expanded']) chip.removeAttribute(attribute);
   }
   const tally = chip.querySelector('.for-you-chip-count');
-  const number = String(count);
-  const name = `For you · ${count}`;
+  const number = count ? String(count) : '';
+  const name = count ? `For you · ${count}` : 'For you';
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
 }
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record || !phoneTopicWaits) return;
+  if (!record || (!phoneTopicWaits && !forYouWindow?.hasChecking)) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow;
@@ -10637,6 +10969,16 @@ async function openForYouWindow() {
   const openWait = (item, opener) => openDestination({
     ...topicTarget(item.topic_id, sourceOf(item)), land: item.wait.ask_id ? 'question' : true,
   }, item.title, opener);
+  const changeAskCheck = async (action, askId, operation, expected = {}) => {
+    const receipt = await pipelineSend(`for_you.${action}`, { ask_id: askId }, {}, expected, operation);
+    if (receipt?.status !== 'committed') {
+      const error = Error(receipt?.error?.message ?? (action === 'check'
+        ? 'The Ask could not be checked.' : 'The Ask could not be pulled back.'));
+      error.recorded = receipt?.recorded === true;
+      throw error;
+    }
+    return true;
+  };
   let readingFrame;
   forYouWindow = new ForYouWindow({
     layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
@@ -10644,6 +10986,10 @@ async function openForYouWindow() {
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
+    readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
+    watchSourceChanges: changed => shell.follow({
+      messageEdited: changed, filesChanged: id => { if (id === null) changed(null); },
+    }),
     boundary: () => {
       const inline = $('inline-composer'), column = $('messages');
       const box = inline.getBoundingClientRect();
@@ -10662,6 +11008,9 @@ async function openForYouWindow() {
       if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The release could not be acknowledged.');
       return true;
     },
+    checkAsk: (askId, operation) => changeAskCheck('check', askId, operation),
+    uncheckAsk: (askId, questionId, operation) =>
+      changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
       const owns = () => current() && host.isConnected;
