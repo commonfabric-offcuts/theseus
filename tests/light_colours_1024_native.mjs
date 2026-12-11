@@ -50,7 +50,29 @@ try{
   const press=async locator=>{if(phone)await locator.tap();else await locator.click();};
   const choose=async(group,value)=>{await openRail();await press(page.locator(selector(group,value)));await closeRail();};
   const hover=async locator=>{await locator.scrollIntoViewIfNeeded();const at=await locator.evaluate(el=>{const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let t;while(t=walk.nextNode())if(t.data.trim()){const r=document.createRange();r.setStart(t,0);r.setEnd(t,Math.min(2,t.length));const b=r.getBoundingClientRect();return{x:b.x+b.width/2,y:b.y+b.height/2};}throw Error('no visible words');});await page.mouse.move(at.x-8,at.y);await page.mouse.move(at.x,at.y);};
-  const paint=async(locator,pseudo,highlight=true)=>{await hover(locator);if(highlight)await page.waitForFunction(name=>Boolean(CSS.highlights.get(name)?.size),pseudo==='notebook-lit-passage'?'notebook-lit-passage':'lit-passage');return locator.evaluate((el,pseudo)=>{const s=getComputedStyle(el),h=getComputedStyle(el,`::highlight(${pseudo})`),n=getComputedStyle(el,'::selection'),host=el.closest('.message-card,.notebook-reading-words')??el;const layers=[el,...el.querySelectorAll('*')];for(let n=el.parentElement;n;n=n.parentElement){layers.push(n);if(n===host)break;}const images=[...new Set(layers.map(n=>getComputedStyle(n).backgroundImage).filter(v=>v!=='none'))];return{image:images.join(';'),background:h.backgroundColor,ink:h.color,field:getComputedStyle(host).getPropertyValue('--pointer-lit-field')||getComputedStyle(host).getPropertyValue('--lit-field'),selection:{background:n.backgroundColor,ink:n.color},font:s.fontSize,lineHeight:s.lineHeight};},pseudo);};
+  const paint = async (locator, name, legacySpan = false) => {
+    await hover(locator);
+    if (!legacySpan) await page.waitForFunction(name => Boolean(CSS.highlights.get(name)?.size), name);
+    return locator.evaluate((el, { name, legacySpan }) => {
+      const style = getComputedStyle(el), ink = getComputedStyle(el, `::highlight(${name})`);
+      const selection = getComputedStyle(el, '::selection');
+      const host = el.closest('.message-card,.notebook-reading-words,#source-body') ?? el;
+      const nodes = [el, ...el.querySelectorAll('*')];
+      for (let node = el.parentElement; node; node = node.parentElement) {
+        nodes.push(node);
+        if (node === host) break;
+      }
+      const images = [...new Set(nodes.map(node => getComputedStyle(node).backgroundImage).filter(image => image !== 'none'))];
+      const image = images.join(';'), color = image.match(/linear-gradient\(((?:rgba?|color)\([^)]*\))/)?.[1];
+      if (legacySpan) return { background: color ?? style.backgroundColor,
+        ink: color ? ink.color : style.color, shadow: style.boxShadow, font: style.fontSize, lineHeight: style.lineHeight };
+      const field = getComputedStyle(host);
+      return { image, background: color ?? ink.backgroundColor, ink: ink.color,
+        field: field.getPropertyValue('--pointer-lit-field') || field.getPropertyValue('--lit-field'),
+        selection: { background: selection.backgroundColor, ink: selection.color },
+        font: style.fontSize, lineHeight: style.lineHeight };
+    }, { name, legacySpan });
+  };
   const capture=async(preview=false)=>{
    const paints={};row.captureInFlight=paints;
    for(const [name,id] of Object.entries(ids)){
@@ -60,7 +82,7 @@ try{
    }
    {
     await hover(page.locator(`#messages .message-card[data-id="${ids.other}"] > .message-preview`));await page.keyboard.press('Enter');await page.locator('#reader[open]').waitFor();await page.locator('#source-body [data-start]').first().click();await hover(page.locator('#source-body [data-start]').first());
-    await page.locator('#source-body .hover-quote').first().waitFor();paints.reader=await page.locator('#source-body .hover-quote').first().evaluate(el=>{const s=getComputedStyle(el);return{background:s.backgroundColor,ink:s.color,shadow:s.boxShadow,font:s.fontSize,lineHeight:s.lineHeight};});await page.locator('#reader-close').click();
+    await page.locator('#source-body .hover-quote').first().waitFor();paints.reader=await paint(page.locator('#source-body .hover-quote').first(), 'reader-lit-passage', true);await page.locator('#reader-close').click();
     await ready(facts.origin+'/?cards=fixture-notebook&view=cards');const notebook=page.locator('.deck-card.notebook-reading-words .deck-words').first();await notebook.waitFor();paints.notebook=await paint(notebook,'notebook-lit-passage');
    }
    return paints;

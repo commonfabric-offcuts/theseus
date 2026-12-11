@@ -48,10 +48,10 @@ negative control.
 
 Keep the source's direct text children and passage boundaries, its computed 1.7 line height, readable secondary own-card text, a distinct dark-mode border and the existing native input paths.
 
-The source pane uses `--soft`. Passage hover uses a black inline background
-and two vertical shadows, extending only paint by half the difference between
-the source line height and its inline text height. `Reader.applyLayout` measures
-those existing boxes; it adds no padding, children or input behavior. Own cards
+The source pane uses `--soft`. Passage hover shades the full width and height
+of each visual line under the pointer, including the empty space after the last
+word. The light holds its place through paragraph gaps. The field uses the
+reading area’s existing line boxes and adds no padding or children. Own cards
 receive a class from the current actor comparison and use black with light body,
 time and excerpt text. Their border changes on hover; native focus stays visible.
 
@@ -65,41 +65,32 @@ green selection, #14759). Paper keeps its own accent field.
 
 ### The field on a card (item 527)
 
-A passage lit on a topic's or a dossier's card (`web/feed-passages.mjs`) has the
-same field as in the Reader: per line, as tall as the Reader's field for the
-same words, within a pixel (Tony, Mez en place #5287). The card lights its words
-through the CSS highlight `lit-passage`, which paints only their own height, so
-the rest is painted behind them as a background layer per line, in
-`--lit-field`, never as padding: the card's lines stay where they were, it is
-as tall, and they keep their own height, 1.5 times their words' size. The field
+A passage lit on a topic's or a dossier's card (`web/feed-passages.mjs`) uses
+the same full-width line field as the Reader. `web/lit-field.mjs` measures the
+visual lines from the current words and paints a background band per line in
+`--pointer-lit-field` or `--lit-field`. The fill extends .3rem past the words
+on each side where the reading box has room, with .2rem outer corners.
+Wrapped lines share one continuous fill. The CSS highlight carries the ink on
+only the text elements measured for the lit passage and its shared rows.
+The field
 is black in the light scheme. In the dark scheme every card's field is the same
 grey, `#5e6160`, the ink at 42% over black, because black read as nothing on the
 dark tints and read grounds there (item 1009). The person's own card is black in
 both schemes and lifts that grey in both, under its own light words. It was
 white until Colors #14691, then 20% and 35% grey, which both read as nothing on
-a dossier's cards. Each line's layer
-is on the background of the box its words show in (`clipBox`): the card, or the
-nearest box between the words and the card that clips what overflows it (a code
-block or a table that scrolls sideways, a phone's excerpt cut off at a height),
-scrolled with its content (`background-attachment: local`). So the field shows
-only where its words show, as the Reader's inline field is clipped by the same
-boxes, and moves with them as the box, or a card reading on in place, scrolls.
-A line's layer joins the words of one block on that line (a paragraph, a list
-item, a table's cell), so a lit table's field lies behind each cell's words and
-not across the gaps between cells side by side.
-As the words wrap anew (the window or the card resized) the layers are laid
-again behind the lines they now hold. The Reader's field
-height is read from a hidden copy of its text box (`.reading-pane.passage-probe`,
-`web/lit-field.mjs`), so a card knows it before the Reader first opens, at the
-Reader's phone size as at a laptop's; both use the same `overhang`.
+a dossier's cards. Each line's layer is on the background of the box its words show in (`clipBox`).
+The field moves and clips with the words (`background-attachment: local`).
+Table and list rows keep their row fills. As words wrap anew, the field is
+painted on the new lines.
 
 "reading a passage lit on a topic's card and a dossier's at … has a dark field
 as tall as the Reader's …" (`native-reading`, `native-webkit-reading`) measures
 the painted rows of each line's field in the screenshot on a topic's, a
 dossier's and the person's own card and in the Reader, at a laptop's width and
-at 390, 375 and 320 pixels with a pointer, in light and dark, and the card's
-line positions and height lit and after; its mutants (no field, padding while
-lit, the Reader's line height on a card, a black field on the own card) fail.
+at 390, 375 and 320 pixels with a pointer, in light and dark. It checks each
+surface's own line height and that the card's line positions stay the same.
+The full-width check (`tests/pointer_light_row_799_native.mjs`) samples the far
+edge and wrapped lines on the reading surfaces at 1280 pixels.
 "reading a lit code block or table on a topic's card and a dossier's at … paints
 its field only where its words show …" reads every pixel of the field's colour
 on the card against where the lit words show, inside every box that clips them,
