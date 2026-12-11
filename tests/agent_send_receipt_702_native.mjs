@@ -62,6 +62,8 @@ try {
 
       assert.equal(await open.count(), 0, 'the receipt stays hidden before sending');
 
+      // Start the desktop timer with the pointer outside the future receipt.
+      if (!phone) await page.mouse.move(0, 0);
       const firstWords = '@Reviewer First receipt has time to read.';
       await send(firstWords, 'To Builder and Reviewer');
       assert.equal(await receipt.locator('.sr-only').textContent(), `Sent to Builder in “${topic}”.`);
