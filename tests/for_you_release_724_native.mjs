@@ -78,7 +78,7 @@ for (const { theme, engine, scheme, phone } of cases) {
     assert.equal(await name.textContent(), 'For you · 4');
     assert.equal(await list.count(), 5);
     if (phone) {
-      assert.equal(await heading.getAttribute('aria-label'), 'For you · 4');
+      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
       for (const target of [link, release.getByRole('button', { name: 'OK' })]) {
         const box = await target.boundingBox();
         assert.ok(box.width >= 44 && box.height >= 44);
