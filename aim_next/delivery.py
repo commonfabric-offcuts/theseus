@@ -8,7 +8,7 @@ from collections import Counter
 
 from .contract import LIMITS, Refusal, StoreError, _identifier, _json, _page_size, _prefix
 from .marks import MARKED
-from .topic_reading import ADDRESSED, SUBSCRIBED, unread_groups
+from .topic_reading import ADDRESSED, SUBSCRIBED, unread_delivery, unread_groups
 from .message_edit import current_words, held_refusal, holding, is_held, mark, plain, words_at
 from .removal import ACTIVE
 
@@ -285,11 +285,11 @@ class Delivery:
 
         Unread is what has not been acknowledged, which for a person means not
         yet seen on screen; addressed is the part sent to them by name. The
-        subscription groups carry their own counters; the one direct group per
-        recipient spans topics, so its pending rows are counted by topic. A
-        list view passes the topics or outcomes on its page: their subscription
-        groups are found by index, and only the direct group's pending rows are
-        walked whatever the page.
+        subscription group's counter suffices for agents and for people in
+        topics they started. Other human subscriptions count the eligible
+        pending rows. The direct group spans topics, so its pending rows are
+        counted by topic. A list view limits subscriptions to the scope of
+        the page.
 
         A page of topics, archived or not, counts each of its own. Outcome and
         total counts leave archived topics out, as the outcome's list does, so
@@ -317,16 +317,20 @@ class Delivery:
         if topics is None:
             scope, direct_scope = scope + " AND t.archived=0", direct_scope + " AND " + NAMED_OUTSIDE_LISTS
             mark_scope += " AND t.archived=0"
-        if topics is not None:
-            subscriptions = db.execute("SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending "
-                                       "FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 CROSS JOIN topics t ON t.id=g.topic_id "
-                                       "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope + " GROUP BY g.topic_id",
-                                       (actor,) + values)
-        else:
-            subscriptions = db.execute("SELECT g.topic_id,t.workspace_id,SUM(g.pending_count) AS pending FROM delivery_groups g INDEXED BY eligible_groups "
-                                       "CROSS JOIN topics t ON t.id=g.topic_id "
-                                       "WHERE " + SUBSCRIBED + " AND g.pending_count>0" + scope + " GROUP BY g.topic_id",
-                                       (actor,) + values)
+        pending = "g.pending_count"
+        if self._actor_kind(db, actor) == "human":
+            # Between-others deliveries were settled at send (and for older
+            # messages by migration). In a topic the reader started all other
+            # pending subscription deliveries count without walking the rows.
+            pending = ("CASE WHEN t.creator_id=g.recipient_id THEN g.pending_count ELSE ("
+                       "SELECT count(*) FROM deliveries d INDEXED BY pending_group_deliveries "
+                       "CROSS JOIN messages m ON m.id=d.message_id WHERE d.group_id=g.id AND d.state='pending'"
+                       + unread_delivery("g.recipient_id", human=True, creator="t.creator_id") + ") END")
+        index = "sqlite_autoindex_delivery_groups_1" if topics is not None else "eligible_groups"
+        subscriptions = db.execute(
+            "SELECT g.topic_id,t.workspace_id,SUM(" + pending + ") AS pending FROM delivery_groups g INDEXED BY " + index
+            + " CROSS JOIN topics t ON t.id=g.topic_id WHERE " + SUBSCRIBED + " AND g.pending_count>0"
+            + scope + " GROUP BY g.topic_id HAVING pending>0", (actor,) + values)
         for row in subscriptions:
             counts[row["topic_id"]] = [row["pending"], 0, row["workspace_id"]]
         for row in db.execute("SELECT m.topic_id,t.workspace_id,COUNT(*) AS pending FROM delivery_groups g INDEXED BY sqlite_autoindex_delivery_groups_1 "
@@ -353,7 +357,7 @@ class Delivery:
 
         Unread is what the counts hold (_unread), by the same rule read from
         the same place (topic_reading.SUBSCRIBED and ADDRESSED, marks.MARKED):
-        a delivery pending in an active group, or a mark. So a topic whose
+        an eligible pending delivery in an active group, or a mark. So a topic whose
         count is above nought always has a message here for its count to lead
         to (item 613). A delivery left pending by a subscription the actor's
         leaving cancelled is not unread, and the actor's own messages, which
@@ -363,17 +367,18 @@ class Delivery:
         delivery order is message order. The actor's pending deliveries that
         count are in two groups at most: the topic's active subscription group,
         which is their current participation's, and the actor's one direct
-        group. Each is found by its key, and its first pending row in the
-        topic, in the (group, topic, delivery) index, is its oldest; rows a
+        group. Each is found by its key, and its first eligible pending row
+        in the topic, in the (group, topic, delivery) index, is its oldest; rows a
         cancelled subscription left pending are in other groups and never read.
         The marks are read through the actor's marked index in sequence order,
         stopping at the first one counted, past only marks the counts leave
         out (on the actor's own messages, or on a message a delivery above
         counts already); the topic's history and other topics are never read."""
         groups = unread_groups(db, actor, topic_id)
+        delivery = unread_delivery("d.recipient_id", human=self._actor_kind(db, actor) == "human")
         rows = [db.execute("SELECT m.id,m.seq,m.sent_ms FROM deliveries d INDEXED BY pending_group_topic_deliveries "
                            "CROSS JOIN messages m ON m.id=d.message_id "
-                           "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending' ORDER BY d.seq LIMIT 1",
+                           "WHERE d.group_id=? AND d.topic_id=? AND d.state='pending'" + delivery + " ORDER BY d.seq LIMIT 1",
                            (group, topic_id)).fetchone() for group in groups]
         # The marks the counts count (MARKED): one whose message a pending delivery counts already is found above.
         rows.append(db.execute("SELECT k.seq,k.message_id AS id,m.sent_ms FROM message_marks k INDEXED BY reader_marks "
