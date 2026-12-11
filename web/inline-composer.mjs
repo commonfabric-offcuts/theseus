@@ -27,6 +27,12 @@ const containsPoint = ({ left, right, top, bottom }, { clientX, clientY }) =>
 
 const imageSendFields = WRITING_FIELDS.filter(field => field !== 'attachments' && field !== 'caret');
 
+function draftNames(editor, firstOfferEditor) {
+  if (!editor) return [];
+  return firstOfferEditor === editor
+    ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
+}
+
 function addressedToAgentDay(draft, id) {
   return draft.addressees.length === 1 && draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
 }
@@ -128,7 +134,7 @@ export class InlineComposer {
     // then the naming sheet (docs/reader.md).
     this.naming = { opener: this.$('recipient-open'), sheet: this.$('recipient-sheet'), field: this.$('recipient-input'),
       back: [this.$('recipient-back'), this.$('recipient-done')], named: this.$('recipient-named'), add: name => this.addName(name),
-      names: () => this.ownNames(this.editor) };
+      names: () => draftNames(this.editor, this.firstOfferEditor) };
     this.bar = new ComposeBar({ root: this.root, field: this.field, notice: this.$('notice'), panels: { who: this.$('who-panel'), plus: this.$('plus-panel') },
       openers: { who: this.$('who-chip'), plus: this.$('plus-button') }, taller: this.$('taller-field'), editor: () => this.editor, naming: this.naming });
     // New message at the top of a topic page pops this composer up on its
@@ -157,7 +163,7 @@ export class InlineComposer {
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
       const returnFocus = this.popReturnFocus; this.popReturnFocus = null;
       this.popSent = null;
-      if (this.clearFirstOffer()) this.paintRecipients();
+      if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
       if (returnFocus === headerPencil || returnFocus === callbacks.headerNote) returnFocus?.setAttribute('aria-expanded', 'false');
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
@@ -625,7 +631,7 @@ export class InlineComposer {
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
     this.popReturnFocus = returnFocus;
-    if (this.clearFirstOffer()) this.paintRecipients();
+    if (this.firstOfferEditor && this.clearFirstOffer()) this.paintRecipients();
     this.popSent = sent;
     this.sheet.showModal(); this.popped = true; this.opening = Symbol();
     if (returnFocus === headerNote || returnFocus?.id === 'new-message') returnFocus?.setAttribute('aria-expanded', 'true');
@@ -751,27 +757,22 @@ export class InlineComposer {
     const people = mentionMatches.length ? [...mentionMatches, ...offered] : offered;
     paintAddress(this.$('recipient-chips'), this.$('recipient-input'), { people,
       nameOf: this.callbacks.actorLabel, seatEnded: this.callbacks.seatEnded,
-      named: recipientChoices(this.ownNames(editor)).map(({ name }) => name), reach: this.callbacks.reach,
+      named: recipientChoices(draftNames(editor, this.firstOfferEditor)).map(({ name }) => name), reach: this.callbacks.reach,
       topicId: editor.context?.topicId, remove: off,
       toggle: (name, on) => mentionMatches.includes(name) ? this.addName(name, true) : on ? this.addName(name) : off(name),
       summary: { host: this.naming.named, opener: this.naming.opener } });
-    this.callbacks.recipientsPainted?.(this.ownNames(editor));
+    this.callbacks.recipientsPainted?.(draftNames(editor, this.firstOfferEditor));
     // Who is named may have changed: what Send said goes if no longer true.
     this.bar.settle();
   }
   get kindOf() { return name => this.callbacks.people?.().kindOf(name); }
   // Who the topic's messages can be sent to by name (app.mjs whisperPeople).
   members(editor = this.editor) { return this.callbacks.people?.().members?.(editor?.context?.topicId) ?? []; }
-  ownNames(editor) {
-    if (!editor) return [];
-    return this.firstOfferEditor === editor
-      ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
-  }
   // Who the message goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
   names(editor = this.editor, report) {
     if (editor && (report || this.firstOfferEditor === editor)) {
-      return addressedTo(editor.draft.body, this.members(editor), this.ownNames(editor), report);
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report);
     }
     return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
@@ -810,7 +811,7 @@ export class InlineComposer {
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) { this.paintChoice(); return; }
     const writing = chosen(choice);
     if (this.firstOfferEditor === editor) {
-      writing.addressees = this.ownNames(editor);
+      writing.addressees = draftNames(editor, this.firstOfferEditor);
       this.clearFirstOffer();
     }
     editor.edit(writing); this.callbacks.edit(editor, p); this.paintChoice();
@@ -823,7 +824,7 @@ export class InlineComposer {
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
     if (fromMention) {
       if (!this.input.chooseMention(name)) return false;
-    } else if (!this.ownNames(editor).includes(name)) {
+    } else if (!draftNames(editor, this.firstOfferEditor).includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
       editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
         naming(editor.draft, this.names(editor), this.kindOf, { answeringWhisper: Boolean(p.source?.whisper) }) : {}) });
@@ -833,7 +834,7 @@ export class InlineComposer {
   }
   removeName(name, p = this.presentation, editor = this.editor) {
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return;
-    const rest = this.ownNames(editor).filter(value => value !== name);
+    const rest = draftNames(editor, this.firstOfferEditor).filter(value => value !== name);
     // The Agents pencil distinguishes declining everyone from opening untouched.
     if (this.popSent) this.clearFirstOffer();
     const choice = rest.length ? {} : this.popSent ? chosen('tell') : unnamed;
@@ -1115,7 +1116,8 @@ export class InlineComposer {
       !currentImages(editor).length && !imageBarrier(editor) &&
       !this.imagePicker && !this.images?.open && !this.bar.panel && !this.naming.sheet.open &&
       !editor.authorityRecovery && !result.detached && this.noticeVersion === noticeVersion;
-    if (!current() || completion.openSent && (!this.sheet?.open || this.mode !== 'message')) return;
+    if (!current()) return;
+    if (completion.openSent && (!this.sheet?.open || this.mode !== 'message')) return;
     if (this.cardReply) return this.callbacks.sent?.(p, result);
     if (this.agentDay) {
       const day = this.agentDay, message = result.receipt?.result?.message_id;
