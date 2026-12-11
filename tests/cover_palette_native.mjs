@@ -53,6 +53,7 @@ try {
     return root;
   };
   const colored = await seed('agent', author);
+  const roseCover = await seed('rose', 'aim-spec');
   const neutral = await seed('neutral', 'fixture-other-person');
   const own = await seed('own', actor);
 
@@ -73,12 +74,8 @@ try {
       await cover(neutral).waitFor();
       await cover(own).waitFor();
       assert.notEqual(await stack(neutral).getAttribute('data-color'), 'agent');
-      const recolor = async hue => {
-        await page.locator(`#participants .pill-name[title="Change ${author}'s color"]`).click();
-        await page.locator(`.color-picker [aria-label="${hue}"]`).click();
-        await stack(colored).and(page.locator('.agent-' + hue)).waitFor();
-      };
-      if (!(await stack(colored).and(page.locator('.agent-blue')).count())) await recolor('blue');
+      await stack(colored).and(page.locator('.agent-blue')).waitFor();
+      await stack(roseCover).and(page.locator('.agent-rose')).waitFor();
       const look = (look, agentColors, lightColour, pointerLight = '') =>
         page.evaluate(choices => {
           for (const [name, value] of Object.entries(choices)) {
@@ -218,14 +215,16 @@ try {
           if (blue === plain) report.mismatches.push({ scheme, variant, blue, neutral: plain });
         }
       }
-      await recolor('rose');
       await look('', 'vivid', 'darker');
-      const rose = await check(colored, 'recolored-rose', true);
+      const rose = await check(roseCover, 'rose-vivid-darker', true);
       if (!vividBlue || rose === vividBlue) report.mismatches.push({ scheme, blue: vividBlue, rose });
-      await row(message(colored)).screenshot({ path: join(output, `message-${scheme}-rose.png`) });
-      await table(cover(colored));
-      await row(cover(colored)).screenshot({ path: join(output, `cover-${scheme}-rose.png`) });
+      await row(message(roseCover)).screenshot({ path: join(output, `message-${scheme}-rose.png`) });
+      await table(cover(roseCover));
+      await row(cover(roseCover)).screenshot({ path: join(output, `cover-${scheme}-rose.png`) });
+      const phone = Number(width) < 761;
+      if (phone) await page.locator('#rail-open').click();
       await page.getByRole('button', { name: 'Light off', exact: true }).first().click();
+      if (phone) await page.keyboard.press('Escape');
       await row(cover(colored)).locator('td').first().hover();
       assert.equal(await row(cover(colored)).and(page.locator('.light-table-row')).count(), 0);
       assert.deepEqual(await page.evaluate(() => [...(CSS.highlights.get('cover-lit-passage') ?? [])]), []);
