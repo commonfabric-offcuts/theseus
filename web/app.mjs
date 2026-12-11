@@ -6706,7 +6706,8 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
         read({ readClass: 'background', whileBusy: readCurrent })), bootstrap.instance_id);
     };
     const topic_id = paging.topicId;
-    const ids = root && root !== wanted && !views.messages.has(root) ? [root, wanted] : [wanted];
+    const wantedIds = Array.isArray(wanted) ? wanted : wanted ? [wanted] : [];
+    const ids = root && !views.messages.has(root) ? [...new Set([root, ...wantedIds])] : wantedIds;
     const pages = wanted ? await readNamedMessagePages(ids, batch => readPage({ topic_id, message_ids: batch }), readCurrent)
       : [{ page: await readPage({ topic_id, dossier_id: root, exchange_layout: true, limit: background ? 30 : 12,
         ...(cursor === null ? {} : { cursor }) }) }];
@@ -6721,7 +6722,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
       ? { ...page, items: page.items.filter(item => item.seq >= stopAt), next_cursor: stopAt } : page);
     // Pin the entire in-window page until the window takes it. A trimmed page cannot advance its cursor.
     const pagePins = keepPage ? admittedPages.flatMap(page => page.items.map(item => item.id)) : [];
-    const addedPins = [...new Set([root, wanted, pin, ...pagePins])].filter(id => id && !windowTargets.has(id));
+    const addedPins = [...new Set([root, pin, ...wantedIds, ...pagePins])].filter(id => id && !windowTargets.has(id));
     for (const id of addedPins) windowTargets.add(id);
     try {
       for (const page of admittedPages) {
@@ -8736,11 +8737,11 @@ async function initialize() {
         if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, stopAt, keepPage, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
-        return loadDossierMembers(dossier, before ?? null, named ? id : null, stillOpen,
+        return loadDossierMembers(dossier, before ?? null, named ? namedIds ?? id : null, stillOpen,
           { background: true, pin: id, stopAt, keepPage });
       },
       notice: status,
