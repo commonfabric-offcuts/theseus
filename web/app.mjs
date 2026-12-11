@@ -174,7 +174,7 @@ import { revealSelection, scrollPadding } from './reveal.mjs';
 import { deferFencePaint } from './fence-copy.mjs';
 import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords, notebookClipboard } from './copy-words.mjs';
 import { TopicSharedLinks } from './topic-shared-links.mjs';
-import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks } from './dossier-cover.mjs';
+import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
@@ -197,7 +197,7 @@ const $ = id => retired?.get(id) ?? document.getElementById(id);
 let outcomePageLayout = null, topicClosing = null, notebookDeleting=null, olderFeed = null, paragraphSwitch=null, openDossiers = null;
 let teamRefresh = null;
 let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUpdates = null, forYouWindow = null, stopForYouActivation = null;
-let phoneOutcomeWaits = 0, phoneTopicWaits = 0, phoneAttention = {};
+let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
 const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
@@ -5179,7 +5179,7 @@ async function transferCoverAsk({ id, topicId, body, quote, keeper, attachments,
 }
 
 const rowChoiceSends = new Set();
-async function sendCoverChoices({ wait, topicId }, body, opener, current) {
+async function sendCoverChoices({ wait, topicId }, body, opener, current, submission) {
   const id = wait.ask_id;
   if (!current() || !coverActionAvailable(topicId) || rowChoiceSends.has(id)) return;
   rowChoiceSends.add(id);
@@ -5196,7 +5196,7 @@ async function sendCoverChoices({ wait, topicId }, body, opener, current) {
       reader.notice('This Ask changed. Return to the cover for the current choices.');
       return;
     }
-    await reader.sendCoverChoices(ref, body);
+    return await reader.sendCoverChoices(ref, body, submission);
   } finally {
     rowChoiceSends.delete(id);
   }
@@ -7982,6 +7982,7 @@ async function initialize() {
     feed: () => { if (closeTopicAgents(false)) window.scrollTo({ top: 0, behavior: 'instant' }); },
     agents: openAgentsTab,
     refresh: () => { participantsPanel?.paint(); panes.outline?.paintHeader(); if (topic) paintHeader(topic); },
+    closePicker: () => { if (participantsPanel && !participantsPanel.row.hidden) participantsPanel.toggle(false, false); },
     forYou: bootstrap.actor_kind === 'human' ? async opener => {
       const topicId = topic?.id, landing = landingSerial;
       const panel = await run(openForYouWindow);
@@ -8006,8 +8007,9 @@ async function initialize() {
   paintPhoneForYou();
   participantsPanel = new PeoplePanel({ choiceName: personChoice, host: $('participants'), label: 'Add someone to this topic', dismissible: true,
     trailing: teamLink, placement: { get active() { return desktopTopicBar?.active; },
-      place: (pills, chips, people) => desktopTopicBar?.place(pills, chips, people,
-        dossierPaging ? dossierPaging.agentAttention ?? null : {}) },
+      pickerChanged: open => desktopTopicBar?.pickerChanged(open),
+      place: (pills, chips, people, add) => desktopTopicBar?.place(pills, chips, people,
+        dossierPaging ? dossierPaging.agentAttention ?? null : {}, add) },
     visiting: topicVisitingAgents,
     candidates: () => (outcomeMembers ?? []).filter(person => person.enabled !== false).map(({ actor_id, ...person }) => ({ ...person, id: actor_id })),
     topicAdd: {
@@ -8282,6 +8284,10 @@ async function initialize() {
     } });
   marks.listen(paintMarks);
   const reactionPage = shell.page, reactionRegistry = registry;
+  const refreshReactionViews = () => {
+    forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh();
+    if (commitReload) run(commitReload);
+  };
   reactions = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, doc: document, authority: () => reactionRegistry.runtime.current,
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed,
     changed: (id, timing, endpoint) => paintThumbMessage(id, true, timing, endpoint),
@@ -8310,7 +8316,12 @@ async function initialize() {
     committed: (receipt, item) => {
       if (receipt.kind === 'message.thumb') forYouWindow?.noteThumb(receipt.result, revisionOf(item));
     },
-    recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); }, reading: id => reading('reaction:' + id) });
+    recorded: refreshReactionViews,
+    resolved: (_id, origin) => {
+      refreshAnswerCover(origin);
+      freshness?.invalidate('acts', 0, true); freshness?.request();
+      refreshReactionViews();
+    }, reading: id => reading('reaction:' + id) });
   const askChoices = new AskChoices({ api, instanceId: bootstrap.instance_id, authority: () => reactionRegistry.runtime.current,
     removed: id => questionStates.removed.has(id),
     current: () => !retired && shell.page === reactionPage && !reactionRegistry.disposed && !authorityReviewPending(),
@@ -8757,10 +8768,6 @@ async function initialize() {
     topic, topicRail, openDossiers, openingNotebook, outlineActorCheckpoint: actorCheckpoint, sharedLinks,
     prioritizeTopicList: () => atUnread && registry.inline?.editors.reply.openingRecovery === 'checking',
     deferOutlineStars: true,
-    outcomeWaitCount: count => {
-      phoneOutcomeWaits = count;
-      paintPhoneForYou();
-    },
     // A second move may already be owed while recovery still owns this run.
     starContinuationCurrent: () => !retired && !topicUnavailable && !shell.owed && !shell.leaving && !shell.restoringHistory && !shell.peopleFenced,
     topicReadAllowed: () => !authorityReviewPending() && !registry.disposed, readable: () => !topicUnavailable && !freshness?.stopped, currentTopic: () => topicWithWaitCounts(topic), askRevision, askDossier,
@@ -10504,26 +10511,22 @@ function watchForYouViewport() {
 
 function fenceForYou() {
   forYouWindow?.fence();
-  phoneAttention = {};
   const chip = $('phone-for-you');
   if (chip) chip.hidden = true;
 }
 
-function phoneSheetAvailable(local) {
+function phoneSheetAvailable() {
   const panel = forYouWindow;
-  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && (!local || !panel.readFailed) &&
+  return panel?.available() && panel.loadedWorkspace !== undefined && !panel.fenced && !panel.readFailed &&
     typeof window.HTMLDialogElement?.prototype.showModal === 'function';
 }
 
 function paintPhoneForYou() {
   const chip = $('phone-for-you');
   if (!imageWindowsCurrent() || bootstrap.actor_kind !== 'human' || !chip?.onclick) return;
-  const count = Math.max(phoneOutcomeWaits, phoneTopicWaits);
-  const { elsewhere = 0, releases = 0, elsewhereReleases = 0 } = phoneAttention;
-  const releaseCount = releases + elsewhereReleases;
-  chip.hidden = !(count || elsewhere || releaseCount);
-  chip.toggleAttribute('data-waits', count > 0);
-  if (phoneSheetAvailable(count)) {
+  const count = phoneTopicWaits;
+  chip.hidden = count === 0;
+  if (phoneSheetAvailable()) {
     if (!chip.hasAttribute('aria-haspopup')) {
       chip.setAttribute('aria-haspopup', 'dialog');
       chip.setAttribute('aria-expanded', 'false');
@@ -10533,40 +10536,27 @@ function paintPhoneForYou() {
   } else if (chip.getAttribute('aria-expanded') !== 'true') {
     for (const attribute of ['aria-haspopup', 'aria-controls', 'aria-expanded']) chip.removeAttribute(attribute);
   }
-  const [mark, tally, words] = chip.children;
-  mark.hidden = tally.hidden = !count;
+  const tally = chip.querySelector('.for-you-chip-count');
   const number = String(count);
-  const label = count ? 'for you' : 'For you';
-  const releaseWords = `For you: ${releaseCount} release notice${releaseCount === 1 ? '' : 's'}${!releases ? ' elsewhere' : ''}`;
-  const name = count ? `For you · ${count}` : elsewhere ? `For you: ${elsewhere} elsewhere` :
-    releaseCount ? releaseWords : 'For you';
+  const name = `For you · ${count}`;
   if (tally.textContent !== number) tally.textContent = number;
-  if (words.textContent !== label) words.textContent = label;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
 }
 
 async function openPhoneForYou(opener) {
   const record = topic, landing = landingSerial;
-  if (!record) return;
-  const local = Math.max(phoneOutcomeWaits, phoneTopicWaits);
+  if (!record || !phoneTopicWaits) return;
   const current = () => imageWindowsCurrent() && landingSerial === landing && topic?.id === record.id && opener.isConnected;
   if (!current()) return;
   const panel = forYouWindow;
-  if (phoneSheetAvailable(local)) {
+  if (phoneSheetAvailable()) {
     const opened = await run(() => {
       panel.setTopic(record.id, record.title, phoneTopicWaits);
-      return panel.openPhone(opener, !local);
+      return panel.openTopic(opener);
     });
     if (opened || !current()) return;
   }
   if (phoneTopicWaits) return desktopTopicBar.jumpToWait();
-  if (!phoneOutcomeWaits) return panel?.openQuietWork(opener, phoneAttention, current);
-  const answer = checkedView(await api.view('outcome_light', { workspace_id: record.workspace_id, oldest_wait: true },
-    { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
-  if (!current()) return;
-  const wait = answer.oldest_wait;
-  if (!wait) return status('Nothing is waiting on you in this outcome now.');
-  return openDestination(topicTarget(wait.topic_id, wait.message_id, 'waiting'), wait.title, opener);
 }
 
 async function openForYouWindow() {
@@ -10591,10 +10581,7 @@ async function openForYouWindow() {
   }, item.title, opener);
   let readingFrame;
   forYouWindow = new ForYouWindow({
-    layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAttention: attention => {
-      if (attention) phoneAttention = attention;
-      paintPhoneForYou();
-    }, live, current, reader: bootstrap.actor,
+    layer, workspace, phoneChip: topic ? $('phone-for-you') : null, phoneAvailabilityChanged: paintPhoneForYou, live, current, reader: bootstrap.actor,
     heightKey: 'theseus-for-you-height:' + JSON.stringify([bootstrap.instance_id, bootstrap.actor]),
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,

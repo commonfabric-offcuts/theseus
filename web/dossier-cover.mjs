@@ -30,7 +30,7 @@ import { coverCredit, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
 import { payloadShipment, pendingPayload } from './dossier-waits.mjs';
-import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
+import { answerFeedback, waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -371,6 +371,13 @@ function coverFooter(doc, cover, context, previous) {
 }
 
 const sheetRows = new WeakMap();
+
+// A cover may already know the wait is met while its pressed control is held
+// for the saved mark. Repaint that cover when the hold ends.
+export function refreshAnswerCover(origin) {
+  const sheet = origin?.closest('.dossier-cover');
+  sheetRows.get(sheet)?.waitState.refresh();
+}
 const peekQuotes = new WeakMap();
 const coverWaitPositions = new WeakMap();
 const coverFoldParts = new WeakMap();
@@ -1239,7 +1246,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (message && !hasAction && !wait.go_ahead_changed) {
         row.append(replyToWait(doc, message, ctx, 'Reply'));
       }
-      readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), ...order });
+      readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
     }
   }
   const decided = [];
@@ -1343,20 +1350,33 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
-    refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
-    refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
+    const showingChoices = refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+    refreshCoverChoiceSections(doc, previous, showingChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     finishWaits(previous, desired);
     return previous;
   }
   refreshCoverItemStages(sheet, cover.items);
-  refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
-  refreshCoverChoiceSections(doc, sheet, choiceSections);
+  const showingChoices = refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+  refreshCoverChoiceSections(doc, sheet, showingChoices ? choiceSections : null);
   refreshSettledCredit(doc, sheet, cover, ctx);
   finishWaits(sheet, rows);
   return sheet;
 
   function finishWaits(host, keptRows) {
+    // Freshness can confirm the answer before the press has shown its receipt.
+    // Keep that control in place for the current Ask and originating cover.
+    for (const prior of sameScope ? kept.readerWaits : []) {
+      const wait = prior.answerWait;
+      if (!wait?.ask_id || readerWaits.some(row => row.sourceId === prior.sourceId)) continue;
+      const current = waits.find(row => row.ask_id === wait.ask_id);
+      if (current && current.revision !== wait.revision) continue;
+      const feedback = answerFeedback(doc, wait.ask_id, ctx.viewer, wait.revision);
+      const origin = feedback?.origin?.deref();
+      if (origin && prior.node.contains(origin) && (feedback.phase === 'sending' || feedback.showingSaved)) {
+        readerWaits.push(prior);
+      }
+    }
     const decision = host.querySelector('.cover-decided');
     // A later cover write can make retained decision words quotable.
     decision?.querySelectorAll('.cover-decision-words').forEach((words, index) => {

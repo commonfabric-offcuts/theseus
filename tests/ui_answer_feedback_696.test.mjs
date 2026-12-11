@@ -82,6 +82,34 @@ test('losing a go-ahead receipt keeps the selection and replays only the same op
   for (const read of f.reads) read.reject(Error('Fixture held this read'));
 });
 
+test('a matching read after a lost go-ahead receipt holds the saved feedback without publishing a receipt', async () => {
+  const f = fixture(), resolved = [];
+  let finishHold;
+  f.doc.defaultView.setTimeout = (callback, delay) => {
+    assert.equal(delay, 650);
+    finishHold = callback;
+    return 1;
+  };
+  f.doc.defaultView.clearTimeout = () => {};
+  f.reactions.resolved = id => resolved.push(id);
+  const pending = f.reactions.answer(ask, 'yes');
+  f.commands[0].reject(new AttemptError('The response was lost after Core saved the answer'));
+  assert.equal(await pending, null);
+  assert.equal(f.state().phase, 'uncertain');
+  f.reads[0].resolve({ instance_id: 'fixture', message_id: 'ask', go_ahead: true,
+    reactions: { ...ask.reactions, version: 1, answer_revision: 1, answers: [{ actor_id: 'tony', answer: 'yes' }] } });
+  await new Promise(setImmediate);
+  assert.equal(f.state()?.phase, 'saved');
+  assert.equal(f.state().showingSaved, true);
+  assert.deepEqual(resolved, []);
+  finishHold();
+  await new Promise(setImmediate);
+  assert.equal(f.state(), null);
+  assert.equal(f.commands.length, 1);
+  assert.deepEqual(f.notices, []);
+  assert.deepEqual(resolved, ['ask']);
+});
+
 test('an exact refusal restores the wait and keeps the reason on the same revision', async () => {
   const f = fixture();
   const pending = f.reactions.answer(ask, 'no');
@@ -186,4 +214,43 @@ test('a confirming read retires the local choice so a later wait can show', asyn
   assert.equal(waitingAnswered(f.doc, row), true, 'the local confirmation stays while reads are outstanding');
   f.choices.learn({ ...row, answer: choice });
   assert.equal(waitingAnswered(f.doc, row), false, 'a later wait displays from the authoritative projection');
+});
+
+test('a read during the saved hold still completes the Reader answer exactly once', async () => {
+  const f = fixture(), finished = [], committed = [];
+  let finishHold;
+  f.doc.defaultView.setTimeout = callback => { finishHold = callback; return 1; };
+  f.doc.defaultView.clearTimeout = () => {};
+  const pending = f.choices.choose(row, 0, () => {}, f.group,
+    answer => finished.push(answer), answer => committed.push(answer));
+  const first = f.commands[0], choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
+  const answer = receipt(first.request, { message_id: 'ask', choice });
+  first.resolve(answer);
+  await Promise.resolve();
+  assert.equal(f.state().showingSaved, true);
+  f.choices.learn({ ...row, answer: choice });
+  f.choices.learn({ ...row, answer: choice });
+  assert.deepEqual(finished, []);
+  assert.deepEqual(committed, []);
+  assert.equal(f.state().showingSaved, true);
+  finishHold();
+  await pending;
+  assert.deepEqual(finished, [answer]);
+  assert.deepEqual(committed, [answer]);
+  assert.equal(f.state(), null);
+  f.choices.learn({ ...row, answer: choice });
+  await Promise.resolve();
+  assert.deepEqual(finished, [answer]);
+});
+
+test('a lost choice response cannot override a read that confirmed the same answer', async () => {
+  const f = fixture(), phases = [];
+  const pending = f.choices.choose(row, 0, () => phases.push(f.state()?.phase), f.group);
+  const choice = { kind: 'choice', ordinal: 0, option: 'Ship', reply_id: 'reply' };
+  f.choices.learn({ ...row, answer: choice });
+  f.commands[0].reject(new AttemptError('The response was lost after Core committed'));
+  await pending;
+  assert.ok(phases.includes('saved'), 'the confirming read produces the saved mark');
+  assert.ok(!phases.includes('uncertain'));
+  assert.equal(f.state(), null, 'the confirming read takes over after the hold');
 });
