@@ -153,9 +153,13 @@ export function paintReading(card, item, { read, quiet, go }) {
     const words = doc.createElement('span'); words.className = 'replied-words';
     arrow.append(icon, words);
   }
-  // The author line is drawn afresh when what it shows changes (marks.mjs), so the arrow goes back at its end.
+  // The author line is drawn afresh when what it shows changes (marks.mjs), so the arrow goes back at its end
+  // (before any full-row .message-update line underneath the byline).
   const line = card.querySelector(':scope > .message-author') ?? card;
-  if (arrow.parentElement !== line || arrow.nextSibling) line.append(arrow);
+  const update = line !== card ? line.querySelector(':scope > .message-update') : null;
+  if (update ? (arrow.parentElement !== line || arrow.nextSibling !== update) : (arrow.parentElement !== line || arrow.nextSibling)) {
+    line.insertBefore(arrow, update);
+  }
   const sent = item.replied.sent_ms ?? null, words = repliedWords(sent);
   arrow.dataset.reply = item.replied.id;
   arrow.title = sent === null ? words : `You replied at ${datedTime(sent)}`;

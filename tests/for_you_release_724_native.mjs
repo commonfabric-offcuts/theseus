@@ -107,15 +107,51 @@ for (const { theme, engine, scheme, phone } of cases) {
       await page.screenshot({ path: join(output, theme + '-release-320.png') });
       await page.setViewportSize({ width: 390, height: 880 });
     } else {
-      const waits = panel.getByRole('button', { name: 'Hide this dossier until its cover changes' });
-      while (await waits.count()) {
-        const row = waits.first().locator('xpath=../../..');
-        const dossier = await row.getAttribute('data-dossier');
-        await press(waits.first());
-        await panel.locator('[data-dossier="' + dossier + '"]').waitFor({ state: 'detached' });
+      const soloChild = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+      const soloFixture = fixtureControl(soloChild);
+      const soloPage = await browser.newPage({
+        viewport: { width: 1280, height: 880 },
+        colorScheme: scheme,
+        hasTouch: false,
+        reducedMotion: 'reduce',
+      });
+      try {
+        soloPage.setDefaultTimeout(15000);
+        const { origin: soloOrigin } = await soloFixture.control({ method: 'ready' });
+        const { item: soloItem, note: soloNote } = await soloFixture.control({
+          method: 'dossier-wait-counts',
+          landing_note: true,
+        });
+        await soloPage.goto(soloOrigin + '/?topic=t1&message=' + soloNote + '&land=dossier');
+        await soloPage.locator('body[data-ready=true]').waitFor();
+        const soloPanel = soloPage.locator('.for-you-window');
+        const soloHeading = soloPanel.locator('.floating-window-title');
+        const soloPeek = soloPanel.locator('.floating-window-byline');
+        const soloRelease = soloPanel.locator('[data-release-item="' + soloItem + '"]');
+        await soloHeading.click();
+        await soloPanel.getByText('Review the revised mock', { exact: true }).waitFor();
+        assert.equal((await soloFixture.control({ method: 'record-dossier-preview-release', item: soloItem })).recorded, true);
+        const soloReleaseHeading = `Live: Ship the revised mock (${soloItem})`;
+        await soloRelease.getByText(soloReleaseHeading, { exact: true }).waitFor();
+        const waits = soloPanel.getByRole('button', {
+          name: /Hide this dossier until its cover changes|Ask if still needed/,
+        });
+        while (await waits.count()) {
+          const waitButton = waits.first();
+          const row = waitButton.locator('xpath=ancestor::*[@data-dossier][1]');
+          const dossier = await row.getAttribute('data-dossier');
+          assert.ok(dossier);
+          await waitButton.click();
+          await soloPanel.locator('[data-dossier="' + dossier + '"]').waitFor({ state: 'detached' });
+        }
+        await soloPanel.getByText('For you', { exact: true }).waitFor();
+        assert.equal((await soloPeek.textContent()).trim(), '— ' + soloReleaseHeading);
+        assert.equal(await soloRelease.isVisible(), true);
+      } finally {
+        await soloPage.close();
+        soloChild.stdin.end();
+        assert.deepEqual(await soloFixture.exit, { code: 0, signal: null }, soloFixture.errors());
       }
-      await panel.getByText('For you', { exact: true }).waitFor();
-      assert.equal((await peek.textContent()).trim(), '— ' + releaseHeading);
     }
     assert.equal(await release.isVisible(), true);
     await press(link);

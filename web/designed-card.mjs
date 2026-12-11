@@ -1,18 +1,30 @@
 // The feed frame consumes the optional human-facing message design record.
 // The canonical message body and attachment controls stay on the original card.
 import { cardImages, paintCardImages, dropCardImages } from './card-images.mjs';
-import { composeFormattedWords, formatNodes } from './message-format.mjs';
+import { composeFormattedWords, formatDesignedWords } from './message-format.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
+import { designedCardFamilies } from './designed-card-families.mjs';
+import { additionalCardFamilies } from './designed-card-layouts-826.mjs';
 
 const hex = /^#[0-9a-f]{6}$/i;
 const crops = new Set(['whole', 'photo', 'headline']);
 const families = new Map([
   ['broadsheet', { faces: new Set(['playfair-display', 'dm-serif-display']), draw: drawBroadsheet }],
+  ...designedCardFamilies,
+  ...additionalCardFamilies(designedInk),
 ]);
 const states = new WeakMap();
 const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const ratio = 4.5;
+
+export function cardDesignFamilies() {
+  return [...families].map(([family, { faces }]) => ({ family, faces: [...faces] }));
+}
+
+export function isCardDesign(record) {
+  return Boolean(record && appearance(record, families.get(record.family)));
+}
 
 const channels = color => color.slice(1).match(/../g).map(part => Number.parseInt(part, 16));
 function luminance(color) {
@@ -59,15 +71,47 @@ function text(doc, tag, klass, words) {
   return node;
 }
 
-function firstExternalLink(prose) {
-  for (const link of prose.querySelectorAll('a[href]')) {
-    const href = link.getAttribute('href');
-    if (/^https?:\/\//i.test(href) && URL.canParse(href)) return link;
-  }
-  return null;
+function siteName(href) {
+  return /^https?:\/\//i.test(href) && URL.canParse(href) ? new URL(href).hostname.replace(/^www\./i, '') : '';
 }
 
-function drawBroadsheet(doc, item, { title, author, loadImage }) {
+function designedText(doc, item) {
+  const { prose, links } = formatDesignedWords(item.body, { doc, partial: item.preview === true });
+  return {
+    title(fallback) {
+      return links.length ? (prose[0]?.textContent.trim().split('\n', 1)[0] ?? '').slice(0, 160) : fallback;
+    },
+    words(className) {
+      if (!prose.length) return [];
+      const host = text(doc, 'div', className);
+      host.append(...prose);
+      composeFormattedWords(host, item.body ?? '', revisionOf(item), []);
+      host.setAttribute('data-designed-words', '');
+      return [host];
+    },
+    links(className) {
+      return links.map(({ href, title, render }) => {
+        const anchor = render(title || `${siteName(href)} ↗`);
+        anchor.classList.add('design-story-link', className);
+        composeFormattedWords(anchor, item.body ?? '', revisionOf(item), []);
+        anchor.setAttribute('data-designed-words', '');
+        return anchor;
+      });
+    },
+    site() {
+      if (links.length) return siteName(links[0].href);
+      for (const block of prose) {
+        for (const anchor of block.querySelectorAll('a[href]')) {
+          const host = siteName(anchor.getAttribute('href'));
+          if (host) return host;
+        }
+      }
+      return '';
+    },
+  };
+}
+
+function drawBroadsheet(doc, item, { title, author, loadImage, copy }) {
   const paper = text(doc, 'div', 'broadsheet');
   const masthead = text(doc, 'header', 'broadsheet-masthead');
   const names = author.trim().split(/\s+/u);
@@ -79,21 +123,10 @@ function drawBroadsheet(doc, item, { title, author, loadImage }) {
     stamp.dateTime = new Date(item.sent_ms).toISOString();
     masthead.append(stamp);
   }
-  const prose = text(doc, 'div', 'broadsheet-prose');
-  prose.append(...formatNodes(item.body, { doc, partial: item.preview === true }));
-  const link = firstExternalLink(prose);
-  const site = link ? new URL(link.href).hostname.replace(/^www\./i, '') : null;
-  const linkLine = link?.closest('.md-p');
-  const footerLink = linkLine && linkLine.textContent.trim() === link.textContent.trim() ? link : null;
-  if (footerLink) {
-    linkLine.remove();
-    footerLink.classList.add('broadsheet-link');
-  }
   const rule = text(doc, 'div', 'broadsheet-rule');
-  for (const part of ['World', author && `From ${author}`, site].filter(Boolean)) {
+  for (const part of ['World', author && `From ${author}`, copy.site()].filter(Boolean)) {
     rule.append(text(doc, 'span', '', part));
   }
-  const headline = text(doc, 'h3', 'broadsheet-headline', title);
   const columns = text(doc, 'div', 'broadsheet-columns');
   const picture = cardImages(item)[0];
   if (picture) {
@@ -104,17 +137,18 @@ function drawBroadsheet(doc, item, { title, author, loadImage }) {
     columns.append(figure);
   }
   const margin = text(doc, 'div', 'broadsheet-margin');
-  margin.append(prose);
-  if (footerLink) margin.append(footerLink);
+  margin.append(...copy.words('broadsheet-prose'), ...copy.links('broadsheet-link'));
   columns.append(margin);
-  paper.append(masthead, rule, headline, columns);
+  paper.append(masthead, rule);
+  if (title) paper.append(text(doc, 'h3', 'broadsheet-headline', title));
+  paper.append(columns);
   return paper;
 }
 
 export function placeDesignedCard(card) {
   const state = states.get(card);
-  if (!state) return;
-  if (card.closest('[data-floating-entry]') || Object.hasOwn(card.dataset, 'designedPlain')) {
+  if (!state?.words) return;
+  if (Object.hasOwn(card.dataset, 'designedPlain')) {
     if (state.words.getAttribute('hidden') === 'until-found') state.words.removeAttribute('hidden');
   } else state.words.setAttribute('hidden', 'until-found');
 }
@@ -126,44 +160,53 @@ function showPlain(card, state, shown) {
   state.toggle.textContent = shown ? 'Hide the plain message' : 'See the plain message';
 }
 
-// Called only by the feed. Existing window, Reader and excerpt renderers still
-// use the original message and its own source revision.
+export function clearDesignedCard(card) {
+  const state = states.get(card);
+  if (!state) return false;
+  showPlain(card, state, true);
+  delete card.dataset.designed;
+  delete card.dataset.designedPlain;
+  dropCardImages(state.frame);
+  state.frame.remove();
+  state.toggle.remove();
+  state.words?.removeEventListener('beforematch', state.match);
+  states.delete(card);
+  return false;
+}
+
+// The opening's frame and source toggle share one rendering contract in the
+// feed, message windows, and the Reader's scrolling source article.
 export function paintDesignedCard(card, item, context) {
   let state = states.get(card);
   const record = item.design;
   if (!state && !record) return false;
   const family = families.get(record?.family);
   const design = !item.withheld && !item.removal && !item.withdrawal && !item.reply_to && appearance(record, family);
-  if (!design) {
-    if (!state) return false;
-    showPlain(card, state, true);
-    delete card.dataset.designed;
-    delete card.dataset.designedPlain;
-    dropCardImages(state.frame);
-    state.frame.remove();
-    state.toggle.remove();
-    state.words.removeEventListener('beforematch', state.match);
-    states.delete(card);
-    return false;
+  if (!design) return clearDesignedCard(card);
+  const plain = state?.id === item.id && Object.hasOwn(card.dataset, 'designedPlain');
+  if (state && (state.id !== item.id || state.frame.parentElement !== card)) {
+    clearDesignedCard(card);
+    state = null;
   }
   const revision = revisionOf(item);
-  const key = JSON.stringify([record, item.body, revision, item.sent_ms, item.attachments, context.title, context.author]);
+  const key = JSON.stringify([record, item.body, item.preview === true, revision, item.sent_ms, item.attachments,
+    context.title, context.titleFromWords, context.author]);
   if (state?.key === key) return false;
   if (!state) {
-    const words = card.querySelector(':scope > .message-preview');
-    if (!words) return false;
+    const words = context.reader ? null : card.querySelector(':scope > .message-preview');
+    if (!words && !context.reader) return false;
     const doc = card.ownerDocument;
     const frame = text(doc, 'section', 'designed-card');
     const toggle = text(doc, 'button', 'designed-card-toggle');
     toggle.type = 'button';
-    words.id ||= `plain-message-${item.id}`;
-    toggle.setAttribute('aria-controls', words.id);
-    state = { words, frame, toggle };
+    if (words) words.id ||= `plain-message-${item.id}`;
+    toggle.setAttribute('aria-controls', words?.id ?? card.id);
+    state = { id: item.id, words, frame, toggle };
     state.match = () => {
       showPlain(card, state, true);
       state.loadPlain?.();
     };
-    words.addEventListener('beforematch', state.match);
+    words?.addEventListener('beforematch', state.match);
     toggle.addEventListener('click', event => {
       event.stopPropagation();
       const reveal = !Object.hasOwn(card.dataset, 'designedPlain');
@@ -173,9 +216,10 @@ export function paintDesignedCard(card, item, context) {
     frame.addEventListener('click', event => {
       if (event.target.closest('a, button, .card-image') || !doc.getSelection()?.isCollapsed) event.stopPropagation();
     });
-    words.before(frame, toggle);
+    if (words) words.before(frame, toggle);
+    else card.prepend(frame, toggle);
     states.set(card, state);
-    showPlain(card, state, false);
+    showPlain(card, state, plain);
   }
   const frame = state.frame;
   card.dataset.designed = design.family;
@@ -187,13 +231,10 @@ export function paintDesignedCard(card, item, context) {
   frame.style.setProperty('--design-dot-offset', (design.seed % 13) + 'px');
   state.loadPlain = item.preview ? context.loadPlain : null;
   dropCardImages(frame);
-  const layout = family.draw(frame.ownerDocument, item, context);
-  // The formatter put original offsets on these nodes. Keep them when the
-  // layout moves a piece such as a standalone link to a separate surface.
-  for (const words of layout.querySelectorAll('.broadsheet-prose, .broadsheet-link, .design-family-copy, .designed-edition-words')) {
-    composeFormattedWords(words, item.body, revision, []);
-    words.setAttribute('data-designed-words', '');
-  }
+  const doc = frame.ownerDocument;
+  const copy = designedText(doc, item);
+  const title = context.titleFromWords ? copy.title(context.title) : context.title;
+  const layout = family.draw(doc, item, { ...context, title, copy });
   frame.replaceChildren(layout);
   state.key = key;
   return true;

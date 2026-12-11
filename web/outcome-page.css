@@ -130,6 +130,12 @@
     color:var(--op-quiet);font-size:.88rem;font-weight:600}
   #outcome-page[data-outcome-wide]>.outcome-tabs>button[hidden]{display:none}
   #outcome-page[data-outcome-wide]>.outcome-tabs>button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+  :root[data-look=black] #outcome-page[data-outcome-wide]>.outcome-tabs {
+    background: var(--look-bench);
+    >button { background: #1b1b1b; color: var(--ink); }
+    >button[aria-selected=true] { background: var(--accent); color: var(--on-accent); }
+    .outcome-tab-count { background: var(--count-bg); color: var(--count-ink); }
+  }
   #outcome-page[data-outcome-wide]>.outcome-tabs>button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
   #outcome-page[data-outcome-wide] .outcome-tab-count{min-width:1.35rem;padding:0 .4rem;border-radius:.7rem;background:var(--op-tile);font-size:.72rem;line-height:1.25rem;text-align:center}
   #outcome-page[data-outcome-wide] .outcome-tab-count:empty{display:none}

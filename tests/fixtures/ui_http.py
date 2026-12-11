@@ -814,6 +814,7 @@ def main():
                                 {"topic_id": topic_id}, sender=sender))
 
         seed_number = 0
+        reader_server = reader_thread = None
         # The Health checks' runner: one guard this process holds across their
         # acts, as a running runner does, and the token its acquisition gave.
         health_runner = {}
@@ -1230,6 +1231,26 @@ def main():
                         command("participation.set", topic + "-emoji-person", {"actor_id": person, "present": True},
                                 {"topic_id": topic}, {"topic_revision": revision})
                         answer = person
+                    elif freshness and request["method"] == "second_reader":
+                        assert reader_server is None, "The second reader is already open"
+                        person = request["actor_id"]
+                        assert store().view(person, "capabilities", {})["actor_kind"] == "human"
+                        if request.get("workspace_id"):
+                            workspace = request["workspace_id"]
+                            revision = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                            command("workspace.member_set", "second-reader-workspace-member", {"actor_id": person, "present": True},
+                                    {"workspace_id": workspace}, {"workspace_revision": revision})
+                        reader_server = serve(as_actor=person)
+                        reader_thread = threading.Thread(target=reader_server.serve_forever, daemon=True)
+                        reader_thread.start()
+                        answer = {"origin": reader_server.origin}
+                    elif freshness and request["method"] == "second_reader_for_you":
+                        assert reader_server is not None, "The second reader has no session"
+                        if request.get("read_topic"):
+                            topic = request["read_topic"]
+                            command("topic.read_through", topic + "-reader-read", {"seq": 9223372036854775807},
+                                    {"topic_id": topic}, sender=reader_server.actor)
+                        answer = store().view(reader_server.actor, "for_you", {})
                     elif freshness and request["method"] == "agent_react":
                         target = {"message_id": request["message_id"]}
                         reaction = store().view(request["sender"], "reactions", target)["reactions"]
@@ -1893,6 +1914,10 @@ def main():
                 cleanup.attempt("785-close", reading785_runtime.close)
             if controls is not None:
                 cleanup.attempt("controls-close", controls.close)
+            if reader_server is not None:
+                cleanup.attempt("reader-http-shutdown", reader_server.shutdown)
+                cleanup.attempt("reader-http-close", reader_server.server_close)
+                cleanup.attempt("reader-http-join", lambda: reader_thread.join(2))
             if server is not None and not core_only:
                 cleanup.attempt("http-shutdown", server.shutdown)
                 cleanup.attempt("http-close", server.server_close)

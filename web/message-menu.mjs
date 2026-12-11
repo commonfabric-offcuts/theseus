@@ -50,6 +50,20 @@ const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
 const BAR_OPTIONAL_ACTIONS = ['update', 'keep'];
 
+export function barMoreMenuItems(choices, { fromBar = false, overflow = [], keepShown = false } = {}) {
+  const activeOverflow = fromBar ? overflow : [];
+  const overflowKeys = activeOverflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
+  const hideKeep = fromBar && keepShown && !activeOverflow.includes('keep');
+  const leading = overflowKeys.flatMap(key => {
+    const choice = choices.find(each => each.key === key);
+    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
+  });
+  return [...leading, ...choices.filter(choice =>
+    choice.key !== 'Ask for update' &&
+    (!hideKeep || choice.key !== 'keep-dossier') &&
+    !overflowKeys.includes(choice.key))];
+}
+
 // How the page's last press was made, kept for the whole page past its moves
 // (in-place-navigation.mjs): the light a move makes afresh knows that a
 // finger's tap began the move (item 613: a tap on a topic's count lands on
@@ -479,6 +493,7 @@ export class MessageMenu {
   // its light and keyboard actions. Only new shows messages outside the folder.
   barless(entry = this.lit) {
     const card = entry && cardIn(entry), section = card?.closest('.reply-stack');
+    if (card?.closest('.message-window') && card.dataset.folded === 'true') return true;
     if (!section || card.closest('.only-new')) return false;
     if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
     return card.classList.contains('stack-head-card') && section.dataset.headOpen === 'false';
@@ -568,7 +583,7 @@ export class MessageMenu {
     return width;
   }
   cardEntries() {
-    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]') ?? [])];
+    return [...entries(this.host), ...(this.cardLayer?.querySelectorAll('[data-floating-entry]:not(.fold-ghost)') ?? [])];
   }
   // A repaint: each loaded card's reaction line, and the bar as it now stands.
   paint() {

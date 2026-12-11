@@ -399,17 +399,42 @@ toward black or white until the rendered hex color meets the ratio. Broadsheet
 requests only the Latin webfonts it uses. The license for each self-hosted
 family sits beside the font under `web/fonts`.
 
+Poster (825) draws the title's last word in Anton, tints the lead picture
+with its palette, and keeps the message and its links in the footer.
+Clipping draws the lead picture as a taped clipping and the same source
+words on a Caveat note. Its stamp takes the last two words of the title.
+Editorial pairs a Fraunces or Playfair headline with the message's words
+and a picture that fills a 4:5 frame through a centered crop. Its kicker takes the site from a written link, and
+its byline uses the existing author and sent time. Without a picture, Editorial
+uses the full copy column and places the link below the drop cap. The narrower
+frame stacks both families' columns. None of these renderers changes the source words,
+links or attachments, and they use the same frame and plain-message control.
+
+Swiss, Night, Riso and Telegram load their layout stylesheet from the
+document head alongside the shared designed-card rules (835). A document
+without that stylesheet gets one lazy link when a renderer first needs it.
+
+An article address on its own line appears in the family's link slot (831).
+The slot shows the address's hostname and an outward arrow, or the label from
+a standalone named link. The slot keeps that label on one line and shows an
+ellipsis when it is too long. Links in a sentence stay in the sentence and can wrap
+in sans-serif. A message containing only the address leaves out the empty
+prose area. The words that remain in the design map to their positions in the
+original message. Moving a link does not change the original words.
+
 **See the plain message** reveals the original source in the same card. The
 authored words in the design also support selection and Quote. They use the
 original source offsets and revision, including when a standalone link is
 drawn away from the prose. Generated headlines, mastheads and captions are
 outside the authored words. Copy and Quote still use the canonical message.
-Reactions,
-replies, stars, Archive and Select use the ordinary card tools. Editing
+Use the plain message to select a passage that spans a separately displayed link in the original.
+Reactions, replies, stars, Archive and Select use the ordinary card tools. Editing
 opens the original words and redraws the design after saving. The existing
-byline shows the revision and its Changes control. The Reader,
-dossier and message windows, search results, and other excerpt surfaces
-continue to draw the ordinary source.
+byline shows the revision and its Changes control. Dossier and message windows
+keep the design when a card moves into the window. The Reader uses the same
+frame when reading a designed opening, with the original message available
+through its source toggle. Search results and other excerpt surfaces continue
+to draw the ordinary source.
 
 ## Formatted words (11)
 
