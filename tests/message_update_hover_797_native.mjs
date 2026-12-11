@@ -48,6 +48,7 @@ for (const [label, width, scheme] of [['desktop', 1280, 'light'], ['phone', 390,
     }
 
     await light(agent);
+    await update.waitFor();
     const before = await bar.locator('button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.act));
     await page.screenshot({ path: join(output, label + '-before.png') });
     assert.deepEqual(before, ['thumb', 'reply', 'update', 'keep', 'more'], label + ': hover bar action order');
