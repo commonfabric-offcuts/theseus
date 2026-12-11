@@ -573,7 +573,8 @@ class Conversation:
         return intent
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
-                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False):
+                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
+                 supersede_questions=True):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -718,7 +719,9 @@ class Conversation:
                                                {"stands": divergence, "waiting": [], "payload": None,
                                                 "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
-        covered, superseded = self._supersede_questions(db, actor, topic, message_id) if not record_only else ([], [])
+        covered, superseded = [], []
+        if not record_only and supersede_questions:
+            covered, superseded = self._supersede_questions(db, actor, topic, message_id)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published

@@ -139,7 +139,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, barMoreMenuItems, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -5401,14 +5401,12 @@ function openMessageMore(item, more, floating = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
   const choices = messageMenuItems(item, more, more, copy ? [copy] : []);
-  const overflow = more === menu?.buttons?.more ? menu.barFit?.overflow ?? [] : [];
-  const overflowKeys = overflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
-  const leading = overflowKeys.flatMap(key => {
-    const choice = choices.find(each => each.key === key);
-    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
+  const fromBar = more === menu?.buttons?.more;
+  const items = barMoreMenuItems(choices, {
+    fromBar,
+    overflow: menu?.barFit?.overflow ?? [],
+    keepShown: Boolean(menu?.barActions?.keep && !menu?.buttons?.keep?.hidden),
   });
-  const items = [...leading, ...choices.filter(choice =>
-    choice.key !== 'Ask for update' && !overflowKeys.includes(choice.key))];
   if (floating?.folded && !topic.archived && !outcomeReached) {
     const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
       : updateMenuItem(document, item, updateContext(item.topic_id));
