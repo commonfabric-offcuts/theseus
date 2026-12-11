@@ -337,7 +337,7 @@ class TeamAgentCardWaitsCase(ReaderCase):
         check(2, 2)
         listing = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})["items"]
         released = next(row for row in listing if row["root_id"] == previews[0][0])
-        self.assertEqual((released["waits"], released["stage"]), (False, "Live in Release 9"))
+        self.assertEqual((released["waits"], released["stage"]), (False, "Live · Release 9"))
         for ask in (first, second):
             self.committed(self.command("message.thumb", {"thumbed": True}, target={"message_id": ask},
                                         expected={"thumb_revision": 0}))

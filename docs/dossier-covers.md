@@ -173,23 +173,32 @@ Core projects this on read. `payload.done` has `how: "answer"`, `by` and
 and the Ask's `ask_id`. Choice answers also carry the recorded `option`, and
 a close carries `stale: true`. The derived acceptance clears the waiting
 payload everywhere it is counted. It leaves the stored cover untouched.
+When shipment and an Ask answer both qualify, the cover shows the answer in
+`payload.done` and the release separately in `payload.shipment`.
 
-### When a preview ships
+### When a payload ships
 
-For the outcome’s owner, an unaccepted preview or page shows **Live in Release N**
-as soon as a verified release lists an item linked to that payload. The item
-must name the payload’s message as a source, or the message must name the item
-as a subject. If neither link exists, Core uses a source in the current dossier
-when its visible sources point to exactly one item. Core uses the earliest
-matching release deployed at or after the time the payload message was sent. The cover keeps the original preview or page link and uses the
-acceptance row for a link to the release.
+For the outcome’s owner, a payload on a build piece’s topic shows
+**Live in Release N** once every member of that piece has shipped. Members
+handed to a release by Combine remain part of the original build piece for
+this check. A member dropped or returned unshipped does not count. Release N
+is the first shipment of the last member, and it must be deployed at or after
+the time the payload message was sent.
+
+Outside a build piece’s topic, the payload’s message can name an item as a
+subject. A preview or page can also be the item’s source, or belong to a
+dossier whose visible sources point to exactly one item. Core uses the first
+matching release deployed at or after the payload message was sent.
 
 On the current cover, `payload.done` has `how: "release"`, the release number
 in `release`, and the shipped item’s `workspace_id` and `item`. A readable
 Live or Measured release message adds `topic_id` and `message_id`. Until there is one,
-the link opens the shipped item record. This read leaves stored cover revisions
-and prior owner acceptances intact. A wait on that payload clears for the owner.
-Linked Asks and waits on other messages still need their own answer.
+the link opens the shipped item record. The original delivery and link stay
+below the Live status. If the owner already accepted the payload, it keeps
+its acceptance in `payload.done` and shows the separate Live status from
+`payload.shipment`. The read leaves stored cover revisions intact. For you and
+the owner’s acceptance count lose the shipped payload, while linked Asks and
+waits on other messages still need their own answer.
 
 ## What Core records
 

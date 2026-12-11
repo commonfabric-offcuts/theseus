@@ -398,11 +398,15 @@ def payload_wait(wait, payload, root, owner):
             and (wait.get("message_id") or root) == payload["message_id"])
 
 
+def item_shipment_payload(payload):
+    return payload is not None and payload["kind"] != "release"
+
+
 def pending_preview(payload):
     return payload is not None and payload["kind"] in ("preview", "page") and not payload.get("done")
 
 
-def shown_settled_preview(cover, authored_waits, root, done):
+def _settled_payload(cover, authored_waits, root, delivery):
     payload, owner = cover["payload"], cover["owner"]
     waiting, indices = [], []
     positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))
@@ -410,10 +414,25 @@ def shown_settled_preview(cover, authored_waits, root, done):
         if not payload_wait(authored_waits[index], payload, root, owner):
             waiting.append(wait)
             indices.append(index)
-    projected = dict(cover, payload=dict(payload, done=done), waiting=waiting)
+    projected = dict(cover, payload=delivery, waiting=waiting)
     if len(waiting) != len(cover["waiting"]):
         projected["quote_wait_indices"] = indices
     return projected
+
+
+def shown_preview_answer(cover, authored_waits, root, answer):
+    delivery = {key: value for key, value in cover["payload"].items() if key != "choice_context"}
+    delivery["done"] = answer
+    return _settled_payload(cover, authored_waits, root, delivery)
+
+
+def shown_item_shipment(cover, authored_waits, root, shipment):
+    delivery = {key: value for key, value in cover["payload"].items() if key != "choice_context"}
+    if delivery.get("done"):
+        delivery["shipment"] = shipment
+    else:
+        delivery["done"] = shipment
+    return _settled_payload(cover, authored_waits, root, delivery)
 
 
 def payload_images(db, actor, covers):

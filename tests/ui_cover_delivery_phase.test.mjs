@@ -109,3 +109,18 @@ test('an answered preview keeps its own link and links the acceptance to the ans
     assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
   }
 });
+
+test('a shipped preview keeps a separate answer link beside the release', () => {
+  const payload = {
+    ...proposal,
+    done: { by: 'owner', how: 'answer', message_id: 'm-answer', option: 'Second' },
+    shipment: { how: 'release', release: 9, topic_id: 'releases', message_id: 'm-live' },
+  };
+  const view = sheet({ ...base, owner_name: 'Tony', payload });
+  const [release, answer] = find(view, 'cover-payload-accepted');
+  assert.match(release.text, /Live in Release 9/);
+  assert.equal(release.href, '?topic=releases&message=m-live');
+  assert.match(answer.text, /done · your answer “Second”/);
+  assert.equal(answer.href, '?topic=t&message=m-answer');
+  assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
+});
