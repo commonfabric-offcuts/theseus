@@ -379,6 +379,7 @@ jobs:
           cd candidate
           branch_head="$(git rev-parse "origin/$BASE_REF")"
           rebuilt=""
+          readonly -a producer_paths=(.github/workflows/checks.yml .github/check-weights.json tools/)
           if [ "$EVENT" = push ]; then
             # The pushed head, fetched by its id: still on the branch, with the parents GitHub's record names and the tree
             # the receipts name. Its base is its first parent. A merge is rebuilt from its parents here, as a pull
@@ -413,7 +414,7 @@ jobs:
             git checkout -q "$HEAD_SHA"
             # The producer's code, as the pushed head changes it, is named in the record: it landed through its own pull
             # request, which that pull request's verdict judged before the merge.
-            PUSH_PRODUCER_CODE="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- .github/workflows/checks.yml tools/ | tr '\n' ' ')"
+            PUSH_PRODUCER_CODE="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" -- "${producer_paths[@]}" | tr '\n' ' ')"
             export PUSH_PRODUCER_CODE
           else
             # Read the current PR separately; the triggering run and its PR association stay unchanged. A retarget
@@ -481,10 +482,11 @@ jobs:
             # The validator reads the commit the producer actually checked out, not the rebuild.
             git checkout -q "$MERGE_SHA"
             # The producer is the pull request's copy of the Checks workflow and of the release tooling it executes,
-            # tools/release_check.py and what it imports. Both must be the base's copy, or the evidence came from code
+            # tools/release_check.py and what it imports, and the shard timing weights used by the planner.
+            # They must be the base's copy, or the evidence came from code
             # nobody reviewed; a change to either lands through its own pull request first. The tests the tooling runs
             # may change with the candidate: every such change is listed below, for the item's reviewer.
-            changed="$(git diff --name-only "$BASE_SHA" "$MERGE_SHA" -- .github/workflows/checks.yml tools/)"
+            changed="$(git diff --name-only "$BASE_SHA" "$MERGE_SHA" -- "${producer_paths[@]}")"
             if [ -n "$changed" ]; then
               refuse "the pull request changes the producer's code: $(echo "$changed" | tr '\n' ' '); that change lands first, through its own review"
             fi
