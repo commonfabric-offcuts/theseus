@@ -2426,12 +2426,16 @@ button.ask-choice-chip.for-you-still-needed-aged[data-result=other]{
 }
 .for-you-list-row{display:grid;grid-template-rows:1fr;transition:grid-template-rows 220ms ease,opacity 220ms ease}
 .for-you-list-row.for-you-tearing{opacity:.4}
-.for-you-drag-ghost{
+.for-you-drag-ghost,.dock-drag-ghost{
   position:absolute;inset:0 auto auto 0;z-index:10000;pointer-events:none;overflow:hidden;
   border:1px solid var(--line);border-radius:.6rem;background:var(--panel);color:var(--ink);
   box-shadow:0 .65rem 1.5rem #0007;opacity:.92;font-size:.82rem
 }
 .for-you-drag-ghost[data-out]{border-color:var(--accent)}
+.dock-drag-ghost{
+  inline-size:13rem;max-inline-size:100vw;padding:.45rem .6rem;
+  border-color:var(--accent);text-overflow:ellipsis;white-space:nowrap
+}
 .for-you-list-row+.for-you-list-row{border-block-start:1px solid var(--line)}
 .for-you-list-row>*{min-height:0;overflow:hidden}
 .for-you-list-row.for-you-settled{grid-template-rows:0fr;opacity:0}

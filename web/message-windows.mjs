@@ -598,7 +598,18 @@ export class MessageWindows {
       !this.findCover(root) && !this.windows.has(coverKey(root));
   }
 
-  openLoadedDossier(root, { saved, focus = true, opener = null } = {}) {
+  openDossierFromDock(root, point, opener) {
+    if (!this.current() || !this.desktop.matches ||
+        this.doc.documentElement.hasAttribute('data-touch-card-tools')) return null;
+    const existing = this.windows.get(coverKey(root)) ?? this.windows.get(dossierKey(root));
+    if (existing) { this.raiseCover(existing, true); return existing; }
+    const sheet = this.findCover(root);
+    const index = sheet ? this.openCover(sheet, { point, opener }) : this.openLoadedDossier(root, { point, opener });
+    if (index) this.save();
+    return index;
+  }
+
+  openLoadedDossier(root, { saved, focus = true, opener = null, point = null } = {}) {
     if (!this.current() || !this.canOpenLoadedDossier(root) ||
         opener && this.doc.documentElement.hasAttribute('data-touch-card-tools')) return null;
     const key = dossierKey(root), existing = this.windows.get(key);
@@ -619,7 +630,7 @@ export class MessageWindows {
     index.body.prepend(index.first);
     this.add(index);
     this.paint(index);
-    this.place(index, { rect: opener?.closest('.reply-stack')?.getBoundingClientRect(), saved, focus });
+    this.place(index, { rect: opener?.closest('.reply-stack')?.getBoundingClientRect(), point, saved, focus });
     return index;
   }
 
