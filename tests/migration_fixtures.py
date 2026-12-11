@@ -698,7 +698,7 @@ def everything(path):
 
     Writer history has its own check in test_cover_refresh.py and search
     reconstruction in test_search.py."""
-    derived = {"topic_position_clock", "cover_writers", "dossier_order", "search_documents",
+    derived = {"topic_position_clock", "cover_writers", "dossier_order", "directed_deliveries", "search_documents",
                "search_fts", "search_fts_config", "search_fts_data", "search_fts_docsize", "search_fts_idx"}
     with sqlite3.connect(str(path)) as db:
         tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
@@ -738,6 +738,15 @@ def current_legacy_rows(path):
         release_items = db.execute("SELECT number,items FROM releases").fetchall()
         expected_carriers = db.execute("SELECT s.media_id,m.topic_id,m.id FROM attachment_sources s "
                                        "JOIN messages m ON m.id=s.source_id WHERE s.source_kind='message'").fetchall()
+        expected_directed = db.execute(
+            "SELECT count(*) FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
+            "JOIN actors a ON a.id=g.recipient_id "
+            "WHERE g.kind='subscription' AND a.kind='human' AND d.message_id IS NOT NULL").fetchone()[0]
+        total_directed, valid_directed = db.execute(
+            "SELECT count(*), count(CASE WHEN unjoined_for_reader IN (0,1) THEN 1 END) FROM directed_deliveries"
+        ).fetchone()
+    assert (total_directed, valid_directed) == (expected_directed, expected_directed), \
+        "every human subscription message delivery has a 0/1 derived directed score"
     assert rows.pop("message_file_carriers") == sorted(expected_carriers, key=repr), \
         "every original message attachment has its exact topic carrier"
     expected_links = {(item, number) for number, items in release_items for item in json.loads(items)}
