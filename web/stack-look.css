@@ -1967,7 +1967,14 @@ a.cover-wait-source:hover{text-decoration:underline}
   outline:1px solid var(--highlight);outline-offset:-1px
 }
 [data-cover-window-entry] .message-visit-new{display:none}
-.cover-window-new-label{color:var(--highlight-text);font-size:.72rem}
+.cover-window-new-label{
+  color:var(--highlight-text);background:var(--highlight-soft);font-size:.72rem;
+  border-radius:.2em;padding-inline:.15rem
+}
+/* The label belongs to the reply card, whose light tint differs from the dark window. */
+@media(prefers-color-scheme:light){
+  .cover-window-new-label{--highlight-text:var(--highlight-text-light);--highlight-soft:var(--highlight-soft-light)}
+}
 .cover-window-message-footer{padding:.24rem .4rem}
 :is(.message-card[data-cover-window-entry],[data-cover-window-entry]>.message-card)>.message-reactions
   >:is([data-thumb-chip],.reaction-pending,.message-emoji),

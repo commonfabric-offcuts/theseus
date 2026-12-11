@@ -26,13 +26,51 @@ function contrast(left, right) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-async function checkReviewSignals(page, label) {
+async function checkLiveCoverCard(page, control, root, label) {
+  const cover = page.locator(`#messages [data-dossier="${root}"] > .dossier-cover`);
+  await cover.getByRole('button', { name: 'Pop out cover' }).press('Enter');
+  const panel = page.locator(`.message-window[data-window-cover="${root}"]`);
+  await panel.waitFor();
+  if (await panel.getAttribute('data-folded') === 'true') {
+    await panel.locator('.message-window-title').press('Enter');
+  }
+  const reads = Promise.withResolvers();
+  await page.route('**/api/command', async route => {
+    if (route.request().postDataJSON()?.kind === 'topic.read_through') await reads.promise;
+    await route.continue();
+  });
+  try {
+    const id = await control({ method: 'window-header-reply', root });
+    const badge = panel.locator(`[data-floating-entry][data-id="${id}"] .cover-window-new-label`);
+    await badge.waitFor();
+    const colors = await badge.evaluate(el => {
+      const card = el.closest('.message-card');
+      const style = getComputedStyle(el);
+      const surface = [el, el.parentElement, card].find(node =>
+        getComputedStyle(node).backgroundColor !== 'rgba(0, 0, 0, 0)');
+      return { text: style.color, background: getComputedStyle(surface).backgroundColor,
+        cardBackground: getComputedStyle(card).backgroundColor, onTintedCard: card.classList.contains('agent-card') };
+    });
+    const ratio = contrast(colors.text, colors.background);
+    await writeFile(join(output, label + '-cover-card.json'), JSON.stringify({ ...colors, ratio }, null, 2));
+    assert.ok(colors.onTintedCard, label + ' real agent reply');
+    assert.ok(ratio >= 4.5, `${label} new label on a real card has ${ratio.toFixed(2)}:1 contrast`);
+    await badge.locator('..').screenshot({ path: join(output, label + '-cover-card.png') });
+    return { ...colors, ratio };
+  } finally {
+    reads.resolve();
+  }
+}
+
+async function checkReviewSignals(page, label, text, soft) {
   const signals = await page.evaluate(() => {
     const sample = document.createElement('div');
     sample.innerHTML = `
       <div class="message-window" data-window-cover>
         <div class="cover-window-messages">
-          <article class="message-card" data-cover-window-new><span class="cover-window-new-label">new</span></article>
+          <article class="message-card agent-card agent-olive" data-cover-window-new>
+            <header class="message-author"><span class="cover-window-new-label">new</span></header>
+          </article>
         </div>
       </div>
       <aside class="rail"><section class="archive-shelf"><span class="shelf-new">3 new</span></section></aside>
@@ -49,14 +87,15 @@ async function checkReviewSignals(page, label) {
     const paper = deck();
     delete root.dataset.look;
     const cover = [style('.cover-window-new-label').color, style('.message-card').outlineColor,
-      style('.message-window').backgroundColor];
+      style('.cover-window-new-label').backgroundColor];
     const shelf = [style('.shelf-new').color, style('.rail').backgroundColor];
     sample.remove();
     return { cover, shelf, bookends, paper };
   });
   const { cover, shelf, bookends, paper } = signals;
   assert.deepEqual([cover.slice(0, 2), shelf[0], bookends.slice(0, 2), paper.slice(0, 2)],
-    [[darkText, fill], darkText, [darkText, fill], [lightText, fill]], label + ' review signals');
+    [[text, fill], darkText, [darkText, fill], [lightText, fill]], label + ' review signals');
+  assert.equal(cover[2], soft);
   for (const colors of [cover, shelf, bookends, paper]) {
     assert.ok(contrast(colors[0], colors.at(-1)) >= 4.5, label + ' review contrast');
   }
@@ -67,8 +106,10 @@ await mkdir(output, { recursive: true });
 try {
   const { origin } = await control({ method: 'ready' });
   await control({ method: 'for-you-topic-header' });
+  const { cover } = await control({ method: 'window-header-case' });
   for (const [width, launcher] of [[1280, chromium], [390, webkit]]) {
     const phone = width === 390;
+    if (phone && mode === 'cover-only') continue;
     const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
     try {
       for (const colorScheme of ['light', 'dark']) {
@@ -84,7 +125,13 @@ try {
           page.on('pageerror', error => errors.push(error.message));
           await page.goto(origin + '/?topic=t1');
           await page.locator('body[data-ready=true]').waitFor();
-          const reviewSignals = await checkReviewSignals(page, label);
+          if (mode === 'cover-only') {
+            const coverCard = await checkLiveCoverCard(page, control, cover, label);
+            assert.deepEqual(errors, []);
+            results.push({ label, coverCard });
+            continue;
+          }
+          const reviewSignals = await checkReviewSignals(page, label, text, soft);
           if (mode === 'review-only') {
             assert.deepEqual(errors, []);
             results.push({ label, reviewSignals });
@@ -188,8 +235,10 @@ try {
           assert.ok(contrast(...styles.row) >= 4.5);
           assert.ok(contrast(...styles.agent) >= 4.5);
           assert.ok(contrast(...styles.count) >= 4.5);
+          const coverCard = phone ? null : await checkLiveCoverCard(page, control, cover, label);
           assert.deepEqual(errors, []);
-          results.push({ label, rail, styles, reviewSignals, contrast: { filled: contrast(ink, fill), soft: contrast(text, soft) } });
+          results.push({ label, rail, styles, reviewSignals, coverCard,
+            contrast: { filled: contrast(ink, fill), soft: contrast(text, soft) } });
         } finally { await page.close(); }
       }
     } finally { await browser.close(); }
