@@ -281,8 +281,11 @@ async function openingSample(browser, server, { windowIds = [], outcome = false 
         .every(read => read.started > end || read.finished != null), end);
       const reads = await page.evaluate(end => window.speedTrace.reads
         .filter(read => read.started <= end)
-        .map(({ name, args, started, finished, status }) =>
-          ({ name, workspaceId: args?.workspace_id ?? null, started, finished, status })), end);
+        .map(({ name, args, started, finished, status }) => {
+          const workspace = args?.scope?.kind === 'workspace' ? args.scope.id : null;
+          return { name, workspaceId: args?.workspace_id ?? workspace,
+            baseline: name === 'changes' && workspace !== null && !args.cursor, started, finished, status };
+        }), end);
       const finishedReads = reads.filter(read => read.finished != null && read.finished <= times.firstCard);
       const burst = finishedReads.length ? Math.max(...finishedReads.map(read => read.finished)) : 0;
       return { ...times, workspaceId, burst, afterReads: Math.max(0, times.firstCard - burst), reads };

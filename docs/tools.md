@@ -770,11 +770,13 @@ and the topic's writing controls are ready. Each window timing measures the
 page work after the latest opening or window read that finished by that
 endpoint. The fixture restores two resident roots and one older root that
 requires a history read. The trace retains restore start, each window read's
-start and finish, and both endpoints from navigation start. The cold outcome
-timing runs from the start of its first scoped workspace opening read to its
-first visible topic card. The trace retains the navigation-relative marks and
-reads, including the response time of the topic list read. Timing limits use
-the 18-sample medians from three
+start and finish, and both endpoints from navigation start. The zero-window
+and saved-window samples use the same collapsed outline. The separate
+relative opening samples expand the outline to measure its star reads.
+The cold outcome timing runs from its first workspace-scoped changes
+baseline request to its first visible topic card. The trace retains the
+navigation-relative marks and the opening reads, including the topic list
+response. Timing limits use the 18-sample medians from three
 same-code paired runs on Release 702 (`e393049e`) plus the largest of 15%, 5 ms
 or the widest gap between those runs' medians. The fixture follows one committed
 edit until the new words appear inside a window and counts the resulting views.
