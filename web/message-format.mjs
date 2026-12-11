@@ -1030,7 +1030,7 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 
-// Only a standalone link in authored prose moves into a designed card's
+// Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
 export function formatDesignedWords(text, { doc, partial = false }) {
@@ -1043,19 +1043,25 @@ export function formatDesignedWords(text, { doc, partial = false }) {
       continue;
     }
     const { words } = block;
+    let spans, at = 0;
     let from = 0;
     const show = (to, excerpt = false) => {
       if (to <= from) return;
       const part = words.slice(from, to);
       prose.push(blockNode({ ...block, words: part, start: part.left, end: part.end() }, doc, excerpt));
     };
-    for (const { s, e } of linesOf(words)) {
-      const line = words.slice(s, e).trim();
-      if (!/^(?:https?:\/\/|\[)/i.test(line.text)) continue;
-      const linkCut = cut && e === words.text.length;
-      const span = readInlineSpans(line, { partial: linkCut })[0];
-      if (span?.kind !== 'link' || span.end !== line.text.length || !/^https?:\/\//i.test(span.link.href)) continue;
-      const title = span.inner ? inlineNodes(line.slice(...span.inner), { doc })
+    for (const { text, s, e } of linesOf(words)) {
+      const trimmed = text.trimStart();
+      if (!/^(?:https?:\/\/|\[)/i.test(trimmed)) continue;
+      const start = e - trimmed.length;
+      const end = start + trimmed.trimEnd().length;
+      spans ??= readInlineSpans(words, { partial: cut });
+      // Skip whole spans so a line nested in code or emphasis stays in prose.
+      while (at < start) at = spans[at]?.end ?? at + 1;
+      const span = spans[start];
+      if (at !== start || span?.kind !== 'link' || span.end !== end || !/^https?:\/\//i.test(span.link.href)) continue;
+      const line = words.slice(start, end);
+      const title = span.inner ? inlineNodes(words.slice(...span.inner), { doc })
         .map(node => node.textContent).join('').trim() : '';
       const render = label => linkNode(doc, label, span.link,
         node => placed(node, { start: line.left, end: line.end(), link: true, atomic: true }));
