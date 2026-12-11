@@ -50,9 +50,9 @@ function node(doc, tag, className, words = '') {
 }
 
 export class ForYouWindow {
-  constructor({ layer, workspace, phoneChip, phoneAttention, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
     reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice }) {
-    Object.assign(this, { layer, workspace, phoneAttention, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
       reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
@@ -361,7 +361,7 @@ export class ForYouWindow {
       catch (error) {
         if (same() && refreshing) {
           this.readFailed = true;
-          if (this.phone.matches) this.phoneAttention?.();
+          if (this.phone.matches) this.phoneAvailabilityChanged?.();
         }
         if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
         return;
@@ -566,34 +566,6 @@ export class ForYouWindow {
     if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
   }
 
-  async openQuietWork(opener, { elsewhere = 0, releases: localReleases = 0 }, current) {
-    const outside = Boolean(elsewhere || !localReleases);
-    const read = async ({ outsideOnly = false, releases = true, releaseOnly = false } = {}) => {
-      const args = this.readArgs(null, { workspace: null, releases });
-      if (outsideOnly) args.exclude_workspace_id = this.workspace;
-      if (releaseOnly) args.release_only = true;
-      const { items } = await this.read(args, this.listeners.signal, true, current);
-      return items[0];
-    };
-    let item = await read({ outsideOnly: outside, releases: !elsewhere, releaseOnly: !elsewhere });
-    // The advertised kind may settle before the press. Still try other outside work first.
-    if (!item && outside && current()) item = await read({ outsideOnly: true });
-    if (!item && current()) item = await read();
-    if (!current()) return;
-    if (!item) return this.notice('Nothing needs you now.');
-    return this.navigate(dossierTarget(item), item.title, opener);
-  }
-
-  openPhone(opener, everywhere) {
-    if (this.topic.count) return this.openTopic(opener);
-    this.finishScope();
-    if (this.everywhere !== everywhere) {
-      this.everywhere = everywhere;
-      this.resetPages();
-    }
-    return this.openSheet();
-  }
-
   makeSheet() {
     const sheet = node(this.doc, 'dialog', 'for-you-sheet');
     sheet.id = 'for-you-sheet';
@@ -669,14 +641,11 @@ export class ForYouWindow {
     this.sheet.close();
     this.chip.setAttribute('aria-expanded', 'false');
     this.menu?.close(false);
-    this.phoneAttention?.();
+    this.phoneAvailabilityChanged?.();
   }
 
   paintPhone(first, visible, count, shownCount) {
-    if (this.loaded && this.loadedWorkspace === this.workspace && !this.everywhere) {
-      this.phoneAttention?.({ elsewhere: this.elsewhere, elsewhereReleases: this.elsewhereReleases,
-        releases: visible.filter(row => row.item.release).length });
-    }
+    this.phoneAvailabilityChanged?.();
     if (!this.sheet?.open) return;
     this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
     this.sheetMore.hidden = !this.topic?.count;
@@ -1218,7 +1187,7 @@ export class ForYouWindow {
     this.thumbAnswers.clear();
     this.finishScope();
     this.hideSheet();
-    if (this.phone.matches) this.phoneAttention?.();
+    if (this.phone.matches) this.phoneAvailabilityChanged?.();
     this.hideWindow();
   }
 
