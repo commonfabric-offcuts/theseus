@@ -312,7 +312,6 @@ export class MessageMenu {
       more: make('more', '⋯', 'More for this message'),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
-    showGlyph(this.buttons.update, 'refresh', doc);
     showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;
@@ -434,6 +433,7 @@ export class MessageMenu {
     const choice = this.updateChoice?.(item, card);
     update.hidden = !choice;
     if (choice) {
+      showGlyph(update, choice.glyph, this.doc);
       const { pending, busy } = choice.state();
       update.setAttribute('aria-disabled', String(pending || busy));
       update.title = busy ? 'Requesting update' : pending ? 'Update requested' : choice.label;
