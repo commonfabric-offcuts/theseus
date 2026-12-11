@@ -28,29 +28,29 @@ test('816 editChangeMark keeps revised words and timestamp inside one inline spa
 test('816 barMoreMenuItems omits keep-dossier when Keep is visible on the hover bar and leads with folded items at 320', () => {
   const choices = [
     { key: 'star', label: 'Star for me' },
-    { key: 'keep-dossier', label: 'Keep in Open dossiers', glyph: 'dossier' },
+    { key: 'keep-dossier', label: 'Close', glyph: 'close' },
     { key: 'Copy Link', label: 'Copy Link', glyph: 'link' },
     { key: 'Ask for update', label: 'Ask for update', glyph: 'refresh' },
     { key: 'fold', label: 'Fold', glyph: 'fold' },
   ];
 
-  // 1280 / 390 hover bar with both ↻ and 📁 visible on the bar: neither duplicates in ⋯.
+  // 1280 / 390 hover bar with both ↻ and ✕ visible on the bar: neither duplicates in ⋯.
   const wideBar = barMoreMenuItems(choices, { fromBar: true, overflow: [], keepShown: true });
   assert.deepEqual(wideBar.map(c => c.key), ['star', 'Copy Link', 'fold']);
 
-  // 320 narrow hover bar where both ↻ and 📁 folded into ⋯: ⋯ starts with Ask for update, then Keep in Open dossiers, once each.
+  // 320 narrow hover bar where both ↻ and ✕ folded into ⋯: ⋯ starts with Ask for update, then Close, once each.
   const narrowBar = barMoreMenuItems(choices, { fromBar: true, overflow: ['update', 'keep'], keepShown: false });
   assert.deepEqual(narrowBar.map(c => c.key), ['Ask for update', 'keep-dossier', 'star', 'Copy Link', 'fold']);
   assert.equal(narrowBar[0].toolbarOverflow, true);
   assert.equal(narrowBar[1].toolbarOverflow, true);
 
-  // 320 narrow hover bar on a human/own card where only 📁 was offered and folded: Keep in Open dossiers leads once.
+  // 320 narrow hover bar on a human/own card where only ✕ was offered and folded: Close leads once.
   const narrowOwn = barMoreMenuItems(choices.filter(c => c.key !== 'Ask for update'), {
     fromBar: true, overflow: ['keep'], keepShown: false,
   });
   assert.deepEqual(narrowOwn.map(c => c.key), ['keep-dossier', 'star', 'Copy Link', 'fold']);
 
-  // Card inside a floating window (📁 not shown on hover bar) or floating window header (fromBar: false): Keep remains in ⋯.
+  // Card inside a floating window (✕ not shown on hover bar) or floating window header (fromBar: false): Keep remains in ⋯.
   const floatingBar = barMoreMenuItems(choices, { fromBar: true, overflow: [], keepShown: false });
   assert.deepEqual(floatingBar.map(c => c.key), ['star', 'keep-dossier', 'Copy Link', 'fold']);
   const windowHeader = barMoreMenuItems(choices, { fromBar: false, overflow: ['update', 'keep'], keepShown: true });
