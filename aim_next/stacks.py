@@ -283,7 +283,7 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         "SELECT a.* FROM message_acts a WHERE a.message_id IN (%s) AND a.owner IN ('',?) AND a.revision="
         "(SELECT max(b.revision) FROM message_acts b WHERE b.message_id=a.message_id AND b.kind=a.kind AND b.owner=a.owner)" % marks,
         list(message_ids) + [actor]).fetchall()
-    owners, preview_topics, preview_waits = {}, {}, {}
+    owners, preview_topics, owner_previews, preview_waits = {}, {}, {}, {}
     for row in rows:
         kind = row["kind"]
         acts = found.setdefault(row["message_id"], dict(EMPTY))
@@ -301,8 +301,11 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
             acts["cover"] = cover_values.shown(db, actor, value, row["actor_id"],
                                                row["at_ms"], owner["owner_id"], archived=bool(owner["archived"]),
                                                root=row["message_id"], owner_name=owner["owner_name"])
-            if actor == owner["owner_id"] and acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
-                preview_topics.setdefault(row["topic_id"], {})[row["message_id"]] = acts["cover"]["payload"]
+            if acts["cover"] and cover_values.pending_preview(acts["cover"]["payload"]):
+                payload = acts["cover"]["payload"]
+                preview_topics.setdefault(row["topic_id"], {})[row["message_id"]] = payload
+                if actor == owner["owner_id"]:
+                    owner_previews.setdefault(row["topic_id"], {})[row["message_id"]] = payload
                 preview_waits[row["message_id"]] = value["waiting"]
             if acts["cover"] is None and (nature := value.get("birth", {}).get("nature")):
                 acts["cover_nature"] = nature
@@ -324,11 +327,15 @@ def current_acts(db, actor, message_ids, *, source_items=True, section_times=Tru
         for message_id, tags in shown_tags(db, actor, message_ids).items():
             found.setdefault(message_id, dict(EMPTY))["tags"] = tags
     from .source_item_covers import bulk_sequence, preview_releases, project, release_destination, source_sequences_by_root, sources_by_root
+    from .preview_answers import preview_answers
     roots = context.setdefault('roots', StackRoots(db, actor))
-    live_previews = preview_releases(db, actor, preview_topics, roots)
-    for mid, done in live_previews.items():
+    live_previews = preview_releases(db, actor, owner_previews, roots)
+    answered_previews = preview_answers(db, actor, preview_topics)
+    for mid, done in {**answered_previews, **live_previews}.items():
         cover = found[mid]["cover"]
-        found[mid]["cover"] = cover_values.shown_live_preview(cover, preview_waits[mid], mid, release_destination(db, actor, done))
+        if mid in live_previews:
+            done = release_destination(db, actor, done)
+        found[mid]["cover"] = cover_values.shown_settled_preview(cover, preview_waits[mid], mid, done)
     snapshots = context.setdefault('clocks', {})
     bulk = context.setdefault('bulk', {})
     dossiers = context.setdefault('dossiers', {})

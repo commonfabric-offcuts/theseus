@@ -51,10 +51,10 @@ class ForYouCase(ReaderCase):
         return self.committed(self.command("stack.cover", args, target={"message_id": root},
                                            expected={"cover_revision": revision}, actor="agent-a"))
 
-    def preview(self, subject, text, *, topic="t1", recipient="owner", waiting=False):
+    def preview(self, subject, text, *, topic="t1", recipient="owner", waiting=False, kind="preview"):
         root = self.post(subject, topic)
         delivery = self.post(text, topic, reply_to=root, intent="tell", addressees=[recipient])
-        fields = {"payload": {"kind": "preview", "message_id": delivery, "text": text}}
+        fields = {"payload": {"kind": kind, "message_id": delivery, "text": text}}
         if waiting:
             fields["waiting"] = [{"text": text, "default": "Wait for review", "message_id": delivery}]
         self.cover(root, **fields)
@@ -87,6 +87,102 @@ class ForYouCase(ReaderCase):
         })
         self.assertEqual(oldest("w2")["message_id"], outside_ask)
         self.assertNotIn("oldest_wait", self.store.view("owner", "outcome_light", {"workspace_id": "w1"}))
+
+    def test_an_owner_answer_settles_the_writers_preview_on_read(self):
+        for mode, kind in (("first", "preview"), ("second", "page"), ("reply", "preview"),
+                           ("stale", "preview"), ("go-ahead", "preview")):
+            with self.subTest(mode=mode):
+                prior_count = self.for_you()["count"]
+                root, _ = self.preview(mode, "Look at this proposal", waiting=True, kind=kind)
+                ask = self.ask("Choose what to do", root=root, go_ahead=mode == "go-ahead")
+                before = self.store.view("owner", "dossier_cover", {"message_id": root})
+                self.assertIsNone(before["cover"]["payload"]["done"])
+                self.assertEqual(self.for_you()["count"], prior_count + 1)
+                if mode in ("first", "second"):
+                    result = self.committed(self.command("message.choose", {"ordinal": int(mode == "second")},
+                        target={"message_id": ask}, expected={"message_revision": 1}, actor="owner"))
+                    answer = result["choice"]["reply_id"]
+                elif mode == "stale":
+                    result = self.committed(self.command("message.close_stale", {"generation": 0},
+                        target={"message_id": ask}, expected={"message_revision": 1}, actor="owner"))
+                    answer = result["choice"]["reply_id"]
+                elif mode == "go-ahead":
+                    result = self.committed(self.command("message.answer", {"answer": "no"},
+                        target={"message_id": ask}, expected={"answer_revision": 0}, actor="owner"))
+                    answer = result["reply_id"]
+                else:
+                    answer = self.post("Let's use the new plan.", actor="owner", reply_to=ask,
+                                       intent="tell", addressees=["agent-a"])
+                after = self.store.view("owner", "dossier_cover", {"message_id": root})
+                done = after["cover"]["payload"]["done"]
+                self.assertIsNotNone(done, "the answered Ask also settles the preview")
+                self.assertEqual((done["how"], done["message_id"]), ("answer", answer))
+                self.assertEqual(after["cover"]["waiting"], [])
+                topic = next(row for row in self.store.view("owner", "workspace_topics", {"workspace_id": "w1"})["items"]
+                             if row["id"] == "t1")
+                self.assertEqual((self.for_you()["count"], topic["cover_waiting"], topic["wait_counts"]),
+                                 (0, 0, {"questions": 0, "to_accept": 0}))
+                saved = self.sql("SELECT json_extract(value,'$.payload.done') FROM message_acts "
+                                 "WHERE message_id=? AND kind='cover' ORDER BY revision DESC LIMIT 1", (root,))
+                self.assertEqual(saved[0][0], None)
+
+    def test_a_thumb_answer_settles_the_preview_until_taken_back(self):
+        root, _ = self.preview("Review the layout", "A layout to review", waiting=True)
+        ask = self.ask("Is this the right layout?", root=root)
+
+        def thumb(value, revision):
+            return self.committed(self.command("message.thumb", {"thumbed": value}, target={"message_id": ask},
+                                               expected={"thumb_revision": revision}, actor="owner"))
+
+        self.assertTrue(thumb(True, 0)["answered"])
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        done = cover["payload"]["done"]
+        self.assertEqual((done["how"], done["ask_id"], done["thumb"]), ("answer", ask, True))
+        self.assertNotIn("message_id", done)
+        self.assertEqual(self.for_you()["count"], 0)
+        thumb(False, 1)
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+        self.assertIsNone(cover["payload"]["done"])
+        self.assertEqual([row["root_id"] for row in self.for_you()["items"]], [root])
+
+    def test_a_private_answer_has_no_link_for_a_reader_outside_the_whisper(self):
+        root, _ = self.preview("A shared preview", "The preview can be shared")
+        ask = self.ask("Should we try this?", root=root)
+        answer = self.post("Yes. Let's try it privately.", actor="owner", reply_to=ask,
+                           whisper=True, addressees=["agent-a"])
+
+        def done(actor):
+            return self.store.view(actor, "dossier_cover", {"message_id": root})["cover"]["payload"]["done"]
+        self.assertEqual(done("owner")["message_id"], answer)
+        self.assertEqual(done("agent-a")["message_id"], answer)
+        self.assertEqual(done("agent-b"), {key: value for key, value in done("owner").items()
+                                          if key not in ("message_id", "seq")})
+
+    def test_a_preview_waits_after_another_writers_ask_a_withdrawal_or_an_earlier_answer(self):
+        for mode in ("other-writer", "other-dossier", "withdrawn", "older"):
+            with self.subTest(mode=mode):
+                if mode == "older":
+                    with patch("aim_next.conversation._now_ms", return_value=1000):
+                        root = self.post("Older plan")
+                        ask = self.ask("What should we do?", root=root)
+                        self.post("Go with the old plan.", actor="owner", reply_to=ask,
+                                  intent="tell", addressees=["agent-a"])
+                    with patch("aim_next.conversation._now_ms", return_value=2000):
+                        delivery = self.post("A newer preview", reply_to=root)
+                    self.cover(root, payload={"kind": "preview", "message_id": delivery, "text": "New preview"})
+                    self.post("Following up on the old plan.", actor="owner", reply_to=ask,
+                              intent="tell", addressees=["agent-a"])
+                else:
+                    root, _ = self.preview(mode, "This still waits")
+                    author = "agent-b" if mode == "other-writer" else "agent-a"
+                    ask = self.ask("What should we do?", root=None if mode == "other-dossier" else root, author=author)
+                    if mode == "withdrawn":
+                        self.committed(self.command("message.withdraw", target={"message_id": ask}, actor=author))
+                    else:
+                        self.post("Use option two.", actor="owner", reply_to=ask, intent="tell", addressees=[author])
+                cover = self.store.view("owner", "dossier_cover", {"message_id": root})["cover"]
+                self.assertIsNone(cover["payload"]["done"])
+                self.assertIn(root, [row["root_id"] for row in self.for_you()["items"]])
 
     def test_three_waits_across_outcomes_share_question_cards_and_clear_when_settled(self):
         second_topic = self.conversation("w2")

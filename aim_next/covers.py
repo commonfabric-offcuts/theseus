@@ -271,7 +271,7 @@ class Covers:
         visibility = VisibleWaitDossiers(db, actor, roots)
         rows = [(row, stored_value(row["value"])) for row in self._pending_cover_waits(db, actor, workspace_id, topics, roots=roots)
                 if visibility.includes_root(row["topic_id"], row["message_id"])]
-        live = self._live_wait_previews(db, actor, rows, roots)
+        settled = self._settled_wait_previews(db, actor, rows, roots)
         counts = {}
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
@@ -279,19 +279,20 @@ class Covers:
                      and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                      and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
             payload = value["payload"] if actor == owner else None
-            if payload and (payload.get("kind") == "release" or root in live):
+            if payload and (payload.get("kind") == "release" or root in settled):
                 waits = [wait for wait in waits if not payload_wait(wait, payload, root, owner)]
             if waits:
                 counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _live_wait_previews(self, db, actor, rows, roots):
+    def _settled_wait_previews(self, db, actor, rows, roots):
+        from .preview_answers import preview_answers
         from .source_item_covers import preview_releases
         requested = {}
         for row, value in rows:
             if row["owner_id"] == actor and pending_preview(value["payload"]):
                 requested.setdefault(row["topic_id"], {})[row["message_id"]] = value["payload"]
-        return preview_releases(db, actor, requested, roots)
+        return preview_releases(db, actor, requested, roots).keys() | preview_answers(db, actor, requested).keys()
 
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
@@ -353,11 +354,11 @@ class Covers:
                     and (not public_only or row["private_to"] is None)
                     and visibility.includes_root(row["topic_id"], row["message_id"])):
                 current.append((row, stored_value(row["value"])))
-        live = self._live_wait_previews(db, actor, current, ancestry)
+        settled = self._settled_wait_previews(db, actor, current, ancestry)
         for row, cover in current:
             root = row["message_id"]
             authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
-                                                  live=root in live, public_only=public_only)
+                                                  settled=root in settled, public_only=public_only)
             if authors:
                 groups[root] = (row, authors)
 
@@ -412,7 +413,7 @@ class Covers:
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
 
-    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, live, public_only):
+    def _waiting_cover_sources(self, db, actor, row, value, ancestry, *, settled, public_only):
         root, owner = row["message_id"], row["owner_id"]
         payload = value["payload"] if actor == owner else None
         authors = {}
@@ -438,7 +439,7 @@ class Covers:
             sources = authors.setdefault(author, {})
             if source_id not in sources or ask_id:
                 sources[source_id] = (source, wait, None)
-        if payload and payload.get("kind") != "release" and not live and not payload.get("done") and row["private_to"] is None:
+        if payload and payload.get("kind") != "release" and not settled and not payload.get("done") and row["private_to"] is None:
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",

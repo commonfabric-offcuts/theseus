@@ -402,7 +402,7 @@ def pending_preview(payload):
     return payload is not None and payload["kind"] in ("preview", "page") and not payload.get("done")
 
 
-def shown_live_preview(cover, authored_waits, root, done):
+def shown_settled_preview(cover, authored_waits, root, done):
     payload, owner = cover["payload"], cover["owner"]
     waiting, indices = [], []
     positions = cover.get("quote_wait_indices", range(len(cover["waiting"])))

@@ -181,6 +181,19 @@ export function doneWords(done, context) {
   if (!done) return 'payload proposed';
   if (done.how === 'release') return liveWords(done);
   const who = done.by === context.viewer ? 'your' : `${context.nameOf(done.by)}'s`;
+  if (done.how === 'answer') {
+    if (done.stale) {
+      const actor = done.by === context.viewer ? 'you' : context.nameOf(done.by);
+      return `done · ${actor} closed the question`;
+    }
+    if (done.thumb) return `done · ${who} 👍 on the question`;
+    if (done.option) {
+      const option = [...done.option];
+      const words = option.length > 32 ? option.slice(0, 32).join('') + '…' : done.option;
+      return `done · ${who} answer “${words}”`;
+    }
+    return `done · ${who} reply`;
+  }
   return `done · ${who} ${done.how === 'thumb' ? '👍' : 'word'}`;
 }
 
@@ -201,7 +214,7 @@ export function payloadPill(doc, payload, context) {
     pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', liveWords(done)));
     return pill;
   }
-  if (context.ownerName) {
+  if (context.ownerName && done?.how !== 'answer') {
     pill.classList.add('cover-acceptance');
     const name = done ? context.acceptedByName ?? context.ownerName : context.ownerName;
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
@@ -215,7 +228,7 @@ export function payloadPill(doc, payload, context) {
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
+  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
     : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
   return pill;
 }
@@ -945,11 +958,13 @@ export function coverSheet(doc, cover, context, previous = null) {
       acceptance.append(status);
     }
     if (done && done.how !== 'release') {
-      const accepted = done.message_id ? linkNode(doc, '', {
-        route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
+      const source = done.message_id ?? done.ask_id;
+      const accepted = source ? linkNode(doc, '', {
+        route: { kind: 'topic', id: ctx.topicId, message: source }, written: true,
       }) : element(doc, 'span');
       accepted.classList.add('cover-payload-accepted');
       if (releasePayload) accepted.append(shipment ? '· Accepted' : 'Accepted');
+      else if (done.how === 'answer') accepted.append(glyph('kept', doc, 15), ' ', doneWords(done, ctx));
       else accepted.append(glyph('kept', doc, 15), ' Accepted');
       if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload ? ' ' : ' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);

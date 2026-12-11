@@ -92,3 +92,20 @@ test('phase follows persisted evidence, and tracking reads its checkpoint withou
   assert.equal(find(tracking, 'cover-next')[0].text, 'next 4:00 PM');
   assert.equal(find(sheet({ ...working, birth: { nature: 'none' } }), 'cover-phase').length, 0);
 });
+
+test('an answered preview keeps its own link and links the acceptance to the answer or Ask', () => {
+  const cases = [
+    [{ message_id: 'm-answer', option: 'Build it as shown' }, 'done · your answer “Build it as shown”', 'm-answer'],
+    [{ ask_id: 'm-ask', thumb: true }, 'done · your 👍 on the question', 'm-ask'],
+    [{ message_id: 'm-answer' }, 'done · your reply', 'm-answer'],
+    [{ message_id: 'm-stale', stale: true }, 'done · you closed the question', 'm-stale'],
+  ];
+  for (const [evidence, words, target] of cases) {
+    const done = { by: 'owner', how: 'answer', at_ms: 1, ...evidence };
+    const view = sheet({ ...base, owner_name: 'Tony', payload: { ...proposal, done } });
+    const accepted = find(view, 'cover-payload-accepted')[0];
+    assert.ok(accepted.text.includes(words), accepted.text);
+    assert.equal(accepted.href, '?topic=t&message=' + target);
+    assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
+  }
+});
