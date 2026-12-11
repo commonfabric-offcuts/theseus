@@ -115,7 +115,8 @@ class StepControlsCase(unittest.TestCase):
         (combined / 'provenance.json').write_text(json.dumps(provenance))
         return folder, run
 
-    def collect(self, folders, omit_combined=(), displaced_heads=None):
+    def collect(self, folders, omit_combined=(), displaced_heads=None, *,
+                first_run_state=('completed', 'failure'), refusal=''):
         displaced_heads = displaced_heads or {}
         origin = self.root / 'origin.git'
         self.git('clone', '--quiet', '--bare', '--no-local', str(self.repo), str(origin))
@@ -127,9 +128,11 @@ class StepControlsCase(unittest.TestCase):
         refusals = self.root / 'refusals'
         refusals.write_text('')
         runs, artifacts, archives = [], {}, {}
+        self.listed_runs = []
         for run_id, folder in enumerate(folders, 1):
+            status, conclusion = first_run_state if run_id == 1 else ('completed', 'failure')
             runs.append({'id': run_id, 'run_attempt': 1, 'head_sha': displaced_heads.get(run_id, self.sha), 'head_branch': 'release/live73',
-                         'event': 'push', 'status': 'completed', 'conclusion': 'cancelled' if run_id in omit_combined else 'failure', 'workflow_id': 123,
+                         'event': 'push', 'status': status, 'conclusion': conclusion, 'workflow_id': 123,
                          'path': '.github/workflows/checks.yml', 'head_repository': {'full_name': 'org/repo'},
                          'created_at': '2026-11-22T05:%02d:00Z' % (59 - run_id), 'html_url': 'run/%d' % run_id})
             artifacts[run_id] = []
@@ -159,7 +162,9 @@ class StepControlsCase(unittest.TestCase):
             elif endpoint.endswith('/zip'):
                 return subprocess.CompletedProcess(command, 0, archives[int(endpoint.split('/')[-2])], b'')
             else:
-                listed = artifacts[int(endpoint.split('/runs/')[1].split('/')[0])]
+                run_id = int(endpoint.split('/runs/')[1].split('/')[0])
+                self.listed_runs.append(run_id)
+                listed = artifacts[run_id]
                 value = {'total_count': len(listed), 'artifacts': listed}
             return subprocess.CompletedProcess(command, 0, json.dumps(value).encode(), b'')
 
@@ -174,7 +179,10 @@ class StepControlsCase(unittest.TestCase):
                 exec(compile(script, '<protected history selector>', 'exec'), {})
             except SystemExit as error:
                 self.assertEqual(error.code, 0)
-        self.assertEqual(refusals.read_text(), '')
+        if refusal:
+            self.assertIn(refusal, refusals.read_text())
+        else:
+            self.assertEqual(refusals.read_text(), '')
         return history / 'known-runs.json'
 
     def test_cancelled_newest_shard_uses_three_whole_controls_per_step(self):
@@ -262,13 +270,44 @@ class StepControlsCase(unittest.TestCase):
         with self.assertRaisesRegex(CONTROLLER.Refused, 'original summary digest differs'):
             self.known(path)
 
-    def test_cancelled_run_without_combined_receipt_is_named_and_older_controls_fill_it(self):
+    def test_failed_run_without_combined_receipt_is_named_and_older_controls_fill_it(self):
         path = self.collect([self.bundle(i)[0] for i in range(1, 5)], omit_combined=(1,))
         manifest = json.loads(path.read_text())
         self.assertEqual(manifest['step_runs'], {name: [2, 3, 4] for name in self.required})
         self.assertEqual(manifest['dropped'][0]['id'], 1)
         self.assertEqual(manifest['dropped'][0]['why'], 'combined receipt absent; no whole steps proved')
         self.assertEqual([row['run_id'] for row in self.known(path)[0]], [2, 3, 4])
+
+    def omit_first_shard_from_receipt(self, folder):
+        # The shard upload exists but the aggregate was built without it.
+        summary_path = folder / 'release-check/summary.json'
+        summary = json.loads(summary_path.read_text())
+        del summary['steps'][0], summary['combined_from'][0]
+        summary_path.write_text(json.dumps(summary))
+        provenance_path = folder / 'release-check/provenance.json'
+        provenance = json.loads(provenance_path.read_text())
+        del provenance['shards'][0]
+        provenance_path.write_text(json.dumps(provenance))
+
+    def test_cancelled_history_with_extra_shard_uses_older_controls(self):
+        folders = [self.bundle(i)[0] for i in range(1, 5)]
+        self.omit_first_shard_from_receipt(folders[0])
+        path = self.collect(folders, first_run_state=('completed', 'cancelled'))
+        manifest = json.loads(path.read_text())
+        self.assertEqual([row['id'] for row in manifest['dropped']], [1])
+        self.assertEqual(manifest['dropped'][0]['conclusion'], 'cancelled')
+        self.assertNotIn(1, self.listed_runs)
+        self.assertEqual(manifest['step_runs'], {name: [2, 3, 4] for name in self.required})
+        self.assertEqual(manifest['browser_window_runs'], {'native-reader': [2, 3, 4]})
+        known, _ = self.known(path)
+        self.assertEqual([row['run_id'] for row in known], [2, 3, 4])
+        self.assertTrue(CONTROLLER.compare_failures([known[0]], known)['passed'])
+
+    def test_completed_history_with_same_extra_shard_refuses(self):
+        folders = [self.bundle(i)[0] for i in range(1, 5)]
+        self.omit_first_shard_from_receipt(folders[0])
+        path = self.collect(folders, refusal="run 1's combined receipt could not be checked: missing or extra downloaded shard")
+        self.assertFalse(path.exists())
 
 
 class BaseBlindMode1124Case(unittest.TestCase):
