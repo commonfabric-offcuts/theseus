@@ -275,11 +275,13 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .rail-hotkey-guide{font-size:.75rem;line-height:1.5}
 @media(pointer:coarse){.message-menu-list .rail-hotkey-chips>button{min-height:44px}}
 
-.open-dossiers-count{display:inline-flex;align-items:center;vertical-align:baseline;margin-inline-start:.3rem;
-  min-height:0;padding:.08rem .3rem;border:1px solid transparent;border-radius:.35rem;background:transparent;color:var(--muted);
+.open-dossiers-count{position:relative;display:inline-flex;align-items:center;vertical-align:baseline;margin-inline-start:.3rem;
+  min-height:0;padding:.05rem .35rem;border:1px solid transparent;border-radius:.35rem;background:transparent;color:var(--muted);
   font-size:.82rem;font-weight:550;line-height:1.3}
-.open-dossiers-count:hover{background:var(--row-hover);border-color:var(--muted)}
-.open-dossiers-count[aria-expanded=true],.open-dossiers-count:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.open-dossiers-count::after{content:"";position:absolute;z-index:1;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+  inline-size:max(44px,calc(100% + 12px));block-size:max(44px,calc(100% + 20px))}
+@media(hover:hover){.open-dossiers-count:hover{background:var(--row-hover);border-color:var(--muted)}}
+.open-dossiers-count[aria-expanded=true],.open-dossiers-count:focus-visible{outline:2px solid var(--focus);outline-offset:0}
 .open-dossiers-popup{position:fixed;margin:0;right:auto;bottom:auto;box-sizing:border-box;width:min(21rem,calc(100vw - 16px));
   height:fit-content;max-height:calc(100dvh - 16px);padding:.65rem;border:1px solid var(--line);border-radius:.65rem;background:var(--panel);color:var(--ink);
   box-shadow:0 .35rem 1rem color-mix(in srgb,var(--ink) 16%,transparent);z-index:19}
@@ -379,8 +381,7 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   .open-dossiers-popup{inset:auto 0 0;width:100%;max-width:100%;border-radius:.9rem .9rem 0 0;padding:.8rem .9rem max(.8rem,env(safe-area-inset-bottom))}
 }
 @media(max-width:760px),(pointer:coarse){
-  .open-dossiers-count,.open-dossier-row,.open-dossier-more,.open-dossiers-below,.open-dossier-back{min-height:44px}
-  .open-dossiers-count{min-width:44px;justify-content:center}
+  .open-dossier-row,.open-dossier-more,.open-dossiers-below,.open-dossier-back{min-height:44px}
 }
 
 /* ---- The things rail, in the outcome page's grammar (designer, Redesign right siderail) ----
