@@ -202,7 +202,59 @@ class FakeCheckout(unittest.TestCase):
 
 
 class ReleaseCheckRuns(FakeCheckout):
+    def test_the_harness_loads_only_tools_from_its_checkout(self):
+        commit_files(self.root, {"aim_next/host_work.py": "# Product source changed\n"})
+        event_path = Path(self.tmp.name) / "event.json"
+        event_path.write_text(json.dumps({"pull_request": {"base": {"sha": self.commit}}}))
+        trace = """
+import runpy
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+repo, checkout, out, python, node = sys.argv[1:]
+repo = Path(repo).resolve()
+tools = repo / "tools"
+product_modules = set()
+
+def record_module(frame, event, arg):
+    if event == "call" and frame.f_code.co_name == "<module>":
+        filename = Path(frame.f_code.co_filename)
+        if filename.is_absolute():
+            source = filename.resolve()
+            if source.is_relative_to(repo) and not source.is_relative_to(tools):
+                product_modules.add(str(source.relative_to(repo)))
+
+sys.setprofile(record_module)
+try:
+    harness = runpy.run_path(str(tools / "release_check.py"))
+    check = harness["check"]
+    with patch.dict(check.__globals__, {"world_writable_ancestor": lambda _: None}):
+        summary = check(Path(checkout), Path(out), "/x" + harness["CHROME_SUFFIX"],
+                        python, node, only=["node-units"], quarantine_at="event")
+finally:
+    sys.setprofile(None)
+if not summary["passed"]:
+    raise SystemExit("The harness did not complete the fixture step")
+if "refused" in summary["quarantine"]:
+    raise SystemExit("The harness could not read the fixture's event base")
+if product_modules:
+    raise SystemExit("The harness executed product modules: " + ", ".join(sorted(product_modules)))
+if any(Path(path).resolve() == repo for path in sys.path):
+    raise SystemExit("The candidate root is on the harness import path")
+"""
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", trace, str(ROOT), str(self.root),
+             str(self.out), self.python, self.node],
+            env=dict(os.environ, THESEUS_LOCK_DIR=str(Path(self.tmp.name) / "locks"),
+                     GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=str(event_path)),
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_direct_release_check_routes_test_children_to_owned_temp(self):
+        from tools import release_check_host
+
         scratch = Path(self.tmp.name)
         owned = scratch / "owned"
         inherited = scratch / "inherited"
@@ -219,7 +271,7 @@ else:
                    TMPDIR=str(inherited), TMP=str(inherited), TEMP=str(inherited))
         env.pop("THESEUS_INSTANCE", None)
         with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(host_work, "TEST_TEMP", owned), \
+                mock.patch.object(release_check_host, "TEST_TEMP", owned), \
                 mock.patch.object(release_check, "REPO", self.root), \
                 mock.patch.object(release_check, "chrome_path", return_value="/x" + release_check.CHROME_SUFFIX), \
                 mock.patch.object(release_check, "playwright_path", return_value="/stub/playwright-core"), \
@@ -1187,6 +1239,27 @@ class Parsers(unittest.TestCase):
 
 
 class Environment(unittest.TestCase):
+    def test_producer_and_runtime_use_the_same_host_leases_and_environment(self):
+        from tools import release_check_host
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inherited = {"THESEUS_LOCK_DIR": str(root / "locks"), "TMPDIR": str(root / "inherited"),
+                         "TMP": "inherited TMP", "TEMP": "inherited TEMP", "KEEP": "unchanged"}
+            with mock.patch.dict(os.environ, inherited, clear=True), \
+                    mock.patch.object(host_work, "TEST_TEMP", root / "owned"), \
+                    mock.patch.object(release_check_host, "TEST_TEMP", root / "owned"):
+                with host_work.comparison() as runtime_lock, release_check_host.comparison() as producer_lock:
+                    self.assertTrue(os.path.samestat(os.fstat(runtime_lock), os.fstat(producer_lock)))
+                for instance in (None, str(root / "instance")):
+                    with self.subTest(instance=instance):
+                        if instance is not None:
+                            os.environ["THESEUS_INSTANCE"] = instance
+                        with host_work.test_environment() as (runtime_env, (runtime_fd,)), \
+                                release_check_host.test_environment() as (producer_env, (producer_fd,)):
+                            self.assertEqual(json.dumps(producer_env), json.dumps(runtime_env))
+                            self.assertTrue(os.path.samestat(os.fstat(runtime_fd), os.fstat(producer_fd)))
+
     def test_world_writable_ancestor(self):
         modes = {"/a/b/c": 0o40755, "/a/b": 0o40777, "/a": 0o40755, "/": 0o40755}
         fake = lambda path: os.stat_result((modes[path],) + (0,) * 9)

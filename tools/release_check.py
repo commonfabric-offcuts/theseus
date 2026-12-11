@@ -25,6 +25,7 @@ import collections
 from contextlib import ExitStack
 import datetime
 from functools import partial
+from importlib import util as import_util
 import json
 import os
 from pathlib import Path
@@ -36,10 +37,14 @@ import sys
 import tempfile
 import time
 
-if __package__ in (None, ""):
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 REPO = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    # Resolve producer helpers without exposing candidate product paths to imports.
+    tools_spec = import_util.spec_from_file_location("tools", REPO / "tools" / "__init__.py")
+    tools_package = import_util.module_from_spec(tools_spec)
+    sys.modules["tools"] = tools_package
+    tools_spec.loader.exec_module(tools_package)
+
 PYTHON = "/usr/bin/python3"
 CHROME_SUFFIX = "/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
 # Where the test harnesses' Chrome for Testing is kept; used when neither
@@ -755,11 +760,11 @@ def check(root, out, chrome, python, node, playwright=None, repeats=1, only=None
     tools = tools_of(root, chrome, python, node)
     reporter = Reporter(report[0], report[1], report[2], commit) if report else None
     # Historical policy reads import the step definitions from a tools-only archive.
-    from aim_next import host_work
+    from tools import release_check_host
 
-    with host_work.comparison(), ExitStack() as resources:
+    with release_check_host.comparison(), ExitStack() as resources:
         try:
-            test_env, descriptors = resources.enter_context(host_work.test_environment())
+            test_env, descriptors = resources.enter_context(release_check_host.test_environment())
         except (OSError, ValueError) as error:
             raise Refused("cannot prepare owned test temp space: %s" % error) from error
         run = partial(run_step, test_env=test_env, pass_fds=descriptors)
