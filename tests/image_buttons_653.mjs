@@ -15,7 +15,11 @@ export async function imageButtons653({ check, page, press, picture, close, cont
   for (const name of files) inputs[name] = sha(await readFile(path.join(root,name)));
   const topic = 'item653-' + engine, note = topic + '-page';
   await control({ method:'navigation_topics',topics:[{id:topic,title:'Item 653 images'}] });
-  const message = (await control({method:'agent_message',operation_id:topic,topic_id:topic,join:true,source:'topic',body:'Image source keeps its exact words.',attachments:[{name:'screen.png',png:[480,240]}]})).result.message_id;
+  const message = (await control({
+    method: 'agent_message', operation_id: topic, topic_id: topic, join: true, source: 'topic',
+    divergence_reason: 'Use an independent message as the image source.',
+    body: 'Image source keeps its exact words.', attachments: [{ name: 'screen.png', png: [480, 240] }],
+  })).result.message_id;
   assert.equal((await control({method:'outcome_reference',operation_id:note,item_id:note,title:'Item 653 Notebook',body:`## Picture\nWords stay here.\n![screen.png](attachment:${note}-media-0)\n\n## Missing\n![missing.png](attachment:missing-653)`,attachments:[{name:'screen.png',png:[480,240]}]})).status,'committed');
   const shapes = ['phone-320','phone-375','phone-390','stacked'];
   const surfaces = [
