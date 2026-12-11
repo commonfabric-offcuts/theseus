@@ -373,6 +373,7 @@ export class RecoveryCleanup {
         target: { topic_id: context.topicId }, expected,
         args: { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId } };
       if (item.design) prepareEnvelope.args.design = item.design;
+      if (item.agentPageAddressee) prepareEnvelope.args.agent_page_addressee = item.agentPageAddressee;
       if (visibleItem) {
         expected.reply_through = item.snapshot.reply_through;
         if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;
