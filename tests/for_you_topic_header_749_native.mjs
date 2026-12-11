@@ -61,6 +61,10 @@ async function checkDismissedWait({ label, page, fixture, origin, phone }) {
   const tally = number => panel.locator(phone ? '#for-you-sheet-title' : '.floating-window-name').filter({
     hasText: new RegExp(`^For you · ${number}$`),
   }).waitFor();
+  const railFilter = page.locator('#outline-only-waiting');
+  const railTally = number => railFilter.locator('.n').filter({
+    hasText: new RegExp(`^${number}$`),
+  }).waitFor({ state: 'attached' });
 
   await waiting(4);
   if (recovered) await recovered;
@@ -87,12 +91,15 @@ async function checkDismissedWait({ label, page, fixture, origin, phone }) {
   await page.screenshot({ path: join(output, label + '-still-needed.png') });
   await row(checking).waitFor({ state: 'detached' });
 
+  await railTally(3);
+  await page.screenshot({ path: join(output, label + '-before-dismissal.png') });
   const hide = row(preview).locator('button.for-you-dismiss');
   assert.equal(await hide.getAttribute('aria-label'), 'Hide this dossier until its cover changes');
   await activate(hide);
   await row(preview).waitFor({ state: 'detached' });
   await waiting(2);
   await tally(2);
+  await railTally(3);
   assert.equal(await panel.getByText(feedback, { exact: false }).count(), 0);
   await panel.getByText('Checking · 1', { exact: true }).waitFor();
   await page.screenshot({ path: join(output, label + '-dismissed.png') });
@@ -103,7 +110,7 @@ async function checkDismissedWait({ label, page, fixture, origin, phone }) {
   await tally(3);
   assert.deepEqual(firstCardBeforeRefresh, phone ? [true, true] : [true]);
   await page.screenshot({ path: join(output, label + '.png') });
-  return { label, broaderThanFirstDossierPage: true, totals: [4, 3, 2, 3], firstCardBeforeRefresh: true,
+  return { label, broaderThanFirstDossierPage: true, totals: [4, 3, 2, 3], railBeforeAndAfterDismissal: [3, 3], firstCardBeforeRefresh: true,
     openedRetained: true, poppedRetained: !phone, checkingListed: true, refreshRetried: phone };
 }
 
