@@ -1052,6 +1052,8 @@ MESSAGE_READS = {
                            "so it never folds a whisper the reader is outside; the reader's own starred messages of a topic, under "
                            "VISIBLE, which keep a dossier above More for them (item 635); and the root of the dossier their star brings "
                            "back, found by the same walk, read only to record their Bring back, never shown; the reader's own places (item 550) under VISIBLE; and the source dossier first message; the scoped stars canonical-root SELECT reads the first message and attachment names only after StackRoots.root walks ancestry checked by visible(), within the readable topic; the outcome owner of a cleared cover with pending refresh, by the exact already-visible message id passed to current_acts (no message content or wider scan); source-topic clock lookup reads only the already admitted root topic ID; the bounded newest-visible candidate probe is under VISIBLE and certifies both maxima through visible ancestry or keeps the exact MEMBERS aggregate", 38),
+    "aim_next/message_design.py": ("the opening's reply and addressees, after _editable checks visibility, "
+                                     "authorship and an open outcome; private messages are refused before writing", 1),
     "aim_next/message_links.py": ("publication and backfill derive rows internally. The link page and same-URL lookup "
                                     "both admit only VISIBLE messages within the readable topic.", 4),
     "aim_next/reply_passages.py": ("immutable reply-basis receipt lookup by message author/operation; source and topic reads "

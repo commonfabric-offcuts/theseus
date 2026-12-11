@@ -651,7 +651,11 @@ function foldCueLayout(doc) {
         }
         const box = header.getBoundingClientRect();
         const left = box.left + (box.width - Number(drawn.foldGlyph.getAttribute('width'))) / 2;
-        words.selectNodeContents(header);
+        const update = header.querySelector(':scope > .message-update:not([hidden])');
+        if (update && header.firstElementChild && update.getBoundingClientRect().top >= header.firstElementChild.getBoundingClientRect().bottom - 1) {
+          words.setStart(header, 0);
+          words.setEndBefore(update);
+        } else words.selectNodeContents(header);
         const clear = box.width > 0 && [...words.getClientRects()].every(rect => rect.width === 0 || rect.right <= left - 12);
         changes.push([drawn.foldGlyph, clear]);
       }

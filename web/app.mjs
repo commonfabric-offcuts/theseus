@@ -9,7 +9,8 @@ const appStarted = globalThis.performance?.now() ?? 0;
 const beginTiming = kind => timingCall(actionTimings, 'begin', kind);
 import { paintPendingSends, pendingSendVisual, pendingSendReplyTo, pendingSendOf, adoptPendingSend, reconcilePlacedSend, clearPendingSends, hasPendingSendCards, keepPendingSendPlace } from './pending-sends.mjs';
 import { paintAnswerLinks, paintCardWords, cardWordOptions } from './message-card-content.mjs';
-import { paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
+import { clearDesignedCard, paintDesignedCard, placeDesignedCard } from './designed-card.mjs';
+import { openCardRedesign } from './card-redesign.mjs';
 import { paintReleaseCard, deferReleaseCard } from './release-card.mjs';
 import { MessageChanges } from './message-changes.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -138,7 +139,7 @@ import { MeasurementsPage, OutcomeTargets, paintTopicTarget } from './targets.mj
 import { ToolPage, OutcomeTools, ToolsRail, TopicTools } from './skills.mjs';
 import { openDossierMove } from './dossier-move.mjs';
 import { MovedDossiers } from './moved-dossiers.mjs';
-import { MessageMenu, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
+import { MessageMenu, barMoreMenuItems, openMessageMenu, sayOn, copyText, copyLinkWithNotice, COPY_REFUSED } from './message-menu.mjs';
 import { openDossierTagPicker, railTagRowSelector } from './dossier-tag-picker.mjs';
 import { RailMenuCommands } from './rail-menu-commands.mjs';
 import { openNotebookMenu, notebookReaderMenuItems } from './notebook-menu.mjs';
@@ -177,7 +178,7 @@ import { clipboardSelection, clipboardWords, copyWordsChoice, hasClipboardWords,
 import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
-import { drawnRevision, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
+import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
 import { TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
@@ -3051,8 +3052,15 @@ function exchangePlaceholder(item) {
 
 function paintFeedDesign(card, item) {
   if (bootstrap.actor_kind !== 'human' || (!item.design && !card.hasAttribute('data-designed'))) return;
-  const drawn = paintDesignedCard(card, item, {
-    title: item.acts?.name?.text || messagePreview(item) || 'Dossier',
+  const preview = item.preview && card.dataset.whole === 'shown'
+    ? card.querySelector(':scope > .message-preview') : null;
+  const whole = preview && drawnText(preview);
+  const presented = typeof whole === 'string'
+    ? { ...item, body: whole, revision: drawnRevision(preview), preview: false } : item;
+  const name = item.acts?.name?.text;
+  const drawn = paintDesignedCard(card, presented, {
+    title: name || messagePreview(presented) || 'Dossier',
+    titleFromWords: !name,
     author: displayActor(item.author_id),
     loadImage: cardImageBytes(item.id),
     loadPlain: () => run(() => {
@@ -3064,6 +3072,79 @@ function paintFeedDesign(card, item) {
     }),
   });
   if (drawn) bindCardImageMenus(card, item);
+}
+
+const confirmedReaderDesignItems = new WeakMap();
+
+function readableDesignRoot(source) {
+  return bootstrap.actor_kind === 'human' && source?.source_ref?.kind === 'message' &&
+    source.dossier?.root_id === source.source_ref.id && !source.withheld &&
+    !source.removal && !source.withdrawal && !source.whisper && !source.reply_to;
+}
+
+function matchingDesignItem(source, item) {
+  const id = source.source_ref.id;
+  return item?.id === id && item.topic_id === source.topic_id &&
+    item.stack_position?.root_id === id && !item.stack_position.trashed &&
+    revisionOf(item) === revisionOf(source) &&
+    !item.withheld && !item.removal && !item.withdrawal && !item.whisper;
+}
+
+function paintReaderDesign(host, source) {
+  if (!readableDesignRoot(source)) return clearDesignedCard(host);
+  const id = source.source_ref.id;
+  const displayed = feedMessages().get(id);
+  const loaded = confirmedReaderDesignItems.get(source)?.item;
+  const item = matchingDesignItem(source, displayed) ? displayed :
+    matchingDesignItem(source, loaded) ? loaded : null;
+  const design = Object.hasOwn(source, 'design') ? source.design : item?.design;
+  if (!design) return clearDesignedCard(host);
+  const name = item ? item.stack_position.name?.text : source.dossier?.name?.text;
+  return paintDesignedCard(host, { ...source, id, design }, {
+    reader: true,
+    title: name || messagePreview(source) || 'Dossier',
+    titleFromWords: !name,
+    author: displayActor(source.author) ?? '',
+    loadImage: cardImageBytes(id),
+  });
+}
+
+async function readReaderDesign(host, source, presentation) {
+  if (!readableDesignRoot(source) || Object.hasOwn(source, 'design')) return;
+  const id = source.source_ref.id, revision = revisionOf(source);
+  if (matchingDesignItem(source, feedMessages().get(id))) return;
+  const previous = confirmedReaderDesignItems.get(source);
+  if (previous?.revision === revision && previous.presentation === presentation) return;
+  // Paint the ordinary authorized source first. This bounded read supplies only
+  // the optional design for the same opening in the still-current Reader.
+  const current = () => !retired && !shell.peopleFenced && !authorityReviewPending() &&
+    reader.dialog.open && !reader.card && !reader.editing && !reader.pendingSource &&
+    reader.source === source && revisionOf(source) === revision && reader.presentation === presentation && registry.isCurrent(presentation) &&
+    !presentation.sourceUnavailable && !presentation.availabilityUnconfirmed;
+  if (!current()) return;
+  const request = { revision, presentation, item: null };
+  confirmedReaderDesignItems.set(source, request);
+  try {
+    const answer = checkedView(await api.view('topic_messages',
+      { topic_id: source.topic_id, message_ids: [id] }, { readClass: 'background', whileBusy: current }), bootstrap.instance_id);
+    const item = answer.items?.[0];
+    if (!current() || answer.items?.length !== 1 || !matchingDesignItem(source, item)) return;
+    request.item = item;
+    request.paint = () => {
+      if (!current()) {
+        request.paint = null;
+        return;
+      }
+      const selection = document.getSelection();
+      if (selection && !selection.isCollapsed &&
+          (host.contains(selection.anchorNode) || host.contains(selection.focusNode))) return;
+      request.paint = null;
+      paintReaderDesign(host, source);
+    };
+    request.paint();
+  } catch {
+    // The authorized plain message stays available if the optional read is refused.
+  }
 }
 
 function paintMessageEntry(entry, item, messages) {
@@ -3078,6 +3159,14 @@ function paintMessageEntry(entry, item, messages) {
 
 function paintViews(kind, reactionId = null) {
   if (kind === 'reactions' && reactionId !== null) { paintThumbMessage(reactionId, false); return; }
+  if (kind === 'message_design') {
+    const id = reactionId;
+    if (pressHold.down) { pressHold.after('design:' + id, () => paintViews(kind, id)); return; }
+    const item = feedMessages().get(id), entry = messageEntries.get(id);
+    const card = entry && cardIn(entry);
+    if (item && card) keepListAnchor(() => paintFeedDesign(card, item));
+    return;
+  }
   if (questionStates) for (const item of feedMessages().values()) questionStates.of(item);
   // Notebook pages remain admitted in TopicViews for reads and links. Their
   // visible list belongs to the right rail, so a memory update moves no feed.
@@ -5325,14 +5414,12 @@ function openMessageMore(item, more, floating = null) {
   clearVisitNew(item.id);
   const copy = menu?.copyChoice?.(item, { say: more });
   const choices = messageMenuItems(item, more, more, copy ? [copy] : []);
-  const overflow = more === menu?.buttons?.more ? menu.barFit?.overflow ?? [] : [];
-  const overflowKeys = overflow.map(name => name === 'update' ? 'Ask for update' : 'keep-dossier');
-  const leading = overflowKeys.flatMap(key => {
-    const choice = choices.find(each => each.key === key);
-    return choice ? [{ ...choice, toolbarOverflow: true }] : [];
+  const fromBar = more === menu?.buttons?.more;
+  const items = barMoreMenuItems(choices, {
+    fromBar,
+    overflow: menu?.barFit?.overflow ?? [],
+    keepShown: Boolean(menu?.barActions?.keep && !menu?.buttons?.keep?.hidden),
   });
-  const items = [...leading, ...choices.filter(choice =>
-    choice.key !== 'Ask for update' && !overflowKeys.includes(choice.key))];
   if (floating?.folded && !topic.archived && !outcomeReached) {
     const choice = floating.cover ? coverUpdateMenuItem(document, floating.cover)
       : updateMenuItem(document, item, updateContext(item.topic_id));
@@ -5391,6 +5478,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   }
   const edit = messageEditChoice(item, anchor, { rights, inReader, remote });
   if (edit) items.push(edit);
+  if (!inReader && !remote && anchor && canManageCardDesign(item, rights)) items.push(...cardDesignChoices(item, anchor));
   if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
     const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
     items.push(
@@ -5433,6 +5521,122 @@ function messageEditChoice(item, anchor, { rights = editRights(), inReader = fal
       return editMessage(item.id, inReader ? anchor : editOpener(item, anchor));
     }) };
 }
+
+const designWrites = new Map();
+const designWriteKey = id => JSON.stringify([bootstrap.instance_id, bootstrap.actor, id]);
+function designAuthority() {
+  const { authority_id, authority_epoch } = registry?.runtime.current ?? bootstrap.authority;
+  return { authority_id, authority_epoch };
+}
+function canManageCardDesign(item, rights = editRights()) {
+  return item?.topic_id === topic?.id && Number.isSafeInteger(item?.design_revision) &&
+    item.design_revision > 0 && item.stack_position?.root_id === item.id && mayEdit(item, rights);
+}
+const canRedesign = item => canManageCardDesign(item) && Boolean(item.design);
+
+function cardDesignChoices(item, anchor) {
+  const current = () => feedMessages().get(item.id);
+  const pending = designWrites.get(designWriteKey(item.id));
+  if (pending) return [{ label: 'Retry design change', glyph: 'pencil',
+    act: () => run(() => changeCardDesign(item, pending.envelope.args.design)) }];
+  if (!item.design) return [];
+  const removalSource = { ...item };
+  return [
+    { label: 'Redesign…', glyph: 'pencil', act: () => run(async () => {
+      const shown = current(), page = shell.page;
+      if (!canRedesign(shown) || document.querySelector('.card-redesign[open]')) return;
+      let copy = { ...shown, attachments: shown.attachments ?? [] };
+      if (shown.preview) {
+        const full = checkedView(await api.view('source', { source_ref: { kind: 'message', id: shown.id } },
+          { readClass: 'foreground' }), bootstrap.instance_id);
+        if (full.source_ref?.kind !== 'message' || full.source_ref.id !== shown.id || full.topic_id !== shown.topic_id ||
+            full.removal || full.withdrawal || full.withheld || typeof full.body !== 'string')
+          throw Error('The full message could not be read.');
+        if (revisionOf(full) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
+        copy = { ...copy, body: full.body, attachments: full.attachments ?? copy.attachments, preview: false };
+      }
+      const latest = current();
+      if (page !== shell.page || !canRedesign(latest) || latest.design_revision !== copy.design_revision ||
+          document.querySelector('.card-redesign[open]')) return;
+      if (revisionOf(latest) !== revisionOf(copy)) throw Error('The words changed. Open the card menu again.');
+      const name = shown.acts?.name?.text;
+      // Feed freshness can advance its design revision while this picker is open.
+      openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
+        title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
+        design => changeCardDesign(copy, design));
+    }) },
+    { label: 'Remove design', glyph: 'pencil', act: () => run(() => changeCardDesign(removalSource, null)) },
+  ];
+}
+
+async function changeCardDesign(item, design) {
+  const id = item.id, key = designWriteKey(id), client = api;
+  let write = designWrites.get(key);
+  const retry = Boolean(write);
+  if (!write) {
+    const current = feedMessages().get(id);
+    if (!canRedesign(current) || current.design_revision !== item.design_revision)
+      throw Error('The design changed. Open the card menu again.');
+    if (design && revisionOf(current) !== revisionOf(item)) throw Error('The words changed. Open the card menu again.');
+    const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+      kind: 'message.design', target: { message_id: id }, args: { design },
+      expected: { design_revision: item.design_revision, authority: designAuthority() } };
+    write = { envelope, wordRevision: design ? revisionOf(item) : null, busy: false };
+    designWrites.set(key, write);
+  }
+  const { envelope } = write;
+  const sameSession = () => api === client && key === designWriteKey(id);
+  const sameAuthority = () => sameSession() && same(envelope.expected.authority, designAuthority());
+  const visibleWordRevision = () => {
+    const shown = topic?.id === item.topic_id && feedMessages().get(id);
+    return shown ? revisionOf(shown) : null;
+  };
+  const current = () => sameAuthority() && (write.wordRevision === null || visibleWordRevision() === write.wordRevision);
+  if (!same(envelope.args.design, design)) throw Error('The earlier design change is unconfirmed. Retry it from the card menu.');
+  if (write.busy) throw Error('The design change is still saving.');
+  write.busy = true;
+  const deadline = new Deadline(8000, 'The design change was not confirmed. Retry it from the card menu.');
+  try {
+    let receipt;
+    if (retry) {
+      receipt = checkedView(await deadline.bound(client.view('operation', { operation_id: envelope.operation_id },
+        { readClass: 'foreground', signal: deadline.signal })), envelope.instance_id);
+      if (receipt.operation_id !== envelope.operation_id) throw Error('The design change is still unconfirmed.');
+      if (receipt.status === 'unknown' && receipt.recorded === false) {
+        if (!current()) {
+          if (!sameSession()) throw Error('The session changed while checking the design change.');
+          if (sameAuthority() && visibleWordRevision() === null)
+            throw Error('Open the original card to retry the design change.');
+          designWrites.delete(key);
+          if (sameAuthority()) throw Error('The words changed. Open the card menu again.');
+          throw Error('The earlier design change was not recorded. Open the card menu to start again.');
+        }
+        receipt = null;
+      }
+    }
+    receipt ??= await deadline.bound(client.command(envelope, { whileBusy: current, signal: deadline.signal }));
+    if (receipt?.operation_id !== envelope.operation_id || receipt.instance_id !== envelope.instance_id ||
+        receipt.kind !== envelope.kind) throw Error('The design change was unconfirmed. Retry it from the card menu.');
+    if (receipt.status === 'rejected') {
+      designWrites.delete(key);
+      if (receipt.error?.code === 'REVISION_CONFLICT') {
+        freshness?.invalidate('design:' + id, envelope.expected.design_revision + 1);
+        freshness?.request();
+      }
+      throw Error(receipt.error?.message || 'The design change was refused.');
+    }
+    const revision = receipt.result?.design_revision;
+    if (receipt.status !== 'committed' || receipt.result?.message_id !== id ||
+        !Number.isSafeInteger(revision) || revision !== envelope.expected.design_revision + 1)
+      throw Error('The design change was unconfirmed. Retry it from the card menu.');
+    designWrites.delete(key);
+    if (topic?.id === item.topic_id && key === designWriteKey(id)) {
+      freshness?.invalidate('design:' + id, revision);
+      freshness?.request();
+    }
+  } finally { write.busy = false; }
+}
+
 async function readDossierTagNames(workspaceId, id, prefix) {
   return checkedView(await api.view('dossier_tag_names', {
     workspace_id: workspaceId, message_id: id, prefix,
@@ -8130,6 +8334,7 @@ async function initialize() {
   const imageBytes = async item => (await api.media(bootstrap.instance_id, item.attachment, item.source_ref)).blob;
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
+    designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -8150,7 +8355,9 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, p, replyArchiveConfirmed) => registry.send(editor, { presentation: p, stay: true, replyArchiveConfirmed, timing: beginTiming('send') }),
+    send: (editor, p, replyArchiveConfirmed, design) => registry.send(editor, {
+      presentation: p, stay: true, replyArchiveConfirmed, design, timing: beginTiming('send'),
+    }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
       if (item.sourceRef?.kind === 'topic') {
@@ -8182,6 +8389,9 @@ async function initialize() {
   });
   questionStates = new QuestionStates(topic.id); configureQuestionStates(questionStates);
   reader = new Reader({
+    paintDesign: (host, source) => paintReaderDesign(host, source),
+    readDesign: (host, source, presentation) => readReaderDesign(host, source, presentation),
+    paintPendingDesign: source => confirmedReaderDesignItems.get(source)?.paint?.(),
     images: topicImages, imageBytes, pageImage, notebookPictureMenu, displayRules, editableSource: editableReaderSource,
     cancelOpen: () => registry.cancelOpen(),
     noticeSurface: placeUpdateStatus,
@@ -8473,7 +8683,10 @@ async function initialize() {
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
-  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => paintCardAuthor(card.querySelector(':scope > .message-author'), item),
+  cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => {
+      paintCardAuthor(card.querySelector(':scope > .message-author'), item);
+      if (card.dataset?.designed) paintFeedDesign(card, item);
+    },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
@@ -10644,6 +10857,10 @@ async function openForYouWindow() {
     nameOf: displayActor, colorOf: colorShown, notice: status,
     dismissed: shell.forYouDismissals.items,
     read: (args, signal, foreground, owns) => read('for_you', args, signal, foreground, owns),
+    readSource: (id, signal, owns) => read('source', { source_ref: { kind: 'message', id } }, signal, false, owns),
+    watchSourceChanges: changed => shell.follow({
+      messageEdited: changed, filesChanged: id => { if (id === null) changed(null); },
+    }),
     boundary: () => {
       const inline = $('inline-composer'), column = $('messages');
       const box = inline.getBoundingClientRect();
