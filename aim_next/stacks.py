@@ -610,8 +610,9 @@ def dossier_members(seed, *, carried=()):
 MEMBERS = dossier_members("SELECT :root")
 
 
-# With m bound to a visible message, use the same recipient and reply rules as delivery.
-ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
+# A person's closed or archived dossier returns for a new visible message
+# from someone else that names them or answers one of their messages.
+ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND ("
                   "EXISTS (SELECT 1 FROM message_addressees a "
                   "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq) OR "
                   "EXISTS (SELECT 1 FROM messages parent WHERE parent.id=m.reply_to AND parent.author_id=:actor))")

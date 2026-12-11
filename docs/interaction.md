@@ -472,11 +472,13 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   row only flashes.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   Keep in Open dossiers is available in the dossier tools and on the
-  message hover bar, with or without a star. Back to feed on a kept row in
-  Open dossiers restores it. ⌘Z undoes the last action. In the Reader the archive button beside the star
-  is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
-  (item 378). Your own replies leave it there; a new reply from
-  someone else brings it back. Other messages still swipe to fold individually.
+  message hover bar, with or without a star. Press a kept row in Open dossiers
+  or swipe it left to return it to the feed. ⌘Z undoes the last action.
+  In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
+  (item 378). An Ask, mention, or reply directed to you brings a closed or
+  archived dossier back. General updates stay there and can mark the dossier
+  as new under the usual New rules. Other messages still swipe to fold
+  individually.
   In a topic, an archived dossier with any starred message stays listed
   under Open dossiers. Removing the last star moves it to Archived if it
   was kept there by the star alone.
