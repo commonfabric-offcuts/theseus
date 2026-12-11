@@ -249,8 +249,13 @@ export class ArchiveShelf {
     if (typeof view?.ResizeObserver === 'function') { this.watching = new view.ResizeObserver(this.recheck); this.watching.observe(things); }
     if (!this.wide && typeof view?.matchMedia === 'function') { this.wide = view.matchMedia('(min-width: 1181px)'); this.wide.addEventListener?.('change', this.recheck); }
     if (this.read && !this.panelWatching && typeof view?.MutationObserver === 'function') {
-      this.panelWatching = new view.MutationObserver(this.recheck);
+      this.panelWatching = new view.MutationObserver(changes => {
+        if (changes.some(change => change.attributeName === 'data-things-open')) this.recheck();
+        else if (this.flights.size) this.retarget();
+      });
       this.panelWatching.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-things-open'] });
+      const main = this.doc.getElementById('main');
+      if (main) this.panelWatching.observe(main, { attributes: true, attributeFilter: ['inert'] });
     }
   }
   setDossierCount(total, paint = true) {

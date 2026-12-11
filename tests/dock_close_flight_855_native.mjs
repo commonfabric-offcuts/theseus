@@ -98,14 +98,14 @@ try {
         await section.waitFor({ state: 'hidden' });
       };
       const ghost = page.locator('.shelf-ghost');
-      if (mode === 'covered' || mode === 'restored') {
-        let fail;
-        if (mode === 'restored') {
-          const held = new Promise(resolve => { fail = resolve; });
+      if (['covered', 'left-covered', 'inert', 'restored'].includes(mode)) {
+        let release;
+        if (mode !== 'covered') {
+          const held = new Promise(resolve => { release = resolve; });
           await page.route('**/api/command', async route => {
             if (!isClose(route.request())) return route.continue();
             await held;
-            return route.abort('connectionreset');
+            return mode === 'restored' ? route.abort('connectionreset') : route.continue();
           });
         }
         try {
@@ -114,8 +114,14 @@ try {
           if (mode === 'covered') {
             await destination.tap();
             await page.locator('html[data-things-open]').waitFor();
+          } else if (mode === 'left-covered') {
+            await page.locator('#rail-open').tap();
+            await page.locator('#main[inert]').waitFor({ state: 'attached' });
+          } else if (mode === 'inert') {
+            // Isolate coverage from the drawer's other layout events.
+            await page.locator('#main').evaluate(main => { main.inert = true; });
           } else {
-            fail();
+            release();
             await section.waitFor();
           }
           await ghost.waitFor({ state: 'hidden' });
@@ -126,7 +132,7 @@ try {
           results.push({ variant, interruption: mode, motion });
           continue;
         } finally {
-          fail?.();
+          release?.();
         }
       }
       await close();
