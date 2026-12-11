@@ -347,7 +347,7 @@ class ForYouCase(ReaderCase):
         notice, = self.release_rows()["items"]
         self.assertEqual(notice["release"], {"item": last, "number": 42, "items": [last, first, second]})
         self.assertEqual(notice["root_id"], root)
-        self.assertEqual(notice["wait"]["text"], "%d–%d are live in Release 42" % (last, second))
+        self.assertEqual(notice["wait"]["text"], "Live: items %d–%d" % (last, second))
         self.assertTrue(self.committed(self.acknowledge(last, 42))["changed"])
         self.assertEqual(self.release_rows()["items"], [])
         for item, release in ((first, 40), (second, 41), (last, 42)):

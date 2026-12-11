@@ -180,7 +180,7 @@ def release_notice_words(notice):
         return "%d is live in Release %d" % (items[0], notice["release"])
     numbers = ("%d–%d" % (items[0], items[-1]) if items[-1] - items[0] + 1 == len(items)
                else ", ".join(map(str, items)))
-    return "%s are live in Release %d" % (numbers, notice["release"])
+    return "Live: items " + numbers
 
 
 def acknowledge_release(store, db, actor, envelope):
