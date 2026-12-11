@@ -8,11 +8,13 @@
 // stop. A field painted on that box's background is clipped where its words
 // are and scrolls with them (background-attachment: local), as the Reader's
 // inline field is clipped and scrolled with the words it lies behind.
-export function clipBox(node, stop) {
+export function clipBox(node, stop, activeOnly = false) {
   if (!stop.contains(node) || node === stop) throw Error('clipBox: the words are not inside the box they are painted on');
   const win = stop.ownerDocument.defaultView;
   for (let box = node.parentElement; box !== stop; box = box.parentElement) {
     const style = win.getComputedStyle(box);
+    if (activeOnly && (style.overflowX === 'visible' || box.scrollWidth <= box.clientWidth) &&
+        (style.overflowY === 'visible' || box.scrollHeight <= box.clientHeight)) continue;
     if (style.overflowX !== 'visible' || style.overflowY !== 'visible') return box;
   }
   return stop;
@@ -35,12 +37,12 @@ const blockOf = node => {
 // and the box they show in (clipBox, below stop): what a field is painted
 // behind, and on. Elements a range holds whole give boxes of their own (a
 // paragraph's spans every line it has), so only characters are read.
-export function wordLines(range, stop) {
+export function wordLines(range, stop, activeClips = false) {
   const doc = range.startContainer.ownerDocument, common = range.commonAncestorContainer;
   const walk = doc.createTreeWalker(common.nodeType === 1 ? common : common.parentNode, 4), boxes = [];
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
     if (!range.intersectsNode(node) || !node.data.trim() || node.parentElement.closest('.md-table thead')) continue;
-    const part = doc.createRange(), box = clipBox(node, stop), block = blockOf(node);
+    const part = doc.createRange(), box = clipBox(node, stop, activeClips), block = blockOf(node);
     part.selectNodeContents(node);
     if (node === range.startContainer) part.setStart(node, range.startOffset);
     if (node === range.endContainer) part.setEnd(node, range.endOffset);
@@ -95,6 +97,11 @@ export function lineDistance(range, words, x, y) {
 
 function fieldBox(words) {
   return words.ownerDocument.defaultView.getComputedStyle(words).display === 'inline' ? words.parentElement : words;
+}
+
+function surfaceOf(words) {
+  if (words.matches('[data-designed-words]')) return words.parentElement;
+  return words.closest('.message-card,.dossier-cover,.notebook-reading-words,#source-body') ?? fieldBox(words);
 }
 
 // Round the edges of each layer to screen pixels before converting to the
@@ -184,14 +191,52 @@ function neighbouringInk(range, lines, edge) {
   return ink;
 }
 
+// Join touching lines before adding their four outside corners. A wrapped
+// passage then has one uninterrupted fill, with no joins at line boundaries.
+function roundedBands(layers, radius) {
+  const bands = [];
+  for (const layer of layers.sort((a, b) => a.y - b.y)) {
+    const previous = bands.at(-1);
+    if (previous?.x === layer.x && previous.width === layer.width && layer.y <= previous.y + previous.height) {
+      previous.height = Math.max(previous.height, layer.y + layer.height - previous.y);
+    } else bands.push(layer);
+  }
+  return bands.flatMap(({ x, y, width, height }) => {
+    const r = Math.min(radius, width / 2, height / 2);
+    const right = x + width - r, bottom = y + height - r;
+    // Solid layers meet the corners at their tangents. A pixel of overlap
+    // avoids a break when the browser rounds fractional background positions.
+    const overlap = Math.min(1, r / 2);
+    const straightTop = y + r - overlap, straightHeight = height - 2 * r + 2 * overlap;
+    return [
+      { x: x + r - overlap, y, width: width - 2 * r + 2 * overlap, height },
+      { x, y: straightTop, width: r, height: straightHeight },
+      { x: right, y: straightTop, width: r, height: straightHeight },
+      { x, y, width: r, height: r, corner: 'bottom right' },
+      { x: right, y, width: r, height: r, corner: 'bottom left' },
+      { x, y: bottom, width: r, height: r, corner: 'top right' },
+      { x: right, y: bottom, width: r, height: r, corner: 'top left' },
+    ].filter(layer => layer.width > 0 && layer.height > 0);
+  });
+}
+
 // Table and list rows have their own whole-row fill. Ordinary passages use
 // the actual line height on their surface, with touching edges on wraps.
 export function litFieldLayers(range, words) {
-  const boxes = new Map(), painted = [];
-  for (const line of wordLines(range, fieldBox(words))) {
+  const doc = words.ownerDocument, win = doc.defaultView;
+  const rem = parseFloat(win.getComputedStyle(doc.documentElement).fontSize);
+  const boxes = new Map(), painted = [], edges = new Map();
+  for (const line of wordLines(range, surfaceOf(words), true)) {
     if (line.block.closest('.light-table-row,.light-list-item,.md-list-passage.hover-quote')) continue;
     const rows = boxes.get(line.box) ?? [];
     const row = { ...rowBox(line, true), block: line.block }, previous = rows.at(-1);
+    if (!edges.has(line.box)) {
+      const box = line.box, left = box.getBoundingClientRect().left + box.clientLeft - box.scrollLeft;
+      edges.set(box, { left, right: left + box.scrollWidth });
+    }
+    const edge = edges.get(line.box);
+    row.left = Math.max(row.left - .3 * rem, edge.left);
+    row.right = Math.min(row.right + .3 * rem, edge.right);
     if (row.right <= row.left) continue;
     if (previous?.block === row.block && Math.abs(previous.bottom - row.top) < 2) {
       row.top = previous.bottom;
@@ -200,7 +245,7 @@ export function litFieldLayers(range, words) {
     boxes.set(line.box, rows);
     painted.push(row);
   }
-  return { layers: [...boxes].map(([box, rows]) => [box, fieldLayers(box, rows, 0)]),
+  return { layers: [...boxes].map(([box, rows]) => [box, roundedBands(fieldLayers(box, rows, 0), .2 * rem)]),
     ink: [...neighbouringInk(range, painted, 'start'), ...neighbouringInk(range, painted, 'end')] };
 }
 

@@ -74,8 +74,8 @@ export function passageAt(words, doc, x, y, target = doc.elementFromPoint?.(x, y
   return hit;
 }
 
-// A background image per line supplies the field on the same scrolling
-// box that holds the words. The range itself stays available for quoting.
+// Paint the line bands and their corners on the box that holds the words.
+// The range itself stays available for quoting.
 export function paintLitField(range, words, name) {
   const fill = 'var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)))';
   const painted = [], { layers: groups, ink } = litFieldLayers(range, words);
@@ -86,7 +86,9 @@ export function paintLitField(range, words, name) {
   }
   for (const [box, layers] of groups) {
     Object.assign(box.style, {
-      backgroundImage: layers.map(() => `linear-gradient(${fill},${fill})`).join(','),
+      backgroundImage: layers.map(({ corner, width }) => corner
+        ? `radial-gradient(circle at ${corner},${fill} ${Math.max(0, width - .75)}px,transparent ${width}px)`
+        : `linear-gradient(${fill},${fill})`).join(','),
       backgroundPosition: layers.map(layer => `${layer.x}px ${layer.y}px`).join(','),
       backgroundSize: layers.map(layer => `${layer.width}px ${layer.height}px`).join(','),
       backgroundRepeat: 'no-repeat', backgroundAttachment: 'local',

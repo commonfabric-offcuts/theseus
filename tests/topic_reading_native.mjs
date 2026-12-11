@@ -2888,9 +2888,9 @@ export async function readingChecks({ check, page, until, view, control, shot, f
   // mask), where its words and their field fade together.
   const shownLit = (p, id) => p.evaluate(`(c=>{const h=CSS.highlights.get('lit-passage'),range=h&&h.size?[...h][0]:null;if(!range||!c)return null;
     const o=c.getBoundingClientRect(),boxes=[];
-    const fade=2*parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const rem=parseFloat(getComputedStyle(document.documentElement).fontSize),fade=2*rem,bleed=.3*rem;
     const shows=n=>{let s={left:o.left,right:o.right,top:o.top,bottom:o.bottom},solid={...s};
-      for(let e=n.parentElement;e&&e!==c;e=e.parentElement){const st=getComputedStyle(e);if(st.overflowX==='visible'&&st.overflowY==='visible')continue;
+      for(let e=n.parentElement;e&&e!==c;e=e.parentElement){const st=getComputedStyle(e);if((st.overflowX==='visible'||e.scrollWidth<=e.clientWidth)&&(st.overflowY==='visible'||e.scrollHeight<=e.clientHeight))continue;
         const r=e.getBoundingClientRect(),l=r.left+e.clientLeft,t=r.top+e.clientTop,m=[st.maskImage,st.webkitMaskImage].some(v=>v&&v!=='none')?fade:0;
         s={left:Math.max(s.left,l),right:Math.min(s.right,l+e.clientWidth),top:Math.max(s.top,t),bottom:Math.min(s.bottom,t+e.clientHeight)};
         solid={left:Math.max(solid.left,l+m),right:Math.min(solid.right,l+e.clientWidth-m),top:Math.max(solid.top,t),bottom:Math.min(solid.bottom,t+e.clientHeight)}}
@@ -2902,8 +2902,8 @@ export async function readingChecks({ check, page, until, view, control, shot, f
       const bodyRow=block.closest('.light-table-row');
       if(bodyRow)block=bodyRow;
       const s=shows(n),w=block.getBoundingClientRect(),style=getComputedStyle(block);
-      const rowLeft=w.left+(bodyRow?0:block.clientLeft+parseFloat(style.paddingLeft));
-      const rowRight=bodyRow?w.right:w.left+block.clientLeft+block.clientWidth-parseFloat(style.paddingRight);
+      const rowLeft=w.left+(bodyRow?0:block.clientLeft+parseFloat(style.paddingLeft)-bleed);
+      const rowRight=bodyRow?w.right:w.left+block.clientLeft+block.clientWidth-parseFloat(style.paddingRight)+bleed;
       for(const b of r.getClientRects())if(b.width>2)boxes.push({left:b.left,right:b.right,top:b.top,bottom:b.bottom,rowLeft,rowRight,shows:s})}
     return {card:{left:o.left,right:o.right,top:o.top,bottom:o.bottom},boxes}})(document.querySelector(${JSON.stringify(card(id))}))`);
   // The field as painted on a card, read from the screenshot's pixels of the field's colour (within a few levels, so

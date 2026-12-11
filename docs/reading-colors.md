@@ -68,7 +68,9 @@ green selection, #14759). Paper keeps its own accent field.
 A passage lit on a topic's or a dossier's card (`web/feed-passages.mjs`) uses
 the same full-width line field as the Reader. `web/lit-field.mjs` measures the
 visual lines from the current words and paints a background band per line in
-`--pointer-lit-field` or `--lit-field`. The CSS highlight carries the ink alone.
+`--pointer-lit-field` or `--lit-field`. The fill extends .3rem past the words
+on each side where the reading box has room, with .2rem outer corners.
+Wrapped lines share one continuous fill. The CSS highlight carries the ink.
 The field
 is black in the light scheme. In the dark scheme every card's field is the same
 grey, `#5e6160`, the ink at 42% over black, because black read as nothing on the

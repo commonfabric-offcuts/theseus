@@ -67,7 +67,8 @@ try {
             const box = block.getBoundingClientRect(), style = getComputedStyle(block);
             const left = box.left + block.clientLeft + parseFloat(style.paddingLeft);
             const edge = box.left + block.clientLeft + block.clientWidth - parseFloat(style.paddingRight);
-            return { left, edge, lines: lines.map(rect => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom })) };
+            return { left, edge, lineHeight: parseFloat(style.lineHeight),
+              rem: parseFloat(getComputedStyle(document.documentElement).fontSize), lines: lines.map(rect => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom })) };
           });
         };
         const midpoint = line => (line.top + line.bottom) / 2;
@@ -89,10 +90,43 @@ try {
             assert.ok(reachesEdge(y), `field reaches the far edge at row ${y}`);
           }
         };
+        const paddedEdge = (image, geometry, color = field) => {
+          const middle = midpoint(geometry.lines[0]), top = Math.round(middle - geometry.lineHeight / 2);
+          const left = geometry.left - .3 * geometry.rem, right = geometry.edge + .3 * geometry.rem;
+          assert.deepEqual(pixel(image, left + 1.25, middle), color, 'the band starts before the first glyph');
+          assert.deepEqual(pixel(image, right - 1.25, middle), color, 'the band extends beyond the words on the right');
+          assert.notDeepEqual(pixel(image, left - 1.5, middle), color, 'the band stops inside the left padding');
+          assert.notDeepEqual(pixel(image, right + 1.5, middle), color, 'the band stops inside the right padding');
+          assert.notDeepEqual(pixel(image, left + 1.25, top), color, 'the top-left corner curves inward');
+          assert.notDeepEqual(pixel(image, right - 1.25, top), color, 'the top-right corner curves inward');
+          const bottom = Math.round(midpoint(geometry.lines.at(-1)) + geometry.lineHeight / 2) - 1;
+          assert.notDeepEqual(pixel(image, left + 1.25, bottom), color, 'the bottom-left corner curves inward');
+          assert.notDeepEqual(pixel(image, right - 1.25, bottom), color, 'the bottom-right corner curves inward');
+          let previousLeft = -Infinity, previousRight = Infinity;
+          for (let y = bottom - Math.ceil(.2 * geometry.rem); y <= bottom; y++) {
+            const columns = [];
+            for (let x = Math.floor(left); x <= Math.ceil(right); x++) {
+              if (pixel(image, x, y).every((channel, i) => channel === color[i])) columns.push(x);
+            }
+            assert.ok(columns.length && columns[0] >= previousLeft && columns.at(-1) <= previousRight,
+              'the bottom corners taper without a break in the edge');
+            [previousLeft, previousRight] = [columns[0], columns.at(-1)];
+          }
+          for (let y = Math.ceil(middle); y <= Math.floor(midpoint(geometry.lines.at(-1))); y++) {
+            assert.deepEqual(pixel(image, right - 1.25, y), color, 'the outside edge stays joined through a wrap');
+          }
+        };
+        const crop = (name, geometry) => page.screenshot({ path: join(output, `${key}-${name}-crop.png`), clip: {
+          x: Math.floor(geometry.left - 12), y: Math.floor(geometry.lines[0].top - 9),
+          width: Math.ceil(geometry.edge - geometry.left + 24), height: Math.ceil(geometry.lines[0].bottom - geometry.lines[0].top + 18),
+        } });
         const first = preview.locator('.md-p').first(), second = preview.locator('.md-p').nth(1);
         const firstGeometry = await tail(first);
         assert.deepEqual(await lit('lit-passage'), [short], `${key} feed whitespace`);
-        band(await screenshot('feed'), firstGeometry);
+        const feedImage = await screenshot('feed');
+        band(feedImage, firstGeometry);
+        paddedEdge(feedImage, firstGeometry);
+        await crop('feed', firstGeometry);
         const wrap = await positions(second);
         assert.ok(wrap.lines.length >= 2);
         const gap = (firstGeometry.lines[0].bottom + wrap.lines[0].top) / 2;
@@ -107,7 +141,9 @@ try {
         const wrappedGeometry = await tail(second, -1);
         await page.mouse.move(wrappedGeometry.edge - 10, midpoint(wrappedGeometry.lines.at(-1)));
         assert.deepEqual(await lit('lit-passage'), [wrapped]);
-        band(await screenshot('wrapped'), wrappedGeometry);
+        const wrappedImage = await screenshot('wrapped');
+        band(wrappedImage, wrappedGeometry);
+        paddedEdge(wrappedImage, wrappedGeometry);
         await page.setViewportSize({ width: 850, height: 900 });
         const resized = await positions(second);
         assert.notEqual(resized.edge - resized.left, wrap.edge - wrap.left, 'the browser reflowed the passage');
@@ -143,7 +179,10 @@ try {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const coverGeometry = await tail(cover.locator('.cover-stands'));
         assert.deepEqual(await lit('cover-lit-passage'), [short], 'cover whitespace');
-        band(await screenshot('cover'), coverGeometry);
+        const coverImage = await screenshot('cover');
+        band(coverImage, coverGeometry);
+        paddedEdge(coverImage, coverGeometry);
+        await crop('cover', coverGeometry);
         await card.locator('.message-author').hover();
         await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
         const window = page.locator(`[data-window-message="${cardId}"]`);
@@ -169,6 +208,7 @@ try {
           return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
         }));
         const notebookImage = await screenshot('notebook');
+        paddedEdge(notebookImage, noteGeometry, pixel(notebookImage, noteGeometry.edge - 5, midpoint(noteGeometry.lines[0])));
         for (const box of glyphBoxes) {
           let visible = false;
           for (let y = Math.ceil(box.top + 2); y < Math.floor(box.bottom - 2) && !visible; y++) {
