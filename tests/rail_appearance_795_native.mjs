@@ -55,8 +55,14 @@ async function measure(page) {
     const extent = Math.max(...visible.map(el => el.getBoundingClientRect().right)) - pad.left;
     const style = (selector, pseudo) => getComputedStyle(document.querySelector(selector), pseudo);
     const sample = (selector, pseudo) => style('#appearance-sample ' + selector, pseudo);
-    const fill = selector => sample(selector).backgroundColor;
-    const colors = selector => [fill(selector), sample(selector).color];
+    // color-mix() may serialize the same byte channels as color(srgb ...)
+    // while a literal fill serializes as rgb().
+    const displayRgb = color => {
+      const channels = color.match(/^color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)$/)?.slice(1);
+      return channels ? 'rgb(' + channels.map(value => Math.round(Number(value) * 255)).join(', ') + ')' : color;
+    };
+    const fill = selector => displayRgb(sample(selector).backgroundColor);
+    const colors = selector => [fill(selector), displayRgb(sample(selector).color)];
     const head = getComputedStyle(root);
     const [highlight, ink, text, soft] = ['--highlight', '--highlight-ink', '--highlight-text', '--highlight-soft']
       .map(name => head.getPropertyValue(name).trim());
@@ -159,9 +165,8 @@ try {
                   assert.equal(before.selected, inColor?.selected ?? before.selected);
                   assert.deepEqual(before.palette, options.map(([name, hex]) => [name, rgb(hex)]));
                   assert.match(before.label, pills ? /Soft · with grey pills/ : /Strong · with agent pills/);
-                  const order = vivid === '' && cards === '' ? [0, 1, 2, 3, 4, 5, 6] : [0, 5];
                   let picked;
-                  for (const index of order) picked = await choose(index);
+                  for (const index of options.keys()) picked = await choose(index);
                   measurements.push({ look, vivid, cards, pills, ...picked });
                   if (pills) {
                     assert.deepEqual(picked.pill, look === 'black' ? [rgb('#2a2a2a'), rgb('#e6e6e6')] : [rgb('#323c3f'), rgb('#e0e8e5')]);
