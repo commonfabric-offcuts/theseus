@@ -40,11 +40,10 @@ try {
   await page.goto(`${origin}/?topic=${topic}&message=${root}&land=dossier`);
   await page.locator('body[data-ready=true]').waitFor();
 
-  const button = page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' });
   const openWindow = async id => {
     const card = page.locator(`#messages .message-card[data-id="${id}"]`);
     await card.hover();
-    await button.click();
+    await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
     const panel = page.locator(`.message-window[data-window-message="${id}"]`);
     await panel.waitFor();
     return panel;

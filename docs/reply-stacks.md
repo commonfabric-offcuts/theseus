@@ -286,8 +286,8 @@ Reads:
 
 On desktop, drag a message or cover header to open its existing card in a
 floating window. A drag of more than six pixels keeps the grab point under
-the pointer. Pop out (⧉) opens beside the feed and sits alongside ⋯ in the
-message toolbar, dossier title bar, and cover action row. Moving or pulling
+the pointer. Pop out (⧉) opens beside the feed. Find it before Reply in the
+message's reaction row, and in the dossier title bar and cover action row. Moving or pulling
 out a window uses 85% opacity and a deeper shadow until release, with the
 same treatment under reduced motion. The card's own header moves or folds
 the window. The author and time can shorten to fit beside the star, Ask for
@@ -983,16 +983,13 @@ reserve nothing, and ⋯ takes only the room it needs once it shows.
 A wider window, where the tab reaches 70% of the folder, keeps the three
 glyphs.
 
-The bar over a lit message shows Reply as its glyph, named Reply (Return), and
-two more: Show full message (two arrows pointing out), only while the card
-cuts the message off, showing it whole there as ⋯'s Show full message does;
-and Fold (arrows pointing in to a line), for the reader alone as ⋯'s Fold is.
-A starred message stays open. Outside dossiers, a folded message on its own
-can still show Unfold in its bar. Tab goes
-through them as through the rest of the bar. With these a go-ahead ask its
-card cuts off has seven buttons, too wide for a 320px window by touch: the bar
-puts Fold, then Show full message, behind its ⋯, which offers both, and keeps
-to one row (docs/interaction.md, "The light").
+The bar over a lit message shows Reply as its glyph, named Reply (Return).
+The bottom reaction row has Show all when the card cuts the message off,
+with the first and last messages of a dossier exempt. Show all opens the
+whole message in place, as ⋯'s Show full message does. On desktop, Pop out
+shares the pill with Show all when both are available. The pill comes before
+the round Reply button in the tab order. Use Fold or Unfold in ⋯, the
+message's header or folded row, or the keyboard. A starred message stays open.
 
 Nothing a glyph does is new: each is an act the menu or the keys already make,
 with the same record in Core, so how a dossier is shown stores nothing, and
@@ -1387,8 +1384,8 @@ twin without judging it, as the rule for that case is still open (item 430).
 | ← and → on the title bar's glyphs go along its row (from ⋯ to Move below More, Reply and the chevron, and back, past ⋯ to the right rail) on a laptop, and from ⋯ to the chevron at 390, 375 and 320; ↓ from ⋯ goes on to the dossier's message below | `tests/stack_native.mjs`, "reading stacks ← and → on a dossier's title bar glyphs …", in Chrome and Safari's engine; `tests/outcome_rail_native.mjs`, "rail arrows on a topic and a Conversation …" (no arrow stays put where a control lies that way) |
 | the title bar's Reply, ⋯ (the first message's own menu), Move below More and Bring back, by pointer, touch and the keys; a reload finds order, name and folds as they were, every message in reach | `tests/stack_native.mjs`, "reading stacks the title bar's Reply opens the Reader …", in Chrome and Safari's engine |
 | on a 390px phone the title bar's ⋯ opens its menu, Reply to the first message with the title bar's Reply glyph and Move below More with the Reader's tray first, Bring back above More with the tray and its arrow out once below, light and dark | `tests/stack_native.mjs`, "reading menus a dossier's title bar ⋯ on a 390px phone …", in Chrome and Safari's engine |
-| the message bar's Reply glyph, Show full message only on a cut-off message, Fold and Unfold, none on a starred message | `tests/stack_native.mjs`, "reading stacks the message bar's Reply is a glyph …", in Chrome and Safari's engine |
-| the message bar in the window: a go-ahead ask's bar, short and cut off, plain and with "Link copied", in one row at 390, 375 and 320 pixels with Fold and Show full message behind its ⋯ where they do not fit and back once they do, nothing put away on a laptop or where there is room | `tests/topic_reading_native.mjs`, "reading a go-ahead ask's bar keeps every button in the window …", in Chrome and Safari's engine |
+| the bar's Reply glyph, Show all in a clipped middle card's reaction row, and Fold and Unfold through the menu and folded row | `tests/stack_native.mjs`, "reading stacks the message bar's Reply is a glyph …", in Chrome and Safari's engine |
+| the message bar in the window for short and clipped go-ahead asks, in one row at laptop width and 390, 375 and 320 pixels, including while ⋯ reads "Link copied" | `tests/topic_reading_native.mjs`, "reading a go-ahead ask's bar keeps every button in the window …", in Chrome and Safari's engine |
 | a folder in its agent's colour, following the reader's choice; a person's neutral; no edge | `tests/ui_folder_colour.test.mjs` (contrast for every palette colour, light and dark); `tests/stack_native.mjs`, "reading stacks a dossier an agent began wears its colour …", in Chrome and Safari's engine |
 
 `tests/acts.json` names the break each act must catch.

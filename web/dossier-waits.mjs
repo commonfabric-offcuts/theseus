@@ -1,3 +1,16 @@
+export function pendingPayload(payload) {
+  return Boolean(payload && payload.kind !== 'release' && !payload.done && !payload.shipment);
+}
+
+export function payloadShipment(payload) {
+  return payload?.shipment ?? (payload?.done?.how === 'release' ? payload.done : null);
+}
+
+export function releasePayloadStage(payload) {
+  const shipment = payloadShipment(payload);
+  return shipment ? `Live · Release ${shipment.release}` : 'Release';
+}
+
 export function validWaitCounts(counts) {
   return Boolean(counts && [counts.questions, counts.to_accept].every(n => Number.isSafeInteger(n) && n >= 0));
 }

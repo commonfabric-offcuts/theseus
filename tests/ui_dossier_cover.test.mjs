@@ -249,6 +249,33 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(coverPills(doc, { ...COVER, payload: null, waiting: [] }, context()), null, 'stands alone gives no pill');
 });
 
+test('a release keeps its live link separate from acceptance and never prompts the owner', () => {
+  const doc = miniDocument();
+  const shipment = { release: 9, workspace_id: 'w1', topic_id: 't-release', message_id: 'm-release' };
+  const payload = { ...COVER.payload, kind: 'release', text: 'The new view is live',
+    link: 'https://example.test/notice', shipment };
+  const cover = { ...COVER, owner_name: 'Ana', waiting: [], payload };
+  configureCoverActions({ accept: () => {} });
+  try {
+    const published = coverSheet(doc, cover, context());
+    const release = of(published, 'cover-payload-accepted')[0];
+    assert.equal(release.text.trim(), 'Live in Release 9');
+    assert.equal(release.href, '?topic=t-release&message=m-release');
+    assert.equal(of(published, 'cover-delivery-link')[0].href, 'https://example.test/notice');
+    assert.equal(of(published, 'cover-reader-wait').length, 0);
+    assert.equal(of(published, 'cover-accept').length, 0);
+    assert.doesNotMatch(published.text, /Waiting for|payload proposed/);
+
+    const accepted = coverSheet(doc, { ...cover, payload: { ...payload, done: DONE_BY_THUMB } }, context());
+    const [live, receipt] = of(accepted, 'cover-payload-accepted');
+    assert.equal(live.href, release.href);
+    assert.match(receipt.text, /· Accepted /);
+    assert.equal(of(accepted, 'cover-accept').length, 0);
+  } finally {
+    configureCoverActions(null);
+  }
+});
+
 test('a shipped preview replaces Accept with its release link and keeps the preview link', () => {
   const doc = miniDocument();
   const preview = { ...COVER, owner_name: 'Ana', waiting: [], payload: {

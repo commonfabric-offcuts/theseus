@@ -200,7 +200,11 @@ def main():
             if "--long-card-copy" in sys.argv:
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
-        write_profile(profile, case.path, case.store.instance_id, "owner", binding=case.binding)
+        reader = "owner"
+        if "--topic-add-reader" in sys.argv:
+            reader = "visitor-person"
+            case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
+        write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
         listener = Thread(target=server.serve_forever)
         listener.start()
@@ -233,10 +237,30 @@ def main():
                     case.sql("UPDATE topics SET title=? WHERE id='t1'", ("The desktop topic header has two quiet rows. " * 9,))
                     for index in range(12):
                         actor = f"header-helper-{index:02d}"
-                        case.member(actor, f"Review helper {index:02d}")
+                        case.member(actor, f"Helper {index:02d}")
                         case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
                                                    {"topic_id": "t1"}))
                     answer = {"owner": "owner", "first": "header-helper-00", "last": "header-helper-11"}
+                elif request["method"] == "topic-add-crowds":
+                    cynthia = "p-" + "1" * 32
+                    case.sql("INSERT INTO actors(id,kind,name) VALUES (?,'human','Cynthia')", (cynthia,))
+                    version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+                    case.committed(case.command("workspace.member_set", {"actor_id": cynthia, "present": True},
+                                                {"workspace_id": "w1"}, {"workspace_revision": version}))
+                    helpers = [f"roster-helper-{index:02d}" for index in range(10)]
+                    for index, actor in enumerate(helpers):
+                        case.member(actor, f"Workshop coordination helper {index:02d}")
+                    for count in (1, 4, 12):
+                        topic = f"add-crowd-{count}"
+                        case.topic(topic, f"Add to the workshop with {count} people", actor="owner")
+                        if count == 1:
+                            case.committed(case.command("participation.set", {"actor_id": "agent-a", "present": False},
+                                                        {"topic_id": topic}))
+                        else:
+                            for actor in helpers[:count - 2]:
+                                case.committed(case.command("participation.set", {"actor_id": actor, "present": True},
+                                                            {"topic_id": topic}))
+                    answer = {"cynthia": cynthia}
                 elif request["method"] == "desktop-header-crossed-waits":
                     answer = case.crossed_header_waits()
                 elif request["method"] == "desktop-header-ask":
@@ -423,6 +447,37 @@ def main():
                         second = ask(other, "Keep the new title?", "Look at the title in the sidebar.", "agent-a", 1)
                         third = ask(other, "Keep the timing?", "Check the timing in both themes.", "agent-a", 2, ("owner", "agent-b"))
                         answer = {"root": other, "second": second, "third": third}
+                elif request["method"] == "release-cover-wait":
+                    from test_release_cards_1288 import payload as release_card
+                    now = int(time.time() * 1000)
+                    notes = "t-release-cover-notes"
+                    case.topic(notes, "Release records")
+                    case.committed(case.on(ships_in_releases=True))
+                    root = case.post("The field guide is live", ms=now)
+                    item = case.add("Ship the field guide", size="small", sources=[{"message_id": root}])
+                    item_payload = request.get("item_payload", False)
+                    subjects = {"subjects": [{"kind": "item", "ref": item}]} if item_payload else {}
+                    source = case.post("The printed guide is available.", ms=now + 1, actor="agent-a",
+                        reply_to=root, reply_without_quote="This delivery concerns the field guide.", **subjects)
+                    card = case.committed(case.command("release_card.create", {
+                        "payload": release_card(commit="%040x" % 9),
+                        "divergence_reason": "A separate synthetic release record.",
+                    }, {"topic_id": notes}))["message_id"]
+                    delivery_link = "https://example.test/field-guide" if item_payload else "?topic=" + notes + "&message=" + card
+                    case.committed(case.command("stack.cover", {"nature": "Release",
+                        "stands": "The printed guide is available.",
+                        "payload": {"text": "Print edition in Release 9", "message_id": source,
+                                    "link": delivery_link, "kind": "decision" if item_payload else "release"}},
+                        {"message_id": root}, {"cover_revision": 0}, actor="agent-a"))
+                    if request.get("accepted"):
+                        case.committed(case.command("message.thumb", {"thumbed": True},
+                                       {"message_id": source}, {"thumb_revision": 0}))
+                    case.store.record_release({"release": 9, "commit": "%040x" % 9, "items": [item],
+                        "deployed_at": datetime.now(timezone.utc).isoformat(), "source": "deploy"})
+                    case.committed(case.command("release_card.update",
+                        {"payload": release_card(commit="%040x" % 9, state="live")},
+                        {"message_id": card}, {"message_revision": 1}))
+                    answer = {"root": root, "card": card, "release_topic": notes, "delivery_link": delivery_link}
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
@@ -447,6 +502,29 @@ def main():
                     answer = case.committed(case.command("stack.move", {"topic_id": "t1"},
                         {"message_id": request["root"]},
                         {"source_topic_id": source, "move_revision": 0}, actor="agent-a"))
+                elif request["method"] == "for-you-quiet-wait":
+                    elsewhere = "for-you-only-wait"
+                    case.committed(case.command("workspace.create", {
+                        "id": elsewhere, "title": "Another outcome", "team": ["agent-a"],
+                    }))
+                    case.topic(elsewhere, "One waiting question", workspace_id=elsewhere)
+                    now = int(time.time() * 1000)
+
+                    def quiet_ask(topic, words, sent):
+                        return case.post(words, ms=sent, actor="agent-a", topic=topic, intent="ask",
+                                         addressees=["owner"], divergence_reason="Each fixture question is separate.",
+                                         ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                             "actor_id": "owner", "text": words, "options": ["Ready", "Later"],
+                                             "default": "Later", "reason": None,
+                                         }]})
+
+                    source = quiet_ask(elsewhere, "Can you check the room list?", now)
+                    if request.get("sibling_waits"):
+                        sibling = "for-you-newer-local-waits"
+                        case.topic(sibling, "Newer questions in this outcome")
+                        for index in range(6):
+                            quiet_ask(sibling, f"Newer local question {index + 1}", now + index + 1)
+                    answer = {"other_topic": elsewhere, "source": source}
                 elif request["method"] == "for-you-outcome":
                     now = int(time.time() * 1000)
                     other_workspace = "for-you-build"
@@ -474,8 +552,15 @@ def main():
                                 divergence_reason="A separate local note.")
                     else:
                         case.topic("for-you-design-topic", "Second Design topic")
+                        if request.get("phone"):
+                            case.topic("for-you-design-empty", "No waits in this topic")
+                            case.committed(case.command("workspace.create", {
+                                "id": "for-you-empty", "title": "No waits in this outcome", "team": ["agent-a"],
+                            }))
+                            case.topic("for-you-empty-topic", "Open work", workspace_id="for-you-empty")
+                        in_current_topic = 4 if request.get("phone") and not request.get("split") else 2
                         for index in range(82):
-                            topic = "t1" if index < 2 else "for-you-design-topic" if index < 4 else other_topic
+                            topic = "t1" if index < in_current_topic else "for-you-design-topic" if index < 4 else other_topic
                             words = "Wait " + str(index + 1)
                             case.post(words, ms=now + index, actor="agent-a", topic=topic, intent="ask",
                                       addressees=["owner"], divergence_reason="Each wait is in its own dossier.",

@@ -561,6 +561,7 @@ test('the header opens For you when it can and otherwise lands on the existing w
     topic: { id: 'topic' },
     wait: { isConnected: true, hidden: false },
     askTarget: 'oldest',
+    jumpToWait: TopicHeaderBar.prototype.jumpToWait,
     forYou: async opener => {
       assert.equal(opener, header.wait);
       return false;

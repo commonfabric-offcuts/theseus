@@ -101,7 +101,7 @@ export function paintMessageEmoji(card, item, viewer, controls) {
   if (!line) {
     line = doc.createElement('span');
     line.className = 'message-emoji';
-    foot.append(line);
+    foot.insertBefore(line, foot.querySelector(':scope > :is(.message-card-tools, .message-card-reply)'));
   }
   paintEmojiChips(line, item, viewer, controls);
 }

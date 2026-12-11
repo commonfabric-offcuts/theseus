@@ -438,16 +438,18 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             waiting = cover.get("waiting", [])
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
             payload = cover.get("payload")
-            if waits:
+            done = payload.get("done") if payload else None
+            shipment = (payload or {}).get("shipment") or (done if done and done["how"] == "release" else None)
+            if shipment:
+                stage = "Live · Release %d" % shipment["release"]
+            elif waits:
                 stage = "Waiting on you"
             elif waiting:
                 stage = "Waiting"
+            elif payload and payload.get("kind") == "release":
+                stage = "Release"
             elif payload:
-                done = payload.get("done")
-                if done and done["how"] == "release":
-                    stage = "Live in Release %d" % done["release"]
-                else:
-                    stage = "Accepted" if done else "Delivered"
+                stage = "Accepted" if done else "Delivered"
             else:
                 stage = "Working" if cover.get("sections") else "Open"
         item = {"root_id": root, "title": title or "Untitled dossier", "unread": unread,

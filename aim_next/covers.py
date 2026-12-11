@@ -22,7 +22,7 @@ import re
 from .ask_choice_views import cover_decision_words
 from .blocking import ASK_COLUMNS, WAITS_FROM_AN_ASK, ask_waits
 from .contract import READABLE, Refusal, _bounded_page, _page_size
-from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, owners_word, payload_images, pending_preview, preview_wait, section_written_times, stored_value, written
+from .cover_values import COVER_SECTIONS, DONE_REFUSED, STANDS_CHARS, _line, changed_cover_fields, cover_nature, cover_wait_open, done_of, has_cover_words, item_shipment_payload, owners_word, payload_images, payload_wait, section_written_times, stored_value, written
 from .delivery import _now_ms
 from .dossier_feed import VisibleWaitDossiers
 from .message_edit import revision, withheld
@@ -271,30 +271,27 @@ class Covers:
         visibility = VisibleWaitDossiers(db, actor, roots)
         rows = [(row, stored_value(row["value"])) for row in self._pending_cover_waits(db, actor, workspace_id, topics, roots=roots)
                 if visibility.includes_root(row["topic_id"], row["message_id"])]
-        live = self._live_wait_previews(db, actor, rows, roots)
+        live = self._live_wait_payloads(db, actor, rows, roots)
         counts = {}
         for row, value in rows:
             root, owner = row["message_id"], row["owner_id"]
             waits = [wait for wait in value["waiting"] if (wait.get("actor_id") or owner) == actor
                      and (wait.get("ask_id") or wait.get("actor_id") or not row["met"])
                      and (not wait.get("ask_id") or roots.root(wait["ask_id"]) == root)]
-            if not waits:
-                continue
-            payload = value["payload"]
-            if (actor == owner and payload and not payload.get("done")
-                    and all(preview_wait(wait, payload, root, owner) for wait in waits)
-                    and root in live):
-                continue
-            counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
+            payload = value["payload"] if actor == owner else None
+            if payload and (payload.get("kind") == "release" or root in live):
+                waits = [wait for wait in waits if not payload_wait(wait, payload, root, owner)]
+            if waits:
+                counts[row["topic_id"]] = counts.get(row["topic_id"], 0) + 1
         return counts
 
-    def _live_wait_previews(self, db, actor, rows, roots):
-        from .source_item_covers import preview_releases
+    def _live_wait_payloads(self, db, actor, rows, roots):
+        from .source_item_covers import payload_releases
         requested = {}
         for row, value in rows:
-            if row["owner_id"] == actor and pending_preview(value["payload"]):
+            if row["owner_id"] == actor and item_shipment_payload(value["payload"]):
                 requested.setdefault(row["topic_id"], {})[row["message_id"]] = value["payload"]
-        return preview_releases(db, actor, requested, roots)
+        return payload_releases(db, actor, requested, roots)
 
     def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
@@ -327,6 +324,7 @@ class Covers:
                           + "WHERE w.owner_id=:actor AND t.archived=0 AND t.replaced_by IS NULL AND a.topic_id=t.id " + scope +
                           "AND m.private_to IS NULL AND a.kind='cover' AND a.owner='' "
                           "AND json_type(a.value,'$.payload')='object' "
+                          "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
                           "AND json_extract(a.value,'$.payload.done') IS NULL AND " + ACTIVE,
                           {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY})
         roots = roots if roots is not None else StackRoots(db, actor)
@@ -355,7 +353,7 @@ class Covers:
                     and (not public_only or row["private_to"] is None)
                     and visibility.includes_root(row["topic_id"], row["message_id"])):
                 current.append((row, stored_value(row["value"])))
-        live = self._live_wait_previews(db, actor, current, ancestry)
+        live = self._live_wait_payloads(db, actor, current, ancestry)
         for row, cover in current:
             root = row["message_id"]
             authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
@@ -440,7 +438,7 @@ class Covers:
             sources = authors.setdefault(author, {})
             if source_id not in sources or ask_id:
                 sources[source_id] = (source, wait, None)
-        if payload and not live and not payload.get("done") and row["private_to"] is None:
+        if payload and payload.get("kind") != "release" and not live and not payload.get("done") and row["private_to"] is None:
             source = self._waiting_source(db, actor, payload["message_id"])
             if (source is not None and source["private_to"] is None
                     and db.execute("SELECT 1 FROM message_withdrawals WHERE message_id=?",

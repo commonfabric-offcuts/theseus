@@ -58,7 +58,7 @@ try {
         if (width === 390) await tearOut(author);
         else {
           await author.hover();
-          await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+          await card.getByRole('button', { name: 'Pop out message', exact: true }).click();
         }
         const panel = panelFor(item);
         await panel.waitFor();

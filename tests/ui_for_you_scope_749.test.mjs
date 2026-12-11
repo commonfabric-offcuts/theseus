@@ -97,3 +97,69 @@ test('switching from an outcome to Everywhere discards the old cursor and late p
   assert.equal(panel.elsewhere, 0);
   assert.deepEqual(panel.cursor, [200, 0, 7]);
 });
+
+test('the phone sheet keeps its retained reply visible when its outcome has no waits', () => {
+  const element = { hidden: false, querySelector: () => ({}) };
+  const draft = { item: { root_id: 'waiting-root' }, element, superseded: true };
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    rows: new Map([['waiting-root', draft]]),
+    sheet: { open: true },
+    scopeBar: {},
+    empty: {},
+    moreRows: {},
+    loaded: true,
+    cursor: null,
+    doc: { activeElement: null },
+    list: { children: [element] },
+    showsRow: () => true,
+    onDesktopOutcome: () => false,
+  });
+
+  panel.paintRows(null, [], 0);
+  assert.equal(panel.empty.hidden, true);
+  assert.equal(element.hidden, false);
+  draft.element.querySelector = () => null;
+  panel.paintRows(null, [], 0);
+  assert.equal(panel.empty.hidden, false);
+});
+
+test('the quiet phone fallback still reaches an outside release when the advertised Ask has settled', async () => {
+  const reads = [], destinations = [];
+  const release = (workspace, root) => ({
+    workspace_id: workspace, topic_id: workspace + '-topic', root_id: root,
+    title: 'Released work', wait: { message_id: root }, release: { item: 2, number: 7 },
+  });
+  const local = release('local', 'local-root'), outside = release('elsewhere', 'outside-root');
+  let outsideAvailable = true;
+  const panel = Object.assign(Object.create(ForYouWindow.prototype), {
+    workspace: 'local',
+    dismissed: new Map([['dismissed-root', 2]]),
+    listeners: new AbortController(),
+    async read(args, signal, foreground) {
+      reads.push(args);
+      assert.equal(foreground, true);
+      assert.equal(signal, this.listeners.signal);
+      const rows = args.releases ? [local, ...(outsideAvailable ? [outside] : [])] : [];
+      return { items: rows.filter(row => row.workspace_id !== args.exclude_workspace_id) };
+    },
+    navigate: (...args) => destinations.push(args),
+    notice: text => assert.fail(text),
+  });
+
+  const opener = {};
+  const current = () => true;
+  await panel.openQuietWork(opener, { elsewhere: 1 }, current);
+  await panel.openQuietWork(opener, { elsewhereReleases: 1 }, current);
+  outsideAvailable = false;
+  await panel.openQuietWork(opener, { elsewhere: 1 }, current);
+  const saved = { window: true, exclude_workspace_id: 'local', dismissed: { 'dismissed-root': 2 } };
+  assert.deepEqual(reads, [
+    { ...saved, releases: false }, { ...saved, releases: true }, { ...saved, releases: true, release_only: true },
+    { ...saved, releases: false }, { ...saved, releases: true },
+    { window: true, releases: true, dismissed: { 'dismissed-root': 2 } },
+  ]);
+  const reached = (topic, message) => [{ kind: 'topic', id: topic, message, land: 'dossier' }, 'Released work', opener];
+  assert.deepEqual(destinations, [
+    reached('elsewhere-topic', 'outside-root'), reached('elsewhere-topic', 'outside-root'), reached('local-topic', 'local-root'),
+  ]);
+});

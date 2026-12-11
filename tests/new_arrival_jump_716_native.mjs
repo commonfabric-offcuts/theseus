@@ -329,7 +329,7 @@ try {
       const windowOf = id => page.locator('.message-window[data-window-message="' + id + '"]');
       const pop = async id => {
         await card(id).hover();
-        await page.getByRole('toolbar', { name: 'This message' }).getByRole('button', { name: 'Pop out message' }).click();
+        await card(id).getByRole('button', { name: 'Pop out message', exact: true }).click();
         await windowOf(id).waitFor();
         return windowOf(id);
       };

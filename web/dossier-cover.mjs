@@ -29,7 +29,8 @@ import { refreshCoverRowChoices } from './cover-row-choices.mjs';
 import { coverCredit, drawCoverLinks } from './cover-links.mjs';
 import { sharedLinkAnchor, sharedLinkKey } from './topic-shared-links.mjs';
 import { dossierKind } from './dossier-kind.mjs';
-import { waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
+import { payloadShipment, pendingPayload } from './dossier-waits.mjs';
+import { answerFeedback, waitingAnswered, watchAnswerFeedback } from './answer-feedback.mjs';
 
 const element = (doc, tag, className, text) => {
   const node = doc.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node;
@@ -37,7 +38,11 @@ const element = (doc, tag, className, text) => {
 const SECTION_LABELS = { why: 'Why', what: 'What', how: 'How', when: 'When', who: 'Who', where: 'Where', settled: 'Settled', log: 'Log' };
 const PHASES = ['Open', 'Working', 'Delivered', 'Accepted'];
 const liveWords = done => `Live in Release ${done.release}`;
-const phaseWords = (cover, phase) => cover.payload?.done?.how === 'release' ? 'Live' : PHASES[phase];
+const phaseWords = (cover, phase) => {
+  const payload = cover.payload;
+  if (payloadShipment(payload)) return 'Live';
+  return payload?.kind === 'release' ? 'Release' : PHASES[phase];
+};
 const DECISION_RECENCY_MS = 10 * 60 * 1000;
 const sentences = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'sentence' }) : null;
 let coverActions = null;
@@ -132,7 +137,7 @@ function presentation(cover, sections, doc) {
   const when = sections.find(section => section.key === 'when');
   const next = nature === 'tracking' && when ? `next ${firstLine(when.text, doc)}` : null;
   const phase = nature === 'other' || nature === 'tracking' ? null
-    : cover.payload?.done ? 3 : cover.payload ? 2 : sections.length ? 1 : 0;
+    : cover.payload?.done || cover.payload?.shipment ? 3 : cover.payload ? 2 : sections.length ? 1 : 0;
   return { label, nature, next, phase };
 }
 
@@ -184,10 +189,13 @@ const proposedTitle = ([whose, theirs]) => `Proposed: done by ${whose} thumbs up
 // The payload's pill: a box while proposed, a tick once done, with how and when.
 export function payloadPill(doc, payload, context) {
   const done = payload.done ?? null;
+  const shipment = payloadShipment(payload);
   const pill = element(doc, 'span', 'row-pill pill-payload');
-  pill.dataset.state = done ? 'done' : 'proposed';
-  if (done?.how === 'release') {
-    pill.append(glyph('kept', doc, 15), element(doc, 'span', 'pill-words', liveWords(done)));
+  pill.dataset.state = done || shipment ? 'done' : 'proposed';
+  if (shipment || payload.kind === 'release') {
+    const text = shipment ? liveWords(shipment) : 'Release';
+    if (shipment) pill.append(glyph('kept', doc, 15));
+    pill.append(element(doc, 'span', 'pill-words', text));
     return pill;
   }
   if (context.ownerName) {
@@ -220,10 +228,10 @@ export function coverPreview(doc, cover, context) {
     snippet.title = lead;
     preview.append(snippet);
   }
-  if (cover.payload?.done?.how === 'release' || (cover.payload && !cover.payload.done && cover.owner_name)) {
+  if (payloadShipment(cover.payload) || (pendingPayload(cover.payload) && cover.owner_name)) {
     preview.append(payloadPill(doc, cover.payload, { ...context, ownerName: cover.owner_name }));
   } else if (next || phase !== null) {
-    preview.append(element(doc, 'span', 'stack-cover-status', next ?? PHASES[phase]));
+    preview.append(element(doc, 'span', 'stack-cover-status', next ?? phaseWords(cover, phase)));
   }
   return preview;
 }
@@ -352,6 +360,13 @@ function coverFooter(doc, cover, context, previous) {
 }
 
 const sheetRows = new WeakMap();
+
+// A cover may already know the wait is met while its pressed control is held
+// for the saved mark. Repaint that cover when the hold ends.
+export function refreshAnswerCover(origin) {
+  const sheet = origin?.closest('.dossier-cover');
+  sheetRows.get(sheet)?.waitState.refresh();
+}
 const peekQuotes = new WeakMap();
 const coverWaitPositions = new WeakMap();
 const coverFoldParts = new WeakMap();
@@ -870,7 +885,7 @@ export function coverSheet(doc, cover, context, previous = null) {
     sheet.append(node); return node;
   };
   const payload = cover.payload;
-  const canAccept = payload && !payload.done && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
+  const canAccept = pendingPayload(payload) && !ctx.readOnly && ctx.viewer && ctx.viewer === cover.owner &&
     payload.message_id && coverActions;
   const payloadOrder = payload && sourceOrder(payload, `payload:${payload.message_id}`);
   const waits = cover.waiting ?? [];
@@ -920,21 +935,27 @@ export function coverSheet(doc, cover, context, previous = null) {
     }
     const acceptance = element(doc, 'span', 'cover-payload-acceptance');
     const done = payload.done;
-    acceptance.dataset.state = done?.how === 'release' ? 'live' : done ? 'done' : 'proposed';
-    if (done?.how === 'release') {
-      const route = done.message_id ? { kind: 'topic', id: done.topic_id, message: done.message_id }
-        : { kind: 'item', id: done.workspace_id, item: String(done.item) };
-      const live = linkNode(doc, '', { route, written: true });
-      live.classList.add('cover-payload-accepted');
-      live.append(glyph('kept', doc, 15), ' ', liveWords(done));
-      acceptance.append(live);
-    } else if (done) {
+    const releasePayload = payload.kind === 'release';
+    const shipment = payloadShipment(payload);
+    acceptance.dataset.state = shipment ? 'live' : done ? 'done' : 'proposed';
+    if (shipment) {
+      const route = shipment.message_id ? { kind: 'topic', id: shipment.topic_id, message: shipment.message_id }
+        : shipment.item ? { kind: 'item', id: shipment.workspace_id, item: String(shipment.item) } : null;
+      const live = route ? linkNode(doc, '', { route, written: true })
+        : payload.link && sharedLinkAnchor(doc, { url: payload.link, title: liveWords(shipment) }, doc.createTextNode(''));
+      const status = live || element(doc, 'span');
+      status.classList.add('cover-payload-accepted');
+      status.append(glyph('kept', doc, 15), ' ', liveWords(shipment));
+      acceptance.append(status);
+    }
+    if (done && done.how !== 'release') {
       const accepted = done.message_id ? linkNode(doc, '', {
         route: { kind: 'topic', id: ctx.topicId, message: done.message_id }, written: true,
       }) : element(doc, 'span');
       accepted.classList.add('cover-payload-accepted');
-      accepted.append(glyph('kept', doc, 15), ' Accepted');
-      if (Number.isSafeInteger(done.at_ms)) accepted.append(' · ', timeNode(done.at_ms, doc));
+      if (releasePayload || shipment) accepted.append(shipment ? '· Accepted' : 'Accepted');
+      else accepted.append(glyph('kept', doc, 15), ' Accepted');
+      if (Number.isSafeInteger(done.at_ms)) accepted.append(releasePayload || shipment ? ' ' : ' · ', timeNode(done.at_ms, doc));
       acceptance.append(accepted);
     } else if (canAccept) {
       row.dataset.coverWaitSource = payload.message_id;
@@ -954,11 +975,14 @@ export function coverSheet(doc, cover, context, previous = null) {
       };
       button.onkeydown = event => event.stopPropagation();
       acceptance.append(button, replyToWait(doc, payload.message_id, ctx, 'Reply instead'), status);
-    } else {
+    } else if (!releasePayload && !shipment) {
       const name = ctx.ownerName ?? (cover.owner ? ctx.nameOf(cover.owner) : 'the owner');
       acceptance.textContent = 'Waiting for ' + name;
     }
-    row.append(acceptance);
+    if (releasePayload || shipment) {
+      row.dataset.release = 'true';
+      if (shipment || done) row.prepend(acceptance);
+    } else row.append(acceptance);
     if (payload.message_id && ctx.topicId && payload.has_other_attachments !== false) {
       coverActions?.payloadFiles?.(row, payload.message_id, ctx.topicId, payload.image?.id);
     }
@@ -1191,7 +1215,7 @@ export function coverSheet(doc, cover, context, previous = null) {
       if (message && !hasAction && !wait.go_ahead_changed) {
         row.append(replyToWait(doc, message, ctx, 'Reply'));
       }
-      readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), ...order });
+      readerWaits.push({ node: row, key: JSON.stringify(['wait', key]), answerWait: wait, ...order });
     }
   }
   const decided = [];
@@ -1295,20 +1319,33 @@ export function coverSheet(doc, cover, context, previous = null) {
     if (view) previous.dataset.coverLayout = sheet.dataset.coverLayout;
     else delete previous.dataset.coverLayout;
     refreshCoverItemStages(previous, cover.items);
-    refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices);
-    refreshCoverChoiceSections(doc, previous, rowChoices ? coverChoiceSections(previous) : null);
+    const showingChoices = refreshCoverRowChoices(previous, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+    refreshCoverChoiceSections(doc, previous, showingChoices ? coverChoiceSections(previous) : null);
     refreshSettledCredit(doc, previous, cover, ctx);
     finishWaits(previous, desired);
     return previous;
   }
   refreshCoverItemStages(sheet, cover.items);
-  refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices);
-  refreshCoverChoiceSections(doc, sheet, choiceSections);
+  const showingChoices = refreshCoverRowChoices(sheet, rowChoices, coverActions?.sendChoices, () => waitState.refresh?.());
+  refreshCoverChoiceSections(doc, sheet, showingChoices ? choiceSections : null);
   refreshSettledCredit(doc, sheet, cover, ctx);
   finishWaits(sheet, rows);
   return sheet;
 
   function finishWaits(host, keptRows) {
+    // Freshness can confirm the answer before the press has shown its receipt.
+    // Keep that control in place for the current Ask and originating cover.
+    for (const prior of sameScope ? kept.readerWaits : []) {
+      const wait = prior.answerWait;
+      if (!wait?.ask_id || readerWaits.some(row => row.sourceId === prior.sourceId)) continue;
+      const current = waits.find(row => row.ask_id === wait.ask_id);
+      if (current && current.revision !== wait.revision) continue;
+      const feedback = answerFeedback(doc, wait.ask_id, ctx.viewer, wait.revision);
+      const origin = feedback?.origin?.deref();
+      if (origin && prior.node.contains(origin) && (feedback.phase === 'sending' || feedback.showingSaved)) {
+        readerWaits.push(prior);
+      }
+    }
     const decision = host.querySelector('.cover-decided');
     // A later cover write can make retained decision words quotable.
     decision?.querySelectorAll('.cover-decision-words').forEach((words, index) => {
