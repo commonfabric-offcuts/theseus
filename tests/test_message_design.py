@@ -124,3 +124,20 @@ class MessageDesignTest(ReaderCase):
         with self.assertRaises(MigrationError) as refusal:
             migrate(self.path, "test-instance", self.binding, "97")
         self.assertEqual(refusal.exception.code, "RECORDS_WOULD_BE_LOST")
+
+    def test_word_edits_keep_the_design_and_agents_get_the_edited_plain_text(self):
+        message = self.committed(self.post(design=BROADSHEET, addressees=["agent-a", "other-reader"]))["message_id"]
+        self.assertNotIn("design", self.source({"kind": "message", "id": message}, actor="agent-a"))
+        self.committed(self.command("message.edit", {"body": "The updated story"},
+                                    {"message_id": message}, {"message_revision": 1}))
+        feed = self.store.view("other-reader", "topic_dossiers", {"topic_id": "t1"})
+        rendered = next(item for item in feed["items"] if item["id"] == message)
+        self.assertEqual((rendered["body"], rendered["revision"], rendered["design"], rendered["design_revision"]),
+                         ("The updated story", 2, BROADSHEET, 1))
+        agent = self.item(message, "agent-a")
+        self.assertEqual((agent["body"], agent["revision"]), ("The updated story", 2))
+        self.assertNotIn("design", agent)
+        deliveries = self.store.view("agent-a", "deliveries", {})["items"]
+        related = [item["message"] for item in deliveries if item.get("message", {}).get("id") == message]
+        self.assertTrue(related)
+        self.assertTrue(all("design" not in item for item in related))
