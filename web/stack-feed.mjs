@@ -2285,7 +2285,7 @@ export class StackFeed {
       if (key === 'star') return dossierStarred ? this.unstarDossier(item, stack) : this.star(item);
       if (key === 'rename') return rename(() => this.startRename(stack));
       if (key === 'keep-dossier') return this.keepDossier(stack);
-      if (key === 'aside') return found.head && !reader && !at
+      if (key === 'aside') return found.head && !reader && !at && this.state.on?.aside
         ? toggleDossierArchive(this.state, stack) : this.setAside(stack, value, { at: line(), focus: !reader });
       if (key === 'trash') return this.trashStack(stack);
       if (key === 'fold') return this.setFold(item, value, { focus: !reader, readerView });
