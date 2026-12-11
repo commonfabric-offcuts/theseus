@@ -89,7 +89,17 @@ try {
         if (look === 'paper' && colorScheme === 'light') await page.screenshot({ path: join(output, label + '-outline.png') });
         await page.mouse.up();
         const dossier = page.locator(`[data-window-dossier="${closed.message_id}"]`);
-        await dossier.waitFor();
+        try {
+          await dossier.waitFor();
+        } catch (error) {
+          console.error(await page.evaluate(() => ({
+            status: document.querySelector('#app-status')?.textContent,
+            windows: [...document.querySelectorAll('.message-window')].map(window => window.dataset.windowKey),
+            outline: Boolean(document.querySelector('.dock-drag-ghost')),
+            focus: document.activeElement?.outerHTML.slice(0, 200),
+          })), errors);
+          throw error;
+        }
         const placed = await dossier.boundingBox();
         assert.ok(Math.abs(placed.x + 35 - drop.x) <= 3, 'the dossier opens at the drop with its horizontal grab');
         assert.ok(Math.abs(placed.y + 16 - drop.y) <= 15, 'the dossier opens at the drop with its vertical grab');
