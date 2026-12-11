@@ -1373,6 +1373,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 @media (prefers-color-scheme: dark) {
   .phone-header-controls { --phone-control-fill: #2b3538; --phone-control-pressed: #36423f; }
 }
+:root[data-look=black] .phone-header-controls {
+  --phone-control-fill: #1b1b1b;
+  --phone-control-pressed: #262626;
+  --phone-control-accent: var(--phone-control-fill);
+  --phone-pencil-pressed: var(--phone-control-pressed);
+  --phone-pencil-ink: #ececec;
+  --phone-pencil-ring: inset 0 0 0 1.5px #ececec;
+}
 .phone-header-right { display: flex; align-items: center; gap: 8px; }
 [data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #new-message, #things-open) {
   position: relative;
@@ -1391,14 +1399,15 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 [data-rails] #main:has(#inline-composer[hidden]) .phone-header-controls #new-message { display: none; }
 [data-rails] #main .phone-header-controls #new-message {
-  color: #0b2019;
+  color: var(--phone-pencil-ink, #0b2019);
   background: var(--phone-control-accent);
+  box-shadow: var(--phone-pencil-ring, none);
 }
 [data-rails] #main .phone-header-controls :is(#rail-open, #phone-note, #new-message, #things-open):is(:active, [aria-expanded="true"]) {
   background: var(--phone-control-pressed);
 }
 [data-rails] #main .phone-header-controls #new-message:is(:active, [aria-expanded="true"]) {
-  background: color-mix(in srgb, var(--phone-control-accent) 80%, var(--phone-control-pressed));
+  background: var(--phone-pencil-pressed, color-mix(in srgb, var(--phone-control-accent) 80%, var(--phone-control-pressed)));
 }
 .phone-header-controls button:active { scale: .94; }
 .phone-header-controls button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
