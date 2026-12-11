@@ -8,37 +8,36 @@ import { fixtureControl } from './fixture_control.mjs';
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const [output] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
-const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
-const { control, exit, errors } = fixtureControl(child);
 const results = [];
-try {
-  const { origin, agent, actor } = await control({ method: 'ready' });
-  const topic = 'dossier-toolbar-801';
-  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop schedule' }] });
-  const committed = receipt => (assert.equal(receipt.status, 'committed', JSON.stringify(receipt)), receipt.result);
-  const post = async (operation, sender, body, parent = null, joinTopic = false) => committed(await control({
-    method: 'agent_message', operation_id: operation, topic_id: topic, sender, join: joinTopic, whole_topic: true, body,
-    post_args: parent ? { reply_to: parent, reply_without_quote: 'The note refers to the workshop.' }
-      : sender === agent ? { divergence_reason: 'A separate workshop dossier.' } : {},
-  })).message_id;
-  const root = await post('801-covered', agent, 'The workshop starts at nine.', null, true);
-  const direct = await post('801-direct', agent, 'Please reserve a breakout room.', root);
-  const nested = await post('801-nested', agent, 'Room two now has a projector.', direct);
-  const plain = await post('801-plain', 'person', 'Registration closes at noon.');
-  const latest = await post('801-latest', agent, 'The registration desk will stay open until lunch.', plain);
-  const nestedPlain = await post('817-nested', 'fixture-outside-agent', 'Additional tickets are ready.', latest, true);
-  const partial = await post('817-partial', 'person', 'A longer dossier has earlier pages.');
-  for (let i = 0; i < 6; i++) await post('817-earlier-' + i, agent, 'Earlier registration reply ' + i, partial);
-  const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
-  const ownLatest = await post('801-own-latest', agent, 'Print two extra copies for the presenters.', own);
-  committed(await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
-    message_id: own, operation_id: '801-own-cover', args: { nature: 'Build', stands: 'The handouts are ready.' } }));
-  committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.cover',
-    message_id: root, operation_id: '801-cover', args: { nature: 'Build', stands: 'The workshop is ready.' } }));
+for (const width of [1280, 390]) {
+  // Each viewport reads a fresh topic. The desktop reload case grows its history.
+  const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+  const { control, exit, errors } = fixtureControl(child);
+  try {
+    const { origin, agent, actor } = await control({ method: 'ready' });
+    const topic = 'dossier-toolbar-801';
+    await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop schedule' }] });
+    const committed = receipt => (assert.equal(receipt.status, 'committed', JSON.stringify(receipt)), receipt.result);
+    const post = async (operation, sender, body, parent = null, joinTopic = false) => committed(await control({
+      method: 'agent_message', operation_id: operation, topic_id: topic, sender, join: joinTopic, whole_topic: true, body,
+      post_args: parent ? { reply_to: parent, reply_without_quote: 'The note refers to the workshop.' }
+        : sender === agent ? { divergence_reason: 'A separate workshop dossier.' } : {},
+    })).message_id;
+    const root = await post('801-covered', agent, 'The workshop starts at nine.', null, true);
+    const direct = await post('801-direct', agent, 'Please reserve a breakout room.', root);
+    const nested = await post('801-nested', agent, 'Room two now has a projector.', direct);
+    const plain = await post('801-plain', 'person', 'Registration closes at noon.');
+    const latest = await post('801-latest', agent, 'The registration desk will stay open until lunch.', plain);
+    const nestedPlain = await post('817-nested', 'fixture-outside-agent', 'Additional tickets are ready.', latest, true);
+    const partial = await post('817-partial', 'person', 'A longer dossier has earlier pages.');
+    for (let i = 0; i < 6; i++) await post('817-earlier-' + i, agent, 'Earlier registration reply ' + i, partial);
+    const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
+    const ownLatest = await post('801-own-latest', agent, 'Print two extra copies for the presenters.', own);
+    committed(await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
+      message_id: own, operation_id: '801-own-cover', args: { nature: 'Build', stands: 'The handouts are ready.' } }));
+    committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.cover',
+      message_id: root, operation_id: '801-cover', args: { nature: 'Build', stands: 'The workshop is ready.' } }));
 
-  // The desktop reload case adds replies to the shared dossier. Verify the
-  // original latest-reply target on phone before growing that history.
-  for (const width of [390, 1280]) {
     const phone = width === 390;
     const browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
     try {
@@ -280,8 +279,8 @@ try {
       await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
       console.log(width + ': dossier Reply and Pop out checks passed');
     } finally { await browser.close(); }
+  } finally {
+    child.stdin.end();
+    assert.deepEqual(await exit, { code: 0, signal: null }, errors());
   }
-} finally {
-  child.stdin.end();
-  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
 }
