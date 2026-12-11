@@ -739,8 +739,8 @@ function makeStack(doc, id) {
 }
 
 // The title bar's glyphs (item 473), at the right of the dossier's title bar:
-// Reply to its first message, Archive (Bring back once it
-// is there) and ⋯, the menu a right-click on its first message opens. Each is
+// Reply, Archive (Bring back once it is there), Pop out for a covered dossier,
+// and ⋯, the menu a right-click on its first message opens. Each is
 // a button of its own beside the head's card, never inside it (a card is
 // itself a button), so Tab reaches it; it is named, with that name as its
 // tooltip. stack-look.css shows them while the dossier is under the pointer,
@@ -763,7 +763,7 @@ function nameTool(button, words) {
   if (button.title !== words) button.title = words;
 }
 
-function paintTools(tools, stack, shown, { state, doc, nameOf }) {
+function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
   const reply = tools.querySelector('[data-tool=reply]'), aside = tools.querySelector('[data-tool=aside]'),
     menu = tools.querySelector('[data-tool=menu]'), position = positionOf(stack);
   const target = firstCoverTarget(stack), key = JSON.stringify([target, target?.refresh?.recipient ? nameOf(target.refresh.recipient) : null]);
@@ -781,8 +781,20 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }) {
   const original = stack.id === stack.dossier;
   reply.disabled = false; menu.disabled = !original;
   tools.setAttribute('aria-label', `Dossier: ${shown.name}`);
-  nameTool(reply, 'Reply to the latest message'); showGlyph(reply, 'reply', doc);
-  reply.onclick = () => state.on?.reply?.(stack);
+  const coverAsk = !state.only && sheet?.querySelector('.cover-ask-field');
+  nameTool(reply, coverAsk ? 'Ask about this dossier' : 'Reply to the latest message');
+  showGlyph(reply, 'reply', doc);
+  const replyAction = () => {
+    if (!coverAsk) return state.on?.reply?.(stack);
+    if (coverAsk.disabled || !coverAsk.isConnected) return;
+    if (sheet.closest('[data-window-cover]')) state.on?.openCover?.(sheet);
+    else if (tools.parentElement?.dataset.compact === 'true') {
+      setLevel(state, stack, 'open');
+      state.on?.arrange?.();
+    }
+    coverAsk.focus();
+  };
+  reply.onclick = replyAction;
   // Core sends where a dossier sits with its messages; a page from a Core without positions has nowhere to move it.
   const below = position?.below;
   const keepOnArchive = state.keepArchivedStarred && archivedStarred(state, stack);
@@ -793,12 +805,20 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }) {
   aside.onclick = () => state.on?.aside?.(stack, !positionOf(stack)?.below);
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
+  const pop = tools.querySelector(':scope > .message-pop-out');
+  if (sheet && state.on?.openCover && !state.only) {
+    const button = pop ?? element(doc, 'button', 'stack-tool message-pop-out', '⧉');
+    button.type = 'button';
+    nameTool(button, 'Pop out dossier');
+    button.onclick = () => state.on.openCover(sheet, button);
+    if (!pop) tools.insertBefore(button, menu);
+  } else pop?.remove();
   // On a phone stack-look.css folds Reply and Archive into ⋯: its menu then offers them first, by their names,
   // each with the glyph of the button that does the same (item 602): Reply the title bar's own, Archive the
   // Reader's archive tray (item 601) and Bring back the tray with an arrow out.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
-    state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: () => state.on?.reply?.(stack) },
+    state.on?.menu?.(stack, menu, folded ? [{ label: reply.getAttribute('aria-label'), glyph: 'reply', act: replyAction },
       ...(position ? [{ label: aside.getAttribute('aria-label'), glyph: asideGlyph,
         keys: below ? '' : '⌘→', act: () => state.on?.aside?.(stack, !below) }] : [])] : []);
   };
@@ -2512,8 +2532,7 @@ function paintStack(section, stack, byId, context) {
   }
   if (p.placed) p.free.onclick = () => state.on?.unplace?.(stack);
   const rename = renameField(section, stack, shown, context);
-  paintTools(p.tools, stack, shown, context);
-  state.on?.popMessage?.(p.tools, stack.head);
+  paintTools(p.tools, stack, shown, context, p.cover);
   p.requestLine?.remove();
   const firstTarget = firstCoverTarget(stack);
   p.requestLine = !p.cover && firstTarget ? refreshLine(doc, firstTarget, coverContext) : null;

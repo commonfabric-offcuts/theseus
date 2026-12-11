@@ -3613,7 +3613,7 @@ function feedOf() {
       return () => serial === windowReadSerial && access === listAccessEpoch;
     },
     exchangeEntry: (entry, item, show, messages) => messageCards.setShown(entry, item, show, messages),
-    popMessage: (tools, item) => messageWindows?.paintButton(tools, item),
+    openCover: topic?.kind === 'topic' ? (sheet, opener) => messageWindows?.openCover(sheet, { opener }) : null,
     coverSlot: (sheet, details) => messageWindows?.coverSlot(sheet, details),
     heldReply: () => {
       const place = activeWritingPlace();
