@@ -2094,7 +2094,7 @@ export class StackFeed {
       else if (below && this.state.more?.isConnected && !shownView(this.state).only) this.state.more.focus({ preventScroll: true });
       else this.focusOn(stack.id);
     }
-    this.say(below ? keep ? 'Kept in Open dossiers' : 'Archived, for you only' : 'Brought back');
+    this.say(below ? keep ? 'Closed' : 'Archived, for you only' : 'Brought back');
     const finishRailArrival = railArrival && (landed => {
       if (landed) displaced = railArrival.land() ?? displaced;
       else railArrival.cancel();

@@ -5,6 +5,13 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [out, engine = 'chromium', scope = 'all'] = process.argv.slice(2);
+const closeMatrix = scope === 'close-controls';
+const matrix = closeMatrix
+  ? ['light', 'dark'].flatMap(scheme => ['bookends', 'paper', 'black'].map(look =>
+    [engine === 'webkit' ? 390 : 1280, scheme, look]))
+  : [[1280, 'light', 'bookends'], [390, 'dark', 'bookends']];
+const titleClose = 'Close · it stays in the Dock';
+const cardClose = 'Close dossier · it stays in the Dock';
 await mkdir(out, { recursive: true });
 const { [engine]: browserType } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
@@ -13,10 +20,11 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
-    const phone = width === 390, topic_id = `menu-words-${width}`, label = `${width}-${colorScheme}`;
+  for (const [width, colorScheme, look] of matrix) {
+    const phone = width === 390, label = `${width}-${colorScheme}-${look}`, topic_id = `menu-words-${label}`;
     const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
       hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+    if (look !== 'bookends') await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     const errors = [], writes = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('request', request => {
@@ -44,6 +52,7 @@ try {
       kind: 'message.star', args: { starred: true } });
     await page.goto(`${origin}/?topic=${topic_id}`);
     await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-look'), look === 'bookends' ? null : look);
     page.setDefaultTimeout(8500);
     const section = dossier => page.locator(`#messages .reply-stack[data-stack="${dossier.message_id}"]`);
     const menu = page.getByRole('menu', { name: 'This message', exact: true });
@@ -58,17 +67,37 @@ try {
       await menu.waitFor();
     };
     const keptTool = section(a).locator('[data-tool=keep]');
-    assert.equal(await keptTool.getAttribute('aria-label'), 'Keep in Open dossiers');
-    assert.equal(await keptTool.getAttribute('title'), 'Keep in Open dossiers');
-    assert.equal(await keptTool.locator('svg').getAttribute('data-glyph'), 'dossier');
+    assert.equal(await keptTool.getAttribute('aria-label'), titleClose);
+    assert.equal(await keptTool.getAttribute('title'), titleClose);
+    const assertCloseGlyph = async control => {
+      const glyph = control.locator('svg[data-glyph=close]');
+      assert.equal(await glyph.getAttribute('viewBox'), '0 0 24 24');
+      assert.equal(await glyph.getAttribute('aria-hidden'), 'true');
+      const path = glyph.locator('path');
+      assert.equal(await path.getAttribute('d'), 'M7 7l10 10M17 7L7 17');
+      assert.equal(await path.getAttribute('stroke-width'), '1.8');
+      assert.equal(await path.getAttribute('stroke-linecap'), 'round');
+    };
+    await assertCloseGlyph(keptTool);
     if (!phone) {
-      await keptTool.focus();
-      await snap('keep-button');
+      const tools = section(a).locator(':scope > .stack-tools');
+      const more = tools.locator('[data-tool=menu]');
+      await section(a).locator('.stack-head').first().hover();
+      await more.focus();
+      assert.equal(await keptTool.evaluate(button => button.parentElement.lastElementChild === button), true);
+      await page.keyboard.press('Tab');
+      assert.equal(await keptTool.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowLeft');
+      assert.equal(await more.evaluate(button => document.activeElement === button), true);
+      await page.keyboard.press('ArrowRight');
+      assert.equal(await keptTool.evaluate(button => document.activeElement === button), true);
+      await snap('close-button');
     }
     await menuFor(a);
     const keep = menu.locator('[data-menu-key=keep-dossier]');
     await keep.waitFor();
-    assert.equal(await keep.getAttribute('data-menu-label'), 'Keep in Open dossiers');
+    assert.equal(await keep.getAttribute('data-menu-label'), 'Close');
+    await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
     assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');
     assert.equal(await archive.getAttribute('data-menu-keys'), '⌘→');
@@ -76,8 +105,19 @@ try {
     const trash = menu.getByRole('menuitem', { name: 'Move to Trash', exact: true });
     await trash.waitFor();
     assert.equal(await trash.getAttribute('data-menu-keys'), '⌘⌫');
-    await snap('keep-menu');
+    await snap('close-menu');
     await page.keyboard.press('Escape');
+
+    if (closeMatrix) {
+      await page.goto(`${origin}/?topic=${topic_id}&message=${reply.message_id}`);
+      await press(page.locator('#reader-menu'));
+      const starredClose = menu.getByRole('menuitem', { name: titleClose, exact: true });
+      assert.equal(await starredClose.evaluate(button => button.closest('.palette-rows') !== null), true);
+      await assertCloseGlyph(starredClose);
+      await snap('starred-close-menu');
+      await page.keyboard.press('Escape');
+      await press(page.locator('#reader-close'));
+    }
 
     const changed = (dossier, predicate) => page.waitForResponse(response => {
       if (new URL(response.url()).pathname !== '/api/command') return false;
@@ -90,6 +130,7 @@ try {
       await trigger();
       assert.equal((await (await response).json()).status, 'committed');
       await section(d).waitFor({ state: 'hidden' });
+      assert.equal(await page.locator('#stack-said').textContent(), 'Closed');
     };
     const backToFeed = async () => {
       const id = d.message_id, selector = `[data-open-dossier-back="${id}"]`;
@@ -134,7 +175,7 @@ try {
       else {
         const tool = section(d).locator('[data-tool=keep]');
         await tool.focus();
-        await press(tool);
+        await tool.press('Space');
       }
     });
     const motion = await page.evaluate(() => window.keepMotion);
@@ -144,13 +185,23 @@ try {
     await backToFeed();
 
     const member = section(d).locator(`.message-card[data-id="${weatherReply.message_id}"]`);
-    await member.hover({ position: { x: 22, y: 14 } });
+    const lightMember = () => phone ? member.locator('.message-author').tap()
+      : member.hover({ position: { x: 22, y: 14 } });
+    await lightMember();
     const barKeep = page.getByRole('toolbar', { name: 'This message' })
-      .getByRole('button', { name: 'Keep in Open dossiers', exact: true });
+      .getByRole('button', { name: cardClose, exact: true });
     await barKeep.waitFor();
-    await snap('keep-hover-bar');
+    assert.equal(await barKeep.getAttribute('title'), cardClose);
+    assert.equal(await barKeep.evaluate(button => button.parentElement.lastElementChild === button &&
+      button.previousElementSibling.dataset.act === 'more'), true);
+    await assertCloseGlyph(barKeep);
+    await snap('close-hover-bar');
     await keepOnPage(() => press(barKeep));
     await backToFeed();
+    await lightMember();
+    await keepOnPage(() => press(barKeep));
+    await page.keyboard.press('Meta+z');
+    await section(d).waitFor();
 
     const archiveReceipt = changed(b, args => args.clear_new === true && args.keep !== true);
     await section(b).locator('.message-card:visible').first().press('Meta+ArrowRight');
@@ -159,8 +210,8 @@ try {
     await page.keyboard.press('Meta+z');
     await section(b).waitFor();
     assert.deepEqual(errors, []);
-    console.log(`${engine} ${label}: both unstarred Keep controls, Back to feed, and the Archive shortcut passed.`);
-    if (scope === 'keep-controls') { await page.close(); continue; }
+    console.log(`${engine} ${label}: Close controls, Back to feed, Undo, and the Archive shortcut passed.`);
+    if (scope === 'keep-controls' || closeMatrix) { await page.close(); continue; }
 
     // Keep the original projections in place until both loaded star transitions are checked.
     const savedPositions = await control({ method: 'agent_view', actor, name: 'stack_positions',
@@ -191,9 +242,9 @@ try {
       });
       await press(star);
       assert.equal((await (await receipt).json()).status, 'committed');
-      const titleTool = stack.locator('[data-tool=keep][aria-label="Keep in Open dossiers"]');
+      const titleTool = stack.locator(`[data-tool=keep][aria-label="${titleClose}"]`);
       await titleTool.waitFor({ state: 'attached' });
-      assert.equal(await titleTool.locator('svg').getAttribute('data-glyph'), 'dossier');
+      await assertCloseGlyph(titleTool);
       await menuFor(dossier);
       const choice = menu.locator('[data-menu-key=aside]');
       assert.equal(await choice.getAttribute('data-menu-label'), 'Archive');

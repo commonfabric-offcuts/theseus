@@ -471,8 +471,9 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   lift. Rows in Open dossiers swipe right too, on either device. A kept
   row only flashes.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
-  Keep in Open dossiers is available in the dossier tools and on the
-  message hover bar, with or without a star. Back to feed on a kept row in
+  ✕ Close is the last control in the dossier tools and on the message hover
+  bar, with or without a star. It is also available in the dossier's ⋯ menu.
+  Back to feed on a kept row in
   Open dossiers restores it. ⌘Z undoes the last action. In the Reader the archive button beside the star
   is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
   (item 378). Your own replies leave it there; a new reply from
@@ -525,8 +526,8 @@ rule above. (`web/arrow-reach.mjs`)
   at the page's end.
   On a message's bar ← and → move along its buttons, and ↑ and ↓ go on to the
   message above or below, as from the message. On a dossier's title bar glyphs
-  ← and → move along the title bar, from ⋯ to Keep in Open dossiers, Reply and the
-  chevron, and past its end on to the pane beside; ↑ and ↓ stay the messages'
+  ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
+  Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
 - **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that
