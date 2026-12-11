@@ -45,6 +45,14 @@ async function headerTabs(tabs, black) {
   return { on, off };
 }
 
+function checkOtherTab(on, off) {
+  assert.equal(on.backgroundColor, selected, 'selected tab has a charcoal fill');
+  assert.equal(on.color, ink, 'selected tab ink');
+  assert.equal(on.borderTopWidth, '1px', 'selected tab edge width');
+  assert.equal(on.borderColor, 'rgb(115, 115, 115)', 'selected tab edge colour');
+  assert.equal(off.backgroundColor, clear, 'unselected tab is transparent');
+}
+
 async function scrollToHeader(page) {
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
   await page.waitForFunction(() => window.scrollY === 0 &&
@@ -125,20 +133,31 @@ try {
           const unselectedWritingTab = await style(sheet.locator('#inline-kind-note-card'));
           const send = await style(sheet.locator('#inline-send'));
           if (black) {
-            assert.equal(writingTab.backgroundColor, selected);
-            assert.equal(writingTab.color, ink);
-            assert.equal(writingTab.borderTopWidth, '1px');
-            assert.equal(writingTab.borderColor, 'rgb(115, 115, 115)');
-            assert.equal(unselectedWritingTab.backgroundColor, clear);
+            checkOtherTab(writingTab, unselectedWritingTab);
             assert.equal(send.backgroundColor, charcoal);
             assert.equal(send.color, ink);
             assert.match(send.boxShadow, ring);
             if (phone) assert.equal((await style(pencil)).backgroundColor, selected, 'expanded pencil surface');
           }
           await shot('writing');
+          let outcomeTabs;
+          if (phone) {
+            await page.goto(origin + '/?workspace=w1');
+            const tabs = page.getByRole('tablist', { name: 'This outcome' });
+            await tabs.waitFor();
+            const topics = tabs.locator('#outcome-tab-topics');
+            const agents = tabs.locator('#outcome-tab-agents');
+            await agents.waitFor();
+            outcomeTabs = { on: await style(topics), off: await style(agents) };
+            if (black) checkOtherTab(outcomeTabs.on, outcomeTabs.off);
+            await activate(agents);
+            await tabs.locator('#outcome-tab-agents[aria-selected=true]').waitFor();
+            if (black) checkOtherTab(await style(agents), await style(topics));
+            await shot('outcome');
+          }
           assert.deepEqual(faults, []);
           results.push({ look, colorScheme, width, feedTabs, agentsTabs, chip: chipStyle, controls, writingTab,
-            unselectedWritingTab, send });
+            unselectedWritingTab, send, outcomeTabs });
         } finally {
           await page.close();
         }

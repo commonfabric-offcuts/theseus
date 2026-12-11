@@ -140,6 +140,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   --count-ink-dark: #d0d0d0;
   --count-bg: var(--count-bg-dark);
   --count-ink: var(--count-ink-dark);
+  --black-tab-selected-fill: #262626;
+  --black-tab-selected-edge: #737373;
   --stack-folder: #1b1b1b;
   --stack-folder-deep: #262626;
   --stack-folder-ink: #ececec;
@@ -222,8 +224,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   button[role=tab]:not(.topic-header-tab) {
     background-color: transparent;
     &[aria-selected=true] {
-      background-color: #262626;
-      border: 1px solid #737373;
+      background-color: var(--black-tab-selected-fill);
+      border: 1px solid var(--black-tab-selected-edge);
       color: #ececec;
     }
   }
