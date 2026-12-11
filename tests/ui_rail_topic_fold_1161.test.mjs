@@ -1,87 +1,280 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { foldFixture } from './fixtures/rail_topic_fold_1161.mjs';
-const fixture = (t,options) => { const f = foldFixture(options); t.after(f.close); return f; };
+import { topicFoldStorageKey } from '../web/rail-topic-fold.mjs';
 
-test('1161 eighth row fades after seven topics while retaining all topic links and marks',t=>{
-  const f=fixture(t),before=[...f.host.children];f.flush();
-  assert.equal(f.area.hasAttribute('data-topic-fold'),true);
-  assert.equal(f.area.style.getPropertyValue('--topic-fold-start'),'308px');
-  assert.equal(f.area.style.getPropertyValue('--topic-fold-end'),'345.4px');
-  assert.deepEqual(f.host.children,before);assert.equal(before[7].dataset.railFold,'peek');
-  assert.equal(before[9].hidden,false);assert.equal(before[7].textContent.includes('3'),true);
+const fixture = (t, options) => { const f = foldFixture(options); t.after(f.close); return f; };
+const shownIds = f => [...f.host.children].filter(node => node.matches('a[data-topic-id]') && !node.hidden).map(node => node.dataset.topicId);
+
+test('828 twelve topics with three below seventh needing reader show seven in list order and ＋ 5 more topics', t => {
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-828', list_position: 100 - i,
+    unread: i === 8 ? 2 : 0,
+    waiting_on: i === 10 ? ['fold-reader'] : [],
+    wait_counts: i === 10 ? { questions: 1, to_accept: 0 } : undefined,
+    state: i === 10 ? 'waiting' : 'active',
+    archived: false,
+  }));
+  const f = fixture(t, { workspaceId: 'fold-828', rows });
+  f.rail.updateCurrent(rows[11]);
+  f.flush();
+  assert.deepEqual(shownIds(f), ['t0', 't1', 't2', 't3', 't8', 't10', 't11']);
+  assert.equal(f.button.hidden, false);
+  assert.equal(f.button.textContent, '＋ 5 more topics');
+  assert.equal(f.button.getAttribute('aria-expanded'), 'false');
+  assert.equal(f.area.hasAttribute('data-topic-fold'), false);
+  assert.equal(f.area.hasAttribute('data-topic-current'), false);
+  assert.equal([...f.host.children].some(node => node.dataset.railFold === 'peek'), false);
 });
-test('1161 seven topics retain the existing unbounded view',t=>{
-  const f=fixture(t,{count:7});f.flush();assert.equal(f.area.hasAttribute('data-topic-fold'),false);
-  assert.equal(f.host.children.length,7);assert.equal(f.outcome.parts.host.hidden,false);
+
+test('828 singular folded count reads ＋ 1 more topic', t => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-one', list_position: 100 - i, unread: 0, state: 'active', archived: false,
+  }));
+  const f = fixture(t, { workspaceId: 'fold-one', rows });
+  f.flush();
+  assert.deepEqual(shownIds(f), ['t0', 't1', 't2', 't3', 't4', 't5', 't6']);
+  assert.equal(f.button.hidden, false);
+  assert.equal(f.button.textContent, '＋ 1 more topic');
+  assert.equal(f.button.getAttribute('aria-expanded'), 'false');
 });
-test('1161 fold follows the actual drawn order through held and intentional repaints',t=>{
-  const f=fixture(t);f.flush();const eighth=f.host.children[7];f.rail.pointed=true;
-  f.rail.pages.loaded.set('new',{...f.rows[0],id:'new',list_position:999});f.rail.paint();f.flush();
-  assert.equal(f.host.children[7],eighth);
-  f.rail.paint(true);f.flush();assert.equal(f.host.children[7].dataset.topicId,'t6');
-  assert.equal(eighth.dataset.railFold,'past');
+
+test('828 more than seven topics needing the reader show all of them and fold only quiet ones', t => {
+  const rows = Array.from({ length: 11 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-many', list_position: 100 - i,
+    unread: i % 2 === 0 || i >= 7 ? 1 : 0, state: 'active', archived: false,
+  }));
+  // Needed: t0, t2, t4, t6, t7, t8, t9, t10 (8 topics); quiet: t1, t3, t5 (3 topics)
+  const f = fixture(t, { workspaceId: 'fold-many', rows });
+  f.flush();
+  assert.deepEqual(shownIds(f), ['t0', 't2', 't4', 't6', 't7', 't8', 't9', 't10']);
+  assert.equal(f.button.hidden, false);
+  assert.equal(f.button.textContent, '＋ 3 more topics');
 });
-test('1161 earlier stars and a wrapped eighth supply their actual modeled extents',t=>{
-  const f=fixture(t),star=f.doc.createElement('div');star.className='ol-dossiers';star.height=36;
-  f.host.children[2].after(star);f.host.children[8].height=88;f.flush();
-  assert.equal(f.area.style.getPropertyValue('--topic-fold-start'),'344px');
-  assert.equal(f.area.style.getPropertyValue('--topic-fold-end'),'418.8px');
-  assert.equal(f.host.children[8].dataset.railFold,'peek');assert.equal(star.hidden,false);
+
+test('828 when every topic in a long list needs the reader nothing folds and no button shows even if previously expanded', t => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-all-needed', list_position: 100 - i,
+    unread: 1, state: 'active', archived: false,
+  }));
+  const shared = new Map([[topicFoldStorageKey('fold-all-needed'), 'open']]);
+  const storage = { getItem: k => shared.get(k) ?? null, setItem: (k, v) => shared.set(k, v), removeItem: k => shared.delete(k) };
+  const f = fixture(t, { workspaceId: 'fold-all-needed', rows, storage });
+  f.flush();
+  assert.equal(shownIds(f).length, 9);
+  assert.equal(f.button.hidden, true);
+  assert.equal(f.area.hasAttribute('data-rail-folded'), false);
 });
-test('1161 filtered rows do not consume a visible topic slot',t=>{
-  const f=fixture(t);f.host.children[0].hidden=true;f.flush();
-  assert.equal(f.host.children[8].dataset.railFold,'peek');assert.equal(f.host.children[0].dataset.railFold,undefined);
+
+test('828 storage key scopes by reader identity when provided and isolates outcomes', () => {
+  assert.equal(topicFoldStorageKey('w1'), 'aim-next.topic-fold.w1');
+  assert.equal(topicFoldStorageKey('w1', '["inst","alice"]'), 'aim-next.topic-fold.["inst","alice"]:w1');
+  assert.notEqual(topicFoldStorageKey('w1', '["inst","alice"]'), topicFoldStorageKey('w1', '["inst","bob"]'));
 });
-test('1161 current topic beyond seven keeps the whole list open and departure releases it',t=>{
-  const f=fixture(t);f.rail.updateCurrent(f.rows[9]);f.flush();
-  assert.equal(f.area.hasAttribute('data-topic-current'),true);
-  f.rail.updateCurrent(f.rows[0]);f.flush();assert.equal(f.area.hasAttribute('data-topic-current'),false);
+
+test('828 seven or fewer topics show all of them and no button', t => {
+  for (const count of [0, 3, 7]) {
+    const f = fixture(t, { count });
+    f.flush();
+    assert.equal(shownIds(f).length, count);
+    assert.equal(f.button.hidden, true);
+  }
 });
-for(const name of ['done','archived'])test('1161 current '+name+' topic opens its disclosure and the visual fold',t=>{
-  const f=fixture(t),group=f.outcome.parts[name],link=f.doc.createElement('a');link.setAttribute('aria-current','page');
-  group.host.append(link);group.details.open=false;f.flush();
-  assert.equal(group.details.open,true);assert.equal(f.area.hasAttribute('data-topic-current'),true);
+
+test('828 pressing button opens all topics in order, keeps focus, and remembers per outcome until Show fewer', t => {
+  const shared = new Map();
+  const storage = {
+    getItem: k => shared.has(k) ? shared.get(k) : null,
+    setItem: (k, v) => shared.set(k, String(v)),
+    removeItem: k => shared.delete(k),
+  };
+  const first = fixture(t, { workspaceId: 'w-alpha', count: 12, storage });
+  first.flush();
+  assert.equal(shownIds(first).length, 7);
+  assert.equal(first.button.textContent, '＋ 5 more topics');
+
+  first.button.focus();
+  first.emit(first.button, 'click');
+  assert.deepEqual(shownIds(first), Array.from({ length: 12 }, (_, i) => 't' + i));
+  assert.equal(first.button.textContent, '− Show fewer');
+  assert.equal(first.button.getAttribute('aria-expanded'), 'true');
+  assert.equal(first.doc.activeElement, first.button);
+  assert.equal(storage.getItem(topicFoldStorageKey('w-alpha')), 'open');
+
+  // Reloading w-alpha stays open, while another outcome w-beta remains folded.
+  const reloaded = fixture(t, { workspaceId: 'w-alpha', count: 12, storage });
+  reloaded.flush();
+  assert.equal(shownIds(reloaded).length, 12);
+  assert.equal(reloaded.button.textContent, '− Show fewer');
+  assert.equal(reloaded.button.getAttribute('aria-expanded'), 'true');
+
+  const other = fixture(t, { workspaceId: 'w-beta', count: 12, storage });
+  other.flush();
+  assert.equal(shownIds(other).length, 7);
+  assert.equal(other.button.textContent, '＋ 5 more topics');
+  assert.equal(other.button.getAttribute('aria-expanded'), 'false');
+
+  // Pressing Show fewer folds again, clears storage, and keeps focus on the button.
+  reloaded.button.focus();
+  reloaded.emit(reloaded.button, 'click');
+  assert.equal(shownIds(reloaded).length, 7);
+  assert.equal(reloaded.button.textContent, '＋ 5 more topics');
+  assert.equal(reloaded.button.getAttribute('aria-expanded'), 'false');
+  assert.equal(reloaded.doc.activeElement, reloaded.button);
+  assert.equal(storage.getItem(topicFoldStorageKey('w-alpha')), null);
 });
-test('1161 phone first touch reveals the peeking topic and the next uses TopicRail navigation',t=>{
-  const f=fixture(t,{phone:true});f.flush();const link=f.host.children[7];
-  f.emit(link,'pointerdown',{pointerType:'touch'});const first=f.emit(link,'click');
-  assert.equal(first.prevented,true);assert.equal(first.stopped,true);assert.equal(f.doc.activeElement,link);assert.deepEqual(f.opens,[]);
-  f.emit(link,'pointerdown',{pointerType:'touch'});f.emit(link,'click');assert.equal(f.opens[0][0],link.dataset.topicId);
+
+test('828 starred dossier rows under a topic fold and unfold with their parent topic', t => {
+  const f = fixture(t, { count: 10 });
+  const visibleStar = f.doc.createElement('div');
+  visibleStar.className = 'ol-dossiers'; visibleStar.dataset.parentTopicId = 't1';
+  const foldedStar = f.doc.createElement('div');
+  foldedStar.className = 'ol-dossiers'; foldedStar.dataset.parentTopicId = 't8';
+  f.host.children[1].after(visibleStar);
+  f.host.children[9].after(foldedStar);
+  f.flush();
+  assert.equal(visibleStar.hidden, false);
+  assert.equal(foldedStar.hidden, true);
+
+  f.emit(f.button, 'click');
+  assert.equal(visibleStar.hidden, false);
+  assert.equal(foldedStar.hidden, false);
+
+  f.emit(f.button, 'click');
+  assert.equal(visibleStar.hidden, false);
+  assert.equal(foldedStar.hidden, true);
 });
-test('1161 keyboard activation and modified links retain their existing acts',t=>{
-  const f=fixture(t,{phone:true});f.flush();const link=f.host.children[7];
-  f.emit(link,'pointerdown',{pointerType:'touch'});const modified=f.emit(link,'click',{metaKey:true});
-  assert.equal(modified.prevented,false);assert.deepEqual(f.opens,[]);
-  f.emit(link,'click',{detail:0});assert.equal(f.opens[0][0],link.dataset.topicId);
+
+for (const name of ['done', 'archived']) test('828 current ' + name + ' topic still opens its Done/Archived disclosure', t => {
+  const f = fixture(t), group = f.outcome.parts[name], link = f.doc.createElement('a');
+  link.setAttribute('aria-current', 'page');
+  group.host.append(link); group.details.open = false; f.flush();
+  assert.equal(group.details.open, true);
 });
-test('1161 a current far topic and desktop pointer navigate on the first press',t=>{
-  const f=fixture(t);f.rail.updateCurrent(f.rows[9]);f.flush();const link=f.host.children[7];
-  f.emit(link,'pointerdown',{pointerType:'mouse'});f.emit(link,'click');assert.equal(f.opens[0][0],link.dataset.topicId);
+
+test('828 folded quiet row and its starred children clear fold hiding when moved to Done or Archived', t => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    id: 't' + i, title: 'Topic ' + i, workspace_id: 'fold-footer-move', list_position: 100 - i,
+    unread: 0, state: 'active', archived: false,
+  }));
+  const f = fixture(t, { workspaceId: 'fold-footer-move', rows });
+  f.rail.paint();
+  const row8 = [...f.host.children].find(node => node.dataset.topicId === 't8');
+  const star8 = f.doc.createElement('div');
+  star8.className = 'ol-dossiers';
+  star8.dataset.parentTopicId = 't8';
+  star8.append(f.doc.createElement('a'));
+  row8.after(star8);
+  f.flush();
+
+  assert.equal(row8.hidden, true);
+  assert.equal(row8.dataset.railFold, 'folded');
+  assert.equal(star8.hidden, true);
+  assert.equal(star8.dataset.railFold, 'folded');
+  assert.equal(f.button.textContent, '＋ 2 more topics');
+
+  // Move previously folded t8 + star8 into open Done group (reusing the same elements).
+  const doneList = f.rail.lists[1], archList = f.rail.lists[2];
+  f.outcome.parts.done.details.open = true;
+  f.rail.lists[0].pages.loaded.delete('t8');
+  f.rail.lists[0].pages.readAt = 1;
+  doneList.pages.loaded = new Map([['t8', { ...rows[8], state: 'done' }]]);
+  doneList.pages.started = true;
+  doneList.pages.readAt = 2;
+  f.rail.pages.groups = { active: 8, done: 1, archived: 0 };
+  f.rail.paint();
+  f.flush();
+
+  assert.equal(row8.parent, f.outcome.parts.done.host);
+  assert.equal(row8.hidden, false);
+  assert.equal(row8.dataset.railFold, undefined);
+  // TopicRail detaches star8 when active arranges before done; OutlineDossiers re-places it after row8.
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+  row8.after(star8);
+  f.outcome.fold.mutations.callback([{ type: 'childList', target: f.outcome.parts.done.host }]);
+  f.flush();
+  assert.equal(star8.parent, f.outcome.parts.done.host);
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+  assert.equal(f.button.textContent, '＋ 1 more topic');
+
+  // Reopen t8 back to folded active (active arranges first while row8+star8 sit in done, moving both together).
+  doneList.pages.loaded.clear();
+  doneList.pages.readAt = 3;
+  f.rail.lists[0].pages.loaded.set('t8', rows[8]);
+  f.rail.lists[0].pages.readAt = 4;
+  f.rail.pages.groups = { active: 9, done: 0, archived: 0 };
+  f.rail.paint();
+  f.flush();
+  assert.equal(row8.parent, f.host);
+  assert.equal(star8.parent, f.host);
+  assert.equal(row8.hidden, true);
+  assert.equal(row8.dataset.railFold, 'folded');
+  assert.equal(star8.hidden, true);
+  assert.equal(star8.dataset.railFold, 'folded');
+
+  // Archive t8 into open Archived group (including when star8 is re-placed with stale fold flags).
+  f.outcome.parts.archived.details.open = true;
+  f.rail.lists[0].pages.loaded.delete('t8');
+  f.rail.lists[0].pages.readAt = 5;
+  archList.pages.loaded = new Map([['t8', { ...rows[8], archived: true }]]);
+  archList.pages.started = true;
+  archList.pages.readAt = 6;
+  f.rail.pages.groups = { active: 8, done: 0, archived: 1 };
+  f.rail.paint();
+  f.flush();
+
+  assert.equal(row8.parent, f.outcome.parts.archived.host);
+  assert.equal(row8.hidden, false);
+  assert.equal(row8.dataset.railFold, undefined);
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
+  star8.dataset.railFold = 'folded';
+  star8.hidden = true;
+  row8.after(star8);
+  f.outcome.fold.mutations.callback([{ type: 'childList', target: f.outcome.parts.archived.host }]);
+  f.flush();
+  assert.equal(star8.parent, f.outcome.parts.archived.host);
+  assert.equal(star8.hidden, false);
+  assert.equal(star8.dataset.railFold, undefined);
 });
-test('1161 unread badge navigation still requests oldest unread rather than swallowing the count',t=>{
-  const f=fixture(t,{phone:true});f.rail.updateCurrent(f.rows[9]);f.flush();const link=f.host.children[7];
-  const badge=link.querySelector('.unread-count');badge.dataset.lands='unread';
-  f.emit(link,'pointerdown',{pointerType:'touch'});const event={button:0,target:badge,preventDefault(){}};link.onclick(event);
-  assert.equal(f.opens[0][3],'unread');
+
+test('828 visible unread topic and unread badge navigate directly on first press on phone and desktop', t => {
+  const f = fixture(t, { phone: true }); f.flush();
+  // t7 has unread=3 so it is one of the 7 visible rows in list order.
+  const link = [...f.host.children].find(node => node.dataset.topicId === 't7');
+  assert.equal(link.hidden, false);
+  const badge = link.querySelector('.unread-count'); badge.dataset.lands = 'unread';
+  const event = { button: 0, target: badge, preventDefault() {} };
+  link.onclick(event);
+  assert.equal(f.opens[0][0], 't7');
+  assert.equal(f.opens[0][3], 'unread');
 });
-test('1161 missing geometry fails open without hiding or changing paging truth',t=>{
-  const f=fixture(t);f.flush();f.host.children[7].height=NaN;f.outcome.fold?.measure();
-  assert.equal(f.area.hasAttribute('data-topic-fold'),false);assert.equal(f.host.children.length,10);
-  assert.equal(f.rail.pages.next,null);assert.deepEqual(f.reads,[]);
+
+test('828 observer work coalesces and disposal cancels pending frame and listeners', t => {
+  const f = fixture(t);
+  for (const observer of f.observers) observer.callback();
+  assert.equal(f.frames.size, 1);
+  f.outcome.fold.dispose();
+  assert.equal(f.frames.size, 0);
+  assert.equal(f.observers.every(o => o.stopped), true);
+  assert.equal((f.area.listenerMap.get('pointerenter') ?? []).includes(f.outcome.fold.enter), false);
+  assert.equal((f.area.listenerMap.get('pointerleave') ?? []).includes(f.outcome.fold.leave), false);
+  assert.equal((f.area.listenerMap.get('focusout') ?? []).includes(f.outcome.fold.blur), false);
+  assert.equal(f.button.onclick, null);
 });
-test('1161 observer work coalesces and disposal cancels pending measurement and listeners',t=>{
-  const f=fixture(t);for(const observer of f.observers)observer.callback();assert.equal(f.frames.size,1);
-  f.outcome.fold.dispose();assert.equal(f.frames.size,0);assert.equal(f.observers.every(o=>o.stopped),true);
-  assert.equal(f.area.listeners.pointerdown,undefined);assert.equal(f.area.listeners.click,undefined);
-});
-test('1161 documents without a browsing view or animation API retain an available topic list',()=>{
-  for(const view of ['none','partial']){
-    const f=foldFixture({view});
-    try{
-      f.flush();f.outcome.fold?.soon();
-      assert.equal(f.host.children.length,10);assert.equal(f.area.hasAttribute('data-topic-fold'),false);
-      assert.equal(f.frames.size,0);assert.equal(f.observers.length,0);assert.deepEqual(f.reads,[]);
-    }finally{f.close();}
+
+test('828 documents without a browsing view or animation API retain an available topic list with no button', () => {
+  for (const view of ['none', 'partial']) {
+    const f = foldFixture({ view });
+    try {
+      f.flush(); f.outcome.fold?.soon();
+      assert.equal(shownIds(f).length, 10);
+      assert.equal(f.button.hidden, true);
+      assert.equal(f.frames.size, 0);
+      assert.equal(f.observers.length, 0);
+      assert.deepEqual(f.reads, []);
+    } finally { f.close(); }
   }
 });

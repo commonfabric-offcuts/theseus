@@ -86,23 +86,19 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 .ol-adopted #topics a.nav-item{display:block;width:100%;max-width:none;margin:.15rem 0}
 .ol-adopted #outcome-empty{padding:.3rem .5rem;font-size:.85rem}
 .ol-own[hidden]{display:none}
-/* Seven full topics and a fading eighth. Clipping leaves all existing links
-   in the accessibility/keyboard tree; focus opens before any next key step.
-   Heights come from the actual rows, including earlier stars and wrapping. */
-.ol-own[data-topic-fold]>.ol-topic-list{overflow:clip;max-height:var(--topic-fold-end);mask-image:linear-gradient(to bottom,#000 var(--topic-fold-start),transparent var(--topic-fold-end));transition:max-height .22s ease .35s}
-.ol-own[data-topic-fold]>.ol-topic-foot{overflow:clip;max-height:0;transition:max-height .22s ease .35s}
-.ol-own[data-topic-fold]:is([data-topic-keys],[data-topic-revealed])>.ol-topic-list{max-height:var(--topic-fold-full);mask-image:none;transition-delay:0s}
-.ol-own[data-topic-fold]:is([data-topic-keys],[data-topic-revealed])>.ol-topic-foot{max-height:var(--topic-fold-foot);transition-delay:0s}
-/* Reveal the new row and its full focus ring before measuring its position. */
-.ol-own[data-topic-fold][data-topic-keys]>:is(.ol-topic-list,.ol-topic-foot){overflow:visible;transition:none}
+/* Seven visible rows chosen so nothing needing the reader folds, followed by
+   an explicit "＋ N more topics" / "− Show fewer" button (item 828). */
 .ol-own{position:relative}
-.ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed])>.ol-topic-list>[data-rail-fold=peek]{opacity:0;pointer-events:none}
-#outline .ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed]) a[data-topic-id][aria-current=page]{position:absolute;inset:var(--topic-fold-current-top) 0 auto;margin:0;z-index:1}
-.ol-own[data-topic-fold][data-topic-current]:not([data-topic-keys],[data-topic-revealed])>.ol-topic-foot a[data-topic-id][aria-current=page]{max-height:var(--topic-fold-peek-height);overflow:clip;mask-image:linear-gradient(to bottom,#000,transparent)}
-@media(prefers-reduced-motion:reduce){.ol-own[data-topic-fold]>:is(.ol-topic-list,.ol-topic-foot){transition:none}}
+.ol-topics a.nav-item[hidden],.ol-topics .ol-dossiers[hidden],.ol-topic-list>[data-rail-fold=folded],
+.ol-own[data-rail-folded] .ol-core-more,
+.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers,.ol-topic-list>a[data-topic-id][hidden]+.ol-dossiers+.ol-dossiers{display:none!important}
+.ol-topics button.ol-topic-more{display:flex;align-items:center;width:100%;min-height:28px;height:28px;margin:.1rem 0;padding:0 .65rem 0 calc(.65rem + 1px);border:0;border-radius:.5rem;background:transparent;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.2;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+.ol-topics button.ol-topic-more:hover{background:var(--rail-hover,var(--row-hover));color:var(--ink)}
+@media(prefers-color-scheme:light){:root[data-look=paper] .ol-topics button.ol-topic-more:not(:hover){color:#535b61}}
+@media(max-width:760px),(pointer:coarse){.ol-topics button.ol-topic-more{min-height:44px;height:44px}}
 /* Only New hides rows. Waiting keeps the rail's shape with 973's dim paint. */
 .outline[data-only=new] .ol-topics :is(.topic-list,#topics) a.nav-item:not(:has(.unread-count)),
-.outline[data-only=new] .ol-topics :is(.topic-group,.one-line,.rail-heading,#outcome-empty){display:none!important}
+.outline[data-only=new] .ol-topics :is(.topic-group,.ol-topic-more,.one-line,.rail-heading,#outcome-empty){display:none!important}
 
 /* ---- The outcome's things ---- */
 .things{--things-inline-inset:1rem;--things-top-inset:1.3rem;padding:var(--things-top-inset) var(--things-inline-inset) 1.3rem;background:var(--paper)}
