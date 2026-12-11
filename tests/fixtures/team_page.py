@@ -932,6 +932,36 @@ def main():
                     six_hour = aged_ask("agent-b", "Ship the lighter border on cards?", now - 6 * hour, ["Ship", "Hold"])
                     fresh = aged_ask("agent-a", "Ready to run the smoke check?", now - 15 * 60 * 1000, ["Run", "Wait"])
                     answer = {"fresh": fresh, "six_hour": six_hour, "two_day": two_day, "preview": day_preview}
+                elif request["method"] == "for-you-checking-783":
+                    case.topic("t-checking-empty", "Topic with no active Ask")
+                    now = int(time.time() * 1000)
+                    sent_ms = now - 6 * 60 * 60 * 1000
+                    asks = {}
+                    for name, text in (("pull", "Keep the earlier migration script?"),
+                                       ("confirm", "Ship the lighter border on cards?"),
+                                       ("withdraw", "Ready to run the smoke check?")):
+                        asks[name] = case.post(text, ms=sent_ms, actor="agent-a", addressees=["owner"], intent="ask",
+                                              divergence_reason="Checking fixture: " + name,
+                                              ask_wait={"root_id": None, "cover_revision": 0,
+                                                  "questions": [{"actor_id": "owner", "text": text,
+                                                      "options": ["Yes", "No"], "default": "Yes", "reason": None}]})
+                    answer = {"asks": asks, "sent_ms": sent_ms}
+                elif request["method"] == "for-you-checking-response-783":
+                    ask = request["ask"]
+                    if request["withdraw"]:
+                        answer = case.committed(case.command("message.withdraw", target={"message_id": ask}, actor="agent-a"))
+                    else:
+                        view = case.store.view("owner", "for_you", {"window": True})
+                        check = next(row for row in view["checking"] if row["ask_id"] == ask)
+                        sent_ms = int(time.time() * 1000)
+                        case.post("Yes, I still need your answer.", ms=sent_ms, actor="agent-a",
+                                  reply_to=check["question_id"], reply_without_quote="This answers the whole check.",
+                                  intent="tell", addressees=["owner"])
+                        answer = {"sent_ms": sent_ms}
+                elif request["method"] == "for-you-checking-page-783":
+                    for ask in request["asks"]:
+                        case.committed(case.command("for_you.check", target={"ask_id": ask}))
+                    answer = {"count": len(request["asks"])}
                 elif request["method"] == "for-you-checking-781":
                     view = case.store.view("owner", "for_you", {"window": True})
                     answer = {"count": view["count"], "checking_count": view["checking_count"],
