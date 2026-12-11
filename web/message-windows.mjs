@@ -220,16 +220,6 @@ export class MessageWindows {
     if (entry) this.open(id, { rect: entry.getBoundingClientRect() });
   }
 
-  paintButton(tools, item) {
-    const button = tools.querySelector(':scope > .message-pop-out');
-    if (!available(item) || item.topic_id !== this.topicId || this.moved.has(item.id)) { button?.remove(); return; }
-    const pop = button ?? element(this.doc, 'button', 'stack-tool message-pop-out', '⧉');
-    pop.title = 'Pop out (drag the header too)';
-    pop.setAttribute('aria-label', 'Pop out message');
-    pop.onclick = () => this.popOut(item.id);
-    if (!button) tools.insertBefore(pop, tools.querySelector('[data-tool=menu]'));
-  }
-
   *pins() {
     for (const [id, record] of this.moved) if (!record.window.cover) yield id;
     for (const index of this.windows.values()) if (index.cover) yield index.id;
@@ -472,7 +462,7 @@ export class MessageWindows {
       const pop = element(this.doc, 'button', 'stack-tool cover-pop-out message-pop-out', '⧉');
       pop.title = 'Pop out (drag the header too)';
       pop.setAttribute('aria-label', 'Pop out cover');
-      pop.onclick = () => this.openCover(sheet);
+      pop.onclick = () => this.openCover(sheet, { opener: pop });
       const more = this.moreButton(rootId);
       more.classList.add('stack-tool');
       actions.append(pop, more);
@@ -486,13 +476,15 @@ export class MessageWindows {
     return index.line;
   }
 
-  openCover(sheet, { rect, point, saved, focus = true } = {}) {
+  openCover(sheet, { rect, point, saved, focus = true, opener = null } = {}) {
     const data = this.coverSheets.get(sheet);
     if (!data || !sheet.isConnected || !this.desktop.matches || !this.current()) return null;
+    if (opener && this.doc.documentElement.hasAttribute('data-touch-card-tools')) return null;
     const { rootId } = data, key = coverKey(rootId), existing = this.windows.get(key);
     if (existing) { this.raiseCover(existing, focus); return existing; }
     if (!this.canOpen()) return null;
     const index = this.panel(rootId, rootId, saved, data);
+    index.opener = opener;
     if (Array.isArray(saved?.tornOut)) {
       for (const id of saved.tornOut) if (typeof id === 'string' && id !== rootId) this.coverTearouts.set(id, rootId);
     }
@@ -777,7 +769,8 @@ export class MessageWindows {
     this.scheduleReading();
     if (save) this.save();
     if (focus) {
-      const control = index.cover ? index.cover.sheet.querySelector('.cover-pop-out') : this.shown(id);
+      const control = index.opener?.getClientRects().length ? index.opener
+        : index.cover ? index.cover.sheet.querySelector('.cover-pop-out') : this.shown(id);
       control?.focus({ preventScroll: true });
     }
   }

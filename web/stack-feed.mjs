@@ -7,6 +7,7 @@ import { unstarDossier } from './dossier-unstar.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { openSplitSources } from './dossier-splits.mjs';
 import { openDossierJoin } from './dossier-join.mjs';
+import { dismissMenuIn } from './message-menu.mjs';
 // What a person does to reply stacks on a topic page or a Conversation
 // (docs/reply-stacks.md), and the keys and menu items that do it: star a
 // message, fold a message to one line and unfold it, rename a stack, move it,
@@ -193,7 +194,7 @@ export class StackFeed {
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
     keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
-    popMessage = null, coverSlot = null, writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
+    openCover = null, coverSlot = null, writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
     Object.assign(this, { list, messages, viewer, instanceId, authority, commandOf: send, keep, unread, headerUnread, nameOf, quiet, filterHost, reread, starsChanged, status, line, newest, refreshPositions, acted, moreChanged, arranged, hold, navigate, press, thumb, redrawn, home, reply, menu, earlierReplies, archiveCount, pageEnd, colorOf, landReply, captureArchive, captureEmptyReply, closeReplyToFold, clock, doc });
     this.actorName = actorName;
     this.keepArchivedStarred = keepArchivedStarred;
@@ -208,7 +209,7 @@ export class StackFeed {
     this.exchangeHref = exchangeHref;
     this.continueExchange = continueExchange;
     this.exchangeEntry = exchangeEntry;
-    this.popMessage = popMessage;
+    this.openCover = openCover;
     this.coverSlot = coverSlot;
     this.writingSource = writingSource;
     this.heldReply = heldReply;
@@ -425,7 +426,7 @@ export class StackFeed {
       landReply: (id, options) => this.landReply(id, options),
       exchangeHref: this.exchangeHref, continueExchange: this.continueExchange,
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
-      popMessage: this.popMessage, coverSlot: this.coverSlot,
+      openCover: this.openCover, coverSlot: this.coverSlot,
       earlierReplies: this.earlierReplies,
       readCoverRevisions: this.readCoverRevisions,
       readCoverRevision: this.readCoverRevision,
@@ -460,6 +461,7 @@ export class StackFeed {
         this.moreChanged();
       },
       menu: (stack, anchor, first) => { const item = this.messages().get(stack.id); if (item) this.menu(item, anchor, first); },
+      dismissMenu: dismissMenuIn,
       landedBelow: (id, mark) => this.landedBelow(id, mark),
     } }));
     if (focusedEntry && this.state.trashed?.has(focusedEntry.dataset.id) &&
