@@ -1,4 +1,10 @@
-const CROPS = ['whole', 'photo', 'headline'];
+// Only offer crops each shared layout renders differently.
+const CROPS = {
+  broadsheet: ['whole', 'photo', 'headline'],
+  poster: ['whole', 'photo', 'headline'],
+  clipping: ['whole', 'photo', 'headline'],
+  swiss: ['whole', 'headline'],
+};
 
 const PALETTES = [
   { colors: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' }, warm: true, quiet: true },
@@ -53,21 +59,23 @@ export function rollCardDesigns(families, { body, image, steer, loudness, locked
   const paletteFilter = directive?.palette ?? (loudness === 0 ? 'quiet' : loudness === 2 ? 'loud' : null);
   const palettes = paletteFilter ? PALETTES.filter(palette => palette[paletteFilter]) : PALETTES;
   const colors = lockedPalette ? [lockedPalette] : palettes.map(entry => entry.colors);
-  const crops = image ? CROPS : ['whole'];
+  const cropsFor = family => (image && CROPS[family]) || ['whole'];
   const favoredCrop = loudness === 0 ? 'whole' : loudness === 2 ? 'headline' : null;
   const record = (family, face, palette, crop) => ({
     family, palette: { ...palette }, face, crop, loudness, seed: Math.floor(random() * 0x80000000),
   });
   if (locked) {
+    const crops = cropsFor(locked.family);
     const variants = locked.faces.flatMap(face => colors.flatMap(palette => crops.map(crop => ({ face, palette, crop }))));
     return Array.from({ length: Math.min(6, variants.length) }, () => {
       const variant = takeWeighted(variants, ({ crop }) => crop === favoredCrop ? 2 : 1, random);
       return record(locked.family, variant.face, variant.palette, variant.crop);
     });
   }
-  const cropChoices = crops.includes(favoredCrop) ? [...crops, favoredCrop] : crops;
   return Array.from({ length: Math.min(6, remaining.length) }, () => {
     const { family, faces } = takeWeighted(remaining, weight, random);
+    const crops = cropsFor(family);
+    const cropChoices = crops.includes(favoredCrop) ? [...crops, favoredCrop] : crops;
     return record(family, pick(faces, random), pick(colors, random), pick(cropChoices, random));
   });
 }

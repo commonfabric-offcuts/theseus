@@ -16,7 +16,8 @@ await mkdir(output, { recursive: true });
 const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(fixture);
 const standaloneUrl = 'https://www.bbc.com/news';
-const words = 'The end of a terrible era.\nI hope.\n\n' + standaloneUrl;
+const prose = 'The end of a terrible era.\nI hope.';
+const words = prose + '\n\n' + standaloneUrl;
 
 async function assertDesignLink(frame) {
   const link = frame.locator(`a[href="${standaloneUrl}"]`);
@@ -99,9 +100,13 @@ try {
       offered = await families();
       assert.equal(new Set(offered).size, offered.length);
       if (checkStandaloneLink) {
-        await assertDesignLink(selected);
-        for (const thumbnail of await options.locator('.designed-card').all()) {
-          await assertDesignLink(thumbnail);
+        for (const body of [standaloneUrl + '\n\n' + prose, standaloneUrl, words]) {
+          await field.fill(body);
+          await assertDesignLink(selected);
+          for (const thumbnail of await options.locator('.designed-card').all()) {
+            await assertDesignLink(thumbnail);
+          }
+          if (body === standaloneUrl) await page.screenshot({ path: join(output, 'design-link-only-' + width + '.png') });
         }
       }
       await page.screenshot({ path: join(output, 'design-options-' + width + '.png') });
@@ -167,7 +172,7 @@ try {
       const reroll = sheet.getByRole('button', { name: /Six more|Roll again/ });
       await reroll.click();
       const locked = await families();
-      assert.ok(locked.length >= 3 && locked.length <= 6);
+      assert.ok(locked.length >= 1 && locked.length <= 6);
       assert.deepEqual(locked, Array(locked.length).fill(steered.family));
       assert.equal((await before()).ground, steered.ground);
       const dial = sheet.getByRole('slider', { name: 'Design loudness' });

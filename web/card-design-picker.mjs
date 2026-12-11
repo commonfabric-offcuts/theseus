@@ -211,7 +211,8 @@ export class CardDesignPicker {
       this.last = null;
       if (active) {
         paintCardWords(this.plain, this.item);
-        paintCardImages(this.plain, this.item, this.context.loadImage, false);
+        if (this.item.attachments.length) paintCardImages(this.plain, this.item, this.context.loadImage, false);
+        else dropCardImages(this.plain);
       } else {
         this.imageReads.clear();
         dropCardImages(this.plain);

@@ -72,6 +72,11 @@ test('locked rolls only offer variations that change face, palette or the availa
   assert.equal(textOnly.length, 1);
   assert.deepEqual(textOnly[0].palette, palette);
   const photos = rollCardDesigns([family], { ...options, image: true }, () => .5);
-  assert.deepEqual(new Set(photos.map(record => record.crop)), new Set(['photo', 'whole', 'headline']));
-  assert.ok(photos.every(record => record.family === family.family));
+  assert.equal(photos.length, 1);
+  assert.equal(photos[0].crop, 'whole');
+
+  const poster = { family: 'poster', faces: ['archivo-black'] };
+  const posterPhotos = rollCardDesigns([poster], { ...options, lockedFamily: poster.family, image: true }, () => .5);
+  assert.deepEqual(new Set(posterPhotos.map(record => record.crop)), new Set(['photo', 'whole', 'headline']));
+  assert.ok(posterPhotos.every(record => record.family === poster.family));
 });
