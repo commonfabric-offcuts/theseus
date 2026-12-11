@@ -265,7 +265,7 @@ export class DossierSetMenu {
       } });
     }
     items.push({ key: 'copy', label: 'Copy links', glyph: 'link', act: () => this.copy(session) }, {
-      key: 'aside', label: archiveLabel, glyph: 'archive',
+      key: 'aside', label: archiveLabel, glyph: archived === 0 ? 'close' : 'archive',
       act: () => this.changeDossiers(session, state.items, 'aside'),
     }, {
       key: 'trash', label: `Move ${size} to Trash`, glyph: 'trash',

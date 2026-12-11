@@ -144,7 +144,8 @@ try {
           await select(starred);
           await railRow(starred).press('Shift+F10');
           const closed = page.getByRole('menu', { name: '2 dossiers selected', exact: true });
-          await closed.getByRole('menuitem', { name: 'Close 2', exact: true }).waitFor();
+          await closed.getByRole('menuitem', { name: 'Close 2', exact: true })
+            .locator('svg[data-glyph=close]').waitFor();
           await page.screenshot({ path: join(output, `batch-close-${cell}.png`) });
           await page.keyboard.press('Escape');
           await closed.waitFor({ state: 'hidden' });
@@ -154,7 +155,8 @@ try {
           await select(unread);
           await railRow(unread).press('Shift+F10');
           const mixed = page.getByRole('menu', { name: '3 dossiers selected', exact: true });
-          await mixed.getByRole('menuitem', { name: 'Archive 2, close 1', exact: true }).waitFor();
+          await mixed.getByRole('menuitem', { name: 'Archive 2, close 1', exact: true })
+            .locator('svg[data-glyph=archive]').waitFor();
           await page.screenshot({ path: join(output, `batch-mixed-${cell}.png`) });
         }
         assert.deepEqual(errors, []);
