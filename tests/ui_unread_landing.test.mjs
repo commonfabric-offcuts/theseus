@@ -11,12 +11,13 @@ import { seenRanges } from '../web/card-reading.mjs';
 
 const app = await readFile(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const source = app.slice(app.indexOf('async function loadToUnread()'), app.indexOf('// Where the oldest unread message is, read again'));
+const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
 const reading = app.slice(app.indexOf('function readingAllowed()'), app.indexOf('// A card counts as on screen'));
 const arrivalStart = app.indexOf('    const landOnUnread = ');
 const arrivalEnd = app.indexOf('    if (atUnread) run(() => firstReading.then(landOnUnread));', arrivalStart);
 assert.ok(arrivalStart >= 0 && arrivalEnd > arrivalStart);
 const arrival = app.slice(arrivalStart, arrivalEnd);
-function fixture({ renewed = false } = {}) {
+function fixture({ renewed = false, fold = 'folded' } = {}) {
   let revision = 1, current = true, visible = true, serial = 0, transient = false;
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, main = { inert: false };
   const sent = [], focus = [], reveals = [], readReports = [];
@@ -29,19 +30,22 @@ function fixture({ renewed = false } = {}) {
     } } });
   marks.learn('old', 1, { topicId: 'beds', seq: 1 });
   const card = { isConnected: true, focus: () => { focus.push('old'); doc.activeElement = card; } };
-  const entry = { dataset: { id: 'old', seq: '1' }, isConnected: true }, later = { dataset: { id: 'later', seq: '2' }, isConnected: true };
+  const entry = { dataset: { id: 'old', seq: '1' }, isConnected: true,
+    closest: selector => selector === '.reply-stack' ? { dataset: { fold } } : null };
+  const later = { dataset: { id: 'later', seq: '2' }, isConnected: true };
   const bindings = { shell: { drawer: { isOpen: () => false } }, views: { line: { id: 'old' }, oldestUnread: { id: 'old' },
     messages: new Map([['old', { id: 'old', seq: 1, topic_id: 'beds', author_id: 'outside', stack_position: { root_id: 'root' } }], ['later', { id: 'later', seq: 2, topic_id: 'beds', author_id: 'outside' }]]), runOf: () => 'run', sighted() {} },
     loadUntil: async wanted => { transient = true; actions.noteRead(); if (wanted()?.id === 'root' && renewed) { revision = 3; marks.learn('old', 3); } return entry; },
     entries: () => [entry, later], $: id => id === 'main' ? main : {}, reveal: (e, options) => { transient = false; reveals.push(options); return e; }, opened: () => card,
-    topic: { id: 'beds' }, topicUnavailable: false, listAccessEpoch: 0, retired: false, releaseTopArrivals() {}, anchorHold: null, authorityReviewPending: () => false, review: { open: false }, laidOut: true,
+    topic: { id: 'beds' }, landingSerial: 0, topicUnavailable: false, listAccessEpoch: 0, retired: false, releaseTopArrivals() {}, anchorHold: null, authorityReviewPending: () => false, review: { open: false }, laidOut: true,
     readThrough: { seen: (topic, from, through) => { readReports.push([from, through]); return Promise.resolve(null); } },
     halfShown: new Set([1, 2]), atMiddle: new Set(), seenEntries: new Map([[1, entry], [2, later]]), readingStopped: false,
-    messageWindows: null, messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
+    readingFeedTop: () => 0, messageWindows: null, messageEntries: new Map([['old', entry], ['later', later]]), newAbove: new Set(), seenRanges, bootstrap: { actor: 'fixture-person' },
+    sightNewArrivals() {}, paintNewBelow() {},
     cardIn: entry => ({ querySelector: () => entry }), drawnRevision: () => 1, revisionOf: () => 1,
     revealSelection() {}, marks, registry: { generation: 0, get disposed() { return !current; } }, document: doc, still: () => current,
     onScreen: node => visible && (node === card || node === (transient ? later : entry)) };
-  const actions = new Function(...Object.keys(bindings), reading + source + arrival +
+  const actions = new Function(...Object.keys(bindings), reading + source + arrival + landing +
     '\nreturn { landOnUnread, loadToUnread, noteRead };')(...Object.values(bindings));
   return { ...actions, marks, sent, focus, reveals, readReports, doc, main, revision: () => revision, leave: () => { current = false; }, hide: () => { doc.visibilityState = 'hidden'; }, show: () => { doc.visibilityState = 'visible'; marks.resume(); }, offscreen: () => { visible = false; } };
 }
@@ -50,8 +54,12 @@ for (const action of ['landOnUnread', 'loadToUnread']) test(`B1/B2 ${action} rev
   const f = fixture(); await f[action]();
   assert.equal(f.revision(), 2, 'B1: the displayed explicit unread mark must stop counting');
   assert.deepEqual(f.sent.map(e => [e.target.message_id, e.args.marked, e.expected.mark_revision]), [['old', false, 1]]);
-  assert.deepEqual(f.reveals, [{ full: true, open: true }], 'B2: reveal the message, never just its collapsed row');
+  assert.deepEqual(f.reveals, [{ full: true, open: true, landing: true }], 'B2: reveal the message with the navigation policy for closed dossiers');
   assert.deepEqual(f.focus, ['old']);
+});
+test('an unread landing in an open dossier uses the existing full-card reveal', async () => {
+  const f = fixture({ fold: 'open' }); await f.landOnUnread();
+  assert.deepEqual(f.reveals, [{ full: true, open: true }]);
 });
 test('B1 a renewed mark during landing survives the captured reading act', async () => {
   const f = fixture({ renewed: true }); await f.landOnUnread();

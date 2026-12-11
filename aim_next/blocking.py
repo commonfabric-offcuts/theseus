@@ -176,10 +176,13 @@ class Blocking:
             "CROSS JOIN messages m ON m.id=b.message_id CROSS JOIN topics t ON t.id=b.topic_id JOIN workspaces w ON w.id=t.workspace_id "
             "WHERE topic_waiting.actor_id=? AND " + WAITS_FROM_AN_ASK + (" AND b.workspace_id=?" if workspace_id is not None else ""),
             (actor,) + ((workspace_id,) if workspace_id is not None else ())).fetchall()
+        from .dossier_feed import VisibleWaitDossiers
+
+        visibility = VisibleWaitDossiers(db, actor)
         found = []
         for row in sorted(rows, key=lambda row: order(row["kind"], row)):
             topic = {"id": row["topic_id"], "kind": row["topic_kind"], "workspace_id": row["workspace_id"]}
-            if not self._ask_waits(db, topic, row, actor):
+            if not self._ask_waits(db, topic, row, actor) or not visibility.includes(row["topic_id"], row["id"]):
                 continue
             title, truncated = _prefix(row["title_prefix"])
             outcome, outcome_truncated = _prefix(row["workspace_title_prefix"])

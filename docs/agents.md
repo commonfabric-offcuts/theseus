@@ -315,7 +315,7 @@ returns the same identifiers and `signed_in_ms` (null until the agent
 signs in).
 
 - `target`: `{workspace_id}`. `expected`: `{workspace_revision}` (required).
-  `args`: `{name, harness}`, where `harness` is `codex` or `claude-code`.
+  `args`: `{name, harness}`, where `harness` is `codex`, `claude-code`, or `carbon`.
 - Only the outcome's owner or its coordinator may take it, whatever a page
   shows: anyone else, a member too, is refused `FORBIDDEN` ("Only the
   outcome's owner or its coordinator can invite an agent to it.").
@@ -381,7 +381,9 @@ file could not be written. The page shows neither the file nor anything in
 it, only its path, in the prompt to paste into the agent: who it is (its name,
 ID and outcome), the program it runs in, where its sign-in file is and the
 command that uses it, what that program must allow (a Codex sandbox must let
-the CLI write in the instance's folder and the agent's outbox), and to read
+the CLI write in the instance's folder and the agent's outbox; Carbon uses
+existing workspace access and asks the operator to grant only any missing
+access to the bound CLI and those paths), and to read
 the agent guide ([agent-guide.md](agent-guide.md)) before waiting for work
 with `watch --once`. A copy glyph puts the prompt on the clipboard; where the
 browser refuses, the page says so and selects the prompt.
@@ -414,8 +416,9 @@ browser refuses, the page says so and selects the prompt.
   someone else changed the team at the same moment.
 
 The agent still needs a way to be woken: a Claude Code agent runs
-`watch --once` as its loop, and a Codex agent can be given a route by the
-operator ([codex-hosting.md](codex-hosting.md)).
+`watch --once` as its loop, a Carbon agent runs `watch --once` as a non-daemon
+background `run_command` with reactive wakeup, and a Codex agent can be given a
+route by the operator ([codex-hosting.md](codex-hosting.md)).
 ## Agents in a topic
 
 A topic’s Agents view shows the agents who participate in that topic. A
@@ -429,6 +432,13 @@ same `participation.set` action. A confirmed change draws the title pills
 and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
+
+Once an empty topic has agents who work here, **Write the first message…**
+opens the regular pencil sheet with those agents named. The sheet uses the
+topic’s saved new-message draft, including writing and recipient choices from
+the previous inline field. Closing the sheet keeps the draft on Agents.
+A confirmed send opens Feed with the new dossier in view and current in
+Open dossiers, including when the topic has already refreshed.
 
 The outcome Team page keeps This team and All agents. Full cards in a topic
 use its existing Team read for the outcome’s members. A participant from
@@ -651,9 +661,14 @@ Command-click on the card’s name opens the agent’s page in a separate tab
 through the outcome’s Conversation.
 
 The agent page reuses the Team status, queue, recent outputs and calendar.
-The message box sends a new
-dossier in the current topic with the selected agent addressed. A confirmed
-send names the agent and topic and says the reply comes back in that dossier.
+On wide desktops it keeps the same rails as the feed. A docked Notebook
+takes the right rail's place. The day stacks its activity below the main
+column when there is less than 760px of room. The Outputs panel uses one
+column below 310px, two from 310px, and three from 480px, measured within
+that panel. Each output preview starts on its own line.
+The message box sends a new dossier in the current topic with the selected
+agent addressed. A confirmed send names the agent and topic and says the
+reply comes back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
 same destination separately. The notice clears when the reader writes again
 or leaves. It fades after ten seconds (instantly with reduced motion),
@@ -667,7 +682,12 @@ agent’s day from the outcome’s Conversation, where the message box starts
 its dossier. The “for you” chip opens the oldest public waiting dossier for
 that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
-agent. Topic Agents continues to read its local wait details.
+agent. Topic Agents and the floating agent card use the local wait details
+from `workspace_team` with `topic_id`. The first wait carries
+`dossier_title`, using the dossier name or the same opening line as Open
+dossiers, and `sent_ms` for the source. The row opens that source in the
+dossier. Its answer, Accept, reply, and thumbs-up controls act independently
+of the row.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
@@ -711,8 +731,113 @@ and payloads to accept across readable topics in open outcomes. It returns
 dossier appears once, ordered by its newest outstanding message. Archived
 and replaced topics stay out. The caller can pass `next_cursor` as `cursor`
 to continue; both the wait and its visibility are checked on every page.
-The window decides whether to hide the dossier already open in the feed.
-This view runs separately from topic opening.
+The window can pass `exclude_root` for the dossier already open in the feed,
+and a `dismissed` object mapping dismissed roots to their cover revisions.
+These are display choices for this read. They change the count and page together
+without settling any wait. A revised cover appears again.
+`for_you.check` takes target `{ask_id}` and empty arguments. A person can
+check the public Ask shown for a dossier in their For you. One transaction
+posts a question back to the asker and records a marker for the reader and
+the original Ask. A repeat check reuses the marker and its question ID.
+The original Ask continues waiting on that reader. An ordinary reply that
+asks a question back creates no marker. Status checks and ordinary
+questions can each wait on their own replies in the same dossier.
+
+A marked open Ask appears in `checking`, with `root_id`, `topic_id`,
+`ask_id`, `question_id`, `title`, `text` and `checked_ms`. The other
+open waits in its dossier remain eligible for For you. `checking_count`
+gives the total for the selected outcome scope, and
+`checking_next_cursor` is the `[checked_ms, source_seq]` value to pass as
+`checking_cursor` for the next page. Current-dossier and dismissed-cover
+exclusions apply to the main list. Release-only reads have an empty
+Checking list.
+
+`for_you.uncheck` takes the same target and clears the reader’s marker.
+The original Ask can appear in For you again. Both receipts give the
+original `ask_id` and whether the operation `changed` Checking. A check
+receipt also gives the `question_id` and `checked_ms`. A withdrawn or
+closed Ask leaves both lists when its wait ends.
+
+An optional `workspace_id` limits the page to dossiers whose topics are in that
+outcome. The read keeps the same topic visibility rules. `count` counts
+the reader's waits in the selected outcome, and `elsewhere` counts their waits
+in other outcomes after the same exclusions. Omit `workspace_id` for the
+Everywhere result, which has no `elsewhere` field. Page positions and cursor
+formats stay the same.
+With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
+`outcome_color`. The wait supplies its author and time even for a payload.
+The window reads separately after topic opening and refreshes on live changes.
+On desktop it opens on the current outcome from a topic or outcome page.
+The topic header still opens the topic's waits. The line below the list
+widens the topic to its outcome, then offers Everywhere when other outcomes
+have waits or release notices. In Everywhere, it switches back to the current
+outcome. A scope change starts at the first page. The choice lasts for the
+visit, and the Outcomes home and left-rail waiting total stay global.
+
+Web links in the window and phone sheet appear as pills with the authored
+label or a shortened address. A pill opens its full destination in a new
+tab and keeps the For you row open. Repeated question or title text is left
+out of the context so the additional words and links stand on their own.
+For a bare address at the end of a clipped message preview, the window
+confirms the destination with its message source after the row appears.
+An address whose source is unavailable stays as text.
+
+On a phone, the top-row For you chip shows the current topic's wait count
+and appears only while something waits in that topic. Press it to open
+the sheet on this topic or, when the sheet is unavailable, jump to the
+oldest wait here. The sheet's footer widens to the rest of the outcome and
+to other outcomes. Release notices are available in the sheet and the
+desktop window. The outline's waiting light and outcome counts still show
+work elsewhere.
+
+For other clients, `exclude_workspace_id` filters out an outcome before
+paging and `release_only: true` narrows a release-aware read to notices.
+An `outcome_light` read with `oldest_wait: true` still returns the outcome's
+oldest visible wait source, including cover waits.
+
+With `window: true, releases: true`, For you also returns notices for items
+that went live with a verified deployment. Each person who wrote a filed
+message source can get their own notice. When all filed message sources are by
+agents, the row goes to the person who opened each source dossier. The
+reader must be able to open the source dossier. The notice exposes the
+release and item numbers, and includes the item title for readers of the
+shipping pipeline. Its link opens the source dossier. Archived
+dossiers still qualify. Links filed after deployment and backfilled
+releases do not count. A deployment queues only its own release notices.
+
+The row uses the first eligible source in filing order. Its `release` object
+has `item`, `number`, and an optional `title`. Its `root_id`, `topic_id`,
+`workspace_id`, and outcome color describe the source dossier and topic.
+An Ask and a release can appear for the same dossier. The count includes
+only waits, as does `elsewhere`. Scoped reads, including
+`exclude_workspace_id` and `elsewhere_releases`, place release notices in
+the outcome whose pipeline shipped them when the reader can read it. For
+other readers, the notice stays in the source topic's outcome. These reads
+honor `exclude_root` for the source dossier. The window and sheet show the
+release number in a neutral pill. The heading starts with “Live” and shows
+the work title and item number, or just the item number when the title is
+unavailable. Release rows share the same paged list. With release rows
+enabled, pass the returned three-number cursor back as-is. Other reads keep
+their wait rows and integer cursors.
+
+Items with a filed message source the reader can open in common share one
+notice within the shipping pipeline. A notice waits while a sibling remains in Now or
+Next, including work under way. Parked, dropped, closed and already shipped
+siblings do not hold it. Grouping uses current records and applies to queued
+notices. Only pending notices with a source the reader can open contribute to
+the group. A grouped row adds the sorted item numbers in `release.items` and
+carries the last shipment's item, release, and source dossier.
+Its heading uses the first part's title and number of other parts when that
+title is visible, or just the item numbers when it is unavailable.
+
+OK sends `for_you.release_ack` with target `{item, release}` and empty
+args. A grouped notice also passes its returned `release.group` as `group`
+in the target. Core checks that the grouped shipments still match and asks
+the reader to reopen a changed notice. It then moves the notice from pending to
+acknowledgments, one receipt per part when the row groups several shipments.
+Its dismissal survives refresh and reload. Retrying the same
+OK is safe. The action does not mark the dossier read or settle its Ask or
+payload.
 
 ## Prompt versions
 
@@ -890,15 +1015,17 @@ falls through to the reserved owner. `before_version` and
 each agent member's current `roles`, `role_revision` and `can_edit_roles`
 in the result.
 
-Core resolves a role to its single eligible holder on the outcome's team.
-Eligible agents are enabled. A hosted agent must also have a ready seat
-with no ending or ended state. Its configured roles remain visible in Team
-while it is ineligible. A role with zero eligible holders is unassigned.
-Two or more eligible holders make it
-ambiguous. Both states leave the target empty. Consumers can show the
-state and wait for the owner to configure one holder when work needs a
-specific agent. Saved roles stay in history when an agent is disabled
-or its seat ends.
+Eligible role holders are enabled agents on the outcome’s team. A hosted
+agent must also have a ready seat with no ending or ended state. Configured
+roles and their history remain available in Team while the agent is ineligible.
+
+Audit routes to the eligible holder whose current continuous Audit assignment
+started first. Actor ID breaks ties. If the primary is the freezer or the
+Build recipient for the piece, the next independent holder receives the
+request. Any current independent Audit holder can record a verdict. The
+latest posted verdict per item on the exact Review round and source wins.
+A newer Hold blocks a Ship. Ordinary landing also checks verdicts on the
+exact carry. Build routing still prefers its coordinator.
 
 The enabled pipeline that ships in releases identifies the build outcome.
 The queue wake considers its Build holders on the active runner's hosted
@@ -907,16 +1034,17 @@ when it acquires the lease and when it adopts or removes hosted routes.
 Scheduling, the host's claim recheck, and Health use the same list.
 The wake prefers a coordinator with Build, then the only eligible Build
 holder. With no eligible holder or several without a Build coordinator,
-Health warns and the queue waits. Audit needs a single eligible Audit
-holder. Audit and Preview identify the reviewers whose work a builder
-waits for. Existing Asks stay tied to the people they addressed. Before
+Health warns and the queue waits. Audit and Preview identify the reviewers
+whose work a builder waits for. Existing Asks stay tied to the people they
+addressed. Before
 starting a claimed queue wake, the host checks the release outcome and
 selected holder again. The quiet period uses the selected agent's latest
 hosted turn even across a coordinator change.
 
 The owner records Build, Audit and Design in the Team editor before relying
-on these routes. Health warns about missing or ambiguous Audit and missing
-Design. A queue wake uses Health's `work_pipeline_id` to direct the builder
+on these routes. Health warns about missing Audit or Design.
+When several agents hold Audit, Health reports them in `queue_audit`, with
+the primary first. A queue wake uses Health's `work_pipeline_id` to direct the builder
 to the current release pipeline. Clear an eligible agent's release roles
 before retiring it. The Team editor gets its choices from
 `agent_roles.catalog`.

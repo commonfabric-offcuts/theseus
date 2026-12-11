@@ -209,7 +209,7 @@ export class Editor {
     return true;
   }
 
-  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed }) {
+  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed, design }) {
     if (!this.validateComposition()) throw Error(this.conflict.error.message);
     if (this.context.kind === 'note') throw new Error('A private note cannot be sent.');
     const active = this.submissions.find(item => item.status === 'preparing' && !item.detached);
@@ -230,6 +230,7 @@ export class Editor {
         ? { replyEditCommit: this.replyEdit.commit } : {}),
       ...(replySource ? { replySource: copy(replySource) } : {}),
       ...(typeof replyArchiveConfirmed === 'boolean' ? { replyArchiveConfirmed } : {}),
+      ...(design ? { design: copy(design) } : {}),
       savedVersion: this.ackVersion, saveConflict: null,
       status: 'preparing', preparationConfirmed: false, receipt: null, presentPending: true,
     };
@@ -246,6 +247,12 @@ export class Editor {
     return submission;
   }
 
+  bindDraftIdentity({ id, revision, generation }) {
+    Object.assign(this.draft, { id, revision });
+    if (generation !== undefined) this.draft.generation = generation;
+    this.refreshComposeHeight?.();
+  }
+
   acceptPreparation(receipt, { bindDraft = true } = {}) {
     const item = this.submissions.find(entry => this.matches(receipt, entry.prepareOperationId, 'submission.prepare'));
     if (!item || item.preparationConfirmed || item.status === 'refused') return false;
@@ -255,9 +262,7 @@ export class Editor {
       // No server rotation happened. A remains recoverable as a rejected
       // snapshot; B can now be saved into the existing slot explicitly.
       if (bindDraft) {
-        this.draft.id = item.snapshot.id;
-        this.draft.revision = item.snapshot.revision;
-        this.draft.generation = item.snapshot.generation;
+        this.bindDraftIdentity(item.snapshot);
         if (Number.isSafeInteger(item.snapshot.reply_through)) this.draft.reply_through = item.snapshot.reply_through;
       }
       return true;
@@ -272,9 +277,7 @@ export class Editor {
     item.prepareReceipt = copy(receipt);
     // Bind the existing local B. Never replace its text with an empty server B.
     if (bindDraft) {
-      this.draft.id = next.id;
-      this.draft.revision = next.revision;
-      this.draft.generation = next.generation;
+      this.bindDraftIdentity(next);
       if (Number.isSafeInteger(next.reply_through)) {
         this.draft.reply_through = next.reply_through;
         if (this.conflict?.error?.code === 'REVISION_CONFLICT') this.conflict = null;
@@ -308,9 +311,7 @@ export class Editor {
           !Number.isSafeInteger(next.revision) || next.revision <= prepared.draft_revision ||
           typeof next.generation !== 'string' || next.generation === prepared.draft_generation) return false;
       if (bindDraft && this.draft.id === prepared.draft_id && this.draft.reply_through === next.reply_through) {
-        this.draft.id = next.id;
-        this.draft.revision = next.revision;
-        this.draft.generation = next.generation;
+        this.bindDraftIdentity(next);
         const remote = this.conflict?.remote;
         if (this.conflict?.error?.code === 'REVISION_CONFLICT' && remote?.id === next.id &&
             remote.revision === next.revision && remote.generation === next.generation) this.conflict = null;

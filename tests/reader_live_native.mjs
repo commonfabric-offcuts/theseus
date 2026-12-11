@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pointTopicSettings } from './topic-settings-native.mjs';
 
 // Live updates in the real browser against the real server: the page opens one
 // live WebSocket, reads nothing while nothing changes, and shows another participant's
@@ -162,7 +163,7 @@ export async function liveChecks({ check, page, until, control, observations, or
     const lit = () => p.evaluate("[...document.querySelectorAll('#topic-state .state-chips button[aria-pressed=true]')].map(b => b.textContent)");
     const updates = () => p.calls.filter(call => call.payload?.kind === 'topic.update').map(call => call.payload);
     await p.evaluate('scrollTo(0, 0)');
-    await p.point('#settings-open');
+    await pointTopicSettings(p, until);
     await until(() => p.evaluate("document.querySelector('#topic-settings').open"), 'Topic settings is open');
     // Measured once its opening animation has run, as the person sees it.
     await until(() => p.evaluate("document.getAnimations().filter(x=>x.effect?.getTiming().iterations!==Infinity).every(a => a.playState !== 'running')"), 'Topic settings settled');

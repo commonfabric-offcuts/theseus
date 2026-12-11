@@ -66,7 +66,7 @@ open ask to them. A take records what became of an item:
 
 | Kind | Written when | `ref` |
 | --- | --- | --- |
-| `answer` | an answerer replies to the item, whether or not the reply asks the item's author back | the reply's id |
+| `answer` | an answerer replies to the item. If their reply asks the author of an open Ask back, the take is partial | the reply's id |
 | `topic` | `opening.publish` starts a topic whose `source_message_id` is the item | the new topic's id |
 | `pipeline` | `pipeline.item_add` adds an item with the item as a source (`added: false`, "as 92"), or `pipeline.source_add` adds it to an item (`added: true`, "added to 92"); only for this outcome's own pipeline | the item numbers |
 
@@ -75,9 +75,10 @@ A take settles the item unless it took only part of it: `part: true` on
 on `start --from`), `pipeline.item_add` or `pipeline.source_add` (each needs a
 message source). `part` anywhere else is refused.
 
-A reply that asks the item's author back answers the item like any other: the
-card reads Answered, and the ask's own wait reads Waiting on them beside it
-until they reply to that ask. An answerer who will still owe the rest once the
+A reply that asks the author of an ordinary item a question can leave the
+card Answered and show the new Ask's wait beside it. A question back to the
+author of an open Ask keeps that Ask waiting and the item New. The new
+question waits on its own recipient. An answerer who will still owe the rest once the
 author replies sends the ask with `part`, which leaves the item New. Before
 version 31 such a reply wrote no take, so its item stayed New for good. The
 step to version 31 writes the take that each agent's reply to an item writes
@@ -86,8 +87,8 @@ since whether it took only part was not kept. An agent's reply to an item was
 always its answerer's; a person's was only while they coordinated, which is
 not kept, so a person's reply is left as it was.
 
-An ask there waits on each person it asks until that person replies to that
-ask (`reply_to` = the ask), gives it a 👍 (a person's 👍 on a plain ask to
+An ask there waits on each person it asks until that person sends an
+eligible reply to the ask (`reply_to` = the ask), gives it a 👍 (a person's 👍 on a plain ask to
 them answers it yes; taking the 👍 back makes it wait again unless they
 replied to it meanwhile; [thumbs.md](thumbs.md#a-thumbs-up-answers-an-ask)), or
 leaves the team and so can no longer read the conversation; nothing else
@@ -145,3 +146,38 @@ by one actor are one line). `items: "open"` lists only items not settled.
 outcome not yet started), so a page that read it keeps the conversation's row
 in its place while the conversation's own read is out, and draws nothing there
 for an outcome that has none: the row never appears or goes under a finger. Stepping back from version 28 is refused once a conversation exists.
+
+## Designed opening messages
+
+A design is an optional presentation for a dossier’s opening message in a topic.
+It leaves the words, attachments, links and recipients in their own records.
+The author can give a design to an opening addressed to at least one person.
+Replies, private messages and delegated writers cannot set a design.
+
+A direct `message.post` or the `submission.prepare` for a durable send can take
+`design`. Preparation freezes it alongside the writing. The send uses only
+its submission identity and records the frozen design with publication in the
+same transaction. An absent or null design publishes a plain opening.
+
+`message.design` targets `{message_id}`, expects `{design_revision}`, and
+takes `{design: RECORD | null}`. The author expects revision zero before the
+first design. Each successful change appends a revision, including removal by
+null. Word edits and design changes have separate revisions. Only people’s
+topic message reads include `design` and `design_revision` once a message has a
+design history. Joined, removed and withheld messages read plain. The change
+refreshes the card in open topics without delivering it again or adding it
+to For you. Core sends an actor-scoped `message_design` change to human
+readers with the message ID and design revision. An open topic rereads only
+that message if it already holds it, and checks the design revision before
+repainting. Clearing the design returns the same card to its plain layout.
+
+A record has six required fields.
+
+| Field | Values |
+| --- | --- |
+| `family` | `broadsheet`, `poster`, `clipping`, `editorial`, `swiss`, `night`, `riso`, `telegram` |
+| `palette` | `ground`, `ink` and `accent`, each a six-digit hex color prefixed by `#` |
+| `face` | Broadsheet uses `playfair-display` or `dm-serif-display`. Poster uses `anton`. Clipping uses `caveat`. Editorial uses `fraunces` or `playfair-display`. Swiss uses `archivo-black`. Night uses `dm-serif-display` or `playfair-display`. Riso uses `archivo-black` or `anton`. Telegram uses `special-elite`. |
+| `crop` | `whole`, `photo`, `headline` |
+| `loudness` | Integer 0, 1 or 2 |
+| `seed` | A JavaScript-safe integer |

@@ -1,0 +1,1414 @@
+import { answerFeedback } from './answer-feedback.mjs';
+import { choiceControls } from './ask-choice-controls.mjs';
+import { AGENT_PALETTE } from './author-colors.mjs';
+import { coverAnswers } from './cover-answers.mjs';
+import { closeOnOutsideClick } from './dismiss.mjs';
+import { FloatingWindow } from './floating-window.mjs';
+import { forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
+import { readFailure } from './freshness.mjs';
+import { refreshesContent, reloader } from './live.mjs';
+import { withoutInlineEmphasis } from './message-format.mjs';
+import { openMessageMenu } from './message-menu.mjs';
+import { routeHref, topicTarget } from './topic-navigation.mjs';
+
+const desktop = '(min-width: 761px) and (pointer: fine)';
+const phone = '(max-width: 760px), (pointer: coarse)';
+const refreshDelay = 180;
+const initialTopicPages = 2;
+const settleTime = 220;
+const emptyTime = 1500;
+const entranceDistance = 12;
+const askerCharacters = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+const dockMargin = 12;
+const composerGap = 8;
+const dockMinimumWidth = 280;
+const dockWidth = 344;
+const scopedMinimumHeight = 220;
+const waitSource = item => item.wait.ask_id ?? item.wait.message_id;
+const rowId = item => item.release
+  ? `release:${item.release.item}`
+  : item.root_id;
+const plainClick = event => !event.button && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+
+function noticeHeading({ release, wait }) {
+  if (release.items) return wait.text;
+  return release.title ? `Live: ${release.title} (${release.item})` : `Live: item ${release.item}`;
+}
+
+function dossierTarget(item) {
+  const ask = item.wait.ask_id;
+  return { ...topicTarget(item.topic_id, ask ?? item.root_id), land: ask ? 'question' : 'dossier' };
+}
+
+// Core's release-aware cursor is [descending time, kind, descending sequence].
+function beforeCursor(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right)) return false;
+  const index = left.findIndex((value, index) => value !== right[index]);
+  return index !== -1 && left[index] < right[index];
+}
+
+function node(doc, tag, className, words = '') {
+  const element = doc.createElement(tag);
+  element.className = className;
+  element.textContent = words;
+  if (tag === 'button') element.type = 'button';
+  return element;
+}
+
+// Keep a compact excerpt when the words would push the row's controls down.
+function keepPillsReachable(words) {
+  if (words.textContent.length <= 180 && words.textContent.split('\n', 4).length < 4) return;
+  const links = words.querySelectorAll('.for-you-link');
+  if (!links.length) return;
+  const strip = node(words.ownerDocument, 'div', 'for-you-link-strip');
+  for (const pill of links) {
+    pill.replaceWith(pill.textContent);
+    strip.append(pill);
+  }
+  words.after(strip);
+  return strip;
+}
+
+function replaceLinkHeading(preview, words) {
+  const { heading } = preview;
+  const links = () => [...heading.querySelectorAll('.for-you-link'), ...(preview.strip?.querySelectorAll('.for-you-link') ?? [])];
+  const active = heading.ownerDocument.activeElement;
+  const index = links().indexOf(active);
+  preview.strip?.remove();
+  heading.replaceChildren(...words);
+  preview.strip = keepPillsReachable(heading);
+  if (index < 0) return;
+  const next = links()[index];
+  const target = next?.href === active.href ? next : heading.parentElement.querySelector('.for-you-dossier');
+  target?.focus({ preventScroll: true });
+}
+
+const linkCount = element => element.querySelectorAll('.for-you-link').length;
+const foldWaitExcerpt = words => words.trim().replace(/\s+/gu, ' ');
+
+function hasUnconfirmedTail(doc, heading, wait) {
+  if (wait.kind !== 'message' || !/https?:\/\/\S+$/iu.test(wait.text)) return false;
+  const candidate = node(doc, 'span', '');
+  candidate.append(...forYouWords(doc, wait.text));
+  return linkCount(candidate) > linkCount(heading);
+}
+
+function verifiedWaitWords(item, source) {
+  const { wait } = item;
+  if (source?.source_ref?.kind !== 'message' || source.source_ref.id !== wait.message_id ||
+      source.topic_id !== item.topic_id || source.withheld || source.removal || source.withdrawal ||
+      !Number.isSafeInteger(source.revision) || typeof source.body !== 'string') return null;
+  const head = [...source.body].slice(0, waitExcerptCharacters).join('');
+  if (foldWaitExcerpt(head) !== wait.text) return null;
+  const full = foldWaitExcerpt(source.body);
+  const end = full.indexOf(' ', wait.text.length);
+  return end < 0 ? full : full.slice(0, end);
+}
+
+function forYouContext(doc, wait, heading, title) {
+  const context = wait.ask_context;
+  const body = context?.body?.trim();
+  if (!body || body === wait.text) return null;
+  const render = (text, partial = false) => {
+    const summary = node(doc, 'p', 'for-you-context');
+    summary.append(...forYouWords(doc, text, { partial }));
+    return summary;
+  };
+  const signature = element => JSON.stringify([
+    element.textContent.replace(/\s+/gu, ' ').trim(),
+    [...element.querySelectorAll('a')].map(link => link.getAttribute('href')),
+  ]);
+  const repeated = [signature(heading), signature(node(doc, 'span', '', title))];
+  const firstBreak = body.indexOf('\n');
+  const unique = firstBreak >= 0 && repeated.includes(signature(render(body.slice(0, firstBreak))))
+    ? body.slice(firstBreak + 1).trimStart() : body;
+  const summary = render(unique, context.truncated);
+  return repeated.includes(signature(summary)) ? null : summary;
+}
+
+export class ForYouWindow {
+  constructor({ layer, workspace, phoneChip, phoneAvailabilityChanged, read, live, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+    reply, keepReply, popOut = null, isPoppedOut = () => false, isAnswered = () => false, changed, dismissed, notice,
+    readSource, watchSourceChanges }) {
+    Object.assign(this, { layer, workspace, phoneAvailabilityChanged, read, reader, heightKey, nameOf, colorOf, current, boundary, navigate, accept, acknowledge,
+      reply, keepReply, popOut, isPoppedOut, isAnswered, changed, dismissed, notice, readSource });
+    this.chip = phoneChip;
+    this.doc = layer.ownerDocument;
+    this.win = this.doc.defaultView;
+    this.desktop = this.win.matchMedia(desktop);
+    this.phone = this.win.matchMedia(phoneChip ? phone : 'not all');
+    this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
+    this.listeners = new AbortController();
+    this.rows = new Map();
+    this.linkReads = new Map();
+    this.thumbAnswers = new Map();
+    this.actionEpoch = 0;
+    this.readEpoch = 0;
+    this.readRows = new Map();
+    this.count = 0;
+    this.elsewhere = 0;
+    this.elsewhereReleases = 0;
+    this.everywhere = false;
+    this.pages = 1;
+    this.serial = 0;
+    this.reload = reloader(async () => {
+      if (this.wantsMore) {
+        this.wantsMore = false;
+        if (this.cursor != null) await this.load(this.cursor, true);
+      }
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        await this.load();
+      }
+      while (this.needsTopicPage() && this.refreshTimer == null) {
+        const cursor = this.cursor;
+        --this.scope.searchPages;
+        if (!await this.load(cursor) || JSON.stringify(cursor) === JSON.stringify(this.cursor)) break;
+      }
+    });
+    const options = { signal: this.listeners.signal };
+    const switchSurface = () => this.switchSurface();
+    this.desktop.addEventListener('change', switchSurface, options);
+    this.phone.addEventListener('change', switchSurface, options);
+    this.win.addEventListener('resize', () => this.place(), options);
+    this.win.addEventListener('scroll', () => this.schedulePlace(), { ...options, passive: true });
+    this.doc.addEventListener('visibilitychange', () => {
+      if (this.doc.visibilityState === 'visible') this.refresh();
+    }, options);
+    this.doc.addEventListener('pointermove', event => this.moveTear(event), options);
+    for (const kind of ['pointerup', 'pointercancel']) {
+      this.doc.addEventListener(kind, event => this.endTear(event), options);
+    }
+    this.layer.addEventListener('lostpointercapture', event => {
+      if (this.tear?.pointerId === event.pointerId) this.cancelTear();
+    }, options);
+    this.win.addEventListener('blur', () => this.cancelTear(), options);
+    this.doc.addEventListener('click', event => {
+      if (!this.suppressTearClick) return;
+      this.suppressTearClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, { ...options, capture: true });
+    this.stopSourceChanges = watchSourceChanges?.(id => this.sourceChanged(id));
+    this.stop = live?.listen(event => {
+      if (event.kind === 'refused') this.fence();
+      else if (refreshesContent(event)) this.refresh();
+    });
+  }
+
+  switchSurface() {
+    const focused = this.doc.activeElement;
+    const writing = Boolean(this.list?.querySelector('.card-reply-composer:not([hidden])'));
+    const scoped = Boolean(this.scope && (this.sheet?.open || (this.frame && !this.frame.panel.hidden)));
+    if (this.workspace) this.resetPages();
+    else this.refresh();
+    if (this.phone.matches) {
+      const keepWriting = writing && this.frame && !this.frame.panel.hidden && !this.frame.state.folded;
+      this.hideWindow();
+      this.paint();
+      if (scoped || keepWriting) this.openSheet(focused, true);
+    } else {
+      const keepWriting = writing && this.sheet?.open && this.desktop.matches;
+      this.hideSheet();
+      if (keepWriting) this.closed = null;
+      if (this.desktop.matches) this.paint(scoped || keepWriting);
+      else this.hideWindow();
+      if ((scoped || keepWriting) && this.frame && !this.frame.panel.hidden) {
+        this.frame.state.folded = false;
+        this.place();
+        if (this.list.contains(focused)) focused.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  refresh(delay = refreshDelay) {
+    if (!this.available()) return;
+    this.win.clearTimeout(this.refreshTimer);
+    this.refreshTimer = this.win.setTimeout(() => {
+      this.refreshTimer = null;
+      this.refreshPending = true;
+      this.reload().catch(() => {});
+    }, delay);
+  }
+
+  available() {
+    return !this.listeners.signal.aborted && (this.phone.matches || this.desktop.matches) &&
+      this.current() && this.doc.visibilityState === 'visible';
+  }
+
+  readArgs(cursor, { workspace = this.readWorkspace(), releases = true } = {}) {
+    return { window: true, releases, ...(workspace ? { workspace_id: workspace } : {}),
+      ...(this.root ? { exclude_root: this.root } : {}),
+      ...(this.dismissed.size ? { dismissed: Object.fromEntries(this.dismissed) } : {}), ...(cursor != null ? { cursor } : {}) };
+  }
+
+  onDesktopOutcome() {
+    return Boolean(this.workspace && this.desktop.matches && !this.phone.matches);
+  }
+
+  readWorkspace() {
+    return !this.everywhere ? this.workspace ?? null : null;
+  }
+
+  resetPages() {
+    ++this.serial;
+    this.pages = 1;
+    this.cursor = this.openedThrough = null;
+    this.allPagesOpen = this.wantsMore = false;
+    this.elsewhere = this.elsewhereReleases = 0;
+    this.loaded = false;
+    if (this.list?.parentElement) this.list.parentElement.scrollTop = 0;
+    this.refresh(0);
+  }
+
+  noteThumb(result, messageRevision = null) {
+    const id = result?.message_id;
+    if (!id || !Number.isSafeInteger(result.thumb_revision)) return;
+    const prior = this.thumbAnswers.get(id);
+    if (prior && prior.thumbRevision > result.thumb_revision) return;
+    const existing = [...this.rows.values()].find(row => waitSource(row.item) === id)?.item;
+    const thumbed = result.thumbed === true;
+    this.thumbAnswers.set(id, {
+      thumbRevision: result.thumb_revision,
+      messageRevision: Number.isSafeInteger(messageRevision) ? messageRevision : prior?.messageRevision ?? existing?.wait?.revision ?? null,
+      staleGeneration: existing?.wait?.stale_generation ?? prior?.staleGeneration ?? null,
+      thumbed,
+      answered: thumbed && result.answered === true,
+      epoch: ++this.actionEpoch,
+    });
+    this.syncPoppedOut();
+    this.refresh(0);
+  }
+
+  thumbState(item) {
+    const id = waitSource(item), thumb = this.thumbAnswers.get(id);
+    if (!thumb) return null;
+    if ((thumb.messageRevision !== null && item.wait.revision > thumb.messageRevision) ||
+        (thumb.staleGeneration !== null && (item.wait.stale_generation ?? null) > thumb.staleGeneration)) {
+      this.thumbAnswers.delete(id);
+      return null;
+    }
+    if (thumb.messageRevision !== null && item.wait.revision !== thumb.messageRevision) return null;
+    return thumb;
+  }
+
+  answeredRow(item) {
+    if (item.release) return false;
+    const id = waitSource(item);
+    const feedback = answerFeedback(this.doc, id, this.reader, item.wait.revision);
+    if (this.showingAnswer(item, feedback)) return false;
+    if (feedback?.phase === 'saved') return true;
+    const thumb = this.thumbState(item);
+    if (thumb?.thumbed && (item.wait.ask_id ? thumb.answered : true)) return true;
+    // Undo invalidates the cached thumb, while a separate answer still stands.
+    const ignoreThumb = thumb?.thumbed === false;
+    const listReadPending = ignoreThumb && thumb.epoch > this.readEpoch;
+    return Boolean(this.isAnswered(item, { ignoreThumb, listReadPending }));
+  }
+
+  showingAnswer(item, feedback) {
+    if (item.release || !item.wait) return false;
+    feedback ??= answerFeedback(this.doc, waitSource(item), this.reader, item.wait.revision);
+    const origin = feedback?.origin?.deref();
+    return Boolean(origin && (feedback.phase === 'sending' || feedback.showingSaved) &&
+      this.rows.get(rowId(item))?.element.contains(origin));
+  }
+
+  excludedRow(item) {
+    return !item.release && (this.isPoppedOut(item) || this.answeredRow(item));
+  }
+
+  hiddenRow(item) {
+    return item.root_id === this.root || this.excludedRow(item);
+  }
+
+  syncPoppedOut() {
+    if (!this.fenced && this.available()) this.paint();
+  }
+
+  setCurrent(root) {
+    if (root === this.root) return;
+    this.root = root;
+    ++this.serial;
+    this.syncPoppedOut();
+    this.refresh();
+  }
+
+  setTopic(id, title, count) {
+    if (this.topic?.id === id && this.topic.title === title && this.topic.count === count) return;
+    if (this.scope && this.topic?.id !== id) {
+      this.finishScope();
+      this.hideSheet();
+      this.hideWindow();
+    }
+    this.topic = { id, title, count };
+    if (this.scope) this.paint();
+  }
+
+  openTopic(opener) {
+    if (!this.available() || !this.topic || this.fenced) return false;
+    this.finishScope();
+    this.scope = { opener, everywhere: false, searchPages: initialTopicPages };
+    if (this.onDesktopOutcome() || this.everywhere) {
+      this.everywhere = false;
+      this.resetPages();
+    }
+    this.closed = null;
+    opener.setAttribute('aria-expanded', 'true');
+    this.win.clearTimeout(this.emptyTimer);
+    this.emptyTimer = null;
+    if (this.phone.matches) {
+      if (this.sheet?.open) this.paint();
+      else this.openSheet(null, true);
+    } else {
+      const frame = this.frame ?? this.create();
+      frame.state.folded = false;
+      this.paint();
+      if (!frame.panel.hidden) {
+        frame.raise();
+        frame.title.focus({ preventScroll: true });
+      }
+    }
+    const opened = this.phone.matches ? Boolean(this.sheet?.open) : !this.frame.panel.hidden;
+    if (opened) this.seekTopicPage();
+    else this.finishScope();
+    return opened;
+  }
+
+  finishScope(restoreFocus = false) {
+    if (!this.scope) return false;
+    const { opener } = this.scope;
+    this.scope = null;
+    opener.setAttribute('aria-expanded', 'false');
+    if (!restoreFocus || !opener.isConnected || !opener.getClientRects().length) return false;
+    opener.focus({ preventScroll: true });
+    return true;
+  }
+
+  showScope(everywhere) {
+    if (!this.scope || this.scope.everywhere === everywhere) return;
+    this.scope.everywhere = everywhere;
+    this.paint();
+    this.list.parentElement.scrollTop = 0;
+    this.seekTopicPage();
+  }
+
+  changeOutcomeScope() {
+    if (this.scope && !this.scope.everywhere) this.scope.everywhere = true;
+    else this.everywhere = !this.everywhere;
+    this.closed = null;
+    this.resetPages();
+  }
+
+  needsTopicPage() {
+    return Boolean(this.scope?.searchPages && !this.scope.everywhere && this.cursor != null && this.topic.count &&
+      ![...this.rows.values()].some(row => !row.result && !row.item.release && !this.hiddenRow(row.item) && this.readRows.get(rowId(row.item)) === this.topic.id));
+  }
+
+  seekTopicPage() {
+    if (!this.needsTopicPage() || this.refreshTimer != null) return;
+    this.reload().catch(() => {});
+  }
+
+  scopeCounts(visible, shownCount = this.count) {
+    const topics = visible.filter(row => !row.item.release).map(row => this.readRows.get(rowId(row.item)))
+      .filter(topic => topic !== undefined);
+    const here = topics.filter(topic => topic === this.topic.id).length;
+    const complete = this.loaded && (this.cursor == null || topics.length >= shownCount);
+    // A dismissed, open or peeled dossier can still count in the header.
+    // A partial list shows how many rows it knows about until it can place the rest.
+    return { here: complete ? String(here) : `${here}+`,
+      elsewhere: complete ? String(Math.max(0, shownCount - here)) : `${topics.length - here}+` };
+  }
+
+  replyChanged(id) {
+    if (id && [...this.rows.values()].some(row => row.superseded && waitSource(row.item) === id)) this.refresh();
+  }
+
+  async load(cursor = null, foreground = false) {
+    if (!this.available()) return;
+    const serial = ++this.serial, root = this.root, startedEpoch = this.actionEpoch;
+    const workspace = this.readWorkspace();
+    const items = [], refreshing = cursor === null;
+    let answer, after = cursor, pages = 0;
+    // A committed thumb can change the total while earlier pages still contain the answered wait.
+    const same = () => serial === this.serial && this.available() && root === this.root &&
+      workspace === this.readWorkspace() &&
+      (pages === 0 || startedEpoch === this.actionEpoch);
+    do {
+      if (!same()) return;
+      try { answer = await this.read(this.readArgs(after), this.listeners.signal, foreground, same); }
+      catch (error) {
+        if (same() && refreshing) {
+          this.readFailed = true;
+          if (this.phone.matches) this.phoneAvailabilityChanged?.();
+        }
+        if (same() && ['forbidden', 'authority', 'reconnect'].includes(readFailure(error).kind)) this.fence();
+        return;
+      }
+      if (!same() || !Number.isSafeInteger(answer.count) || answer.count < 0 || !Array.isArray(answer.items)) return;
+      items.push(...answer.items);
+      if (after != null && answer.next_cursor != null && !beforeCursor(after, answer.next_cursor)) return;
+      after = answer.next_cursor;
+      pages++;
+      // A new row at the top can displace an opened row to the next page.
+      // Cover the extent already displayed, including an opened last page.
+    } while (refreshing && after != null &&
+      (this.allPagesOpen || pages < this.pages || beforeCursor(after, this.openedThrough)));
+
+    if (!refreshing) {
+      // Topic scope can also discover pages the reader is now looking at.
+      this.pages++;
+    } else {
+      this.pages = Math.max(this.pages, pages);
+    }
+    if (this.pages > 1) {
+      // A refresh can expose another page in order to keep the old tail.
+      // Those rows are now just as much a part of the reader's open list.
+      this.openedThrough = after;
+      this.allPagesOpen = after == null;
+    }
+    const held = refreshing ? this.holdReadingRow() : null;
+    const next = refreshing ? new Map() : new Map(this.rows);
+    const readRows = refreshing ? new Map() : new Map(this.readRows);
+    for (const item of items) {
+      const id = rowId(item);
+      // Core scoped release rows by their shipping outcome. The row's
+      // workspace still belongs to the source topic.
+      const listWorkspace = item.release ? workspace : item.workspace_id;
+      readRows.set(id, item.topic_id);
+      const old = this.rows.get(id);
+      if (old) {
+        old.listTopic = item.topic_id;
+        old.listWorkspace = listWorkspace;
+      }
+      if (old?.result) {
+        next.set(id, old);
+        continue;
+      }
+      const unchanged = old && JSON.stringify(old.item) === JSON.stringify(item);
+      if (unchanged || old?.element.querySelector('.card-reply-composer:not([hidden])')) {
+        this.keepRow(old, !unchanged);
+        next.set(id, old);
+      } else {
+        const row = this.drawRow(item);
+        row.listWorkspace = listWorkspace;
+        next.set(id, row);
+      }
+    }
+    for (const [id, row] of this.rows) {
+      if (next.has(id)) continue;
+      if (row.result || this.showingAnswer(row.item)) next.set(id, row);
+      else if (row.element.querySelector('.card-reply-composer:not([hidden])')) {
+        this.keepRow(row, true);
+        next.set(id, row);
+      }
+    }
+    if (cursor === null) {
+      this.readEpoch = startedEpoch;
+      for (const [id, thumb] of this.thumbAnswers) {
+        if (thumb.epoch > startedEpoch) continue;
+        if (thumb.thumbed || ![...next.values()].some(row => waitSource(row.item) === id && this.isAnswered(row.item))) {
+          this.thumbAnswers.delete(id);
+        }
+      }
+    }
+    // Show more can append rows after a thumb. Keep the total for the old first
+    // pages until the queued refresh replaces both the rows and the total.
+    if (refreshing || this.readEpoch === this.actionEpoch) {
+      this.count = answer.count;
+      this.elsewhere = answer.elsewhere ?? 0;
+      this.elsewhereReleases = answer.elsewhere_releases ?? 0;
+    }
+    this.readRoot = root;
+    this.loadedWorkspace = workspace;
+    this.readRows = readRows;
+    this.cursor = after;
+    this.rows = next;
+    this.retryLinkReads();
+    if (this.linkReads?.size) {
+      const sources = new Set([...next.values()].filter(row => row.linkPreview).map(row => row.item.wait.message_id));
+      for (const id of this.linkReads.keys()) if (!sources.has(id)) this.linkReads.delete(id);
+    }
+    this.fenced = false;
+    this.readFailed = false;
+    this.loaded = true;
+    this.paint();
+    held?.();
+    return true;
+  }
+
+  holdReadingRow() {
+    const body = this.list?.parentElement;
+    if (!body?.scrollTop) return null;
+    const bounds = body.getBoundingClientRect(), visible = [];
+    for (const element of this.list.children) {
+      if (!element.matches('.for-you-list-row') || element.hidden || element.classList.contains('for-you-settled')) continue;
+      const id = element.dataset.releaseItem ? `release:${element.dataset.releaseItem}` : element.dataset.dossier;
+      if (this.rows.get(id)?.result) continue;
+      const box = element.getBoundingClientRect();
+      if (box.top >= bounds.bottom) break;
+      if (box.bottom > bounds.top) visible.push([id, box.top - bounds.top]);
+    }
+    return () => {
+      if (this.list.parentElement !== body) return;
+      for (const [id, offset] of visible) {
+        const entry = this.rows.get(id)?.element;
+        if (!entry || entry.hidden) continue;
+        const moved = entry.getBoundingClientRect().top - body.getBoundingClientRect().top - offset;
+        if (Math.abs(moved) >= 0.5) body.scrollTop += moved;
+        break;
+      }
+    };
+  }
+
+  keepRow(row, superseded) {
+    if (Boolean(row.superseded) === superseded) return;
+    row.superseded = superseded;
+    row.actions.inert = superseded;
+    row.status.textContent = superseded ? 'Close this reply to update the wait.' : '';
+  }
+
+  create() {
+    this.windowHeight = 300;
+    if (this.heightKey) {
+      try {
+        const height = Number(this.win.localStorage.getItem(this.heightKey));
+        if (Number.isFinite(height) && height >= 44) this.windowHeight = height;
+      } catch { /* Device storage is optional. */ }
+    }
+    const frame = this.frame = new FloatingWindow({
+      layer: this.layer, label: 'For you', saved: { width: dockWidth, height: this.windowHeight, folded: true },
+      margin: dockMargin, minimumWidth: dockMinimumWidth,
+      // Keep the list usable below the sticky scope controls.
+      minimumHeight: () => this.scope ? scopedMinimumHeight : 0,
+      onResize: height => {
+        this.windowHeight = height;
+        if (this.heightKey) {
+          try { this.win.localStorage.setItem(this.heightKey, String(height)); }
+          catch { /* Keep the height for this window when storage is unavailable. */ }
+        }
+      },
+      wholeHeader: true, onClose: () => this.close().catch(this.notice), onMore: anchor => this.more(anchor),
+      changed: () => { this.place(); this.scheduleLinkReads(); },
+    });
+    frame.panel.classList.add('for-you-window');
+    frame.body.addEventListener('scroll', () => this.scheduleLinkReads(), { passive: true, signal: this.listeners.signal });
+    frame.footer.hidden = true;
+    frame.closeButton.setAttribute('aria-label', 'Close For you');
+    frame.more.setAttribute('aria-label', 'For you window actions');
+    frame.undock = () => { this.docked = false; };
+    frame.dockedPosition = (width, height) => this.docked && this.dock ? this.dockPosition(width, height) : null;
+    this.docked = true;
+    this.mountRows(frame.body);
+    this.layer.append(frame.panel);
+    if (this.win.ResizeObserver) {
+      this.sizes = new this.win.ResizeObserver(() => this.schedulePlace());
+      for (const element of this.boundary().observe) this.sizes.observe(element);
+    }
+    return frame;
+  }
+
+  mountRows(body) {
+    if (!this.list) {
+      this.scopeBar = node(this.doc, 'div', 'for-you-scope');
+      this.scopeBar.setAttribute('role', 'group');
+      this.scopeBar.setAttribute('aria-label', 'Show For you');
+      this.topicButton = node(this.doc, 'button', '');
+      this.topicButton.onclick = () => this.showScope(false);
+      this.topicName = node(this.doc, 'span', 'for-you-scope-topic');
+      this.topicTally = node(this.doc, 'span', '');
+      this.topicButton.append(this.topicName, this.topicTally);
+      this.everywhereButton = node(this.doc, 'button', '');
+      this.everywhereButton.onclick = () => this.showScope(true);
+      this.scopeBar.append(this.topicButton, this.everywhereButton);
+      this.topicHeading = node(this.doc, 'h3', 'for-you-group');
+      this.elsewhereHeading = node(this.doc, 'h3', 'for-you-group');
+      this.list = node(this.doc, 'div', 'for-you-list');
+      this.list.addEventListener('pointerdown', event => this.startTear(event), { signal: this.listeners.signal });
+      this.empty = node(this.doc, 'p', 'for-you-empty', 'Nothing needs you');
+      this.empty.setAttribute('role', 'status');
+      this.moreRows = node(this.doc, 'button', 'for-you-more', 'Show more');
+      this.moreRows.onclick = async () => {
+        if (this.cursor == null || this.moreRows.disabled) return;
+        const hadFocus = this.doc.activeElement === this.moreRows;
+        this.moreRows.disabled = true;
+        try {
+          if (this.refreshTimer != null) {
+            this.win.clearTimeout(this.refreshTimer);
+            this.refreshTimer = null;
+            this.refreshPending = true;
+            await this.reload();
+          }
+          if (!this.available() || this.cursor == null) return;
+          this.wantsMore = true;
+          await this.reload();
+        } finally {
+          this.moreRows.disabled = false;
+          if (hadFocus && this.doc.activeElement === this.doc.body) {
+            const heading = this.sheet?.open ? this.sheetTitle : this.frame?.title;
+            (this.moreRows.hidden ? heading : this.moreRows)?.focus({ preventScroll: true });
+          }
+        }
+      };
+    }
+    if (this.workspace && this.frame && !this.outcomeScopeButton) {
+      this.outcomeScopeButton = node(this.doc, 'button', 'for-you-scope-link');
+      this.outcomeScopeButton.onclick = () => this.changeOutcomeScope();
+      this.frame.footer.append(this.outcomeScopeButton);
+    }
+    if (this.list.parentNode !== body) body.append(this.scopeBar, this.list, this.empty, this.moreRows);
+  }
+
+  makeSheet() {
+    const sheet = node(this.doc, 'dialog', 'for-you-sheet');
+    sheet.id = 'for-you-sheet';
+    sheet.setAttribute('aria-labelledby', 'for-you-sheet-title');
+    const header = node(this.doc, 'header', 'for-you-sheet-head');
+    this.sheetTitle = node(this.doc, 'h2', '');
+    this.sheetTitle.id = 'for-you-sheet-title';
+    this.sheetTitle.tabIndex = -1;
+    this.sheetMore = node(this.doc, 'button', 'for-you-sheet-more', '⋯');
+    this.sheetMore.setAttribute('aria-label', 'For you sheet actions');
+    this.sheetMore.setAttribute('aria-haspopup', 'menu');
+    this.sheetMore.onclick = () => this.more(this.sheetMore);
+    const closer = node(this.doc, 'button', 'for-you-sheet-close', '✕');
+    closer.setAttribute('aria-label', 'Close For you');
+    const close = () => this.closeSheet().catch(this.notice);
+    closer.onclick = close;
+    sheet.addEventListener('cancel', event => {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      close();
+    });
+    this.stopOutsideSheet = closeOnOutsideClick(sheet, close, this.win);
+    header.append(this.sheetTitle, this.sheetMore, closer);
+    this.sheetBody = node(this.doc, 'div', 'for-you-sheet-body');
+    this.sheetBody.addEventListener('scroll', () => this.scheduleLinkReads(), { passive: true, signal: this.listeners.signal });
+    this.sheetFooter = node(this.doc, 'footer', 'for-you-sheet-footer');
+    this.sheetEmptyLead = node(this.doc, 'span', '', 'Nothing here needs you');
+    this.sheetScopeButton = node(this.doc, 'button', 'for-you-scope-link');
+    this.sheetFooter.append(this.sheetEmptyLead, this.sheetScopeButton);
+    sheet.append(header, this.sheetBody, this.sheetFooter);
+    this.doc.body.append(sheet);
+    return sheet;
+  }
+
+  openSheet(focused = null, keepWriting = false) {
+    if (!this.available() || this.fenced || !this.phone.matches || !this.chip || (!keepWriting && this.chip.hidden)) return false;
+    if (this.sheet?.open) return true;
+    this.sheet ??= this.makeSheet();
+    this.mountRows(this.sheetBody);
+    this.sheet.showModal();
+    this.chip.setAttribute('aria-controls', this.sheet.id);
+    this.chip.setAttribute('aria-expanded', 'true');
+    this.paint();
+    (this.list.contains(focused) ? focused : this.sheetTitle).focus({ preventScroll: true });
+    this.changed();
+    return true;
+  }
+
+  async closeSheet() {
+    for (const row of this.rows.values()) {
+      if (!row.item.release && !await this.keepReply(row.item)) return;
+    }
+    if (!this.sheet?.open) return false;
+    this.hideSheet();
+    const restored = this.finishScope(true);
+    if (this.everywhere) {
+      this.everywhere = false;
+      this.resetPages();
+    }
+    if (!restored && !this.chip.hidden) this.chip.focus({ preventScroll: true });
+    else if (!restored) {
+      const title = this.chip.closest('.topic-header')?.querySelector('#topic-title');
+      if (title) {
+        title.tabIndex = -1;
+        title.focus({ preventScroll: true });
+      }
+    }
+    this.changed();
+    return true;
+  }
+
+  hideSheet() {
+    if (!this.sheet?.open) return;
+    this.sheet.close();
+    this.linkViewport = null;
+    this.chip.setAttribute('aria-expanded', 'false');
+    this.menu?.close(false);
+    this.phoneAvailabilityChanged?.();
+  }
+
+  paintPhone(first, visible, count, shownCount) {
+    this.phoneAvailabilityChanged?.();
+    if (!this.sheet?.open) return;
+    this.sheet.toggleAttribute('data-topic-scope', Boolean(this.scope));
+    this.sheetMore.hidden = !this.topic?.count;
+    const title = count && count !== '0' ? `For you · ${count}` : 'For you';
+    if (this.sheetTitle.textContent !== title) this.sheetTitle.textContent = title;
+    const emptyHere = !first && this.loaded && this.cursor == null && !this.everywhere;
+    const topicNarrowed = this.scope && !this.scope.everywhere;
+    const otherOutcomes = this.elsewhere || this.elsewhereReleases;
+    const widenTopic = topicNarrowed && (!otherOutcomes || this.scopeCounts(visible, shownCount).elsewhere !== '0');
+    const footer = this.outcomeScopeLabel(visible, shownCount, { skipTopic: !widenTopic, empty: emptyHere });
+    this.sheetScopeButton.onclick = () => {
+      if (this.everywhere || widenTopic) {
+        this.showPhoneOutcome();
+      } else {
+        if (this.scope) this.scope.everywhere = true;
+        this.changeOutcomeScope();
+        this.paint();
+      }
+    };
+    this.sheetEmptyLead.hidden = !emptyHere;
+    if (this.sheetScopeButton.textContent !== footer) this.sheetScopeButton.textContent = footer;
+    if (!footer && this.doc.activeElement === this.sheetScopeButton) this.sheetTitle.focus({ preventScroll: true });
+    this.sheetFooter.hidden = !footer;
+    this.paintRows(first, visible, shownCount);
+    const emptyWithLink = emptyHere && Boolean(footer) && !this.empty.hidden;
+    this.sheet.toggleAttribute('data-empty-outcome', emptyWithLink);
+    if (emptyWithLink) this.empty.hidden = true;
+  }
+
+  dockBounds() {
+    const { composerRight, composerTop, composerBottom, below } = this.boundary();
+    const right = this.win.innerWidth - dockMargin;
+    const room = right - dockMargin - composerRight;
+    const beside = room >= dockMinimumWidth;
+    const width = beside ? Math.min(dockWidth, room) : dockWidth;
+    const bottom = this.win.innerHeight - dockMargin;
+    // Keep the below-feed jump clickable when it shares the window's column.
+    const overlaps = below && right > below.left && right - width < below.right;
+    return { right, width, bottom: overlaps ? Math.min(bottom, below.top - dockMargin) : bottom,
+      composerTop: beside ? null : composerTop, composerBottom };
+  }
+
+  dockPosition(width, height) {
+    const { right, bottom, composerTop, composerBottom } = this.dock;
+    const corner = bottom - height;
+    const above = composerTop == null ? corner : Math.min(corner, composerTop - composerGap - height);
+    // If the composer is too high to fit above it, stay in the corner when that clears Send.
+    const top = above < dockMargin && composerBottom + composerGap <= corner ? corner : above;
+    return { x: right - width - dockMargin, y: top - dockMargin };
+  }
+
+  place() {
+    const frame = this.frame;
+    if (!frame?.panel.isConnected || frame.panel.hidden) return;
+    if (this.docked) this.dock = this.dockBounds();
+    const height = frame.resizing ? frame.state.height : this.windowHeight;
+    frame.place({ width: this.docked ? this.dock.width : frame.state.width, height });
+    this.changed();
+  }
+
+  schedulePlace() {
+    if (this.placement) return;
+    this.placement = this.win.requestAnimationFrame(() => {
+      this.placement = 0;
+      this.place();
+    });
+  }
+
+  paint(keepWriting = false) {
+    if (this.fenced || !this.available()) return;
+    const workspace = this.readWorkspace();
+    const activeRows = [...this.rows.values()].filter(row =>
+      !row.result && row.item.root_id !== this.root && this.inWorkspace(row, workspace));
+    const unansweredRows = activeRows.filter(row => !this.answeredRow(row.item));
+    const visible = unansweredRows.filter(row => row.item.release || !this.isPoppedOut(row.item));
+    // The total still includes a just-opened dossier until its excluded read lands.
+    const currentRow = this.rows.get(this.root);
+    const newlyExcluded = this.root !== this.readRoot && currentRow && !currentRow.result && this.readRows.has(this.root) ? 1 : 0;
+    // The Core total already dropped a draft that the latest read omitted.
+    const projected = activeRows.filter(row => this.readRows.has(rowId(row.item)) && this.excludedRow(row.item)).length;
+    const excludedCount = projected + newlyExcluded;
+    const poppedCount = unansweredRows.length - visible.length;
+    const settling = [...this.rows.values()].some(row => row.result);
+    const shownCount = this.workspace && (this.loadedWorkspace ?? null) !== workspace
+      ? visible.filter(row => !row.item.release).length : Math.max(0, this.count - excludedCount);
+    const here = row => this.inTopic(row);
+    const shown = this.scope ? visible.find(here) ?? (this.scope.everywhere ? visible[0] : null) : visible[0];
+    const first = shown?.item;
+    const count = this.scope && !this.scope.everywhere ? this.scopeCounts(visible, shownCount).here : shownCount;
+    const more = shownCount > 0 && this.cursor != null;
+    if (this.phone.matches) {
+      this.paintPhone(first, visible, count, shownCount);
+      return;
+    }
+    const elsewhere = this.onDesktopOutcome() && !this.everywhere && (this.elsewhere > 0 || this.elsewhereReleases > 0);
+    if (this.closed && ((!unansweredRows.length && !more && !elsewhere) ||
+        visible.some(row => !this.closed.has(this.key(row.item))))) this.closed = null;
+    if ((first || elsewhere) && this.closed) return;
+    if (!this.scope && !first && !settling && excludedCount > 0 && more && !this.autoPaging) {
+      this.autoPaging = true;
+      this.wantsMore = true;
+      this.reload().catch(() => {}).finally(() => { this.autoPaging = false; });
+    }
+    if (!this.scope && !first && !elsewhere && !settling && poppedCount > 0 && !more && !keepWriting &&
+        !activeRows.some(row => row.superseded && this.showsRow(row))) {
+      this.win.clearTimeout(this.emptyTimer);
+      this.emptyTimer = null;
+      if (this.frame && !this.frame.panel.hidden) this.hideWindow();
+      return;
+    }
+    if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere) return;
+    const frame = this.frame ?? this.create();
+    const role = this.scope ? 'dialog' : 'group';
+    if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
+    const wasHidden = frame.panel.hidden;
+    frame.panel.hidden = false;
+    if (wasHidden || !this.shown) {
+      this.shown = true;
+      if (!this.motion.matches) frame.panel.animate([{ translate: `0 ${entranceDistance}px`, opacity: 0 }, { translate: '0 0', opacity: 1 }], 180);
+    }
+    const emptyOutcome = !first && elsewhere && !count;
+    frame.byline.classList.toggle('for-you-empty-byline', emptyOutcome);
+    if (first || this.scope || elsewhere) {
+      this.win.clearTimeout(this.emptyTimer);
+      this.emptyTimer = null;
+      frame.setName(count && count !== '0' ? `For you · ${count}` : 'For you');
+      const peek = first?.release ? noticeHeading(first)
+        : first ? `${this.nameOf(first.wait.author_id)}: ${withoutInlineEmphasis(first.wait.text)}` : '';
+      const byline = peek ? ` — ${peek}` : (emptyOutcome ? ' — Nothing here needs you' : '');
+      if (frame.byline.textContent !== byline) frame.byline.textContent = byline;
+    } else if (more) {
+      this.win.clearTimeout(this.emptyTimer);
+      this.emptyTimer = null;
+      frame.setName(`For you · ${shownCount}`);
+      frame.byline.textContent = '';
+    } else {
+      frame.setName('For you');
+      frame.byline.textContent = poppedCount ? '' : ' — Nothing needs you';
+    }
+    this.mountRows(frame.body);
+    this.paintRows(first || (!this.scope && (more || (poppedCount && !elsewhere))), visible, shownCount);
+    this.place();
+    if (!this.scope && !elsewhere && !this.empty.hidden && this.emptyTimer == null && !this.list.querySelector('.card-reply-composer:not([hidden])')) {
+      this.emptyTimer = this.win.setTimeout(() => {
+        this.emptyTimer = null;
+        if (this.empty.hidden || !this.frame) return;
+        frame.state.folded = true;
+        frame.place();
+        if (this.motion.matches) this.hideWindow();
+        else frame.panel.animate([{ opacity: 1 }, { opacity: 0 }], 180).finished
+          .then(() => { if (!this.empty.hidden) this.hideWindow(); }, () => {});
+      }, emptyTime);
+    }
+  }
+
+  inTopic(row) {
+    // An editor can outlive the wait in the list, but keeps its original destination.
+    const topic = row.listTopic ?? row.item.topic_id;
+    return topic === this.topic?.id;
+  }
+
+  inWorkspace(row, workspace) {
+    return !workspace || row.listWorkspace === workspace;
+  }
+
+  showsRow(row) {
+    const matchesScope = !this.scope || this.scope.everywhere || this.inTopic(row);
+    const keepsDraft = row.superseded && row.item.root_id !== this.root &&
+      row.element.querySelector('.card-reply-composer:not([hidden])');
+    return matchesScope && this.inWorkspace(row, this.readWorkspace()) &&
+      (row.result || keepsDraft || !this.hiddenRow(row.item));
+  }
+
+  paintRows(first, visible, shownCount) {
+    const { scope } = this;
+    const rows = [...this.rows.values()];
+    const here = row => this.inTopic(row);
+    const elements = rows.map(row => row.element);
+    let ordered = elements;
+    const desktopOutcome = this.onDesktopOutcome();
+    this.scopeBar.hidden = !scope || desktopOutcome || Boolean(this.sheet?.open);
+    if (scope) {
+      const { here: count, elsewhere } = this.scopeCounts(visible, shownCount);
+      const headings = [[this.topicName, this.topic.title], [this.topicTally, ` · ${count}`],
+        [this.everywhereButton, `Everywhere · ${shownCount}`],
+        [this.topicHeading, `${this.topic.title} · ${count}`],
+        [this.elsewhereHeading, `Elsewhere · ${elsewhere}`]];
+      for (const [label, words] of headings) {
+        if (label.textContent !== words) label.textContent = words;
+      }
+      this.setScopePressed(this.topicButton, !scope.everywhere);
+      this.setScopePressed(this.everywhereButton, scope.everywhere);
+      if (scope.everywhere) ordered = [this.topicHeading, ...rows.filter(here).map(row => row.element),
+        this.elsewhereHeading, ...rows.filter(row => !here(row)).map(row => row.element)];
+    }
+    const sheetOpen = this.sheet?.open;
+    const visibleReply = rows.some(row => (row.result || (sheetOpen && row.superseded &&
+      row.element.querySelector('.card-reply-composer:not([hidden])'))) && this.showsRow(row));
+    this.empty.hidden = Boolean(first || ((scope || sheetOpen) && (!this.loaded || this.cursor != null)) || visibleReply);
+    if (this.outcomeScopeButton) {
+      const emptyWords = desktopOutcome && !this.everywhere ? 'Nothing here needs you' : 'Nothing needs you';
+      if (this.empty.textContent !== emptyWords) this.empty.textContent = emptyWords;
+      const label = desktopOutcome ? this.outcomeScopeLabel(visible, shownCount) : '';
+      if (this.outcomeScopeButton.textContent !== label) this.outcomeScopeButton.textContent = label;
+      if (!label && this.doc.activeElement === this.outcomeScopeButton) this.frame.title.focus({ preventScroll: true });
+      this.frame.footer.hidden = !label;
+    }
+    if (this.cursor == null && this.doc.activeElement === this.moreRows)
+      (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+    this.moreRows.hidden = this.cursor == null;
+    for (const row of rows) {
+      const hidden = !this.showsRow(row);
+      if (row.element.hidden !== hidden) row.element.hidden = hidden;
+    }
+    const focused = this.doc.activeElement;
+    for (const [index, element] of ordered.entries()) {
+      if (element !== this.list.children[index]) this.list.insertBefore(element, this.list.children[index] ?? null);
+    }
+    const retained = new Set(ordered);
+    for (const element of [...this.list.children]) {
+      if (!retained.has(element)) element.remove();
+    }
+    if (focused !== this.doc.activeElement && this.list.contains(focused) && focused.getClientRects().length)
+      focused.focus({ preventScroll: true });
+    this.scheduleLinkReads();
+  }
+
+  linkReadBody() {
+    if (!this.available() || this.fenced) return null;
+    if (this.sheet?.open) return this.sheetBody;
+    return this.frame && !this.frame.panel.hidden && !this.frame.state.folded ? this.frame.body : null;
+  }
+
+  retryLinkReads() {
+    for (const { linkPreview } of this.rows.values()) {
+      if (linkPreview?.attempt?.retry) linkPreview.attempt = null;
+    }
+  }
+
+  scheduleLinkReads() {
+    if (!this.readSource) return;
+    const body = this.linkReadBody();
+    if (body !== this.linkViewport) {
+      this.linkViewport = body;
+      if (body) this.retryLinkReads();
+    }
+    if (!body) return;
+    const bounds = body.getBoundingClientRect();
+    for (const row of this.rows.values()) {
+      const preview = row.linkPreview;
+      if (!preview || preview.attempt || row.result || row.superseded || row.element.hidden || !body.contains(row.element)) continue;
+      const box = preview.heading.getBoundingClientRect();
+      if (box.bottom <= bounds.top || box.top >= bounds.bottom) continue;
+      const attempt = preview.attempt = {};
+      // Let the existing row paint first. Only opaque terminal addresses need this read.
+      this.win.requestAnimationFrame(() => this.win.setTimeout(() => this.confirmRowLink(row, attempt), 0));
+    }
+  }
+
+  async confirmRowLink(row, attempt) {
+    const { item, linkPreview } = row;
+    const current = () => this.linkReadBody()?.contains(row.element) && this.rows.get(rowId(item)) === row &&
+      !row.result && !row.superseded && !row.element.hidden && linkPreview.attempt === attempt && row.element.isConnected;
+    if (!current()) {
+      if (linkPreview.attempt === attempt) linkPreview.attempt = null;
+      return;
+    }
+    try {
+      const { message_id: id, text: excerpt } = item.wait;
+      let read = this.linkReads.get(id);
+      if (!read || read.topic !== item.topic_id || read.excerpt !== excerpt) {
+        read = { topic: item.topic_id, excerpt };
+        this.linkReads.set(id, read);
+        const owns = () => current() && this.linkReads.get(id) === read;
+        read.result = this.readSource(id, this.listeners.signal, owns).then(source => verifiedWaitWords(item, source), error => {
+          if (!['retry', 'defer', 'superseded', 'reconnect', 'authority'].includes(readFailure(error).kind)) return null;
+          if (this.linkReads.get(id) === read) this.linkReads.delete(id);
+          return undefined;
+        });
+      }
+      const text = await read.result;
+      if (!current()) return;
+      if (text === undefined) attempt.retry = true;
+      if (this.linkReads.get(id) !== read || !text) return;
+      const words = node(this.doc, 'span', '');
+      words.append(...forYouWords(this.doc, text));
+      if (linkCount(words) <= linkPreview.visibleLinks) return;
+      replaceLinkHeading(linkPreview, words.childNodes);
+      this.schedulePlace();
+    } finally {
+      if (!current() && linkPreview.attempt === attempt) linkPreview.attempt = null;
+    }
+  }
+
+  sourceChanged(id) {
+    if (id == null) this.linkReads.clear();
+    else this.linkReads.delete(id);
+    let refresh = false;
+    for (const row of this.rows.values()) {
+      if (!row.linkPreview || id != null && row.item.wait.message_id !== id) continue;
+      const preview = row.linkPreview;
+      preview.attempt = null;
+      replaceLinkHeading(preview, forYouWords(this.doc, row.item.wait.text, { partial: true }));
+      refresh = true;
+    }
+    if (refresh && !this.fenced) this.refresh(0);
+  }
+
+  outcomeScopeLabel(visible, shownCount, { skipTopic = false, empty = false } = {}) {
+    if (!skipTopic && this.scope && !this.scope.everywhere) {
+      const { elsewhere } = this.scopeCounts(visible, shownCount);
+      return elsewhere === '0' || (this.sheet?.open && elsewhere === '0+')
+        ? 'Show this outcome ›' : `${elsewhere} more in this outcome ›`;
+    }
+    if (this.everywhere) return 'Only this outcome ›';
+    const links = [];
+    if (this.elsewhere) links.push(`${this.elsewhere}${empty ? '' : ' more'} in other outcomes`);
+    if (this.elsewhereReleases) {
+      const noun = this.elsewhereReleases === 1 ? 'release notice' : 'release notices';
+      links.push(`${this.elsewhereReleases} ${noun} elsewhere`);
+    }
+    return links.length ? links.join(' · ') + ' ›' : '';
+  }
+
+  setScopePressed(button, pressed) {
+    const value = String(pressed);
+    if (button.getAttribute('aria-pressed') !== value) button.setAttribute('aria-pressed', value);
+  }
+
+  key(item) {
+    return item.release ? rowId(item) : JSON.stringify([item.root_id, item.cover_revision, waitSource(item), item.wait.revision]);
+  }
+
+  drawRow(item) {
+    const { doc, reader, nameOf } = this, { wait, release, topic_id: topic, title } = item;
+    const place = node(doc, 'span', 'for-you-place');
+    const pill = release ? node(doc, 'span', 'for-you-agent for-you-release-badge', `Release ${release.number}`)
+      : node(doc, 'span', 'for-you-agent', nameOf(wait.author_id));
+    if (!release) {
+      const color = this.colorOf(wait.author_id);
+      if (AGENT_PALETTE.includes(color)) pill.classList.add('agent-' + color);
+    }
+    const dot = node(doc, 'span', 'for-you-dot');
+    dot.setAttribute('aria-hidden', 'true');
+    if (AGENT_PALETTE.includes(item.outcome_color)) dot.classList.add('agent-' + item.outcome_color);
+    place.append(pill, dot, node(doc, 'span', 'for-you-topic', item.topic_title));
+    const card = forYouRow(doc, { ...wait, dossier_title: title, text: release ? noticeHeading(item) : wait.text }, null, place);
+    const element = node(doc, 'div', 'for-you-list-row');
+    element.dataset.dossier = item.root_id;
+    if (release) element.dataset.releaseItem = String(release.item);
+    element.append(card);
+    if (!release) {
+      // Keep fourteen visible characters separate from the ellipsized tail.
+      const asker = pill.textContent;
+      let length = 0;
+      for (const { index } of askerCharacters.segment(asker)) {
+        if (length++ < 14) continue;
+        pill.textContent = asker.slice(0, index);
+        pill.append(node(doc, 'span', 'for-you-agent-tail', asker.slice(index)));
+        break;
+      }
+    }
+    const entry = { item, element, result: false };
+    const currentRow = () => element.isConnected && !entry.result && !entry.superseded && this.rows.get(rowId(item)) === entry;
+    const context = { viewer: reader, topicId: topic, nameOf, replyAfterEdit: true,
+      current: () => this.available() && currentRow(), otherReply: (_row, opener) => openReply(opener),
+      committing: () => () => this.settle(entry, '', 'chip'),
+      answering: () => receipt => {
+        if (receipt?.status === 'committed') this.settle(entry, '', 'chip');
+      },
+    };
+    const heading = card.querySelector('.agent-card-wait-source');
+    const summary = forYouContext(doc, wait, heading, title);
+    if (this.readSource && hasUnconfirmedTail(doc, heading, wait))
+      entry.linkPreview = { heading, visibleLinks: linkCount(heading), attempt: null, strip: null };
+    const strip = keepPillsReachable(heading);
+    if (entry.linkPreview) entry.linkPreview.strip = strip;
+    if (summary) {
+      card.append(summary);
+      keepPillsReachable(summary);
+    }
+    const status = node(doc, 'span', 'cover-answer-status');
+    status.setAttribute('role', 'status');
+    const host = node(doc, 'div', 'for-you-reply');
+    host.tabIndex = -1;
+    const openReply = opener => {
+      if (context.current()) this.reply(item, host, opener).catch(error => { status.textContent = error.message; });
+    };
+    const actions = node(doc, 'div', 'agent-card-wait-actions');
+    Object.assign(entry, { actions, status });
+    if (release || wait.kind === 'preview') {
+      const landing = release || wait.payload_kind === 'release';
+      const words = landing ? 'OK' : this.accept ? '👍 Accept' : 'Open to accept';
+      const button = node(doc, 'button', 'cover-answer cover-accept', words);
+      button.onclick = async () => {
+        if (!context.current() || button.disabled) return;
+        if (!release && !this.accept) return openReply(button);
+        button.disabled = true;
+        status.textContent = '';
+        try {
+          const accepted = release
+            ? await this.acknowledge(release, entry.operation ??= crypto.randomUUID())
+            : await this.accept(item, button);
+          if (accepted) this.settle(entry, landing ? 'OK' : 'Accepted');
+        }
+        catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      };
+      actions.append(button);
+    } else {
+      const answers = wait.go_ahead && !wait.go_ahead_changed
+        ? coverAnswers(doc, wait, context)
+        : choiceControls(doc, { ...wait, can_close_stale: false }, context);
+      if (answers) actions.append(answers);
+    }
+    if (!release && !actions.querySelector('.ask-choice-other')) {
+      const reply = node(doc, 'button', 'ask-choice-chip', 'Reply…');
+      reply.onclick = () => openReply(reply);
+      actions.append(reply);
+    }
+    const footer = node(doc, 'footer', 'for-you-footer');
+    const link = node(doc, 'a', 'for-you-dossier');
+    link.title = title;
+    const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
+    cue.setAttribute('aria-hidden', 'true');
+    link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);
+    const target = dossierTarget(item);
+    link.href = routeHref(target);
+    link.onclick = async event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      if (!context.current()) return;
+      try {
+        if (this.sheet?.open && !await this.closeSheet()) return;
+        if (context.current()) this.navigate(target, title, link);
+      } catch (error) {
+        this.notice(error);
+      }
+    };
+    footer.append(link);
+    if (!release) {
+      if (this.popOut) {
+        const pop = node(doc, 'button', 'for-you-pop', '⧉');
+        pop.title = 'Pop out (drag the header too)';
+        pop.setAttribute('aria-label', 'Pop out message');
+        pop.onclick = () => {
+          if (!context.current() || pop.disabled) return;
+          pop.disabled = true;
+          status.textContent = '';
+          this.peel(entry, { opener: pop })
+            .catch(error => { if (element.isConnected) status.textContent = error.message; })
+            .finally(() => { pop.disabled = false; });
+        };
+        footer.append(pop);
+      }
+      const dismiss = node(doc, 'button', 'for-you-dismiss', '✕');
+      dismiss.setAttribute('aria-label', 'Hide this dossier until its cover changes');
+      dismiss.onclick = () => {
+        if (context.current()) this.keepReply(item).then(kept => {
+          if (!kept || !context.current()) return;
+          this.dismissed.set(item.root_id, item.cover_revision);
+          this.settle(entry, '', 'none');
+        }).catch(error => { status.textContent = error.message; });
+      };
+      footer.append(dismiss);
+    }
+    card.append(actions, status, host, footer);
+    return entry;
+  }
+
+  async peel(entry, { point = null, opener = null } = {}) {
+    const { item, element } = entry;
+    if (this.phone.matches || !this.available() || !element.isConnected || entry.result || entry.superseded || !this.popOut) return false;
+    const rect = element.getBoundingClientRect();
+    const fromPanel = this.frame && !this.frame.panel.hidden ? this.frame.panel.getBoundingClientRect() : null;
+    return this.popOut(item, { point, rect, fromPanel, opener: opener ?? element });
+  }
+
+  startTear(event) {
+    this.suppressTearClick = false;
+    if (this.tear || !this.popOut || this.phone.matches || event.button !== 0 || event.pointerType === 'touch' || !this.available()) return;
+    const meta = event.target.closest('.agent-card-wait-meta');
+    if (!meta || !this.list?.contains(meta) || event.target.closest('a, button, input, textarea, [contenteditable]')) return;
+    const rowElement = meta.closest('.for-you-list-row');
+    const entry = rowElement && this.rows.get(rowElement.dataset.dossier);
+    if (!entry || entry.item.release || entry.element !== rowElement || entry.result || entry.superseded || rowElement.hidden) return;
+    const box = rowElement.getBoundingClientRect();
+    this.tear = {
+      pointerId: event.pointerId,
+      entry,
+      row: rowElement,
+      startX: event.clientX,
+      startY: event.clientY,
+      grabX: event.clientX - box.left,
+      grabY: event.clientY - box.top,
+      width: box.width,
+      active: false,
+      out: false,
+      ghost: null,
+    };
+    event.preventDefault();
+  }
+
+  moveTear(event) {
+    const tear = this.tear;
+    if (!tear || tear.pointerId !== event.pointerId) return;
+    if (!this.available() || !tear.row.isConnected || tear.entry.result || tear.entry.superseded ||
+        !this.frame || this.frame.panel.hidden) {
+      this.cancelTear();
+      return;
+    }
+    const dx = event.clientX - tear.startX, dy = event.clientY - tear.startY;
+    if (!tear.active) {
+      if (Math.hypot(dx, dy) <= 6) return;
+      tear.active = true;
+      this.menu?.close(false);
+      this.win.getSelection()?.removeAllRanges();
+      const ghost = tear.row.cloneNode(true);
+      ghost.className = 'for-you-drag-ghost';
+      ghost.removeAttribute('data-dossier');
+      ghost.setAttribute('aria-hidden', 'true');
+      for (const descendant of ghost.querySelectorAll('[id]')) descendant.removeAttribute('id');
+      ghost.style.width = `${Math.round(tear.width)}px`;
+      this.layer.append(ghost);
+      tear.ghost = ghost;
+      tear.row.classList.add('for-you-tearing');
+      if (this.layer.setPointerCapture) {
+        try {
+          this.layer.setPointerCapture(event.pointerId);
+          tear.captured = true;
+        } catch {}
+      }
+    }
+    const panelBox = this.frame.panel.getBoundingClientRect();
+    tear.out = event.clientX < panelBox.left - 6 || event.clientX > panelBox.right + 6 ||
+      event.clientY < panelBox.top - 6 || event.clientY > panelBox.bottom + 6;
+    tear.ghost.toggleAttribute('data-out', tear.out);
+    const layerBox = this.layer.getBoundingClientRect();
+    const x = Math.round(event.clientX - tear.grabX - layerBox.left);
+    const y = Math.round(event.clientY - tear.grabY - layerBox.top);
+    tear.ghost.style.transform = `translate3d(${x}px,${y}px,0)`;
+    event.preventDefault();
+  }
+
+  cancelTear() {
+    const tear = this.tear;
+    if (!tear) return;
+    this.tear = null;
+    if (tear.captured) {
+      try { this.layer.releasePointerCapture?.(tear.pointerId); } catch {}
+    }
+    tear.ghost?.remove();
+    tear.row.classList.remove('for-you-tearing');
+  }
+
+  endTear(event) {
+    const tear = this.tear;
+    if (!tear || tear.pointerId !== event.pointerId) return;
+    const { active, out, entry, grabX, grabY } = tear;
+    this.cancelTear();
+    if (!active) return;
+    this.suppressTearClick = true;
+    this.win.setTimeout(() => { this.suppressTearClick = false; }, 0);
+    if (out && event.type === 'pointerup') {
+      Promise.resolve(this.peel(entry, {
+        point: { x: event.clientX, y: event.clientY, grabX, grabY },
+      })).catch(error => {
+        if (entry.status && entry.element.isConnected) entry.status.textContent = error.message;
+        else this.notice?.(error);
+      });
+    }
+  }
+
+  async settle(row, words, receipt = 'row') {
+    if (!row.element.isConnected || row.result || this.fenced) return;
+    try {
+      if (!row.item.release && !await this.keepReply(row.item)) return;
+    } catch (error) {
+      this.notice(error);
+      return;
+    }
+    if (!row.element.isConnected || row.result || this.fenced) return;
+    row.result = true;
+    if (!row.item.release && this.readRows.has(rowId(row.item))) this.count = Math.max(0, this.count - 1);
+    const focus = row.element.contains(this.doc.activeElement);
+    if (receipt !== 'chip') {
+      const status = node(this.doc, 'p', 'for-you-result', words ? `✓ ${words}` : '');
+      status.setAttribute('role', 'status');
+      row.element.replaceChildren(status);
+    }
+    if (focus) (this.sheet?.open ? this.sheetTitle : this.frame?.title)?.focus({ preventScroll: true });
+    this.paint();
+    const collapse = () => {
+      row.element.classList.add('for-you-settled');
+      this.win.setTimeout(() => {
+        const id = rowId(row.item);
+        if (this.rows.get(id) === row) this.rows.delete(id);
+        row.element.remove();
+        if (!this.listeners.signal.aborted) this.paint();
+        this.refresh(0);
+      }, this.motion.matches ? 0 : settleTime);
+    };
+    this.win.setTimeout(collapse, receipt === 'row' ? 650 : 0);
+  }
+
+  showPhoneOutcome() {
+    if (this.scope) this.scope.everywhere = true;
+    if (this.everywhere) {
+      this.everywhere = false;
+      this.resetPages();
+    }
+    this.paint();
+  }
+
+  more(anchor) {
+    const inTopic = this.scope && !this.scope.everywhere;
+    const items = this.sheet?.open
+      ? [{ label: 'Show this topic', glyph: 'feed', disabled: inTopic, act: () => this.openTopic(this.chip) },
+        { label: 'Show this outcome', glyph: 'all', disabled: !inTopic && !this.everywhere, act: () => this.showPhoneOutcome() }]
+      : [{ label: 'Snap back', glyph: 'down', disabled: this.docked, act: () => { this.docked = true; this.place(); } }];
+    this.menu = openMessageMenu({ anchor, label: 'For you', selectRow: false, items });
+  }
+
+  async close() {
+    for (const row of this.rows.values()) {
+      if (!row.item.release && !await this.keepReply(row.item)) return;
+    }
+    this.closed = new Set([...this.rows.values()].filter(row => !row.result).map(row => this.key(row.item)));
+    this.hideWindow();
+    this.finishScope(true);
+  }
+
+  hideWindow() {
+    this.cancelTear();
+    this.menu?.close(false);
+    if (this.frame) this.frame.panel.hidden = true;
+    this.linkViewport = null;
+    this.changed();
+  }
+
+  fence() {
+    this.fenced = true;
+    ++this.serial;
+    this.thumbAnswers.clear();
+    this.sourceChanged(null);
+    this.finishScope();
+    this.hideSheet();
+    if (this.phone.matches) this.phoneAvailabilityChanged?.();
+    this.hideWindow();
+  }
+
+  dispose() {
+    this.cancelTear();
+    this.listeners.abort();
+    this.finishScope();
+    this.stop?.();
+    this.stopSourceChanges?.();
+    this.win.clearTimeout(this.refreshTimer);
+    this.win.clearTimeout(this.emptyTimer);
+    if (this.placement) this.win.cancelAnimationFrame(this.placement);
+    this.sizes?.disconnect();
+    this.stopOutsideSheet?.();
+    this.menu?.close(false);
+    this.frame?.panel.remove();
+    this.sheet?.remove();
+    this.thumbAnswers.clear();
+    this.linkReads.clear();
+    this.rows.clear();
+  }
+}

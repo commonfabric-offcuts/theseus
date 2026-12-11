@@ -1,0 +1,366 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const [output, filter = ''] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const cases = [
+  ['bookends-light', chromium, 1280, 'light'],
+  ['paper-dark', chromium, 1280, 'dark'],
+  ['phone-light', webkit, 390, 'light'],
+  ['phone-dark', webkit, 390, 'dark'],
+  ['short-dock', chromium, 1280, 'light'],
+  ['partial-count', chromium, 1280, 'light'],
+  ['moved-reply', chromium, 1280, 'light'],
+  ['global-draft', chromium, 1280, 'light'],
+  ['combined-anchors', chromium, 1280, 'light'],
+  ['auto-page-refresh', chromium, 1280, 'light'],
+  ['kept-desktop', chromium, 1280, 'light'],
+  ['kept-phone', webkit, 390, 'dark'],
+];
+const results = [];
+
+for (const [label, launcher, width, colorScheme] of cases.filter(([name]) => name.includes(filter))) {
+  const phone = launcher === webkit;
+  const browser = await launcher.launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    const movedReply = label === 'moved-reply';
+    const total = movedReply ? 3 : 9;
+    const kept = label.startsWith('kept-');
+    const globalDraft = label === 'global-draft';
+    const combinedAnchors = label === 'combined-anchors';
+    const partial = label === 'partial-count' || combinedAnchors;
+    const { here, elsewhere, first } = await fixture.control(globalDraft
+      ? { method: 'agent-card-waits' }
+      : { method: 'for-you-topic-header', recent: partial, moved_reply: movedReply });
+    const page = await browser.newPage({ viewport: { width, height: 880 }, colorScheme,
+      hasTouch: phone, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    const errors = [], reads = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.route('**/api/view', async route => {
+      const view = route.request().postDataJSON();
+      if (view.name === 'for_you') reads.push(view.args);
+      // The kept outcome can still have the preceding waiting snapshot.
+      // Keep that wait available when the header tries to land on it.
+      if (kept && view.name === 'outcome_light' && view.args.workspace_id === 'w1') {
+        const response = await route.fetch();
+        const light = await response.json();
+        await route.fulfill({ response, json: { ...light, lead: { kind: 'completed' } } });
+        return;
+      }
+      return route.continue();
+    });
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const surface = page.locator(phone ? '#for-you-sheet' : '.for-you-window');
+    const activate = control => phone ? control.tap() : control.click();
+    if (globalDraft) {
+      await activate(surface.locator('.floating-window-title'));
+      const retained = surface.locator(`[data-dossier="${first}"]`);
+      await activate(retained.getByRole('button', { name: 'Reply…', exact: true }));
+      const draft = retained.getByRole('textbox', { name: 'Reply', exact: true });
+      await draft.fill('This draft stays available');
+      assert.equal(await surface.locator('.for-you-scope:visible').count(), 0);
+      assert.ok(reads.every(args => args.cursor == null), 'leave the original global first page open');
+      await fixture.control({ method: 'outcome-team-answer', first });
+      await retained.getByText('Close this reply to update the wait.').waitFor({ state: 'attached' });
+      assert.equal(await draft.isVisible(), true);
+      assert.equal(await draft.inputValue(), 'This draft stays available');
+      assert.deepEqual(errors, []);
+      results.push({ label, answeredOldestWait: true, retainedDraftVisible: true });
+      continue;
+    }
+    const trigger = page.locator(phone ? '#phone-for-you' : '.topic-header-wait');
+    if (phone) await trigger.waitFor();
+    else await trigger.getByText('2', { exact: true }).waitFor();
+    const topic = (await page.locator('#topic-title').textContent()).trim();
+    const rows = () => surface.locator('.for-you-list-row:visible').evaluateAll(nodes => nodes.map(node => node.dataset.dossier));
+    if (kept) {
+      await page.locator('#outcome-kept').waitFor();
+      await activate(trigger);
+      const oldest = here[0];
+      await page.locator(`[data-question-source="${oldest}"]:focus, #messages [data-id="${oldest}"]:focus`).waitFor();
+      assert.equal(await surface.isVisible(), false);
+      if (phone) assert.equal(await trigger.getAttribute('aria-haspopup'), null);
+      else assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+      assert.deepEqual(errors, []);
+      results.push({ label, oldestWaitLanded: true, usedForYou: false });
+      continue;
+    }
+    const global = phone ? page.getByRole('button', { name: `For you · ${total}`, exact: true })
+      : surface.locator('.floating-window-name').filter({ hasText: new RegExp(`^For you · ${total}$`) });
+    await global.waitFor();
+    assert.equal(reads.filter(args => args.cursor != null).length, 0, 'the automatic window only reads its first page');
+    if (label === 'short-dock') {
+      const title = surface.locator('.floating-window-title');
+      const drag = async (handle, dx, dy, returnToStart = false) => {
+        const box = await handle.boundingBox();
+        const x = box.x + 8, y = box.y + 8;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + dx, y + dy, { steps: 8 });
+        if (returnToStart) await page.mouse.move(x, y, { steps: 8 });
+        await page.mouse.up();
+      };
+      const grip = surface.locator('.floating-window-grip');
+      const height = async () => (await surface.boundingBox()).height;
+      const openGlobalAfterReload = async () => {
+        await page.reload();
+        await title.click();
+        return height();
+      };
+      await title.click();
+      await drag(grip, 0, -288);
+      const savedHeight = await height();
+      assert.ok(savedHeight < 75, `expected a short saved dock, got ${savedHeight} px`);
+      assert.equal(await openGlobalAfterReload(), savedHeight);
+      await activate(trigger);
+      const body = surface.locator('.floating-window-body');
+      const controls = surface.locator('.for-you-scope-link');
+      await controls.waitFor();
+      const bodyHeight = (await body.boundingBox()).height;
+      const controlsHeight = (await controls.boundingBox()).height;
+      assert.ok(bodyHeight > controlsHeight + 60,
+        `scope controls take ${controlsHeight} px of a ${bodyHeight} px body`);
+      await drag(grip, -70, 0);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'a sideways drag keeps the global height');
+      await activate(trigger);
+      const scopedHeight = await height();
+      await drag(grip, 0, -50, true);
+      assert.equal(await height(), scopedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'a vertical round trip keeps the global height');
+      await activate(trigger);
+      await drag(grip, 0, -50);
+      assert.equal(await height(), scopedHeight);
+      assert.equal(await openGlobalAfterReload(), savedHeight, 'dragging against the scope minimum keeps the global height');
+      await activate(trigger);
+      await drag(title, 0, -150);
+      await drag(grip, 0, 60);
+      const resizedHeight = await height();
+      assert.equal(resizedHeight, scopedHeight + 60, 'a net drag resizes the scoped window');
+      assert.equal(await openGlobalAfterReload(), resizedHeight, 'a net resize saves the actual height');
+      await activate(trigger);
+      const oldest = surface.locator(`[data-dossier="${here[0]}"]`);
+      await oldest.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const editor = oldest.getByRole('textbox', { name: 'Reply', exact: true });
+      await editor.fill('Still reachable with a short saved dock');
+      assert.equal(await editor.inputValue(), 'Still reachable with a short saved dock');
+      assert.deepEqual(errors, []);
+      results.push({ label, savedHeight, bodyHeight, controlsHeight, scopedHeight, resizedHeight,
+        sidewaysKept: true, roundTripKept: true, minimumKept: true, netResizeSaved: true, replyReachable: true });
+      continue;
+    }
+    if (phone) await page.locator('#phone-for-you[aria-haspopup=dialog]').waitFor();
+    await activate(trigger);
+    const title = surface.locator('.floating-window-name');
+    const scopeLink = surface.locator('.for-you-scope-link');
+    const only = phone ? surface.getByRole('heading', { name: /^For you · 2\+?$/ })
+      : title.filter({ hasText: /^For you · 2\+?$/ });
+    const all = scopeLink;
+    const showMore = async () => {
+      const n = (await rows()).length;
+      await surface.getByRole('button', { name: 'Show more' }).click();
+      await surface.locator('.for-you-list-row:visible').nth(n).waitFor();
+    };
+    await only.waitFor();
+    if (label === 'auto-page-refresh') {
+      for (const id of here) await surface.locator(`[data-dossier="${id}"]:visible`).waitFor();
+      await activate(all);
+      await title.filter({ hasText: /^For you · 9$/ }).waitFor();
+      await showMore();
+      const before = await rows();
+      assert.equal(before.length, 9);
+      const arrival = await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'A new wait arrives' });
+      await surface.locator(`[data-dossier="${arrival}"]:visible`).waitFor();
+      assert.deepEqual(await rows(), [arrival, ...before]);
+      assert.deepEqual(errors, []);
+      results.push({ label, keptDiscoveredRows: true });
+      continue;
+    }
+    if (combinedAnchors) {
+      await activate(all);
+      await surface.getByRole('heading', { name: /^Topic · 2\+?$/, exact: true }).waitFor();
+      await showMore();
+      await surface.getByRole('heading', { name: topic + ' · 2', exact: true }).waitFor();
+      const anchor = surface.locator(`[data-dossier="${here[0]}"]`);
+      const offset = () => anchor.evaluate(row => row.getBoundingClientRect().top - row.closest('.floating-window-body').getBoundingClientRect().top);
+      await anchor.evaluate(row => {
+        const body = row.closest('.floating-window-body');
+        body.scrollTop += row.getBoundingClientRect().top - body.getBoundingClientRect().top - 100;
+      });
+      const before = await offset();
+      assert.ok(Math.abs(before - 100) <= 1, String(before));
+      const created = await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'A new local wait arrives' });
+      await surface.locator(`[data-dossier="${created}"]`).waitFor();
+      await surface.getByRole('heading', { name: topic + ' · 3', exact: true }).waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const after = await offset();
+      assert.ok(Math.abs(after - before) <= 2, JSON.stringify({ before, after }));
+      assert.deepEqual(errors, []);
+      results.push({ label, before, after });
+      continue;
+    }
+    if (movedReply) {
+      await activate(all);
+      const source = elsewhere.at(-1);
+      const row = surface.locator(`[data-dossier="${source}"]`);
+      await row.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const body = 'Keep this reply with its original destination.';
+      const draft = row.getByRole('textbox', { name: 'Reply', exact: true });
+      await draft.fill(body);
+      await fixture.control({ method: 'for-you-move-wait', root: source });
+      await row.getByText('Close this reply to update the wait.').waitFor({ state: 'attached' });
+      const more = surface.getByRole('button', { name: 'Show more' });
+      const current = surface.getByRole('heading', { name: /^Topic · \d+$/ });
+      const group = await row.evaluate(element => {
+        let heading = element.previousElementSibling;
+        while (heading && heading.tagName !== 'H3') heading = heading.previousElementSibling;
+        return heading?.textContent;
+      });
+      assert.equal(group, await current.textContent());
+      await activate(trigger);
+      await title.filter({ hasText: /^For you · \d+$/ }).waitFor();
+      assert.equal(await draft.isVisible(), true);
+      assert.equal(await draft.inputValue(), body);
+      assert.equal(await title.textContent(), `For you · ${(await rows()).length}`);
+      assert.equal(await surface.getByText('Nothing needs you', { exact: true }).isVisible(), false);
+      assert.equal(await more.isVisible(), false);
+
+      const editor = row.locator('.card-reply-composer');
+      await editor.locator('button[id$="-who-chip"]').click();
+      const audience = editor.locator('[id$="-who-panel"]');
+      await audience.locator('button[data-intent="tell"]').click();
+      await audience.getByRole('button', { name: 'Close', exact: true }).click();
+      const prepares = page.waitForRequest(request => request.url().endsWith('/api/command') &&
+        request.method() === 'POST' && request.postDataJSON()?.kind === 'submission.prepare');
+      await editor.locator('button[id$="-send"]').click();
+      const confirmation = page.locator('#reply-target-confirm');
+      await confirmation.getByText(/This reply goes to “Other work”/).waitFor();
+      await confirmation.getByRole('button', { name: 'Send reply', exact: true }).click();
+      const { target, args } = (await prepares).postDataJSON();
+      assert.equal(target.topic_id, 't-for-you-elsewhere');
+      assert.deepEqual(args.visible_reply.source_ref, { kind: 'message', id: source });
+      assert.equal(args.visible_reply.body, body);
+      assert.deepEqual(errors, []);
+      results.push({ label, visibleInDestination: true, group, keptOriginalSendTopic: true });
+      continue;
+    }
+    if (partial) {
+      assert.equal(reads.filter(args => args.cursor != null).length, 0, 'a local first page needs no automatic continuation');
+      const hidden = surface.locator(`[data-dossier="${here[1]}"]`);
+      await hidden.getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
+      await hidden.waitFor({ state: 'detached' });
+      await title.filter({ hasText: /^For you · 1\+$/ }).waitFor();
+      await scopeLink.click();
+      await surface.getByRole('heading', { name: 'Elsewhere · 5+', exact: true }).waitFor();
+      assert.deepEqual(await surface.getByRole('heading', { level: 3 }).allTextContents(), [topic + ' · 1+', 'Elsewhere · 5+']);
+      await showMore();
+      await surface.getByRole('heading', { name: topic + ' · 1', exact: true }).waitFor();
+      assert.deepEqual(await surface.getByRole('heading', { level: 3 }).allTextContents(), [topic + ' · 1', 'Elsewhere · 7']);
+      assert.deepEqual(await rows(), [here[0], ...[...elsewhere].reverse()]);
+      const retained = surface.locator(`[data-dossier="${here[0]}"]`);
+      await retained.getByRole('button', { name: 'Reply…', exact: true }).click();
+      const draft = retained.getByRole('textbox', { name: 'Reply', exact: true });
+      await draft.fill('Keep this reply open');
+      await fixture.control({ method: 'outcome-team-answer', first: here[0] });
+      await retained.getByText('Close this reply to update the wait.').waitFor();
+      await title.filter({ hasText: /^For you · 7$/ }).waitFor();
+      await surface.getByRole('heading', { name: /^Topic · 0\+?$/ }).waitFor();
+      assert.equal(await draft.inputValue(), 'Keep this reply open');
+      const more = surface.getByRole('button', { name: 'Show more' });
+      if (await more.isVisible()) await more.click();
+      await surface.getByRole('heading', { name: topic + ' · 0', exact: true }).waitFor();
+      assert.equal(await draft.inputValue(), 'Keep this reply open');
+      assert.deepEqual(errors, []);
+      results.push({ label, dismissalReducedTotal: true, partialCountsHonest: true, completeCountsExact: true, retainedDraftExcluded: true });
+      continue;
+    }
+    for (const id of here) await surface.locator(`[data-dossier="${id}"]:visible`).waitFor();
+    assert.deepEqual(await rows(), [...here].reverse());
+    if (phone) assert.equal(await surface.getAttribute('data-topic-scope'), '');
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true');
+    assert.ok(reads.some(args => args.cursor != null), 'the scoped view can find rows after the first page');
+    await page.screenshot({ path: join(output, label + '-topic.png') });
+
+    const readsBeforeSwitch = reads.length;
+    await activate(all);
+    if (phone) {
+      await surface.getByRole('heading', { name: 'For you · 9', exact: true }).waitFor();
+      const more = surface.getByRole('button', { name: 'Show more' });
+      if (await more.isVisible()) await showMore();
+    } else {
+      await title.filter({ hasText: /^For you · 9$/ }).waitFor();
+      await showMore();
+    }
+    assert.deepEqual((await surface.getByRole('heading', { level: 3 }).allTextContents()),
+      [topic + ' · 2', 'Elsewhere · 7']);
+    assert.deepEqual(await rows(), [...here].reverse().concat([...elsewhere].reverse()));
+    if (phone) assert.ok(reads.slice(readsBeforeSwitch).every(args => args.workspace_id === 'w1'));
+    else assert.ok(reads.slice(readsBeforeSwitch).some(args => args.workspace_id === 'w1' && args.cursor == null));
+    await page.screenshot({ path: join(output, label + '-everywhere.png') });
+
+    if (phone) {
+      const box = await surface.boundingBox();
+      assert.ok(Math.abs(box.height - 618) < 25 && box.y > 100, JSON.stringify(box));
+      await surface.getByRole('button', { name: 'For you sheet actions' }).tap();
+      await surface.getByRole('menuitem', { name: 'Show this topic' }).tap();
+      await only.waitFor();
+      assert.deepEqual(await rows(), [...here].reverse());
+      await all.tap();
+      await page.touchscreen.tap(box.x + 2, box.y + box.height / 2);
+      assert.equal(await surface.isVisible(), true, 'a tap in the sheet padding stays inside');
+      await page.touchscreen.tap(width / 2, box.y / 2);
+    } else {
+      assert.equal(await surface.evaluate(panel => panel.contains(document.activeElement)), true,
+        'paging keeps keyboard focus in the desktop For you window');
+      await page.keyboard.press('Escape');
+    }
+    await surface.waitFor({ state: 'hidden' });
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+    await page.locator(phone ? '#phone-for-you:focus' : '.topic-header-wait:focus').waitFor();
+
+    await activate(trigger);
+    await only.waitFor();
+    if (phone) assert.equal(await surface.getAttribute('data-topic-scope'), '', 'a second press always starts on this topic');
+    assert.deepEqual(await rows(), [...here].reverse());
+    await activate(surface.locator(`[data-dossier="${here[1]}"]`).getByRole('button', { name: 'Yes', exact: true }));
+    if (phone) {
+      await surface.getByRole('heading', { name: 'For you · 1', exact: true }).waitFor();
+    } else {
+      await title.filter({ hasText: /^For you · 1\+?$/ }).waitFor();
+    }
+    assert.equal(await surface.locator(`[data-dossier="${here[0]}"]:visible`).count(), 1);
+
+    await activate(surface.getByRole('button', { name: 'Close For you', exact: true }));
+    await surface.waitFor({ state: 'hidden' });
+    if (phone) {
+      const updatedChip = page.getByRole('button', { name: 'For you · 8', exact: true })
+        .and(page.locator('[aria-haspopup=dialog]'));
+      await activate(updatedChip);
+      try {
+        await surface.getByRole('heading', { name: /^For you · 1\+?$/ }).waitFor();
+      } catch (error) {
+        throw new Error(JSON.stringify({ url: page.url(), sheet: await surface.allTextContents(), reads, errors }), { cause: error });
+      }
+      assert.equal(await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]`).isVisible(), false);
+      await all.tap();
+      await surface.locator(`[data-dossier="${elsewhere.at(-1)}"]:visible`).waitFor();
+    }
+    assert.deepEqual(errors, []);
+    results.push({ label, topicCount: 2, everywhereCount: 9, scopeUsedExistingPages: true,
+      closed: phone ? 'scrim tap' : 'Escape', returnedFocus: true, reopeningResetScope: true, answeredInPlace: true });
+  } finally {
+    await browser.close();
+    child.stdin.end();
+    assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
+  }
+}
+await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2));

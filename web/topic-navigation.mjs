@@ -22,8 +22,8 @@ export function afterId(id, previous) {
 const badRoute = () => { throw Error('This destination link is incomplete or ambiguous. Open Outcomes to choose a place.'); };
 // An opening may name the message its topic answers ('from'); a topic, the
 // message to open in the Reader when it opens ('message', docs/links.md), or
-// that it opens at the reader's oldest unread or latest message ('at':
-// 'unread' or 'latest'); a topic or an outcome, a page of its
+// that it opens at the reader's oldest unread, latest message, or current wait;
+// a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
 const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member','newAgent'],conversation:['member','wait']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
@@ -31,7 +31,7 @@ export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
   const optional = (OPTIONAL[route?.kind] ?? []).filter(key=>key in route);
   if (!fields || Object.keys(route).length !== fields.length + optional.length + 1 || ![...fields,...optional].every(key=>key === 'land' ? [true, 'dossier', 'waiting', 'question'].includes(route[key]) : validId(route[key]))) badRoute();
-  // Landing-only links name a message, and never imply opening its Reader.
+  // Landing links name a message. A waiting landing may need its Reader.
   if ('land' in route && !('message' in route)) badRoute();
   if (!menuRouteValid(route)) badRoute();
   if (route.newAgent !== undefined && (route.newAgent !== '1' || route.member)) badRoute();
@@ -42,7 +42,7 @@ export function routeKey(route) {
   if ('card' in route && (!validCardId(route.card) || route.write || route.view === 'text')) badRoute();
   // A page is named alone (not with a message), and a revision only with its page.
   if (('page' in route && 'message' in route) || ('revision' in route && !('page' in route)) || ('revision' in route && !REVISION.test(route.revision))) badRoute();
-  if ('at' in route && (!['unread', 'latest'].includes(route.at) || 'message' in route || 'page' in route)) badRoute();
+  if ('at' in route && (!['unread', 'latest', 'waiting'].includes(route.at) || 'message' in route || 'page' in route)) badRoute();
   return JSON.stringify([route.kind,...fields.map(key=>route[key]),...optional.map(key=>[key,route[key]])]);
 }
 export function routeHref(route) {
@@ -60,10 +60,9 @@ export function routeHref(route) {
       {workspace:route.workspace,opening:route.opening,opening_topic:route.topic,...(route.from?{opening_from:route.from}:{})};
   return (params ? '?' + new URLSearchParams(params) : '/') + menuRouteHash(route);
 }
-// A topic, opened at one of its messages when one is named, or at its oldest
-// unread message when at is 'unread' (item 613).
+// A topic can open at a named message, the oldest unread message, or a wait.
 export const topicTarget = (id, message = null, at = null) => ({kind:'topic',id,...(message?{message}:{}),
-  ...(at === 'waiting' ? message ? { land: 'waiting' } : {} : at ? { at } : {})});
+  ...(at === 'waiting' && message ? { land: 'waiting' } : at ? { at } : {})});
 // A new opening in an outcome whose topic answers one message.
 export const startFrom = (workspace, message) => ({kind:'opening',workspace,opening:crypto.randomUUID(),topic:crypto.randomUUID(),from:message});
 export function parseRoute(url) {
@@ -561,8 +560,14 @@ export class TopicRail {
     const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
-      link.textContent = item.title;
-      paintMarks(link, item, this.reader, this.nameOf);
+      const showWaitBadge = hasReaderWait(item, this.reader);
+      if (showWaitBadge) {
+        const title = document.createElement('span');
+        title.className = 'topic-rail-title';
+        title.textContent = item.title;
+        link.replaceChildren(title);
+      } else link.textContent = item.title;
+      paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
@@ -570,8 +575,10 @@ export class TopicRail {
     const waiting = validWaitCounts(item.wait_counts) ? waitTotal(item.wait_counts) : item.cover_waiting;
     if (Number.isSafeInteger(waiting) && waiting > 0) link.setAttribute('data-cover-waiting', '');
     else link.removeAttribute('data-cover-waiting');
-    link.href = routeHref(Number.isSafeInteger(item.unread) && item.unread > 0
-      ? topicTarget(item.id, null, 'unread') : topicTarget(item.id, this.question(item.id), 'waiting'));
+    const question = questionOf(item, this.reader);
+    link.href = routeHref(hasUnread(item)
+      ? topicTarget(item.id, null, 'unread')
+      : topicTarget(item.id, question, question || hasReaderWait(item, this.reader) ? 'waiting' : null));
     if (item.id === this.selected?.id) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
     this.rowItems.set(link, item);
@@ -588,10 +595,12 @@ export class TopicRail {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const item = this.rowItems.get(this.links.get(id));
-    if ((Number.isSafeInteger(item?.unread) && item.unread > 0) || landsOnUnread(event.target, event))
+    const badge = landsOnWaiting(event.target);
+    if (!badge && (hasUnread(item) || landsOnUnread(event.target, event)))
       return this.open(id, this.title(id), null, 'unread');
     const message = this.question(id, true);
-    return message ? this.open(id, this.title(id), message, 'waiting') : this.open(id, this.title(id), null);
+    if (badge || message || hasReaderWait(item, this.reader)) return this.open(id, this.title(id), message, 'waiting');
+    return this.open(id, this.title(id), null);
   }
   // Use the order this rail drew, including rows held under the pointer.
   rows(list) {
@@ -811,7 +820,7 @@ const drawn = new WeakMap();
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // The message the reader is being asked, for a topic-row landing in its feed.
 const questionsOf = (item, reader) => (Array.isArray(item?.asks) ? item.asks : [])
-  .filter(ask => ask?.actor_id === reader && typeof ask.message_id === 'string')
+  .filter(ask => ask?.actor_id === reader && !ask.withheld && typeof ask.message_id === 'string')
   .map(ask => ({ topic_id: item.id, message_id: ask.message_id, ms: ask.since_ms }));
 // Painting is passive; only an actual press advances the reader's questions.
 // Keep Conversation inspection's existing fallback when none waits on this reader.
@@ -832,14 +841,16 @@ export const UNREAD_TIP = 'Show the oldest unread message';
 // the row's ordinary destination and chooses unread by pressing its count.
 export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.('.unread-count[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
-export function paintMarks(host, item, reader, nameOf) {
+export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
+export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
+export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   const count = paintUnread(host, item);
   if (count) {
     count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
-  paintState(host, item, reader, nameOf);
+  paintState(host, item, reader, nameOf, showWaitBadge);
   paintWork(host, item, reader, nameOf);
 }
 // The count, or null when nothing waits unread.

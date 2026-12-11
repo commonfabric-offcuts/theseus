@@ -481,8 +481,11 @@ A piece sent back to the lane for Build takes priority over the queue.
 
 The release pipeline gives a frozen Build entry ten minutes to receive an
 Audit request. If none has been sent for that exact head and Review round,
-Core asks the outcome's Auditor in the piece topic. It keeps an existing
-Review round or opens Review from Build. The Ask links to the
+Core asks the outcome's primary Audit holder in the piece topic. The
+primary is the eligible agent with the earliest continuous Audit assignment.
+Core uses the next eligible holder if the primary froze the piece or is
+its Build recipient. It keeps an existing Review round or opens Review
+from Build. The Ask links to the
 builder's public handoff, which must name the full frozen commit. For a
 guarded freeze the handoff comes from the coordinator. An absent handoff,
 unavailable reviewer, or blocked Review stage leaves the piece in Build
@@ -502,11 +505,12 @@ opens the inferred window again. An open window holds the timer's
 requests. Closing it makes the held freezes eligible on the next Core
 runner check, within two minutes while the runner is active.
 
-Core uses the current Audit station, current freeze, and Review round to
-recognize a public ship or hold verdict. A matching verdict that still
-needs a stage change after ten minutes names the piece's owner on the day
-cover. It never changes the outcome of Review itself. Advancing the stage
-clears the wait.
+Core recognizes a public Ship or Hold on the current freeze and Review
+round from any current Audit holder independent of the piece's freezer
+and Build recipient. The latest posted verdict on each item takes
+precedence, including a newer Hold from another holder. A matching verdict
+that still needs a stage change after ten minutes names the piece's owner
+on the day cover. Advancing the stage clears the wait.
 
 The verified deploy record retains a wake for each lane that shipped a
 piece. A hosted seat receives the offer when its turn has ended, its lane is

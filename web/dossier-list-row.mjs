@@ -27,7 +27,8 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
 
 export function paintDossierListRow(controls, row, current = false, { starInTitle = false, nameFeedState = false } = {}) {
   const { button, mark, title, detail, unread, folder } = controls;
-  const words = [dossierKind(row.kind), row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
+  const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
+  const words = [kind, row.stage, row.kept === true && 'not in the feed'].filter(Boolean).join(' · ');
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`,
     row.starred && 'starred', words, waitWords(row.wait_counts), nameFeedState && !row.kept && 'in the feed'].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
@@ -38,7 +39,10 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   if (detail.textContent !== words) detail.textContent = words;
   detail.hidden = !words;
   const count = row.unread ? String(row.unread) : '';
-  if (unread.textContent !== count) unread.textContent = count;
+  const signal = !count ? '' : row.waits ? 'waiting' : 'new';
+  if (unread.dataset.signal !== signal) unread.dataset.signal = signal;
+  const visibleCount = signal === 'waiting' ? count : '';
+  if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;

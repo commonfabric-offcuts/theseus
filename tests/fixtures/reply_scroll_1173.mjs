@@ -79,7 +79,7 @@ export async function replyScroll1173(run) {
       async hideCard(value) { kept.push(JSON.parse(JSON.stringify(value.editors.reply.draft))); value.hidden = true; return true; } }
   });
   const row = { card, p, sourceHeight: 240, paintHeight() {}, ui: { root, field,
-    $: () => taller, bar: { expand() {}, close() {} }, paintStatus() {}, drawEditor() { field.value = editor.draft.body; } } };
+    $: () => taller, bar: { expand() {}, close() {}, setTall() {} }, paintStatus() {}, drawEditor() { field.value = editor.draft.body; } } };
   owner.rows.set('message', row);
   try {
     set('window', globalThis); set('document', doc); set('visualViewport', vv);

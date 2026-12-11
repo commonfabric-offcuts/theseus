@@ -154,7 +154,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         await topicCard.locator('.agent-card-queue').waitFor();
         assert.equal(await topicCard.evaluate(node => getComputedStyle(node).backgroundColor), cardColor);
         assert.equal(await topicCard.locator('.agent-card-for-you').count(), 0);
-        await topicCard.locator('.agent-card-waits').getByText('Oldest across the outcome?', { exact: true }).waitFor();
+        await topicCard.locator('.agent-card-wait-source').filter({ hasText: 'Oldest across the outcome?' }).waitFor();
 
         await go(origin + '/?team=w1');
         await wait.waitFor();

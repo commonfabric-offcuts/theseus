@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
-from . import delegation, dossier_exchanges, mail_delivery
+from . import delegation, dossier_exchanges, mail_delivery, message_design
 from . import reply_passages
 from .dossier_positions import pack_positions
 
@@ -19,7 +19,7 @@ from .standing_conversation import open_items_clause
 from .topic_state import derived_conversation
 from .reactions import GO_AHEAD_NEEDS_ASK, go_ahead_flag
 from .removal import value as removal_value
-from .questions import record_exact_reply_start
+from .questions import record_exact_reply_start, record_question_back
 from .topic_reading import reading_fields, unread_groups, writing_fields
 from .stacks import (
     MEMBERS, StackRoots, act_fields, awaiting_fields, current_acts,
@@ -219,7 +219,7 @@ IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design"}
 
 
 def _preview(value, size=1024):
@@ -409,10 +409,12 @@ class Conversation:
                 or not isinstance(confirmation, str) or not confirmation.strip() or len(confirmation) > 300):
             raise Refusal("INVALID_ARGUMENT", "A no-decision confirmation names a reason of up to 300 characters for a public Tell")
         snapshot = self._writing({key: value for key, value in args.items()
-                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery")},
+                                  if key not in ("subjects", "go_ahead", "blocks", "no_decision", "exchange", "continues", "mail_delivery", "design")},
                                  mail=delivery is not None)
         # An Ask that asks for a go-ahead offers its people ✅ and 🚫 (reactions.py); only a post says so.
         snapshot["go_ahead"] = go_ahead_flag(args)
+        if args.get("design") is not None:
+            snapshot["design"] = message_design.validated(args["design"])
         if snapshot.get("reply_to") is not None:
             _identifier(snapshot["reply_to"], "reply_to")
         topic_id = _identifier(target["topic_id"], "topic_id")
@@ -435,6 +437,27 @@ class Conversation:
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
         return result, affected
+
+    def _command_message_design(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"message_id"} or set(args) != {"design"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one message and its design or null")
+        record = message_design.validated(args["design"])
+        message = self._editable(db, actor, target["message_id"], people=False)
+        topic = self._topic(db, actor, message["topic_id"])
+        mid = message["id"]
+        if self._withdrawal_value(db, mid) is not None:
+            raise Refusal("INVALID_ARGUMENT", "A withdrawn opening cannot be redesigned")
+        message_design.require_message(db, topic, message)
+        current = db.execute("SELECT coalesce(max(revision),0) FROM message_designs WHERE message_id=?", (mid,)).fetchone()[0]
+        _revision(envelope["expected"], "design_revision", current)
+        number = current + 1
+        message_design.append(db, mid, number, actor, envelope["operation_id"], record, _now_ms())
+        for reader in self._message_readers(db, message, actor):
+            if self._actor_kind(db, reader) == "human":
+                self._change(db, "actor", reader, "message_design", mid, number)
+        return ({"message_id": mid, "design_revision": number},
+                [{"kind": "message_design", "id": mid, "version": number}])
 
     def _command_topic_read_through(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
@@ -550,7 +573,8 @@ class Conversation:
         return intent
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
-                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False):
+                 decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
+                 supersede_questions=True):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -580,10 +604,23 @@ class Conversation:
             private = owner
         else:
             private = whispers.check_publish(db, actor, snapshot, parent)
+        design = snapshot.get("design")
+        if design is not None:
+            message_design.require_opening(db, topic["kind"], snapshot["addressees"],
+                                           reply=parent is not None, private=private is not None,
+                                           delegated=writer != actor)
         basis = reply_passages.validate(self, db, writer, snapshot)
         intent = self._intent(db, actor, snapshot)
         ambiguous = snapshot.get("intent") == DEFAULT_REPLY and intent == "ask" and reply_intent(
             snapshot["body"], snapshot["attachments"]) is None
+        # Check the exact wait before the new reply can affect it.
+        answers_wait = ((ambiguous or intent == "tell") and not record_only and private is None
+                        and parent is not None and parent["intent"] == "ask"
+                        and parent["author_id"] in snapshot["addressees"] and self._actor_kind(db, actor) == "human"
+                        and self._reply_settles_ask(db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
+                        and self._ask_waits(db, topic, parent, actor))
+        if ambiguous and answers_wait:
+            intent, ambiguous = "tell", False
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
@@ -662,6 +699,8 @@ class Conversation:
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
                     _json(snapshot["addressees"]), snapshot.get("reply_to"), snapshot.get("exchange_id"), stored_op, sent_ms, intent, private, snapshot.get("about_id"),
                     1 if snapshot.get("go_ahead") else 0, writer if writer != actor else None)).lastrowid
+        if design is not None:
+            message_design.append(db, message_id, 1, actor, stored_op, design, sent_ms)
         from .message_links import write_message_links
         links_changed = write_message_links(db, message_id, snapshot["body"])
         if ambiguous:
@@ -680,7 +719,9 @@ class Conversation:
                                                {"stands": divergence, "waiting": [], "payload": None,
                                                 "birth": {"nature": "Question" if intent == "ask" else "Tracking"}}, 1)
             cover_affected = [{"kind": "acts", "id": topic_id, "version": cover_version}]
-        covered, superseded = self._supersede_questions(db, actor, topic, message_id) if not record_only else ([], [])
+        covered, superseded = [], []
+        if not record_only and supersede_questions:
+            covered, superseded = self._supersede_questions(db, actor, topic, message_id)
         covered += self._link_ask_cover(db, actor, topic, message_id, linked)
         # Positions are part of publication, not a browser observation (item 731).
         from .dossier_order import published
@@ -736,7 +777,9 @@ class Conversation:
             # A whisper never moves these: they point at the message, which nobody else can open.
             db.execute("UPDATE topic_summaries SET message_count=message_count+1," + OTHER_MESSAGE + ",latest_message_id=?2 WHERE topic_id=?3",
                        (actor, message_id, topic_id))
-        settles = not record_only and self._reply_settles_ask(
+        question_back = not record_only and record_question_back(
+            db, message_id, parent, actor, private, intent, snapshot["addressees"])
+        settles = not record_only and not question_back and self._reply_settles_ask(
             db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
         if not record_only:
             if settles:
@@ -774,13 +817,15 @@ class Conversation:
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},
                   "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}}
+        if answers_wait and settles:
+            result["answered_ask"] = {"id": parent["id"], "at_ms": sent_ms}
         if basis is not None:
             result["reply_basis"] = basis
         if private is not None:
             result["whisper"] = True
         # A person's reply folds the message it answers for them (Stacks._fold_answered).
         folded = []
-        if fold_answered:
+        if fold_answered and not question_back:
             folded = self._fold_answered(db, actor, snapshot["reply_to"]) if snapshot.get("reply_to") else []
             if not record_only and snapshot.get("reply_to"):
                 folded += self._fold_author_answered(db, actor, snapshot["reply_to"])
@@ -1201,6 +1246,7 @@ class Conversation:
         human = self._actor_kind(db, actor) == "human"
         items, size, last = [], 1024, None
         histories = {}
+        designs = message_design.latest(db, [row["id"] for row in rows[:limit]]) if human else {}
         for row in rows[:limit]:
             item = dict(row)
             if item["writer_id"] is None:
@@ -1258,6 +1304,8 @@ class Conversation:
                     item["edit_echo"] = echoes[0]
                 if len(echoes) > 1:
                     item["previous_edit_echoes"] = echoes[1:]
+            if item["id"] in designs and not item["withheld"]:
+                item["design_revision"], item["design"] = designs[item["id"]]
             encoded = len(_json(plain(item)).encode("utf-8")) + 1
             if size + encoded > LIMITS["summary_utf8_bytes"]:
                 if args.get("message_ids") is not None:
@@ -1293,6 +1341,9 @@ class Conversation:
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).
         act_fields(db, actor, items, batch_roots=dossier_preview_ids is not None, context=dossier_context)
+        for item in items:
+            if "design_revision" in item and item["stack_position"]["root_id"] != item["id"]:
+                del item["design_revision"], item["design"]
         from .cover_values import payload_images
         payload_images(db, actor, (fields.get("cover") for item in items
                                    for fields in (item["acts"], item["stack_position"])))

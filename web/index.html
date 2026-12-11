@@ -16,6 +16,8 @@
   <link rel="stylesheet" href="/menu-palette.css">
   <link rel="stylesheet" href="/topic-dense.css">
   <link rel="stylesheet" href="/stack-look.css">
+  <link rel="stylesheet" href="/designed-card.css">
+  <link rel="stylesheet" href="/designed-card-layouts-826.css">
   <link rel="stylesheet" href="/look.css">
   <link rel="stylesheet" href="/agent-colors.css">
   <link rel="stylesheet" href="/outcome-colors.css">
@@ -29,6 +31,7 @@
   <link rel="stylesheet" href="/paper-flight.css">
   <link rel="stylesheet" href="/archive-shelf.css">
   <link rel="stylesheet" href="/moved-dossiers.css">
+  <link rel="stylesheet" href="/card-design-picker.css">
   <script type="module" src="/look.mjs"></script>
   <script type="module" src="/app.mjs"></script>
 </head>
@@ -83,7 +86,12 @@
     <div id="light-tip" class="light-tip" role="tooltip" hidden></div>
     <main id="main" tabindex="-1">
       <div id="topic-reconnecting" class="notice" role="status" hidden>Reconnecting… This page finishes opening when the server is back.</div>
-      <header class="topic-header"><div><div class="eyebrow-row"><button id="rail-open" type="button" class="rail-open" aria-controls="rail" aria-expanded="false">☰ Topics</button><p id="workspace-name" class="eyebrow"></p></div><div class="title-row"><div class="topic-title-area"><h1 id="topic-title"></h1><button id="topic-title-rename" type="button" class="topic-title-pencil" aria-label="Rename topic" title="Rename topic" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg></button><div id="topic-title-edit" hidden></div></div><button id="outcome-menu" type="button" class="message-menu" aria-label="More for this outcome" aria-haspopup="menu" hidden>⋯</button><button id="new-message" type="button" class="new-message quiet" aria-label="New message" title="New message"><svg data-pencil-glyph viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4"/></svg><svg data-folder-plus-glyph viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7"/></svg></button><button id="settings-open" type="button" class="settings-gear" aria-label="Topic settings" aria-haspopup="dialog" title="Topic settings" hidden><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M10.3 2.8h3.4l.5 2.6 1.6.9 2.5-.9 1.7 2.9-2 1.8v1.8l2 1.8-1.7 2.9-2.5-.9-1.6.9-.5 2.6h-3.4l-.5-2.6-1.6-.9-2.5.9-1.7-2.9 2-1.8v-1.8l-2-1.8 1.7-2.9 2.5.9 1.6-.9z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button><button id="topic-menu" type="button" class="message-menu" aria-label="This topic" aria-haspopup="menu" hidden>⋯</button></div><p id="topic-description" class="muted topic-subtitle"></p><p id="outcome-kept" class="muted outcome-kept" hidden></p><section id="topic-people" class="topic-people" aria-labelledby="people-heading"><h2 id="people-heading" class="sr-only">Topic participants</h2><div id="participants" class="participants" aria-label="Topic participants"></div><button type="button" id="topic-team-link" class="topic-team-link" aria-controls="team-page" aria-expanded="false">Agents</button></section><section id="outcome-team" class="topic-people" aria-labelledby="team-heading" hidden><a id="team-heading" class="outcome-team-link">Team page ›</a><div id="team-people" class="participants"></div></section><div id="outcome-purpose" class="outcome-purpose" hidden></div></div></header>
+      <header class="topic-header"><div><div class="phone-header-controls" hidden>
+        <div class="phone-header-center"><button id="phone-for-you" class="for-you-chip" type="button" hidden>
+          <span class="for-you-chip-mark" aria-hidden="true">?</span><span class="for-you-chip-count"></span><span class="for-you-chip-label">for you</span>
+        </button></div>
+        <div class="phone-header-right"><button id="phone-note" type="button" aria-label="Note" aria-haspopup="dialog" aria-controls="new-message-sheet" aria-expanded="false" hidden></button></div>
+      </div><div class="eyebrow-row"><button id="rail-open" type="button" class="rail-open" aria-controls="rail" aria-expanded="false">☰ Topics</button><p id="workspace-name" class="eyebrow"></p></div><div class="title-row"><div class="topic-title-area"><h1 id="topic-title"></h1><button id="topic-title-rename" type="button" class="topic-title-pencil" aria-label="Rename topic" title="Rename topic" hidden><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg></button><div id="topic-title-edit" hidden></div></div><button id="outcome-menu" type="button" class="message-menu" aria-label="More for this outcome" aria-haspopup="menu" hidden>⋯</button><button id="new-message" type="button" class="new-message quiet" aria-label="New message" title="New message" aria-haspopup="dialog" aria-controls="new-message-sheet" aria-expanded="false"><svg data-pencil-glyph viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M4 20h4L19 9a2.1 2.1 0 0 0-4-4L4 16z M13.5 6.5l4 4"/></svg><svg data-folder-plus-glyph viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7"/></svg></button><button id="topic-menu" type="button" class="message-menu" aria-label="This topic" aria-haspopup="menu" hidden>⋯</button></div><p id="topic-description" class="muted topic-subtitle"></p><p id="outcome-kept" class="muted outcome-kept" hidden></p><section id="topic-people" class="topic-people" aria-labelledby="people-heading"><h2 id="people-heading" class="sr-only">Topic participants</h2><div id="participants" class="participants" aria-label="Topic participants"></div><button type="button" id="topic-team-link" class="topic-team-link" aria-controls="team-page" aria-expanded="false">Agents</button></section><section id="outcome-team" class="topic-people" aria-labelledby="team-heading" hidden><a id="team-heading" class="outcome-team-link">Team page ›</a><div id="team-people" class="participants"></div></section><div id="outcome-purpose" class="outcome-purpose" hidden></div></div></header>
       <section id="topic-target" class="topic-target" aria-label="This outcome's target" hidden></section>
       <section id="waiting-on-you" class="waiting-on-you" aria-label="Waiting on you" hidden></section>
       <section id="outcome-page" class="selection-page" hidden></section>
@@ -138,6 +146,13 @@
         <div class="compose-head">
           <button id="inline-who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this message"></button>
           <div class="save-status"><span id="inline-save-state" role="status" tabindex="-1"></span></div>
+          <div id="inline-design-mobile" class="design-picker-mobile" hidden></div>
+          <div id="inline-design-options" class="design-picker" aria-label="Card designs" role="group" hidden></div>
+          <div class="compose-actions">
+            <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
+            <button id="inline-design" type="button" class="design-picker-toggle" aria-pressed="false" aria-controls="inline-design-options" hidden>✦ Design</button>
+            <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>
+          </div>
           <div class="review-chips"><div id="inline-pending" class="pending-submissions" aria-label="Submitted writing"></div><button id="inline-review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
           <p id="inline-writing-to" class="muted to-note" aria-live="polite" hidden></p>
           <div id="inline-visitor-addresses" class="visitor-addresses chips" hidden></div>
@@ -196,7 +211,6 @@
           </section>
           <label class="sr-only" for="inline-writing-body">New message</label>
           <textarea id="inline-writing-body" rows="1" spellcheck="true" aria-describedby="inline-reply-target inline-save-state inline-writing-hint" placeholder="Write a new message…"></textarea>
-          <button id="inline-taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
         </div>
         <div id="inline-search-panel" class="pencil-search" role="tabpanel" aria-labelledby="inline-kind-search" hidden>
           <input id="inline-search-query" type="text" role="combobox" aria-label="Search this outcome" aria-autocomplete="list" aria-controls="inline-search-results" aria-expanded="false" placeholder="Search this outcome…" autocomplete="off" enterkeyhint="search">
@@ -205,8 +219,8 @@
           <div id="inline-search-results" role="listbox" aria-label="Search results" hidden></div>
         </div>
         <span id="inline-writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
-        <button id="inline-send" type="button" class="primary compose-send"><span class="send-word">Send</span> <span aria-hidden="true">⌘↵</span></button>
       </section>
+      <aside id="inline-design-preview" class="design-picker-beside" aria-label="Selected card design" hidden></aside>
       </dialog>
       </section>
       <div id="message-windows" aria-label="Floating windows"></div>
@@ -252,6 +266,10 @@
           <button id="who-chip" type="button" class="who-chip" aria-haspopup="dialog" title="Who sees this reply"><span class="who-chip-label"><span class="who-chip-action"></span><span class="who-chip-name"></span><span class="who-chip-audience"></span></span></button>
           <button id="note-chip" type="button" class="note-chip" title="Back to your reply" hidden>Private note · only you<span aria-hidden="true"> ✕</span></button>
           <div class="save-status"><span id="save-state" role="status" tabindex="-1">Saved</span></div>
+          <div class="compose-actions">
+            <button id="taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
+            <button id="send-reply" type="button" class="primary compose-send">Send <span aria-hidden="true">⌘↵</span></button>
+          </div>
           <div class="review-chips"><div id="pending-submissions" class="pending-submissions" aria-label="Submitted writing"></div><button id="review-versions" class="recovery-link" type="button" hidden>Check recovery</button></div>
           <p id="destination-note" class="muted destination-note" hidden></p>
           <p id="writing-to" class="muted to-note" aria-live="polite" hidden></p>
@@ -282,11 +300,9 @@
           <span id="draft-tag" class="draft-tag" aria-hidden="true">Draft</span>
           <label class="sr-only" id="writing-label" for="writing-body">Reply</label>
           <textarea id="writing-body" rows="1" spellcheck="true" aria-describedby="reply-target save-state writing-hint" placeholder="Write a reply…"></textarea>
-          <button id="taller-field" type="button" class="taller-field" aria-pressed="false" aria-label="Taller writing" title="Taller writing"><span aria-hidden="true">⤢</span></button>
         </div>
-        <span id="writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
         <button id="thumb-source" type="button" aria-pressed="false" hidden>👍</button>
-        <button id="send-reply" type="button" class="primary compose-send">Send <span aria-hidden="true">⌘↵</span></button>
+        <span id="writing-hint" class="muted">Return for a new line · ⌘ Return to send</span>
       </section>
     </div>
   </dialog>

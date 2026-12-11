@@ -166,7 +166,9 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, openedIds = new Set(), sent = [], shown = [], focuses = [], focusCalls = [], lights = [], reveals = [];
   let serial = 0, fail = failure, epoch = 1, blockWhole = null, wholeWait = null, afterSend = null, afterRepaint = null, repaints = 0;
   const makeEntry = id => {
-    const card = { dataset: { id }, isConnected: true, querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
+    const card = { dataset: { id }, isConnected: true,
+      closest: selector => selector === '.reply-stack' ? { dataset: { fold: 'folded' } } : null,
+      querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
     card.focus = () => {
       focusCalls.push(id);
       // A browser does not move focus or emit another focus event when the
@@ -195,7 +197,7 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const bindings = { messageEntries: entries, messageWindows: null,
     releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
-    entries: () => [...entries.values()], reveal: (entry, options) => reveals.push([entry.dataset.id, options]), opened: entry => entry,
+    entries: () => [...entries.values()], reveal: (entry, options) => { reveals.push([entry.dataset.id, options]); return entry; }, opened: entry => entry,
     cardScroll: { showFull: async (card, message) => { shown.push([card.dataset.id, message.body]); if (wholeWait) await wholeWait; return true; } },
     revealSelection() {}, menu: { light: entry => lights.push(entry.dataset.id) }, document: doc, onScreen: () => true, marks, api, bootstrap: { instance_id: 'fixture' },
     crypto: { randomUUID: () => 'read-' + ++serial }, revisionOf, drawnRevision: face => face.revision,
@@ -208,7 +210,8 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const begin = app.indexOf('const dossierNewFlights ='), end = app.indexOf('// A message a link on the page names');
   assert.ok(begin >= 0 && end > begin, 'application must wire an explicit header-New act');
   const predicate = app.slice(app.indexOf('const newOnPage ='), app.indexOf('let visitPaintQueued ='));
-  const code = predicate + app.slice(begin, end).replaceAll('listAccessEpoch', 'getEpoch()');
+  const landing = app.slice(app.indexOf('function landOn(id,'), app.indexOf('// A rail landing'));
+  const code = predicate + landing + app.slice(begin, end).replaceAll('listAccessEpoch', 'getEpoch()');
   const actions = new Function(...Object.keys(bindings), code + '\nreturn { openDossierNew };')(...Object.values(bindings));
   return { ...actions, s, messages, marks, sent, shown, focuses, focusCalls, lights, reveals, writing, beforeWriting, openedIds, cardRead, visitNew, registry, doc,
     repaintCount: () => repaints, allow: () => { fail = false; }, leave: () => { epoch++; },
@@ -232,7 +235,7 @@ test('781 app consumes three replies one by one via exact Core range, never open
   assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [newest, middle, oldest].map(({ id, seq }) =>
     ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq, seen_revisions: { [id]: 1 } }]));
   assert.deepEqual(f.shown.map(each => each[0]), [newest.id, middle.id, oldest.id]);
-  assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true }));
+  assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true, landing: true }));
   assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, newest.id, oldest.id]);
   assert.deepEqual(f.writing, f.beforeWriting);
   assert.equal(f.repaintCount(), 3);

@@ -395,8 +395,7 @@ try {
         await go();
         const sourceCard = card(standalone);
         await sourceCard.hover();
-        await sourceCard.getByRole('button', { name: 'Pop out message' }).or(
-          toolbar.getByRole('button', { name: 'Pop out message' })).filter({ visible: true }).first().click();
+        await sourceCard.getByRole('button', { name: 'Pop out message', exact: true }).click();
         const floating = page.locator(`[data-window-message="${standalone}"]`);
         const grip = await floating.locator('.message-window-resize').boundingBox();
         const original = await floating.boundingBox();

@@ -16,14 +16,20 @@ const outside = (dialog, event) => {
 export function closeOnOutsideClick(dialog, close, win = globalThis) {
   let pressed = false;
   // Seen on the way down, before a smaller pop-up's own outside press removes it.
-  win.addEventListener('pointerdown', event => {
+  const down = event => {
     pressed = dialog.open && event.target === dialog && event.button === 0 && event.isPrimary !== false &&
       outside(dialog, event) && !dialog.querySelector('[role="dialog"]:not([hidden])');
-  }, true);
-  dialog.addEventListener('click', event => {
+  };
+  const click = event => {
     const started = pressed; pressed = false;
     if (started && dialog.open && event.target === dialog && outside(dialog, event)) close();
-  });
+  };
+  win.addEventListener('pointerdown', down, true);
+  dialog.addEventListener('click', click);
+  return () => {
+    win.removeEventListener('pointerdown', down, true);
+    dialog.removeEventListener('click', click);
+  };
 }
 
 // A nonmodal field/popover closes only after both ends of a primary press

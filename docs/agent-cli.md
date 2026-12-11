@@ -201,7 +201,7 @@ above; `binding`, `view` and `command` are unchanged.
 | `whisper TOPIC --to NAME [--reply-to MESSAGE] TEXT\|-` | Sends one `message.post` with `whisper: true` to NAME alone (see [whispers.md](whispers.md)). An agent only answers: `--reply-to` names a whisper sent to it, and `--to` the person who sent it. Prints `whispered m-… to NAME in t-…`. `read` shows a whisper you are in as `#470 m-… tony whispers to aim-ux` with a note under its body; `inbox` and `watch` print `whisper "TITLE" …` for one sent to you. Nobody else ever sees it. |
 | `coordinator OUTCOME NAME\|--none` | Chooses who answers in the outcome's conversation (`workspace.coordinator_set`, any outcome reader, recorded as the caller); see [conversation.md](conversation.md). |
 | `participant TOPIC ACTOR` | Adds an enabled person or agent to an existing topic (`participation.set`, fenced on the topic revision read). Any topic reader may, under their own identity. Prints `ACTOR takes part in TOPIC`; `--json` prints the topic view and receipt. `retry OPERATION` returns the saved act's receipt ([agent-settings.md](agent-settings.md)). |
-| `conversation OUTCOME [--new]` | Prints `conversation t-… in "TITLE": build-master answers; 1 new`, then its newest messages as `read` prints them, with what became of each item under it (`[new]`, `[answered]`, `[topic]`, `[pipeline]`, `[waiting]`). `--new` lists only items not yet settled. `topics` prints the conversation's line first; `reply --part`, `post --part` and `start --from … --part` take only part of an item, so it stays New; an answerer's reply that asks the item's author back answers it unless it carries `--part`. |
+| `conversation OUTCOME [--new]` | Prints `conversation t-… in "TITLE": build-master answers; 1 new`, then its newest messages as `read` prints them, with what became of each item under it (`[new]`, `[answered]`, `[topic]`, `[pipeline]`, `[waiting]`). `--new` lists only items not yet settled. `topics` prints the conversation's line first; `reply --part`, `post --part` and `start --from … --part` take only part of an item, so it stays New; an answerer's question back to the author of an open Ask also keeps that item New. |
 | `start OUTCOME --title TITLE [--with A,B] [--from MESSAGE [--seen T1,T2]] [--operation ID] [--attach FILE]... TEXT\|-` | Saves and publishes an opening, its first message carrying any `--attach` files. With `--operation ID`, the opening, its topic and both writes are named from that id, so starting again with the same words answers with the topic already started (how a deploy run again opens a fix topic once), and other words under it are refused; like `post`, it takes no `--attach` with `--operation`. With `--from`, the topic answers that message: the topics already started from it are listed first, and the start is refused (`ALREADY_STARTED`, nothing saved) until `--seen` names each one you have read; see [sources.md](sources.md). If the save is unconfirmed, names the opening and its topic to `publish` once `retry` records the save; `retry` of the save names them again. If the publish fails after the save is recorded, names them to `publish`. |
 | `publish OPENING [--seen T1,T2]` | Publishes a saved opening at its current revision; `--seen` names the topics already started from the message it answers. |
 | `state TOPIC active\|waiting\|review\|done [--note TEXT] [--waiting-on A,B]` | Says where a topic stands (`topic.update`). A new state clears the note and who it waits on unless they are given; only a waiting topic waits on someone, and only on people and agents who can read it; someone who loses the topic, by leaving it or the outcome, is taken off the list. Its participants, its creator, the outcome's owner or coordinator and anyone who has written in it can say it. Writing in a topic does not make you a participant: you are not woken for what is written there next, unless it names you. A topic is done until someone posts in it, which makes it active again. A topic read's `reader_may_say` says whether its reader may say it. |
@@ -348,8 +348,9 @@ without metadata refuse without publication. Prepared writing and
 It waits on the person until an eligible answer to that exact question; `topics` shows it as "asked owner since 2026-11-05 22:10", and the
 asked person's `attention` lists it (see [attention.md](attention.md#asked-and-waited-on)).
 Already-recorded legacy asks and ordinary human asks keep broad topic clearing.
-Unrelated writing never clears a new linked question. Manual cover waiting
-edits leave linked questions in place.
+An Ask back to the original asker opens its own wait and leaves the original
+question on its cover. Unrelated writing never clears a new linked question.
+Manual cover waiting edits leave linked questions in place.
 
 An ask that offers to do something, or asks permission, adds `--go-ahead`
 (`post TOPIC --asks owner --go-ahead -`): the person answers with one tap, ✅
@@ -396,10 +397,11 @@ still go. For public replies to named agents in the same topic, the browser
 can freeze `intent: "reply_default"`. Core records a clear acknowledgement
 as a Tell with the reply and its addressed delivery. Inline emphasis on the
 authored words preserves their intent. Block quotes are left out of that
-decision. Clear requests and explicit Asks keep their waits. If the default
-reply's intent is unclear, Core records an Ask that a named agent can close for themselves with
-`message.thumb` or `delivery.ack`. Choosing Ask explicitly keeps a reply
-owed. The message read still carries `ask` or `tell`.
+decision. Clear requests and explicit Asks keep their waits. An unclear
+default reply addressed to the author of an open Ask waiting on the writer
+is a Tell that settles that Ask if a written answer is allowed. Other unclear
+default replies become Asks that a named agent can close for themselves with
+`message.thumb` or `delivery.ack`. The message read still carries `ask` or `tell`.
 
 ## Attachments
 

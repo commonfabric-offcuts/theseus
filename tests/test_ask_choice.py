@@ -63,6 +63,66 @@ class AskChoiceCase(fixtures.ReaderCase):
         return self.command("message.reopen_stale", {"reply_id": reply}, target={"message_id": ask},
                             actor=actor, op=op)
 
+    def test_written_default_reply_settles_the_ask_without_starting_another(self):
+        other = self.ask(sender="agent-b")
+        ask = self.ask(parent=other)
+        self.assertTrue(self.source({"kind": "message", "id": ask})["question"]["can_answer_by_reply"])
+        sent = self.send("i'm going to hold on this decision for now, ask me again tomorrow morning",
+                         addressees=["agent-a"], intent="reply_default")
+        self.assertEqual(self.sql("SELECT intent, reply_to FROM messages WHERE id=?", (sent["id"],)), [("tell", ask)])
+        answer = self.source({"kind": "message", "id": sent["id"]})
+        self.assertEqual(sent["receipt"]["result"]["answered_ask"], {"id": ask, "at_ms": answer["sent_ms"]})
+        self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "answered")
+        self.assertEqual(self.source({"kind": "message", "id": other})["question"]["waiting_on"], ["owner"])
+        self.assertEqual(self.waiting(ask), {(other, "owner")})
+        self.assertEqual(self.sql("SELECT actor_id FROM topic_waiting WHERE topic_id='t1'"), [("owner",)])
+
+    def test_question_back_keeps_the_original_choices_and_cover_wait(self):
+        ask = self.ask()
+        back = self.send("Which dates do the options cover?", addressees=["agent-a"], intent="reply_default")["id"]
+
+        def state(message, actor="owner"):
+            return self.source({"kind": "message", "id": message}, actor)["question"]
+
+        original = state(ask)
+        self.assertEqual(original["waiting_on"], ["owner"])
+        self.assertTrue(original["choice_rows"][0]["can_choose"])
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+        self.assertEqual(state(back, "agent-a")["waiting_on"], ["agent-a"])
+
+        self.committed(self.command("message.post", {
+            "body": "Both options cover Friday.",
+            "reply_to": back,
+            "reply_without_quote": "The dates answer the whole clarification.",
+            "addressees": ["owner"],
+            "intent": "tell",
+        }, target={"topic_id": "t1"}, actor="agent-a"))
+        self.assertEqual(state(back, "agent-a")["state"], "answered")
+        self.assertEqual(state(ask)["waiting_on"], ["owner"])
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+
+        chosen = self.committed(self.choose(ask))["choice"]
+        self.assertEqual(state(ask)["state"], "answered")
+        self.assertEqual(self.waiting(ask), set())
+
+        self.committed(self.command("message.retract", {}, target={"message_id": chosen["reply_id"]}))
+        self.assertEqual(state(ask)["waiting_on"], ["owner"])
+        self.assertEqual(self.waiting(ask), {(ask, "owner")})
+        self.committed(self.choose(ask))
+        self.assertEqual(state(ask)["state"], "answered")
+
+    def test_only_an_ask_to_the_original_asker_keeps_the_cover_wait(self):
+        self.participation("agent-b", True)
+        for intent, recipient, body in (
+            ("ask", "agent-b", "Can you book the room?"),
+            ("tell", "agent-a", "The first date works."),
+        ):
+            with self.subTest(intent=intent, recipient=recipient):
+                ask = self.ask()
+                self.send(body, addressees=[recipient], intent=intent)
+                self.assertEqual(self.source({"kind": "message", "id": ask})["question"]["state"], "answered")
+                self.assertEqual(self.waiting(ask), set())
+
     def test_stale_reply_settles_only_its_wait_and_either_party_can_reopen_it(self):
         self.participation("other-reader", True)
         ask = self.ask(people=("owner", "other-reader"))

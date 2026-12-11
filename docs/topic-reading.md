@@ -381,6 +381,61 @@ thumbnails.
 - Who may read an attachment: `tests/test_media.py`,
   `test_exact_attached_source_grants_read_but_id_or_unattached_source_does_not`.
 
+## Designed opening cards (824)
+
+A human feed can draw an opening message's optional `design` within its existing
+card and dossier controls. The Broadsheet renderer consumes a palette
+(`ground`, `ink`, `accent`), a headline face (`playfair-display` or
+`dm-serif-display`), crop (`whole`, `photo` or `headline`), loudness and seed.
+Absent, unrecognized and removed designs use the ordinary card. Core owns which
+messages carry a design and who can read it.
+
+The masthead, headline and source link come from the existing author, dossier
+and message. When there is a picture, the caption uses the author's first name
+and the message time. The card uses the regular message-authorized
+image read. At container widths below 430 px, the image and margin stack and
+the type scales down. Text colors that miss 4.5:1 on the selected ground move
+toward black or white until the rendered hex color meets the ratio. Broadsheet
+requests only the Latin webfonts it uses. The license for each self-hosted
+family sits beside the font under `web/fonts`.
+
+Poster (825) draws the title's last word in Anton, tints the lead picture
+with its palette, and keeps the message and its links in the footer.
+Clipping draws the lead picture as a taped clipping and the same source
+words on a Caveat note. Its stamp takes the last two words of the title.
+Editorial pairs a Fraunces or Playfair headline with the message's words
+and a picture that fills a 4:5 frame through a centered crop. Its kicker takes the site from a written link, and
+its byline uses the existing author and sent time. Without a picture, Editorial
+uses the full copy column and places the link below the drop cap. The narrower
+frame stacks both families' columns. None of these renderers changes the source words,
+links or attachments, and they use the same frame and plain-message control.
+
+Swiss, Night, Riso and Telegram load their layout stylesheet from the
+document head alongside the shared designed-card rules (835). A document
+without that stylesheet gets one lazy link when a renderer first needs it.
+
+An article address on its own line appears in the family's link slot (831).
+The slot shows the address's hostname and an outward arrow, or the label from
+a standalone named link. The slot keeps that label on one line and shows an
+ellipsis when it is too long. Links in a sentence stay in the sentence and can wrap
+in sans-serif. A message containing only the address leaves out the empty
+prose area. The words that remain in the design map to their positions in the
+original message. Moving a link does not change the original words.
+
+**See the plain message** reveals the original source in the same card. The
+authored words in the design also support selection and Quote. They use the
+original source offsets and revision, including when a standalone link is
+drawn away from the prose. Generated headlines, mastheads and captions are
+outside the authored words. Copy and Quote still use the canonical message.
+Use the plain message to select a passage that spans a separately displayed link in the original.
+Reactions, replies, stars, Archive and Select use the ordinary card tools. Editing
+opens the original words and redraws the design after saving. The existing
+byline shows the revision and its Changes control. Dossier and message windows
+keep the design when a card moves into the window. The Reader uses the same
+frame when reading a designed opening, with the original message available
+through its source toggle. Search results and other excerpt surfaces continue
+to draw the ordinary source.
+
 ## Formatted words (11)
 
 Cards and the Reader show a message's Markdown (`web/message-format.mjs`):
@@ -468,6 +523,16 @@ with access can still read the message and receive their usual deliveries.
 Waiting dots appear when an agent received the message and a reply is due.
 The same public-message rule applies in an outcome's Conversation.
 
+## The pinned topic bar (747)
+
+On desktop, the title row scrolls with the feed and the bar below it sticks at
+the safe-area top. The pinned bar keeps the tabs and what needs you available.
+The people strip gives way to a single-line title button that sends you back to
+the top. The same bar height supplies the page's top scroll padding and the
+clearance used by message, dossier and sent-message landings. Record follow and
+the New below button keep the start of their on-screen arrival below the bar.
+The current phone header reserves no pinned-bar space.
+
 ## New arrivals above the reading place (785)
 
 At document top, an outside arrival that would enter between the visible
@@ -513,6 +578,26 @@ Generic writing and card acts still do not accept waiting arrivals.
 On a saved-place reload, synchronous repaints restore the saved dossier's
 viewport offset while reply editors mount. These repaints still record live
 arrivals and offer newly arrived messages outside the top of the viewport.
+
+## Jump to a counted arrival (716)
+
+The directional new-message pill uses the arrivals already offered in this
+feed. A press goes to the first counted arrival below in feed order. When the
+next arrival is above, including at the end of the feed, the arrow points up.
+The feed brings the first lines into view with 12 pixels of clearance and
+uses instant motion when the reader asks for reduced motion. A jump into a
+closed dossier shows the arrival in place and keeps the dossier and its
+Record closed. If the arrival is in a message window, the pill raises and
+focuses that window. Showing a loaded arrival adds no history read.
+
+The count loses an individual arrival when its top is reached in a jump or
+when the usual reading rule sees it. The pill stays centred above the
+composer, with a .75rem gap and enough room for the feed count and reactions.
+When New above is also visible, both pills share one centred row in the
+composer dock. Each direction keeps its own destination and the question
+at the top stays clear. The room closes
+without shifting the reader's current position.
+
 
 ## Opening a topic by dossier
 
@@ -576,7 +661,9 @@ maps under `agent_attention` when deliveries, marks, or waits change.
 Each entry has a `count`, the first visible dossier root to open, and
 `wait_counts` with `questions` and `to_accept`. The sibling `wait_counts`
 counts the topic's distinct dossiers across authors. A question takes
-precedence when the same dossier also offers a payload. Core seeks indexed
+precedence when the same dossier also offers a payload. `first_ask_id` gives
+the oldest visible Ask, or null when the reader has no visible Ask. The desktop
+bar reads the target and count from the same snapshot. Core seeks indexed
 wait candidates in this topic and attributes each wait to its visible
 asker, payload author, or cover author.
 

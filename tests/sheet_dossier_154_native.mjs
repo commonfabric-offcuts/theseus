@@ -124,7 +124,6 @@ async function verify(context, facts, run) {
   assert.equal(await ask.getByRole('button').count(), permission ? 2 : 3);
   const presentation = await view.evaluate(node => {
     const quiet = getComputedStyle(node.querySelector('.sheet-dossier-author')).color;
-    const accent = getComputedStyle(node.querySelector('.answer-in-conversation')).color;
     const choices = [...node.querySelectorAll('span:is(.cover-answer,.reaction-choice,.ask-choice-chip)')];
     const waits = [...node.querySelectorAll('.topic-state.mine')];
     return { options: node.querySelectorAll(':is(.cover-answer,.reaction-choice,.ask-choice-chip)').length, waits: waits.length,
@@ -132,11 +131,11 @@ async function verify(context, facts, run) {
         const style = getComputedStyle(choice);
         return style.color === quiet && style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)';
       }),
-      accent: waits.every(wait => getComputedStyle(wait).borderTopColor === accent) };
+      highlightedWaits: waits.every(wait => getComputedStyle(wait).borderTopColor === 'rgb(226, 180, 95)') };
   });
   assert.ok(presentation.options > 0 && presentation.waits > 0);
   assert.equal(presentation.quiet, true);
-  assert.equal(presentation.accent, true);
+  assert.equal(presentation.highlightedWaits, true);
   assert.equal(reads.length, 1, 'cover and Ask rows arrive with the dossier page');
   assert.equal(reads[0].dossier_id, ids.root);
 

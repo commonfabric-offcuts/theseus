@@ -15,7 +15,7 @@ import { delegationLabel, messageWriter } from '../web/message-attribution.mjs';
 import { paintWithdrawal } from '../web/question-withdrawal.mjs';
 import { wasEdited, revisionOf } from '../web/message-edit-writing.mjs';
 import { messageUpdateActivity, messageUpdateHost } from '../web/cover-refresh.mjs';
-import { arrangeStacks, stackState, headClick, paintHeadCarries, paintHeadReading, checkDossierNew, entryOf } from '../web/reply-stacks.mjs';
+import { arrangeStacks, stackState, headClick, paintHeadCarries, paintHeadReading, checkDossierNew, entryOf, refreshFoldCue } from '../web/reply-stacks.mjs';
 import { paintPendingSends, adoptPendingSend } from '../web/pending-sends.mjs';
 import { openLinksWith } from '../web/links.mjs';
 import { cardIn } from '../web/fold.mjs';
@@ -47,7 +47,7 @@ function spy(node) {
 const noWrites=(counts,label)=>assert.deepEqual(counts,{remove:0,replaceChildren:0,append:0,prepend:0,insertBefore:0,text:0},label);
 function authorFixture(t, data=item()) {
  const f=fixture(t,[data]),card=cardIn(f.entry(data.id)),author=card.querySelector('.message-author');
- const env={messageWindows:null,messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,
+ const env={messageWindows:null,messageEntries:new Map([[data.id,card]]),cardScroll:null,messageChanges:null,toggleMessageChanges(){},revisionOf,refreshFoldCue,
  rememberActorHistory,historicalActors:new Map(),paintAuthor,delegationLabel,messageWriter,displayActor:id=>id,displayPerson:id=>id,marks:null,wasEdited,carriesOf,paintWithdrawal,paintRemoval,document:f.doc,here:{conversation:true,view:{waits:[]}},
  bootstrap:{actor:'reader'},paintWhisperAuthor,paintAsksYou,stackFeed:null,messageUpdateActivity,updateContext:()=>({nameOf:id=>id,topicId:data.topic_id}),messageUpdateHost,cardIn,paintVisitNew(){},visitNew:null};
  const code=slice('function paintCardAuthor(', '// Who the composers may whisper to');
@@ -130,7 +130,7 @@ test('1264 unchanged dossier title/count/marks/New/Star/hide keep every componen
 });
 test('1264 title changed facts refresh current visible/accessibility values and dropped components',t=>{
  const f=titleFixture(t),row=f.row(),root=f.messages.get('root');f.messages.set('root',{...root,fresh:false,author_id:'new writer',attachments:[],acts:{starred:true,name:{text:'New dossier',by:'other'}}});f.messages.set('reply',{...f.messages.get('reply'),fresh:false});f.draw();
- assert.equal(row.querySelector('.stack-name').textContent,'New dossier');assert.equal(row.querySelector('.stack-who').textContent,'Name new writer');assert.equal(row.querySelector('.stack-star').getAttribute('aria-label'),'Unstar');assert.equal(row.querySelector('.card-carries'),null);assert.equal(row.querySelector('.stack-named'),null);assert.equal(row.querySelector('.stack-new-action'),null);
+ assert.equal(row.querySelector('.stack-name').textContent,'New dossier');assert.equal(row.querySelector('.stack-who').textContent,'Name new writer');assert.equal(row.querySelector('.stack-star').getAttribute('aria-label'),'Go to starred message');assert.equal(row.querySelector('.card-carries'),null);assert.equal(row.querySelector('.stack-named'),null);assert.equal(row.querySelector('.stack-new-action'),null);
 });
 for(const key of ['Enter',' '])test('1264 current Star/New keyboard '+JSON.stringify(key)+' binding after an unchanged repaint',t=>{
  const f=titleFixture(t),row=f.row(),star=row.querySelector('.stack-star'),fresh=row.querySelector('.stack-new-action');const current={...f.messages.get('root'),body:'Exact opening\nUpdated source suffix',revision:2};f.messages.set('root',current);f.draw();

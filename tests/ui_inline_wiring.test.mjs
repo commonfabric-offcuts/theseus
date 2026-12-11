@@ -233,6 +233,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
     get defaultView() { return { ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  const phoneForYou = get('phone-for-you');
+  phoneForYou.hidden = true;
+  phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
   get('reader-aside').append(readerArchive(document));
   const bootstrap = { instance_id: 'fixture', actor: 'fixture-person', actor_kind: 'human', authority: { id: 'a', epoch: 'e' } };
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
@@ -295,6 +298,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     unobserve(target) { this.targets = this.targets.filter(each => each !== target); }
   }
   const scope = { ...apiExports, ...writing, ...times, ...answerFeedbackModule, paintSharedCoverLinks, SessionRenewal, showLine, lineText, watchDays: options => { days.push(options); return () => {}; }, replyLine, paintReplyLine, placeNewLine, cardClass, paintCardColor, agentColor, defaultColor, messageColor, AgentColors, openColorPicker, PageReads, PageHere, WritingInput, typingField, ReadThrough, Live, liveOffered, reloader, hasTitle, IntersectionObserver, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, innerHeight: 600, innerWidth: 1000, Node: { DOCUMENT_POSITION_FOLLOWING: 4, TEXT_NODE: 3 }, requestAnimationFrame: callback => setImmediate(callback), cancelAnimationFrame: clearImmediate, crypto, setImmediate, queueMicrotask, readFailure, checkedView, bindingOf, currentImages, WRITING_FIELDS, noWriting, document, URL, URLSearchParams, TextEncoder, structuredClone, console,
+    headerNote: get('phone-note'),
     // The window's own location and history are the page's, as in a browser (the shell reads them there).
     window: { innerHeight: 600, scrollY: 0,
       getComputedStyle: el => ({ overflowY: 'visible', position: 'static', scrollPaddingTop: '0px', scrollPaddingBottom: '0px', ...el.style, getPropertyValue: () => '' }),
@@ -321,7 +325,7 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
-  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor,
+  vm.runInContext(source + `\nglobalThis.wiring = { initialize, begin, toggleMark, readPage, sourceAttachments, initializeInlineComposer, openSource, present, retrySource, checkAvailability, checkInlineAvailability, changed, paintViews, showVersions, discover, openSent, offerAuthor, run, updateStatus, readerDossierName, enableFreshness, loadOlderMessages, pickColor, runTopicMenuAction,
     inject(value) { ({api,bootstrap,registry,reader,inline,topic,views,freshness}=value); marks = value.marks ?? marks; if ('outcomeMembers' in value) outcomeMembers = value.outcomeMembers; if ('topicUnavailable' in value) topicUnavailable = value.topicUnavailable; if ('stackFeed' in value) stackFeed = value.stackFeed; if ('here' in value) here = value.here; },
     useLive(value) { live = value; },
     inline(callbacks, options) { return new InlineComposer(callbacks, options); },
@@ -547,6 +551,21 @@ test('a confirmed ordinary topic starts with a dossier page and retains its olde
   assert.equal(f.views.messageTarget, 'm3');
   assert.deepEqual(f.views.dossierPaging.cursor, cursor);
   assert.equal(deferredRestores.length, 1, 'optional window restore is deferred past the opening');
+});
+test('For you keeps the conversation card beneath it unread', () => {
+  const f = fixture();
+  const covered = f.runObservation(`
+    topic.kind = 'conversation';
+    messageWindows = null;
+    const cardBox = { left: 450, right: 750, top: 350, bottom: 450, height: 100 };
+    const card = { getBoundingClientRect: () => cardBox };
+    const popup = { hidden: false, style: { zIndex: '1' }, getBoundingClientRect: () => cardBox };
+    $('message-windows').querySelector = () => popup.hidden ? null : popup;
+    const coveredByForYou = onScreen(card);
+    popup.hidden = true;
+    [coveredByForYou, onScreen(card)]
+  `);
+  assert.deepEqual(Array.from(covered), [false, true]);
 });
 test('inline startup failure disables ownerless input but paints lists, enables freshness and keeps one registry on a commit', async () => {
   const f = fixture(), live = stream(); f.registry.inline = null; f.useLive(live);
@@ -1872,7 +1891,7 @@ test('the Review list acts on the writing registered under its key, even one rep
 // as it starts, handing the shell its own way to open a place and to retire.
 test('the page begins its run of the shell as it starts, with its own way to open a place and to retire', () => {
   const begun = [];
-  fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {} } });
+  fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {} } });
   assert.equal(begun.length, 1, 'once, as the page starts');
   // updated (item 523): the page's way to say a move found another build while its writing is not yet safe;
   // refused: to say why it stayed when a move that waited on the build no longer has the guard's leave.
@@ -1883,7 +1902,7 @@ test('the page begins its run of the shell as it starts, with its own way to ope
 test('a move the guard let go, refused as it is made, says why the page stayed where a refused move says it: by the topic line and in the Reader or New message sheet that is open', () => {
   for (const open of [null, 'reader', 'new-message-sheet']) {
     const begun = [], stayed = [], scrolled = [];
-    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, stayed: () => stayed.push('stayed') } });
+    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {}, stayed: () => stayed.push('stayed') } });
     if (open) f.get(open).open = true;
     f.get('topic-navigation-status').scrollIntoView = how => scrolled.push(JSON.stringify(how));
     const why = Error('Keep this page open until your writing and selected images are safely saved, then choose the topic again.');
@@ -1899,7 +1918,7 @@ test('a move the guard let go, refused as it is made, says why the page stayed w
 test('a move that found another build says Theseus updated with a Reload that reloads, by the topic line and in the Reader or New message sheet that is open', () => {
   for (const open of [null, 'reader', 'new-message-sheet']) {
     const begun = [], reloads = [], scrolled = [];
-    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {} } });
+    const f = fixture('https://fixture/?topic=t1', { shell: { begin: page => begun.push(page), ready() {}, go: () => false, topicChanged() {}, guardBackgroundReload() {} } });
     if (open) f.get(open).open = true;
     f.get('topic-navigation-status').scrollIntoView = how => scrolled.push(JSON.stringify(how));
     begun[0].updated(() => reloads.push('reload'));
@@ -2920,7 +2939,7 @@ test('a reply card says quietly which message it answers, and a message answerin
   assert.deepEqual(lines('m1'), []);
   // The ⋯ is on the one bar over a lit card (message-menu.mjs), not on the card; the words are formatted (message-format.mjs).
   // The first-thumb offer follows the folding header, reply context and words.
-  assert.deepEqual(card('m2').children.map(node => node.className), ['message-author message-fold-header', 'message-reply-to', 'message-preview formatted', 'message-header-chevron', 'message-reactions'], 'the line sits between the author and the words, and the card carries no ⋯ of its own');
+  assert.deepEqual(card('m2').children.map(node => node.className), ['message-author message-fold-header', 'message-reply-to', 'message-preview formatted', 'message-header-chevron', 'message-header-fold-glyph', 'message-reactions'], 'the line sits between the author and the words, and the card carries no ⋯ of its own');
   assert.ok(card('m2').querySelector('.reaction-first'));
 });
 
@@ -4374,9 +4393,8 @@ test('the outcomes page an owner lands on says so too, and reads the wakes again
   assert.equal(f.get('wakes-status').hidden, true);
 });
 
-// The top of a topic (r21 item 8): its note is the subtitle, the old hint is
-// never written there, the gear opens Topic settings, and a topic the reader
-// can no longer see shows neither gear nor open settings.
+// The topic subtitle shows its note. Topic settings follows the topic's access.
+// Keep the case name used by the release comparison.
 test('a topic page shows its note under the title, never the old hint, and its gear goes with the topic', async () => {
   const HINT = 'Open a message to read, quote, reply, or keep a private note.';
   const f = fixture();
@@ -4386,10 +4404,10 @@ test('a topic page shows its note under the title, never the old hint, and its g
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
   await f.initialize();
-  const subtitle = f.get('topic-description'), gear = f.get('settings-open');
+  const subtitle = f.get('topic-description'), menu = f.get('topic-menu');
   const words = () => subtitle.children.map(node => typeof node === 'string' ? node : node.textContent).join('');
   assert.equal(f.get('topic-title').textContent, 'Fixture');
-  assert.deepEqual([words(), subtitle.hidden, gear.hidden], ['Each release and what comes next', false, false]);
+  assert.deepEqual([words(), subtitle.hidden, menu.hidden], ['Each release and what comes next', false, false]);
   assert.notEqual(subtitle.textContent, HINT, 'the hint is not written when the topic opens');
   // A fresh view of the topic repaints the subtitle, and never writes the hint.
   Object.assign(f.views, { topic: { ...f.topic, version: 2, state: 'done' }, participants: [] });
@@ -4400,15 +4418,14 @@ test('a topic page shows its note under the title, never the old hint, and its g
   Object.assign(f.views, { topic: { ...f.topic, version: 1, state: 'active' }, participants: [] });
   f.paintViews('topic');
   assert.equal(words(), 'Done Ongoing: each release and what comes next', 'the subtitle keeps the newest topic seen');
-  // The gear opens Topic settings; a topic that becomes unavailable closes it and hides the gear.
-  gear.handlers.click();
+  assert.equal(f.runTopicMenuAction(f.topic, 'settings', menu), true);
   assert.equal(dialog.open, true);
   await f.checkAvailability(async name => name === 'topic' ? { instance_id: 'fixture', topic: f.topic } : f.state(), () => true);
-  assert.deepEqual([gear.hidden, dialog.open, f.get('topic-title').textContent], [true, false, 'Topic unavailable']);
-  // On a conversation, which refuses every change Topic settings makes, there is no gear.
+  assert.deepEqual([menu.hidden, dialog.open, f.get('topic-title').textContent], [true, false, 'Topic unavailable']);
+  // Conversations don't have the topic overflow.
   Object.assign(f.views, { topic: { ...f.topic, version: 3, kind: 'conversation' }, participants: [] });
   f.paintViews('topic');
-  assert.equal(gear.hidden, true);
+  assert.equal(menu.hidden, true);
 });
 
 // A start that fails was recovered by the Refresh button; now it says why with
@@ -5070,7 +5087,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(cover.children[0].children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'aside', 'menu']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'keep', 'menu']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -5084,10 +5101,11 @@ test('a covered dossier keeps its first sheet above every message through an edi
   f.views.messages.set('m1', { ...root, acts: { ...root.acts, cover: { ...root.acts.cover, stands: 'Ready for Saturday' }, cover_revision: 2 } });
   f.paintViews('messages'); await settle();
   checkParts('Ready for Saturday');
-  f.runObservation('replyInCard = async id => { globalThis.latestReply907 = id; }');
-  parts()[3].children[0].onclick(); await settle();
-  const latest = list.find(item => item.id === 'm5'); // newest nested reply in m1's dossier
-  assert.equal(f.runObservation('latestReply907'), latest.id, 'Reply opens the latest message in this dossier');
+  const ask = parts()[0].querySelector('.cover-ask-field');
+  let focused = false;
+  ask.focus = () => { focused = true; };
+  parts()[3].children[0].onclick();
+  assert.equal(focused, true, 'Reply focuses the saved cover’s Ask field');
 });
 
 test('on the conversation page replies stack under the message they answer, as in any topic, and its own marks reach every stacked message while closed replies are disclosed', async () => {
@@ -5104,14 +5122,14 @@ test('on the conversation page replies stack under the message they answer, as i
   assert.deepEqual(['m5', 'm4', 'm3', 'm2'].map(id => entryIn(f, id).hidden), [false, true, true, true],
     'a closed dossier keeps the read latest reply, and read asks and unsettled items stay hidden');
   assert.equal(unreadDisclosureOf(stack), undefined);
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.className, 'stack-toggle');
   assert.equal(painted.tags.size, 0, 'the retired item-tag painter is never called');
   assert.ok(['m1','m2','m3','m4','m5','m6'].every(id => entryIn(f,id).dataset.item === undefined), 'no Only new markers');
   assert.deepEqual([painted.asks.get('m4'), painted.asks.get('m2')], [true, false], '"Asks you" on the stacked ask, and on no other');
 });
 
-test('on the conversation page a link to a message folded in a stack opens its stack and lands on it, from a tag or from the address', async () => {
+test('on the conversation page a link from a tag or the address lands on a reply and keeps the dossier closed', async () => {
   const list = conversationMessages();
   list.find(message => message.id === 'm5').reply_to = 'm1';
   const { f, painted, opens, stackOf } = await conversationPage(list, { waits: ASKED, folded: ['m1'] });
@@ -5120,7 +5138,8 @@ test('on the conversation page a link to a message folded in a stack opens its s
   assert.equal(entryIn(f, 'm2').hidden, true, 'the reply the item\'s Answered tag names is folded away');
   // "agent-a's reply" on m1's Answered tag.
   painted.about.get('m1').open('message', 'm2'); await settle();
-  assert.equal(stackOf('m2').dataset.fold, 'open', 'its stack opens');
+  assert.equal(stackOf('m2').dataset.fold, 'folded', 'the dossier stays closed');
+  assert.equal(entryIn(f, 'm3').hidden, true, 'the other folded replies stay hidden');
   assert.deepEqual([entryIn(f, 'm2').hidden, scrolled, opens.at(-1)], [false, ['m2'], ['m2', 'm2']],
     'the reply shows, is brought into view, and opens in the Reader from its own card');
   // The ask in m1's "Waiting on you" tag, kept in view: it is brought into view and opened the same way.
@@ -5131,8 +5150,8 @@ test('on the conversation page a link to a message folded in a stack opens its s
   assert.equal(opens.at(-1)[0], 'elsewhere');
   // A message's link (docs/links.md) to a folded reply in the conversation.
   const linked = await conversationPage(list, { waits: ASKED, href: 'https://fixture/?topic=t1&message=m2', folded: ['m1'] });
-  assert.deepEqual([linked.stackOf('m2').dataset.fold, entryIn(linked.f, 'm2').hidden, linked.opens.at(-1)], ['open', false, ['m2', 'm2']],
-    'the address opens the stack and the Reader on the message, from its card');
+  assert.deepEqual([linked.stackOf('m2').dataset.fold, entryIn(linked.f, 'm2').hidden, linked.opens.at(-1)], ['folded', false, ['m2', 'm2']],
+    'the address shows the reply and opens its Reader while the dossier stays closed');
 });
 
 test('on the conversation page More messages brings a stack\'s first message: the replies gather under it, and its tags and closed disclosure follow', async () => {
@@ -5317,6 +5336,9 @@ test('item 655 B2 freshness follows unloaded rename clear join split and loaded 
 
 test('item 932 remote question state invalidates acts without painting an unloaded dossier', async () => {
   const { f, p, source } = await starred655();
+  source.question = { state: 'waiting', waiting_on: ['fixture-person'], can_answer_by_reply: true };
+  const repaints = [];
+  f.reader.paintChoice = () => repaints.push(source.question.state);
   await f.present(p);
   f.enableFreshness({});
   const invalidations = [];
@@ -5325,6 +5347,7 @@ test('item 932 remote question state invalidates acts without painting an unload
   await assert.doesNotReject(f.fresh.options.refresh('question:' + source.source_ref.id, 1,
     async name => { assert.equal(name, 'source'); return { ...source, question }; }, () => true));
   assert.equal(source.question.state, 'resolved', 'the open Reader learns its exact source');
+  assert.deepEqual(repaints, ['resolved'], 'the composer updates when the question can no longer be answered');
   assert.deepEqual(invalidations, [['acts', 0, true]], 'the view redraw follows ordinary freshness instead of a direct paint');
 });
 
@@ -5467,7 +5490,7 @@ test('835 legacy conversation links resolve to the ordinary topic with its actua
   assert.equal(f.owners().registry.inline.topic.id,'t1');
   assert.equal(f.owners().registry.inline.editors.reply.context.topicId,'t1');
   assert.equal(f.owners().registry.inline.editors.reply.draft.body,'kept');
-  assert.equal(f.get('settings-open').hidden,true,'Core still refuses conversation settings');
+  assert.equal(f.get('topic-menu').hidden,true,'Core still refuses conversation settings');
   assert.equal(f.get('topic-title').textContent,'Fixture');
   assert.equal(f.get('conversation-show').children.length,0);
   assert.equal(f.get('conversation-row').children.length,0);
@@ -5646,7 +5669,7 @@ test('860 source-only Reader preserves refused or lost answers in words and lear
     assert.equal(d.commands.length, 1); assert.equal(d.commands[0].expected.answer_revision, 7);
     assert.equal(d.answer('no').disabled, false); assert.equal(d.closes, outcome === 'committed' ? 1 : 0); assert.equal(f.editor.draft.body, 'kept');
     const decisionStatus = f.get('reader-reactions').querySelector(':scope > .cover-answer-status');
-    if (outcome === 'lost') assert.match(decisionStatus.textContent, /Connection interrupted.*whether that was saved is unknown/);
+    if (outcome === 'lost') assert.equal(decisionStatus.textContent, 'Answer unconfirmed. Press the same option again to check.');
     if (outcome === 'refused') assert.equal(decisionStatus.textContent, "That didn't save.");
     if (outcome === 'committed') assert.equal(d.answer('no').getAttribute('aria-pressed'), 'true');
   }
@@ -6041,7 +6064,11 @@ async function decisionPage889(options) {
     configureCover() {
       coverDoc.defaultView = {};
       const create = coverDoc.createElement;
-      coverDoc.createElement = tag => Object.defineProperty(create(tag), 'childNodes', { get() { return this.children; } });
+      coverDoc.createElement = tag => Object.defineProperties(create(tag), {
+        childNodes: { get() { return this.children; } },
+        ownerDocument: { value: coverDoc },
+        contains: { value(node) { return node === this || Array.from(this.descendants()).includes(node); } },
+      });
       coverDoc.querySelectorAll = selector => coverDoc.byId('reader-cover').querySelectorAll(selector);
       const reactions = f.runObservation('reactions');
       reactions.doc = coverDoc;
@@ -6191,7 +6218,8 @@ test('919 starred first card paints its filled star and dossier cue without a po
   assert.equal(card.dataset.starred, 'true'); assert.equal(star.textContent, '★'); assert.equal(star.getAttribute('aria-pressed'), 'true');
   const nodes = node => [node, ...(node.children ?? []).flatMap(nodes)];
   const headerStar = nodes(stackOf('star919')).find(node => node.classList?.contains('stack-star'));
-  assert.equal(headerStar.textContent, '★\uFE0E'); assert.equal(headerStar.getAttribute('aria-pressed'), 'true');
+  assert.equal(headerStar.textContent, '★\uFE0E'); assert.equal(headerStar.getAttribute('aria-pressed'), null);
+  assert.equal(headerStar.getAttribute('aria-label'), 'Go to starred message');
   f.views.messages.get('star919').acts = { starred: false, star_revision: 2 }; f.paintViews('acts');
   assert.equal(card.dataset.starred, 'false'); assert.equal(star.textContent, '☆');
 });
@@ -6227,7 +6255,7 @@ test('889 refused and lost Reader answers keep the Reader and writing with their
     await d.answer('no').onclick(); await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
     assert.equal(d.f.reader.dialog.open, true); assert.equal(d.f.editor.draft.body, 'unsent exact words');
     assert.match(d.f.get('reader-reactions').querySelector(':scope > .cover-answer-status').textContent,
-      kind === 'lost' ? /Connection interrupted/ : /^That didn't save\.$/);
+      kind === 'lost' ? /^Answer unconfirmed\. Press the same option again to check\.$/ : /^That didn't save\.$/);
   }
 });
 test('889 local-save failure or a held image keeps a successfully answered Reader open', async () => {
@@ -6276,7 +6304,8 @@ test('889 Waiting-on refusal and lost answer retain their status and a late succ
       if (kind === 'lost') held.reject(new AttemptError('Connection interrupted.'));
       else held.resolve(decisionReceipt(d.commands.at(-1), kind === 'refused' ? 'Not your choice' : null));
       await sent; await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.f.reader.dialog.open, true);
-      if (kind !== 'late') assert.match(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent, kind === 'lost' ? /Connection interrupted/ : /^That didn't save\.$/);
+      if (kind !== 'late') assert.equal(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent,
+        kind === 'lost' ? 'Answer unconfirmed. Press the same option again to check.' : "That didn't save.");
     } finally { configureCoverAnswers(null); }
   }
 });
@@ -7293,7 +7322,7 @@ for (const retry of [false, true]) test(`894 B3 phone panels have their own row 
   }
   const panelRow = row ?? rows.findIndex(cells => cells.includes(area));
   const writingRow = rows.findIndex(cells => cells.includes('field'));
-  const sendRow = rows.findIndex(cells => cells.includes('act'));
+  const sendRow = rows.findIndex(cells => cells.includes('head'));
   assert.ok(writingRow >= 0 && sendRow >= 0);
   assert.ok(panelRow > Math.max(writingRow, sendRow), `panel row ${panelRow + 1} must follow writing/Send row ${Math.max(writingRow, sendRow) + 1}`);
   assert.ok(rows[panelRow]?.every(cell => cell === area), 'panel owns a named, full-width row');
@@ -7905,6 +7934,23 @@ test('450 a refreshed topic keeps the Reader request but an observed Unsend fenc
 });
 
 const sourcePosition891 = { root_id: 'q891', order_key: 100, order_tie: 1, at: { acts: 0, messages: 8 }, name: null, cover: null };
+for (const keepEntry of [false, true]) test(`695 opens the withdrawn star learned during window restoration (entry kept: ${keepEntry})`, async () => {
+  const p = await questionPage891([ask891({ withdrawal: null, stack_position: sourcePosition891 })]);
+  const { f } = p;
+  f.runObservation(`messageWindows = {
+    async restoreForLanding(id) {
+      await Promise.resolve();
+      views.messages.get(id).withdrawal = { by: bootstrap.actor, revision: 1 };
+      if (!${keepEntry}) {
+        messageEntries.delete(id);
+        stackFeed.landingEntry = () => null;
+      }
+    }
+  }`);
+  assert.equal(await f.runObservation("landOnMessage('q891', { exact: true, cardOnly: true, starRoot: 'q891' })"), true);
+  assert.deepEqual(p.opens.map(open => open.ref.id), ['q891']);
+});
+
 test('448 a drawn outline jump keeps its stack and confirms uncertain targets with the anchored page', async () => {
   const root = 'root448', reply = 'reply448', position = { ...sourcePosition891, root_id: root };
   const p = await questionPage891([

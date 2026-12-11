@@ -299,6 +299,8 @@ class DossierBatch:
         changed_roots = [root for root, _ in plans]
         self._refresh_dossier_tags(db, changed_roots, actor=actor, version=version, tell=False)
         self._change(db, "actor", actor, "acts", topic_id, version)
+        if any(delta["kind"] in ("stack.aside", "stack.trash") for _, acts in plans for _, delta, _ in acts):
+            self._change(db, "actor", actor, "waiting", topic_id, version)
         return dict(result, acts_version=version), [{"kind": "acts", "id": topic_id, "version": version}]
 
     def _preflight_batch_act(self, db, actor, message, target, act, options, tag, latest):

@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const [output] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+const child = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
+const { control, exit, errors } = fixtureControl(child);
+const results = [];
+try {
+  const { origin, agent, actor } = await control({ method: 'ready' });
+  const topic = 'dossier-toolbar-801';
+  await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Workshop schedule' }] });
+  const committed = receipt => (assert.equal(receipt.status, 'committed', JSON.stringify(receipt)), receipt.result);
+  const post = async (operation, sender, body, parent = null, joinTopic = false) => committed(await control({
+    method: 'agent_message', operation_id: operation, topic_id: topic, sender, join: joinTopic, whole_topic: true, body,
+    post_args: parent ? { reply_to: parent, reply_without_quote: 'The note refers to the workshop.' }
+      : sender === agent ? { divergence_reason: 'A separate workshop dossier.' } : {},
+  })).message_id;
+  const root = await post('801-covered', agent, 'The workshop starts at nine.', null, true);
+  const direct = await post('801-direct', agent, 'Please reserve a breakout room.', root);
+  const nested = await post('801-nested', agent, 'Room two now has a projector.', direct);
+  const plain = await post('801-plain', 'person', 'Registration closes at noon.');
+  const latest = await post('801-latest', agent, 'The registration desk will stay open until lunch.', plain);
+  const own = await post('801-own', 'person', 'I will bring the workshop handouts.');
+  const ownLatest = await post('801-own-latest', agent, 'Print two extra copies for the presenters.', own);
+  committed(await control({ method: 'stack_act', sender: actor, kind: 'stack.cover',
+    message_id: own, operation_id: '801-own-cover', args: { nature: 'Build', stands: 'The handouts are ready.' } }));
+  committed(await control({ method: 'stack_act', sender: agent, kind: 'stack.cover',
+    message_id: root, operation_id: '801-cover', args: { nature: 'Build', stands: 'The workshop is ready.' } }));
+
+  for (const width of [1280, 390]) {
+    const phone = width === 390;
+    const browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
+    try {
+      const context = await browser.newContext({
+        viewport: { width, height: 900 }, hasTouch: phone, reducedMotion: 'reduce', colorScheme: phone ? 'dark' : 'light',
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      await page.goto(origin + '/?topic=' + topic);
+      await page.locator('body[data-ready=true]').waitFor();
+      const stack = id => page.locator(`#messages .reply-stack[data-stack="${id}"]`);
+      const tools = id => stack(id).locator(':scope > .stack-tools');
+      const ask = page.locator(`[data-cover-window-source="${root}"] .cover-ask-field:enabled`);
+      const covered = tools(root), coverless = tools(plain);
+      const pop = covered.getByRole('button', { name: 'Pop out dossier', exact: true });
+      const close = page.getByRole('button', { name: 'Close (Esc)', exact: true });
+      const focus = field => page.waitForFunction(element => document.activeElement === element, field);
+      const openMore = async id => {
+        const card = stack(id).locator('.message-card:visible').last();
+        if (!await card.evaluate(element => element.classList.contains('lit'))) {
+          await card.locator('.message-author').tap();
+          await card.and(page.locator('.lit')).waitFor();
+        }
+        await tools(id).getByRole('button', { name: 'More for this dossier' }).tap();
+      };
+      const reply = async (id, label) => {
+        if (phone) {
+          await openMore(id);
+          await page.getByRole('menuitem', { name: label, exact: true }).tap();
+        } else {
+          await tools(id).getByRole('button', { name: label, exact: true }).click();
+        }
+      };
+      const ownSheet = page.locator(`[data-cover-window-source="${own}"]`);
+      const ownAsk = ownSheet.locator('.cover-ask-field:disabled');
+      const ownWriting = page.locator(`#reply-${ownLatest}-writing-body`);
+      await ownAsk.waitFor({ state: 'attached' });
+      assert.equal(await ownAsk.isVisible(), false);
+      const fallbackLabel = 'Reply to the latest message';
+      if (phone) {
+        await openMore(own);
+        const menu = page.getByRole('menu', { name: 'This message', exact: true });
+        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).waitFor();
+        assert.equal(await menu.getByRole('menuitem', { name: 'Ask about this dossier' }).count(), 0);
+        await menu.screenshot({ path: join(output, '390-self-cover-more.png') });
+        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).tap();
+      } else {
+        await reply(own, fallbackLabel);
+        await ownWriting.waitFor();
+        await stack(own).screenshot({ path: join(output, '1280-self-cover-reply.png') });
+      }
+      await ownWriting.waitFor();
+      await focus(await ownWriting.elementHandle());
+      await ownWriting.press('Escape');
+      await ownWriting.waitFor({ state: 'hidden' });
+      await ask.waitFor();
+      await reply(root, 'Ask about this dossier');
+      assert.equal(await ask.evaluate(element => document.activeElement === element), true,
+        'the dossier Reply puts focus in the cover Ask field');
+      assert.equal(await page.locator(`#reply-${nested}-writing-body:visible`).count(), 0);
+      await page.screenshot({ path: join(output, width + '-cover-ask.png') });
+      const currentAsk = page.locator(`[data-cover-window-source="${root}"] .cover-ask-field`);
+      const arrow = covered.locator('[data-tool=reply]');
+      const arrowLabel = label => page.waitForFunction(([id, label]) =>
+        document.querySelector(`.reply-stack[data-stack="${id}"] [data-tool=reply]`)?.title === label, [root, label]);
+      if (phone) {
+        await openMore(root);
+        const menu = page.getByRole('menu', { name: 'This message', exact: true });
+        await menu.getByRole('menuitem', { name: 'Ask about this dossier' }).waitFor();
+        await currentAsk.evaluate(field => { field.disabled = true; });
+        await menu.waitFor({ state: 'hidden' });
+        await openMore(root);
+        await menu.getByRole('menuitem', { name: fallbackLabel, exact: true }).waitFor();
+        await currentAsk.evaluate(field => { field.disabled = false; });
+        await menu.waitFor({ state: 'hidden' });
+      } else {
+        // Press before the observer can repaint the old button title.
+        await arrow.evaluate((button, id) => {
+          document.querySelector(`[data-cover-window-source="${id}"] .cover-ask-field`).disabled = true;
+          button.click();
+        }, root);
+        const changedWriting = page.locator(`#reply-${nested}-writing-body`);
+        await changedWriting.waitFor();
+        await focus(await changedWriting.elementHandle());
+        await changedWriting.press('Escape');
+        await changedWriting.waitFor({ state: 'hidden' });
+        await currentAsk.evaluate(field => { field.disabled = false; });
+      }
+      await arrowLabel('Ask about this dossier');
+      await reply(plain, 'Reply to the latest message');
+      const writing = page.locator(`#reply-${latest}-writing-body`);
+      await writing.waitFor();
+      await focus(await writing.elementHandle());
+      await writing.press('Escape');
+      await writing.waitFor({ state: 'hidden' });
+      assert.equal(await coverless.locator('.message-pop-out').count(), 0);
+      if (phone) {
+        assert.equal(await pop.count(), 0);
+      } else {
+        const panel = page.locator(`.message-window[data-window-cover="${root}"]`);
+        await pop.scrollIntoViewIfNeeded();
+        assert.equal(await page.evaluate(() => matchMedia('(hover:hover) and (pointer:fine)').matches), true);
+        const cdp = await context.newCDPSession(page);
+        const touchPop = async (button, fallback) => {
+          await button.focus();
+          const box = await button.boundingBox();
+          assert.ok(box);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{
+            x: box.x + box.width / 2, y: box.y + box.height / 2,
+          }] });
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          assert.equal(await page.locator('html[data-touch-card-tools]').count(), 1);
+          assert.equal(await button.isVisible(), false);
+          assert.equal(await panel.count(), 0);
+          assert.equal(await fallback.evaluate(el => document.activeElement === el), true);
+        };
+        const replyButton = covered.getByRole('button', { name: 'Ask about this dossier' });
+        const sheet = page.locator(`[data-cover-window-source="${root}"]`);
+        const coverPop = sheet.getByRole('button', { name: 'Pop out cover', exact: true });
+        const coverMore = sheet.locator('.message-window-more');
+        try {
+          await touchPop(pop, replyButton);
+          await page.keyboard.press('Tab');
+          await pop.waitFor();
+          assert.equal(await page.locator('html[data-touch-card-tools]').count(), 0);
+          await coverPop.scrollIntoViewIfNeeded();
+          await page.mouse.move(30, 90);
+          await touchPop(coverPop, coverMore);
+          assert.equal(await pop.isVisible(), false);
+          const coverArea = await sheet.boundingBox();
+          await page.screenshot({ path: join(output, 'cover-pop-out-after-touch.png'),
+            clip: { x: coverArea.x, y: coverArea.y, width: coverArea.width, height: coverArea.height } });
+        } finally { await cdp.detach(); }
+        await page.mouse.move(35, 400);
+        await covered.getByRole('button', { name: 'Ask about this dossier' }).hover();
+        await pop.waitFor();
+        for (let run = 0; run < 2; run++) {
+          if (run === 0) await pop.click();
+          else await pop.press('Enter');
+          await panel.waitFor();
+          await panel.locator('[data-cover-window-source]').waitFor();
+          const first = await post('801-window-direct-' + run, agent, 'A room reservation just arrived.', root);
+          const childReply = await post('801-window-nested-' + run, agent, 'Put the projector in that room.', first);
+          const windowed = panel.locator('[data-floating-entry]');
+          await panel.locator(`[data-floating-entry][data-id="${childReply}"]`).waitFor({ state: 'attached' });
+          const ids = await windowed.evaluateAll(entries => entries.map(entry => entry.dataset.id));
+          assert.ok(ids.includes(first) && ids.includes(childReply));
+          if (run === 0) {
+            await panel.locator('.message-window-title').press('Enter');
+            await reply(root, 'Ask about this dossier');
+            await focus(await panel.locator('.cover-ask-field:enabled').elementHandle());
+          }
+          assert.equal(await page.locator(`[data-window-message="${root}"]`).count(), 0);
+          if (run === 0) await page.screenshot({ path: join(output, width + '-cover-window.png') });
+          await close.click();
+          await panel.waitFor({ state: 'detached' });
+          assert.equal(await pop.evaluate(el => document.activeElement === el), true);
+        }
+      }
+      results.push({ width, ask: true, latest: true, selfCoverLatest: true,
+        changingAsk: true, coverlessPop: false, mixedInput: !phone });
+      await writeFile(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n');
+      console.log(width + ': dossier Reply and Pop out checks passed');
+    } finally { await browser.close(); }
+  }
+} finally {
+  child.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+}

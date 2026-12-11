@@ -10,24 +10,16 @@ import { dossierRailRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
-import { revealSelection } from './reveal.mjs';
+import { flashAttention, revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
-const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
+const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread], button[data-open-dossier-back]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
-function flashKeptRow(row) {
-  const accent = 'color-mix(in srgb, var(--accent) 18%, transparent)';
-  row.getAnimations().filter(animation => animation.id === 'kept-row').forEach(animation => animation.cancel());
-  const flash = row.animate([
-    { backgroundColor: accent, boxShadow: 'inset 0 0 0 2px var(--accent)' },
-    { backgroundColor: getComputedStyle(row).backgroundColor, boxShadow: 'inset 0 0 0 2px transparent' },
-  ], { duration: 1100, easing: 'ease-out' });
-  flash.id = 'kept-row';
-}
+const flashKeptRow = row => flashAttention(row, 'kept-row', 1100);
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
 
 function element(doc, tag, className) {
@@ -75,8 +67,8 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
-    focusKept, headerVisible, quietDossier, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, doc, win });
+    focusKept, headerVisible, quietDossier, currentChanged, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, doc, win });
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
@@ -1001,6 +993,9 @@ export class OpenDossiers {
       const controls = rows.get(id);
       controls.item.hidden = this.archiveFolds.has(id);
       controls.button.toggleAttribute('data-kept', row.kept === true);
+      controls.back.hidden = row.kept !== true;
+      controls.back.disabled = this.placements.get(id)?.pending === true;
+      if (controls.back === focused && controls.back.hidden) restoreFocus = controls.button;
       const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
         { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
@@ -1071,6 +1066,16 @@ export class OpenDossiers {
       const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);
       this.land(controls.button, unread).catch(this.failed);
     };
+    const back = controls.back = element(this.doc, 'button', 'open-dossier-back');
+    back.type = 'button';
+    back.textContent = 'Back to feed';
+    back.hidden = true;
+    back.dataset.openDossierBack = id;
+    back.onclick = () => {
+      const row = this.rowProjection(controls.button);
+      if (row?.kept === true) this.land(controls.button).catch(this.failed);
+    };
+    item.append(back);
     return { item, ...controls };
   }
 
@@ -1082,11 +1087,12 @@ export class OpenDossiers {
       view?.rows.get(id)?.button.setAttribute('aria-current', 'true');
     }
     this.current = id;
+    this.currentChanged?.(id);
   }
 
   markRailFocus() {
     const active = this.doc.activeElement?.dataset;
-    const id = active?.openDossier ?? active?.openDossierUnread;
+    const id = active?.openDossier ?? active?.openDossierUnread ?? active?.openDossierBack;
     if (!this.keptSwipe?.pending && (id || !this.railPage.items.size)) this.setCurrent(id ?? null);
     this.ringRailDossier(id);
   }

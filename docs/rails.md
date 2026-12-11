@@ -28,6 +28,15 @@ and writing keeps Return. Hidden, clipped or unringed focus cannot take it.
 The row-activation rules below apply when the row shows its focus ring.
 (`web/pane-keys.mjs`, `web/message-menu.mjs`, item 784)
 
+On a phone, a topic or Conversation starts with one row of round controls.
+Outcomes and topics opens the outline and carries the unread total and waiting
+light. The pencil opens the existing writing sheet. Note opens that sheet on
+Note and appears where the topic Notebook is writable. Conversation omits Note.
+The right rail keeps its Build unread badge. For you sits between the outline
+and the right-hand controls, shows only when there is something for the reader,
+and abbreviates to its question mark and count below 300 px of row width.
+The outcome name sits above the title.
+
 ## The outline
 
 Each outcome has a row with a disclosure chevron, its light, its name and the
@@ -47,16 +56,21 @@ press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
 browser").
 
-Seven topic rows stay fully visible, followed by a fading eighth when more
-are available. On a hovering pointer, the fade plus one row above it reveals
-the whole list. That reveal stays open through hovering and scrolling; the
-next click or key press anywhere on the page, including either side rail,
-closes it without consuming the action, and so does a sideways trackpad swipe
-outside the list, such as swiping a dossier to archive. When the current
-topic occupies the faded slot, it stays there through a desktop press so
-the click reaches that topic. Its focus ring appears as the list opens.
-Keyboard navigation opens the clip immediately so each focused row and its
-full focus ring are visible.
+Seven topic rows stay visible by default, chosen in list order so nothing
+needing the reader folds: every topic that waits on the reader (the yellow `?`
+mark), has unread messages, or is the open page is always visible, with any
+remaining slots up to seven filled by quiet topics from the top of the list (if
+more than seven need the reader, all of them show and only quiet ones fold).
+When topics fold, a `"＋ N more topics"` button (`"＋ 1 more topic"` when one is
+folded, `aria-expanded="false"`) sits after the visible rows in the rail's key
+tree. Pressing it opens every topic in place in list order and turns the button
+at the list's end into `"− Show fewer"` (`aria-expanded="true"`), keeping focus
+on the button and remembering the open choice per outcome in local storage
+until `"− Show fewer"` is pressed. Outcomes with seven or fewer topics show no
+button. Starred dossier rows fold and unfold with their topic, the Done and
+Archived foot stays unchanged, and changes to which topics need the reader wait
+until neither the pointer nor focus is inside that outcome's list so no row
+vanishes under the hand.
 
 - **Pencils.** A pencil means "new", the same glyph as New message and a new
   Notebook page (item 305). A quiet pencil beside an outcome's name starts a
@@ -599,6 +613,14 @@ move to another build is a load.
   stamp, a hash of those bytes (`aim_next/web_build.py`). A deploy restarts the
   server, so a new release is a new stamp. `GET /api/build` says it, without a
   session.
+- A restarted server's session renewal already confirms its build. A hidden
+  tab can use that answer to reload at its current address once the run is
+  ready and its writing and navigation guards permit departure. Pending
+  changes in topic and outcome settings, dossier names, and right-rail Links
+  defer the silent reload too. A visible tab uses the next navigation to cross
+  builds. A verified tab outline snapshot
+  keeps the desktop rail's scroll offset with its rows, so the restored rail
+  can draw at the same position before it reads again.
 - The startup archive groups the page's static imports into a shared module
   and keeps each original module URL available with the same exports. The
   server uses the archive when its source hash matches the modules in

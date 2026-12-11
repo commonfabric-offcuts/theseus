@@ -24,6 +24,8 @@ COMMANDS = {
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
+    "for_you.release_ack": "_command_for_you_release_ack",
+    "for_you.check": "_command_for_you_check", "for_you.uncheck": "_command_for_you_uncheck",
     "current_rule.update": "_command_current_rule_update",
     "pipeline.clock_record": "_command_pipeline_clock_record",
     "pipeline.day_cover_set": "_command_pipeline_day_cover_set",
@@ -61,6 +63,7 @@ COMMANDS = {
     "message.withdraw": "_command_message_withdraw", "message.unsend": "_command_message_unsend", "message.retract": "_command_message_retract",
     "message.resolve": "_command_message_resolve",
     "message.edit": "_command_message_edit",
+    "message.design": "_command_message_design",
     "message.refresh": "_command_message_refresh",
     "message.edit_open": "_command_message_edit_open", "message.edit_draft": "_command_message_edit_draft",
     "message.edit_close": "_command_message_edit_close",
@@ -133,7 +136,7 @@ EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "re
             "note.save": {"note_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
-            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"},
+            "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
             "memory.create": {"item_revision"}, "memory.revise": {"item_revision"}, "memory.read": set(), "memory.star": {"star_revision"}, "memory.delete": {"item_revision"},
             "memory.batch": set(), "memory.batch_undo": set(),
@@ -210,7 +213,7 @@ REQUIRED_EXPECTED = {"release_card.update": "message_revision", "current_rule.up
                      "workspace.hosted_seat_refresh": "workspace_revision",
                      "workspace.update": "workspace_revision", "opening.save": "opening_revision",
                      "opening.publish": "opening_revision", "opening.discard": "opening_revision",
-                     "message.mark": "mark_revision", "color.set": "color_revision", "outcome.color_set": "color_revision", "message.edit": "message_revision", "message.refresh": "message_revision",
+                     "message.mark": "mark_revision", "color.set": "color_revision", "outcome.color_set": "color_revision", "message.edit": "message_revision", "message.refresh": "message_revision", "message.design": "design_revision",
                      "message.edit_draft": "session_revision",
                      "message.react": "emoji_revision", "message.thumb": "thumb_revision", "message.answer": "answer_revision",
                      "message.choose": "message_revision", "message.close_stale": "message_revision", "stack.archive_for": "request_revision",
@@ -227,6 +230,9 @@ EXPECTED["pipeline.day_cover_set"] = {"day_cover_revision"}
 EXPECTED["pipeline.day_cover_refresh"] = {"day_cover_revision"}
 EXPECTED["pipeline.audit_window_set"] = {"audit_window_revision"}
 EXPECTED["performance.record"] = set()
+EXPECTED["for_you.release_ack"] = set()
+EXPECTED["for_you.check"] = set()
+EXPECTED["for_you.uncheck"] = set()
 EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
@@ -279,7 +285,7 @@ VIEWS = {
     "operator_delegation": {"workspace_id"}, "my_operator_grants": {"cursor", "limit"},
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids"},
-    "outcome_light": {"workspace_id"},
+    "outcome_light": {"workspace_id", "oldest_wait"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format", "exchanges", "exchange_layout"}, "source": {"source_ref", "kind", "id", "revision"},
@@ -307,7 +313,7 @@ VIEWS = {
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
-    "for_you": {"cursor"},
+    "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
@@ -526,6 +532,11 @@ def _view_arguments(name, args):
         elif name == "people_passkeys":
             from .passkey_end import credential_bytes
             credential_bytes(cursor)
+        elif name == "for_you" and args.get("releases") is True:
+            if (not isinstance(cursor, list) or len(cursor) != 3
+                    or any(type(part) is not int or not -(2**63) < part < 2**63 for part in cursor)
+                    or cursor[0] > 0 or cursor[1] not in (0, 1) or cursor[2] >= 0):
+                raise Refusal("INVALID_ARGUMENT", "Invalid For you release cursor")
         elif name in ("people_admin", "people_sessions", "workspaces", "openings", "workspace_members", "actors", "colors", "source_topics", "assessments", "hosted_seats",
                     "workspace_team_holds"):
             if cursor != "":
