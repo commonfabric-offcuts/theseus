@@ -3137,11 +3137,14 @@ export async function railChecks({ check, page, until, control, view, facts, sho
       operation_id: operation, body: words, topic_id: 'rail-head-t', sender: 'person',
       reply_to: question.result.message_id, reply_without_quote: 'Answers the fixture question.' });
     const SIZE_HEAD = { ...SIZE_464, 1024: { width: 1024, height: 768, deviceScaleFactor: 1, mobile: false } };
-    const openHead = (name, size, theme, { path = '/?topic=t1', blue = false } = {}) => page(name, null, true, { url: facts.origin + path, beforeNavigate: async q => {
+    const openHead = (name, size, theme, { path = '/?topic=t1', highlight = null, greyPills = false } = {}) => page(name, null, true, { url: facts.origin + path, beforeNavigate: async q => {
       await q.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
       await q.send('Emulation.setDeviceMetricsOverride', SIZE_HEAD[size]);
       if (SIZE_HEAD[size].mobile) await q.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
-      if (blue) await q.send('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('theseus-highlight', '4')" });
+      if (highlight !== null) await q.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+        localStorage.setItem('theseus-highlight', ${JSON.stringify(String(highlight))});
+        ${greyPills ? "localStorage.setItem('theseus-agent-pills', 'grey');" : "localStorage.removeItem('theseus-agent-pills');"}
+      ` });
     } });
     // Earlier checks leave news and questions in other outcomes, and "☰ Outcomes" totals every outcome the outline has
     // read; so the case starts by having the person read them. Each open topic with news, and then the Conversation of
@@ -3178,12 +3181,15 @@ export async function railChecks({ check, page, until, control, view, facts, sho
         return {left:b.left,right:b.right,top:Math.round(b.top),bottom:Math.round(b.bottom),mid:Math.round(b.top+b.height/2),
           width:b.width,half:b.height/2,clipped:e.scrollWidth>e.clientWidth+1,lines:lines(e)};};
       const badge=c.querySelector('.unread-count'), lamp=c.querySelector('.outcome-light');
+      const railLamp=document.querySelector('#outline-only-waiting .outcome-light');
       const line=el('outline-elsewhere');
       return {fresh:Number(document.querySelector('#outline-only-new .n')?.textContent??0),
         waiting:Number(document.querySelector('#outline-only-waiting .n')?.textContent??0),
         dot:part(badge), dotTextSize:badge&&getComputedStyle(badge).fontSize,
         waitBadge:part(lamp), waitText:lamp&&getComputedStyle(lamp,'::before').content,
-        waitFill:lamp&&getComputedStyle(lamp).backgroundColor, highlight:document.documentElement.dataset.highlight,
+        waitFill:lamp&&getComputedStyle(lamp).backgroundColor, waitInk:lamp&&getComputedStyle(lamp).color,
+        highlight:document.documentElement.dataset.highlight,
+        railWaitFill:railLamp&&getComputedStyle(railLamp).backgroundColor,
         label:c.getAttribute('aria-label'), elsewhere:line&&!line.hidden?line.textContent:'',
         rows:[...document.querySelectorAll('#outline .ol-outcome')].map(li=>li.dataset.workspaceId),
         outcomes:part(c),pages:part(el('things-open')),name:part(el('workspace-name')),
@@ -3262,15 +3268,16 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     // A second question, which the person reads through and has not answered: the light with the count hidden.
     const readQuestion = await ask('rail-head-ask-read', 'And which footer?', true);
     await measure({ state: 'waiting alone', is: h => h.fresh === 0 && h.waiting === 1 });
-    const livePhone = await openHead('rail-head-live-badge', 390, 'light', { blue: true });
+    const livePhone = await openHead('rail-head-live-badge', 390, 'light', { highlight: 4 });
     await news(10, 11);
     const both = await until(async () => {
       const h = await header(livePhone);
       return h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
     }, 'a directed message updates New while the waiting badge stays visible');
     assert.equal(both.label, 'Outcomes and topics, 1 new, 1 waiting on you');
-    assert.match(both.highlight, /^(blue|sky)$/);
-    assert.equal(both.waitFill, 'rgb(226, 180, 95)', 'the waiting count stays yellow with a blue Highlight');
+    assert.equal(both.highlight, 'blue');
+    assert.deepEqual([both.waitFill, both.waitInk], ['rgb(76, 154, 255)', 'rgb(27, 20, 4)']);
+    await shot(livePhone, 'rail-head-topic-waiting-blue');
     await tap(livePhone, '#rail-open');
     await until(async () => (await drawer(livePhone)).open, 'the outline opens with both counts');
     assert.equal(await livePhone.evaluate(`document.querySelector('#outline-only-new').textContent.trim()`), '1 new');
@@ -3289,14 +3296,33 @@ export async function railChecks({ check, page, until, control, view, facts, sho
     await livePhone.close();
     const outcomeAsk = await ask('rail-head-outcome-ask', 'Which outcome?', true);
     await news(11, 12);
-    const workspacePhone = await openHead('rail-head-workspace-badge', 390, 'dark', { path: '/?workspace=w1', blue: true });
+    const swatches = [
+      ['red', 0], ['orange', 1], ['yellow', 2], ['green', 3], ['violet', 5], ['white', 6],
+      ['salmon', 0, true], ['apricot', 1, true], ['butter', 2, true], ['sage', 3, true],
+      ['sky', 4, true], ['lavender', 5, true],
+    ];
+    for (const [name, highlight, greyPills] of swatches) {
+      const swatch = await openHead(`rail-head-${name}`, 390, 'dark', { path: '/?workspace=w1', highlight, greyPills });
+      const seen = await until(async () => {
+        const h = await header(swatch);
+        return h.highlight === name && h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
+      }, `the outcome home shows its ${name} waiting badge`);
+      assert.equal(seen.waitFill, seen.railWaitFill, `${name} matches the waiting light in the rail`);
+      assert.equal(seen.waitInk, name === 'red' ? 'rgb(255, 255, 255)' : 'rgb(27, 20, 4)', `${name} uses its Highlight ink`);
+      observations.push({ name: 'phone outline waiting badge', highlight: name, fill: seen.waitFill, ink: seen.waitInk });
+      if (name === 'butter' || name === 'red' || name === 'white') await shot(swatch, `rail-head-workspace-waiting-${name}`);
+      assert.deepEqual(swatch.errors, []);
+      await swatch.close();
+    }
+    const workspacePhone = await openHead('rail-head-workspace-badge', 390, 'dark', { path: '/?workspace=w1', highlight: 4 });
     const workspaceBoth = await until(async () => {
       const h = await header(workspacePhone);
       return h.fresh === 1 && h.waiting === 1 && h.waitBadge && !h.dot && h;
     }, 'the outcome home shows the same waiting badge ahead of New');
     assert.equal(workspaceBoth.label, 'Outcomes, 1 new, 1 waiting on you');
-    assert.match(workspaceBoth.highlight, /^(blue|sky)$/);
-    assert.equal(workspaceBoth.waitFill, 'rgb(226, 180, 95)');
+    assert.equal(workspaceBoth.highlight, 'blue');
+    assert.deepEqual([workspaceBoth.waitFill, workspaceBoth.waitInk], ['rgb(76, 154, 255)', 'rgb(27, 20, 4)']);
+    observations.push({ name: 'phone outline waiting badge', highlight: 'blue', fill: workspaceBoth.waitFill, ink: workspaceBoth.waitInk });
     await shot(workspacePhone, 'rail-head-workspace-waiting-blue');
     await answer('rail-head-outcome-answer', 'This outcome.', outcomeAsk);
     await until(async () => {
