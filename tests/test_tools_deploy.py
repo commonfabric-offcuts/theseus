@@ -3171,6 +3171,48 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             with self.assertRaisesRegex(deploy.Refused, "different tools"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
 
+    def test_preparation_starts_only_after_the_identical_speed_gate_readings(self):
+        class ReachedBackup(Exception):
+            pass
+
+        timing = speed_checks.definitions()[0]
+        values = {timing["source"]: [100, 110, 120]}
+        report = self.pair(values, values)
+        view = dict(live_view(), checks=[timing], readings={})
+        events = []
+
+        def measure(*args, **kwargs):
+            events.append("speed")
+            return report
+
+        def prepare():
+            self.assertTrue((self.evidence / "02-run.json").is_file())
+            events.append("prepare")
+
+        def backup(*args, **kwargs):
+            events.append("backup")
+            raise ReachedBackup
+
+        readings = []
+        for hook in (None, prepare):
+            self.evidence = self.evidence.with_name("with-preparation" if hook else "without-preparation")
+            host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+            with mock.patch.object(deploy, "take_train", return_value={"live": HEAD, "items": []}), \
+                    mock.patch.object(deploy, "admit", return_value={}), \
+                    mock.patch.object(deploy, "run", host), \
+                    mock.patch.object(deploy.os, "kill", side_effect=AssertionError("cannot stop a live process")), \
+                    mock.patch.object(deploy, "backup_database", side_effect=backup), \
+                    mock.patch.object(deploy, "release_plan", return_value=({"release": 20}, [], [], None)), \
+                    mock.patch.object(deploy.releases, "train_measurements", return_value={}), \
+                    mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                    mock.patch.object(deploy.release_speed, "measure", side_effect=measure):
+                with self.assertRaises(ReachedBackup):
+                    deploy.deploy(self.config, SHA, self.evidence, None, False, train={}, after_checks=hook)
+            readings.append(host.recorded_runs[0]["readings"])
+        self.assertEqual(events, ["speed", "backup", "speed", "prepare", "backup"])
+        self.assertEqual(readings[0], readings[1])
+        self.assertEqual(readings[1][0]["detail"]["runs"], [100, 110, 120])
+
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
         at = "2026-11-07T05:00:00-08:00"
@@ -3188,7 +3230,8 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
                 mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
                 mock.patch.object(deploy.release_speed, "measure", return_value=speed) as compare:
             with self.assertRaisesRegex(deploy.Refused, "got worse in every run"):
-                deploy.deploy(self.config, SHA, self.evidence, None, False, train={})
+                deploy.deploy(self.config, SHA, self.evidence, None, False, train={},
+                              after_checks=mock.Mock(side_effect=AssertionError("cannot prepare on a held release")))
             self.assertEqual(compare.call_args.args[:3], (self.config.live, HEAD, SHA))
             self.assertEqual(compare.call_count, 2)
         [run] = host.recorded_runs

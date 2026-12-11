@@ -1,6 +1,9 @@
 """The landing kit's decisions (1196): each step's refusals and passes, driven through the real scripts where they are
 scripts, against a copy of the kit and a seat config in a scratch folder. Nothing here reaches a board, a clone or a
 deploy."""
+from __future__ import annotations
+
+import fcntl
 import gzip
 import hashlib
 import json
@@ -24,6 +27,7 @@ sys.path.insert(0, str(KIT))
 import cards_add  # noqa: E402
 import config  # noqa: E402
 import decisions  # noqa: E402
+import ordinary_ahead  # noqa: E402
 import runner_visible  # noqa: E402
 import viewport_checks  # noqa: E402
 
@@ -746,6 +750,14 @@ class Carry(Seat):
         self.assertEqual(git(Path(saved['wt']), 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, self.live])
         self.assertFalse((self.landing / 'compared').exists())
 
+        # The background preparation may finish after the normal carry was pushed.
+        saved_worktree = Path(saved['wt'])
+        late = git(saved_worktree, 'commit-tree', saved['tree'], '-p', self.head, '-p', self.live,
+                   '-m', 'Late preparation of the same carry tree')
+        self.assertNotEqual(late, saved['source'])
+        late_preparation = dict(carry=late, tree=saved['tree'], base=self.live, startup_archive=None)
+        (self.kit / 'ordinary_ahead.py').write_text(f"print({json.dumps(late_preparation)!r})\n")
+
         self.env.update(FIXTURE_APPROVED='yes', GIT_AUTHOR_DATE='2026-11-01T13:00:00Z', GIT_COMMITTER_DATE='2026-11-01T13:00:00Z')
         prepared = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry', '--prepare-only')
         self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
@@ -758,6 +770,198 @@ class Carry(Seat):
         self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/piece-carry'), saved['source'])
         self.assertEqual((self.landing / 'preflight-reads').read_text().splitlines(), ['no', 'yes', 'yes'])
         self.assertTrue((self.landing / 'compared').exists())
+
+    def test_prepares_one_exact_predecessor_and_recarries_after_rollback(self):
+        repo = self.root / 'work'
+        live = Path(self.settings['live'])
+        previous = git(repo, 'merge-base', self.head, self.live)
+        git(live, 'init', '-q')
+        git(live, 'fetch', '-q', self.settings['remote'], 'live')
+        git(live, 'checkout', '-q', '--detach', previous)
+        cli = live / 'bin' / 'aim-next'
+        cli.write_text(
+            "import json, pathlib, sys\n"
+            "snapshot = json.loads(pathlib.Path(__file__).with_name('board.json').read_text())\n"
+            "binding = {'actor_id': 'tester', 'instance_id': 'landing-fixture'}\n"
+            "if sys.argv[-1] == 'binding': print(json.dumps({'v': 1, 'binding': binding}))\n"
+            "else:\n"
+            "    assert sys.argv[-2:] == ['view', '-']\n"
+            "    request = json.load(sys.stdin)\n"
+            "    assert request['binding'] == binding\n"
+            "    print(json.dumps(dict(snapshot[request['view']['name']], instance_id='landing-fixture')))\n"
+        )
+        board = cli.with_name('board.json')
+        release = {'release': 7, 'commit': previous, 'source': 'deploy'}
+        current = {'id': 'release-8', 'release_number': 8, 'commit': self.live, 'stage': {'stage_id': 'checks'}}
+        approved = {'seq': 12, 'at_ms': 34}
+        freeze = {'judged': False, 'head_commit': self.head, 'piece_revision': 5}
+        next_piece = {'id': 'p', 'kind': 'piece', 'items': [1300], 'stage': {'stage_id': 'wait'},
+                      'freeze': freeze, 'approval': approved}
+        snapshot = {'releases': {'items': [release]},
+                    'pipeline': {'release_piece': current, 'pieces': [next_piece, dict(next_piece, items=[1301])]}}
+
+        (self.kit / 'node_suite_check.sh').write_text(
+            '#!/bin/bash\nset -e\n'
+            'test "$THESEUS_COMPARISON_WRAPPED" = 1\n'
+            'test "$5" = --prepare-cache\n'
+            'echo "$(git -C "$1" rev-parse HEAD^1) $(git -C "$2" rev-parse HEAD)"\n'
+        )
+        preceding = self.root / 'release-8'
+        preceding.mkdir()
+        lock = self.kit.parent / 'lane_lock.py'
+        command = [sys.executable, '-I', str(lock), 'landing', '--label', 'release 8 fixture', '--',
+                   sys.executable, '-I', str(self.kit / 'ordinary_ahead.py'), 'prepare', str(preceding),
+                   current['id'], '8', self.live]
+
+        # A release two places ahead cannot prepare a successor.
+        release['release'] = 6
+        board.write_text(json.dumps(snapshot))
+        completed = subprocess.run(command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertFalse((preceding / 'ordinary-ahead').exists())
+
+        release['release'] = 7
+        board.write_text(json.dumps(snapshot))
+        completed = subprocess.run(command, env=self.env, capture_output=True, text=True)
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        ahead = preceding / 'ordinary-ahead'
+        prepared = json.loads((ahead / 'comparison.json').read_text())
+        self.assertEqual((prepared['item'], prepared['base'], prepared['exit']), (1300, self.live, 0))
+        self.assertEqual((ahead / 'node.out').read_text().strip(), f'{self.head} {self.live}')
+        self.assertEqual(git(live, 'rev-parse', 'HEAD'), previous)
+        self.assertEqual(git(self.root / 'remote.git', 'for-each-ref', '--format=%(refname)'),
+                         'refs/heads/live\nrefs/heads/piece')
+
+        # The candidate rolled back before verification. Carry on the still-serving predecessor.
+        refused = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((refused.returncode, refused.stdout), (0, ''), refused.stderr)
+        remote = self.root / 'remote.git'
+        git(remote, 'update-ref', 'refs/heads/live', previous, self.live)
+        (self.kit / 'land.py').write_text("print('PREFLIGHT OK')\n")
+        rollback = self.run_kit('carry_ordinary.sh', '1300', self.head, previous, 'rollback-carry', '--prepare-only')
+        self.assertEqual(rollback.returncode, 0, rollback.stdout + rollback.stderr)
+        spec_path = self.landing / 'SPEC.json'
+        rolled_back = json.loads(spec_path.read_text())
+        self.assertEqual((rolled_back['base'], rolled_back['source']), (previous, self.head))
+        self.assertNotIn('ordinary_ahead', rolled_back)
+
+        # A separate attempt can reuse the preparation once the exact candidate verifies.
+        git(remote, 'update-ref', 'refs/heads/live', self.live, previous)
+        git(live, 'checkout', '-q', '--detach', self.live)
+        release.update(release=8, commit=self.live)
+        freeze['piece_revision'] = 6
+        board.write_text(json.dumps(snapshot))
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        freeze['piece_revision'] = 5
+
+        # An unchanged approval and freeze do not clear a new hold or stage move.
+        next_piece['held'] = True
+        board.write_text(json.dumps(snapshot))
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        next_piece.pop('held')
+        next_piece['stage'] = {'stage_id': 'review'}
+        board.write_text(json.dumps(snapshot))
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        next_piece['stage'] = {'stage_id': 'wait'}
+
+        board.write_text(json.dumps(snapshot))
+        cancelled = preceding / 'ordinary-ahead.cancelled'
+        cancelled.touch()
+        stopped = self.run_kit('ordinary_ahead.py', 'select', self.landing, self.live)
+        self.assertEqual((stopped.returncode, stopped.stdout), (0, ''), stopped.stderr)
+        cancelled.unlink()
+        carried = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'ahead-carry', '--prepare-only')
+        self.assertEqual(carried.returncode, 0, carried.stdout + carried.stderr)
+        self.assertIn('Reusing prepared carry', carried.stdout)
+        spec = json.loads(spec_path.read_text())
+        self.assertEqual(spec['source'], prepared['carry'])
+
+        # A rollback or replacement can have identical bytes and a different commit.
+        git(repo, 'commit', '-q', '--allow-empty', '-m', 'replacement of release 8')
+        replacement = git(repo, 'rev-parse', 'HEAD')
+        self.assertEqual(git(repo, 'rev-parse', 'HEAD^{tree}'), git(repo, 'rev-parse', self.live + '^{tree}'))
+        git(repo, 'push', '-q', self.settings['remote'], 'live')
+        git(live, 'fetch', '-q', self.settings['remote'], 'live')
+        git(live, 'checkout', '-q', '--detach', replacement)
+        release['commit'] = replacement
+        board.write_text(json.dumps(snapshot))
+        carried = self.run_kit('carry_ordinary.sh', '1300', self.head, replacement, 'replacement-carry', '--prepare-only')
+        self.assertEqual(carried.returncode, 0, carried.stdout + carried.stderr)
+        self.assertIn('Discarding ordinary preparation', carried.stderr)
+        spec = json.loads(spec_path.read_text())
+        self.assertNotIn('ordinary_ahead', spec)
+        self.assertEqual(git(Path(spec['wt']), 'rev-parse', 'HEAD^1', 'HEAD^2').splitlines(), [self.head, replacement])
+        self.assertNotEqual(spec['source'], prepared['carry'])
+
+    def test_a_failed_deploy_stops_the_preparation_group_and_releases_the_lane(self):
+        launch_folder = self.root / 'launch'
+        launch_folder.mkdir()
+        probe = launch_folder / 'prepare_stub.py'
+        probe.write_text(
+            "import os, pathlib, subprocess, sys\n"
+            "child = ('import pathlib, signal, time, sys; '\n"
+            "         'signal.signal(signal.SIGTERM, signal.SIG_IGN); '\n"
+            "         'pathlib.Path(sys.argv[1]).touch(); time.sleep(60)')\n"
+            "fds = [fd for fd in range(3, 30) if str(fd) in os.listdir('/dev/fd')]\n"
+            "opened = []\n"
+            "for fd in fds:\n"
+            "    try: os.fstat(fd); opened.append(fd)\n"
+            "    except OSError: pass\n"
+            "subprocess.run([sys.executable, '-c', child, sys.argv[2] + '/started'], pass_fds=opened)\n"
+        )
+        controller = launch_folder / 'deploy_stub.py'
+        controller.write_text(
+            "import pathlib, sys, time\n"
+            f"sys.path.insert(0, {str(self.kit)!r})\n"
+            "import ordinary_ahead as ahead\n"
+            "folder = pathlib.Path(__file__).parent\n"
+            "ahead.__file__ = str(folder / 'prepare_stub.py')\n"
+            "class DeployFailed(Exception): pass\n"
+            "def deploy(after_checks):\n"
+            "    after_checks()\n"
+            "    deadline = time.monotonic() + 5\n"
+            "    while not (folder / 'started').exists() and time.monotonic() < deadline: time.sleep(.01)\n"
+            "    assert (folder / 'started').exists()\n"
+            "    raise DeployFailed\n"
+            "try: ahead.deploy_with_preparation(deploy, {}, folder, 'p', 8, 'base')\n"
+            "except DeployFailed: pass\n"
+            "else: raise AssertionError('deploy unexpectedly passed')\n"
+        )
+        lock = self.kit.parent / 'lane_lock.py'
+        done = subprocess.run([sys.executable, '-I', str(lock), 'landing', '--label', 'failure fixture', '--',
+                               sys.executable, '-I', str(controller)], env=self.env, capture_output=True,
+                              text=True, timeout=8)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue((launch_folder / 'ordinary-ahead.cancelled').is_file())
+        for name in ('landing-pending', 'landing-running'):
+            with (Path(self.env['THESEUS_LOCK_DIR']) / name).open('r+') as lease:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_report_keeps_the_first_ten_verified_intervals_and_predecessor_deploy_time(self):
+        report = Path(self.settings['scratch']) / 'ordinary-ahead'
+        report.mkdir()
+        preceding = self.root / 'preceding'
+        folder = preceding / 'ordinary-ahead'
+        folder.mkdir(parents=True)
+        (preceding / 'DEPLOY-START.json').write_text(json.dumps({'at': '2026-12-04T12:00:00-08:00'}))
+        with patch.object(ordinary_ahead, 'Recorder') as reporter:
+            for number in range(20, 31):
+                (folder / 'selected.json').write_text(json.dumps({'release': number, 'base': self.live, 'item': 1300}))
+                previous = {'release': number, 'commit': self.live, 'source': 'deploy',
+                            'deployed_at': '2026-12-04T12:01:00-08:00', 'evidence': str(preceding / 'deploy')}
+                current = dict(previous, release=number + 1, commit=self.head, previous=self.live,
+                               deployed_at='2026-12-04T12:08:00-08:00')
+                reporter.return_value.view.return_value = {'items': [current, previous]}
+                spec = {'release': number + 1, 'base': self.live, 'items': [1300], 'ordinary_ahead': {'carry': self.head}}
+                ordinary_ahead.record_verified(self.settings, spec, self.head)
+                ordinary_ahead.record_verified(self.settings, spec, self.head)
+        rows = json.loads((report / 'first-ten.json').read_text())
+        self.assertEqual([row['release'] for row in rows], list(range(21, 31)))
+        self.assertTrue(all((row['seconds_between_verified_releases'], row['predecessor_deploy_seconds'], row['reused'])
+                            == (420, 60, True) for row in rows))
 
     def archive_conflict(self, *, source_conflict=False, good_bundle=True):
         repo = self.root / 'work'
@@ -1266,6 +1470,24 @@ class NodeSuite(Seat):
                         f'exec {real} "$@"\n')
         node.chmod(0o700)
         self.env.update(PATH=str(bin_dir) + ':' + os.environ['PATH'])
+
+    def test_prepared_node_results_need_an_explicit_verified_cache(self):
+        carry, live = self.trees('true')
+        self.watch_node()
+        private = self.root / 'prepared'
+        prepared = self.run_kit('node_suite_check.sh', carry, live, self.root / 'prepare-out', '', '--prepare-cache', private)
+        self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        self.assertEqual(len(list(private.glob('*.zip'))), 2)
+        self.assertFalse((Path(self.settings['scratch']) / 'node-suite-results').exists())
+        for name in ('verified-out', 'verified-again'):
+            verified = self.run_kit('node_suite_check.sh', carry, live, self.root / name, '', '--prepared-cache', private)
+            self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+            self.assertEqual(verified.stdout.count('reused from head'), 2)
+            self.assertEqual(self.calls.read_text().splitlines(), ['run', 'run'])
+        normal = self.check(carry, live)
+        self.assertEqual(normal.returncode, 0, normal.stdout + normal.stderr)
+        self.assertEqual(self.calls.read_text().splitlines(), ['run'] * 4)
 
     def test_reuses_by_tree_and_runs_only_the_side_with_a_changed_tree(self):
         carry, live = self.trees('true')
