@@ -61,3 +61,52 @@ test('923 a queued cancellation is unsent and a refused answer releases capacity
   assert.equal(settled[0].details.error.code, 'SERVER_BUSY');
   assert.equal(settled[4].name, 'AbortError');
 });
+
+test('687 background views share three transport places across API instances and drop retired queued reads', async () => {
+  const sent = [], gates = [];
+  const fetcher = (_path, options) => {
+    const id = JSON.parse(options.body).args.id, gate = held();
+    sent.push(id);
+    gates.push(gate);
+    return gate.promise;
+  };
+  const first = new Api('fixture', fetcher), second = new Api('fixture', fetcher);
+  let owns = true;
+  const background = { readClass: 'background' };
+  const read = (api, id, extra = {}) => api.view('workspace', { id }, { ...background, ...extra });
+  const jobs = [read(first, 1), read(first, 2), read(second, 3),
+    read(first, 4, { whileBusy: () => owns }).catch(error => error), read(second, 5), read(second, 6)];
+  await turn();
+  owns = false;
+  const initial = [...sent];
+  for (let i = 0; i < jobs.length; ++i) { await turn(); gates[i]?.resolve(answer({ id: sent[i] })); }
+  const values = await Promise.all(jobs);
+  assert.deepEqual(initial, [1, 2, 3]);
+  assert.deepEqual(sent, [1, 2, 3, 5, 6]);
+  assert.equal(values[3].name, 'AbortError');
+});
+
+test('687 a restore batch takes the background places together after the previous opening read', async () => {
+  const sent = [], gates = new Map();
+  const api = new Api('fixture', (_path, options) => {
+    const id = JSON.parse(options.body).args.id, gate = held();
+    sent.push(id);
+    gates.set(id, gate);
+    return gate.promise;
+  });
+  const background = { readClass: 'background' }, batch = {};
+  const opening = api.view('workspace', { id: 'opening' }, background);
+  await turn();
+  const restore = ['a', 'b', 'c'].map(id => api.view('topic_messages', { id }, { ...background, batch }));
+  const later = api.view('workspace', { id: 'later' }, background);
+  await turn();
+  assert.deepEqual(sent, ['opening']);
+  gates.get('opening').resolve(answer({}));
+  await turn();
+  assert.deepEqual(sent, ['opening', 'a', 'b', 'c']);
+  for (const id of ['a', 'b', 'c']) gates.get(id).resolve(answer({}));
+  await turn();
+  assert.equal(sent.at(-1), 'later');
+  gates.get('later').resolve(answer({}));
+  await Promise.all([opening, ...restore, later]);
+});

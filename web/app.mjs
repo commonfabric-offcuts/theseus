@@ -6694,7 +6694,7 @@ async function loadEarlierDossiers(focus = false, gap = null) {
   }
 }
 async function loadDossierMembers(root, cursor = null, wanted = null, current = () => true,
-  { background = false, pin = null, stopAt = null, keepPage = false } = {}) {
+  { background = false, pin = null, stopAt = null, keepPage = false, batch = null } = {}) {
   const paging = views?.dossierPaging, access = listAccessEpoch, windowReadStart = views.windowKnowledge;
   if (!paging || !openDossierPage(paging, access)) return false;
   const epoch = views.windowEpoch, frontier = background ? null : registry.cleanup.foreground();
@@ -6703,7 +6703,7 @@ async function loadDossierMembers(root, cursor = null, wanted = null, current = 
     const readPage = async args => {
       const read = options => api.view('topic_messages', args, options);
       return checkedView(await (frontier ? frontier.read(read) :
-        read({ readClass: 'background', whileBusy: readCurrent })), bootstrap.instance_id);
+        read({ readClass: 'background', whileBusy: readCurrent, batch })), bootstrap.instance_id);
     };
     const topic_id = paging.topicId;
     const wantedIds = Array.isArray(wanted) ? wanted : wanted ? [wanted] : [];
@@ -8737,12 +8737,12 @@ async function initialize() {
         if (!stackFeed?.actsOf(id)?.folded) stackFeed?.state.peeked.add(id);
       }, shown: id => cardIn(messageEntries.get(id)), read: noteRead,
       earlier: dossier => windowViews.dossierPaging.replies.get(dossier),
-      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, current: stillOpen }) => {
+      load: ({ id, dossier, cursor, named, namedIds, stopAt, keepPage, batch, current: stillOpen }) => {
         if (!current() || !stillOpen()) return;
         const before = cursor ?? windowViews.dossierPaging.replies.get(dossier);
         if (!named && before === null) return;
         return loadDossierMembers(dossier, before ?? null, named ? namedIds ?? id : null, stillOpen,
-          { background: true, pin: id, stopAt, keepPage });
+          { background: true, pin: id, stopAt, keepPage, batch });
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),

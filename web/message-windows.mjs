@@ -186,11 +186,15 @@ export class MessageWindows {
   }
 
   async restoreSaved(records) {
-    const current = () => !this.disposed && this.current() && this.desktop.matches;
+    let active = true;
+    const current = () => active && !this.disposed && this.current() && this.desktop.matches;
     const groups = new Map(), byRecord = new Map();
     const pins = this.restorePins = { ids: new Set(), dossiers: new Set() };
     for (const saved of records) {
-      if (saved.cover === true) continue;
+      if (saved.cover === true) {
+        pins.ids.add(saved.id);
+        continue;
+      }
       const whole = saved.dossier === true, item = this.messages().get(saved.id);
       if (!whole && item && !this.eligible(item)) continue;
       const recordedDossier = typeof saved.dossier === 'string' ? saved.dossier : undefined;
@@ -213,7 +217,9 @@ export class MessageWindows {
     try {
       // Reads are independent across dossiers. Opening in saved order still
       // determines the stacking order and which window owns each card.
-      for (const group of groups.values()) group.flight = this.readRestoreGroup(group, current);
+      const batch = {};
+      const load = args => this.load({ ...args, current, batch });
+      for (const group of groups.values()) group.flight = this.readRestoreGroup(group, current, load);
       for (const saved of records) {
         if (!current()) return;
         if (saved.cover === true) {
@@ -235,12 +241,13 @@ export class MessageWindows {
         }
       }
     } finally {
+      active = false;
       this.restorePins = null;
     }
   }
 
-  async readRestoreGroup({ dossier, whole, messages }, current) {
-    if (whole) await this.readRestoredDossier(whole, current);
+  async readRestoreGroup({ dossier, whole, messages }, current, load) {
+    if (whole) await this.readRestoredDossier(whole, current, load);
     if (!current()) return;
     // A saved reply can predate the dossier page. Batch the missing card IDs
     // for the same dossier and retain the separate Earlier replies cursor.
@@ -248,28 +255,28 @@ export class MessageWindows {
     const missing = ids.filter(id => id !== dossier && !this.messages().has(id));
     if (missing.length) {
       try {
-        await this.load({ id: missing[0], dossier, named: true, namedIds: missing, current });
+        await load({ id: missing[0], dossier, named: true, namedIds: missing });
       } catch (error) {
         const code = error?.details?.error?.code ?? error?.code;
         const oneCardCanRefuse = ['FORBIDDEN', 'NOT_FOUND', 'SOURCE_UNAVAILABLE', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE'];
         if (missing.length > 1 && current() && oneCardCanRefuse.includes(code)) {
           // A denied ID can refuse the whole named read. Keep the other
           // windows recoverable with their original individual reads.
-          await Promise.allSettled(missing.map(async id => this.load({ id, dossier, named: true, current })));
+          await Promise.allSettled(missing.map(async id => load({ id, dossier, named: true })));
         }
       }
     } else if (!whole) {
-      try { await this.load({ id: ids[0], dossier, current }); }
+      try { await load({ id: ids[0], dossier }); }
       catch { /* A missing card is kept in unrestored. */ }
     }
   }
 
-  async readRestoredDossier(saved, current) {
+  async readRestoredDossier(saved, current, load) {
     let cursor = this.earlier(saved.id);
     while (current() && cursor !== null && !this.findCover(saved.id) &&
            (saved.historyCursor == null || cursor === undefined || cursor > saved.historyCursor)) {
       try {
-        if (!await this.load({ id: saved.id, dossier: saved.id, cursor, current,
+        if (!await load({ id: saved.id, dossier: saved.id, cursor,
           stopAt: saved.historyCursor, keepPage: true })) return;
       } catch {
         // Keep the saved window available when its dossier returns to the list.

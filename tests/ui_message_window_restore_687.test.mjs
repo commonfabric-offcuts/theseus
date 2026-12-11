@@ -95,6 +95,7 @@ test('A whole-dossier history shares its pages with saved cards and keeps covers
       assert.equal(dossier, 'root');
       assert.equal(stopAt, 10);
       assert.equal(keepPage, true);
+      assert.ok([...this.pins()].includes('cover'), 'a later page cannot retire a saved cover during restore');
       loads.push(before);
       admit('root');
       admit('reply', 'root');
@@ -121,4 +122,27 @@ test('A restore that loses the topic cannot open a window or replace its saved r
   assert.deepEqual(opened, []);
   assert.equal(view.unrestored.size, 0);
   assert.deepEqual([...view.pins()], []);
+});
+
+test('Earlier restore reads cannot come back after leaving desktop and starting a new restore', async () => {
+  const begun = new Map();
+  const { view, messages, opened, admit } = surface({
+    async load({ id, current }) {
+      const gate = Promise.withResolvers();
+      begun.set(id, gate);
+      await gate.promise;
+      if (current()) admit(id);
+    },
+  });
+  const old = view.restoreSaved([record('a'), record('old')]);
+  view.desktop.matches = false;
+  begun.get('a').resolve();
+  await old;
+  view.desktop.matches = true;
+  const next = view.restoreSaved([record('b')]);
+  begun.get('old').resolve();
+  begun.get('b').resolve();
+  await next;
+  assert.equal(messages.has('old'), false);
+  assert.deepEqual(opened.map(saved => saved.id), ['b']);
 });

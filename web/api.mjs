@@ -258,36 +258,53 @@ async function attempted(api, attempt, signal, read = null) {
   } finally { out.get(signal)?.delete(entry); }
 }
 
-// The foreground server lane has one reader and eight waiting places. Keep
-// a four-read default below that bound across API instances and page runs
-// sharing this document; a
-// parallel page start must not send a tenth request only to have it refused.
-const foregroundWaiting = [];
-let foregroundActive = 0;
-function foregroundRead(job, signal) {
-  return new Promise((resolve, reject) => {
+// Count actual transports, including their wait on the server. Reserve room
+// for overlapping work without sending past the server's bounded queue.
+function readLane(limit) {
+  const waiting = [];
+  let active = 0, activeBatch = null;
+  const drain = () => {
+    while (active < limit && waiting.length) {
+      // A queued restore batch waits for the previous work to settle. Its
+      // reads can then occupy the lane together without competing for slots.
+      const at = activeBatch ? waiting.findIndex(ticket => ticket.batch === activeBatch) : 0;
+      if (at < 0 || active && waiting[at].batch !== activeBatch) return;
+      waiting.splice(at, 1)[0].start();
+    }
+  };
+  return (job, signal, batch = null) => new Promise((resolve, reject) => {
     let started = false;
     const aborted = () => {
       if (started) return;
-      const at = foregroundWaiting.indexOf(start);
-      if (at >= 0) foregroundWaiting.splice(at, 1);
+      const at = waiting.indexOf(ticket);
+      if (at >= 0) waiting.splice(at, 1);
       reject(signal.reason ?? new DOMException('The read was cancelled.', 'AbortError'));
+      drain();
     };
     const start = () => {
       signal?.removeEventListener('abort', aborted);
       if (signal?.aborted) { aborted(); return; }
-      started = true; foregroundActive++;
+      if (!active) activeBatch = batch;
+      started = true;
+      active++;
       // Departure may have happened while this request waited for capacity.
       Promise.resolve().then(stayed).then(job).then(resolve, reject).finally(() => {
-        foregroundActive--;
-        foregroundWaiting.shift()?.();
+        if (!--active) activeBatch = null;
+        drain();
       });
     };
+    const ticket = { start, batch };
     if (signal?.aborted) { aborted(); return; }
     signal?.addEventListener('abort', aborted, { once: true });
-    if (foregroundActive < 4) start(); else foregroundWaiting.push(start);
+    waiting.push(ticket);
+    drain();
   });
 }
+
+// Leave spare places in the foreground server queue. The background lane
+// has one active read and two waiters.
+const foregroundRead = readLane(4);
+const backgroundRead = readLane(3);
 
 const BUSY_BACKOFF_MS = [250, 750, 1500];
 function orderedViewArgs(_key, value) {
@@ -407,10 +424,13 @@ export class Api {
         const job = () => {
           admitted?.();
           if (reading && this.peopleChecking) return PEOPLE_CHECKING;
+          if (read && !foreground && options?.whileBusy && !options.whileBusy())
+            throw new DOMException('The read was cancelled.', 'AbortError');
           this.rememberPeopleRead(reading);
           return this.attempt(path, data, options);
         };
-        return foreground ? foregroundRead(job, options?.signal) : job();
+        if (!read) return job();
+        return foreground ? foregroundRead(job, options?.signal) : backgroundRead(job, options?.signal, options?.batch);
       }, options?.signal, reading);
       // A private read queued before the check must yield its foreground slot to confirmation.
       if (answer === PEOPLE_CHECKING) return send(reading);
@@ -517,10 +537,10 @@ export class Api {
     const positions = name === 'topic_messages' || name === 'stack_positions';
     const query = positions && this.positionFormat === POSITION_FORMAT && !Object.prototype.hasOwnProperty.call(args, 'position_format')
       ? { ...args, position_format: POSITION_FORMAT } : args;
-    const { signal, timing, whileBusy, readClass, openingTrigger } = options ?? {};
+    const { signal, timing, whileBusy, readClass, openingTrigger, batch } = options ?? {};
     const data = { name, args: query };
     // Keep individual timing, busy ownership and Deadline's contact tracking.
-    const read = timing || whileBusy || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
+    const read = timing || whileBusy || batch || deadlineSignals.has(signal) || signal?.aborted || this.signedOut
       ? this.request('/api/view', data, options)
       : this.shareView(data, readClass, signal, openingTrigger);
     return positions ? read.then(expandPositions) : read;

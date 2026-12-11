@@ -96,7 +96,7 @@ async function measure(browser, { info, layout }, variant) {
     assert.ok(Number.isFinite(sample.restoreStart), 'the restore start was recorded');
     const attempts = sample.reads.filter(read =>
       read.started >= sample.restoreStart && read.args.exchange_layout && read.args.limit === 30);
-    const history = layout.map(({ id }) => attempts.find(read => read.args.dossier_id === id));
+    const history = layout.map(({ id }) => attempts.find(read => read.args.dossier_id === id && read.status === 200));
     assert.ok(history.every(read => Number.isFinite(read?.finished)),
       'each saved root needed a history read: ' + JSON.stringify(sample.reads));
     assert.equal(attempts.filter(read => read.status === 200).length, layout.length,
