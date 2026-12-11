@@ -1298,6 +1298,28 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 .topic-header-roster .person-pill,
 .topic-header-roster .topic-header-more { margin: 0; }
+.topic-header-roster .topic-people .participants > .chips > .add-chip {
+  margin: 0;
+  flex: none;
+  white-space: nowrap;
+}
+.topic-header-roster #topic-people .participants > .topic-add-row:not([hidden]) {
+  position: absolute;
+  inset: calc(100% + 1px) 0 auto auto;
+  width: min(22rem, calc(100vw - 2rem));
+  max-height: min(24rem, 60dvh);
+  z-index: 8;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .625rem;
+  box-shadow: 0 8px 24px #0003;
+}
+.topic-header-roster .topic-add-row input { flex: none; width: 100%; max-width: none; }
+.topic-header-roster #topic-people .participants.topic-add-open { inline-size: 100%; contain: none; }
 .topic-header-roster .person-pill { flex: none; white-space: nowrap; }
 .topic-header-roster .person-pill > .wake-light {
   min-inline-size: 0;
@@ -1306,6 +1328,9 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   white-space: nowrap;
 }
 .topic-header-roster .person-pill .pill-name { padding: 0 .7rem; }
+.topic-header-bar .topic-header-roster #participants.topic-add-open .person-pill:has(.pill-remove) > .pill-name {
+  padding-inline-end: .25rem;
+}
 .topic-header-roster .person-pill .wake-light { margin-inline-start: 0; padding-inline-end: .7rem; }
 .topic-header-more {
   flex: none;
@@ -1522,6 +1547,10 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 }
 .topic-header[data-topic-header-layout="phone"] .topic-header-people-popover {
   inset: calc(100% + 1px) 0 auto;
+  inline-size: auto;
+}
+.topic-header[data-topic-header-layout="phone"] .topic-header-roster #topic-people .participants > .topic-add-row:not([hidden]) {
+  inset: calc(100% + var(--topic-bar-height) + 9px) 0 auto;
   inline-size: auto;
 }
 .topic-header[data-topic-header-layout="phone"] .topic-header-folded-pills { row-gap: 10px; }
