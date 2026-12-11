@@ -11,15 +11,12 @@
 // where Return does something else, or as the card is drawn again with other
 // words. The light is painted as a highlight over the card's own words
 // (CSS.highlights), so the card's nodes and what it stores stay as they are.
-// A highlight paints only its words' own height, so the rest of the dark field,
-// as tall line by line as the Reader's (lit-field.mjs), is painted behind the
-// words on the background of the box they show in (the card, or a code block,
-// a table or an excerpt that clips them), which moves nothing on the card and
-// is clipped and scrolled with the words.
+// The highlight supplies the ink. A background layer spans the visual line
+// behind that ink without changing layout or source offsets.
 import { drawnDisplayRules, drawnRevision, drawnText, listItemSourceSpan, passageSpans, rangeOf, sourcePosition } from './message-format.mjs';
 import { LightTableRows, rowAnchor, tableRowAt } from './light-table-rows.mjs';
 import { cardIn } from './fold.mjs';
-import { fieldLayers, readerField, wordLines } from './lit-field.mjs';
+import { clearLitField, lineDistance, litFieldLayers } from './lit-field.mjs';
 import { pointerLight, observePointerLight } from './pointer-light.mjs';
 
 const NAME = 'lit-passage';
@@ -47,11 +44,11 @@ function listPassageAt(words, doc, target) {
   return { words, span, range };
 }
 
-// A caret falls between characters. Use the range's geometry to choose the
-// actual passage under the pointer, including at a wrapped sentence boundary.
-export function passageAt(words, doc, x, y, target = doc.elementFromPoint?.(x, y)) {
+// The caret identifies which passages might be on this line. The geometry
+// decides which one owns the pointer, even past the end of the words.
+export function passageAt(words, doc, x, y, target = doc.elementFromPoint?.(x, y), spansAt) {
   const text = words && drawnText(words);
-  if (text === undefined || !words || !words.getClientRects().length) return null;
+  if (text === undefined || !words || !words.contains(target) || !words.getClientRects().length) return null;
   const row = tableRowAt(words, target);
   if (row) {
     const range = doc.createRange(); range.selectNodeContents(row.row);
@@ -63,24 +60,53 @@ export function passageAt(words, doc, x, y, target = doc.elementFromPoint?.(x, y
   if (!node || node.nodeType !== 3 || !words.contains(node)) return null;
   const position = sourcePosition(node, offset);
   if (position === null) return null;
-  for (const span of passageSpans(text, doc, drawnDisplayRules(words))) {
+  let hit = null, closest = Infinity;
+  for (const span of spansAt?.(node) ?? passageSpans(text, doc, drawnDisplayRules(words))) {
     if (span.start > position || position > span.end) continue;
     const shown = rangeOf(words, span.start, span.end);
-    if (shown && [...shown.getClientRects()].some(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom)) {
-      return { words, span, range: shown };
+    if (!shown) continue;
+    const distance = lineDistance(shown, words, x, y);
+    if (distance < closest) {
+      hit = { words, span, range: shown };
+      closest = distance;
     }
   }
-  return null;
+  return hit;
+}
+
+// Paint the line bands and their corners on the box that holds the words.
+// The range itself stays available for quoting.
+export function paintLitField(range, words, name) {
+  const fill = 'var(--pointer-lit-field,var(--lit-field,var(--light-field,#000)))';
+  const boxes = [], { layers: groups, ink, inkTargets } = litFieldLayers(range, words);
+  for (const target of inkTargets) target.setAttribute('data-pointer-light-ink', '');
+  const win = words.ownerDocument.defaultView;
+  if (ink.length && win.CSS?.highlights) {
+    win.CSS.highlights.set(name + '-ink', new win.Highlight(...ink));
+    win.CSS.highlights.set(name + '-quote', new win.Highlight(range));
+  }
+  for (const [box, layers] of groups) {
+    Object.assign(box.style, {
+      backgroundImage: layers.map(({ corner, width }) => corner
+        ? `radial-gradient(circle at ${corner},${fill} ${Math.max(0, width - .75)}px,transparent ${width}px)`
+        : `linear-gradient(${fill},${fill})`).join(','),
+      backgroundPosition: layers.map(layer => `${layer.x}px ${layer.y}px`).join(','),
+      backgroundSize: layers.map(layer => `${layer.width}px ${layer.height}px`).join(','),
+      backgroundRepeat: 'no-repeat', backgroundAttachment: 'local',
+    });
+    boxes.push(box);
+  }
+  return { boxes, inkTargets };
 }
 
 export class FeedPassages {
   // host: the list of messages. lights(): whether Return on the lit message
   // would answer it now, so a passage may light (message-menu.mjs, returns).
   // entryOf(target): the entry a target is in.
-  constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = (entry, target) => cardPassageWords(cardIn(entry), target), highlight = NAME, fieldOf = words => words.parentElement }) {
-    Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight, fieldOf });
+  constructor({ host, cardLayer = null, lights, entryOf, doc = globalThis.document, wordsOf = (entry, target) => cardPassageWords(cardIn(entry), target), highlight = NAME }) {
+    Object.assign(this, { host, lights, entryOf, doc, wordsOf, highlight });
     this.win = doc.defaultView;
-    this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.tableLight = new LightTableRows();
+    this.lit = null; this.pointer = null; this.shifted = false; this.fielded = []; this.fieldInk = null; this.tableLight = new LightTableRows();
     this.listItems = new Set();
     // An edit puts the light out: its old offsets cannot stand for other
     // words. Loading the rest of the same revision can keep a complete
@@ -134,9 +160,8 @@ export class FeedPassages {
   get supported() { return typeof this.win.Highlight === 'function' && Boolean(this.win.CSS?.highlights); }
 
   // The pointer moved over a lit entry, with no button held: the passage
-  // under it lights, or with Shift held the light grows to it. Off the words
-  // (between lines, beside a short one, on the author's line) the light
-  // stays as it was, as in the Reader.
+  // under it lights, or with Shift held the light grows to it. In the gap
+  // between passages or on the author's line, the light stays where it was.
   point(event, entry) {
     if (!pointerLight(this.doc)) { this.clear(); return; }
     if (!this.supported || event.pointerType === 'touch' || event.buttons) return;
@@ -161,8 +186,13 @@ export class FeedPassages {
   light(entry, { words, span }, extend = false) {
     if (!pointerLight(this.doc)) { this.clear(); return; }
     if (extend) this.adopt(entry, words);
+    const before = this.lit;
     const anchor = extend && this.lit?.words === words ? this.lit.anchor : span;
-    this.lit = { entry, words, text: drawnText(words), revision: drawnRevision(words), anchor, start: Math.min(anchor.start, span.start), end: Math.max(anchor.end, span.end) };
+    const text = drawnText(words), revision = drawnRevision(words);
+    const start = Math.min(anchor.start, span.start), end = Math.max(anchor.end, span.end);
+    if (before?.entry === entry && before.words === words && before.text === text && before.revision === revision &&
+        before.start === start && before.end === end && before.anchor.start === anchor.start && before.anchor.end === anchor.end) return;
+    this.lit = { entry, words, text, revision, anchor, start, end };
     this.paint();
   }
   // Words dragged over in the entry become the light's anchor, the passages
@@ -210,35 +240,27 @@ export class FeedPassages {
     for (const row of this.listItems) if (!next.has(row)) row.classList.remove('light-list-item');
     this.listItems = next;
   }
-  // The dark field behind the lit words, one layer a line: as tall as the
-  // Reader's field for the same words (lit-field.mjs), on the background of the
-  // box each line shows in (clipBox), so it shows only where its words do and
-  // scrolls with them.
   field(range = this.range()) {
-    this.unfield();
-    const card = this.lit?.words && this.fieldOf(this.lit.words), lines = range && card && !this.tableLight.whole ? wordLines(range, card) : [];
-    const height = lines.length && readerField(this.doc);
+    this.clearField();
+    if (!range || this.tableLight.whole) return;
+    const words = this.lit.words, height = words.getBoundingClientRect().height;
     if (!height) return;
-    const boxes = new Map();
-    for (const line of lines) boxes.set(line.box, [...(boxes.get(line.box) ?? []), line]);
-    for (const [box, its] of boxes) {
-      const layers = fieldLayers(box, its, height);
-      Object.assign(box.style, {
-        backgroundImage: layers.map(() => 'linear-gradient(var(--pointer-lit-field,var(--lit-field)),var(--pointer-lit-field,var(--lit-field)))').join(','),
-        backgroundPosition: layers.map(layer => `${layer.x}px ${layer.y}px`).join(','),
-        backgroundSize: layers.map(layer => `${layer.width}px ${layer.height}px`).join(','),
-        backgroundRepeat: 'no-repeat', backgroundAttachment: 'local',
-      });
+    const { boxes, inkTargets } = paintLitField(range, words, this.highlight);
+    for (const box of boxes) {
       this.fielded.push(box);
     }
+    this.fieldInk = inkTargets;
   }
-  unfield() {
-    for (const box of this.fielded.splice(0)) for (const name of ['background-image', 'background-position', 'background-size', 'background-repeat', 'background-attachment']) box.style.removeProperty(name);
+  clearField() {
+    clearLitField({ boxes: this.fielded, inkTargets: this.fieldInk }, this.doc, this.highlight);
+    this.fielded.length = 0;
+    this.fieldInk = null;
   }
   clear() {
     this.lit = null; this.pointer = null;
     this.redrawn.disconnect(); this.sized.disconnect(); this.sizing = null;
-    this.unfield(); this.tableLight.clear();
+    this.clearField();
+    this.tableLight.clear();
     for (const row of this.listItems) row.classList.remove('light-list-item');
     this.listItems.clear();
     if (this.supported) this.win.CSS.highlights.delete(this.highlight);
