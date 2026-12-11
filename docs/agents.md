@@ -433,6 +433,13 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
+Once an empty topic has agents who work here, **Write the first message…**
+opens the regular pencil sheet with those agents named. The sheet uses the
+topic’s saved new-message draft, including writing and recipient choices from
+the previous inline field. Closing the sheet keeps the draft on Agents.
+A confirmed send opens Feed with the new dossier in view and current in
+Open dossiers, including when the topic has already refreshed.
+
 The outcome Team page keeps This team and All agents. Full cards in a topic
 use its existing Team read for the outcome’s members. A participant from
 outside that team gets a short card and may have a link to their oldest

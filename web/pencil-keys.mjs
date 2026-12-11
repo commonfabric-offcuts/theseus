@@ -156,7 +156,7 @@ export function pencilKey(event, composer) {
   if (composer.$?.('conversation-feedback')?.contains?.(event.target) ||
       composer.$?.('sheet-dossier')?.contains?.(event.target)) return false;
   if (event.target?.closest?.('.taller-field')) return false;
-  if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href], .first-message-recipient') ||
+  if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href]') ||
       composer.bar?.mentionMatches && composer.$?.('who-panel')?.contains?.(event.target)) return false;
   const modePill = node => Boolean(node) && ['message', 'note-card', 'conversation'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||

@@ -302,12 +302,15 @@ def main():
                 elif request["method"] == "publish-web-build":
                     # Keep the same isolated origin and store, but serve only
                     # the new web build, as an installed release does.
-                    web = case.path.parent / "next-web-build"
-                    if not web.exists():
-                        shutil.copytree(ROOT / "web", web)
-                    css = web / "aim.css"
-                    with css.open("ab") as changed:
-                        changed.write(b"\n:root{--team-fixture-release:new}\n")
+                    if request.get("previous_web"):
+                        web = Path(request["previous_web"])
+                    else:
+                        web = case.path.parent / "next-web-build"
+                        if not web.exists():
+                            shutil.copytree(ROOT / "web", web)
+                        css = web / "aim.css"
+                        with css.open("ab") as changed:
+                            changed.write(b"\n:root{--team-fixture-release:new}\n")
                     before = server.build.stamp
                     server.build = load_web_build(web)
                     assert before != server.build.stamp

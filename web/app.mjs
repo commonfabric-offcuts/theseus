@@ -3136,6 +3136,7 @@ function paintViews(kind, reactionId = null) {
       if (registry.inline) { registry.inline.topic = structuredClone(topic); inline.$('destination').textContent = `To ${topic.title}`; }
       topicRail?.updateCurrent(topicWithWaitCounts(topic));
       paintParticipants(topic, views.participants);
+      topicAgents?.page?.topicRoster?.paintFirst();
       drawFeed(true);
       if (registry?.current?.topicUpdatesPaused) { registry.current.topicUpdatesPaused = false; reader.paintStatus(); }
       paintMarks();
@@ -3143,6 +3144,7 @@ function paintViews(kind, reactionId = null) {
     noteRead(); return;
   }
   const paint = () => keepListAnchor(() => {
+  if (kind === 'messages') topicAgents?.page?.topicRoster?.paintFirst();
   const reading = kind === 'messages' ? readingLatest($('messages'), id => messageEntries.get(id)) : null;
   if (kind === 'messages' && views.windowOptions) { releaseWindowReferences(); syncDossierHeads(); }
   // Newest first, so where each new card goes is at or after where the one before it went.
@@ -9996,7 +9998,6 @@ function closeTopicAgents(restore = true, force = false) {
     showing.page?.management?.pinUndoBefore(showing.host);
   }
   topicAgents = null;
-  inline?.hideFirstMessage(showing.page?.topicRoster?.firstHost);
   showing.refresh?.dispose();
   showing.day?.dispose();
   showing.cards?.dispose();
@@ -10183,7 +10184,7 @@ function restoreTopicAgents(arrival) {
 }
 
 function emptyTopicForFirstMessage() {
-  return topic?.kind === 'topic' && !topic.archived && views.messageTarget === null;
+  return topic?.kind === 'topic' && !topic.archived && views.messageTarget === null && !views.messages.size;
 }
 
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
@@ -10273,19 +10274,12 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       roster: {
         firstMessage: !returnToTeam && topic.kind === 'topic' ? {
           empty: emptyTopicForFirstMessage,
-          paint: (slot, people) => {
-            if (!current() || showing.day || showing.directMember ||
-                (!emptyTopicForFirstMessage() || !people.length) && !inline.awaitingFirstMessage(slot)) {
-              inline.hideFirstMessage(slot);
-              return;
-            }
-            inline.showFirstMessage(slot, {
-              people, title: topic.title, current, leave: () => closeTopicAgents(false),
-              openSent: message => {
-                if (current() && closeTopicAgents(false)) return jumpOpenDossier(message);
-              },
-            });
-          },
+          title: () => topic.title,
+          available: () => current() && !showing.day && !showing.directMember && emptyTopicForFirstMessage() && inline.admits(),
+          open: (button, people) => inline.popFirstMessage(people, button, (message, writingCurrent) => {
+            if (!current() || showing.day || !closeTopicAgents(false)) return;
+            return jumpOpenDossier(message, () => undoCurrent() && !topicAgents && writingCurrent());
+          }),
         } : null,
         state: () => ({
           people: participantsPanel?.presentPeople() ?? [],
@@ -10368,7 +10362,6 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     showing.day?.dispose();
     page.closeSheet();
     page.management?.pinUndoBefore(list);
-    inline.hideFirstMessage(page.topicRoster?.firstHost);
     list.hidden = true;
     document.body.dataset.agentDay = '';
     const dayCards = new CardViews({ host, ...cardOptions });
