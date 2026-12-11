@@ -633,6 +633,11 @@
 }
 dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 [data-agent-day-composer] .sheet-close { display: none; }
+@media (max-width: 760px) {
+  #inline-composer[data-agent-day-composer] .compose-head > .to-note {
+    grid-column: who-start / to-end;
+  }
+}
 #inline-notice:has(.agent-send-receipt) {
   max-inline-size: 100%;
   min-inline-size: 0;

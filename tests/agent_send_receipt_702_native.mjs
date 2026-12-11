@@ -46,7 +46,9 @@ try {
       const button = day.getByRole('button', { name: /^(Send|Tell)/ });
       const send = async (words, recipients = 'To Builder') => {
         await message.fill(words);
-        assert.equal(await day.locator('#inline-writing-to').textContent(), recipients);
+        const to = day.locator('#inline-writing-to');
+        assert.equal(await to.textContent(), recipients);
+        assert.ok(await to.evaluate(node => node.scrollWidth <= node.clientWidth), variant);
         if (recipients === 'To Builder and Reviewer') {
           await page.screenshot({ path: join(output, variant + '-recipients.png') });
         }
