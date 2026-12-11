@@ -751,6 +751,11 @@ have waits or release notices. In Everywhere, it switches back to the current
 outcome. A scope change starts at the first page. The choice lasts for the
 visit, and the Outcomes home and left-rail waiting total stay global.
 
+Web links in the window and phone sheet appear as pills with the authored
+label or a shortened address. A pill opens its full destination in a new
+tab and keeps the For you row open. Repeated question or title text is left
+out of the context so the additional words and links stand on their own.
+
 On a phone, the top-row For you chip shows the current topic's wait count
 and appears only while something waits in that topic. Press it to open
 the sheet on this topic or, when the sheet is unavailable, jump to the

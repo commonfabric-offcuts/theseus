@@ -633,6 +633,29 @@ def main():
                         {"payload": {"text": "Review the mock in this dossier", "kind": "preview", "message_id": preview}},
                         {"message_id": first}, {"cover_revision": cover["cover_revision"]}, actor="agent-a"))
                     answer = {"preview": preview}
+                elif request["method"] == "for-you-link-pills":
+                    now = int(time.time() * 1000)
+
+                    def ask(text, body, offset):
+                        return case.post(body, ms=now + offset, actor="agent-a", addressees=["owner"], intent="ask",
+                                         ask_wait={"root_id": None, "cover_revision": 0,
+                                                   "questions": [{"actor_id": "owner", "text": text,
+                                                                  "options": ["Keep", "Change"], "default": "Keep",
+                                                                  "reason": None}]})
+
+                    named = "Review the [Phone header mock](https://example.test/header)."
+                    bare = "Which mock should we build?"
+                    answer = {
+                        "named": ask(named, named, 1),
+                        "bare": ask(bare, "**" + bare + "**\n\n"
+                                    "https://example.test/artifact/abcdefghijklmnop", 2),
+                        "repeat": ask("Keep this layout?", "**Keep this layout?**", 3),
+                        "local": ask("Check [the source topic](/?topic=t1#fixture-anchor).",
+                                     "Check [the source topic](/?topic=t1#fixture-anchor).", 4),
+                        "link_title": ask("What do you think?", "https://example.test/only", 5),
+                        "long": ask("Read the notes?", "The details are in this paragraph. " * 115 +
+                                    "\n\n[Workshop notes](https://example.test/notes)", 6),
+                    }
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)

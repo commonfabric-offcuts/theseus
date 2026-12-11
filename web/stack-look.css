@@ -2299,6 +2299,19 @@ dialog.for-you-sheet[data-empty-outcome][open] { grid-template-rows: auto 0 auto
 :is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-source{font-size:.93rem;overflow-wrap:anywhere}
 .for-you-context{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;
   color:var(--muted);margin:0;white-space:pre-line}
+:is(.agent-card-wait-source,.for-you-context):has(.for-you-link){display:block}
+.for-you-link{
+  display:inline-block;box-sizing:border-box;max-inline-size:100%;min-block-size:1.45rem;
+  margin:.12rem 0;padding:0 .42rem;border:1px solid var(--line);border-radius:1rem;
+  vertical-align:middle;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--ink);background:var(--soft);font:600 .76rem/1.3rem ui-sans-serif,system-ui,sans-serif;
+  text-decoration:none;
+}
+.for-you-link-strip{display:flex;flex-wrap:wrap;gap:.28rem;min-width:0}
+.for-you-link::before{content:"↗ "}
+.for-you-link:hover{background:var(--row-hover);text-decoration:underline}
+.for-you-link:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.for-you-sheet .for-you-link{min-inline-size:2.75rem;min-block-size:2.75rem;line-height:2.6rem}
 .for-you-footer,:is(.for-you-window,.for-you-sheet,.for-you-drag-ghost) .agent-card-wait-actions{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap}
 .for-you-window .for-you-list-row:not([data-release-item]) .agent-card-wait-meta{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .for-you-sheet .for-you-pop{display:none}

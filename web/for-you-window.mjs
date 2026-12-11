@@ -4,7 +4,7 @@ import { AGENT_PALETTE } from './author-colors.mjs';
 import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
-import { forYouRow } from './for-you-row.mjs';
+import { forYouRow, forYouWords } from './for-you-row.mjs';
 import { readFailure } from './freshness.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
@@ -53,6 +53,40 @@ function node(doc, tag, className, words = '') {
   element.textContent = words;
   if (tag === 'button') element.type = 'button';
   return element;
+}
+
+// Keep a compact excerpt when the words would push the row's controls down.
+function keepPillsReachable(words) {
+  if (words.textContent.length <= 180 && words.textContent.split('\n', 4).length < 4) return;
+  const links = words.querySelectorAll('.for-you-link');
+  if (!links.length) return;
+  const strip = node(words.ownerDocument, 'div', 'for-you-link-strip');
+  for (const pill of links) {
+    pill.replaceWith(pill.textContent);
+    strip.append(pill);
+  }
+  words.after(strip);
+}
+
+function forYouContext(doc, wait, heading, title) {
+  const context = wait.ask_context;
+  const body = context?.body?.trim();
+  if (!body || body === wait.text) return null;
+  const render = (text, partial = false) => {
+    const summary = node(doc, 'p', 'for-you-context');
+    summary.append(...forYouWords(doc, text, { partial }));
+    return summary;
+  };
+  const signature = element => JSON.stringify([
+    element.textContent.replace(/\s+/gu, ' ').trim(),
+    [...element.querySelectorAll('a')].map(link => link.getAttribute('href')),
+  ]);
+  const repeated = [signature(heading), signature(node(doc, 'span', '', title))];
+  const firstBreak = body.indexOf('\n');
+  const unique = firstBreak >= 0 && repeated.includes(signature(render(body.slice(0, firstBreak))))
+    ? body.slice(firstBreak + 1).trimStart() : body;
+  const summary = render(unique, context.truncated);
+  return repeated.includes(signature(summary)) ? null : summary;
 }
 
 export class ForYouWindow {
@@ -948,8 +982,13 @@ export class ForYouWindow {
         if (receipt?.status === 'committed') this.settle(entry, '', 'chip');
       },
     };
-    const body = wait.ask_context?.body?.trim();
-    if (body && body !== wait.text) card.append(node(doc, 'p', 'for-you-context', withoutInlineEmphasis(body)));
+    const heading = card.querySelector('.agent-card-wait-source');
+    const summary = forYouContext(doc, wait, heading, title);
+    keepPillsReachable(heading);
+    if (summary) {
+      card.append(summary);
+      keepPillsReachable(summary);
+    }
     const status = node(doc, 'span', 'cover-answer-status');
     status.setAttribute('role', 'status');
     const host = node(doc, 'div', 'for-you-reply');

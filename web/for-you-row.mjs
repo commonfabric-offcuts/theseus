@@ -1,3 +1,4 @@
+import { linkNode } from './links.mjs';
 import { inlineNodes } from './message-format.mjs';
 import { timeNode } from './times.mjs';
 
@@ -8,13 +9,42 @@ function element(doc, tag, className, text = '') {
   return node;
 }
 
+function pillLink(doc, label, link, mark) {
+  // A bare topic ID stays as words. Web addresses and authored route links open their own tab.
+  if (link.bare) return mark(doc.createTextNode(label));
+  if (!link.href) return linkNode(doc, label, link, mark);
+  if (!link.written) {
+    const address = [...label.replace(/^https?:\/\//iu, '')];
+    label = address.length > 29 ? address.slice(0, 29).join('') + '…' : address.join('');
+  }
+  const pill = element(doc, 'a', 'for-you-link', label);
+  pill.href = link.href;
+  pill.target = '_blank';
+  pill.rel = 'noopener noreferrer';
+  pill.title = link.href;
+  pill.addEventListener('click', event => event.stopPropagation());
+  return mark(pill);
+}
+
+export function forYouWords(doc, text, { partial = false } = {}) {
+  return inlineNodes(text, { doc, partial, renderLink: pillLink });
+}
+
 export function forYouRow(doc, wait, open, place = null) {
   const row = element(doc, 'div', 'agent-card-wait-row');
   const words = element(doc, place ? 'strong' : 'span', 'agent-card-wait-source');
   if (wait.kind === 'release') words.textContent = wait.text;
-  else words.append(...inlineNodes(wait.text, { doc }));
-  // Only the row's open control leaves the current view.
-  for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
+  else if (place) {
+    // Core folds the 280-character message excerpt and slices preview text at 280.
+    // A bare address at the unmarked cut has no trustworthy end.
+    const partial = wait.kind === 'message' || (wait.kind === 'preview' && [...wait.text].length >= 280);
+    words.append(...forYouWords(doc, wait.text, { partial }));
+  }
+  else {
+    words.append(...inlineNodes(wait.text, { doc }));
+    // The agent card wraps its words in one button.
+    for (const link of words.querySelectorAll('a')) link.replaceWith(...link.childNodes);
+  }
   words.title = words.textContent;
   const meta = element(doc, 'span', 'agent-card-wait-meta');
   if (place) meta.append(place);
