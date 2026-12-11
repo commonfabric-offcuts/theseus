@@ -2087,10 +2087,12 @@ export class StackFeed {
       if (this.shelf) queueMicrotask(() => {
         // The containing card action restores the feed's anchor before
         // choosing a visible target, especially the non-sticky phone button.
-        const remaining = this.state.sections?.get(stack.id);
-        if (this.gone || !this.list.isConnected || remaining?.getClientRects?.().length) return;
+        const closed = () => !this.gone && this.list.isConnected && !this.list.hidden &&
+          ![...this.state.sections.values()].some(section =>
+            section.dataset.dossier === root && section.getClientRects().length);
+        if (!closed()) return;
         const target = this.keptDossierRow?.(root) ?? this.doc?.getElementById('things-open');
-        this.shelf.fly(dockFlight, stack.id, target, null, { dock: true });
+        this.shelf.fly(dockFlight, stack.id, target, null, { dock: closed });
       });
     } else if (below && keep) this.arrange(undefined, { leaving: [root] });
     else if (kept) this.arrange();

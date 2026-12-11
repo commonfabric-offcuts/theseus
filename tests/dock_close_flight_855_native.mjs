@@ -30,7 +30,7 @@ try {
       page.setDefaultTimeout(7500);
       const [opening] = await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
       assert.equal(opening.status, 'committed', JSON.stringify(opening));
-      const onlyDossier = phone && mode === 'visible';
+      const onlyDossier = phone && mode !== 'out-of-view';
       if (onlyDossier) {
         const carrier = await control({ method: 'agent_view', actor, name: 'source',
           args: { source_ref: { kind: 'message', id: opening.result.message_id } } });
@@ -69,14 +69,10 @@ try {
           return animation;
         };
       });
-      const readMotion = () => page.evaluate(() => window.closeMotion.map(({ animation, ...entry }) => ({ ...entry, name: animation.id })));
+      const readMotion = () => page.evaluate(() => window.closeMotion.map(({ animation, ...entry }) =>
+        ({ ...entry, name: animation.id, state: animation.playState })));
       const native = locator => phone ? locator.tap() : locator.click();
-      const close = async () => {
-        const changed = page.waitForResponse(response => {
-          if (!response.url().endsWith('/api/command') || response.request().method() !== 'POST') return false;
-          const command = response.request().postDataJSON();
-          return command.kind === 'stack.aside' && command.target.message_id === root && command.args.keep === true;
-        }).then(response => response.json(), error => ({ error }));
+      const closeAction = async () => {
         if (phone) {
           await section.locator('.stack-who').first().tap();
           await section.locator('.stack-tools [data-tool=menu]').tap();
@@ -86,11 +82,53 @@ try {
           await button.focus();
           await native(button);
         }
+      };
+      const isClose = request => {
+        if (!request.url().endsWith('/api/command') || request.method() !== 'POST') return false;
+        const command = request.postDataJSON();
+        return command.kind === 'stack.aside' && command.target.message_id === root && command.args.keep === true;
+      };
+      const close = async () => {
+        const changed = page.waitForResponse(response => isClose(response.request()))
+          .then(response => response.json(), error => ({ error }));
+        await closeAction();
         const receipt = await changed;
         if (receipt.error) throw receipt.error;
         assert.equal(receipt.status, 'committed');
         await section.waitFor({ state: 'hidden' });
       };
+      const ghost = page.locator('.shelf-ghost');
+      if (mode === 'covered' || mode === 'restored') {
+        let fail;
+        if (mode === 'restored') {
+          const held = new Promise(resolve => { fail = resolve; });
+          await page.route('**/api/command', async route => {
+            if (!isClose(route.request())) return route.continue();
+            await held;
+            return route.abort('connectionreset');
+          });
+        }
+        try {
+          await closeAction();
+          await ghost.waitFor();
+          if (mode === 'covered') {
+            await destination.tap();
+            await page.locator('html[data-things-open]').waitFor();
+          } else {
+            fail();
+            await section.waitFor();
+          }
+          await ghost.waitFor({ state: 'hidden' });
+          const motion = await readMotion();
+          assert.equal(motion.find(entry => entry.shelf)?.state, 'idle', JSON.stringify(motion));
+          assert.equal(motion.some(entry => entry.duration === 220), false, 'a cancelled flight does not pop');
+          assert.deepEqual(faults, []);
+          results.push({ variant, interruption: mode, motion });
+          continue;
+        } finally {
+          fail?.();
+        }
+      }
       await close();
       if (mode === 'out-of-view') {
         assert.equal(await destination.evaluate(node => node.getBoundingClientRect().bottom <= 0), true);
@@ -129,7 +167,7 @@ try {
       assert.ok(shift, 'the flight has a measured endpoint');
       assert.ok(Math.abs(departure.rect.left + Number(shift[1]) - endpoint.x) <= 2, JSON.stringify({ departure, endpoint }));
       assert.ok(Math.abs(departure.rect.top + Number(shift[2]) - endpoint.y) <= 2, JSON.stringify({ departure, endpoint }));
-      await page.locator('.shelf-ghost').waitFor({ state: 'hidden' });
+      await ghost.waitFor({ state: 'hidden' });
       if (!phone) {
         assert.equal(await page.evaluate(() => document.activeElement?.closest('.reply-stack')?.dataset.dossier), neighbor);
       }
