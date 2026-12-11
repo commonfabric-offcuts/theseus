@@ -19,7 +19,7 @@ from cleanup_released_work import releases  # noqa: E402
 from aim_next.ordinary_landing import VERDICT  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
-from release_group import verify_premerge_packet  # noqa: E402
+from release_group import require_group_archive, verify_group_tree, verify_premerge_packet  # noqa: E402
 from released_evidence_archive import regular_file, sync_directory  # noqa: E402
 
 SHA = re.compile(r'[0-9a-f]{40}')
@@ -185,7 +185,7 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
         archives = comparison.get('startup_archives', {})
         require(isinstance(archives, dict) and set(archives) <= {str(member['number']) for member in sources},
                 'The startup archive receipts must name group members')
-        if archives:
+        if archives or 'group_startup_archive' in comparison:
             verify_premerge_packet(packet, spec)
         verified = {}
         for row, member in zip(rows, sources):
@@ -204,8 +204,13 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
             else:
                 require(ref(live, member['carry'] + '^{tree}') == expected,
                         'The carry for item %s differs from its approved change' % member['number'])
-        require(clean_merge(*carries) == tree, 'The group tree differs from the clean merge of its approved carries')
-        return {'startup_archives': verified} if verified else None
+        checked_tree, group_archive = verify_group_tree(live, source, base, carries)
+        require(checked_tree == tree, 'The group tree differs from the compared tree')
+        require_group_archive(comparison, group_archive)
+        proof = {'startup_archives': verified} if verified else {}
+        if group_archive is not None:
+            proof['group_startup_archive'] = group_archive
+        return proof or None
 
 
 def verify(settings, folder, item, release):

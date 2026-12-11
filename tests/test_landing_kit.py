@@ -776,7 +776,7 @@ class Carry(Seat):
             "source = hashlib.sha256(b''.join(p.read_bytes() for p in sorted(web.glob('*.mjs')))).hexdigest()\n"
             "content = gzip.compress(json.dumps({'source': source}).encode(), mtime=0)\n"
             "if '--check' in sys.argv:\n"
-            f"    assert {good_bundle!r} and archive.read_bytes() == content, 'fixture bundle check failed'\n"
+            f"    assert {good_bundle!r} and gzip.decompress(archive.read_bytes()) == gzip.decompress(content), 'fixture bundle check failed'\n"
             "else:\n"
             "    archive.write_bytes(content)\n")
         git(repo, 'add', '.')
@@ -978,6 +978,131 @@ class Carry(Seat):
             evidence.write_text(json.dumps(packet))
             with self.assertRaisesRegex(Refused, 'saved group comparison no longer matches'):
                 check_approved_tree(repo, folder, group, rows, group['source'], None, None)
+
+
+
+    def test_group_regenerates_the_only_conflict_and_verifies_publication(self):
+        from tools.landing import release_group
+        from tools.landing.verify_published_release import check_approved_tree
+
+        self.archive_conflict()
+        repo = self.root / 'work'
+        web = repo / 'web'
+        archive = web / 'startup-modules.json.gz'
+        sources = []
+        with patch.dict(os.environ, PATH=self.env['PATH']):
+            for number, branch in ((1300, 'page-a'), (1301, 'page-b')):
+                git(repo, 'switch', '-qc', branch, self.live)
+                (web / f'{branch}.mjs').write_text(f'export const page = {number};\n')
+                subprocess.run(['node', 'bundle.mjs'], cwd=repo / 'tools/web-bundle', check=True)
+                git(repo, 'add', 'web')
+                git(repo, 'commit', '-qm', branch)
+                carry = git(repo, 'rev-parse', 'HEAD')
+                sources.append({'number': number, 'base': self.live, 'carry': carry, 'frozen_head': carry,
+                                'piece_id': f'p-{branch}'})
+            first, second = [source['carry'] for source in sources]
+            group_repo = self.root / 'group-candidate'
+            git(repo, 'worktree', 'add', '-qb', 'group', str(group_repo), first)
+            repo = group_repo
+            web = repo / 'web'
+            archive = web / 'startup-modules.json.gz'
+            merge = subprocess.run(['git', '-C', str(repo), 'merge', '--no-commit', second], capture_output=True)
+            self.assertEqual(merge.returncode, 1, merge.stdout + merge.stderr)
+            self.assertEqual(git(repo, 'diff', '--name-only', '--diff-filter=U'), 'web/startup-modules.json.gz')
+            prepare = [sys.executable, '-I', str(self.kit / 'startup_archive_carry.py'), 'prepare-group']
+            staged = subprocess.run(prepare + [first, second, self.live], cwd=repo, capture_output=True, text=True)
+            self.assertEqual(staged.returncode, 0, staged.stderr)
+            self.assertEqual(git(repo, 'diff', '--name-only', '--diff-filter=U'), '')
+            git(repo, 'commit', '-qm', 'Group both carries')
+            candidate = git(repo, 'rev-parse', 'HEAD')
+            tree = git(repo, 'rev-parse', 'HEAD^{tree}')
+            got_tree, proof = release_group.verify_carry(repo, candidate, self.live, sources)
+            self.assertEqual(got_tree, tree)
+            prepared = json.loads(staged.stdout)
+            self.assertEqual(prepared.pop('base'), self.live)
+            self.assertEqual(proof, dict(prepared, base_commit=self.live, candidate_commit=candidate, tree=tree))
+            items = [source['number'] for source in sources]
+            pieces = [source['piece_id'] for source in sources]
+            folder = self.landing.with_name('1300-1301-land')
+            folder.mkdir()
+            spec = dict(kind='ordinary', items=items, source_piece_ids=pieces, base=self.live,
+                        source=candidate, tree=tree, wt=str(repo))
+            (folder / 'SPEC.json').write_text(json.dumps(spec))
+            live = self.root / 'group-live'
+            git(repo, 'worktree', 'add', '-q', '--detach', str(live), self.live)
+            settings = {'work': str(folder.parent), 'live': str(live)}
+            receipts = folder / 'comparison'
+            receipts.mkdir()
+            passed = dict(status='passed', reason=None, started_ms=100, finished_ms=200)
+            with patch.object(release_group.config, 'load', return_value=settings), \
+                    patch.object(release_group, 'Recorder') as recorder, \
+                    patch.object(release_group, 'current_options', return_value={'revision': 1}), \
+                    patch.object(release_group, 'run_suite', return_value=(passed, 'node-digest')) as suite:
+                recorder.return_value.path_state.side_effect = [
+                    {'release_group_source': source} for source in sources]
+                release_group.compare(folder, receipts, 500)
+                suite.assert_called_once_with(folder, receipts, repo, live)
+                _, command_args, _ = recorder.return_value.group.call_args.args
+            digest = command_args['comparison_sha256']
+            comparison = json.loads((folder / f'GROUP-COMPARISON-{digest}.json').read_text())
+            self.assertEqual(comparison['group_startup_archive'], proof)
+            offer = dict(status='ready', plan_revision=2, message_id='m-group', items=items, source_piece_ids=pieces,
+                         base=self.live, head=candidate, comparison_sha256=digest)
+            options = dict(revision=2, selected_offer=offer,
+                           selected=dict(option='group', status='ready', group=dict(sources=sources,
+                                                                                 comparison_sha256=digest)))
+            self.assertEqual(release_group.checked_group(folder, spec, options, require_message=True),
+                             (offer, comparison))
+
+            packet = folder / 'GROUP-PREMERGE.json'
+            rows = [{'item': source['number'], 'approved_head': source['frozen_head']} for source in sources]
+            packet.write_text(json.dumps(dict(offer=offer, comparison=comparison)))
+            self.assertEqual(check_approved_tree(repo, folder, spec, rows, candidate, None, None),
+                             {'group_startup_archive': proof})
+            missing = {key: value for key, value in comparison.items() if key != 'group_startup_archive'}
+            reordered = dict(comparison, group_startup_archive=dict(proof, carries=[second, first]))
+            for changed in (missing, reordered):
+                changed_digest = hashlib.sha256(release_group._json_bytes(changed)).hexdigest()
+                packet.write_text(json.dumps(dict(offer=dict(offer, comparison_sha256=changed_digest),
+                                                  comparison=changed)))
+                with self.assertRaisesRegex(release_group.Refused, 'does not bind the checked startup archive'):
+                    check_approved_tree(repo, folder, spec, rows, candidate, None, None)
+
+            def repack(data):
+                archive.write_bytes(data)
+                git(repo, 'add', 'web/startup-modules.json.gz')
+                changed_tree = git(repo, 'write-tree')
+                return git(repo, 'commit-tree', changed_tree, '-p', first, '-p', second, '-m', 'Repacked archive')
+
+            original = archive.read_bytes()
+            different_header = bytearray(original)
+            different_header[4] ^= 1
+            repacked = repack(different_header)
+            _, repacked_proof = release_group.verify_carry(repo, repacked, self.live, sources)
+            self.assertEqual(repacked_proof['modules_sha256'], proof['modules_sha256'])
+            self.assertEqual(repacked_proof['archive_sha256'], hashlib.sha256(different_header).hexdigest())
+            self.assertNotEqual(repacked_proof['archive_sha256'], proof['archive_sha256'])
+            with self.assertRaisesRegex(release_group.Refused, 'does not bind the checked startup archive'):
+                release_group.require_group_archive(comparison, repacked_proof)
+
+            wrong_payload = dict(json.loads(gzip.decompress(original)), unexpected='Different startup output')
+            altered = repack(gzip.compress(json.dumps(wrong_payload).encode(), mtime=0))
+            with self.assertRaisesRegex(release_group.Refused, 'fixture bundle check failed'):
+                release_group.verify_carry(repo, altered, self.live, sources)
+            git(repo, 'restore', '--staged', '--worktree', 'web/startup-modules.json.gz')
+
+            conflicting = []
+            for carry in sources:
+                git(repo, 'switch', '-q', '--detach', carry['carry'])
+                (web / 'app.mjs').write_text(f'export const incompatible = {carry["number"]};\n')
+                git(repo, 'add', 'web/app.mjs')
+                git(repo, 'commit', '-qm', 'Conflicting source edit')
+                head = git(repo, 'rev-parse', 'HEAD')
+                conflicting.append(dict(carry, carry=head, frozen_head=head))
+            left, right = [source['carry'] for source in conflicting]
+            refused = git(repo, 'commit-tree', tree, '-p', left, '-p', right, '-m', 'Conflicting group')
+            with self.assertRaisesRegex(release_group.Refused, 'not the sole conflict'):
+                release_group.verify_carry(repo, refused, self.live, conflicting)
 
 
 class Execution(Seat):

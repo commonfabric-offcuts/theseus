@@ -84,7 +84,7 @@ class LandingPathReadingCase(unittest.TestCase):
 
                 with patch.object(release_group, "_head", side_effect=heads.__getitem__), \
                         patch.object(release_group, "inside_admission", return_value=False), \
-                        patch.object(release_group, "verify_carry", return_value=spec["tree"]), \
+                        patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)), \
                         patch.object(release_group, "Recorder", return_value=recorder), \
                         patch.object(release_group.config, "load", return_value=settings), \
                         patch.object(release_group, "current_options", return_value={"revision": 7}), \
@@ -175,7 +175,7 @@ class LandingPathReadingCase(unittest.TestCase):
             first, second = [source["carry"] for source in sources]
             tree = git("merge-tree", "--write-tree", first, second)
             candidate = git("commit-tree", tree, "-p", first, "-p", second, "-m", "Group")
-            self.assertEqual(release_group.verify_carry(repo, candidate, base, sources), tree)
+            self.assertEqual(release_group.verify_carry(repo, candidate, base, sources), (tree, None))
             with self.assertRaisesRegex(release_group.Refused, "parents, in order"):
                 release_group.verify_carry(repo, candidate, base, sources[::-1])
             altered = git("commit-tree", second + "^{tree}", "-p", first, "-p", second, "-m", "Omit first")
@@ -199,7 +199,7 @@ class LandingPathReadingCase(unittest.TestCase):
             selected = {"option": "group", "status": "ready",
                         "group": {"comparison_sha256": digest, "sources": sources}}
             options = {"revision": 9, "selected": selected, "selected_offer": offer}
-            with patch.object(release_group, "verify_carry", return_value=spec["tree"]) as verify:
+            with patch.object(release_group, "verify_carry", return_value=(spec["tree"], None)) as verify:
                 self.assertEqual(release_group.checked_group(folder, spec, options, require_message=True),
                                  (dict(offer, comparison_sha256=digest), comparison))
                 verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
@@ -284,7 +284,7 @@ class LandingPathReadingCase(unittest.TestCase):
                       "topic": {"id": "t-group"}, "landing_offer": dict(offer, merge_commit=merge)}
             recorder = Mock(settings={"workspace": "w"})
             recorder.view.return_value = {"item": {"piece": record, "stage": {"stage_id": "checks"}}}
-            with patch.object(release_group, "verify_carry") as verify:
+            with patch.object(release_group, "verify_carry", return_value=(tree, None)) as verify:
                 self.assertEqual(release_group.resumed_group(folder, spec, recorder, merge), (offer, comparison))
                 verify.assert_called_once_with(folder, CANDIDATE, BASE, sources)
             recorder.view.assert_called_once_with("pipeline_item", {"workspace_id": "w", "number": 4})
