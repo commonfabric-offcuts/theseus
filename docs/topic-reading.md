@@ -678,6 +678,12 @@ fits alongside the cards and editor. They omit the array when it would exceed
 the response budget. An empty array means there are no counted roots. The
 existing attention refresh and dossier counts read include the complete array.
 
+In this document, the desktop For you count and phone chip omit a dismissed
+dossier while its current waiting root and cover revision both match the
+dismissal. A cover revision change returns the wait to both counts. An omitted
+array leaves the projection pending for a delayed count refresh and preserves
+a complete array already read at the same commit.
+
 `topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,

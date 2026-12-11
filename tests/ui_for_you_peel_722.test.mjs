@@ -159,6 +159,39 @@ test('a popped-out row still counts and brings its existing window forward', asy
   env.fy.dispose();
 });
 
+test('an earlier For you response cannot restore a locally dismissed row', async () => {
+  const items = sampleItems();
+  const env = makeEnv(items);
+  try {
+    await env.fy.load();
+    const response = Promise.withResolvers();
+    env.setRead(() => response.promise);
+    const prior = env.fy.load();
+    const pendingTimers = new Set(env.timers.keys());
+    await env.fy.rows.get('r2').element.querySelector('.for-you-dismiss').onclick();
+    await new Promise(resolve => setImmediate(resolve));
+    for (let phase = 0; phase < 2; phase++) {
+      const [id, timer] = [...env.timers].find(([key, value]) => !pendingTimers.has(key) && value.ms === 0);
+      env.timers.delete(id);
+      timer.fn();
+    }
+    assert.equal(env.fy.rows.has('r2'), false);
+
+    response.resolve({ count: 2, next_cursor: null, items });
+    await prior;
+    assert.equal(env.fy.rows.has('r2'), false);
+    assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+
+    env.setRead(async options => {
+      assert.equal(options.dismissed.r2, 1);
+      return { count: 2, next_cursor: null, items: [items[0], { ...items[1], cover_revision: 2 }] };
+    });
+    await env.fy.load();
+    assert.equal(env.fy.rows.has('r2'), true);
+    assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  } finally { env.fy.dispose(); }
+});
+
 test('raising a popped-out wait respects the sheet close guard', async () => {
   const env = makeEnv(sampleItems());
   try {

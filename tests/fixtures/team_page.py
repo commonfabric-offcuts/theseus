@@ -499,6 +499,37 @@ def main():
                         {"payload": release_card(commit="%040x" % 9, state="live")},
                         {"message_id": card}, {"message_revision": 1}))
                     answer = {"root": root, "card": card, "release_topic": notes, "delivery_link": delivery_link}
+                elif request["method"] == "dismissed-wait-header":
+                    now = int(time.time() * 1000)
+                    preview = case.post("Review the older design", ms=now, actor="agent-a",
+                                        divergence_reason="The design is its own dossier.")
+                    cover = case.store.view("owner", "dossier_cover", {"message_id": preview})
+                    case.committed(case.command("stack.cover", {
+                        "payload": {"kind": "preview", "message_id": preview, "text": "Review the older design"},
+                    }, {"message_id": preview}, {"cover_revision": cover["cover_revision"]}, actor="owner"))
+                    for index in range(42):
+                        case.post("A separate note %d" % index, ms=now + index + 1, actor="agent-a",
+                                  divergence_reason="A distinct fixture note above the older wait.")
+                    asks = {}
+                    for offset, name in enumerate(("popped", "checking", "opened"), 43):
+                        words = "Review the %s question" % name
+                        asks[name] = case.post(words, ms=now + offset, actor="agent-a", intent="ask",
+                                               addressees=["owner"], divergence_reason="A separate fixture question.",
+                                               ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                                   "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
+                                                   "default": "Later", "reason": None,
+                                               }]})
+                    args = {"topic_id": "t1"}
+                    page = case.store.view("owner", "topic_open_dossiers", args)
+                    assert len(page["items"]) == 40 and all(row["root_id"] != preview for row in page["items"])
+                    more = case.store.view("owner", "topic_open_dossiers", dict(args, cursor=page["next_cursor"]))
+                    assert preview in [row["root_id"] for row in more["items"]]
+                    answer = {"preview": preview, **asks}
+                elif request["method"] == "dismissed-wait-revise":
+                    root = request["root"]
+                    previous = case.store.view("owner", "dossier_cover", {"message_id": root})
+                    answer = case.committed(case.command("stack.cover", {"stands": "The older design has changed."},
+                        {"message_id": root}, {"cover_revision": previous["cover_revision"]}, actor="owner"))
                 elif request["method"] == "for-you-topic-header":
                     elsewhere = "t-for-you-elsewhere"
                     case.topic(elsewhere, "Other work")
