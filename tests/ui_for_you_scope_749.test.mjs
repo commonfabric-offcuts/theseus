@@ -99,7 +99,7 @@ test('switching from an outcome to Everywhere discards the old cursor and late p
 });
 
 test('the phone sheet keeps its retained reply visible when its outcome has no waits', () => {
-  const element = { hidden: false, querySelector: () => ({}) };
+  const element = { hidden: false, hasAttribute: () => false, querySelector: () => ({}) };
   const draft = { item: { root_id: 'waiting-root' }, element, superseded: true };
   const panel = Object.assign(Object.create(ForYouWindow.prototype), {
     rows: new Map([['waiting-root', draft]]),
@@ -113,6 +113,7 @@ test('the phone sheet keeps its retained reply visible when its outcome has no w
     list: { children: [element] },
     showsRow: () => true,
     onDesktopOutcome: () => false,
+    isPoppedOut: () => false,
   });
 
   panel.paintRows(null, [], 0);

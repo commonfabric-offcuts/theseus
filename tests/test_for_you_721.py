@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+from aim_next import owner_wait_notices
 from aim_next import store as storage
-from aim_next.contract import LIMITS
+from aim_next.contract import LIMITS, _json
 from reader_fixture import ReaderCase
 from test_pipeline_steering import PipelineCase
 
@@ -75,6 +77,195 @@ class ForYouCase(ReaderCase):
 
     def check_ask(self, ask, **kwargs):
         return self.command("for_you.check", target={"ask_id": ask}, **kwargs)
+
+    def test_topic_attention_includes_waiting_roots_beyond_the_open_dossier_page(self):
+        args = {"topic_id": "t1"}
+        oldest = self.ask("Review the oldest question")
+        first_revision = self.store.view("owner", "dossier_cover", {"message_id": oldest})["cover_revision"]
+        self.cover(oldest, stands="The oldest question still needs an answer")
+        current_revision = self.store.view("owner", "dossier_cover", {"message_id": oldest})["cover_revision"]
+        self.assertGreater(current_revision, first_revision)
+        others = {self.ask("Question %d" % index) for index in range(42)}
+        self.participation("other-reader", True)
+        other_reader_wait = self.ask("For a different reader", recipient="other-reader")
+
+        first_page = self.store.view("owner", "topic_open_dossiers", args)
+        self.assertNotIn(oldest, {row["root_id"] for row in first_page["items"]})
+        self.assertIsNotNone(first_page["next_cursor"])
+        second_page = self.store.view("owner", "topic_open_dossiers",
+                                      {**args, "cursor": first_page["next_cursor"]})
+        self.assertIn(oldest, {row["root_id"] for row in second_page["items"]})
+
+        opening = self.store.view("owner", "topic_opening", args)
+        self.assertTrue(opening["feed"]["items"])
+        current = opening["feed"]["counts"]
+        refreshed = self.store.view("owner", "topic_unread", {**args, "agent_attention": True})["agent_attention"]
+        counted = self.store.view("owner", "topic_dossier_counts", args)["counts"]
+        for attention in (current, refreshed, counted):
+            roots = attention["waiting_roots"]
+            self.assertEqual(len(roots), 43)
+            self.assertEqual({row["root_id"] for row in roots}, others | {oldest})
+            self.assertIn({"root_id": oldest, "cover_revision": current_revision}, roots)
+            self.assertEqual(attention["wait_counts"], {"questions": 43, "to_accept": 0})
+        self.assertEqual(current["waiting_roots"], refreshed["waiting_roots"])
+        other_reader = self.store.view("other-reader", "topic_dossier_counts", args)["counts"]
+        self.assertEqual([row["root_id"] for row in other_reader["waiting_roots"]], [other_reader_wait])
+
+    def test_waiting_root_revisions_use_one_query_for_all_counted_roots(self):
+        def projection():
+            statements = []
+            with closing(storage._connect(self.path)[0]) as db:
+                db.set_trace_callback(statements.append)
+                result = self.store._topic_agent_attention(db, "owner", "t1")
+            cover_reads = [sql for sql in statements if "SELECT max(revision) FROM message_acts" in sql]
+            return result["waiting_roots"], cover_reads
+
+        self.assertEqual(projection(), ([], []))
+        self.participation("other-reader", True)
+        bare = self.post("A question without a cover", actor="other-reader", intent="ask", addressees=["owner"])
+        self.assertEqual(projection()[0], [{"root_id": bare, "cover_revision": 0}])
+        newer = [self.ask("Review question %d" % index) for index in range(6)]
+        roots, reads = projection()
+        self.assertEqual({entry["root_id"] for entry in roots}, {bare, *newer})
+        self.assertEqual(len(reads), 1, reads)
+        self.assertTrue(all(root in reads[0] for root in (bare, *newer)))
+
+    def test_oversized_waiting_roots_leave_the_first_cards_and_draft_in_the_opening(self):
+        args = {"topic_id": "t1"}
+        for number in range(12):
+            self.post("Existing dossier %d. " % number + "Details " * 140)
+        opening = self.store.view("owner", "topic_opening", args)
+        original_page = self.store.view("owner", "topic_dossiers", args)
+        draft = self.command("draft.save", {**args, "source_ref": {"kind": "topic", "id": "t1"},
+                             "generation": "large-wait-topic", "body": "Keep my topic draft",
+                             "attachments": [], "quotes": [], "addressees": []},
+                             target={"draft_id": "topic-draft"}, expected={"draft_revision": 0})
+        self.committed(draft)
+        roots = ["m-%032x" % number for number in range(1850)]
+        counted = [({"message_id": root}, {}, "questions") for root in roots]
+        with patch.object(self.store, "_counted_waiting_dossiers", return_value=counted):
+            populated = self.store.view("owner", "topic_opening", args)
+            page = self.store.view("owner", "topic_dossiers", args)
+            refreshed = self.store.view("owner", "topic_unread", {**args, "agent_attention": True})
+            counts = self.store.view("owner", "topic_dossier_counts", args)["counts"]
+
+        self.assertNotIn("error", populated, populated.get("error"))
+        self.assertEqual(populated["editor"]["draft"]["body"], "Keep my topic draft")
+        for answer in (populated, page):
+            self.assertLessEqual(len(_json(answer).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+        for feed, previous in ((populated["feed"], opening["feed"]), (page, original_page)):
+            self.assertEqual(feed["dossiers"], previous["dossiers"])
+            self.assertEqual(feed["next_cursor"], previous["next_cursor"])
+            self.assertEqual([item["id"] for item in feed["items"]],
+                             [item["id"] for item in previous["items"]])
+            self.assertNotIn("waiting_roots", feed["counts"])
+            self.assertEqual(feed["counts"]["wait_counts"], {"questions": 1850, "to_accept": 0})
+        for attention in (refreshed["agent_attention"], counts):
+            self.assertEqual([row["root_id"] for row in attention["waiting_roots"]], roots)
+            self.assertEqual(attention["wait_counts"], {"questions": 1850, "to_accept": 0})
+
+    def test_unconfirmed_ask_leaves_the_wait_counts_and_confirmed_ask_returns(self):
+        ask = self.ask("Choose the review date")
+
+        def view(name, **args):
+            result = self.store.view("owner", name, args)
+            self.assertNotIn("error", result, result)
+            return result
+
+        def assert_counts(active):
+            expected = {"questions": int(active), "to_accept": 0}
+            counts = view("topic_dossier_counts", topic_id="t1")["counts"]
+            with self.subTest(surface="header", active=active):
+                self.assertEqual(counts["wait_counts"], expected)
+                self.assertEqual(set(counts["waiting_by_author"]), {"agent-a"} if active else set())
+                cover = view("dossier_cover", message_id=ask)
+                self.assertEqual(counts["waiting_roots"],
+                                 [{"root_id": ask, "cover_revision": cover["cover_revision"]}] if active else [])
+            topics = view("workspace_topics", workspace_id="w1")["items"]
+            outcome_counts = view("workspace_counts", workspace_ids=["w1"])["items"]
+            with self.subTest(surface="outline", active=active):
+                self.assertEqual(next(row for row in topics if row["id"] == "t1")["wait_counts"], expected)
+                self.assertEqual(outcome_counts[0]["wait_counts"], expected)
+            oldest = view("outcome_light", workspace_id="w1", oldest_wait=True)["oldest_wait"]
+            with self.subTest(surface="oldest wait", active=active):
+                self.assertEqual(oldest and oldest["message_id"], ask if active else None)
+            with closing(storage._connect(self.path)[0]) as db:
+                sent_ms, = db.execute("SELECT sent_ms FROM messages WHERE id=?", (ask,)).fetchone()
+                older = list(owner_wait_notices._old_waits(self.store, db, "owner", "w1", sent_ms + 1))
+            with self.subTest(surface="owner notice", active=active):
+                self.assertEqual([message for _, _, message, _ in older], [ask] if active else [])
+            for scope in ({"topic_id": "t1"}, {"workspace_waits": True}):
+                team = view("workspace_team", workspace_id="w1", **scope)["waiting_on_you"]
+                with self.subTest(surface="Team", scope=scope, active=active):
+                    self.assertEqual(set(team), {"agent-a"} if active else set())
+                    if active:
+                        self.assertEqual(team["agent-a"]["count"], 1)
+            for wait_cards in (False, True):
+                waiting = view("workspace_team_agent_dossiers", workspace_id="w1", topic_id="t1",
+                               actor_id="agent-a", wait_cards=wait_cards)["waiting"]
+                with self.subTest(surface="Team agent", wait_cards=wait_cards, active=active):
+                    self.assertEqual(waiting["count"], int(active))
+
+        assert_counts(True)
+        checked = self.committed(self.check_ask(ask))
+        assert_counts(False)
+        page = self.for_you()
+        self.assertEqual(page["count"], 0)
+        self.assertEqual([row["ask_id"] for row in page["checking"]], [ask])
+        self.assertEqual(self.committed(self.check_ask(ask)), dict(checked, changed=False))
+        question = self.store.view("owner", "source", {"kind": "message", "id": ask})["question"]
+        self.assertEqual(question["waiting_on"], ["owner"])
+        self.post("Yes, please answer", reply_to=checked["question_id"], intent="tell", addressees=["owner"])
+        assert_counts(True)
+
+        second = self.ask("Review the revised draft")
+        self.committed(self.check_ask(second))
+        self.assertEqual(view("topic_dossier_counts", topic_id="t1")["counts"]["wait_counts"]["questions"], 1)
+        self.committed(self.command("for_you.uncheck", target={"ask_id": second}))
+        self.assertEqual(view("topic_dossier_counts", topic_id="t1")["counts"]["wait_counts"]["questions"], 2)
+
+    def test_checked_ask_does_not_hide_the_other_authors_preview_in_its_dossier(self):
+        root, preview = self.preview("Design review", "Preview for review")
+        ask = self.ask("Choose the review date", root=root, author="agent-b")
+
+        def counts():
+            return self.store.view("owner", "topic_dossier_counts", {"topic_id": "t1"})["counts"]
+
+        self.assertEqual(counts()["wait_counts"], {"questions": 1, "to_accept": 0})
+        checked = self.committed(self.check_ask(ask))
+        current = counts()
+        self.assertEqual(current["wait_counts"], {"questions": 0, "to_accept": 1})
+        cover = self.store.view("owner", "dossier_cover", {"message_id": root})
+        self.assertEqual(current["waiting_roots"], [{"root_id": root, "cover_revision": cover["cover_revision"]}])
+        self.assertEqual(set(current["waiting_by_author"]), {"agent-a"})
+        self.assertEqual(current["waiting_by_author"]["agent-a"]["first_message_id"], preview)
+        self.assertEqual([item["root_id"] for item in self.for_you()["items"]], [root])
+        self.post("Yes, please answer", actor="agent-b", reply_to=checked["question_id"],
+                  intent="tell", addressees=["owner"])
+        current = counts()
+        self.assertEqual(current["wait_counts"], {"questions": 1, "to_accept": 0})
+        self.assertEqual(set(current["waiting_by_author"]), {"agent-a", "agent-b"})
+
+    def test_pull_back_invalidates_count_projections_for_the_reader(self):
+        ask = self.ask("Choose the review date")
+        checked = self.committed(self.check_ask(ask))
+        reader = {"kind": "actor", "id": "owner"}
+        topic = {"kind": "topic", "id": "t1"}
+
+        def changes(scope, **args):
+            return self.store.view("owner", "changes", {"scope": scope, **args})
+
+        personal = changes(reader)["checkpoint"]
+        shared = changes(topic)["checkpoint"]
+        target = {"ask_id": ask}
+        expected = {"checking_question_id": checked["question_id"]}
+        self.committed(self.command("for_you.uncheck", target=target, expected=expected))
+        after = changes(reader, cursor=personal)
+        self.assertEqual([(row["resource_kind"], row["resource_id"]) for row in after["items"]],
+                         [("source_cover", "t1")])
+        self.assertEqual(changes(topic, cursor=shared)["items"], [])
+        self.committed(self.command("for_you.uncheck", target=target, expected=expected))
+        self.assertEqual(changes(reader, cursor=after["checkpoint"])["items"], [])
 
     def test_check_posts_once_and_pull_back_restores_the_open_ask(self):
         ask = self.ask("Choose the review date")
