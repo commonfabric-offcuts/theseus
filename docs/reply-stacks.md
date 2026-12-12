@@ -11,6 +11,9 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+The clear space from one dossier's folder edge to the next dossier's tab is
+3.5 rem (56 px at the default text size) in the desktop and phone feed.
+
 Up and Down visit each dossier header as well as its visible messages. In
 the fully expanded state the header is a separate stop before the original
 message; at latest plus unread the compact header already serves as that stop.
