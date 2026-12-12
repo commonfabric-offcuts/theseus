@@ -2045,7 +2045,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 /* The preview uses any spare space without affecting when the footer wraps. */
 .cover-window-excerpt{flex:1 1 0;contain:inline-size}
 .cover-window-open{flex:none;margin-inline-start:auto;white-space:nowrap}
-.message-window-actions>:is(.cover-refresh,.message-window-refresh)[hidden]{display:none}
+.message-window-actions>:is(.cover-refresh,.message-window-update-control)[hidden]{display:none}
 .message-window-actions .cover-refresh-glyph{
   display:inline-grid;place-items:center;box-sizing:border-box;width:28px;height:28px;min-height:28px;white-space:nowrap
 }

@@ -147,7 +147,7 @@ export function coverUpdateMenuItem(doc, cover) {
   return request && { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state };
 }
 
-export function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = 'message') {
+function windowUpdateState({ refresh, pending, busy }, nameOf, writer, field = 'message') {
   if (pending || busy) {
     const recipient = (pending && refresh?.recipient) || writer;
     const name = recipient ? nameOf(recipient) : 'the writer';
@@ -168,14 +168,8 @@ function activity(doc, target, context, existing = null) {
   }
   let drawn = null, windowTimer;
   const host = doc.createElement('span');
-  host.className = isCover ? 'cover-refresh' : inWindow ? 'message-window-refresh' : 'message-update';
+  host.className = isCover ? 'cover-refresh' : inWindow ? 'message-window-update-control' : 'message-update';
   host.dataset.coverRefresh = request.key;
-  const createStatus = () => {
-    const status = doc.createElement('span');
-    status.className = 'cover-refresh-status';
-    status.setAttribute('role', 'status');
-    return status;
-  };
   const draw = () => {
     const state = request.state();
     const { refresh, pending, busy, error } = state;
@@ -220,7 +214,11 @@ function activity(doc, target, context, existing = null) {
         if (!disabled) await request.send();
       };
     }
-    const status = windowStatus ?? createStatus();
+    const status = windowStatus ?? doc.createElement('span');
+    if (!windowStatus) {
+      status.className = 'cover-refresh-status';
+      status.setAttribute('role', 'status');
+    }
     const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;
     if (status.textContent !== statusText) status.textContent = statusText;
     const focused = host.contains(doc.activeElement);
@@ -272,7 +270,10 @@ const refreshGlyph = 'refresh';
 export function updateMenuItem(doc, item, context) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
   const request = refreshRequest(doc, messageTarget(item));
-  return request ? { label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state } : null;
+  return request ? {
+    label: 'Ask for update', glyph: refreshGlyph, act: request.send, state: request.state,
+    windowState: state => windowUpdateState(state, context.nameOf, item.author_id ?? item.author),
+  } : null;
 }
 export function messageUpdateActivity(doc, item, context, existing = null) {
   if (!mayAskForUpdate(item, context.viewer) && !item.acts?.message_refresh?.request_id) return null;

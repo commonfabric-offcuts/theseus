@@ -34,7 +34,6 @@ import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, 
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
-import { windowUpdateState } from './cover-refresh.mjs';
 import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
 import { drawnRevision, hasTextDisplayRules } from './message-format.mjs';
@@ -481,7 +480,7 @@ export class MessageMenu {
     if (choice) {
       const state = choice.state();
       const inside = card.closest('.message-window');
-      const windowState = inside && windowUpdateState(state, this.nameOf, item.author_id ?? item.author);
+      const windowState = inside && choice.windowState?.(state);
       if (this.updateUntil !== windowState?.until) {
         const view = this.doc.defaultView;
         if (this.updateTimer !== undefined) view.clearTimeout(this.updateTimer);
@@ -728,7 +727,7 @@ export class MessageMenu {
       const choice = this.updateChoice?.(item, card);
       if (!choice || this.barless(entry)) return;
       const state = choice.state();
-      const windowState = card.closest('.message-window') && windowUpdateState(state, this.nameOf, item.author_id ?? item.author);
+      const windowState = card.closest('.message-window') && choice.windowState?.(state);
       if (state.pending || state.busy || windowState?.until) return;
       this.acted(item.id);
       const sent = choice.act();
