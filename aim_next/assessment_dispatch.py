@@ -16,7 +16,7 @@ import sys
 import time
 
 from . import broker_routes, codex_host, reply_passages
-from .assessments import RECOMMENDATIONS
+from .assessments import RECOMMENDATIONS, REPORT_OPTIONS
 from .contract import _json
 from .profile import load_profile, ProfileError
 from .store import StoreError
@@ -33,14 +33,16 @@ class ReportRefused(DispatchError):
 
 REPORT_SCHEMA = {'type':'object', 'additionalProperties':False,
     'required':['body','recommendation','evidence_message_ids','next_checkpoint'], 'properties':{
-        'body':{'type':'string'}, 'recommendation':{'type':'string','enum':sorted(RECOMMENDATIONS)},
+        'body':{'type':'string', 'description':'Over 500 characters, start with one bold sentence ending in punctuation and at most 160 characters.'},
+        'recommendation':{'type':'string','enum':sorted(RECOMMENDATIONS)},
         'evidence_message_ids':{'type':'array','items':{'type':'string'}},
         'next_checkpoint':{'type':'string'},
         'reply_passage':{'type':'object','additionalProperties':False,'required':['source','start','end'],
             'properties':{'source':{'type':'object','additionalProperties':False,'required':['kind','id','revision'],
                 'properties':{'kind':{'type':'string','enum':['message']},'id':{'type':'string'},'revision':{'type':'integer'}}},
                 'start':{'type':'integer'},'end':{'type':'integer'}}},
-        'reply_without_quote':{'type':'string'}}}
+        'reply_without_quote':{'type':'string'},
+        'no_tldr':{'type':'string','description':'Reason to omit the bold summary when one is needed'}}}
 
 
 READ_TOOL = {'type':'function','name':'theseus_read',
@@ -105,10 +107,12 @@ class Core:
                 args['reply_without_quote'] = basis['reason']
             else:
                 args['reply_passage'] = {key:basis[key] for key in ('source','start','end')}
+        if 'report_no_tldr' in record:
+            args['no_tldr'] = record['report_no_tldr']
         if digest(args) != record['report_fingerprint']:
             raise DispatchError('report_body_readback_mismatch')
         return {'status':'reported','assessment_id':record['id'],'thread_id':record['thread_id'],
-                'message_id':record['report_message_id'], 'body':source['body']}
+                'message_id':record['report_message_id'], 'body':source['body'], **record.get('report_advisory', {})}
 
 
 def settings(config):
@@ -211,7 +215,7 @@ def report_from_turn(rpc, thread, turn):
                     report = json.loads(raw)
                 except ValueError as error:
                     raise DispatchError('report_invalid_json') from error
-                if (not isinstance(report,dict) or set(report) - {'reply_passage','reply_without_quote'} != set(REPORT_SCHEMA['required'])
+                if (not isinstance(report,dict) or set(report) - set(REPORT_OPTIONS) != set(REPORT_SCHEMA['required'])
                         or len(set(report) & {'reply_passage','reply_without_quote'}) != 1):
                     raise DispatchError('report_invalid_shape')
                 return report

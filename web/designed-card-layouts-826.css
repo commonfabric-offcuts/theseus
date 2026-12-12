@@ -92,7 +92,6 @@
 .designed-swiss .designed-edition-photo .card-images,
 .designed-swiss .designed-edition-photo .card-image { position: absolute; inset: 0; }
 .designed-swiss .designed-edition-photo img { filter: grayscale(1) contrast(1.95); }
-.designed-card[data-crop=whole] .designed-swiss .designed-edition-photo img { object-position: center; }
 .designed-card[data-crop=headline] .designed-swiss .designed-edition-photo { min-height: 9rem; }
 
 .designed-night {

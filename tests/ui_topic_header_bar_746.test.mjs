@@ -189,7 +189,7 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     }
   }
 
-  let pinCallback;
+  let pinCallback, typeCallback, fontsChanged;
   let phone = false;
   const jumps = [];
   const win = {
@@ -205,6 +205,11 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
       observe() {}
       disconnect() {}
     },
+    MutationObserver: class {
+      constructor(cb) { typeCallback = cb; }
+      observe() {}
+      disconnect() { typeCallback = null; }
+    },
     ResizeObserver: class {
       constructor(cb) { resizeCallback = cb; }
       observe() {}
@@ -215,6 +220,10 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
     defaultView: win,
     activeElement: null,
     documentElement: null,
+    fonts: {
+      addEventListener(event, callback) { if (event === 'loadingdone') fontsChanged = callback; },
+      removeEventListener(event, callback) { if (event === 'loadingdone' && fontsChanged === callback) fontsChanged = null; },
+    },
     createElement: tag => new Node(tag, doc),
     createElementNS: (_ns, tag) => new Node(tag, doc),
     createComment: () => new Node('#comment', doc),
@@ -257,6 +266,8 @@ function makeHeaderHarness({ trayWidth = 400, pillWidth = 60, moreWidth = 64, cl
 
   return {
     bar, doc, win, people, chips, frames, jumps, makeRoster,
+    typeChanged: () => typeCallback?.(),
+    fontsChanged: () => fontsChanged?.(),
     setPhone: value => { phone = value; bar.switchMedia(); },
     firePin: top => pinCallback?.([{ boundingClientRect: { top } }]),
     fireResize: (width = trayWidth) => { bar.tray.clientWidth = width; resizeCallback?.([]); },
@@ -316,6 +327,30 @@ test('overflowing initial open folds from clean ResizeObserver layout and bounds
   assert.equal(h.bar.more.getAttribute('aria-label'), '28 more in this topic');
   assert.equal(h.bar.popupPeople.children.length, 28);
   h.bar.dispose();
+});
+
+test('936 type switches and loaded fonts refit the same-width desktop tray in one frame', () => {
+  const h = makeHeaderHarness({ trayWidth: 200, pillWidth: 60, moreWidth: 64 });
+  const { pills, rows } = h.makeRoster(['one', 'two', 'three', 'four']);
+  h.bar.place(pills, h.chips, rows, {});
+  h.fireResize(200);
+  assert.equal(h.bar.lastFit, 2);
+
+  h.setTypeMode('editorial', 86);
+  h.typeChanged();
+  h.fontsChanged();
+  assert.equal(h.frames.filter(Boolean).length, 1);
+  h.flushFrames();
+  assert.equal(h.bar.lastFit, 1);
+
+  h.setTypeMode('editorial', 64);
+  h.fontsChanged();
+  h.flushFrames();
+  assert.equal(h.bar.lastFit, 2);
+  h.bar.dispose();
+  h.typeChanged();
+  h.fontsChanged();
+  assert.equal(h.frames.filter(Boolean).length, 0);
 });
 
 test('a zero-width tray folds every pill cleanly and stays folded across live updates until widened', () => {

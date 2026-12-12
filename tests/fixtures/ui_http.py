@@ -1685,6 +1685,12 @@ def main():
                             answer = command("draft.save", prefix, {"source_ref": ref, "topic_id": topic_id, "generation": draft["generation"],
                                                                     "body": request["body"]},
                                              {"draft_id": draft["id"]}, {"draft_revision": draft["revision"]}, sender=sender)
+                    elif freshness and request["method"] == "topic_participation":
+                        topic_id = request["topic_id"]
+                        revision = store().view(actor, "topic", {"topic_id": topic_id})["topic"]["version"]
+                        answer = command("participation.set", request["operation_id"],
+                                         {"actor_id": request["member"], "present": request["present"]},
+                                         {"topic_id": topic_id}, {"topic_revision": revision})
                     elif freshness and request["method"] == "topic_state":
                         # The person sets where a topic stands, as the state form does,
                         # after adding any participants it is to wait on.
