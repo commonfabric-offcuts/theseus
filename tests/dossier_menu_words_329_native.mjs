@@ -222,8 +222,14 @@ try {
       [b, trailReply, false],
     ]) {
       const stack = section(dossier);
-      const star = stack.locator(`[data-id="${message.message_id}"] .card-star`);
-      await star.evaluate(button => button.closest('.message-card').focus());
+      const card = stack.locator(`.message-card[data-id="${message.message_id}"]`);
+      if (!await card.isVisible()) {
+        const toggle = stack.locator(':scope > .stack-toggle');
+        await press(toggle);
+      }
+      if (phone) await card.locator('.message-author').tap();
+      else await card.hover();
+      const star = card.locator('.card-star');
       await star.waitFor();
       const receipt = page.waitForResponse(response => {
         const request = response.request();
