@@ -215,12 +215,17 @@ try {
       await name(home).filter({ hasText: /^Home$/ }).waitFor();
 
       record.step = 'closed-card';
-      if (phone) await page.locator('#rail-backdrop').tap({ position: { x: 385, y: 180 } });
-      else await page.mouse.move(900, 250);
+      if (!phone) await page.mouse.move(900, 250);
       const cards = page.locator('.outcome-topic-cards');
       await state({ state: 'done' });
       const cardDone = cards.getByRole('button', { name: 'Done (1)', exact: true });
       await cardDone.waitFor();
+      if (phone) {
+        // The drawer blankets the card grid on a phone. Dismiss it before
+        // the touch assertion, without relying on the exposed backdrop width.
+        await page.keyboard.press('Escape');
+        await page.locator('#rail.open').waitFor({ state: 'hidden' });
+      }
       await act(cardDone);
       await filedCard.waitFor();
       assert.equal(await filedCard.count(), 1);
