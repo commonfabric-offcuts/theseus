@@ -33,8 +33,8 @@ you to change the names before choosing the pill’s Whisper action.
 A saved Whisper stays private while Pencil checks its recipient, and sending
 waits for that check. A visitor who can already read and reply in the topic
 can receive a whisper without joining the topic.
-If adding leading @names turns a pill Whisper into a Tell, choose Tell in
-the Who panel to confirm the public send.
+If leading @names change the audience of a pill Whisper, Pencil shows who
+changed it and waits. Choose **Tell everyone** to confirm a public message.
 
 `message.post` and `draft.save` take `whisper` (true or false, default false)
 beside `body`, `addressees`, `reply_to`, `quotes` and `attachments`; a draft

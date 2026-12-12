@@ -59,7 +59,7 @@ export function leadingNames(body, members, report, onMention) {
     }
     if (!named.includes(member)) {
       named.push(member);
-      onMention?.('@' + word[1].replace(/\.+$/, ''));
+      onMention?.('@' + word[1].replace(/\.+$/, ''), member);
     }
     at = WORD.lastIndex;
   }

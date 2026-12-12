@@ -177,7 +177,6 @@ export class InlineComposer {
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
-      this.clearPillWhisperNotice();
       this.sheetHeight.close();
       this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
@@ -190,6 +189,7 @@ export class InlineComposer {
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
+      this.clearPillWhisperNotice();
       // The native close event can arrive after a recovery landing has
       // already focused its unread card. Leave newer focus where it landed.
       const active = document.activeElement;
@@ -838,16 +838,39 @@ export class InlineComposer {
     this.noticeVersion = (this.noticeVersion ?? 0) + 1;
     showLine(this.$('notice'), what);
   }
-  pillWhisperAddress(editor) {
+  pillWhisperAddress(editor, omit = null) {
     const tokens = [];
-    const named = leadingNames(editor.draft.body, this.members(editor), undefined, token => tokens.push(token));
+    const named = leadingNames(editor.draft.body, this.members(editor), undefined, (token, actor) => {
+      if (actor !== omit) tokens.push(token);
+    });
     return { named, tokens };
   }
-  warnPillWhisperAddress(id, tokens, canConfirmTell = false) {
+  warnPillWhisperAddress(id, tokens) {
     const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(id) ?? id;
-    const wouldWhisper = `This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`;
-    this.notice(wouldWhisper + (canConfirmTell ? ' Choose Tell if everyone in the topic should see this.' : ''));
+    this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
     this.pillWhisperNotice = { mentions, version: this.noticeVersion };
+  }
+  whisperAddressConflict(draft, names) {
+    const recipient = draft.whisper && draft.addressees?.length === 1 ? draft.addressees[0] : null;
+    return recipient && (names.length !== 1 || names[0] !== recipient) ? recipient : null;
+  }
+  confirmPublicTell(editor, recipient) {
+    const mentions = list(this.pillWhisperAddress(editor).tokens);
+    const { named, tokens } = this.pillWhisperAddress(editor, recipient);
+    const extra = list(tokens), label = this.callbacks.actorLabel?.(recipient) ?? recipient;
+    const audience = named.includes(recipient)
+      ? `${extra} ${tokens.length === 1 ? 'makes' : 'make'} this a Tell that everyone in the topic sees.`
+      : `${extra} ${tokens.length === 1 ? 'changes' : 'change'} who would receive this message.`;
+    const words = `${audience} Remove ${extra} to keep whispering ${label}, or choose Tell everyone.`;
+    if (this.pillWhisperNotice?.confirmation === words) return;
+    const confirm = this.field.ownerDocument.createElement('button');
+    confirm.type = 'button';
+    confirm.textContent = 'Tell everyone';
+    confirm.onclick = () => {
+      if (this.editor === editor && this.pillWhisperNotice?.confirmation === words) this.choose('tell');
+    };
+    this.notice([words, confirm]);
+    this.pillWhisperNotice = { mentions, confirmation: words, version: this.noticeVersion };
   }
   clearPillWhisperNotice() {
     if (this.pillWhisperNotice && this.pillWhisperNotice.version === this.noticeVersion) this.notice('');
@@ -959,9 +982,19 @@ export class InlineComposer {
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
-    this.$('send').disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true;
+    const conflict = day ? null : this.whisperAddressConflict(draft, names);
+    const send = this.$('send');
+    send.disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true || Boolean(conflict);
+    if (conflict) {
+      send.querySelector('.send-word').textContent = 'Whisper';
+      this.field.classList.add('whispering');
+      if (!readOnly && (this.sheet?.open || this.bar.state === 'writing')) this.confirmPublicTell(editor, conflict);
+    } else if (this.pillWhisperNotice?.confirmation) {
+      this.clearPillWhisperNotice();
+    }
     if (day) this.paintAgentDayTo(names);
-    if (this.designPicker) this.paintDesign(names, readOnly, draft);
+    if (conflict) this.designPicker?.update(null);
+    else if (this.designPicker) this.paintDesign(names, readOnly, draft);
   }
   paintAgentDayTo(names) {
     const to = this.$('writing-to'), doc = to.ownerDocument;
@@ -1225,9 +1258,9 @@ export class InlineComposer {
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       const names = this.names(editor);
-      const savedWhisper = editor.draft.whisper && editor.draft.addressees.length === 1 ? editor.draft.addressees[0] : null;
-      if (savedWhisper && (names.length !== 1 || names[0] !== savedWhisper)) {
-        this.warnPillWhisperAddress(savedWhisper, this.pillWhisperAddress(editor).tokens, true);
+      const conflict = this.whisperAddressConflict(editor.draft, names);
+      if (conflict) {
+        this.confirmPublicTell(editor, conflict);
         return;
       }
       const design = this.designPicker?.value(editor, this.designRecipients(names));

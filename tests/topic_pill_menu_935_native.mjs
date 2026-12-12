@@ -177,16 +177,21 @@ async function check(device) {
     const multiple = '@carbon @Lin Now tell both people.';
     await writing.fill(multiple);
     await who.filter({ hasText: /^Tell carbon and Lin · everyone here/ }).waitFor();
-    await sheet.locator('#inline-send').click();
-    const tellNotice = sheet.locator('#inline-notice').filter({ hasText: 'Choose Tell if everyone in the topic should see this.' });
+    const tellNotice = sheet.locator('#inline-notice').filter({ hasText: '@Lin makes this a Tell that everyone in the topic sees. Remove @Lin to keep whispering carbon, or choose Tell everyone.' });
     await tellNotice.waitFor();
+    assert.equal(await sheet.locator('#inline-send').isDisabled(), true);
+    assert.equal(await sheet.locator('#inline-send .send-word').textContent(), 'Whisper');
+    assert.equal(await sheet.locator('#inline-design').isVisible(), false);
+    assert.ok(await writing.evaluate(field => field.classList.contains('whispering')));
     await page.screenshot({ path: join(output, 'desktop-confirm-tell.png') });
-    await who.click();
-    const confirmTell = sheet.getByRole('group', { name: 'How this is sent' }).getByRole('button', { name: 'Tell', exact: true });
-    assert.equal(await confirmTell.getAttribute('aria-pressed'), 'true');
-    await confirmTell.click();
+    await writing.fill('@carbon Now tell both people.');
     await tellNotice.waitFor({ state: 'hidden' });
-    await sheet.locator('#inline-who-done').click();
+    await who.filter({ hasText: /^Whisper to carbon · only you two/ }).waitFor();
+    await sheet.locator('#inline-send:enabled').waitFor();
+    await writing.fill(multiple);
+    await tellNotice.waitFor();
+    await tellNotice.getByRole('button', { name: 'Tell everyone', exact: true }).click();
+    await tellNotice.waitFor({ state: 'hidden' });
     const [tellPreparation, tellPublication] = await Promise.all([
       command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
     ]);
