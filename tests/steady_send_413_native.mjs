@@ -690,7 +690,6 @@ async function recordCoverRevisionReplyPageCase(page, topic, { root, first, boun
 async function recordRetentionCase(page, topic, { root, older, latest }) {
   const section = page.locator('#messages > .reply-stack[data-dossier="' + root + '"]');
   const reading = card(page, older.message_id), newest = card(page, latest.message_id);
-  const disclosure = section.locator('.stack-unread-disclosure');
   const recordButton = section.getByRole('button', { name: 'Record', exact: true });
   const width = page.viewportSize().width, height = page.viewportSize().height;
   const press = locator => width === 390 ? locator.tap() : locator.click();
@@ -698,7 +697,6 @@ async function recordRetentionCase(page, topic, { root, older, latest }) {
     await reading.evaluate((node, top) => window.scrollBy(0, node.getBoundingClientRect().top - top), offset);
     await frames(page);
   };
-  await press(disclosure);
   await reading.waitFor({ state: 'visible' });
   assert.notEqual(await reading.getAttribute('data-folded'), 'true');
   await at(275);
@@ -722,9 +720,7 @@ async function recordRetentionCase(page, topic, { root, older, latest }) {
 
   const otherDeviceStar = starred => committed({ method: 'stack_act', kind: 'message.star', sender: facts.actor,
     message_id: older.message_id, operation_id: topic + '-star-' + starred, args: { starred } });
-  const waitStar = starred => page.waitForFunction(({ id, value }) =>
-    document.querySelector('#messages .message-card[data-id="' + id + '"]')?.dataset.starred === value,
-  { id: older.message_id, value: String(starred) });
+  const waitStar = starred => reading.and(page.locator(`[data-starred="${starred}"]`)).waitFor();
   await otherDeviceStar(true);
   await waitStar(true);
   assert.notEqual(await reading.getAttribute('data-folded'), 'true');
