@@ -137,8 +137,10 @@ try {
       const nameEdge = await edgeOf(name);
       assert.ok(nameEdge.hit && nameEdge.belowPaint && nameEdge.height === 44, JSON.stringify(nameEdge));
       await page.touchscreen.tap(nameEdge.x, nameEdge.y);
-      await bar.getByRole('tab', { name: /Agents/, selected: true }).waitFor();
-      await bar.getByRole('tab', { name: 'Feed' }).tap();
+      const sheet = page.locator('#new-message-sheet[open]');
+      await sheet.waitFor();
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
       await bar.getByRole('tab', { name: 'Feed', selected: true }).waitFor();
 
       await page.evaluate(() => window.scrollTo({ top: 1250, behavior: 'instant' }));

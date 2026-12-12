@@ -181,6 +181,11 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-pill-actions" in sys.argv:
+                case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
+                case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
@@ -937,6 +942,9 @@ def main():
                 elif request["method"] == "topic-visitor-sent":
                     body, names, topic = case.sql("SELECT body,addressees,topic_id FROM messages WHERE id=?", (request["message_id"],))[0]
                     answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
+                elif request["method"] == "topic-pill-prepared":
+                    snapshot = case.store.view("owner", "submission", {"submission_id": request["submission_id"]})
+                    answer = {field: snapshot.get(field) for field in ("addressees", "intent")}
                 elif request["method"] == "topic-visitor-membership":
                     revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
                     answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},

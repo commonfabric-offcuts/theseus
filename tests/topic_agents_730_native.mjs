@@ -117,33 +117,24 @@ try {
           const visitorPill = titlePeople.locator('[data-topic-team=relay]');
           await visitorPill.waitFor();
           await press(visitorPill);
-          const litAdd = add.and(page.locator('.team-card-arrival:focus'));
-          await litAdd.waitFor();
-          assert.equal(await card('relay').count(), 0);
-          assert.equal(await page.locator('[data-agent-view]').count(), 0);
-          await assertInView(litAdd);
-          await page.screenshot({ path: join(output, name + '-visitor-arrival.png') });
-          await press(feed);
+          const sheet = page.locator('#new-message-sheet[open]');
+          await sheet.locator('#inline-who-chip').filter({ hasText: /^Ask Relay/ }).waitFor();
+          await page.keyboard.press('Escape');
+          await sheet.waitFor({ state: 'detached' });
           await visitorPill.and(page.locator(':focus')).waitFor();
           const badge = visitorPill.locator('..').locator('button.pill-wait-count');
           await press(badge);
           await page.locator('#messages .waiting-landing:focus').filter({ hasText: 'Would you read the visitor’s note?' }).waitFor();
 
           const namePill = titlePeople.locator('[data-topic-team=agent-a]');
+          await press(toggle);
           if (phone) await press(namePill);
           else await namePill.press('Enter');
-          const litCard = card('agent-a').and(page.locator('.team-card-arrival:focus'));
-          await litCard.waitFor();
-          await assertInView(litCard);
-          await page.screenshot({ path: join(output, name + '-member-arrival.png') });
-          await press(namePill);
-          await litCard.waitFor();
           const cardName = card('agent-a').locator('button[data-team-action=agent]');
           const day = page.locator('[data-agent-view=agent-a]');
-          await press(cardName);
           await day.waitFor();
           await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
-          await cardName.and(page.locator(':focus')).waitFor();
+          await namePill.and(page.locator(':focus')).waitFor();
           if (!phone) {
             const newTab = context.waitForEvent('page');
             await cardName.click({ modifiers: ['Meta'] });
@@ -205,7 +196,6 @@ try {
           await added.waitFor();
           assert.match(await added.textContent(), /In this topic only/);
           assert.equal(commands.filter(command => command.kind === 'workspace.member_set').length, 0);
-          await press(feed);
           const outsideName = titlePeople.getByRole('button', { name: 'Additional agent', exact: true });
           assert.equal(await outsideName.getAttribute('data-topic-team'), null);
           if (phone) await press(outsideName);

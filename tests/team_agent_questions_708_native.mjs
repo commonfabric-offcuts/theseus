@@ -34,7 +34,7 @@ try {
       const waiting = day.locator('section').filter({ has: page.getByRole('heading', { name: /^Waiting on you ·/ }) });
       const card = source => waiting.locator(`[data-wait-source="${source}"]`);
       const openDay = async () => {
-        await press(name);
+        await press(page.getByRole('tab', { name: /^Agents/ }));
         await press(page.locator('.topic-agents-list [data-team-actor=agent-a] button[data-team-action=agent]'));
       };
       const back = async () => {
