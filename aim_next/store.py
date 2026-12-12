@@ -21,7 +21,7 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import initialization
+from . import initialization, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
@@ -735,8 +735,10 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         except AuthorityError as exc:
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable}}
         except sqlite3.OperationalError as exc:
-            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+            if runner_faults.busy(exc):
                 return {"instance_id": self.instance_id, "error": {"code": "DATABASE_BUSY", "message": "Read is temporarily unavailable", "retryable": True}}
+            if exc.__cause__ is not None:
+                raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from exc
             raise StoreError("Storage view could not be read") from exc
         finally:
             if db is not None:

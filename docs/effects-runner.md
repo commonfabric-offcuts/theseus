@@ -289,8 +289,10 @@ The supervisor can also restart after an idle lease-loss exit (75) when Core
 could not record it because of retryable `DATABASE_BUSY`, or after confirmed
 retryable database contention during startup (3). The startup exit can retry
 if Core was busy, recorded the exit, or verified that the process held no
-runner role. Other unrecorded exits stop the supervisor. Each busy retry
-waits 1, 2, 4 seconds and so on up to 60 seconds, subject to the same
+runner role. Other unrecorded exits stop the supervisor. A failure to
+confirm SQLite cleanup or the result of recording an exit stays a storage
+fault even when the SQLite error says the database is locked. Each busy
+retry waits 1, 2, 4 seconds and so on up to 60 seconds, subject to the same
 three-fast-exit limit. An exit for a different reason resets the backoff.
 Before any restart, the supervisor waits for the bound runner guard to be
 free because a broker child of the ended runner may still hold it. The

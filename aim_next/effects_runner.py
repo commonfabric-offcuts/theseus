@@ -175,10 +175,9 @@ class EffectsLoop:
         if isinstance(error,wake_adapter.RouteUnavailable):
             return True
         if type(error) is ProfileError:
-            # Coded wrappers may come from a Store.view result that flattened
-            # failed setup cleanup into busy. Keep all of them conservative.
-            # Storage-stage OSError/ValueError now has its own uncertainty code;
-            # ordinary file/parse failures remain uncoded.
+            # A profile can fail at several steps. Keep coded failures
+            # conservative here, especially during an owned turn. Ordinary
+            # file/parse failures before opening SQLite remain uncoded.
             return error.code is None and not isinstance(error.__cause__,StoreError)
         return False
 
@@ -895,7 +894,7 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         result = dict(status='startup_failed',code='DATABASE_BUSY' if busy else 'STARTUP_REFUSED',reason=reason,
                       retryable=busy and getattr(error,'retryable',False) is True,pause_saved=False,
                       fault=safe_fault(error),
-                      cleanup_confirmed=not (loop is not None and loop.cleanup_uncertain))
+                      cleanup_confirmed=reason != 'STORE_OPEN_UNCONFIRMED' and not (loop is not None and loop.cleanup_uncertain))
     finally:
         if loop is not None and loop.host is not None:
             # Every child is reaped before the guard and watch close.
