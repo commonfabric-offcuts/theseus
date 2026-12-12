@@ -22,11 +22,11 @@ const atTopic = (page, id) => page.waitForURL(url => url.searchParams.get('topic
 
 try {
   const { origin, actor } = await fixture.control({ method: 'ready' });
-  const ids = ['681-rail', '681-outcome', '681-multiple', '681-narrow', '681-phone', '681-plain', '681-command'];
+  const ids = ['681-rail', '681-outcome', '681-multiple', '681-narrow', '681-phone', '681-plain', '681-command', '681-trash'];
   await fixture.control({ method: 'navigation_topics', topics: ids.map(id => ({ id, title: id })) });
-  async function post(topic, words, replyTo = null, joinTopic = false) {
+  async function post(topic, words, replyTo = null, { join = false, read = false } = {}) {
     const result = await fixture.control({ method: 'agent_message', operation_id: topic + '-' + words,
-      sender: other, topic_id: topic, whole_topic: true, join: joinTopic, body: words,
+      sender: other, topic_id: topic, whole_topic: true, join, read, body: words,
       post_args: { addressees: [actor], intent: 'tell', ...(replyTo ? {
         reply_to: replyTo, reply_without_quote: 'A reply in the native fixture',
       } : { divergence_reason: 'A separate dossier for the native fixture' }) },
@@ -35,10 +35,14 @@ try {
     return result.result.message_id;
   }
   const roots = new Map();
-  for (const id of ids) roots.set(id, await post(id, `${id} root`, null, true));
+  for (const id of ids) roots.set(id, await post(id, `${id} root`, null, { join: true, read: id === '681-trash' }));
   await post('681-rail', 'Unread inside the rail dossier', roots.get('681-rail'));
   await post('681-outcome', 'Unread inside the outcome dossier', roots.get('681-outcome'));
   await post('681-multiple', 'Another unread dossier');
+  const trashed = await fixture.control({ method: 'stack_act', kind: 'stack.trash', operation_id: '681-trash-root',
+    sender: actor, message_id: roots.get('681-trash'), args: { trashed: true } });
+  assert.equal(trashed.status, 'committed');
+  await post('681-trash', 'Unread reply in Trash', roots.get('681-trash'));
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 880 }, acceptDownloads: true });
   const page = await context.newPage();
@@ -107,6 +111,14 @@ try {
     await atTopic(page, '681-multiple');
     assert.equal(await page.locator('[data-cross-topic-window]').count(), 0);
 
+    await page.goto(origin + '/?workspace=w1');
+    await ready(page);
+    const trashStart = views.length;
+    await unread(outcomeCard(page, '681-trash')).click({ modifiers: ['Alt'] });
+    await atTopic(page, '681-trash');
+    assert.equal(views.slice(trashStart).some(call => call.name === 'topic_messages' &&
+      call.args?.topic_id === '681-trash' && call.args?.window_snapshot), false);
+
     await page.setViewportSize({ width: 750, height: 850 });
     await page.goto(origin + '/?workspace=w1');
     await ready(page);
@@ -139,7 +151,7 @@ try {
   } finally {
     await phone.close();
   }
-  console.log('PASS repeat rail Option-click, outcome Option+Return, rail dimming, Command-click, plain click, multi-dossier and narrow fallbacks, and phone tap');
+  console.log('PASS repeat rail Option-click, outcome Option+Return, rail dimming, Command-click, plain click, multi-dossier, Trash and narrow fallbacks, and phone tap');
 } finally {
   try { await browser.close(); }
   finally {

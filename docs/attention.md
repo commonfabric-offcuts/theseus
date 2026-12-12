@@ -562,10 +562,11 @@ keeps the answer with the highest `commit_seq` it has seen, from either view.
 
 The desktop unread-window gesture asks `topic_unread` for `window_target: true`.
 It adds `unread_dossier`, with `root_id` and `unread` when all counted
-unread messages belong to one current dossier, or null otherwise. The lookup
-reads the active unread deliveries and marks in batches and stops at a second
-dossier. It runs only on the gesture and returns no message bodies. The
-result uses the same snapshot as `oldest_unread`.
+unread messages belong to one dossier that can open in a window, or null
+otherwise. A dossier in the reader's Trash uses the ordinary unread landing.
+The lookup reads the active unread deliveries and marks in batches and stops
+at a second dossier. It runs only on the gesture and returns no message bodies.
+The result uses the same snapshot as `oldest_unread`.
 
 Finding it does not read the topic. Each delivery keeps its topic, copied from
 its message, and an index on (group, topic, delivery) over the pending ones

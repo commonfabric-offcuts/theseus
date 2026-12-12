@@ -712,7 +712,7 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
 
 
 def single_unread_dossier(db, actor, topic_id, oldest):
-    """Check the reader's unread set without opening the topic or a dossier."""
+    """Find the single windowable dossier without opening it or the topic."""
     if oldest is None:
         return None
     roots = StackRoots(db, actor)
@@ -726,7 +726,16 @@ def single_unread_dossier(db, actor, topic_id, oldest):
         if any(roots.root(mid) != root for mid in ids):
             return None
         seen.update(ids)
-    return {"root_id": root, "unread": len(seen)} if oldest["id"] in seen else None
+    if oldest["id"] not in seen or withheld(root):
+        return None
+    available = db.execute(
+        "SELECT m.author_id,m.private_to FROM messages m WHERE m.id=:root AND m.topic_id=:topic"
+        " AND NOT EXISTS (SELECT 1 FROM message_removals WHERE message_id=m.id)"
+        " AND NOT EXISTS (SELECT 1 FROM message_withdrawals WHERE message_id=m.id)"
+        " AND NOT coalesce((SELECT json_extract(value,'$.trashed') FROM message_acts "
+        "WHERE message_id=m.id AND kind='trash' AND owner=:actor ORDER BY revision DESC LIMIT 1),0)",
+        {"root": root, "topic": topic_id, "actor": actor}).fetchone()
+    return {"root_id": root, "unread": len(seen)} if available and visible(available, actor) else None
 
 
 def dossier_unread_rows(db, actor, topic_id, *, roots=None, batch_size=None):
