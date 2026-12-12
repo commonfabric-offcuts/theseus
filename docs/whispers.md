@@ -51,9 +51,11 @@ rewritten or backfilled, and agents' CLI choices are unchanged.
 | `REPLY_PATH_UNAVAILABLE` | The recipient cannot read and reply in the topic. The whisper adds nobody to the topic or outcome. |
 
 A reply, quote or source the writer cannot see is refused as one that does not
-exist, so no refusal names a whisper to anyone outside it. Writing in the
-Reader about a whisper that is sent as a Tell goes as a new message, quoting
-only what was selected; it answers nothing.
+exist, so no refusal names a whisper to anyone outside it. For a whisper
+between two people, a draft from that message keeps the private reply context.
+A Tell that explicitly quotes its source may go on the record as a new message
+with the selected words. Reader Tells from existing person–agent whispers keep
+their earlier behavior.
 
 ## What a whisper counts for
 

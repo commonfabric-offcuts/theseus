@@ -393,6 +393,28 @@ class PersonWhisperCase(WhisperCase):
         self.assertEqual(self.store.view("other-reader", "topic", {"topic_id": "t1"})["topic"]["waiting_on"], [])
         self.assertNotIn(message, json.dumps(self.store.view("other-reader", "for_you", {})))
 
+    def test_a_prepared_reply_cannot_go_on_record_without_a_tell_that_quotes_its_source(self):
+        self.add_recipient()
+        topic = {"topic_id": "t1"}
+        for name, addressees, intent, quoted in (("ask", ["owner"], "ask", False), ("send", [], None, False),
+                                                 ("tell", ["owner"], "tell", False), ("quote", ["owner"], "tell", True)):
+            with self.subTest(name=name):
+                source = {"kind": "message", "id": self.whisper("Private original " + name, to="other-reader")}
+                quotes = [{"source": source, "excerpt": "original"}] if quoted else []
+                self.committed(self.draft(name, source, "Response", actor="other-reader", addressees=addressees,
+                                          intent=intent, whisper=False, quotes=quotes))
+                self.committed(self.command("submission.prepare", {"draft_id": name, "submission_id": name,
+                                            "send_operation_id": "send-" + name}, topic, {"draft_revision": 1}, actor="other-reader"))
+                before = self.shared()
+                receipt = self.command("message.send", {"submission_id": name}, topic, actor="other-reader", op="send-" + name)
+                if quoted:
+                    message = self.committed(receipt)["message_id"]
+                    self.assertEqual(self.sql("SELECT reply_to,private_to,intent FROM messages WHERE id=?", (message,)),
+                                     [(None, None, "tell")])
+                else:
+                    self.assertEqual(self.refusal(receipt)["message"], whispers.REPLY_PRIVATE)
+                    self.assertEqual(self.shared(), before)
+
     def test_a_person_can_answer_another_persons_ask_in_a_whisper(self):
         self.participation("other-reader", True)
         ask = self.committed(self.post("Can you confirm the date?", "other-reader", addressees=["owner"], intent="ask"))["message_id"]

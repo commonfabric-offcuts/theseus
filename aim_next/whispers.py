@@ -123,6 +123,19 @@ def check_publish(db, actor, snapshot, parent):
     return other
 
 
+def keeps_private_reply(db, snapshot, parent):
+    """A Reader draft about a two-person whisper stays a reply unless it explicitly quotes the source in a Tell."""
+    other = parent["private_to"]
+    if other is None or actor_kind(db, parent["author_id"]) != "human" or actor_kind(db, other) != "human":
+        return False
+    if snapshot.get("intent") == "tell":
+        for quote in snapshot.get("quotes", []):
+            source = quote.get("source") if isinstance(quote, dict) else None
+            if isinstance(source, dict) and source.get("kind") == "message" and source.get("id") == parent["id"]:
+                return False
+    return True
+
+
 def quote_allowed(db, actor, source, private_to):
     """Refuse a quote of a whisper outside it (D3).
 
