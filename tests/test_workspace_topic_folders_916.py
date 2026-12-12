@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 
+from aim_next.contract import LIMITS, _json
+
 from reader_fixture import ReaderCase
 import test_outline_order
 
@@ -39,6 +41,7 @@ class WorkspaceTopicFoldersCase(ReaderCase):
         root = self.topics(scope="root", limit=1)
         fields = ("id", "parent_id", "name", "position", "revision")
         self.assertEqual(root["folders"], [{key: row[key] for key in fields} for row in (home, child)])
+        self.assertFalse(root["folders_truncated"])
         self.assertNotIn("folders", flat)
         self.assertEqual(flat["groups"], {"done": 2, "archived": 2})
         self.assertEqual(root["groups"], {"done": 1, "archived": 1})
@@ -51,6 +54,7 @@ class WorkspaceTopicFoldersCase(ReaderCase):
         next_root = self.topics(limit=1, scope="root", cursor=root["next_cursor"])
         self.assertEqual([row["id"] for row in next_root["items"]], ["t1"])
         self.assertNotIn("folders", next_root)
+        self.assertNotIn("folders_truncated", next_root)
         self.assertEqual(next_root["groups"], root["groups"])
         self.assertEqual(self.ids(scope="root", done=True), ["t3"])
         self.assertEqual(self.ids(scope="root", archived=True), ["t5"])
@@ -134,6 +138,28 @@ class WorkspaceTopicFoldersCase(ReaderCase):
                            [(f"folder-{n:03}", f"Folder {n}", n) for n in range(501)])
         root = self.topics(scope="root", build=False)
         self.assertEqual([row["id"] for row in root["folders"]], [f"folder-{n:03}" for n in range(500)])
+        self.assertTrue(root["folders_truncated"])
         self.assertIn("conversation_topic", root)
         self.assertNotIn("conversation_topic", self.topics(folder_id="folder-000", build=False))
         self.assertNotIn("folders", self.store.view("owner", "topic", {"topic_id": "t1"}))
+
+    def test_capped_tree_keeps_ancestors_and_flags_escaped_name_bytes(self):
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',NULL,?, ?,1,'owner',0)",
+                           [(f"r-{n:03}", "Root", n) for n in range(499)])
+            db.execute("INSERT INTO topic_folders VALUES ('child','w1','r-498','Child',0,1,'owner',0)")
+            db.execute("INSERT INTO topic_folders VALUES ('grandchild','w1','child','Grandchild',0,1,'owner',0)")
+        root = self.topics(scope="root")
+        self.assertTrue(root["folders_truncated"])
+        self.assertEqual(len(root["folders"]), 500)
+        self.assertEqual(root["folders"][-1]["id"], "child")
+        self.assertNotIn("grandchild", {row["id"] for row in root["folders"]})
+
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE topic_folders SET name=?", ('"' * LIMITS["folder_name_utf8_bytes"],))
+        root = self.topics(scope="root")
+        self.assertTrue(root["folders_truncated"])
+        self.assertGreater(len(root["folders"]), 1)
+        self.assertLess(len(root["folders"]), 500)
+        self.assertLessEqual(len(_json(root["folders"]).encode("utf-8")), LIMITS["summary_utf8_bytes"])
+        self.assertEqual(self.ids(), ["t1"], "the fallback flat list is complete")

@@ -147,10 +147,13 @@ said, and for a reader outside a person's whisper that reopened the topic
   `build: false` can carry the Conversation row, just like the flat page.
   A folder page has no Conversation row.
 - The first page of a root read also carries `folders`, up to 500 rows
-  with `id`, `parent_id`, `name`, `position`, and `revision`, in parent,
-  sibling position and ID order. An unknown folder ID and a folder in
-  another outcome both return `FOLDER_NOT_FOUND` after checking outcome
-  access.
+  with `id`, `parent_id`, `name`, `position`, and `revision`. Parents come
+  before their children, and siblings are ordered by position and ID.
+  The tree also fits the Core summary byte limit, including JSON escaping.
+  When either cap leaves folders out, `folders_truncated` is true. A client
+  opening an incomplete tree can still show all topics through the flat
+  list. An unknown folder ID and a folder in another outcome both return
+  `FOLDER_NOT_FOUND` after checking outcome access.
 - Each topic item carries `home`, its folder ID or null, and `aliases`,
   the other folder IDs where the topic is placed, ordered by ID. A folder's
   open list includes homes and aliases. Done and Archived list and count its

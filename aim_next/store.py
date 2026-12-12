@@ -1280,7 +1280,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         if first_ordinary:
             answer["conversation_topic"] = conversation_item
         if root and after is None:
-            answer["folders"] = self._folder_tree(db, workspace_id)
+            answer.update(self._folder_tree(db, workspace_id))
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
             open_builds = self._open_build_topics(db, workspace["id"])

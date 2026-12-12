@@ -42,9 +42,25 @@ class TopicFolders:
         return row
 
     def _folder_tree(self, db, workspace_id):
-        return [dict(row) for row in db.execute(
-            "SELECT id,parent_id,name,position,revision FROM topic_folders WHERE workspace_id=? "
-            "ORDER BY parent_id,position,id LIMIT ?", (workspace_id, LIMITS["folder_tree_rows"]))]
+        # Take one level at a time so the cap never leaves a child without its parent.
+        folders = []
+        room = LIMITS["summary_utf8_bytes"] - 2  # JSON array brackets.
+        limit = LIMITS["folder_tree_rows"]
+        query = ("SELECT id,parent_id,name,position,revision FROM topic_folders WHERE workspace_id=? "
+                 "AND parent_id %s ORDER BY parent_id,position,id LIMIT ?")
+        rows = db.execute(query % "IS NULL", (workspace_id, limit + 1)).fetchall()
+        while rows:
+            parents = []
+            for row in rows:
+                folder = dict(row)
+                room -= len(_json(folder).encode("utf-8")) + bool(folders)
+                if len(folders) == limit or room < 0:
+                    return {"folders": folders, "folders_truncated": True}
+                parents.append(folder["id"])
+                folders.append(folder)
+            rows = db.execute(query % "IN (SELECT value FROM json_each(?))",
+                              (workspace_id, _json(parents), limit - len(folders) + 1)).fetchall()
+        return {"folders": folders, "folders_truncated": False}
 
     def _add_topic_placements(self, db, workspace_id, items):
         placements = {item["id"]: {"home": None, "aliases": []} for item in items}
