@@ -8,6 +8,96 @@ let open = null;
 
 const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), props);
 
+function colorSwatch(doc, name, own, resetLabel) {
+  if (name === null) return element(doc, 'button', {
+    type: 'button', className: `swatch-default${own ? ' agent-' + own : ''}`, textContent: resetLabel,
+  });
+  const button = element(doc, 'button', { type: 'button', className: `swatch agent-${name}`, title: name });
+  button.setAttribute('aria-label', name);
+  button.append(element(doc, 'span', { className: 'swatch-tag' }), element(doc, 'span', { className: 'swatch-name', textContent: name }));
+  return button;
+}
+
+async function saveColor(choose, color) {
+  try { return await choose(color); }
+  catch {
+    return { error: { message: 'Connection interrupted; whether the color was saved is unknown. Press again to send the same request.' } };
+  }
+}
+
+const colorRefused = receipt => receipt?.error?.message ?? 'The color was not confirmed. Press again to send the same request.';
+
+// The menu's single keyboard stop is its checked radio, or the radio being
+// explored. Left and Right move the focus; the button's native click chooses.
+export function menuColorSwatches({ palette, chosen, own, resetLabel, choose, load, listen }, doc, canPress) {
+  const root = element(doc, 'div', { className: 'menu-colour' });
+  const group = element(doc, 'div', { className: 'menu-colour-swatches' });
+  group.setAttribute('role', 'radiogroup');
+  group.setAttribute('aria-label', 'Colour');
+  const notice = element(doc, 'p', { className: 'menu-colour-notice', hidden: true });
+  notice.setAttribute('role', 'status');
+  root.append(group, notice);
+
+  const buttons = new Map();
+  let busy = false, closed = false;
+  const focusTarget = () => group.contains(doc.activeElement) ? doc.activeElement : buttons.get(chosen());
+  const paint = () => {
+    const selected = chosen(), target = focusTarget();
+    for (const [color, button] of buttons) {
+      button.setAttribute('aria-checked', String(color === selected));
+      button.tabIndex = button === target ? 0 : -1;
+    }
+  };
+  const report = words => { Object.assign(notice, { textContent: words, hidden: !words }); };
+  const fill = names => {
+    if (closed) return;
+    for (const name of [...names, null]) {
+      const button = colorSwatch(doc, name, own, resetLabel);
+      if (name === null) {
+        button.replaceChildren(element(doc, 'span', { className: 'swatch-tag' }));
+        button.title = resetLabel;
+        button.setAttribute('aria-label', resetLabel);
+      }
+      button.setAttribute('role', 'radio');
+      button.onclick = async event => {
+        if (busy || closed || !canPress(button, event)) return;
+        busy = true;
+        report('');
+        const receipt = await saveColor(choose, name);
+        busy = false;
+        if (closed) return;
+        paint();
+        if (receipt?.status !== 'committed') report(colorRefused(receipt));
+      };
+      buttons.set(name, button);
+      group.append(button);
+    }
+    report('');
+    paint();
+  };
+  group.addEventListener('focusin', paint);
+  group.addEventListener('keydown', event => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    const radios = [...buttons.values()], at = radios.indexOf(doc.activeElement);
+    if (at < 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    radios[(at + step + radios.length) % radios.length].focus({ preventScroll: true });
+  });
+
+  const forget = listen(paint);
+  const names = palette();
+  if (names) fill(names);
+  else {
+    report('Loading colours…');
+    load().then(() => fill(palette() ?? []), () => {
+      if (!closed) report('The colours could not be read. Reopen the menu to try again.');
+    });
+  }
+  return { root, focusTarget, close() { closed = true; forget(); } };
+}
+
 // anchor: the name that opened it; back: what takes the focus when it closes
 // by Escape or a choice (the anchor, or the card a name sits in). choose(color)
 // sends the choice (a palette name, or null for the agent's own) and answers
@@ -27,22 +117,19 @@ export function openColorPicker({ anchor, back = anchor, agent, palette, chosen,
     button.onclick = async () => {
       if (picker.busy) return;
       picker.busy = true; notice.hidden = true;
-      let receipt;
-      try { receipt = await choose(color); } catch (error) { receipt = { error: { message: 'Connection interrupted; whether the color was saved is unknown. Press again to send the same request.' } }; }
+      const receipt = await saveColor(choose, color);
       picker.busy = false;
       if (receipt?.status === 'committed') { picker.close(true); return; }
-      Object.assign(notice, { textContent: receipt?.error?.message ?? 'The color was not confirmed. Press again to send the same request.', hidden: false });
+      Object.assign(notice, { textContent: colorRefused(receipt), hidden: false });
     };
     buttons.push(button);
   };
   for (const name of palette) {
-    const swatch = element(doc, 'button', { type: 'button', className: `swatch agent-${name}`, title: name });
-    swatch.setAttribute('aria-label', name); swatch.setAttribute('aria-pressed', String(chosen === name));
-    // Its color as the agent's name tag wears it, and its name in words.
-    swatch.append(element(doc, 'span', { className: 'swatch-tag' }), element(doc, 'span', { className: 'swatch-name', textContent: name }));
+    const swatch = colorSwatch(doc, name, own, resetLabel);
+    swatch.setAttribute('aria-pressed', String(chosen === name));
     press(swatch, name); swatches.append(swatch);
   }
-  const reset = element(doc, 'button', { type: 'button', className: `swatch-default${own ? " agent-" + own : ""}`, textContent: resetLabel });
+  const reset = colorSwatch(doc, null, own, resetLabel);
   reset.setAttribute('aria-pressed', String(chosen === null));
   press(reset, null);
   root.append(title, swatches, reset, notice);
