@@ -1001,8 +1001,8 @@ export class OutlineRail {
     if (outcome.rail) return outcome.rail;
     outcome.rail = new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       // An outcome's Build topics are the right rail's (item 297): its open list here leaves them out.
-      pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true, this.bootstrap.limits?.topic_list_title_chars), ...outcome.parts,
-      storage: this.storage, area: outcome.own, denied: error => {
+      pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true), ...outcome.parts,
+      titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area: outcome.own, denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
         if (denied) clearOutlineSnapshot(this.tabStorage);
         return denied;
@@ -1029,8 +1029,8 @@ export class OutlineRail {
       for (const list of outcome.rail.lists) {
         const pages = saved.get(list.name);
         if (!pages) continue;
-        const { current, extent } = list.pages;
-        Object.assign(list.pages, pages, { current, extent });
+        const { current, extent, titleLimit } = list.pages;
+        Object.assign(list.pages, pages, { current, extent, titleLimit });
         outcome.rail.serial = Math.max(outcome.rail.serial, pages.readAt);
         book.learn(outcome.rail.scope, pages.order);
       }

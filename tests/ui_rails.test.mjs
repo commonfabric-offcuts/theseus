@@ -805,13 +805,13 @@ test('the right rail shows each Build topic once: each piece in Now with its top
   assert.deepEqual(buildRows(undefined, undefined), { now: [], review: [], other: [] });
 });
 
-test('the Build rail caps a title carried by a Now piece', async () => {
+test('the Build rail uses the marked list title for a Now piece', async () => {
   const { buildRows } = await import('../web/things-rail.mjs');
-  const title = '😀'.repeat(1001);
-  const piece = { topic: { id: 'long', title }, items: [1] };
-  const { now } = buildRows([piece], [], { titleLimit: 1000 });
-  assert.equal(now[0].title, '😀'.repeat(999) + '…');
-  assert.equal(piece.topic.title, title);
+  const item = { id: 'long', title: '😀'.repeat(999) + '…', title_truncated: true };
+  const piece = { topic: { id: 'long', title: '😀'.repeat(64) }, items: [1] };
+  const { now } = buildRows([piece], [], { building: [item] });
+  assert.equal(now[0].title, item.title);
+  assert.equal(now[0].item, item);
 });
 
 test('a row of the right rail\'s Now carries its topic\'s marks from Core\'s Build topics being built, whatever page of them it falls on', async () => {

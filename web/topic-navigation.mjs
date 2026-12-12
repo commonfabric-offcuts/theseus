@@ -190,7 +190,7 @@ export async function readTopicList(read, args, conversationRead = () => {}) {
 }
 
 // Keep the same cap when a list uses a title from an open topic or a pipeline piece.
-export function topicListTitle(title, limit) {
+function topicListTitle(title, limit) {
   if (typeof title !== 'string' || !(title.length > limit)) return title;
   let count = 0, end = 0;
   for (const point of title) {
@@ -457,8 +457,9 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, done = null, archived = null, storage = null, area = host, key = null }) {
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null }) {
     Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key });
+    pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
