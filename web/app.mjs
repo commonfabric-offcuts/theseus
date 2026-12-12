@@ -9231,6 +9231,7 @@ async function initialize() {
   cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => {
       paintCardAuthor(card.querySelector(':scope > .message-author'), item);
       if (card.dataset?.designed) paintFeedDesign(card, item);
+      if (card.dataset.dossierEnd === 'true' && menu) menu.paintCardTools(card, menu.cardToolState(card, item));
     },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   cardScroll.watchCovers(document);

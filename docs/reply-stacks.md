@@ -11,6 +11,9 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+The clear space from one dossier's folder edge to the next dossier's tab is
+3.5 rem (56 px at the default text size) in the desktop and phone feed.
+
 Up and Down visit each dossier header as well as its visible messages. In
 the fully expanded state the header is a separate stop before the original
 message; at latest plus unread the compact header already serves as that stop.
@@ -1033,14 +1036,13 @@ that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
 no reading height cap. A long end card reads its full source when it comes
-into view. A middle card still offers Show full message when its words are
-cut short. If the source read fails, Show full message in ⋯ retries in place.
-If a new reply takes the latest slot, the former latest card
+into view. This includes the newest reply if it stays visible in a folded
+dossier. When a new reply takes the latest slot, the former latest card
 returns to its usual reading height.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,
-with the first and last messages of a dossier exempt. Show all opens the
+including an end card while it still shows an excerpt. Show all opens the
 whole message in place, as ⋯'s Show full message does. On desktop, Pop out
 shares the pill with Show all when both are available. The pill comes before
 the round Reply button in the tab order. Use Fold or Unfold in ⋯, the
