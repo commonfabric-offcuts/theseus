@@ -805,6 +805,15 @@ test('the right rail shows each Build topic once: each piece in Now with its top
   assert.deepEqual(buildRows(undefined, undefined), { now: [], review: [], other: [] });
 });
 
+test('the Build rail caps a title carried by a Now piece', async () => {
+  const { buildRows } = await import('../web/things-rail.mjs');
+  const title = '😀'.repeat(1001);
+  const piece = { topic: { id: 'long', title }, items: [1] };
+  const { now } = buildRows([piece], [], { titleLimit: 1000 });
+  assert.equal(now[0].title, '😀'.repeat(999) + '…');
+  assert.equal(piece.topic.title, title);
+});
+
 test('a row of the right rail\'s Now carries its topic\'s marks from Core\'s Build topics being built, whatever page of them it falls on', async () => {
   const { buildRows } = await import('../web/things-rail.mjs');
   const piece = topic => ({ topic: { id: topic, title: 'Piece in ' + topic }, items: [1], stage: { name: 'Build', entered_ms: 5 } });

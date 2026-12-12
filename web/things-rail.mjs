@@ -22,7 +22,7 @@ import { nameForId } from './actor-names.mjs';
 // read for a topic left behind draws nothing.
 import { DossierSelection, dossierRailRow } from './dossier-selection.mjs';
 import { DossierSetMenu } from './dossier-set-menu.mjs';
-import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, landsOnWaiting, hasReaderWait, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread } from './topic-navigation.mjs';
+import { afterId, paintChanged, paintMarks, questionOf, nextQuestionOf, landsOnUnread, landsOnWaiting, hasReaderWait, routeHref, topicTarget, TopicPages, hasUnread, findOutcomeUnread, topicListTitle } from './topic-navigation.mjs';
 import { bindImageTile } from './image-window-links.mjs';
 import { paintThumb } from './image-pick.mjs';
 import { clock, shownTime, datedTime } from './times.mjs';
@@ -85,7 +85,7 @@ export const BUILD_PAGE = 20;
 // when no topic is a Build topic and Now is the pipeline's own list). A piece
 // whose topic is not among them is in a topic Done or archived, which is the
 // outline's alone; saved: the reader's own order of the outcome's topics.
-export function buildRows(pieces, builds, { titles = new Map(), building = null, saved = [] } = {}) {
+export function buildRows(pieces, builds, { titles = new Map(), building = null, saved = [], titleLimit } = {}) {
   const rows = new Map([...(builds ?? []), ...(building ?? [])].map(item => [item.id, item]));
   const shown = new Set();
   const placed = list => { const byKey = new Map(list.map((row, at) => [row.topic ?? `\u0000${at}`, row])); return placeIn([...byKey.keys()], saved).map(key => byKey.get(key)); };
@@ -96,7 +96,7 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
     shown.add(topic);
     return true;
   }).map(piece => ({
-    title: piece.topic?.title || (piece.items ?? []).map(number => titles.get(number) ?? `Item ${number}`).join(', '),
+    title: topicListTitle(piece.topic?.title, titleLimit) || (piece.items ?? []).map(number => titles.get(number) ?? `Item ${number}`).join(', '),
     topic: piece.topic?.id ?? null, stage: piece.stage?.name ?? null, since: piece.stage?.entered_ms ?? null, item: rows.get(piece.topic?.id) ?? null })));
   const rest = placed((builds ?? []).filter(item => !shown.has(item.id)).map(item => ({ title: item.title, topic: item.id, item })));
   return { now, review: rest.filter(row => row.item.state === 'review'), other: rest.filter(row => row.item.state !== 'review') };
@@ -1195,7 +1195,7 @@ export class ThingsRail {
     const pieceTopic = new Map();
     for (const piece of now.pieces ?? []) for (const number of piece.items ?? []) pieceTopic.set(number, piece.topic?.id ?? null);
     const withTopic = item => ({ ...item, pieceTopic: pieceTopic.get(item.number) ?? null });
-    return { rows: buildRows(now.pieces, builds?.items, { titles, building: builds?.building ?? null, saved }), more: (builds?.next ?? null) !== null, builds: builds?.items ?? [], fresh: builds?.fresh ?? 0,
+    return { rows: buildRows(now.pieces, builds?.items, { titles, building: builds?.building ?? null, saved, titleLimit: this.handles.bootstrap.limits?.topic_list_title_chars }), more: (builds?.next ?? null) !== null, builds: builds?.items ?? [], fresh: builds?.fresh ?? 0,
       now: (now.items ?? []).map(withTopic), next: (next.items ?? []).map(withTopic), title: now.pipeline?.title ?? 'Pipeline' };
   }
   // The pipeline, and in it the outcome's Build topics (item 297): the outline

@@ -1001,7 +1001,7 @@ export class OutlineRail {
     if (outcome.rail) return outcome.rail;
     outcome.rail = new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
       // An outcome's Build topics are the right rail's (item 297): its open list here leaves them out.
-      pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true), ...outcome.parts,
+      pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true, this.bootstrap.limits?.topic_list_title_chars), ...outcome.parts,
       storage: this.storage, area: outcome.own, denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
         if (denied) clearOutlineSnapshot(this.tabStorage);
