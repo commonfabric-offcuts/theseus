@@ -1028,8 +1028,9 @@ export class OutlineRail {
         if (run !== this.run) throw new Superseded();
         if (conversation !== undefined) { outcome.conversation = conversation; outcome.conversationRead = true; }
         return answer;
-      }, open: (topicId, topicTitle, message, at) => this.open(topicTarget(topicId, message, at), topicTitle),
-      openUnreadWindow: (...args) => this.handles?.openUnreadWindow?.(...args) });
+      },
+      openUnreadWindow: (...args) => this.handles?.openUnreadWindow?.(...args),
+      open: (topicId, topicTitle, message, at) => this.open(topicTarget(topicId, message, at), topicTitle) });
     const saved = this.savedTopicPages?.get(outcome.id);
     if (saved) {
       this.savedTopicPages.delete(outcome.id);
