@@ -42,14 +42,15 @@ def is_closed_as_stale(db, ask_id, member):
 class AskCover:
     def _done_aside_for_acknowledgement(self, db, asker, parent, topic):
         """Find a Mark done archive the original asker can acknowledge without returning it."""
-        if parent["reply_to"] is None:
+        # A generated choice reply has one immutable addressee, the asker.
+        # The linked choice below proves this is that reply.
+        if parent["reply_to"] is None or json.loads(parent["addressees"]) != [asker]:
             return None
         reader = parent["author_id"]
         link = db.execute(
-            "SELECT q.root_id FROM ask_cover_links q JOIN messages ask ON ask.id=q.ask_id "
-            "WHERE q.ask_id=? AND q.actor_id=? AND ask.author_id=? AND q.active=0 "
-            "AND json_extract(q.value,'$.choice.reply_id')=?",
-            (parent["reply_to"], reader, asker, parent["id"])).fetchone()
+            "SELECT root_id FROM ask_cover_links WHERE ask_id=? AND actor_id=? AND active=0 "
+            "AND json_extract(value,'$.choice.reply_id')=?",
+            (parent["reply_to"], reader, parent["id"])).fetchone()
         if link is None:
             return None
         root = link["root_id"]
