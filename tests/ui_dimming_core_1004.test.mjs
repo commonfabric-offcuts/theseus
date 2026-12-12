@@ -50,7 +50,7 @@ function server(binding=bootstrap) {
 let serial=0;
 function device(core,actor='reader',kept=storage(),api=core.api(actor),options={}) {
   const choices=new DimChoices(kept),sync=new DimmingSync({choices,storage:kept,journalFactory:opts=>openDimJournal({...opts,locks:locksFor(kept)}),id:()=>`device-op-${++serial}`,...options});
-  const ready=sync.connect({api,bootstrap:options.bootstrap??bootstrap(actor)});
+  const ready=sync.connect({api,bootstrap:options.bootstrap??bootstrap(actor),newPersonMarker:options.newPersonMarker});
   return {choices,sync,kept,ready};
 }
 
@@ -61,6 +61,48 @@ test('1004 fresh Core imports a valid973 cache once; existing Core wins and anot
   const b=device(core,'reader',secondStorage);await b.ready;assert.equal(b.choices.selected,2);assert.equal(b.choices.dimmed('w','a'),true);assert.equal(b.choices.dimmed('other'),false);
   const other=device(core,'someone');await other.ready;assert.equal(other.choices.selected,0);
   assert.equal(core.calls.filter(x=>x.envelope).length,1);
+});
+
+test('902 a concurrent explicit Core choice defeats the initial Dim selection', async () => {
+  const core = server(), api = core.api('reader'), kept = storage();
+  const newPersonMarker = 'theseus-new-person:reader';
+  kept.setItem(newPersonMarker, '1');
+  const other = { ...freshDimming(), selected: 2 };
+  const racing = { view: api.view, async command(envelope) {
+    await core.other('reader', other);
+    return api.command(envelope);
+  } };
+  const reader = device(core, 'reader', kept, racing, { newPersonMarker });
+  await reader.ready;
+  assert.equal(reader.choices.selected, 2);
+  assert.equal(core.states.get('reader').dim_revision, 1);
+  const writes = core.calls.filter(call => call.envelope).map(call => call.envelope);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].expected.dim_revision, 0);
+  assert.equal(writes[1].args.value.selected, 1);
+  assert.equal(kept.getItem(newPersonMarker), null);
+});
+
+test('902 an interrupted first Dim save keeps the marker and retries the exact operation', async () => {
+  const core = server(), api = core.api('reader'), kept = storage();
+  const newPersonMarker = 'theseus-new-person:reader';
+  kept.setItem(newPersonMarker, '1');
+  const interrupted = { view: api.view, async command(envelope) {
+    await api.command(envelope);
+    throw Error('The connection was interrupted');
+  } };
+  const first = device(core, 'reader', kept, interrupted, { newPersonMarker });
+  await first.ready;
+  assert.equal(kept.getItem(newPersonMarker), '1');
+  const original = first.sync.pending.envelope;
+  first.sync.disconnect();
+
+  const reopened = device(core, 'reader', kept, api, { newPersonMarker });
+  await reopened.ready;
+  assert.equal(reopened.choices.selected, 1);
+  assert.equal(core.states.get('reader').dim_revision, 1);
+  assert.equal(kept.getItem(newPersonMarker), null);
+  assert.deepEqual(core.calls.filter(call => call.envelope).map(call => call.envelope), [original, original]);
 });
 
 test('1004 Core choice limits drive editing and malformed capabilities prevent publication',async()=>{

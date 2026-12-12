@@ -257,8 +257,9 @@ class Tools:
         topic = db.execute("SELECT t.*,w.owner_id,w.coordinator_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",
                            (topic_id,)).fetchone()
         self._write_link(db, topic, run["tool_id"], 1, 1, actor)
-        self._publish(db, actor, operation_id, topic_id, self._writing({"body": tool_words.topic_message(run), "addressees": [to],
-                                                                         "intent": "tell"}))
+        # Core composes this notice from the fields of a tool run.
+        self._publish(db, actor, operation_id, topic_id, self._writing({
+            "body": tool_words.topic_message(run), "addressees": [to], "intent": "tell"}), own_words="")
         return topic_id
 
     def _readable_topic(self, db, actor, topic_id):

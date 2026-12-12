@@ -31,6 +31,7 @@ from .releases import disk_freed_readings
 from . import prediction_miss
 from .whispers import private_source_refused
 from .message_edit import words, withheld
+from .agent_tldr import receipt_fields
 from .work import work_by_topic
 
 
@@ -400,12 +401,13 @@ class Checks:
         ms = _now_ms()
         # D8: the first wording, and the owner's own, are current at once; anyone else's later wording asks the owner.
         at_once = current is None or actor == workspace["owner_id"]
-        ask, affected = None, []
+        ask, affected, advisory = None, [], {}
         if at_once and "ask" in args:
             raise Refusal("INVALID_ARGUMENT", "No ask is needed: these words are the target at once")
         if not at_once and "ask" in args:
             # The ask sent with the words, in the same transaction, so a wording and its ask never come apart.
-            ask, affected = self._send_target_ask(db, actor, workspace, envelope["operation_id"], args["ask"])
+            published, affected = self._send_target_ask(db, actor, workspace, envelope["operation_id"], args["ask"])
+            ask, advisory = published["message_id"], receipt_fields(published)
         elif not at_once:
             ask = args.get("ask_message_id")
             self._owner_ask_in_outcome(db, actor, workspace, ask)
@@ -421,22 +423,21 @@ class Checks:
             if older_ask and older_ask != ask:
                 release_held(self, db, older_ask)
         version = self._bump_checks(db, workspace["id"], "target")
-        result = {"workspace_id": workspace["id"], "revision": revision, "current": at_once, "target_revision": version}
+        result = {"workspace_id": workspace["id"], "revision": revision, "current": at_once, "target_revision": version, **advisory}
         if ask is not None:
             result["ask_message_id"] = ask
         return result, affected
 
     def _send_target_ask(self, db, actor, workspace, operation_id, ask):
-        """D8: the ask to the owner that new words need, posted in a topic of this outcome; (message id, affected)."""
-        if not isinstance(ask, dict) or not {"topic_id", "body"} <= set(ask) <= {"topic_id", "body", "ask_wait", "reply_to"}:
+        """D8: the ask to the owner that new words need, posted in a topic of this outcome."""
+        if not isinstance(ask, dict) or not {"topic_id", "body"} <= set(ask) <= {"topic_id", "body", "ask_wait", "reply_to", "no_tldr"}:
             raise Refusal("INVALID_ARGUMENT", "The ask is the topic it goes in and its words")
         row = db.execute("SELECT workspace_id FROM topics WHERE id=?", (_identifier(ask["topic_id"], "topic_id"),)).fetchone()
         if row is None or row["workspace_id"] != workspace["id"]:
             raise Refusal("ASK_REQUIRED", "The ask goes in a topic of this outcome")
         snapshot = self._writing(dict({"body": ask["body"], "addressees": [workspace["owner_id"]], "intent": "ask"},
-                                      **{key: ask[key] for key in ("ask_wait", "reply_to") if key in ask}))
-        result, affected = self._publish(db, actor, operation_id, ask["topic_id"], snapshot)
-        return result["message_id"], affected
+                                      **{key: ask[key] for key in ("ask_wait", "reply_to", "no_tldr") if key in ask}))
+        return self._publish(db, actor, operation_id, ask["topic_id"], snapshot)
 
     def _command_target_settle(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]

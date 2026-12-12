@@ -477,7 +477,8 @@ class Landing(Seat):
         bin_dir.mkdir()
         pull = {'state': 'OPEN', 'headRefOid': head, 'baseRefName': 'b'}
         gh = bin_dir / 'gh'
-        gh.write_text(f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n")
+        gh_script = f"#!/bin/sh\n[ \"$1\" = pr ] && [ \"$2\" = view ] || exit 90\nprintf '%s\\n' '{json.dumps(pull)}'\n"
+        gh.write_text(gh_script)
         gh.chmod(0o755)
         self.env.update(PATH=str(bin_dir) + os.pathsep + self.env['PATH'],
                         FIXTURE_LIVE=str(live), FIXTURE_BASE=base, FIXTURE_HEAD=head, FIXTURE_TREE=tree)
@@ -489,10 +490,30 @@ class Landing(Seat):
         (modules / '__init__.py').touch()
         deploy = modules / 'deploy.py'
         deploy.write_text(
-            "import json, os, subprocess, sys\n"
+            "import json, os, shutil, subprocess, sys\n"
             "from collections import namedtuple\n"
             "from pathlib import Path\n"
-            "def load_config(path): return namedtuple('Config', 'path')(path)\n"
+            "from types import SimpleNamespace\n"
+            "def load_config(path):\n"
+            "    return namedtuple('Config', 'instance')(json.loads(Path(path).read_text())['instance'])\n"
+            "def shipped_between(config, base, source, *, group=None):\n"
+            "    assert group is None and base == os.environ['FIXTURE_BASE']\n"
+            "    trailers = subprocess.check_output(['git', '-C', os.environ['FIXTURE_LIVE'],\n"
+            "        'log', '--reverse', '--format=%(trailers:key=Pipeline,valueonly)', base+'..'+source], text=True)\n"
+            "    return [int(line) for line in trailers.splitlines() if line], []\n"
+            "def backup_database(config): return Path(config.instance) / 'data.sqlite3'\n"
+            "def expected_bytes(db, volume):\n"
+            "    assert db.parent == volume\n"
+            "    return 250_000_000\n"
+            "backup_space = SimpleNamespace(MINIMUM=47_000_000_000, expected_bytes=expected_bytes)\n"
+            "def fixture_free(volume):\n"
+            "    return SimpleNamespace(free=int(os.environ.get('FIXTURE_FREE', 48_750_000_000)))\n"
+            "if sys.argv[0].endswith('land.py'): shutil.disk_usage = fixture_free\n"
+            "def chrome_path():\n"
+            "    if os.environ.get('FIXTURE_CHROME_MISSING'):\n"
+            "        raise ValueError('Chrome for Testing is not executable')\n"
+            "    return '/fixture/chrome'\n"
+            "release_check = SimpleNamespace(chrome_path=chrome_path)\n"
             "def runner_policy(config, source):\n"
             "    return {'kind': os.environ.get('FIXTURE_RUNNER_POLICY', 'keep'), 'reason': 'fixture'}\n"
             "def admit(config, source, *, producer=None, github=None):\n"
@@ -545,12 +566,14 @@ class Landing(Seat):
         }))
         folder = self.folder()
         self.env['FIXTURE_FOLDER'] = str(folder)
-        (folder / 'SPEC.json').write_text(json.dumps({
+        spec_path = folder / 'SPEC.json'
+        landing_spec = {
             'kind': 'judged-first', 'wt': str(candidate), 'base': base, 'source': head, 'tree': tree, 'pr': 1,
             'items': [1300], 'piece': 'p', 'topic': 't', 'release': 2, 'review': 'Fixture review', 'title': 'Fixture',
             'files': 1, 'guard': self.settings['guard'], 'review_head': head, 'approved_head': head,
             'judgment': {'producer_runs': [11], 'verdict_checks': [12], 'audit': 'm-audit'},
-        }))
+        }
+        spec_path.write_text(json.dumps(landing_spec))
         (folder / 'MERGE-BODY.txt').write_text('Fixture\n\nPipeline: 1300\n')
         profile = Path(self.settings['profile'])
         selected_profile = profile.read_text()
@@ -603,6 +626,31 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('Confirm the admitted group merge before another landing can merge', blocked.stdout)
         self.assertFalse((folder / 'PRE-MERGE.json').exists())
+        for variable, value, reason in (
+            ('FIXTURE_FREE', '48250000000', 'Landing needs 48,500,000,000 before merging'),
+            ('FIXTURE_CHROME_MISSING', '1', 'Chrome for Testing is not executable'),
+        ):
+            with self.subTest(variable=variable):
+                self.env[variable] = value
+                blocked = self.run_kit('land.py', folder, '--preflight')
+                del self.env[variable]
+                self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+                self.assertIn(reason, blocked.stdout)
+                self.assertFalse((folder / 'fixture-admission-called').exists())
+        extra_head = git(candidate, 'commit-tree', tree, '-p', head, '-m', 'Extra history\n\nPipeline: 1200')
+        git(candidate, 'checkout', '--detach', extra_head)
+        spec_path.write_text(json.dumps(dict(landing_spec, source=extra_head,
+                                             review_head=extra_head, approved_head=extra_head)))
+        gh.write_text(gh_script.replace(head, extra_head))
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        git(candidate, 'checkout', '--detach', head)
+        gh.write_text(gh_script)
+        spec_path.write_text(json.dumps(landing_spec))
+        self.assertNotEqual(blocked.returncode, 0, blocked.stdout)
+        self.assertIn('Prospective merge ships Pipeline items [1200, 1300]. Landing expects [1300].',
+                      blocked.stdout + blocked.stderr)
+        self.assertFalse((folder / 'fixture-admission-called').exists())
+        (folder / 'PRE-MERGE.json').unlink()
         for policy in ('keep', 'restart'):
             with self.subTest(policy=policy):
                 self.env['FIXTURE_RUNNER_POLICY'] = policy

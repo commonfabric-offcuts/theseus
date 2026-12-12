@@ -88,8 +88,7 @@ function chosenHeight(win, editor) {
   return undefined;
 }
 
-// Reveal replies within the For you window or sheet, or in the page for a
-// reply docked in the feed.
+// Reveal replies in the scroll area that owns their composer.
 export function revealCardReply(field, win = globalThis.window) {
   if (!field?.closest?.('#reader[data-card-reply], .card-reply-composer')) return;
   const box = field.closest('.field-box');
@@ -100,6 +99,15 @@ export function revealCardReply(field, win = globalThis.window) {
     revealWithin(forYouBody, box, composer && sendButton(composer));
     return;
   }
+  const composer = field.closest('.card-reply-composer');
+  const body = composer?.closest('.message-window-body');
+  if (body) {
+    const scrollerBehavior = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    revealSelection(composer, { scroller: body, viewport: win.visualViewport, margin: 0, bottomGap: 12, scrollerBehavior });
+    return;
+  }
+  // A window's fixed footer is already outside its scrolling body.
+  if (composer?.closest('.message-window-footer')) return;
   const rect = box.getBoundingClientRect(), vv = win.visualViewport;
   const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? win.innerHeight);
   if (rect.top < top || rect.bottom > bottom) win.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
