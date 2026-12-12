@@ -469,7 +469,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
 - **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
   in the feed, at least 80 pixels across. On a phone, swipe the title at least
   80 pixels to the right and lift. A starred dossier closes into the Dock.
-  Other dossiers archive. Swiping right on a closed Dock row flashes that row.
+  Other dossiers archive. Swiping right on a starred message also closes its dossier. Swiping right on a closed Dock row flashes that row.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.

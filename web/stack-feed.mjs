@@ -261,13 +261,14 @@ export class StackFeed {
     // sideways scrolls it instead. Native selection handles keep their drag.
     this.cancelSwipe = touchSwipe(list, target => {
       if (scrollsSideways(target, list)) return null;
+      const gesture = this.gestureTarget(target);
       const title = target?.closest?.('.stack-head');
       if (title) {
         const control = target.closest('a,button,input,textarea,select,[contenteditable],[role=button]');
         if (control && title.contains(control) && !control.matches('.stack-name')) return null;
-        const gesture = this.gestureTarget(target);
         if (!gesture?.whole || !positionOf(gesture.found.stack)?.below) return this.prepareDossierSwipe(gesture);
       }
+      if (this.starredDossierSwipe(gesture)) return this.prepareDossierSwipe(gesture);
       const act = (across, option) => { if (!this.gone) this.swipeAct(target, across > 0, option); };
       act.drag = this.starredDragAt(target);
       return act;
@@ -1966,11 +1967,12 @@ export class StackFeed {
     if (!found) return false;
     const { item, position } = found, root = item.id;
     const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
-    const dock = kept && !position.below && restoreThrough === undefined && !phoneSwipe;
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
     const keepFocus = undoRevision !== undefined && this.currentDossier && activeDossier && activeDossier !== root;
     const railRow = kept && phoneSwipe ? this.keptDossierRow?.(root) : null;
+    const dock = kept && !position.below && restoreThrough === undefined &&
+      (!phoneSwipe || (!desktopSwipe && !railRow));
     const landInRail = desktopSwipe && railRow && focus && this.keptSwipeArrival;
     const moveFocus = below && focus && !keepFocus && !landInRail && (kept || this.focusOpenHeading)
       ? this.focusAfterDossier(root, this.state.stacks, keyboard) : null;
@@ -1990,7 +1992,7 @@ export class StackFeed {
     const section = this.state.sections?.get(stack.id);
     const dockFlight = dock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
     const flight = below && !keep && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
-    const swipeFlight = phoneSwipe?.release(flight);
+    const swipeFlight = phoneSwipe?.release(dockFlight ?? flight);
     const finishSwipe = () => {
       this.swipeFlights?.get(root)?.();
       this.swipeFlights?.delete(root);
@@ -2138,18 +2140,24 @@ export class StackFeed {
     const chrome = !entry || target.closest('.stack-head') || target.closest('.stack-toggle');
     return { found, item: entry && this.messages().get(entry.dataset.id), whole: Boolean(found.section && chrome) };
   }
+  starredDossierSwipe(gesture) {
+    return Boolean(this.keepArchivedStarred && !gesture?.whole && gesture?.found.section && gesture.item &&
+      positionOf(gesture.found.stack)?.below === false && this.actsOf(gesture.item.id, gesture.item).starred);
+  }
   prepareDossierSwipe(gesture, desktopSwipe = false) {
     if (writing(this.doc.activeElement)) return null;
-    if (!gesture?.whole) return null;
+    if (!gesture?.whole && !this.starredDossierSwipe(gesture)) return null;
     const { stack, section } = gesture.found, position = positionOf(stack);
     const root = position?.root_id;
     if (!root || position.below) return null;
+    const source = gesture.whole ? null : gesture.item;
     const kept = this.keepArchivedStarred && this.state.starred.has(root);
     const current = () => {
       if (this.gone || writing(this.doc.activeElement) || !section.isConnected || this.state.sections.get(stack.id) !== section) return false;
       const drawn = this.state.stacks.find(each => each.id === stack.id);
       const latest = drawn && positionOf(drawn);
       return latest?.root_id === root && !latest.below && latest.aside_revision === position.aside_revision &&
+        (!source || this.actsOf(source.id).starred) &&
         (this.keepArchivedStarred && this.state.starred.has(root)) === kept;
     };
     const drag = feedDossierSwipe(section, kept, current);
@@ -2185,7 +2193,8 @@ export class StackFeed {
     wheelSwipe(this.list, event, target => {
       if (!target || target.closest?.('#reader, #message-windows') || scrollsSideways(target, this.list)) return null;
       const gesture = this.gestureTarget(target);
-      const aboveMore = gesture?.whole && positionOf(gesture.found.stack)?.below === false;
+      const aboveMore = (gesture?.whole && positionOf(gesture.found.stack)?.below === false) ||
+        this.starredDossierSwipe(gesture);
       const archive = aboveMore ? this.prepareDossierSwipe(gesture, true) : null;
       if (aboveMore && !archive) return null;
       const act = (across, option) => {
@@ -2194,9 +2203,8 @@ export class StackFeed {
         if (folds && archive) archive();
         else this.swipeAct(target, folds, option);
       };
-      act.drag = this.starredDragAt(target);
-      if (!act.drag && archive && !this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches)
-        act.drag = archive.drag;
+      if (!archive) act.drag = this.starredDragAt(target);
+      else if (!this.doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches) act.drag = archive.drag;
       return act;
     });
   }
