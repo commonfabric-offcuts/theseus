@@ -54,7 +54,7 @@ try {
       const olderOpening = request => {
         if (request.method() !== 'POST' || !request.url().endsWith('/api/view')) return false;
         const { name, args } = request.postDataJSON();
-        return name === 'topic_messages' && args.dossier_id === roots[0];
+        return name === 'topic_messages' && args.window_snapshot === true && args.dossier_id === roots[0];
       };
       const hold = async route => {
         if (!olderOpening(route.request())) return route.fallback();
