@@ -15,6 +15,7 @@ assert.ok(observerStart >= 0 && observerEnd > observerStart, 'actual visibility 
 const observerCode = source.slice(observerStart, observerEnd);
 const geometryStart = source.indexOf('function readingFeedTop(');
 const geometryCode = source.slice(geometryStart, observerStart);
+const windowLandingCode = source.slice(source.indexOf('function arrivalFocused('), source.indexOf('function jumpToNewArrival('));
 const eligibilityStart = source.indexOf('function readingAllowed()');
 const readStart = source.indexOf('function noteRead()');
 const readEnd = source.indexOf('// A card counts as on screen', readStart);
@@ -36,11 +37,12 @@ function fixture() {
     views: { messages: records, runOf: () => 0, sighted() {} }, seenRanges, halfShown, atMiddle, unreadLandingBusy: false, readThrough: { seen: (...args) => { reports.push(args); return Promise.resolve(null); } }, registry: {}, laidOut: true, review: { open: false }, messageEntries: entries, anchorHold: null,
     button: (text, activate) => { const control = doc.createElement('button'); control.textContent = text; control.style = {}; control.activate = activate; return control; },
     releaseTopArrivals: () => { released++; }, reveal() {}, opened: entry => entry,
+    lightWaitingCard: () => {}, floatingReadingPanels: () => [], innerWidth: 1280,
     rememberListAnchor: () => { remembered++; }, readWitness: () => { noteReads++; },
     $: id => ({ messages: list, main })[id], entries: () => list.children,
     stackState: () => ({ waiting: new Set() }), drawn: (_, id) => entries.get(id)?.drawn !== false };
-  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
-    '\nreturn { paintNewAbove, cardsSeen, offers: newAbove, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; } };')(...Object.values(ports));
+  const api = new Function(...Object.keys(ports), 'const newAbove = new Set(), newBelow = new Map(); function sightNewArrivals() {} function paintNewBelow() {} let newAboveButton = null;\n' + code + eligibilityCode + readCode.replace('function noteRead()', 'function actualNoteRead()') + geometryCode + windowLandingCode + '\nfunction noteRead(){readWitness(); actualNoteRead();}\n' + observerCode +
+    '\nreturn { paintNewAbove, cardsSeen, offers: newAbove, pill: () => newAboveButton, unavailable: value => { topicUnavailable = value; }, retire: () => { retired = true; }, review: value => { review.open = value; }, reading: value => { readThrough = value; }, layout: value => { laidOut = value; }, landing: value => { unreadLandingBusy = value; }, reader: value => { registry.current = value; }, windows: value => { messageWindows = value; } };')(...Object.values(ports));
   const add = (id, extra = {}) => {
     const entry = doc.createElement('article'); entry.dataset.id = id; entry.dataset.seq = String(records.size + 1); entry.drawn = true; entry.top = -100;
     entry.contains = node => node === entry;
@@ -94,6 +96,23 @@ test('1242 failed focus, stale source and out-of-view activation retain the offe
     f.api.pill().activate();
     assert.equal(f.api.offers.has('arrival'), true, fault);
   }
+});
+
+test('866 New above keeps its offer while the owning window clips the focused card', () => {
+  const f = fixture(), card = f.add('in-window');
+  const body = { clientTop: 0, clientHeight: 0, getBoundingClientRect: () => ({ left: 20, right: 480, top: 720 }),
+    closest: () => null };
+  card.closest = () => body;
+  card.getBoundingClientRect = () => ({ left: 20, right: 480, top: 720, bottom: 800, height: 80 });
+  f.api.windows({ isMoved: id => id === 'in-window', land: () => card });
+  f.api.paintNewAbove();
+  f.api.pill().activate();
+  assert.equal(f.doc.activeElement, card);
+  assert.equal(f.api.offers.has('in-window'), true);
+  body.clientHeight = 80;
+  f.api.pill().activate();
+  assert.equal(f.api.offers.has('in-window'), false);
+  assert.equal(f.counts().scrolls, 0);
 });
 
 test('1242 unavailable, authority, retired and hidden pages cannot activate an old offer', () => {

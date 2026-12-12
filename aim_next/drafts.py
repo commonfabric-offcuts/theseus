@@ -276,10 +276,24 @@ class Drafts:
         for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "divergence_reason"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
-        # Writing that starts with @names of the topic's members goes to exactly them, frozen
-        # so (addressing.py); a new topic's opening names its people as it is made.
+        kept = None
+        if "agent_page_addressee" in args:
+            kept = _identifier(args["agent_page_addressee"], "agent_page_addressee")
+            if (act is not None or self._actor_kind(db, actor) != "human"
+                    or not _topic_composition(snapshot["source_ref"], row["topic_id"]) or snapshot.get("whisper")
+                    or kept not in snapshot["addressees"]):
+                raise Refusal("INVALID_ARGUMENT", "An agent-page send keeps an agent named in its topic draft")
+            _check_topic_composition(snapshot)
+            topic = self._topic(db, actor, row["topic_id"])
+            agent = self._team_card_members(db, actor, topic["workspace_id"], [kept])[0]
+            if not agent["enabled"] or agent["seat_state"] not in (None, "ready"):
+                raise Refusal("FORBIDDEN", "This agent is no longer addressable from the topic")
+        # Resolve leading names when the writing freezes. A new topic's
+        # opening names its people as it is made.
         if "opening" not in snapshot:
             snapshot["addressees"] = addressing.addressed(db, row["topic_id"], actor, snapshot)
+        if kept is not None:
+            snapshot["addressees"] = [kept, *(name for name in snapshot["addressees"] if name != kept)]
         if args.get("design") is not None:
             design = message_design.validated(args["design"])
             resolved = dict(snapshot)

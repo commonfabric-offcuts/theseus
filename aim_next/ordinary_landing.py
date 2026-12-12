@@ -11,6 +11,7 @@ from .agent_roles import audit_holders, role_holders
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
+from .judgment import SHA
 from .message_edit import current_words
 from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
 
@@ -110,15 +111,23 @@ def comparison_passed(reading, now_ms):
                 and all(comparison[key] == reading.get(key) for key in ("carry_commit", "base_commit")))
 
 
-def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):
-    if (not freeze or freeze["judged"] or not reading or len(members) not in (1, 2) or not stage
+def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *,
+                           comparison_at_ms=None, require_comparison=True):
+    allowed_sizes = (1, 2) if require_comparison else (1,)
+    if (not freeze or freeze["judged"] or not reading or len(members) not in allowed_sizes or not stage
             or reading["path"] != "ordinary" or reading["needs_checking_again"]):
         return None
-    observation = reading["observation"]
-    if comparison_at_ms is None:
-        comparison_at_ms = _now_ms()
-    if observation["approval"] is None or not comparison_passed(reading, comparison_at_ms):
+    carry = reading.get("carry_commit")
+    if not isinstance(carry, str) or SHA.fullmatch(carry) is None:
         return None
+    observation = reading["observation"]
+    if observation["approval"] is None:
+        return None
+    if require_comparison:
+        if comparison_at_ms is None:
+            comparison_at_ms = _now_ms()
+        if not comparison_passed(reading, comparison_at_ms):
+            return None
     if "offers_enabled" not in cache:
         cache["offers_enabled"] = db.execute("SELECT 1 FROM pipelines WHERE workspace_id=? AND enabled=1 AND ships_in_releases=1",
                                               (workspace["id"],)).fetchone() is not None
@@ -135,7 +144,7 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     if not recipient:
         return None
     authors = independent_auditors(holders, freeze["by"], recipient)
-    verdict, audit = _audit_verdict(db, piece, members, freeze, reading["carry_commit"], authors,
+    verdict, audit = _audit_verdict(db, piece, members, freeze, carry, authors,
                                     observation["approval"]) or (None, None)
     if verdict == "hold":
         return {"status": "held", "reason": "an Audit hold"}
@@ -143,7 +152,9 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
         return {"status": "held", "reason": "a holding Ask"}
     if verdict != "ship" or stage["stage_id"] != "wait":
         return None
-    offer = {"item": item, "head": reading["carry_commit"], "base": reading["base_commit"], "recipient": recipient}
+    offer = {"item": item, "head": carry, "base": reading["base_commit"], "recipient": recipient}
+    if not require_comparison:
+        return dict(offer, status="batch_ready", audit=audit)
     identity = [piece["id"], offer]
     if len(members) == 2:
         offer["items"] = members
@@ -151,6 +162,16 @@ def offer_state(store, db, workspace, piece, freeze, reading, members, stage, ca
     key = OFFER_KEY + hashlib.sha256(_json(identity).encode()).hexdigest()
     sent = db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
     return dict(offer, status="ready", key=key, audit=audit, message_id=sent[0] if sent else None)
+
+
+def offer_state(store, db, workspace, piece, freeze, reading, members, stage, cache, *, comparison_at_ms=None):
+    return _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache,
+                                  comparison_at_ms=comparison_at_ms, require_comparison=True)
+
+
+def group_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache):
+    return _ordinary_member_state(store, db, workspace, piece, freeze, reading, members, stage, cache,
+                                  require_comparison=False)
 
 
 def combined_offer(store, db, workspace, release, members, link, cache):
@@ -244,8 +265,11 @@ def read_group_sources(store, db, workspace, snapshots, cache, *, admitted_at_ms
         freeze = store._piece_freeze(db, piece_id)
         reading = _shown(_reading(db, piece_id), observation)
         # Only expiry uses the old clock. Approval, holds and the comparison itself are current reads.
-        offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache,
-                            comparison_at_ms=admitted_at_ms)
+        if snapshot.get("node_comparison_sha256") is not None:
+            offer = offer_state(store, db, workspace, piece, freeze, reading, members, entry, cache,
+                                comparison_at_ms=admitted_at_ms)
+        else:
+            offer = group_member_state(store, db, workspace, piece, freeze, reading, members, entry, cache)
         current = source_snapshot(piece, members, freeze, reading, entry, offer)
         if current is not None:
             sources[piece_id] = current
@@ -284,7 +308,12 @@ def tell_offer(store, db, actor, topic, offer, argv):
         return {"message_id": offer["message_id"], "changed": False}, []
     if not store._health_author(db):
         raise Refusal("SYSTEM_AUTHOR_UNAVAILABLE", "The Theseus author is unavailable")
-    subject = f"Items {offer['items'][0]} and {offer['items'][1]} are" if "items" in offer else f"Item {offer['item']} is"
+    if "items" in offer:
+        items = offer["items"]
+        listed = f"{items[0]} and {items[1]}" if len(items) == 2 else ", ".join(str(item) for item in items[:-1]) + f", and {items[-1]}"
+        subject = f"Items {listed} are"
+    else:
+        subject = f"Item {offer['item']} is"
     body = (f"{subject} ready to land. The exact carry is `{offer['head']}` "
             f"on live `{offer['base']}`. The final preflight runs first.\n\n"
             f"```sh\n{shlex.join(argv)}\n```")

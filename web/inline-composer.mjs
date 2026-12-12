@@ -37,7 +37,7 @@ function draftNames(editor, firstOfferEditor) {
 }
 
 function addressedToAgentDay(draft, id) {
-  return draft.addressees.length === 1 && draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
+  return draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
 }
 
 function agentDayWritingIsEmpty(editor, draft = editor.draft) {
@@ -779,8 +779,9 @@ export class InlineComposer {
   // Who the message goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
   names(editor = this.editor, report) {
-    if (editor && (report || this.firstOfferEditor === editor)) {
-      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report);
+    const kept = this.agentDay?.editor === editor ? this.agentDay?.id : undefined;
+    if (editor && (kept || report || this.firstOfferEditor === editor)) {
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept);
     }
     return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
@@ -829,16 +830,32 @@ export class InlineComposer {
     const day = this.agentDay;
     const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem,
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
-    if (day) report(null);
-    const names = day ? [day.id] : this.names(editor, report);
+    const names = this.names(editor, report);
     this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
     paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
-      to: this.cardReply ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
+      to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
+    if (day) this.paintAgentDayTo(names);
     if (this.designPicker) this.paintDesign(names, readOnly);
+  }
+  paintAgentDayTo(names) {
+    const to = this.$('writing-to'), doc = to.ownerDocument;
+    const labels = names.map(this.callbacks.actorLabel);
+    const key = JSON.stringify(labels);
+    if (!to.firstElementChild || to.dataset.agentDayNames !== key) {
+      const chips = labels.map(label => {
+        const chip = doc.createElement('span');
+        chip.className = 'person-pill';
+        chip.textContent = label;
+        return chip;
+      });
+      to.replaceChildren('To ', ...chips);
+      to.dataset.agentDayNames = key;
+    }
+    to.hidden = false;
   }
   choose(choice) {
     const p = this.presentation, editor = this.editor;
@@ -855,9 +872,9 @@ export class InlineComposer {
   // false when the writing cannot change now.
   addName(name, fromMention = false) {
     const p = this.presentation, editor = this.editor;
-    if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
+    if (this.agentDay && !fromMention || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
     if (fromMention) {
-      if (!this.input.chooseMention(name)) return false;
+      if (!this.input.chooseMention(name, this.agentDay?.id)) return false;
     } else if (!draftNames(editor, this.firstOfferEditor).includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
       editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
@@ -979,7 +996,7 @@ export class InlineComposer {
     return addressedToAgentDay(draft, id) || agentDayWritingIsEmpty(editor);
   }
 
-  showAgentDay(host, { id, name, current, leave, openSent }) {
+  showAgentDay(host, { id, name, current, leave, openSent, receive, hold }) {
     const editor = this.editor;
     const fits = editor && this.agentDayDraftFits(editor, id);
     if (this.agentDay?.host === host && this.agentDay.editor === editor && fits) {
@@ -994,7 +1011,7 @@ export class InlineComposer {
     if (this.agentDay || this.sheet?.open || this.naming.sheet.open || this.bar.typedName ||
         !this.admits() || this.pageBusy() || this.root.hidden) return false;
     if (!fits || editor.submissions?.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) return false;
-    this.agentDay = { id, name, current, leave, openSent, host, editor, placeholder: this.field.placeholder };
+    this.agentDay = { id, name, current, leave, openSent, receive, hold, host, editor, placeholder: this.field.placeholder };
     this.root.dataset.agentDayComposer = '';
     this.bar.fold();
     this.mode = this.kind = 'message';
@@ -1004,6 +1021,12 @@ export class InlineComposer {
     this.bar.expand();
     this.paintStatus();
     return true;
+  }
+
+  focusAgentDay(host) {
+    if (this.agentDay?.host === host && this.admits() && !this.field.readOnly) {
+      this.field.focus({ preventScroll: true });
+    }
   }
 
   hideAgentDay(host) {
@@ -1065,11 +1088,9 @@ export class InlineComposer {
     if (this.bar.holdSend()) return;
     const addVisitor = !this.agentDay && this.visitorAddresses?.(editor);
     if (addVisitor) { addVisitor.focus(); return; }
-    if (this.agentDay && editor.draft.body.trimStart().startsWith('@')) {
-      this.notice('Start with the message text. This form already addresses the agent.', p, editor);
-      return;
-    }
-    if (this.agentDay) {
+    const agentDay = this.agentDay;
+    const agentPageAddressee = agentDay?.id;
+    if (agentPageAddressee) {
       this.clearAgentSendReceipt?.();
       this.addressAgentDay(editor);
     }
@@ -1083,10 +1104,10 @@ export class InlineComposer {
       const names = this.names(editor);
       const design = this.designPicker?.value(editor, this.designRecipients(names));
       editor.edit(sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId)));
-      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, design);
+      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
-      const completion = { p, editor, opening, version, cycle, noticeVersion, openSent,
+      const completion = { p, editor, opening, version, cycle, noticeVersion, openSent, agentDay,
         item: editor.submissions?.find(item => item.status === 'preparing' && !item.detached) };
       this.sendOpening = completion;
       if (captureSend && completion.item) captureSend(completion.item);
@@ -1142,6 +1163,10 @@ export class InlineComposer {
     if (completion.finished || result?.status !== 'confirmed' || result.detached || completion.editor.authorityRecovery) return;
     completion.finished = true;
     if (this.sendOpening === completion) this.sendOpening = null;
+    const day = completion.agentDay, receipt = result.receipt?.result;
+    if (day && day === this.agentDay && day.current() && receipt?.message_id) {
+      day.receive?.(completion.p.topic, receipt, result.snapshot?.body ?? '');
+    }
     if (completion.leftPending) return;
     const { p, editor, opening, version, cycle, noticeVersion } = completion;
     // Confirmation may arrive through reconciliation. The empty successor and
@@ -1160,7 +1185,7 @@ export class InlineComposer {
       if (!message || !day.current()) return;
       this.clearAgentSendReceipt?.();
       this.clearAgentSendReceipt = showAgentSendReceipt(this.$('notice'), {
-        agent: day.name, topic: p.topic, message, open: day.openSent,
+        agent: day.name, topic: p.topic, message, open: day.openSent, hold: day.hold,
       });
       return;
     }

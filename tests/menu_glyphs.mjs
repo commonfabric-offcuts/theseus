@@ -56,6 +56,8 @@ export const APPROVED = Object.freeze({
   key: { d: 'M14.5 10a5 5 0 1 0-4.5 4.5L16 20h4v-4h-2v-2h-2z M7.5 9h.01' },
   // Item 66 uses the same plus in the Files and Links heads.
   add: { d: 'M12 5v14M5 12h14' },
+  'person-add': { sw: '1.7', d: 'M10 4.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7 M3.5 20v-1.2c0-2.9 2.8-5.3 6.5-5.3 1.3 0 2.5.3 3.5.85 M18 13v7 M14.5 16.5h7' },
+  'seat-done': { sw: '1.7', d: 'M5 12.5l4.5 4.5L19 7.5' },
   // Item 867: overlapping sheets for Copy text; a paint palette for Set color.
   copy: { d: 'M8 8h13v13H8Z M4 16H3V3h13v1' },
   palette: { d: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-3.7 1.5 1.5 0 0 1 1-2.8h2a4 4 0 0 0 4-4A9 9 0 0 0 12 3 M7 8h.01 M12 6h.01 M17 9h.01 M6 13h.01' },
@@ -66,6 +68,8 @@ export const APPROVED = Object.freeze({
   draft: { d: 'M14 3H5v18h14V8Z M14 3v5h5 M8 12h8 M8 16h5' },
   image: { d: 'M3 4h18v16H3Z M3 17l5-5 4 4 4-6 5 7 M8 8h.01' },
   dossier: { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18' },
+  'dossier-open': { d: 'M3 20V4h7l3 3h8v3 M3 20l3-10h16l-3 10Z' },
+  'dossier-closed': { d: 'M3 7V4h7l3 3h8v13H3Z', fill: true },
   quiet: { d: 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z' },
   // Item 870, Tony's selected B drawing.
   stack: { vb: '3 15 56 39', sw: '1.6', d: 'M10.6 37.4 4 40 26 53 54 43 47.4 38.8 M13.4 31.7 6 35 29 47 56 35 50.1 31.9 M8 29 32 41 58 28 34 16Z M21.5 29.6 35 23.2 M26.5 32.2 36 27.6' },

@@ -66,11 +66,12 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await row(previewRoot).locator('button.for-you-pop').click();
     const deliveredWindow = page.locator(`.message-window[data-window-message="${delivered}"]`);
     await deliveredWindow.waitFor();
-    await count(4);
-    assert.equal(await row(previewRoot).isVisible(), false);
+    await count(5);
+    await row(previewRoot).locator('button.for-you-popped-out').waitFor();
     await deliveredWindow.locator('.message-window-close').click();
     await deliveredWindow.waitFor({ state: 'detached' });
     await count(5);
+    await row(previewRoot).locator('button.for-you-popped-out').waitFor({ state: 'hidden' });
     assert.equal(await row(previewRoot).isVisible(), true);
 
     // 2. Verify ⧉ button attributes and geometry inside the For you row footer, pop out beside For you, and Bring back from feed.
@@ -101,9 +102,20 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await popButton.click();
     const targetWindow = page.locator(`.message-window[data-window-message="${other}"]`);
     await targetWindow.waitFor();
-    await count(4);
-    assert.equal(await panel.locator('.floating-window-name').textContent(), 'For you · 4');
-    assert.equal(await targetRow.isVisible(), false, 'same-topic row leaves For you while popped out');
+    await count(5);
+    const raise = targetRow.locator('button.for-you-popped-out');
+    await raise.waitFor();
+    assert.equal(await raise.textContent(), 'popped out');
+    assert.match(await raise.getAttribute('aria-label'), /^popped out · Bring .+ forward$/);
+    assert.equal(await targetRow.locator('.agent-card-wait-actions').isVisible(), false);
+    assert.equal(await targetRow.locator('.agent-card-wait-dossier').getAttribute('href'),
+      await targetRow.locator('.for-you-dossier').getAttribute('href'));
+    await raise.focus();
+    await page.keyboard.press('Enter');
+    assert.equal(await targetWindow.evaluate(window => window.contains(document.activeElement)), true);
+    await targetRow.locator('.agent-card-wait-source').click();
+    assert.equal(await targetWindow.evaluate(window => window.contains(document.activeElement)), true);
+    assert.equal(await targetWindow.count(), 1, 'the row raises the existing window');
     const forYouBox = await panel.boundingBox();
     const poppedBox = await targetWindow.boundingBox();
     assert.ok(separated(forYouBox, poppedBox), `popped window ${JSON.stringify(poppedBox)} must not overlap For you ${JSON.stringify(forYouBox)}`);
@@ -158,8 +170,8 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
 
     await targetWindow.waitFor();
     assert.equal(await page.locator('.for-you-drag-ghost').count(), 0);
-    await count(settledNum - 1);
-    assert.equal(await targetRow.isVisible(), false, 'dragged-out row leaves For you');
+    await count(settledNum);
+    await targetRow.locator('button.for-you-popped-out').waitFor();
     const droppedBox = await targetWindow.boundingBox();
     assert.ok(Math.abs(droppedBox.x - (rowBox.x + dx)) <= 3, `drop x ${droppedBox.x} vs expected ${rowBox.x + dx}`);
     assert.ok(Math.abs(droppedBox.y - (rowBox.y + dy)) <= 3, `drop y ${droppedBox.y} vs expected ${rowBox.y + dy}`);
@@ -214,8 +226,8 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await firstRow.locator('button.for-you-pop').click();
     const firstWindow = page.locator(`.message-window[data-window-message="${first}"]`);
     await firstWindow.waitFor();
-    await count(afterChoiceNum - 1);
-    assert.equal(await firstRow.isVisible(), false);
+    await count(afterChoiceNum);
+    await firstRow.locator('button.for-you-popped-out').waitFor();
 
     // Refused 👍 returns the row immediately when the window closes.
     let rejectNextThumb = true;
@@ -253,7 +265,7 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await firstRow.scrollIntoViewIfNeeded();
     await firstRow.locator('button.for-you-pop').click();
     await firstWindow.waitFor();
-    await count(afterChoiceNum - 1);
+    await count(afterChoiceNum);
 
     const heldThumbForYou = [];
     let holdingThumbForYou = true;
@@ -299,7 +311,7 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await firstRow.scrollIntoViewIfNeeded();
     await firstRow.locator('button.for-you-pop').click();
     await firstWindow.waitFor();
-    await count(afterChoiceNum - 1);
+    await count(afterChoiceNum);
     const finalThumbCommitted = waitThumbCommit(true);
     await firstWindow.locator('.message-window-thumbs button[data-react="thumb"]').click();
     const thumbRes = await finalThumbCommitted;
@@ -332,7 +344,7 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await writtenRow.locator('button.for-you-pop').click();
     const writtenWindow = page.locator(`.message-window[data-window-message="${writtenAsk}"]`);
     await writtenWindow.waitFor();
-    await count(afterChoiceNum - 1);
+    await count(afterChoiceNum);
 
     holdingThumbForYou = true;
     await page.route('**/api/view', holdThumbForYou);
@@ -401,13 +413,13 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     await writtenWindow.locator('.message-window-close').click();
     await writtenWindow.waitFor({ state: 'detached' });
     assert.ok(heldThumbForYou.length, 'For you has not learned about the saved reply yet');
-    const heldRoots = heldThumbForYou.map(route => route.request().postDataJSON()?.args?.exclude_root);
+    assert.ok(heldThumbForYou.every(route => !Object.hasOwn(route.request().postDataJSON().args, 'exclude_root')));
     assert.equal(await writtenRow.isVisible(), false, 'the written reply keeps the row out after taking back the thumb');
     const heldState = await panel.evaluate(window => ({
       label: window.querySelector('.floating-window-name').textContent,
       rows: [...window.querySelectorAll('.for-you-list-row')].map(row => ({ id: row.dataset.dossier, hidden: row.hidden })),
     }));
-    assert.equal(heldState.label, `For you · ${afterChoiceNum - 1}`, JSON.stringify({ writtenAsk, heldState, heldRoots }));
+    assert.equal(heldState.label, `For you · ${afterChoiceNum - 1}`, JSON.stringify({ writtenAsk, heldState }));
     holdingCanonical = false;
     for (const route of heldCanonical.splice(0)) await route.continue();
     await page.unroute('**/api/view', holdCanonical);
@@ -422,15 +434,13 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
       label: window.querySelector('.floating-window-name').textContent,
       rows: [...window.querySelectorAll('.for-you-list-row')].map(row => ({ id: row.dataset.dossier, hidden: row.hidden })),
     }));
-    // The reply can move the active dossier and bring a different wait back into the list.
     assert.ok(released.items.every(item => item.root_id !== writtenAsk), 'Core also leaves the written answer out');
     const before = heldState.rows.filter(row => !row.hidden).map(row => row.id);
     const after = refreshed.rows.filter(row => !row.hidden).map(row => row.id);
-    assert.ok(before.every(id => after.includes(id)), JSON.stringify({ heldState, refreshed }));
-    assert.ok(after.every(id => before.includes(id) || heldRoots.includes(id)), JSON.stringify({ heldRoots, refreshed }));
+    assert.deepEqual(after, before, JSON.stringify({ heldState, refreshed }));
     assert.equal(refreshed.label, 'For you · ' + after.length);
 
-    // 5. Other-topic fallback before 680: both ⧉ and header drag-out open that topic at the waiting message.
+    // Both ⧉ and header drag-out open the other topic's dossier as a window.
     const checkOtherTopicOpen = async via => {
       const distantRow = row(distant.root);
       await distantRow.waitFor();
@@ -445,15 +455,12 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
         await page.locator('.for-you-drag-ghost[data-out]').waitFor();
         await page.mouse.up();
       }
-      const landedCard = page.locator(`#messages [data-id="${distant.source}"]`).first();
-      await landedCard.waitFor();
-      assert.equal(await page.locator('#reader[open]').count(), 0, `${via}: lands on the message in the feed without opening modal Reader`);
-      const visibleInFeed = await landedCard.evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return r.height > 0 && r.top < innerHeight && r.bottom > 0;
-      });
-      assert.equal(visibleInFeed, true, `${via}: waiting reply card ${distant.source} is visible on screen`);
-      if (via === 'button') await page.screenshot({ path: join(output, `${label}-other-topic-landed.png`) });
+      const window = page.locator(`[data-cross-topic-window][data-window-dossier="${distant.root}"]`);
+      await window.locator(`[data-id="${distant.source}"]`).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
+      assert.equal(await page.locator('#reader[open]').count(), 0, `${via}: opens the dossier window from the feed`);
+      await window.getByRole('link', { name: 'Go to topic ›', exact: true }).waitFor();
+      if (via === 'button') await page.screenshot({ path: join(output, `${label}-other-topic-window.png`) });
     };
 
     await checkOtherTopicOpen('button');
@@ -467,7 +474,8 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     assert.deepEqual(errors, []);
     results.push({ label, passed: true, thumbOnlyUndoRestored: true, writtenReplyIntent: published.intent,
       writtenReplyUndoKeptOut: true, countWhileReadHeld: heldState.label,
-      confirmedThumbStayedOut: true, refusedThumbReturned: true, choiceAnswerStayedOut: true });
+      confirmedThumbStayedOut: true, refusedThumbReturned: true, choiceAnswerStayedOut: true,
+      poppedRowCounted: true, raisedExistingWindowWithMouseAndKeyboard: true, dossierLinksMatch: true });
     await context.close();
   } finally {
     await browser.close();
