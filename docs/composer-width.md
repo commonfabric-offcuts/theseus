@@ -36,6 +36,13 @@ replace a remembered desktop choice. Returning to a desktop and opening again
 restores the desktop choice.
 The topic's composer resting in the feed and Notebook pages keep their existing
 layout; these are not new floating composer surfaces.
+
+When the open desktop Pencil sheet is narrower than 584px, its mode tabs
+sit above the audience, save status, and Close controls. The audience chip
+takes the available width on the second row and ellipsizes long names. A
+docked Notebook can narrow the sheet independently of the viewport. Viewports
+up to 760px use the phone header layout.
+
 The shared Reader reply bar inside a message card (721) also keeps its card's
 width. Its edges are hidden, outside Tab order and inactive while embedded.
 Returning the same Reader to its full surface restores its edges and chosen
