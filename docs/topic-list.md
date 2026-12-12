@@ -170,7 +170,10 @@ said, and for a reader outside a person's whisper that reopened the topic
   is refused (`INVALID_ARGUMENT`).
   A page can be shorter than its requested limit when its complete topic
   rows, placements included, approach the hosted response byte budget.
-  Use its cursor to continue from the last returned topic.
+  Use its cursor to continue from the last returned topic. If one row's
+  aliases alone keep it from fitting, the row keeps its title and home,
+  carries a prefix of the aliases in ID order, and sets
+  `aliases_truncated: true`. The topic still appears in each alias folder.
   Activity changes between pages never move a topic across the cursor.
   A new topic appears before the cursor and is read on the next reload.
 - Every page carries `groups: {done, archived}`, how many topics the done list

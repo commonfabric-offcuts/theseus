@@ -188,8 +188,12 @@ class WorkspaceTopicFoldersCase(ReaderCase):
 
 
 class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
-    def test_topic_pages_fit_long_titles_and_aliases_through_the_broker(self):
-        test_outline_order.OutlineOrderCase.topic(self, "t2")
+    open_topic = test_outline_order.OutlineOrderCase.topic
+    update = WorkspaceTopicFoldersCase.update
+
+    def setUp(self):
+        super().setUp()
+        self.open_topic("t2")
         home = self.path.parent / "seat"
         home.mkdir(mode=0o700)
         destination = {"kind": HOSTED_KIND, "protocol_version": 1,
@@ -197,45 +201,73 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
         with self.store.runner_guard("folder-list-broker-fixture") as guard:
             self.store.provision_route_pin(guard, "agent-a", destination, owner_id="owner")
         profile_path = self.profiles["agent-a"]
-        broker = HostedCLI(SimpleNamespace(profile=load_profile(profile_path), profile_path=str(profile_path),
-                                           destination=destination))
-        self.addCleanup(broker.close)
-        title = "é" * 524125 + "x" * 200
-        for identity in ("t1", "t2"):
-            version = self.store.view("owner", "topic", {"topic_id": identity})["topic"]["version"]
-            self.committed(self.command("topic.update", {"title": title}, {"topic_id": identity},
-                                        {"topic_revision": version}))
-        aliases = [f"f-{index:032x}" for index in range(120)]
+        self.broker = HostedCLI(SimpleNamespace(profile=load_profile(profile_path), profile_path=str(profile_path),
+                                                destination=destination))
+        self.addCleanup(self.broker.close)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE topics SET list_position=8 WHERE id IN ('t1','t2')")
+
+    def add_aliases(self, count, topics):
+        aliases = [f"f-{index:032x}" for index in range(count)]
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO topic_folders VALUES (?,'w1',NULL,'Alias',?,1,'owner',0)",
                            [(identity, index) for index, identity in enumerate(aliases)])
             db.executemany("INSERT INTO folder_entries VALUES (?,?,1)",
-                           [(folder, topic) for folder in aliases for topic in ("t1", "t2")])
-            db.execute("UPDATE topics SET list_position=8 WHERE id IN ('t1','t2')")
+                           [(folder, topic) for folder in aliases for topic in topics])
+        return aliases
 
-        def run(*argv, payload=b""):
-            out, err = io.StringIO(), io.StringIO()
-            code = cli.main(["--broker", broker.path, *argv],
-                            stdin=io.BytesIO(payload), stdout=out, stderr=err)
-            self.assertEqual((code, err.getvalue()), (0, ""), out.getvalue()[:300])
-            return out.getvalue()
+    def run_cli(self, *argv, payload=b""):
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(["--broker", self.broker.path, *argv],
+                        stdin=io.BytesIO(payload), stdout=out, stderr=err)
+        self.assertEqual((code, err.getvalue()), (0, ""), out.getvalue()[:300])
+        return out.getvalue()
 
-        def view(**args):
-            request = self.request("view", {"name": "workspace_topics", "args": dict(args, workspace_id="w1")})
-            page = json.loads(run("view", "-", payload=_json(request).encode("utf-8")))
-            self.assertLessEqual(len(_json({"result": page}).encode("utf-8")), HEADER_LIMIT)
-            return page
+    def page(self, **args):
+        request = self.request("view", {"name": "workspace_topics", "args": dict(args, workspace_id="w1")})
+        page = json.loads(self.run_cli("view", "-", payload=_json(request).encode("utf-8")))
+        self.assertLessEqual(len(_json({"result": page}).encode("utf-8")), HEADER_LIMIT)
+        return page
 
-        first = view(limit=2)
+    def test_topic_pages_fit_long_titles_and_aliases_through_the_broker(self):
+        title = "é" * 524125 + "x" * 200
+        for identity in ("t1", "t2"):
+            self.update(identity, title=title)
+        aliases = self.add_aliases(120, ("t1", "t2"))
+
+        first = self.page(limit=2)
         self.assertEqual(first["next_cursor"], "0:8:t2")
-        second = view(limit=2, cursor=first["next_cursor"])
+        second = self.page(limit=2, cursor=first["next_cursor"])
         self.assertIsNone(second["next_cursor"])
         for page, identity in ((first, "t2"), (second, "t1")):
             item, = page["items"]
             self.assertEqual(item["id"], identity)
             self.assertEqual(item["title"], title)
             self.assertEqual(item["aliases"], aliases)
+            self.assertNotIn("aliases_truncated", item)
         self.assertEqual(first["groups"], second["groups"])
-        out = run("topics", "w1")
+        out = self.run_cli("topics", "w1")
         self.assertEqual([line.split()[0] for line in out.splitlines() if line.startswith(("t1 ", "t2 "))],
                          ["t2", "t1"])
+
+    def test_one_oversized_alias_list_keeps_its_topic_and_advances(self):
+        title = '"' * 1047000
+        self.update("t2", title=title)
+        home = self.committed(self.command("folder.create", {"name": "Home", "topic_ids": ["t2"]},
+                                           target={"workspace_id": "w1"}))["folder"]["id"]
+        aliases = self.add_aliases(400, ("t2",))
+
+        first = self.page(limit=2)
+        row, = first["items"]
+        self.assertEqual((row["id"], row["title"], row["home"]), ("t2", title, home))
+        self.assertTrue(row["aliases_truncated"])
+        self.assertGreater(len(row["aliases"]), 0)
+        self.assertLess(len(row["aliases"]), len(aliases))
+        self.assertEqual(row["aliases"], aliases[:len(row["aliases"])])
+        self.assertEqual(first["next_cursor"], "0:8:t2")
+        next_page = self.page(limit=2, cursor=first["next_cursor"])
+        following, = next_page["items"]
+        self.assertEqual(following["id"], "t1")
+        self.assertNotIn("aliases_truncated", following)
+        self.assertIsNone(next_page["next_cursor"])
+        self.assertEqual([item["id"] for item in self.page(folder_id=aliases[-1], limit=1)["items"]], ["t2"])

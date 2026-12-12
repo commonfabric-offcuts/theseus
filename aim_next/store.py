@@ -1299,6 +1299,15 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             cursor = order_cursor(last["state"] == "done", last["list_position"], last["id"])
             available += len(_json(answer["next_cursor"]).encode("utf-8")) - len(_json(cursor).encode("utf-8"))
             answer["next_cursor"] = cursor
+        if available < 0 and items and items[0]["aliases"]:
+            item = items[0]
+            # Keep this row and its cursor even when its placements alone
+            # exceed the budget. Copy the list in case it also appears in Now.
+            aliases = item["aliases"] = list(item["aliases"])
+            item["aliases_truncated"] = True
+            available -= len(',"aliases_truncated":true')
+            while available < 0 and aliases:
+                available += len(_json(aliases.pop()).encode("utf-8")) + bool(aliases)
         if root and after is None:
             answer.update(self._folder_tree(db, workspace_id, available))
         return answer
