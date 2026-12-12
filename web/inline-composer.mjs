@@ -146,10 +146,14 @@ export class InlineComposer {
     // place in the feed, just above More (reply-stacks.mjs), its writing kept. Shown only where the composer is
     // (aim.css), so it is never one more row of buttons.
     this.sheet = cardReply ? null : document.querySelector('#new-message-sheet');
-    if (callbacks.designAuthor) this.designPicker = new CardDesignPicker({
-      toggle: this.$('design'), panel: this.$('design-options'), mobile: this.$('design-mobile'),
-      preview: document.querySelector('#inline-design-preview'),
-    });
+    if (callbacks.designAuthor) {
+      this.designPicker = new CardDesignPicker({
+        toggle: this.$('design'), panel: this.$('design-options'), mobile: this.$('design-mobile'),
+        preview: document.querySelector('#inline-design-preview'),
+      });
+      this.designPhone = this.root.ownerDocument.defaultView.matchMedia('(max-width: 760px)');
+      this.designPhone.addEventListener('change', this.placeDesignToggle);
+    }
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
     if (this.sheet) this.sheetHeight = new PencilHeight(this.sheet, this.root, height => {
@@ -288,6 +292,7 @@ export class InlineComposer {
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
     this.dossier?.dispose();
+    this.designPhone?.removeEventListener('change', this.placeDesignToggle);
     this.designPicker?.dispose();
     this.sheetHeight?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
@@ -866,6 +871,16 @@ export class InlineComposer {
         choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return null;
     return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
   }
+  placeDesignToggle = () => {
+    const toggle = this.$('design');
+    if (!this.popped && this.designPhone.matches) {
+      const plus = this.$('plus-button');
+      if (plus.nextElementSibling !== toggle) plus.after(toggle);
+    } else {
+      const send = this.$('send');
+      if (send.previousElementSibling !== toggle) send.before(toggle);
+    }
+  };
   paintDesign(names, readOnly) {
     const recipients = this.designRecipients(names);
     if (recipients === null) {
@@ -873,11 +888,7 @@ export class InlineComposer {
       return;
     }
     const { editor } = this;
-    const toggle = this.$('design');
-    const send = this.$('send');
-    const actions = send.parentElement;
-    if (this.popped && toggle.parentElement !== actions) actions.insertBefore(toggle, send);
-    if (!this.popped && toggle.parentElement === actions) actions.after(toggle);
+    this.placeDesignToggle();
     const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,
