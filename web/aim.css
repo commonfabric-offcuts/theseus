@@ -1933,7 +1933,8 @@ textarea.message-edit-field:focus-visible{outline:none}
    The transparent 44px targets carry quiet neutral grips, never card edges. */
 dialog#reader[data-width-edges]{--composer-width:var(--composer-width-stacked,var(--widest))}
 dialog#reader[data-width-edges][data-layout=wide]{--composer-width:var(--composer-width-wide,var(--widest))}
-dialog[data-width-edges][open]:not(.notebook-mode):not([data-card-reply]){width:min(var(--composer-width,var(--widest)),calc(100vw - 3rem));min-width:min(760px,calc(100vw - 3rem));margin-inline:auto}
+dialog[data-width-edges]{--composer-preferred-width:max(var(--composer-width,var(--widest)),var(--pencil-held-width,0px))}
+dialog[data-width-edges][open]:not(.notebook-mode):not([data-card-reply]){width:min(var(--composer-preferred-width),calc(100vw - 3rem));min-width:min(760px,calc(100vw - 3rem));margin-inline:auto}
 .composer-edge{position:absolute;z-index:6;top:calc(50% - 22px);width:44px;height:44px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize}
 .composer-edge[data-edge=left]{left:0}.composer-edge[data-edge=right]{right:0}
 .composer-edge::after{content:'';position:absolute;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--muted);opacity:.55}
@@ -2072,7 +2073,7 @@ dialog:not([open])>.composer-edge,dialog.notebook-mode>.composer-edge,dialog[dat
 .selection-page #topics-heading{text-transform:none;letter-spacing:normal}
 /* New message keeps its own dialog and width preference in the docked feed column (871). */
 @media(min-width:1280px){
-  body.notebook-docked #new-message-sheet[open][data-width-edges]{inset:auto auto 1.5rem 19rem;margin:0;width:min(var(--composer-width,var(--widest)),calc((100vw - 18rem)/2 - 2rem));max-width:calc((100vw - 18rem)/2 - 2rem);min-width:min(280px,calc((100vw - 18rem)/2 - 2rem))}
+  body.notebook-docked #new-message-sheet[open][data-width-edges]{inset:auto auto 1.5rem 19rem;margin:0;width:min(var(--composer-preferred-width),calc((100vw - 18rem)/2 - 2rem));max-width:calc((100vw - 18rem)/2 - 2rem);min-width:min(280px,calc((100vw - 18rem)/2 - 2rem))}
 }
 
 /* The same centered strip chooses Dossier or Note in the feed and the sheet (910).

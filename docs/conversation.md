@@ -157,7 +157,8 @@ words and quote positions.
 Fresh drafts start with Design off in the feed and the pencil sheet. In the
 feed, the ✦ button is beside Send on desktop and beside + on a phone. Its
 accessible name is “Design this message.” The pencil sheet shows the labelled
-✦ Design switch. Changes to mentions leave the switch as chosen.
+✦ Design switch. Both controls match the height of Send, including on touch
+screens. Changes to mentions leave the switch as chosen.
 The draft keeps its Design switch and selected design between the feed and
 sheet and when saved writing is reopened. Clearing the writing and images
 resets Design to off. When Design is on, the feed shows the preview and grid
