@@ -186,6 +186,38 @@ dialog.composer-home[open]:not(.notebook-mode){
   .compose-head .compose-send>[aria-hidden=true]{font-size:.72rem;font-weight:500;opacity:.7}
 }
 }
+
+/* In the popped pencil, only the main row takes the room held from a taller mode. */
+#new-message-sheet[open]:not(.notebook-mode) > #inline-composer {
+  --pencil-height-limit: calc(var(--vv-height, 100dvh) - 3rem);
+  min-height: min(var(--pencil-held-height, 0px), var(--pencil-height-limit));
+  grid-template-rows: repeat(5, auto) minmax(min-content, 1fr);
+}
+@media (max-width: 760px) {
+  #new-message-sheet[open]:not(.notebook-mode) > #inline-composer {
+    --pencil-height-limit: calc(var(--vv-height, 100dvh) - .75rem);
+    --pencil-field-floor: 2.75rem;
+    grid-template-rows: repeat(6, auto) minmax(min-content, 1fr);
+  }
+}
+#new-message-sheet[open]:not(.notebook-mode) :is(#inline-mode-panel, #inline-search-panel:not([hidden])) {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+#new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
+  min-height: max(var(--pencil-field-floor, 3.4rem), 100%) !important;
+}
+#new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+  flex-grow: 1;
+}
+#new-message-sheet[open]:not(.notebook-mode) #inline-sheet-dossier:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+#new-message-sheet[open]:not(.notebook-mode) #inline-composer[data-kind=conversation] #inline-taller-field {
+  display: none;
+}
 @keyframes sheet-say-saving{to{max-width:30rem}}
 @keyframes sheet-pulse{50%{opacity:.35}}
 
