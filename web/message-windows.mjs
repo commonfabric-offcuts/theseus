@@ -135,8 +135,8 @@ export class MessageWindows {
       Array.isArray(records) && records.some(record => record?.seen > recent))
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
     if (this.windows.size || this.unrestored.size) saved[this.topicId] = [
-      ...Array.from(this.windows.values(), ({ id, dossier, cover, first, x, y, width, height, folded, foldedThrough, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
-        ({ id, dossier: first ? true : dossier, x, y, width, height, folded, foldedThrough, seen,
+      ...Array.from(this.windows.values(), ({ id, dossier, cover, first, x, y, width, height, folded, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
+        ({ id, dossier: first ? true : dossier, x, y, width, height, folded, seen,
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
           ...(first && { historyCursor, recordBefore }),
@@ -326,6 +326,7 @@ export class MessageWindows {
     if (!entry?.isConnected || existing && this.entry(id) !== entry) return null;
     const dossier = item.stack_position?.root_id ?? item.id;
     const index = this.panel(id, dossier, saved);
+    index.thread = [item];
     const tornFromCover = saved ? saved.tornFromCover : existing?.window.id;
     if (tornFromCover === dossier) {
       index.tornFromCover = dossier;
@@ -433,14 +434,12 @@ export class MessageWindows {
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
-      foldedThrough: Number.isSafeInteger(saved?.foldedThrough) ? saved.foldedThrough : 0,
     };
     this.bindSwipe(index);
     index.toggle = () => {
       this.closeAgentCard?.(panel);
       this.clearStarredFold?.(panel);
       index.folded = !index.folded;
-      if (index.folded && !index.cover) index.foldedThrough = index.thread?.at(-1)?.seq ?? 0;
       index.seen = Date.now();
       if (index.record && !index.folded) this.sync();
       else this.paint(index);
@@ -687,8 +686,6 @@ export class MessageWindows {
     index.legacyWriter.textContent = author;
     index.byline.textContent = author || 'Cover';
     index.preview.textContent = '· ' + name;
-    index.title.setAttribute('aria-label', index.folded ? 'Expand cover window' : 'Fold cover window');
-    this.paintCoverReading(index);
     this.paintDossierNewest(index, latest);
     const refreshKey = JSON.stringify([cover.root_id, cover.revision, cover.refresh_revision]);
     if (index.refreshKey !== refreshKey) {
@@ -726,25 +723,36 @@ export class MessageWindows {
       item.stack_position?.root_id === root).sort((a, b) => a.seq - b.seq);
   }
 
-  paintCoverReading(index) {
+  paintWindowReading(index) {
     const messages = this.messages();
     let count = 0;
     for (const item of index.thread ?? []) {
-      const fresh = !index.record.ids.has(item.id) && this.unread(messages.get(item.id) ?? item);
-      if (fresh) count++;
       const moved = this.moved.get(item.id);
-      if (moved?.window === index) {
+      const owned = moved?.window === index;
+      const fresh = (index.record ? !index.record.ids.has(item.id) : owned) &&
+        this.unread(messages.get(item.id) ?? item);
+      if (fresh) count++;
+      if (owned) {
         moved.entry.toggleAttribute('data-cover-window-new', fresh);
-        moved.newLabel.hidden = !fresh;
+        if (moved.newLabel.hidden === fresh) moved.newLabel.hidden = !fresh;
       }
     }
-    index.since.textContent = count ? `New since you looked · ${count}` : 'Since you looked';
-    index.since.hidden = !index.thread?.length;
-    index.fresh.textContent = count && index.folded ? `↩ ${count}` : '';
+    if (index.since) {
+      const since = count ? `New since you looked · ${count}` : 'Since you looked';
+      if (index.since.textContent !== since) index.since.textContent = since;
+      index.since.hidden = !index.thread?.length;
+    }
+    const foldedCount = index.folded ? count : 0;
+    const badge = foldedCount ? `↩ ${foldedCount}` : '';
+    if (index.fresh.textContent !== badge) index.fresh.textContent = badge;
+    const kind = index.cover ? 'cover' : index.first ? 'dossier' : 'message';
+    const action = index.folded ? 'Expand' : 'Fold';
+    const label = `${action} ${kind} window${foldedCount ? ` · ${foldedCount} new` : ''}`;
+    if (index.title.getAttribute('aria-label') !== label) index.title.setAttribute('aria-label', label);
   }
 
   paintReading() {
-    for (const index of this.windows.values()) if (index.record) this.paintCoverReading(index);
+    for (const index of this.windows.values()) this.paintWindowReading(index);
   }
 
   async loadHistory(index, cursor) {
@@ -834,7 +842,10 @@ export class MessageWindows {
     if (root) entry.dataset.floatingRoot = '';
     entry.dataset.stackContext = 'false';
     for (const name of ['earlier', 'headOpen']) delete card.dataset[name];
-    const record = { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision };
+    const newLabel = element(doc, 'span', 'cover-window-new-label', 'new');
+    newLabel.hidden = true;
+    card.querySelector(':scope > .message-author')?.append(newLabel);
+    const record = { window: index, entry, line, jump, root, feedHeight, feedScroll, feedRevision, newLabel };
     if (index.record) {
       entry.dataset.coverWindowEntry = '';
       record.feedParentVisible = card.hasAttribute('data-reply-parent-visible');
@@ -842,12 +853,9 @@ export class MessageWindows {
       delete card.dataset.replyEcho;
       const footer = element(doc, 'div', 'cover-window-message-footer');
       const { footerActions, thumbs } = this.replyActions(item.id);
-      const newLabel = element(doc, 'span', 'cover-window-new-label', 'new');
-      newLabel.hidden = true;
-      card.querySelector(':scope > .message-author')?.append(newLabel);
       footer.append(footerActions);
       card.append(footer);
-      Object.assign(record, { footer, thumbs, newLabel });
+      Object.assign(record, { footer, thumbs });
     }
     this.moved.set(item.id, record);
     ((root && index.first) || index.stream || index.body).append(entry);
@@ -875,8 +883,8 @@ export class MessageWindows {
       card.toggleAttribute('data-reply-echo', moved.feedReplyEcho);
       this.placeReply(id);
       moved.footer.remove();
-      moved.newLabel.remove();
     }
+    moved.newLabel.remove();
     delete moved.entry.dataset.floatingEntry;
     delete moved.entry.dataset.floatingRoot;
     delete moved.entry.dataset.coverWindowEntry;
@@ -1196,8 +1204,6 @@ export class MessageWindows {
       index.star.title = starLabel;
       index.star.setAttribute('aria-label', starLabel);
       index.star.setAttribute('aria-pressed', String(starred));
-      index.title.setAttribute('aria-label', index.folded ? 'Expand dossier window' : 'Fold dossier window');
-      this.paintCoverReading(index);
       this.paintDossierNewest(index, index.coverReplies.at(-1));
     } else {
       const item = this.messages().get(index.id);
@@ -1206,13 +1212,11 @@ export class MessageWindows {
       index.panel.setAttribute('aria-label', `Message from ${name} · ${shownTime(item.sent_ms)}`);
       index.byline.textContent = name;
       index.preview.textContent = '· ' + messagePreview(item);
-      index.title.setAttribute('aria-label', index.folded ? 'Expand message window' : 'Fold message window');
-      const newest = (index.thread ?? []).filter(reply => reply.id !== index.id && reply.seq > index.foldedThrough && this.unread(reply)).length;
-      index.fresh.textContent = newest && index.folded ? `↩ ${newest}` : '';
       this.paintHistory(index);
       this.paintThumb(index.thumbs, item);
       this.paintUpdate(index, item);
     }
+    this.paintWindowReading(index);
     index.title.setAttribute('aria-expanded', String(!index.folded));
     index.panel.dataset.folded = String(index.folded);
     index.body.hidden = index.folded; index.footer.hidden = index.folded;
