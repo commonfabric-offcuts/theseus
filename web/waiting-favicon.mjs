@@ -40,15 +40,17 @@ export function waitingFavicon(doc) {
       sample.fillRect(0, 0, 1, 1);
       const [red, green, blue] = sample.getImageData(0, 0, 1, 1).data;
       const luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
-      // The palette's White swatch is just below the cutoff.
-      if (highlight === '#ededed' || luminance > 0.85) facet = GREEN;
+      // Keep the waiting state visible against the idle green (69, 192, 138).
+      if (Math.hypot(red - 69, green - 192, blue - 138) <= 16) highlight = FALLBACK;
+      // The palette's White swatch is just below the luminance cutoff.
+      else if (highlight === '#ededed' || luminance > 0.85) facet = GREEN;
     }
     setIcon(iconURL(highlight, facet));
   };
-  // Look switches set attributes on the retained document root. The waiting
+  // Look switches set data-highlight on the retained document root. The waiting
   // count need not repaint for a highlight change to reach the tab.
   new win.MutationObserver(() => { if (lit) paintHighlight(); }).observe(root, {
-    attributeFilter: ['data-look', 'data-highlight', 'data-agent-pills', 'style'],
+    attributeFilter: ['data-highlight'],
   });
   return waiting => {
     if (lit === waiting) return;

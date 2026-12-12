@@ -132,6 +132,7 @@ rail.
   everything.
 - **Waiting favicon.** The main page uses the outline's waiting count, including
   its answer feedback, to tint the paper boat in the reader's highlight (881).
+  Highlights close to the idle green use gold so the change stays visible.
   Hiding a dossier in For you leaves its wait counted. When the last wait
   settles, the tab icon returns to green. The PNG, home-screen icon, passkey
   pages and tab title keep their existing behavior.

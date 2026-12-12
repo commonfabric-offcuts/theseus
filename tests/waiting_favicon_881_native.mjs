@@ -85,14 +85,21 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     if (phone) await press(page.locator('#rail-open'));
     await press(highlight.getByRole('button', { name: 'White', exact: true }));
     const white = await checkTint('#ededed', '#45c08a');
+    await press(highlight.getByRole('button', { name: 'Green', exact: true }));
+    assert.equal(await checkTint('#e2b45f'), gold);
     await press(highlight.getByRole('button', { name: 'Blue', exact: true }));
     const blue = await checkTint('#4c9aff');
-    assert.equal(await writes(), 3);
-    await page.evaluate(() => document.documentElement.style.setProperty('--highlight', 'invalid color'));
+    assert.equal(await writes(), 4);
+    await page.addStyleTag({ content: `
+      html[data-highlight="invalid-sample"] { --highlight: invalid color }
+      html[data-highlight="light-sample"] { --highlight: rgb(248, 249, 250) }
+    ` });
+    const sample = name => page.evaluate(name => { document.documentElement.dataset.highlight = name; }, name);
+    await sample('invalid-sample');
     await checkTint('#e2b45f');
-    await page.evaluate(() => document.documentElement.style.setProperty('--highlight', 'rgb(248, 249, 250)'));
+    await sample('light-sample');
     await checkTint('#f8f9fa', '#45c08a');
-    await page.evaluate(() => document.documentElement.style.removeProperty('--highlight'));
+    await press(highlight.getByRole('button', { name: 'Blue', exact: true }));
     await checkTint('#4c9aff');
     await checkStatic();
     assert.equal(await page.title(), titleBeforeColors);
@@ -145,7 +152,7 @@ for (const { name, engine, width, scheme } of cases.filter(item => item.name.inc
     await strip.screenshot({ path: join(output, `${name}-icons.png`), clip: { x: 0, y: 0, width: 212, height: 42 } });
     await writeFile(join(output, name + '.json'), JSON.stringify({ width, scheme, engine: engine.name(),
       outsideWait: true, lastAnswerCleared: true, ...(!phone && { hiddenWaitStayedLit: true, repeatedHrefWrites: 0 }),
-      staticIconsAndTitle: true, colors: ['gold', 'blue', 'white', 'invalid', 'very light'] }, null, 2) + '\n');
+      staticIconsAndTitle: true, colors: ['gold', 'blue', 'white', 'green fallback', 'invalid', 'very light'] }, null, 2) + '\n');
   } finally {
     await browser?.close();
     child.stdin.end();
