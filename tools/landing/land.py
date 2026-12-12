@@ -31,7 +31,7 @@ PREFLIGHT = '--preflight' in sys.argv
 RECONCILE_GROUP = '--reconcile-group' in sys.argv
 GROUP_ORDINARY = 'source_piece_ids' in SPEC
 if GROUP_ORDINARY:
-    from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes
+    from landing_path_reading import Recorder, _atomic_write, _json_bytes
     from release_group import checked_group, clear_unmerged_gate, current_options, group_folder, resumed_group
 PAIRED_ORDINARY = KIND == 'ordinary' and len(ITEMS) == 2 and not GROUP_ORDINARY
 pair_offer_message = None
@@ -73,6 +73,10 @@ def require_free_group_gate(observed):
     if observed.get('release_merge_pending'):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
 
+def clear_failed_group_merge():
+    clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
+                        identity=f'{attempt_dir}:failed-merge')
+
 def require_deploy_resources(receipt):
     # Apply the installed guard's backup destination, estimate and hard floor without running its cleanup.
     instance = Path(deploy_config.instance).resolve(strict=True)
@@ -111,15 +115,8 @@ def before_merge(attempt):
         if attempt > 1 and json.loads(path.read_text()) != packet:
             raise RuntimeError('The group choice changed before the merge retry')
         _atomic_write(path, _json_bytes(packet))
-        recorder = Recorder(SETTINGS)
-        try:
-            recorder.group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
-                           group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
-        except Refused as error:
-            if attempt > 1 and str(error).startswith('RELEASE_PLAN_STALE:'):
-                clear_unmerged_gate(OUT, SPEC, recorder, read_pr(), BRANCH, remote_base,
-                                    identity=f'{attempt_dir}:refused-retry')
-            raise
+        Recorder(SETTINGS).group('pipeline.release_group_merge_gate', {'action': 'admit', 'message_id': group_offer['message_id']},
+                                 group_offer['plan_revision'], identity=f'{attempt_dir}:merge:{attempt}')
         return group_offer, comparison
     require_free_group_gate(observed)
     require_offer(observed)
@@ -388,11 +385,11 @@ try:
                  '--subject', TITLE, '--body-file', str(OUT/'MERGE-BODY.txt')],
                 read_pr, number=PR, branch=BRANCH, base=BASE, head=SOURCE, tree=TREE, read_merge=read_merge,
                 before_merge=before_merge,
+                on_retry_refusal=clear_failed_group_merge if GROUP_ORDINARY else None,
             )
         except github_commands.CommandFailed:
             if GROUP_ORDINARY:
-                clear_unmerged_gate(OUT, SPEC, Recorder(SETTINGS), read_pr(), BRANCH, remote_base,
-                                    identity=f'{attempt_dir}:failed-merge')
+                clear_failed_group_merge()
             raise
         if GROUP_ORDINARY:
             _atomic_write(merge_record, _json_bytes(pr))
