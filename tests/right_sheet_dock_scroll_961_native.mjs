@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fixtureControl } from './fixture_control.mjs';
 
 const [output, only] = process.argv.slice(2);
@@ -13,6 +14,16 @@ const { control, exit, errors } = fixtureControl(child);
 const topic = 'right-sheet-dock-scroll';
 const listSelector = '#things .open-dossiers-list';
 const railTop = page => page.locator('#things').evaluate(rail => rail.scrollTop);
+
+// Poll from Node so the browser's CSP remains in force.
+async function waitFor(check, message, timeout = 6000) {
+  const deadline = performance.now() + timeout;
+  while (performance.now() < deadline) {
+    if (await check()) return;
+    await delay(40);
+  }
+  assert.fail(message);
+}
 
 async function insideList(page) {
   const point = await page.locator(listSelector).evaluate(list => {
@@ -26,7 +37,7 @@ async function insideList(page) {
   return point;
 }
 
-async function swipe(page, touch, x, from, to) {
+async function swipe(touch, x, from, to) {
   await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] });
   for (let step = 1; step <= 12; step++) {
     await touch.send('Input.dispatchTouchEvent', {
@@ -41,27 +52,27 @@ async function phone(page, context) {
   const top = await railTop(page);
   const point = await insideList(page);
   const touch = await context.newCDPSession(page);
-  await swipe(page, touch, point.x, point.y, 80);
-  await page.waitForFunction(start => document.querySelector('#things').scrollTop > start, top, { timeout: 2000 });
+  await swipe(touch, point.x, point.y, 80);
+  await waitFor(async () => await railTop(page) > top, 'the swipe scrolls the whole sheet', 2000);
   const list = page.locator(listSelector);
   assert.equal(await list.evaluate(node => node.scrollTop), 0);
   assert.equal(await list.evaluate(node => node.hasAttribute('data-rows-below')), false);
 
   // Continue the same reading direction from a visible Dock row.
   const middle = await insideList(page);
-  await swipe(page, touch, middle.x, middle.y, 70);
-  await page.waitForFunction(() => {
-    const rail = document.querySelector('#things').getBoundingClientRect();
+  await swipe(touch, middle.x, middle.y, 70);
+  await waitFor(() => rail.evaluate(sheet => {
+    const bounds = sheet.getBoundingClientRect();
     return ['notebook', 'images', 'previews'].every(key => {
-      const heading = document.querySelector(`#things [data-key=${key}] .things-section-name`);
+      const heading = sheet.querySelector(`[data-key=${key}] .things-section-name`);
       const rect = heading.getBoundingClientRect();
-      return rect.height && rect.top >= rail.top && rect.bottom <= rail.bottom;
+      return rect.height && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
     });
-  }, undefined, { timeout: 2000 });
+  }), 'Notebook, Files and Links are visible in the sheet', 2000);
   await page.screenshot({ path: join(output, 'phone-files-and-links.png') });
   for (let move = 0; move < 4 && await railTop(page) > 0; move++)
-    await swipe(page, touch, point.x, 280, 800);
-  await page.waitForFunction(() => document.querySelector('#things').scrollTop === 0);
+    await swipe(touch, point.x, 280, 800);
+  await waitFor(async () => await railTop(page) === 0, 'reverse swipes return to the top of the sheet');
   const disclosure = rail.locator('[data-key=dossiers] .things-disclosure');
   await disclosure.tap();
   await list.waitFor({ state: 'hidden' });
@@ -80,13 +91,13 @@ async function desktop(page) {
   const start = await railTop(page);
   await page.mouse.move(point.x, point.y);
   await page.mouse.wheel(0, 10000);
-  await page.waitForFunction(selector => {
-    const box = document.querySelector(selector);
-    return box.scrollHeight - box.clientHeight - box.scrollTop <= 1;
-  }, listSelector);
+  await waitFor(async () => {
+    const { top, max } = await dimensions();
+    return max - top <= 1;
+  }, 'the first wheel reaches the bottom of the Dock');
   assert.equal(await railTop(page), start, 'the first wheel reads the Dock');
   await page.mouse.wheel(0, 120);
-  await page.waitForFunction(top => document.querySelector('#things').scrollTop > top, start, { timeout: 2000 });
+  await waitFor(async () => await railTop(page) > start, 'the next wheel moves the rail', 2000);
   assert.equal((await dimensions()).top, initial.max);
   await page.screenshot({ path: join(output, 'desktop-wheel-handoff.png') });
   assert.equal(await page.locator('html').evaluate(element => getComputedStyle(element).overscrollBehaviorX), 'none');
@@ -120,8 +131,8 @@ try {
       if (mobile) await page.locator('#things-open').tap();
       const disclosure = page.locator('#things [data-key=dossiers] .things-disclosure');
       if (!(await page.locator('#things [data-key=dossiers]').evaluate(details => details.open))) await disclosure.click();
-      await page.waitForFunction(selector =>
-        document.querySelectorAll(selector + ' [data-open-dossier]').length === 30, listSelector);
+      const rows = page.locator(listSelector + ' [data-open-dossier]');
+      await waitFor(async () => await rows.count() === 30, 'the fixture shows 30 Dock rows');
       try {
         await run(page, context);
       } catch (error) {
