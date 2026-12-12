@@ -117,7 +117,8 @@ try {
       [getComputedStyle(node).color, getComputedStyle(node.parentElement).color]);
     assert.notEqual(...inks);
     await shot('option');
-    const savedAnswer = stack(root).locator('[data-done-choice-saved]').filter({ hasText: 'You · ' + label });
+    const savedAnswer = stack(root).locator('[data-done-choice-saved]')
+      .filter({ hasText: 'You · ' + label, visible: true }).first();
     const showsAnswer = savedAnswer.waitFor();
     showsAnswer.catch(() => {});
     if (phone) await press(mark);
