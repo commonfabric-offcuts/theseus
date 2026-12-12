@@ -9514,7 +9514,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
-    floatStarredPage,
+    floatStarredPage, floatStarredDossier,
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
@@ -11869,6 +11869,28 @@ function floatStarredPage(id, opener) {
   const windows = notebookWindowsOf();
   if (!windows.current() || !windows.desktop.matches) return false;
   void run(() => floatNotebook(id, { opener, bottomRight: true, acrossTopics: true }));
+  return true;
+}
+
+const openingStarredDossiers = new Set();
+function floatStarredDossier({ id: topicId, message: root }, opener) {
+  const windows = messageWindows;
+  if (!windows?.current() || !windows.desktop.matches) return false;
+  if (topicId !== topic?.id) return windows.openRemote(topicId, root, { opener });
+  if (feedMessages().has(root)) {
+    windows.openDossierWindow(root, { opener });
+  } else if (!openingStarredDossiers.has(root) && windows.canOpen()) {
+    const current = () => windows === messageWindows && windows.current() && opener.isConnected;
+    openingStarredDossiers.add(root);
+    void run(async () => {
+      try {
+        const loaded = await loadDossierMembers(root, null, null, current, { background: true, pin: root });
+        if (loaded && current()) windows.openDossierWindow(root, { opener });
+      } finally {
+        openingStarredDossiers.delete(root);
+      }
+    });
+  }
   return true;
 }
 
