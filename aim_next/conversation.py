@@ -387,9 +387,10 @@ class Conversation:
         source = snapshot["source_ref"]
         snapshot.pop("about_id", None)
         if source.get("kind") == "message" and snapshot.get("reply_to") is None:
-            parent = db.execute("SELECT topic_id,private_to FROM messages WHERE id=?", (source.get("id"),)).fetchone()
+            parent = db.execute("SELECT id,topic_id,author_id,private_to FROM messages WHERE id=?", (source.get("id"),)).fetchone()
             if (parent is not None and parent["topic_id"] == topic_id
-                    and (parent["private_to"] is None or whispers.whispering(snapshot))):
+                    and (parent["private_to"] is None or whispers.whispering(snapshot)
+                         or whispers.keeps_private_reply(db, snapshot, parent))):
                 snapshot["reply_to"] = source["id"]
             elif parent is not None and parent["private_to"] is None and not whispers.whispering(snapshot):
                 # Writing about a message in another topic, sent to the outcome's conversation,

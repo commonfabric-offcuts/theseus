@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Whispers (item 92, docs/whispers.md): a person whispers to one agent, and only the two of them ever see it.
+"""Whispers (docs/whispers.md): a person whispers to one other actor, and only the two of them ever see it.
 
 The fixture outcome w1 is owned by owner (a person), with agent-a and agent-b
 on its team; its topic t1 has owner and agent-a taking part. agent-b can read
@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 
 import reader_fixture as fixtures
 import test_agent_verbs as verbs
@@ -88,12 +89,14 @@ class WritingCase(WhisperCase):
         # Before item 281 the page showed writing to one agent in a topic, with no choice of the person's, as a Whisper and
         # sent it so. Such a draft, saved then, is read and sent as a Whisper; one saved since, with no choice, is a Tell.
         conversation = self.sql("SELECT id FROM topics WHERE workspace_id='w1' AND kind='conversation'")[0][0]
+        self.participation("other-reader", True)
         writings = {
             "absent": {"addressees": ["agent-a"]},
             "null": {"addressees": ["agent-a"], "whisper": None},
             "at-name": {"body": "@agent-a between us"},
             "two": {"addressees": ["agent-a", "agent-b"]},
             "by-agent": {"addressees": ["agent-a"], "whisper": None, "actor": "agent-b"},
+            "to-person": {"addressees": ["other-reader"]},
             "told": {"addressees": ["agent-a"], "intent": "tell"},
             "asked": {"addressees": ["agent-a"], "intent": "ask"},
             "chose-tell": {"addressees": ["agent-a"], "whisper": False},
@@ -121,7 +124,7 @@ class WritingCase(WhisperCase):
             actor = writings[name].get("actor", "owner")
             return self.store.view(actor, "editor_state", {"source_ref": source, "topic_id": topic})["draft"].get("whisper")
         self.assertEqual({name: shown(name) for name in writings},
-                         {"absent": True, "null": True, "at-name": True, "two": None, "by-agent": None, "told": None, "asked": None,
+                         {"absent": True, "null": True, "at-name": True, "two": None, "by-agent": None, "to-person": None, "told": None, "asked": None,
                           "chose-tell": False, "conversation": None, "since": None}, "only what showed as a Whisper is read as one")
 
         def sent(name):
@@ -129,8 +132,9 @@ class WritingCase(WhisperCase):
             self.committed(self.prepare("d-" + name, topic, submission="s-" + name, send_op="send-" + name))
             message = self.committed(self.command("message.send", {"submission_id": "s-" + name}, target={"topic_id": topic}, op="send-" + name))
             return self.sql("SELECT intent,private_to FROM messages WHERE id=?", (message["message_id"],))[0]
-        self.assertEqual({name: sent(name) for name in ("absent", "at-name", "conversation", "since")},
-                         {"absent": (None, "agent-a"), "at-name": (None, "agent-a"), "conversation": ("tell", None), "since": ("tell", None)},
+        self.assertEqual({name: sent(name) for name in ("absent", "at-name", "conversation", "since", "to-person")},
+                         {"absent": (None, "agent-a"), "at-name": (None, "agent-a"), "conversation": ("tell", None),
+                          "since": ("tell", None), "to-person": ("tell", None)},
                          "sent as it showed: a Whisper in a topic, a Tell in the conversation, and a Tell when saved since")
 
     def test_every_wrong_shape_is_refused_in_its_own_words_and_nothing_is_sent(self):
@@ -140,8 +144,8 @@ class WritingCase(WhisperCase):
         cases = (
             ("two names", "owner", {"addressees": ["agent-a", "agent-b"], "whisper": True}, "WHISPER_SHAPE", whispers.TO_ONE),
             ("nobody", "owner", {"whisper": True}, "WHISPER_SHAPE", whispers.TO_ONE),
-            ("to a person", "owner", {"addressees": ["other-reader"], "whisper": True}, "WHISPER_SHAPE", whispers.TO_AGENT),
-            ("to oneself", "owner", {"addressees": ["owner"], "whisper": True}, "WHISPER_SHAPE", whispers.TO_AGENT),
+            ("to oneself", "owner", {"addressees": ["owner"], "whisper": True}, "WHISPER_SHAPE",
+             "A whisper goes to someone else; nothing was sent"),
             ("an agent starts one", "agent-a", {"addressees": ["owner"], "whisper": True}, "WHISPER_SHAPE", whispers.ANSWER_ONLY),
             ("an agent answers a Tell", "agent-a", {"addressees": ["owner"], "whisper": True, "reply_to": told}, "WHISPER_SHAPE", whispers.ANSWER_ONLY),
             ("an agent answers to someone else", "agent-a", {"addressees": ["other-reader"], "whisper": True, "reply_to": asked}, "WHISPER_SHAPE", whispers.ANSWER_ONLY),
@@ -295,6 +299,148 @@ class WritingCase(WhisperCase):
         # Someone outside the whisper is told no more than for a message that does not exist.
         self.assertEqual(self.refusal(add("agent-b", "pipeline-hidden", sources=[{"message_id": asked}])),
                          self.refusal(add("agent-b", "pipeline-absent", sources=[{"message_id": UNKNOWN}])))
+
+
+class PersonWhisperCase(WhisperCase):
+    def setUp(self):
+        super().setUp()
+        self.sql("INSERT INTO actors(id,kind,name) VALUES ('third-reader','human','Third fixture reader')")
+        self.participation("third-reader", True)
+
+    def add_recipient(self):
+        version = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": version}))
+
+    def test_a_person_needs_read_and_reply_access_before_the_whisper_can_reach_them(self):
+        before = self.shared()
+        self.rejected(self.post(addressees=["other-reader"], whisper=True), "REPLY_PATH_UNAVAILABLE")
+        self.assertEqual(self.shared(), before)
+        # Topic participation alone is enough, without enrolling the person in the outcome.
+        self.participation("other-reader", True)
+        message = self.whisper(to="other-reader")
+        self.assertIn(message, self.ids(self.messages("other-reader")))
+        self.assertEqual(self.sql("SELECT * FROM workspace_members WHERE actor_id='other-reader'"), [])
+
+    def test_only_the_two_people_read_search_quote_react_and_reply_to_the_whisper(self):
+        self.add_recipient()
+        words = "Copper lantern confidential"
+        message = self.whisper(words, to="other-reader")
+        ref = {"kind": "message", "id": message}
+        quote = [{"source": ref, "excerpt": "Copper lantern"}]
+        search = {"topic_id": "t1", "query": "copper lantern", "kinds": ["dossier"]}
+        topic = {"topic_id": "t1"}
+        self.committed(self.command("message.react", {"emoji": "❤️", "reacted": True}, {"message_id": message},
+                                    {"emoji_revision": 0}, actor="other-reader"))
+        for viewer in ("owner", "other-reader"):
+            with self.subTest(viewer=viewer):
+                self.assertIn(message, self.ids(self.messages(viewer)))
+                self.assertEqual(self.source(ref, viewer)["body"], words)
+                self.assertIn(message, json.dumps(self.store.view(viewer, "search", search)))
+                self.assertNotIn("error", self.store.view(viewer, "reactions", {"message_id": message}))
+        for viewer in ("third-reader", "agent-a"):
+            with self.subTest(viewer=viewer):
+                self.assertNotIn(message, self.ids(self.messages(viewer)))
+                group, = self.store.view(viewer, "search", search)["groups"]
+                self.assertEqual((group["results"], group["total"]), ([], 0))
+                for view, known, unknown in (("source", {"source_ref": ref}, {"source_ref": dict(ref, id=UNKNOWN)}),
+                                             ("reactions", {"message_id": message}, {"message_id": UNKNOWN})):
+                    self.assertEqual(self.store.view(viewer, view, known)["error"], self.store.view(viewer, view, unknown)["error"])
+                self.assertEqual(self.refusal(self.post("Quoting", viewer, quotes=quote)),
+                                 self.refusal(self.post("Quoting", viewer, quotes=[dict(quote[0], source=dict(ref, id=UNKNOWN))])))
+        public_reply = self.post("On the record", "other-reader", reply_to=message, addressees=["owner"], intent="tell")
+        self.assertEqual(self.refusal(public_reply)["message"], whispers.REPLY_PRIVATE)
+        wrong_pair = self.post("A different recipient", "other-reader", reply_to=message, addressees=["third-reader"], whisper=True)
+        self.assertEqual(self.refusal(wrong_pair)["message"], whispers.SAME_PAIR)
+        self.committed(self.draft("private-reply", ref, "I have it.", actor="other-reader", addressees=["owner"], whisper=True))
+        self.committed(self.command("submission.prepare", {"draft_id": "private-reply", "submission_id": "private-reply",
+                                    "send_operation_id": "send-private-reply"}, topic, {"draft_revision": 1}, actor="other-reader"))
+        reply = self.committed(self.command("message.send", {"submission_id": "private-reply"}, topic,
+                                            actor="other-reader", op="send-private-reply"))["message_id"]
+        self.assertEqual(self.sql("SELECT reply_to,private_to,intent FROM messages WHERE id=?", (reply,)), [(message, "owner", None)])
+        self.assertIn(reply, self.ids(self.messages("owner")))
+        self.assertNotIn(reply, self.ids(self.messages("third-reader")))
+        tell = self.committed(self.post("The selected words go on the record.", "other-reader", addressees=["third-reader"],
+                                       intent="tell", quotes=quote))["message_id"]
+        told = self.source({"kind": "message", "id": tell}, "third-reader")
+        self.assertEqual(told["quotes"], [{"source": None, "excerpt": "Copper lantern"}])
+
+    def test_person_whisper_adds_one_addressed_unread_and_no_wait_or_signal(self):
+        self.add_recipient()
+        viewers = ("owner", "other-reader", "third-reader", "agent-a")
+
+        def counts(viewer):
+            workspace = self.store.view(viewer, "workspace_counts", {"workspace_ids": ["w1"]})["items"][0]
+            rows = self.store.view(viewer, "workspace_topics", {"workspace_id": "w1"})["items"]
+            topic = next(row for row in rows if row["id"] == "t1")
+            return workspace["unread"], workspace["addressed"], topic["unread"], topic["addressed"]
+
+        # The third person is a topic participant. Workspace counts are only for its members.
+        before = {viewer: counts(viewer) for viewer in viewers if viewer != "third-reader"}
+        third_before = self.store.view("third-reader", "attention", {})
+        with patch("aim_next.conversation.owner_signal.record_mention") as mention, \
+             patch("aim_next.conversation.owner_signal.record_ask") as ask:
+            message = self.whisper(to="other-reader")
+        mention.assert_not_called()
+        ask.assert_not_called()
+        self.assertEqual(self.sql("SELECT d.recipient_id,r.reason FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id "
+                                  "WHERE d.message_id=?", (message,)), [("other-reader", "addressed")])
+        for viewer, old in before.items():
+            self.assertEqual(counts(viewer), tuple(n + (viewer == "other-reader") for n in old), viewer)
+        third_after = self.store.view("third-reader", "attention", {})
+        self.assertEqual((third_before["unread"], third_before["addressed"]), (third_after["unread"], third_after["addressed"]))
+        self.assertEqual(self.store.view("other-reader", "topic_unread", {"topic_id": "t1"})["oldest_unread"]["id"], message)
+        self.assertEqual(self.store.view("other-reader", "topic", {"topic_id": "t1"})["topic"]["waiting_on"], [])
+        self.assertNotIn(message, json.dumps(self.store.view("other-reader", "for_you", {})))
+
+    def test_a_prepared_reply_cannot_go_on_record_without_a_tell_that_quotes_its_source(self):
+        self.add_recipient()
+        topic = {"topic_id": "t1"}
+        for name, addressees, intent, quoted in (("ask", ["owner"], "ask", False), ("send", [], None, False),
+                                                 ("tell", ["owner"], "tell", False), ("quote", ["owner"], "tell", True)):
+            with self.subTest(name=name):
+                source = {"kind": "message", "id": self.whisper("Private original " + name, to="other-reader")}
+                quotes = [{"source": source, "excerpt": "original"}] if quoted else []
+                self.committed(self.draft(name, source, "Response", actor="other-reader", addressees=addressees,
+                                          intent=intent, whisper=False, quotes=quotes))
+                self.committed(self.command("submission.prepare", {"draft_id": name, "submission_id": name,
+                                            "send_operation_id": "send-" + name}, topic, {"draft_revision": 1}, actor="other-reader"))
+                before = self.shared()
+                receipt = self.command("message.send", {"submission_id": name}, topic, actor="other-reader", op="send-" + name)
+                if quoted:
+                    message = self.committed(receipt)["message_id"]
+                    self.assertEqual(self.sql("SELECT reply_to,private_to,intent FROM messages WHERE id=?", (message,)),
+                                     [(None, None, "tell")])
+                else:
+                    self.assertEqual(self.refusal(receipt)["message"], whispers.REPLY_PRIVATE)
+                    self.assertEqual(self.shared(), before)
+
+    def test_a_person_can_answer_another_persons_ask_in_a_whisper(self):
+        self.participation("other-reader", True)
+        ask = self.committed(self.post("Can you confirm the date?", "other-reader", addressees=["owner"], intent="ask"))["message_id"]
+        self.assertEqual(self.store.view("owner", "attention", {})["waiting_on_me"], 1)
+        answer = self.whisper("Wednesday afternoon", to="other-reader", reply_to=ask)
+        self.assertEqual(self.store.view("owner", "attention", {})["waiting_on_me"], 0)
+        self.assertIn(answer, self.ids(self.messages("other-reader")))
+        self.assertNotIn(answer, self.ids(self.messages("agent-a")))
+
+    def test_reopening_and_starting_from_a_whisper_keep_its_link_between_the_two_people(self):
+        self.add_recipient()
+        scope = {"topic_id": "t1"}
+        version = self.store.view("owner", "topic", scope)["topic"]["version"]
+        self.committed(self.command("topic.update", {"state": "done"}, scope, {"topic_revision": version}))
+        message = self.whisper("Pick this up again", to="other-reader")
+        opening = {"workspace_id": "w1", "topic_id": "t2", "title": "Next topic", "participants": [],
+                   "body": "An on-record opening", "attachments": [], "source_message_id": message}
+        target = {"opening_id": "private-source"}
+        self.committed(self.command("opening.save", opening, target, {"opening_revision": 0}, actor="other-reader"))
+        self.committed(self.command("opening.publish", {}, target, {"opening_revision": 1}, actor="other-reader"))
+        for viewer, pointer in (("owner", message), ("other-reader", message), ("agent-a", None)):
+            with self.subTest(viewer=viewer):
+                original = self.store.view(viewer, "topic", scope)["topic"]
+                child = self.store.view(viewer, "topic", {"topic_id": "t2"})["topic"]
+                self.assertEqual((original["state"], original["state_message_id"], child["source_message_id"]),
+                                 ("active", pointer, pointer))
 
 
 class ReadPathCase(WhisperCase):
