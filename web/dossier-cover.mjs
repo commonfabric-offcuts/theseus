@@ -1573,7 +1573,7 @@ const pillRows = new WeakMap();
 export function paintCoverPills(card, cover, context) {
   const kept = pillRows.get(card);
   const key = coverKey(cover, context);
-  const visibleText = cover?.waiting?.length ? card.querySelector(':scope > .message-preview')?.innerText ?? '' : '';
+  const visibleText = cover?.waiting?.length ? card.querySelector(':scope > .message-preview')?.textContent ?? '' : '';
   if (kept?.key === key && kept.visibleText === visibleText && (key === '' || kept.node?.isConnected)) return;
   kept?.node?.remove();
   const node = cover ? coverPills(card.ownerDocument, cover, context, visibleText) : null;
