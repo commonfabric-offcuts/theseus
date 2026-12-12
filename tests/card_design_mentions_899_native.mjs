@@ -21,7 +21,7 @@ try {
   ] });
   const recipient = await control({ method: 'emoji_reactor', topic_id: shared, register: true });
   const second = await control({ method: 'second_reader', actor_id: recipient, workspace_id: 'w1' });
-  const writer = await browser.newPage({ viewport: { width: 1280, height: 960 } });
+  const writer = await browser.newPage({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
   const reader = await browser.newPage({ viewport: { width: 1280, height: 960 } });
   const faults = [];
   for (const page of [writer, reader]) {
@@ -62,11 +62,12 @@ try {
   const preview = await prepare(body);
   await preview.getByText('KAPUT.', { exact: true }).first().waitFor();
   assert.ok(!(await preview.textContent()).includes(token));
-  await writer.screenshot({ path: join(output, 'design-preview.png') });
+  await sheet.screenshot({ animations: 'disabled', path: join(output, 'design-preview.png') });
   const id = await send();
   const own = card(writer, id), ownFrame = own.locator('.designed-card');
   await ownFrame.getByText('KAPUT.', { exact: true }).first().waitFor();
   assert.ok(!(await ownFrame.textContent()).includes(token));
+  await ownFrame.screenshot({ animations: 'disabled', path: join(output, 'design-sent.png') });
   await own.getByRole('button', { name: 'See the plain message' }).click();
   assert.ok((await own.locator(':scope > .message-preview').textContent()).includes(token));
   await own.getByRole('button', { name: 'Hide the plain message' }).click();
@@ -78,7 +79,7 @@ try {
   const redesigned = redesign.locator('.design-picker-beside .designed-card');
   await redesigned.getByText('KAPUT.', { exact: true }).first().waitFor();
   assert.ok(!(await redesigned.textContent()).includes(token));
-  await writer.screenshot({ path: join(output, 'design-redesign.png') });
+  await redesign.screenshot({ animations: 'disabled', path: join(output, 'design-redesign.png') });
   await redesign.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await visit(reader, second.origin, shared);

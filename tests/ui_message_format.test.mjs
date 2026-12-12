@@ -81,9 +81,8 @@ test('designed words conceal resolved names without changing quote boundaries', 
   const body = '@Cynthia, KAPUT.\r\n@worker: 🌱 Before @cynthia after @unknown.';
   const names = [{ id: 'person-c', name: 'Cynthia' }, { id: 'worker' }];
   const ranges = designMentionRanges(body.replace(/\r\n/g, '\n'), names);
-  const { prose, body: visible } = format.formatDesignedWords(body, { doc, concealed: ranges });
-  assert.equal(visible, 'KAPUT.\n🌱 Before after @unknown.');
-  assert.equal(prose.map(node => node.textContent).join(''), visible);
+  const { prose } = format.formatDesignedWords(body, { doc, concealed: ranges });
+  assert.equal(prose.map(node => node.textContent).join(''), 'KAPUT.\n🌱 Before after @unknown.');
   const nodes = prose.flatMap(node => walk(node)).filter(node => node.nodeType === 3);
   for (const words of ['KAPUT', 'after', '@unknown']) {
     const node = nodes.find(node => node.data.includes(words));
@@ -99,6 +98,20 @@ test('designed words conceal resolved names without changing quote boundaries', 
   const drawn = format.formatDesignedWords(link, { doc, concealed: designMentionRanges(link, names) });
   assert.equal(drawn.links[0].href, 'https://example.com/?@worker');
   assert.equal(drawn.links[0].title, 'For');
+});
+
+test('designed words retain authored Markdown and quote a formatted word without a concealed prefix', () => {
+  const names = [{ id: 'cynthia' }];
+  const draw = body => format.formatDesignedWords(body, { doc, concealed: designMentionRanges(body, names) }).prose[0];
+  const source = '**@cynthia KAPUT**';
+  const formatted = draw(source);
+  const text = byTag(formatted, 'strong')[0].childNodes[0];
+  assert.equal(text.data, 'KAPUT');
+  assert.equal(source.slice(format.sourcePosition(text, 0), format.sourcePosition(text, text.data.length, true)), 'KAPUT');
+
+  const prose = draw('@cynthia # Heading');
+  assert.equal(prose.classList.contains('md-p'), true);
+  assert.equal(prose.textContent, '# Heading');
 });
 
 test('78 table Light keeps exact Markdown row spans and copies rendered cells', () => {
