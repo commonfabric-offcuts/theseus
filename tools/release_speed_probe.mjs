@@ -29,6 +29,24 @@ export function instrument({ instance, actor, delayed }) {
     const rect = node.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
   };
+  const visibleWindowCard = card => {
+    const scrollport = card.closest('.message-window-body');
+    const panel = scrollport?.closest('[data-cross-topic-window]');
+    if (!panel || !card.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+    const bounds = card.getBoundingClientRect();
+    let left = Math.max(0, bounds.left), right = Math.min(innerWidth, bounds.right);
+    let top = Math.max(0, bounds.top), bottom = Math.min(innerHeight, bounds.bottom);
+    // The card can have a nonempty client rect inside an entirely clipped window.
+    for (const clip of [scrollport, panel]) {
+      const box = clip.getBoundingClientRect();
+      const x = box.left + clip.clientLeft, y = box.top + clip.clientTop;
+      left = Math.max(left, x);
+      right = Math.min(right, x + clip.clientWidth);
+      top = Math.max(top, y);
+      bottom = Math.min(bottom, y + clip.clientHeight);
+    }
+    return right > left && bottom > top;
+  };
   const start = event => {
     const action = trace.action;
     if (!action || action.started != null) return;
@@ -41,7 +59,7 @@ export function instrument({ instance, actor, delayed }) {
       if (trace.action !== action) return;
       const card = document.querySelector(`#messages .message-card[data-id="${action.id}"]`);
       const body = document.querySelector('#reader[open] #source-body');
-      const landed = action.kind === 'window' ? [...document.querySelectorAll(action.cards)].some(visible)
+      const landed = action.kind === 'window' ? [...document.querySelectorAll(action.cards)].some(visibleWindowCard)
         : action.kind === 'jump' ? visible(card) && document.activeElement === card
         : action.kind === 'reader' ? visible(body) && body.textContent.includes('Speed fixture resident dossier')
         : visible(card) && new URLSearchParams(location.search).get('topic') === action.topic;
