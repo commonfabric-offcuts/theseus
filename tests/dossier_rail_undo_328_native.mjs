@@ -120,7 +120,9 @@ try {
       const undone = await after('stack.aside', railUndo);
       assert.equal(undone.receipt.status, 'committed');
       assert.equal(undone.request.expected.aside_revision, single.receipt.result.aside_revision);
-      await notice.getByText('Brought back “Field journal”', { exact: true }).waitFor();
+      assert.equal(single.request.args.keep, true);
+      assert.equal(undone.receipt.result.through, null);
+      await feedRow.waitFor();
 
       const swiped = await after('stack.batch', async () => {
         await row(map).hover();
@@ -133,7 +135,7 @@ try {
       const undoSwipe = await after('stack.batch_undo', railUndo);
       assert.equal(undoSwipe.receipt.status, 'committed');
       assert.equal(undoSwipe.request.target.operation_id, swiped.request.operation_id);
-      await notice.getByText('Brought back “Survey map”', { exact: true }).waitFor();
+      await row(map).and(rail.locator('button:not([data-kept])')).waitFor();
 
       const olderCommitted = Promise.withResolvers(), releaseOlder = Promise.withResolvers();
       const holdRailArchive = async route => {
