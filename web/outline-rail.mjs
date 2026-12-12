@@ -64,6 +64,7 @@ import { OutlineReturn } from './outline-return.mjs';
 import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
+import { waitingFavicon } from './waiting-favicon.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -188,6 +189,7 @@ export class OutlineRail {
     let pending = new Set(), full = false, result = true;
     const reload = reloader(async () => { const dirty = full ? null : pending; full = false; pending = new Set(); result = await this.load(dirty); });
     this.reload = (dirty = null) => { if (dirty) mergeSidebarDirty(pending, dirty); else full = true; return reload().then(() => result); };
+    this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.listen = listen;
@@ -457,6 +459,7 @@ export class OutlineRail {
   }
   clearSnapshot() {
     clearOutlineSnapshot(this.tabStorage);
+    this.paintWaitingFavicon?.(false);
     this.snapshotKey = null;
     this.savedProjection = null;
     this.savedTopicPages = null;
@@ -1225,6 +1228,7 @@ export class OutlineRail {
 
   paintWaitingCount() {
     const items = this.pages?.items ?? [], waiting = this.waitingCountFor(items);
+    this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };
     for (const item of items) {
       if (!validWaitCounts(item.wait_counts)) continue;
