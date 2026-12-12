@@ -72,6 +72,30 @@ test('item 785 real source observers reject unrelated layout, accept deliberate 
  // All event callbacks are capture-owned; invoking here is a model control, never native proof.
  for(const callback of m.listeners)callback();assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
 });
+test('907 Agents coalesces placement work triggered by hidden-feed observers', () => {
+  const model907 = model();
+  model907.context.topicAgents = {};
+  let placements = 0;
+  model907.context.settleWritingPlace = () => { placements++; };
+  model907.api.watchListAnchor();
+  model907.api.settle();
+  model907.api.settle();
+  model907.observers[0].cb();
+  assert.equal(placements, 0);
+  assert.equal(model907.frames.size, 1);
+  model907.flush();
+  assert.equal(placements, 1);
+
+  model907.api.settle();
+  model907.api.stop();
+  model907.flush();
+  assert.equal(placements, 1, 'retirement cancels the pending placement');
+
+  model907.context.topicAgents = null;
+  model907.api.watchListAnchor();
+  model907.api.settle();
+  assert.equal(placements, 2, 'visible Feed still settles its reading position promptly');
+});
 test('1247 full capture eviction arrival restore retires every detached hold reference while keeping the surviving anchor',()=>{
  const m=model(),gone=m.nodes.slice(1),anchor=m.nodes[0],before=anchor.getBoundingClientRect().top;
  for(const entry of m.nodes){m.context.views.messages.set(entry.dataset.id,{id:entry.dataset.id,seq:Number(entry.dataset.seq),topic_id:'isolated-topic',author_id:'outside'});m.context.messageEntries.set(entry.dataset.id,entry);}

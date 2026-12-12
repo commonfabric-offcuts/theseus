@@ -2906,7 +2906,17 @@ function watchListAnchor() {
     settleWritingPlace();
     paintNewBelow();
   };
-  const sizes = new ResizeObserver(settle);
+  let observedFrame = 0;
+  const observedLayout = () => {
+    if (!topicAgents) return settle();
+    // While Feed is hidden, roster and rail paints can produce several
+    // observer rounds together. Give the arrival controls one pass per frame.
+    if (!observedFrame) observedFrame = requestAnimationFrame(() => {
+      observedFrame = 0;
+      settle();
+    });
+  };
+  const sizes = new ResizeObserver(observedLayout);
   const observe = () => {
     const wanted = new Set(anchorHold?.arrivalOwners?.keys() ?? []);
     for (const node of observed) if (!wanted.has(node)) { sizes.unobserve(node); observed.delete(node); }
@@ -2914,7 +2924,7 @@ function watchListAnchor() {
   };
   // A mutation alone says nothing about position. Focus styling and the
   // arrival paint itself can produce records without changing geometry.
-  const mutations = new MutationObserver(settle);
+  const mutations = new MutationObserver(observedLayout);
   mutations.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   const scrolled = event => {
     if (anchorDepth) return;
@@ -2962,6 +2972,7 @@ function watchListAnchor() {
     roomy?.(); roomy = null;
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
+    if (observedFrame) cancelAnimationFrame(observedFrame);
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);

@@ -29,6 +29,11 @@ const shown = el => el.isConnected && (typeof el.checkVisibility === 'function' 
 const OWN = 'button:not([disabled]), a[href], input:not([type=hidden])';
 const setIn = el => [...el.querySelectorAll(OWN)].find(shown) ?? null;
 
+function setTreeWord(el, name, value) {
+  const word = String(value);
+  if (el.getAttribute(name) !== word) el.setAttribute(name, word);
+}
+
 export class KeyTree {
   // root: the element that is the tree. rows(): the rows on show, in order,
   // each { el, level, set, key, parent (a row's el, or null), expanded (true,
@@ -98,8 +103,9 @@ export class KeyTree {
   rowOf(target, rows = this.list()) { return rows.find(row => row.el === target) ?? null; }
   // The row is the Tab stop; unless held, it is also the place kept.
   visit(row, held = false) {
-    if (this.current && this.current !== row.el) this.current.tabIndex = -1;
-    row.el.tabIndex = 0; this.current = row.el;
+    if (this.current && this.current !== row.el && this.current.tabIndex !== -1) this.current.tabIndex = -1;
+    if (row.el.tabIndex !== 0) row.el.tabIndex = 0;
+    this.current = row.el;
     if (!held) this.currentKey = row.key;
   }
   // Every row's tree words, and the one Tab stop: the row drawn for the place
@@ -111,13 +117,13 @@ export class KeyTree {
     for (const row of rows) { if (!sets.has(row.set)) sets.set(row.set, []); sets.get(row.set).push(row); }
     for (const row of rows) {
       const set = sets.get(row.set), el = row.el;
-      el.setAttribute('role', 'treeitem');
-      el.setAttribute('aria-level', String(row.level));
-      el.setAttribute('aria-setsize', String(set.length));
-      el.setAttribute('aria-posinset', String(set.indexOf(row) + 1));
+      setTreeWord(el, 'role', 'treeitem');
+      setTreeWord(el, 'aria-level', row.level);
+      setTreeWord(el, 'aria-setsize', set.length);
+      setTreeWord(el, 'aria-posinset', set.indexOf(row) + 1);
       // A row that does not open keeps what its own control says of itself (a pencil's title line, say).
-      if (row.expanded !== undefined) el.setAttribute('aria-expanded', String(row.expanded));
-      if (el !== this.current) el.tabIndex = -1;
+      if (row.expanded !== undefined) setTreeWord(el, 'aria-expanded', row.expanded);
+      if (el !== this.current && el.tabIndex !== -1) el.tabIndex = -1;
     }
     // A control still on show that is no row now (a folded outcome's pencil) no longer says it is one.
     const now = new Set(rows.map(row => row.el));
