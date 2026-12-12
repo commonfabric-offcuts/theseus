@@ -32,7 +32,8 @@ class KnowledgeHistoryCase(ReaderCase):
         return knowledge.record_knowledge_change(self.db, **dict(fields, **changes))
 
     def test_fresh_and_upgraded_history_layouts_match(self):
-        self.assertEqual(SCHEMA_VERSION, "102")
+        self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE tbl_name='knowledge_history'"),
+                         [("knowledge_history",)])
         fresh = schema(self.path)
         for _ in range(2):
             self.assertEqual(self.migrate("101")["schema_version"], "101")
@@ -56,7 +57,7 @@ class KnowledgeHistoryCase(ReaderCase):
                  "WHERE search_fts MATCH 'Copper' AND d.source='knowledge'")
         search = self.sql(query)
         self.assertEqual(len(search), 1)
-        self.migrate(SCHEMA_VERSION)
+        self.migrate("102")
         upgraded = everything(self.path)
         self.assertEqual(upgraded.pop("knowledge_history"), [])
         self.assertEqual(upgraded, stored)
