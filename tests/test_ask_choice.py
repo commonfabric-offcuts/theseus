@@ -78,6 +78,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         ask = self.ask(parent=root, options=("Looks right · Mark done", "Something's off"), closes=0)
         self.committed(self.command("message.mark", {"marked": True}, {"message_id": root}, {"mark_revision": 0}))
         old_state = self.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["state"]
+        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        order_key = positions["items"][0]["stack_position"]["order_key"]
         answered = self.choose(ask, 0, op="choose-and-close")
         receipt = self.committed(answered)
         reply = receipt["choice"]["reply_id"]
@@ -101,7 +103,8 @@ class AskChoiceCase(fixtures.ReaderCase):
 
         self.rejected(self.command("stack.aside", {"through": None}, {"message_id": root},
                                    {"aside_revision": 0}), "REVISION_CONFLICT")
-        self.committed(self.command("stack.aside", {"through": None}, {"message_id": root}, {"aside_revision": 1}))
+        self.committed(self.command("stack.aside", {"through": None, "key": order_key},
+                                    {"message_id": root}, {"aside_revision": 1}))
         self.assertEqual(self.archive_roots(), [])
         active, link = self.link(ask)
         self.assertEqual((active, link["choice"]), (0, receipt["choice"]))
@@ -118,6 +121,18 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertNotIn("archived", self.committed(self.choose(trashed, 0)))
         self.assertEqual(self.archive_roots(), [])
         self.assertEqual(self.sql("SELECT message_id FROM message_acts WHERE kind='aside'"), [])
+
+    def test_mark_done_cannot_archive_a_different_dossier_after_a_join(self):
+        closing = self.ask(options=("Looks right · Mark done", "Keep open"), closes=0)
+        unrelated = self.ask(sender="agent-b")
+        self.committed(self.command("stack.join", {"into": unrelated}, {"message_id": closing}, {"join_revision": 0}))
+        receipt = self.committed(self.choose(closing, 0))
+        self.assertNotIn("archived", receipt)
+        self.assertEqual(self.archive_roots(), [])
+        self.assertTrue(self.sql("SELECT 1 FROM deliveries WHERE message_id=? "
+                                 "AND recipient_id='owner' AND state='pending'", (unrelated,)))
+        self.assertEqual(self.link(closing)[0], 0)
+        self.assertEqual(self.link(unrelated)[0], 1)
 
     def test_mark_done_keeps_a_starred_dossier_in_the_dock(self):
         ask = self.ask(options=("Looks right · Mark done", "Keep open"), closes=0)

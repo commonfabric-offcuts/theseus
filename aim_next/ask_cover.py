@@ -61,7 +61,7 @@ class AskCover:
         ask_id, topic_id = ask["id"], ask["topic_id"]
         topic = self._topic(db, actor, topic_id)
         self._refuse_if_closed(db, actor, topic["workspace_id"])
-        link = db.execute("SELECT active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
+        link = db.execute("SELECT root_id,active,value FROM ask_cover_links WHERE ask_id=? AND actor_id=?",
                           (ask_id, actor)).fetchone()
         if (link is None or not link["active"] or topic["replaced_by"] is not None
                 or not self._reply_settles_ask(db, topic, ask, actor, None, False, stale)
@@ -98,7 +98,9 @@ class AskCover:
                   "reply_commit_seq": self._commit_seq(db) + 1}
         if not stale and ordinal == question.get("closes"):
             root = StackRoots(db, actor).root(reply["message_id"])
-            if not (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+            # The choice was offered in the linked dossier. A later join
+            # can move the reply under an unrelated root.
+            if root == link["root_id"] and not (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
                 message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
                 through = reply["seq"]
                 revision = self._act_revision(db, root, "aside", actor) + 1
