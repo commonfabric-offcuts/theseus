@@ -1,4 +1,5 @@
 import { changePeopleSession, safeDestination } from './people-session-change.mjs';
+import { saveNewPersonAppearance } from './new-person-appearance.mjs';
 export { safeDestination } from './people-session-change.mjs';
 
 const BUTTON_AGE = 240_000;
@@ -137,6 +138,7 @@ export function mountPasskeyPage(doc, win) {
       const encoded = credentialJSON(kind, credential);
       if (kind === 'setup') {
         await post(kind, 'verify', { setup_token: setupToken, challenge_id: ticket, credential: encoded });
+        saveNewPersonAppearance(win);
         finishedSetup('ready', 'Your passkey is ready', 'Continue with it to open Theseus. Next time, open Theseus and choose Sign in with a passkey.');
       } else {
         const answer = await changePeopleSession(win, signal =>

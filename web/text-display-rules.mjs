@@ -1,4 +1,5 @@
 import * as breakParagraphs from './text-display-break-paragraphs.mjs';
+import { NEW_PERSON_APPEARANCE } from './new-person-appearance.mjs';
 
 export const textDisplayRules = [breakParagraphs];
 
@@ -80,12 +81,24 @@ export function applyTextDisplayRules(blocks, enabled = []) {
   return blocks;
 }
 
+const preferenceKey = (instanceId, reader, rule) =>
+  JSON.stringify(['aim-next', instanceId, reader, 'text-display', rule]);
+
+export function finishNewPersonTextDisplay(instanceId, reader, storage) {
+  try {
+    if (storage?.getItem(NEW_PERSON_APPEARANCE) !== '1') return;
+    const key = preferenceKey(instanceId, reader, breakParagraphs.id);
+    if (storage.getItem(key) === null) storage.setItem(key, 'on');
+    storage.removeItem(NEW_PERSON_APPEARANCE);
+  } catch { /* Keep opening the app. A saved marker can be retried on a later start. */ }
+}
+
 // These are screen preferences, separate from Core and writing. A denied
 // storage write still leaves the choice usable for this page's life.
 export class TextDisplayPreferences {
   constructor(instanceId, reader, storage) {
     this.storage = storage;
-    this.keys = new Map(textDisplayRules.map(rule => [rule.id, JSON.stringify(['aim-next', instanceId, reader, 'text-display', rule.id])]));
+    this.keys = new Map(textDisplayRules.map(rule => [rule.id, preferenceKey(instanceId, reader, rule.id)]));
     this.enabled = [];
     for (const [id, key] of this.keys) {
       try { if (storage?.getItem(key) === 'on') this.enabled.push(id); } catch { /* off by default */ }
