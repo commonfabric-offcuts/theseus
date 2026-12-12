@@ -37,7 +37,7 @@ change:
   follows acceptance or a verified shipment for a preview (items 624 and 704). The topic's.
 - `aside` (stack.aside): the reader moved the dossier this message is the first
   message of below More, as far as a message (`through`), or brought it back
-  (none). Theirs alone. A topic keeps starred archives in Open dossiers.
+  (none). Theirs alone. A topic keeps starred archives in the Dock.
 
 A personal row belongs to its reader (`owner` is their id); a shared row has the
 empty owner. An act's revision counts its rows for that message, kind and owner,
@@ -610,8 +610,9 @@ def dossier_members(seed, *, carried=()):
 MEMBERS = dossier_members("SELECT :root")
 
 
-# With m bound to a visible message, use the same recipient and reply rules as delivery.
-ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND (m.addressees='[]' OR "
+# A person's closed or archived dossier returns for a new visible message
+# from someone else that names them or answers one of their messages.
+ARCHIVE_RETURN = ("m.seq>:through AND m.author_id<>:actor AND ("
                   "EXISTS (SELECT 1 FROM message_addressees a "
                   "WHERE a.topic_id=m.topic_id AND a.actor_id=:actor AND a.seq=m.seq) OR "
                   "EXISTS (SELECT 1 FROM messages parent WHERE parent.id=m.reply_to AND parent.author_id=:actor))")
@@ -911,7 +912,7 @@ def stack_positions(db, actor, items, *, context=None):
     place_revision, at_ms}, the most recently set first: before item 550 a stack was placed on the message heading it,
     a reply or a stack later joined into the dossier, and while the first message carries no place the page sorts the
     dossier by them, and Let new replies move it takes each away. The reader's starred messages (item 635), loaded or not,
-    light the title star. A starred archive in a topic keeps its saved position in Open dossiers.
+    light the title star. A starred archive in a topic keeps its saved position in the Dock.
     """
     context = {} if context is None else context
     roots = context.setdefault('roots', StackRoots(db, actor))
@@ -1074,24 +1075,31 @@ class Stacks:
             at = row[0]
         raise Refusal("INVALID_ARGUMENT", "This stack is joined too deep to join again")
 
-    def _clear_archive_new(self, db, actor, message, through):
+    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None):
         """Read this actor's visible dossier through the observed boundary.
 
         Called only after all placement, root, access and revision fences, within
         the command transaction. Reuse the delivery and mark owners so counts,
         wake eligibility and change records agree. No topic-wide read range,
-        other reader, or later message is consumed. The receipt is counts only.
+        other reader, or later message is consumed. The receipt counts only
+        messages in the same dossier in its reader's view.
         """
+        receipt_actor = actor if receipt_actor is None else receipt_actor
         params = {"actor": actor, "root": message["id"], "through": through}
         eligible = (" m.seq<=:through AND m.author_id<>:actor AND NOT EXISTS ("
                     "SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')")
         roots = StackRoots(db, actor)
+        receipt_roots = roots if receipt_actor == actor else StackRoots(db, receipt_actor)
+
+        def reportable(row, member):
+            return visible(row, receipt_actor) and receipt_roots.root(member) == message["id"]
+
         groups = unread_groups(db, actor, message["topic_id"])
         # The same group owner drives the page, New line and counts; correction,
         # request and answer notifications are not New and stay pending.
         params.update({"group%d" % n: group for n, group in enumerate(groups)})
         delivery = unread_delivery(":actor", human=human_reader(db, actor, {}), root=":root")
-        pending = db.execute(MEMBERS + " SELECT d.* FROM members p JOIN messages m ON m.id=p.id "
+        pending = db.execute(MEMBERS + " SELECT d.*,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                              "JOIN deliveries d ON d.message_id=m.id WHERE d.recipient_id=:actor "
                              "AND d.state='pending' AND d.group_id IN (" +
                              ",".join(":group%d" % n for n in range(len(groups))) + ") AND " + eligible + delivery,
@@ -1102,14 +1110,14 @@ class Stacks:
             if roots.root(row["message_id"]) != message["id"]:
                 continue
             self._acknowledge(db, actor, row)
-            deliveries += 1
-        marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq FROM members p JOIN messages m ON m.id=p.id "
+            deliveries += reportable(row, row["message_id"])
+        marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                             "JOIN message_marks k ON k.message_id=m.id AND k.actor_id=:actor "
                             "WHERE k.revision%2=1 AND " + eligible, params).fetchall()
         marks = 0
         for row in marked:
             if roots.root(row["id"]) == message["id"] and self._clear_mark(db, actor, row) is not None:
-                marks += 1
+                marks += reportable(row, row["id"])
         return {"through": through, "deliveries": deliveries, "marks": marks}
 
     def _command_stack_archive_for(self, db, actor, envelope):
@@ -1165,11 +1173,12 @@ class Stacks:
             raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The archive request must follow the dossier")
         revision = (latest["revision"] if latest else 0) + 1
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
+        cleared_new = self._clear_archive_new(db, reader, message, through, receipt_actor=actor)
         version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
         self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
-                  "through": through, "aside_revision": revision, "acts_version": version}
+                  "through": through, "aside_revision": revision, "acts_version": version, "cleared_new": cleared_new}
         return result, [{"kind": "acts", "id": topic["id"], "version": version}]
 
     def _command_stack_act(self, db, actor, envelope):
@@ -1178,7 +1187,7 @@ class Stacks:
         args = envelope["args"]
         value = _value(kind, args)
         if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "A hidden dossier belongs to Open dossiers in a topic")
+            raise Refusal("INVALID_ARGUMENT", "A closed dossier belongs to the Dock in a topic")
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")

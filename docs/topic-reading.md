@@ -639,8 +639,9 @@ archive boundary as the feed. `counts.open` is the feed total and
 dossiers kept outside the feed. An archived dossier with a reader's star
 is kept, as is a dossier hidden by that reader's aside act with
 `keep: true`. When no dossiers are kept, the rail uses `counts.open`.
-The hidden dossier returns at the existing archive boundary when a newer
-eligible message by someone else arrives.
+For a person, a closed or archived dossier returns when a newer message from
+someone else names the reader or replies to one of their messages. Other
+messages leave it in place. The row follows the usual New rules.
 Joined-away roots and trashed dossiers do not contribute.
 `topic_dossier_counts {topic_id}`
 refreshes these exact counts without reading previews. Core visits indexed
@@ -697,12 +698,14 @@ It returns `items`, `next_cursor`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
 
-A kept row says “not in the feed” in its detail and accessible label.
+A row in the feed shows an outline open folder. A kept row shows a solid
+folder and starts its detail with “closed”. The accessible name ends with
+“in the feed” or “closed” after any wait details.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
 Tags…, Copy link and Move to Trash. The last Unstar on a kept archive
 moves the dossier to Archived and adds one Undo for the stars removed by
-that choice. A hidden dossier stays in Open dossiers when its last star
-is removed. An explicit Archive or Back to the feed clears its hide act.
+that choice. A dossier you closed into the Dock stays there when its last
+star is removed. An explicit Archive or Back to the feed clears its hide act.
 
 Pressing the row brings the dossier into the feed and lands at its header.
 The unread badge lands at the oldest unread message in that dossier. The

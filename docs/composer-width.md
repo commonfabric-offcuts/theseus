@@ -23,7 +23,12 @@ On a desktop, opening or changing Reader layout restores that surface's choice,
 clamped to the current window and existing CSS minimum/maximum. An automatic
 clamp never overwrites the remembered choice: a later larger window restores it.
 Missing or malformed choices use the existing defaults: min(72rem, viewport -
-48px) for Stacked/New message and min(100rem, viewport - 48px) for Wide. Refused
+48px) for Stacked/New message and min(100rem, viewport - 48px) for Wide. While
+the New message sheet is open, mode changes keep its widest outer width. Design
+shares that width or grows the sheet to fit both panes. Closing Design gives
+the writing the freed room. Beside a docked Notebook, the pencil stays in the
+feed column and shows the preview inside the sheet. Closing the sheet clears
+any automatic growth and keeps the writer's own width choice. Refused
 browser storage leaves the current page's in-memory choices working; it cannot
 promise persistence after reconstruction.
 
@@ -36,6 +41,13 @@ replace a remembered desktop choice. Returning to a desktop and opening again
 restores the desktop choice.
 The topic's composer resting in the feed and Notebook pages keep their existing
 layout; these are not new floating composer surfaces.
+
+When the open desktop Pencil sheet is narrower than 584px, its mode tabs
+sit above the audience, save status, and Close controls. The audience chip
+takes the available width on the second row and ellipsizes long names. A
+docked Notebook can narrow the sheet independently of the viewport. Viewports
+up to 760px use the phone header layout.
+
 The shared Reader reply bar inside a message card (721) also keeps its card's
 width. Its edges are hidden, outside Tab order and inactive while embedded.
 Returning the same Reader to its full surface restores its edges and chosen

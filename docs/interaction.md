@@ -145,6 +145,11 @@ selects1. The rail menu uses the same choice writer.
   dossier, the visible first card and newest reply use their full text and
   height by default. A one-message dossier has one such card. A new reply
   takes the latest place without moving the reader's place on the page.
+  While the bottom action row is stuck on a scrolling card, the words fade
+  over 16 pixels and stop 8 pixels above the row. The controls have
+  transparent fills. Keyboard focus scrolls a link or control above the fade
+  so its outline stays visible. The row sits below the last line at the end of
+  the card.
   In a topic or Conversation feed, a capped card's ⋯ also offers **Show full
   message**: the one card grows to the whole message, without opening the
   Reader, and the words the reader had scrolled to inside the card stay where
@@ -462,8 +467,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   new dossiers enter first and reawakened dossiers return last above More (731).
   On a message (its card holding the keys), ⌘↑ and ⌘↓ move its reply stack
   up and down in the reader's own order, as the moves in ⋯ do.
-  ⌘→ archives the selected dossier; a selected message archives its
-  containing dossier. This uses Return's pointer, keyboard or last-touch
+  ⌘→ closes the selected dossier into the Dock. A selected message closes
+  its containing dossier. This uses Return's pointer, keyboard or last-touch
   selection. With nothing selected it does nothing. → and ←
   switch it between its two states (latest plus unread, and all messages), x
   folds the message to its row for the reader alone (x again unfolds it), ⇧⌘↑ and
@@ -471,28 +476,31 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
-  or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
-  focused row or its selected set. Hold ⇧ and move over rows to select from
+- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
+  in the feed. ⌘→ closes an open row and archives a closed row. For a
+  selection, it first closes any open rows, then archives the closed set.
+  ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the right
-  rail’s Open dossiers section, press ⇧↓ on its feed title to select that
-  row and the next.
-- **Put a dossier aside.** On a laptop, swipe right with two fingers on
-  its title in the feed. The dossier archives as the swipe passes 80 pixels
-  across. On a phone, swipe the title at least 80 pixels to the right and
-  lift. Rows in Open dossiers swipe right too, on either device. A kept
-  row only flashes.
+  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  on its feed title to select that row and the next.
+- **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
+  in the feed, at least 80 pixels across. On a phone, swipe the title at least
+  80 pixels to the right and lift. A starred dossier closes into the Dock.
+  Other dossiers archive. Swiping right on a starred message also closes
+  its dossier. Swiping right on a closed Dock row flashes that row.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
-  Keep in Open dossiers is available in the dossier tools and on the
-  message hover bar, with or without a star. Back to feed on a kept row in
-  Open dossiers restores it. ⌘Z undoes the last action. In the Reader the archive button beside the star
-  is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
-  (item 378). Your own replies leave it there; a new reply from
-  someone else brings it back. Other messages still swipe to fold individually.
+  ✕ Close is the last control in the dossier tools and on the message hover
+  bar, with or without a star. It is also available in the dossier's ⋯ menu.
+  Press a kept row in the Dock or swipe it left to return it to the feed.
+  ⌘Z undoes the last action.
+  In the Reader the archive button beside the star is the same act, labelled with how many messages move with it (the whole dossier's, one stack on the page whatever of it is loaded, and any older message of it Earlier messages showed where its button was, item 550)
+  (item 378). An Ask, mention, or reply directed to you brings a closed or
+  archived dossier back. General updates stay there and can mark the dossier
+  as new under the usual New rules. Other messages still swipe to fold
+  individually.
   In a topic, an archived dossier with any starred message stays listed
-  under Open dossiers. Removing the last star moves it to Archived if it
+  in the Dock. Removing the last star moves it to Archived if it
   was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the
@@ -539,8 +547,8 @@ rule above. (`web/arrow-reach.mjs`)
   at the page's end.
   On a message's bar ← and → move along its buttons, and ↑ and ↓ go on to the
   message above or below, as from the message. On a dossier's title bar glyphs
-  ← and → move along the title bar, from ⋯ to Keep in Open dossiers, Reply and the
-  chevron, and past its end on to the pane beside; ↑ and ↓ stay the messages'
+  ← and → move along the title bar between Reply, Pop out when offered, ⋯ and
+  Close, and past its end on to the pane beside. ↑ and ↓ stay the messages'
   (docs/reply-stacks.md, "The title bar and the message bar").
 - **In a pane, off its keys.** On the logo block, the outline's chips, Keys,
   the rail's foot, People and the right rail's Notebook controls, ↑ and ↓ move within that

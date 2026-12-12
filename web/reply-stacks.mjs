@@ -1,6 +1,6 @@
 import { recordToggle as createRecordToggle } from './fold-motion.mjs';
 import { emojiGroups } from './emoji-reactions.mjs';
-import { KEEP_DOSSIER } from './stack-menu-items.mjs';
+import { CLOSE_IN_DOCK } from './stack-menu-items.mjs';
 import { messageWriter, paintByline } from './message-attribution.mjs';
 import { detailText, detailChildren } from './card-detail-dom.mjs';
 import { compareReplies, compareReplyPositions, editPlacement, replyPosition } from './stack-order.mjs';
@@ -815,8 +815,8 @@ function makeStack(doc, id) {
 }
 
 // The title bar's glyphs (item 473), at the right of the dossier's title bar:
-// Reply, Keep, Pop out for a covered dossier, and ⋯, the menu a right-click
-// on its first message opens. Each is
+// Ask for a cover when offered, Reply, Pop out, More, and Close.
+// More opens the same menu as right-clicking the first message. Each tool is
 // a button of its own beside the head's card, never inside it (a card is
 // itself a button), so Tab reaches it; it is named, with that name as its
 // tooltip. stack-look.css shows them while the dossier is under the pointer,
@@ -824,7 +824,7 @@ function makeStack(doc, id) {
 function makeTools(doc) {
   const tools = element(doc, 'div', 'stack-tools');
   tools.setAttribute('role', 'group');
-  for (const name of ['reply', 'keep', 'menu']) {
+  for (const name of ['reply', 'menu', 'keep']) {
     const button = element(doc, 'button', 'stack-tool'); button.type = 'button'; button.dataset.tool = name;
     tools.append(button);
   }
@@ -895,8 +895,8 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
     }
   }
   keep.hidden = !state.on?.canKeepDossier?.(stack);
-  nameTool(keep, KEEP_DOSSIER);
-  showGlyph(keep, 'dossier', doc);
+  nameTool(keep, CLOSE_IN_DOCK);
+  showGlyph(keep, 'close', doc);
   keep.onclick = () => state.on?.keepDossier?.(stack);
   nameTool(menu, original ? 'More for this dossier' : 'First message not shown');
   if (menu.textContent !== '⋯') menu.textContent = '⋯';
@@ -912,7 +912,7 @@ function paintTools(tools, stack, shown, { state, doc, nameOf }, sheet) {
     if (!pop) tools.insertBefore(button, menu);
   } else pop?.remove();
   // On a phone, More provides the same Reply action as the title tools.
-  // The shared menu still provides Keep and Archive.
+  // The shared menu provides Close and Archive.
   menu.onclick = () => {
     const folded = !reply.getClientRects().length;
     state.on?.menu?.(stack, menu, folded ? [{ label: replyLabel(), glyph: latestReply.glyph, act: replyAction }] : []);
@@ -2679,10 +2679,10 @@ function paintStack(section, stack, byId, context) {
   Object.assign(section.dataset, { seq: String(stack.newest), fold: level, headOpen: String(whole || record === true), placed: String(stack.placed !== null),
     single: String(single), dossier: stack.dossier, empty: String(Boolean(state.only && ![stack.head, ...stack.replies].some(state.only))),
     renaming: String(state.renaming === stack.id), covered: String(Boolean(p.cover)) });
-  const endpoint = single || drawnOpen || record === true;
-  const first = endpoint && headVisible && stack.id === rootId ? stack.id : '';
-  const newestReply = endpoint && (stack.head.seq === stack.newest && stack.id !== rootId && headVisible
-    ? stack.head : stack.replies.find(item => item.seq === stack.newest));
+  const first = (single || drawnOpen || record === true) && headVisible && stack.id === rootId ? stack.id : '';
+  // The newest reply can stay visible when the rest of the dossier is folded.
+  const newestReply = stack.head.seq === stack.newest && stack.id !== rootId && headVisible
+    ? stack.head : stack.replies.find(item => item.seq === stack.newest);
   const latest = newestReply?.id ?? '';
   section.dataset.fullFirst = first;
   section.dataset.fullLatest = latest;

@@ -49,6 +49,7 @@ try {
       const options = composer.locator('#inline-design-options');
       const taller = composer.locator('#inline-taller-field');
       const send = composer.locator('#inline-send');
+      const plus = composer.locator('#inline-plus-button');
       const press = control => phone ? control.tap() : control.click();
       const openSheet = async () => {
         if (phone) await page.locator('#new-message').tap();
@@ -71,11 +72,56 @@ try {
       };
       const designPressed = () => button.getAttribute('aria-pressed');
       const emptyField = () => page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+      await openSheet();
+      assert.equal(await designPressed(), 'false', 'a fresh sheet starts with Design off');
+      assert.equal(await button.textContent(), '✦ Design: off', 'the sheet keeps the labelled Design control');
+      assert.equal(await button.getAttribute('aria-label'), null);
+      assert.equal(await mobile.isVisible(), false, 'an empty sheet has no inline preview');
+      assert.equal(await beside.isVisible(), false, 'an empty sheet has no side preview');
+      await sheet.screenshot({ path: join(output, `sheet-off-${width}.png`) });
+      if (!phone) {
+        const fieldPosition = () => field.evaluate(node => {
+          const { left, width } = node.getBoundingClientRect();
+          return { left, width };
+        });
+        const before = await fieldPosition();
+        await field.press('A');
+        assert.equal(await beside.isVisible(), false);
+        assert.deepEqual(await fieldPosition(), before, 'the first character leaves the writing area in place');
+        await field.fill('A one-line draft with Design off.');
+        await sheet.screenshot({ path: join(output, 'sheet-off-written-1280.png') });
+        await press(button);
+        await beside.waitFor();
+        await options.waitFor();
+        assert.ok((await fieldPosition()).width < before.width, 'enabling Design makes room for the side preview');
+        await press(button);
+        assert.equal(await beside.isVisible(), false, 'the switch closes the preview with writing still present');
+        assert.equal(await options.isVisible(), false, 'the switch closes the grid');
+        assert.deepEqual(await fieldPosition(), before, 'the switch restores the plain writing width');
+        assert.equal(await field.inputValue(), 'A one-line draft with Design off.');
+        await sheet.screenshot({ path: join(output, 'sheet-on-to-off-1280.png') });
+        await press(button);
+        await beside.waitFor();
+        await field.fill('');
+        assert.equal(await designPressed(), 'false', 'clearing writing turns Design off');
+        assert.equal(await beside.isVisible(), false, 'clearing writing closes the preview');
+        assert.equal(await options.isVisible(), false, 'clearing writing closes the grid');
+        assert.deepEqual(await fieldPosition(), before, 'clearing writing restores the plain width');
+      }
+      await press(button);
+      assert.equal(await designPressed(), 'true');
+      await putBack();
+      await button.and(page.locator('[aria-pressed=false]')).waitFor();
+      await openSheet();
+      assert.equal(await designPressed(), 'false', 'opening an empty sheet again starts fresh');
+      await putBack();
       const plainBody = 'This was written inline as a plain draft.';
       await field.fill(plainBody);
       assert.equal(await designPressed(), 'false');
       await openSheet();
       assert.equal(await designPressed(), 'false', `${width}: the untouched inline draft stays plain in the sheet`);
+      assert.equal(await mobile.isVisible(), false, 'a plain sheet has no inline preview');
+      assert.equal(await beside.isVisible(), false, 'a plain draft never draws the side preview');
       await putBack();
       assert.equal(await field.inputValue(), plainBody);
       assert.equal(await designPressed(), 'false');
@@ -88,6 +134,25 @@ try {
       const body = 'The delegates agreed on a new schedule.\n\nThe next session is on Friday.';
       await field.fill(body);
       assert.ok(await button.isVisible(), `${width}: the feed composer offers Design`);
+      assert.equal(await button.textContent(), '✦', 'the inline control shows only the Design icon');
+      assert.equal(await button.getAttribute('title'), 'Design this message');
+      assert.equal(await button.getAttribute('aria-label'), 'Design this message');
+      const toggleBox = await button.boundingBox();
+      const sendBox = await send.boundingBox();
+      assert.ok(Math.abs(toggleBox.width - toggleBox.height) <= .5, 'Design is square');
+      assert.ok(Math.abs(toggleBox.height - sendBox.height) <= .5, 'Design matches the Send height');
+      const neighbor = phone ? await plus.boundingBox() : sendBox;
+      assert.ok(Math.abs(toggleBox.y + toggleBox.height / 2 - neighbor.y - neighbor.height / 2) < 1,
+        'Design shares the existing tool row');
+      const gap = phone ? toggleBox.x - neighbor.x - neighbor.width : neighbor.x - toggleBox.x - toggleBox.width;
+      assert.ok(gap >= 0 && gap <= 12, 'Design is beside the relevant tool');
+      if (!phone) {
+        await send.focus();
+        await page.keyboard.press('Shift+Tab');
+        assert.equal(await button.evaluate(node => node === document.activeElement), true,
+          'keyboard navigation reaches Design beside Send');
+      }
+      await composer.screenshot({ path: join(output, `toolbar-off-${width}.png`) });
       assert.equal(await button.getAttribute('aria-pressed'), 'false');
       assert.equal(await options.isVisible(), false);
       assert.equal(await mobile.isVisible(), false);
@@ -97,9 +162,11 @@ try {
       const fieldBefore = await field.boundingBox();
       const tallerBefore = await taller.boundingBox();
       const sendBefore = await send.boundingBox();
-      await press(button);
+      if (phone) await press(button);
+      else await page.keyboard.press('Space');
       const preview = mobile.locator('.designed-card');
       await preview.waitFor();
+      assert.equal(await designPressed(), 'true');
       assert.equal(await beside.isVisible(), false);
       assert.ok(Math.abs((await cardAbove.boundingBox()).y - before.y) < 1, 'the preceding card keeps its place');
       assert.ok(Math.abs((await field.boundingBox()).y - fieldBefore.y) < 1, 'the writing keeps its place');
@@ -110,6 +177,7 @@ try {
       assert.ok((await options.boundingBox()).y >= (await mobile.boundingBox()).y + (await mobile.boundingBox()).height - 1,
         'the designs are below the preview');
       assert.ok(await composer.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'the composer stays within its width');
+      await composer.screenshot({ path: join(output, `toolbar-on-${width}.png`) });
       const choice = options.locator('.design-picker-option > button').nth(2);
       await press(choice);
       assert.equal(await choice.getAttribute('aria-pressed'), 'true');
@@ -150,7 +218,8 @@ try {
 
       await openSheet();
       await field.fill('A new draft begun in the sheet.');
-      assert.equal(await designPressed(), 'true', `${width}: writing begun in the sheet keeps its usual Design default`);
+      assert.equal(await designPressed(), 'false', `${width}: a previously designed draft leaves a fresh sheet off`);
+      await press(button);
       await sheetPreview.waitFor();
       const sheetDefault = await sheetPreview.evaluate(card => card.parentElement.design);
       await putBack();
@@ -160,7 +229,10 @@ try {
       await emptyField();
 
       await field.fill('An abandoned inline opening.');
+      await press(button);
+      assert.equal(await designPressed(), 'true');
       await field.fill('');
+      assert.equal(await designPressed(), 'false', 'clearing the draft resets Design in place');
       await openSheet();
       await field.fill('These new words started in the sheet.');
       const designAfterClearing = Boolean((await sendDraft()).design);
@@ -188,23 +260,29 @@ try {
         };
         await openSheet();
         await changeRecipient();
+        await field.fill('Clear the writing without clearing its recipient.');
+        await press(button);
+        assert.equal(await designPressed(), 'true');
+        await field.fill('');
+        assert.equal(await designPressed(), 'false', 'a named draft resets when its writing is cleared');
+        assert.equal(await options.isVisible(), false);
         const savedBody = 'Keep these words when the page reloads.';
         await field.fill(savedBody);
-        assert.equal(await designPressed(), 'false', 'the named recipient has Design off');
+        assert.equal(await designPressed(), 'false', 'Design starts off with a named recipient');
         await composer.locator('#inline-save-state[data-save="saved"]').waitFor();
         await putBack();
         await page.reload();
         await page.locator('body[data-ready=true]').waitFor();
         await page.waitForFunction(words => document.querySelector('#inline-writing-body').value === words, savedBody);
         await openSheet();
-        assert.equal(await designPressed(), 'false', 'the restored draft still uses its named preference');
+        assert.equal(await designPressed(), 'false', 'the restored draft keeps its Design switch off');
         await changeRecipient();
         const designAfterRemovingRecipient = Boolean((await sendDraft()).design);
         assert.deepEqual({ designAfterClearing, designAfterRemovingRecipient },
-          { designAfterClearing: true, designAfterRemovingRecipient: true });
-        console.log('PASS 1280: the restored plain sheet draft follows the default after removing its recipient');
+          { designAfterClearing: false, designAfterRemovingRecipient: false });
+        console.log('PASS 1280: the restored plain sheet draft stays off after removing its recipient');
       } else {
-        assert.ok(designAfterClearing, 'starting in the sheet after clearing the feed uses its sheet default');
+        assert.equal(designAfterClearing, false, 'a fresh sheet starts off after clearing the feed');
       }
       assert.deepEqual(faults, []);
       console.log(`PASS ${width}: drafts keep their Design state when moved and can start fresh after clearing`);

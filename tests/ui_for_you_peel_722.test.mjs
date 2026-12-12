@@ -120,7 +120,7 @@ test('a popped-out row still counts and brings its existing window forward', asy
   await env.fy.load();
   env.fy.frame.state.folded = false;
   env.fy.paint();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
 
   const row1 = env.fy.rows.get('r1').element;
   const pop = row1.querySelector('.for-you-pop');
@@ -136,7 +136,7 @@ test('a popped-out row still counts and brings its existing window forward', asy
   assert.equal(env.calls[0].item.root_id, 'r1');
   assert.equal(row1.hidden, false);
   assert.equal(row1.hasAttribute('data-popped-out'), true);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   const raise = row1.querySelector('.for-you-popped-out');
   assert.equal(raise.textContent, 'popped out');
   await raise.onclick();
@@ -155,7 +155,7 @@ test('a popped-out row still counts and brings its existing window forward', asy
   env.fy.syncPoppedOut();
   assert.equal(redrawn.hidden, false, 'unanswered row returns when its message window closes');
   assert.equal(redrawn.hasAttribute('data-popped-out'), false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.fy.dispose();
 });
 
@@ -180,7 +180,7 @@ test('an earlier For you response cannot restore a locally dismissed row', async
     response.resolve({ count: 2, next_cursor: null, items });
     await prior;
     assert.equal(env.fy.rows.has('r2'), false);
-    assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+    assert.equal(env.fy.frame.name.text, 'For you · 1');
 
     env.setRead(async options => {
       assert.equal(options.dismissed.r2, 1);
@@ -188,7 +188,7 @@ test('an earlier For you response cannot restore a locally dismissed row', async
     });
     await env.fy.load();
     assert.equal(env.fy.rows.has('r2'), true);
-    assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+    assert.equal(env.fy.frame.name.text, 'For you · 2');
   } finally { env.fy.dispose(); }
 });
 
@@ -255,14 +255,14 @@ test('the sole popped-out row keeps For you open and counted', async () => {
   assert.equal(env.fy.frame.panel.hidden, false);
   assert.equal(env.fy.frame.state.folded, false);
   assert.equal(row1.hasAttribute('data-popped-out'), true);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
 
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
   assert.equal(env.fy.frame.panel.hidden, false, 'window reappears when the unanswered wait is brought back');
   assert.equal(env.fy.frame.state.folded, false);
   assert.equal(row1.hidden, false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
   env.fy.dispose();
 });
 
@@ -389,25 +389,25 @@ test('closing a popped-out window after a confirmed answer while the for_you vie
   row1.querySelector('.for-you-pop').onclick();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(row1.hidden, false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
 
   // Unconfirmed ('sending') or refused ('refused') attempt returns immediately when the window closes.
   const sending = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, false, 'unconfirmed in-flight choice still returns if the window closes early');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   finishAnswerFeedback(sending, 'refused', null, 'Refused');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   finishAnswerFeedback(sending, 'clear');
 
   // Peel r1 again, hold the next for_you read, confirm the choice, and close the window while the read is pending.
   env.popped.add('m1');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
 
   let releaseRead;
   const heldRead = new Promise(resolve => { releaseRead = resolve; });
@@ -417,26 +417,26 @@ test('closing a popped-out window after a confirmed answer while the for_you vie
   const confirmed = startAnswerFeedback(env.doc, 'm1', 'tony', 1, 0);
   finishAnswerFeedback(confirmed, 'saved', 'reply-m1');
   env.fy.syncPoppedOut();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'count is not double-decremented while still popped out');
+  assert.equal(env.fy.frame.name.text, 'For you · 1', 'count is not double-decremented while still popped out');
 
   // Close the window while the for_you read is still pending: row stays hidden and count stays at 1.
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, true, 'confirmed answer stays out of For you on window close while read is pending');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'count stays at 1 while read is pending');
+  assert.equal(env.fy.frame.name.text, 'For you · 1', 'count stays at 1 while read is pending');
 
   // Even after acts clears answerFeedback into feed state while for_you is still held, isAnswered keeps it out.
   env.answered.add('m1');
   finishAnswerFeedback(confirmed, 'clear');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, true, 'confirmed answer stays out after acts clears feedback while for_you is still held');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
 
   // Release the held for_you read: count remains 1 and r1 is removed cleanly.
   releaseRead({ count: 1, next_cursor: null, items: [sampleItems()[1]] });
   await loadPending;
   assert.equal(env.fy.rows.has('r1'), false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
   env.fy.dispose();
 });
 
@@ -460,31 +460,31 @@ test('committed thumb with answered:true keeps a popped-out Ask out of For you w
   // A plain thumb on a go-ahead Ask (answered: false) does not answer the wait: closing returns it immediately.
   env.popped.add('m-go');
   env.fy.syncPoppedOut();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.fy.noteThumb({ message_id: 'm-go', thumbed: true, thumb_revision: 1, answered: false, settled: true }, 1);
   env.popped.delete('m-go');
   env.fy.syncPoppedOut();
   assert.equal(rowGo.hidden, false, 'non-answering thumb on a go-ahead Ask returns when window closes');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
 
   // Peel r1 (m1), hold for_you read, commit thumb with answered: true, and close the window before read completes.
   env.popped.add('m1');
   env.fy.syncPoppedOut();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
 
   env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 1, answered: true, settled: true }, 1);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1', 'no double decrement while still popped out');
+  assert.equal(env.fy.frame.name.text, 'For you · 1', 'no double decrement while still popped out');
 
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
   assert.equal(row1.hidden, true, 'confirmed answering thumb keeps row hidden on close while for_you read is pending');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
 
   // The feed still carries the older thumb answer while the receipt takes it back.
   env.cachedThumb.add('m1');
   env.fy.noteThumb({ message_id: 'm1', thumbed: false, thumb_revision: 2, answered: false, settled: false }, 1);
   assert.equal(row1.hidden, false, 'undoing the thumb restores the Ask immediately');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.cachedThumb.clear();
 
   // Re-thumb with answered: true while a pre-thumb read is already in flight, then verify a newer wait revision clears suppression immediately.
@@ -493,13 +493,13 @@ test('committed thumb with answered:true keeps a popped-out Ask out of For you w
   const preThumbLoad = env.fy.load();
   env.fy.noteThumb({ message_id: 'm1', thumbed: true, thumb_revision: 3, answered: true, settled: true }, 1);
   assert.equal(row1.hidden, true);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
 
   const editedWait = { ...items[0], cover_revision: 2, wait: { ...items[0].wait, revision: 2, text: 'Edited question?' } };
   releaseRead({ count: 2, next_cursor: null, items: [editedWait, items[1]] });
   await preThumbLoad;
   assert.equal(env.fy.rows.get('r1').element.hidden, false, 'newer wait revision clears prior thumb suppression');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   assert.equal(env.fy.thumbAnswers.has('m1'), false);
   env.fy.dispose();
 });
@@ -530,7 +530,7 @@ test('a thumb between two For you pages keeps 81 waits until the queued refresh 
         const opened = openAll ? items.length : 12;
         while (fy.cursor && fy.rows.size < opened) await fy.load(fy.cursor, true);
         assert.deepEqual([...fy.rows.keys()], items.slice(0, opened).map(item => item.root_id));
-        assert.equal(fy.frame.name.textContent, 'For you · 82');
+        assert.equal(fy.frame.name.text, 'For you · 82');
 
         let holdSecondPage;
         const secondPageStarted = new Promise(resolve => { holdSecondPage = resolve; });
@@ -552,14 +552,14 @@ test('a thumb between two For you pages keeps 81 waits until the queued refresh 
         const paint = fy.paint.bind(fy);
         fy.paint = (...args) => {
           paint(...args);
-          counts.push(fy.frame.name.textContent);
+          counts.push(fy.frame.name.text);
         };
         fy.refreshPending = true;
         const work = fy.reload();
         const releaseSecondPage = await secondPageStarted;
         fy.noteThumb({ message_id: first, thumbed: true, thumb_revision: 1, answered: true, settled: true }, 1);
         assert.equal(fy.rows.get(first).element.hidden, true);
-        assert.equal(fy.frame.name.textContent, 'For you · 81');
+        assert.equal(fy.frame.name.text, 'For you · 81');
 
         const replacementTimer = env.timers.get(fy.refreshTimer);
         assert.equal(replacementTimer.ms, 0);
@@ -568,7 +568,7 @@ test('a thumb between two For you pages keeps 81 waits until the queued refresh 
         const showMore = openAll ? null : fy.moreRows.onclick();
         releaseSecondPage();
         const releaseReplacement = await replacementStarted;
-        const headingWhileWaiting = fy.frame.name.textContent;
+        const headingWhileWaiting = fy.frame.name.text;
         const loadedWhileWaiting = fy.rows.size;
         releaseReplacement();
         await work;
@@ -627,7 +627,7 @@ test('undoing a thumb preserves a confirmed written answer while For you is held
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
   assert.equal(row.hidden, true, 'the written answer keeps the returned row out while the list read is held');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
   releaseRead({ count: 1, next_cursor: null, items: [items[1]] });
   await pending;
   assert.equal(env.fy.rows.has('r1'), false);
@@ -650,7 +650,7 @@ test('a refreshed list can restore the wait after Undo even when the topic still
   env.setAnswer({ count: 2, next_cursor: null, items });
   await env.fy.load();
   assert.equal(env.fy.rows.get('r1').element.hidden, false);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.fy.dispose();
 });
 
@@ -662,11 +662,11 @@ test('the open dossier keeps its waiting row and count across a list refresh', a
   env.fy.setCurrent('r1');
   assert.equal(row.hidden, false);
   assert.equal(row.hasAttribute('data-open-now'), true);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   assert.equal(Object.hasOwn(env.fy.readArgs(null), 'exclude_root'), false);
   await env.fy.load();
   assert.equal(env.fy.rows.get('r1').element, row);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.fy.setCurrent('r3');
   assert.equal(row.hasAttribute('data-open-now'), false);
   env.fy.dispose();
@@ -683,10 +683,10 @@ test('a read issued after Undo can confirm that an unclassified reply left the w
   env.popped.delete('m1');
   env.fy.syncPoppedOut();
   assert.equal(env.fy.rows.get('r1').element.hidden, true);
-  assert.equal(env.fy.frame.name.textContent, 'For you · 1');
+  assert.equal(env.fy.frame.name.text, 'For you · 1');
 
   await env.fy.load();
   assert.equal(env.fy.rows.get('r1').element.hidden, false, 'the fresh list can confirm the Ask still waits');
-  assert.equal(env.fy.frame.name.textContent, 'For you · 2');
+  assert.equal(env.fy.frame.name.text, 'For you · 2');
   env.fy.dispose();
 });

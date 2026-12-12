@@ -32,7 +32,7 @@ function resolvedName(key, byId, byName) {
 
 // members: [{ id, name? }]. Return the leading addressees once each, in order.
 // A composer can also report the first leading mention that has no recipient.
-export function leadingNames(body, members, report) {
+export function leadingNames(body, members, report, onMention) {
   LEAD.lastIndex = 0; LEAD.exec(body);
   let at = LEAD.lastIndex;
   if (body?.[at] !== '@') {
@@ -57,7 +57,10 @@ export function leadingNames(body, members, report) {
       };
       break;
     }
-    if (!named.includes(member)) named.push(member);
+    if (!named.includes(member)) {
+      named.push(member);
+      onMention?.('@' + word[1].replace(/\.+$/, ''), member);
+    }
     at = WORD.lastIndex;
   }
   report?.(problem);

@@ -314,6 +314,36 @@ class HostedSeatCore(unittest.TestCase):
         plan = self.sql("EXPLAIN QUERY PLAN SELECT * FROM hosted_seats WHERE state='ready' AND ready_seq>? ORDER BY ready_seq LIMIT 1", (sequence,))
         self.assertTrue(any('INDEX' in str(row) and 'ready_seq' in str(row) for row in plan), plan)
 
+    def test_ready_route_survives_departure_from_the_provisioning_outcome(self):
+        agent = self.added()['agent']['id']
+        with self.store.runner_guard('host') as guard:
+            token = self.store.acquire_runner(guard)['runner_token']
+            ready = self.to_stage(guard, token, 'ready')
+            ready_seq = ready['ready_seq']
+            for workspace in ('w2', 'w3'):
+                created = self.command('workspace.create', {'id': workspace, 'title': workspace, 'team': [agent]})
+                self.assertEqual(created['status'], 'committed', created)
+
+            def remove(workspace):
+                version = self.store.view('owner', 'workspace', {'workspace_id': workspace})['workspace']['version']
+                result = self.command('workspace.member_set', {'actor_id': agent, 'present': False},
+                                      {'workspace_id': workspace}, {'workspace_revision': version})
+                self.assertEqual(result['status'], 'committed', result)
+
+            remove('w1')
+            self.assertEqual(self.store.view(agent, 'workspace', {'workspace_id': 'w1'})['error']['code'], 'FORBIDDEN')
+            self.assertEqual(self.store.runner_schedule([])['hosted_seats']['ready_seq'], ready_seq)
+            route = self.store.hosted_seat_route(guard, token, 0)['seat']
+            self.assertEqual((route['id'], route['workspace_id'], route['ready_seq']), (ready['id'], 'w1', ready_seq))
+            self.assertIsNone(self.store.hosted_seat_route(guard, token, ready_seq)['seat'])
+
+            remove('w2')
+            self.assertEqual(self.store.runner_schedule([])['hosted_seats']['ready_seq'], ready_seq)
+            self.assertEqual(self.store.hosted_seat_route(guard, token, 0)['seat']['id'], ready['id'])
+            remove('w3')
+            self.assertEqual(self.store.runner_schedule([])['hosted_seats']['ready_seq'], 0)
+            self.assertIsNone(self.store.hosted_seat_route(guard, token, 0)['seat'])
+
     def retry_seat(self, seat, actor='owner', op=None):
         return self.command('workspace.hosted_seat_retry', {}, {'workspace_id': 'w1', 'seat_request_id': seat['id']},
                             {'seat_revision': seat['version']}, actor, op)

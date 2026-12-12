@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-"""Whispers: a message between one person and one agent, seen by those two only.
+"""Whispers: messages between two people, or a person and an agent, seen only by the pair.
 
 A whisper is a message whose `private_to` names the one other person in it.
 Everything that reads a message for someone other than its author applies the
@@ -10,8 +10,8 @@ the refusal for a message that does not exist, so no refusal tells anyone a
 whisper exists.
 
 What a whisper counts for depends on who wrote it. A person's whisper counts as
-their Tell: it is writing in the topic, answers the asks of the agent it goes
-to, reopens a done topic and moves it up the list, settles an item it answers
+their Tell: it is writing in the topic, answers the recipient's asks, reopens a
+done topic and moves it up the list, settles an item it answers
 for its coordinator, and may be a source, evidence or the owner's word
 (private_source_refused). Only who can read it stays private: it never moves
 the topic's count, latest message or latest by someone else, since those point
@@ -56,8 +56,8 @@ def visible(row, actor):
 
 SHAPE = "WHISPER_SHAPE"
 STAYS = "WHISPER_STAYS_PRIVATE"
-TO_ONE = "A whisper goes to one agent. With more than one name, choose Tell or Ask; nothing was sent"
-TO_AGENT = "A whisper goes to an agent; nothing was sent"
+TO_ONE = "A whisper goes to one person. With more than one name, choose Tell or Ask; nothing was sent"
+TO_SELF = "A whisper goes to someone else; nothing was sent"
 ANSWER_ONLY = ("An agent whispers only to answer a whisper sent to it: reply with --reply-to that whisper; "
                "nothing was sent")
 SAME_PAIR = "A whisper answers a whisper only between the same two; nothing was sent"
@@ -111,8 +111,9 @@ def check_publish(db, actor, snapshot, parent):
         raise Refusal(SHAPE, TO_ONE)
     other = addressees[0]
     if actor_kind(db, actor) == "human":
-        if other == actor or actor_kind(db, other) != "agent":
-            raise Refusal(SHAPE, TO_AGENT)
+        # Publication applies the same recipient reach checks as for a Tell.
+        if other == actor:
+            raise Refusal(SHAPE, TO_SELF)
         if parent is not None and parent["private_to"] is not None and {parent["author_id"], parent["private_to"]} != {actor, other}:
             raise Refusal(SHAPE, SAME_PAIR)
         return other
@@ -120,6 +121,19 @@ def check_publish(db, actor, snapshot, parent):
     if parent is None or parent["private_to"] != actor or parent["author_id"] != other:
         raise Refusal(SHAPE, ANSWER_ONLY)
     return other
+
+
+def keeps_private_reply(db, snapshot, parent):
+    """A Reader draft about a two-person whisper stays a reply unless it explicitly quotes the source in a Tell."""
+    other = parent["private_to"]
+    if other is None or actor_kind(db, parent["author_id"]) != "human" or actor_kind(db, other) != "human":
+        return False
+    if snapshot.get("intent") == "tell":
+        for quote in snapshot.get("quotes", []):
+            source = quote.get("source") if isinstance(quote, dict) else None
+            if isinstance(source, dict) and source.get("kind") == "message" and source.get("id") == parent["id"]:
+                return False
+    return True
 
 
 def quote_allowed(db, actor, source, private_to):

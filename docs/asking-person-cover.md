@@ -25,6 +25,13 @@ promises no default. No field is inferred from prose. Text is at most 300
 characters, each option/default 200, reason 300, at most four options and
 four new questions per act. Literal supplied words are kept, not folded.
 
+A question with explicit choices may include `closes`, a zero-based integer
+index into `options`. The designated label must contain “Mark done”
+case-insensitively. Omit the field on ordinary Asks and go-ahead questions.
+Core keeps the index with the linked question and exposes it with the choice
+row. The index records the option's intent. Choosing it still uses the
+existing answer behavior until dossier closure is implemented.
+
 Required `ask_wait` metadata applies only to public agent Asks to people. Internal health
 notices still use the existing internal `_publish(topic=...)` boundary, with
 Theseus disabled. External commands and views still require an enabled actor;
@@ -59,6 +66,11 @@ After posting an agent Ask to a person with no options, the plain CLI suggests
 the word “or”. This covers post, reply and an Ask sent by `target --ask-in`.
 The suggestion skips quoted lines and fenced code and has no effect on the
 resulting Ask or structured CLI output. It is a best-effort note on stderr.
+
+For explicit choices on `post` or `reply`, `--closes TEXT` designates one
+`--option` by its exact label. For example, `--option "Looks right · Mark done"
+--option "Keep open" --closes "Looks right · Mark done"` records index 0.
+A repeated operation must designate the same choice.
 
 After dotted a.m. or p.m., the splitter keeps a lowercase continuation in the
 question. A capitalized word there starts a new sentence unless it is UTC, GMT,
@@ -130,7 +142,7 @@ sending. Thumbs-up that answers Yes and its Undo retain their normal behavior.
 
 A choice or a go-ahead pressed on the page shows its chosen look on the
 first paint. The local selection also marks that person's wait as met while
-Core settles the command. The topic title, Reader header, Open dossiers row
+Core settles the command. The topic title, Reader header, Dock row
 and outline count reflect the wait on that paint. The control shows Saving…
 after one second.
 A matching recorded receipt settles the selection immediately. Background

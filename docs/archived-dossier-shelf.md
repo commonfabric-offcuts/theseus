@@ -8,7 +8,7 @@ Archived follows Links and scrolls with the rail, retaining its Grid and
 List views. On a phone the same shelf appears in Pipeline & pages.
 
 Read Archive candidates through the existing reader-act index. In topics,
-dossiers with one of the reader's stars are kept in Open dossiers, leaving
+dossiers with one of the reader's stars are kept in the Dock, leaving
 the Archived page and its remaining count. Archive reads for Conversation
 keep their star tiers. The cursor carries the tier, key, tie and root
 sequence. Within a visit a just-archived dossier can still go first in its
@@ -49,8 +49,12 @@ record keeps the request ID, current revision and exact text, the revision
 that authorized the dossier, and the archiving agent. Each dossier’s boundary
 is the newest visible member at the first revision that named it continuously
 through the current request. Adding a dossier in an edit uses that edit’s
-boundary. Later replies still return the dossier. For edits predating the
-recorded boundary, only replies with a timestamp strictly earlier than the edit
+boundary. The archive clears the requester’s unread deliveries and marks in
+that dossier through the same boundary. The command receipt reports the
+boundary and counts only cleared messages in that dossier in the agent’s view
+in `cleared_new`. Other readers keep their unread state, and later replies can
+still return the dossier. For edits predating the recorded boundary, only
+replies with a timestamp strictly earlier than the edit
 can advance it beyond the original send. Bring back leaves the request used for
 that dossier, even if the requester edits it again.
 Personal Archive, Bring back and Trash keep their existing commands.

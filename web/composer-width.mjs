@@ -8,6 +8,8 @@ export function edgeWidth(width, delta, side, minimum, maximum) {
 export function composerWidth(dialog, preferences = () => null) {
   if (!dialog) return;
   const doc = dialog.ownerDocument, win = doc.defaultView;
+  const pencil = dialog.id === 'new-message-sheet';
+  const heldWidth = '--pencil-held-width';
   const active = () => dialog.open && dialog.dataset.cardReply === undefined && !dialog.classList.contains('notebook-mode');
   // CSS selects the Reader's current layout. The screen-preference owner
   // keeps the three desktop choices; this adapter never accesses storage.
@@ -16,15 +18,20 @@ export function composerWidth(dialog, preferences = () => null) {
     ? `--composer-width-${dialog.dataset.layout === 'wide' ? 'wide' : 'stacked'}` : '--composer-width';
   const paintWidth = width => dialog.style.setProperty(widthProperty(), `${width}px`);
   const setWidth = width => {
+    if (pencil && win.innerWidth > 760) dialog.style.removeProperty(heldWidth);
     paintWidth(width);
     // Phone narrowing lasts until close and must not replace a desktop choice.
     if (win.innerWidth > 760) preferences()?.setWidth(surface(), width);
   };
   const bounds = () => {
     const phone = win.innerWidth <= 760;
-    const widest = parseFloat(win.getComputedStyle(dialog).getPropertyValue('--widest')) * parseFloat(win.getComputedStyle(doc.documentElement).fontSize);
+    const style = win.getComputedStyle(dialog);
+    const rem = parseFloat(win.getComputedStyle(doc.documentElement).fontSize);
+    const widest = parseFloat(style.getPropertyValue('--widest')) * rem;
+    const designWidth = pencil && dialog.querySelector(':scope > .design-picker-beside:not([hidden])')
+      ? parseFloat(style.getPropertyValue('--pencil-design-width')) * rem || 0 : 0;
     const maximum = phone ? win.innerWidth : Math.min(widest, win.innerWidth - 48);
-    return { maximum, minimum: Math.min(maximum, phone ? 280 : 760) };
+    return { maximum, minimum: Math.min(maximum, phone ? 280 : Math.max(760, designWidth)) };
   };
   let drag = null;
   const edges = ['left', 'right'].map(side => {
@@ -96,7 +103,12 @@ export function composerWidth(dialog, preferences = () => null) {
     const pane = reading && win.innerWidth <= 760 ? reading.getBoundingClientRect() : null;
     const top = pane ? Math.min(pane.top + (pane.height - 44) / 2, pane.bottom - 44)
       - dialog.getBoundingClientRect().top - dialog.clientTop : null;
-    const { minimum, maximum } = bounds(), width = Math.round(dialog.getBoundingClientRect().width);
+    const { minimum, maximum } = bounds(), drawnWidth = dialog.getBoundingClientRect().width;
+    // Keep automatic growth for this opening without saving it as a drag preference.
+    if (pencil && win.innerWidth > 760 && drawnWidth > (parseFloat(dialog.style.getPropertyValue(heldWidth)) || 0)) {
+      dialog.style.setProperty(heldWidth, `${drawnWidth}px`);
+    }
+    const width = Math.round(drawnWidth);
     for (const edge of edges) {
       edge.style.top = top === null ? '' : `${top}px`;
       edge.setAttribute('aria-valuemin', String(minimum)); edge.setAttribute('aria-valuemax', String(maximum));

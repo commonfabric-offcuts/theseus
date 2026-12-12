@@ -419,19 +419,25 @@ the rail first where it is open over the page.
 
 Archiving a dossier from the feed uses a short flight into its replica in
 the visible right rail. A swipe starts that flight from the released tab.
-A kept starred dossier flies into its Open dossiers row. If the destination
+A closed dossier flies into its Dock row. If the destination
 is outside the rail’s visible area, the flight ends in the window corner.
 Without the rail beside the feed, an archived dossier slides out. The green
 pull band fades on release and disappears within 120 ms. Reduced motion
 applies the change directly.
 
-A swipe in Open dossiers keeps the first surviving whole row or section in
+A swipe in the Dock keeps the first surviving whole row or section in
 place through the fold and refill, within the scroll range left by the change.
 In the rail and in the title popup, the lower edge of the scroll box fades
 when loaded rows extend below it. The line underneath gives their count.
 Press it to bring the first of those rows into view. After the last loaded
 row, **Show N more** gives the number still to load. If only that button is
 below the edge, the cue scrolls to it. The heading gives the total.
+
+On desktop, drag a Dock row outside its rail section or title pop-up. A
+small window outline follows the pointer outside. Drop it to open the
+dossier's window at that point. The row keeps its feed or closed state.
+A release back inside uses the row's usual swipe, Escape cancels, and touch
+uses the existing swipe. The window opens the same dossier as its ⧉ control.
 
 ## Moving in place
 

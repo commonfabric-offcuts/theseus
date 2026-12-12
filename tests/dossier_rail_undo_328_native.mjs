@@ -55,7 +55,15 @@ try {
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
     const notice = rail.locator('.dossier-set-notice');
     const railUndo = () => row(marker).press('Meta+z');
-    const archive = () => after('stack.batch', () => row(trail).press('Meta+ArrowRight'));
+    const archive = async () => {
+      if (await row(trail).getAttribute('data-kept') === null) {
+        const closed = await after('stack.aside', () => row(trail).press('Meta+ArrowRight'));
+        assert.equal(closed.receipt.status, 'committed');
+        assert.equal(closed.request.args.keep, true);
+        await row(trail).and(rail.locator('[data-kept]')).waitFor();
+      }
+      return after('stack.batch', () => row(trail).press('Meta+ArrowRight'));
+    };
     const trash = () => after('stack.batch', () => row(creek).press('Meta+Backspace'));
 
     const filed = await archive();
@@ -75,8 +83,8 @@ try {
     const undoArchive = await after('stack.batch_undo', railUndo);
     assert.equal(undoArchive.receipt.status, 'committed');
     assert.equal(undoArchive.request.target.operation_id, filed.request.operation_id);
-    await notice.getByText('Brought back “North trail”', { exact: true }).waitFor();
-    await row(trail).waitFor();
+    await row(trail).and(rail.locator('[data-kept]')).waitFor();
+    await notice.getByText('Brought back “North trail”', { exact: true }).waitFor({ state: 'hidden' });
     await rail.getByText('Loading archives…', { exact: true }).waitFor({ state: 'hidden' });
     await page.screenshot({ path: join(out, `${width}-${colorScheme}-archive-undo.png`) });
 
@@ -112,7 +120,9 @@ try {
       const undone = await after('stack.aside', railUndo);
       assert.equal(undone.receipt.status, 'committed');
       assert.equal(undone.request.expected.aside_revision, single.receipt.result.aside_revision);
-      await notice.getByText('Brought back “Field journal”', { exact: true }).waitFor();
+      assert.equal(single.request.args.keep, true);
+      assert.equal(undone.receipt.result.through, null);
+      await feedRow.waitFor();
 
       const swiped = await after('stack.batch', async () => {
         await row(map).hover();
@@ -125,7 +135,7 @@ try {
       const undoSwipe = await after('stack.batch_undo', railUndo);
       assert.equal(undoSwipe.receipt.status, 'committed');
       assert.equal(undoSwipe.request.target.operation_id, swiped.request.operation_id);
-      await notice.getByText('Brought back “Survey map”', { exact: true }).waitFor();
+      await row(map).and(rail.locator('button:not([data-kept])')).waitFor();
 
       const olderCommitted = Promise.withResolvers(), releaseOlder = Promise.withResolvers();
       const holdRailArchive = async route => {
@@ -186,8 +196,9 @@ try {
     await notice.getByText(/Nothing changed/).waitFor();
     const before = writes.filter(request => request.kind === 'stack.batch_undo').length;
     await railUndo();
-    assert.equal(await page.locator('#stack-said').textContent(), 'Nothing to put back');
-    assert.equal(writes.filter(request => request.kind === 'stack.batch_undo').length, before);
+    await row(creek).waitFor();
+    assert.equal(writes.filter(request => request.kind === 'stack.batch_undo').length, before,
+      'a refused Trash never adds a batch Undo');
     await page.close();
     console.log(`${engine} ${width} ${colorScheme}: newest-first rail Undo, stale receipt and refused act passed.`);
   }

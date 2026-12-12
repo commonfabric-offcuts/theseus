@@ -1,12 +1,12 @@
 # Whispers
 
-A person can whisper to one agent. Only the two of them ever see it, in every
-read, and the agent's answer is a whisper too. Two rules decide what a whisper
-counts for:
+A whisper is between two people, or a person and an agent. Only the pair can
+read it, and a reply to a whisper is a whisper too. The recipient must be
+able to read and reply in the topic, with the same reach as for a Tell. Two
+rules decide what a whisper counts for:
 
-- A person's whisper counts as their Tell. The agent acts on it as on a Tell
-  from them, and it does what a Tell does in the topic: it is writing there,
-  answers the question of the agent it goes to that it replies to, reopens a done topic, and
+- A person's whisper counts as their Tell. It is writing in the topic,
+  answers the recipient's Ask when it replies to that Ask, reopens a done topic, and
   may be where a topic, a pipeline item or a problem came from, Notebook
   evidence, or the owner's word a move is made on. Only who can read it stays
   private.
@@ -20,16 +20,30 @@ A message with someone named starts as Ask, so it waits on them until they
 answer (item 848). A person's reply to an agent in the same topic starts as
 Tell when its words are a clear acknowledgement. The agent receives it like
 any addressed reply. The person's explicit Ask, Tell or Whisper choice
-wins. With nobody named the button says Send. A reply to a whisper, to the
-one agent in it, starts as a whisper and continues the private exchange.
+wins. With nobody named the button says Send. A reply addressed to the other
+person or agent in a whisper starts as a whisper and continues the private exchange.
 The person can still choose Tell.
 
 ## Writing
+
+Choose **Whisper** from the menu on another person’s or agent’s pill to open
+Pencil with them named and the caret in the writing. The choice keeps existing
+writing. If leading @names address that writing to someone else, Pencil asks
+you to change the names before choosing the pill’s Whisper action.
+A saved Whisper stays private while Pencil checks its recipient, and sending
+waits for that check. A visitor who can already read and reply in the topic
+can receive a whisper without joining the topic.
+If leading @names change the audience of a pill Whisper, Pencil shows who
+changed it and waits. Choose **Tell everyone** to confirm a public message.
 
 `message.post` and `draft.save` take `whisper` (true or false, default false)
 beside `body`, `addressees`, `reply_to`, `quotes` and `attachments`; a draft
 carries it into `submission.prepare` and `message.send`. A whisper names
 exactly one addressee, its other person, and no `intent`.
+
+Pencil supplies `whisper_addressee` when preparing a whisper. If Core's
+current reading of the recipients differs, `WHISPER_RECIPIENT_CHANGED`
+leaves the draft for review without preparing a send.
 
 Before item 281 the page showed writing that names exactly one agent in a
 topic, with no choice of the person's, as a Whisper, and sent it so. Every
@@ -46,13 +60,16 @@ rewritten or backfilled, and agents' CLI choices are unchanged.
 
 | Code | When |
 | --- | --- |
-| `WHISPER_SHAPE` | Other than one addressee; a person whispering to a person; an agent whispering other than to answer a whisper sent to it, to the person who sent it; a whisper answering a whisper between a different pair; a whisper with an intent; a whisper on writing that opens a topic (`opening.save`, or `draft.save` with a new-topic source or an `opening`). |
+| `WHISPER_SHAPE` | Other than one addressee; whispering to oneself; an agent whispering other than to answer a whisper sent to it, to the person who sent it; a whisper answering a whisper between a different pair; a whisper with an intent; a whisper on writing that opens a topic (`opening.save`, or `draft.save` with a new-topic source or an `opening`). |
 | `WHISPER_STAYS_PRIVATE` | A message on the record replying to a whisper; quoting a whisper other than into a Tell by the person in it, or into a whisper between the same two; an agent's whisper as a topic's source, as Notebook evidence, as where a pipeline item or a problem came from or what an item is still gathering (`pipeline.item_add`, `pipeline.source_add`, `pipeline.item_edit`, `problem.file`, the imports), or as the word a move is made on; a person's whisper named by number in an import for someone outside it. |
+| `REPLY_PATH_UNAVAILABLE` | The recipient cannot read and reply in the topic. The whisper adds nobody to the topic or outcome. |
 
 A reply, quote or source the writer cannot see is refused as one that does not
-exist, so no refusal names a whisper to anyone outside it. Writing in the
-Reader about a whisper that is sent as a Tell goes as a new message, quoting
-only what was selected; it answers nothing.
+exist, so no refusal names a whisper to anyone outside it. For a whisper
+between two people, a draft from that message keeps the private reply context.
+A Tell that explicitly quotes its source may go on the record as a new message
+with the selected words. Reader Tells from existing person–agent whispers keep
+their earlier behavior.
 
 ## What a whisper counts for
 
@@ -66,14 +83,14 @@ A person's whisper then does what their Tell would, and others see only the
 effect, never the whisper:
 
 - Its writer has written in the topic, so they may say where it stands.
-- A whisper replying to an ask to its writer, sent to the agent that asked it,
+- A whisper replying to an ask to its writer, sent to whoever asked it,
   the one who can read the answer, answers that ask alone, as the person's 👍
   on it would (item 307): the ask stops waiting on them and "Waiting on you"
   goes out. When the topic's wait on them is from that ask, it moves to their
   oldest ask that nothing has answered, or ends; when it is from an older
   ask, it stays there, and the answered ask is passed over when the wait
   moves on. A whisper that replies to nothing, or to a message that is not an
-  ask to its writer, answers nothing, even sent to an agent that asked them
+  ask to its writer, answers nothing, even sent to someone who asked them
   something, and so does one replying to an ask but sent to anyone other
   than whoever asked. An ask an open record holds (a proposed target, an
   owner-gated stage) keeps waiting, as it does after a reply on the record.
@@ -109,8 +126,8 @@ whom, who has written in the topic, items and takes, and the work ring.
 ## Reading
 
 The saved draft records a person's choice, so `draft.whisper` is absent or
-null before they choose. The existing **reply-to-whisper default** derives
-Whisper when replying to a whisper with its one agent named (`defaultChoice`
+null before they choose. The current composer's **reply-to-whisper default**
+derives Whisper when the other person or agent is named (`defaultChoice`
 and `choiceOf`). `Reader.send` makes that effective choice explicit through
 `sending` before the editor freezes the writing. Item 704 changes no default,
 preference, recipients or privacy rule. Its helper checks the undecided saved
