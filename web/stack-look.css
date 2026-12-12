@@ -83,7 +83,7 @@
   --stack-folded-ink:var(--stack-read-ink);
   --stack-read-ink:#56616a;
   --stack-name-inset:4px;
-  --stack-gap:1.75rem;                    /* clear paper round a stack */
+  --stack-gap:3.5rem;                     /* clear paper between feed dossiers */
   /* the title bar's glyphs (item 473): each a square this size, three in a row, and the row's width (gaps and its
      end's padding included) */
   --stack-tool-size:1.75rem;
