@@ -348,7 +348,7 @@ export function foldReadOnArrival(stack, arrivals, { viewer, unread, inUse = () 
 // Missing-root branch heads stay reachable independently of history reveal.
 function replySelection(stack, options) {
   const { level = 'folded', kept = () => false, writing = () => false, newReply = () => false,
-    revealed = () => true, earlier = false, held = null, newOpen = null, reading = () => false,
+    revealed = () => true, earlier = false, held = null, reading = () => false,
     record = null, peeked = () => false, landed = () => false, openKeep = null } = options;
   const all = stack.replies, latest = newestReply(stack);
   const earliest = openKeep ? [] : earlierOf(stack, level, { held }), earlierIds = new Set(earliest.map(item => item.id));
@@ -360,13 +360,13 @@ function replySelection(stack, options) {
       : stack.filled?.has(item.id) && revealed(item) ||
         (level === 'open' && (openKeep ? openKeep.has(item.id) || peeked(item) || reading(item) : earlier || !earlierIds.has(item.id))) ||
         (level === 'folded' && (actsOf(item).starred === true || item.seq === latest || reading(item) ||
-          (newOpen === null ? kept(item) || stack.branches?.has(item.id) : newOpen && newReply(item))));
+          kept(item) || newReply(item) || stack.branches?.has(item.id)));
     if (heldReply || openReply) selected.add(item.id);
   }
-  if (record === null && level === 'folded' && newOpen !== false) {
+  if (record === null && level === 'folded') {
     const loaded = new Set(all.map(item => item.id));
     for (const reply of all) {
-      if (!selected.has(reply.id) || !(newReply(reply) || newOpen === null && reply.seq === latest)) continue;
+      if (!selected.has(reply.id) || !newReply(reply)) continue;
       const parent = stack.parents?.get(reply.id);
       if (loaded.has(parent) && !selected.has(parent)) context.add(parent);
     }
@@ -413,8 +413,8 @@ const messages = n => (n === 1 ? 'message' : 'messages');
 // earlier: true } in its place. A first message shown whole by a landing
 // (headWhole, 875) is omitted from that row's count and press target, without
 // moving the held boundary for the newest seven.
-export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, newOpen = null, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
-  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, newOpen, reading, record, peeked, landed, openKeep });
+export function rowsOf(stack, { level = 'folded', kept, writing = () => false, unread = () => false, newReply = unread, revealed, peeked = () => false, earlier = false, held = null, headWhole = false, reading = () => false, record = null, landed = () => false, openKeep = null } = {}) {
+  const { selected, context, earliest, earlierIds } = replySelection(stack, { level, kept, writing, newReply, revealed, earlier, held, reading, record, peeked, landed, openKeep });
   const rows = [], all = stack.replies;
   const hiddenEarlier = earliest.filter(item => !writing(item) && item.yours?.note !== true && (!headWhole || item !== stack.head));
   if (hiddenEarlier.length && !earlier) rows.push({ kind: 'earlier', items: hiddenEarlier, words: `${hiddenEarlier.length} earlier ${(headWhole ? replies : messages)(hiddenEarlier.length)}`, fresh: hiddenEarlier.filter(unread).length });

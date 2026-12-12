@@ -351,8 +351,11 @@ writing (up to 300 characters), skipping quote lines and stripping leading
 none were supplied. No remaining writing uses "Please respond to this message."
 Replies read the actual root and cover revision. `--ask-wait JSON` overrides
 this with literal metadata; read `cover MESSAGE` for its root and revision,
-or use null/0 for a new root. A repeated `--operation` reuses the saved metadata
-even if the cover has since changed; different words still refuse. In `--json`
+or use null/0 for a new root. With explicit `--option` choices, `--closes TEXT`
+matches one label exactly and records its zero-based index. The label must
+contain “Mark done” case-insensitively. A repeated `--operation` reuses the
+saved metadata even if the cover has since changed; different words still
+refuse. In `--json`
 mode these derived reads add result lines before the publication receipt; a
 view result alone never proves sending. Raw commands
 without metadata refuse without publication. Prepared writing and
