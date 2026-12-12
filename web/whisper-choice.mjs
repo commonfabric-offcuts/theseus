@@ -4,6 +4,7 @@ import { nameForId } from './actor-names.mjs';
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
 import { questionOf } from './question-state.mjs';
 import { parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
+export { addressingChoice as chosen } from './editor.mjs';
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they
@@ -51,8 +52,9 @@ function replyWords(draft) {
 
 const CHOICES = [['ask', 'Ask'], ['tell', 'Tell'], ['whisper', 'Whisper']];
 const WORDS = Object.fromEntries(CHOICES);
-const WHISPER_NEEDS_ONE = 'Name one agent to whisper to them.';
-const WHISPER_TO_ONE = 'A whisper goes to one agent. With more than one name, choose Tell or Ask.';
+const WHISPER_NEEDS_ONE = 'Name one person to whisper to them.';
+const WHISPER_ONE = 'A whisper goes to one person.';
+const WHISPER_TO_ONE = WHISPER_ONE + ' With more than one name, choose Tell or Ask.';
 const ASK_NEEDS_SOMEONE = 'Name someone to ask them.';
 
 // "a", "a and b", "a, b and c".
@@ -60,12 +62,12 @@ export function list(names) {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-const canWhisper = (names, kindOf) => names.length === 1 && kindOf(names[0]) === 'agent';
+const canWhisper = (names, kindOf) => names.length === 1 && ['human', 'agent'].includes(kindOf(names[0]));
 
 // What a message starts as when the person has not chosen: Ask when someone
 // is named, wherever it is written; nobody named stays Send. Nothing goes
 // private unless the person presses Whisper. A
-// reply to a whisper (answeringWhisper), to the one agent in it, continues the
+// reply to a whisper (answeringWhisper), to the other person in it, continues the
 // private exchange as a whisper, since a Tell there would put the person's side
 // on the record unnoticed.
 export function defaultChoice(names, kindOf, { answeringWhisper = false } = {}) {
@@ -88,12 +90,6 @@ export function choiceOf(draft, names, kindOf, options = {}) {
   }
   if (draft.whisper === false || draft.intent === 'tell') return { choice: 'tell', switched: false };
   return { choice: defaultChoice(names, kindOf, options), switched: false };
-}
-
-// The fields a click on one choice writes to the draft: the person's own choice, kept from then on.
-export function chosen(choice) {
-  if (choice === 'whisper') return { whisper: true, intent: null };
-  return { whisper: false, intent: choice };
 }
 
 // Naming someone more: a reply to a whisper that was a whisper by default
@@ -126,7 +122,7 @@ export function audienceWords({ choice, switched }, names, everyone, { answering
   const readers = place ? `Everyone in ${place}` : 'Everyone in this topic';
   const all = !place && everyone.length ? ` That is ${list(everyone)}.` : '';
   if (switched) {
-    return [readers, ' will see this. A whisper goes to one agent. Nothing you wrote is lost.',
+    return [readers, ` will see this. ${WHISPER_ONE} Nothing you wrote is lost.`,
       ` Adding ${names.at(-1)} made this a Tell. To reach ${list(names)} privately, send each a whisper.`];
   }
   if (answeringWhisper && choice === 'tell') return [readers, ' will see this. The whisper itself stays private.', all];

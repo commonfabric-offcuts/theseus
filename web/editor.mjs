@@ -13,6 +13,12 @@ const NO_WRITING = { body: '', attachments: [], quotes: [], addressees: [], inte
 export const WRITING_FIELDS = Object.freeze(Object.keys(NO_WRITING));
 export const noWriting = () => copy(NO_WRITING);
 
+// Keep the chosen way to send in the two fields Core reads from a draft.
+export function addressingChoice(choice) {
+  if (choice === 'whisper') return { whisper: true, intent: null };
+  return { whisper: false, intent: choice };
+}
+
 // Whether there is anything to send: words (a quote is words in the field) or
 // an image. With nothing written Send is dimmed, 👍 stands beside it, and the
 // quiet line shows no Draft. Who the reply goes to, how it asks and where it
@@ -142,7 +148,7 @@ export class Editor {
   offerAddressing(names, intent) {
     this.offerAddressees(names);
     const applied = holdsWriting(this.draft);
-    if (applied) this.edit({ addressees: names, intent, whisper: false });
+    if (applied) this.edit({ addressees: names, ...addressingChoice(intent) });
     this.addressingOffer = { names: this.offered, intent, applied };
   }
   dismissAddressingOffer() {
@@ -181,8 +187,7 @@ export class Editor {
     if (offered.length && holdsWriting(this.draft)) {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
       if (addressing && this.draft.intent == null && this.draft.whisper == null) {
-        this.draft.intent = addressing.intent;
-        this.draft.whisper = false;
+        Object.assign(this.draft, addressingChoice(addressing.intent));
         addressing.applied = true;
       }
     }

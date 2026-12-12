@@ -4,7 +4,7 @@ import { recipientChoices, writingState, pasteImageError, pasteImages, namedPast
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { replyChoiceContext, paintChoice, chosen, choiceOf, unnamed, sending, naming } from './whisper-choice.mjs';
-import { addressedTo } from './at-names.mjs';
+import { addressedTo, leadingNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
 import { showAgentSendReceipt } from './agent-send-receipt.mjs';
@@ -735,6 +735,13 @@ export class InlineComposer {
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
         (!explicit && (draft.intent != null || draft.whisper != null || this.names(editor).length))) return true;
     const hasWriting = holdsWriting(draft);
+    if (explicit && intent === 'whisper' && hasWriting) {
+      const named = leadingNames(draft.body, this.members(editor));
+      if (named.length && (named.length !== 1 || named[0] !== addressees[0])) {
+        this.notice('The @names at the start set who receives this draft. Change them before choosing Whisper from the pill.');
+        return true;
+      }
+    }
     // An untouched opening leaves no draft behind. The editor applies pill
     // addressing to existing writing or takes it with the first words.
     if (explicit && hasWriting) editor.edit({ addressees, ...chosen(intent) });
@@ -867,11 +874,11 @@ export class InlineComposer {
       reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
     });
   }
-  designRecipients(names) {
+  designRecipients(names, draft = this.editor?.draft) {
     const { editor } = this;
     if (!this.designPicker || !this.admits() || this.agentDay ||
         (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' || editor.draft.reply_to ||
-        choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return null;
+        choiceOf(draft, names, this.kindOf).choice === 'whisper') return null;
     return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
   }
   placeDesignToggle = () => {
@@ -884,8 +891,8 @@ export class InlineComposer {
       if (send.previousElementSibling !== toggle) send.before(toggle);
     }
   };
-  paintDesign(names, readOnly) {
-    const recipients = this.designRecipients(names);
+  paintDesign(names, readOnly, draft) {
+    const recipients = this.designRecipients(names, draft);
     if (recipients === null) {
       this.designPicker?.update(null);
       return;
@@ -929,7 +936,7 @@ export class InlineComposer {
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
     if (day) this.paintAgentDayTo(names);
-    if (this.designPicker) this.paintDesign(names, readOnly);
+    if (this.designPicker) this.paintDesign(names, readOnly, draft);
   }
   paintAgentDayTo(names) {
     const to = this.$('writing-to'), doc = to.ownerDocument;

@@ -67,10 +67,12 @@ async function check(device) {
     const addressed = async (intent, label) => {
       await tap(row(`${intent} ${label}…`));
       await menu.waitFor({ state: 'detached' });
-      await sheet.locator('#inline-who-chip').filter({ hasText: new RegExp(`^${intent} ${label} ·`) }).waitFor();
+      const verb = intent === 'Whisper' ? 'Whisper to' : intent;
+      await sheet.locator('#inline-who-chip').filter({ hasText: new RegExp(`^${verb} ${label} ·`) }).waitFor();
       await sheet.locator('#inline-writing-body:focus').waitFor();
       assert.equal(await sheet.locator('#inline-design').getAttribute('aria-pressed'), 'false');
       assert.equal(await sheet.locator('#inline-design-options').isVisible(), false);
+      if (intent === 'Whisper') assert.equal(await sheet.locator('#inline-design').isVisible(), false);
       await escape(sheet);
     };
     const change = async (control, id, present) => {
@@ -79,7 +81,8 @@ async function check(device) {
         response.request().postDataJSON()?.args.actor_id === id &&
         response.request().postDataJSON()?.args.present === present);
       await tap(control);
-      assert.equal((await (await reply).json()).status, 'committed');
+      const result = await (await reply).json();
+      assert.equal(result.status, 'committed', JSON.stringify(result.error));
     };
 
     await page.goto(origin + '/?topic=t1');
@@ -116,22 +119,57 @@ async function check(device) {
 
     if (phone) {
       await open(carbon);
-      await addressed('Ask', 'carbon');
+      await addressed('Whisper', 'carbon');
       return;
     }
     await open(carbon, 'Shift+F10');
     await page.keyboard.press('ArrowDown');
-    await row('Tell carbon…').and(page.locator(':focus')).waitFor();
+    await row('Whisper carbon…').and(page.locator(':focus')).waitFor();
     await page.mouse.click(2, 2);
     await menu.waitFor({ state: 'detached' });
     await carbon.and(page.locator(':focus')).waitFor();
 
     await open(carbon, 'ContextMenu');
     await addressed('Ask', 'carbon');
-    await open(carbon);
-    await addressed('Tell', 'carbon');
     const lin = people.getByRole('button', { name: 'Lin', exact: true });
     const who = sheet.locator('#inline-who-chip'), writing = sheet.locator('#inline-writing-body');
+    const command = (kind, match = () => true) => page.waitForResponse(response => {
+      const request = response.url().endsWith('/api/command') && response.request().postDataJSON();
+      return request?.kind === kind && match(request.args);
+    });
+    const whisperDraft = async (label, text, recipient, expectNew) => {
+      const save = command('draft.save', args => args.body === text && args.addressees.includes(recipient));
+      await row(`Whisper ${label}…`).click();
+      await who.filter({ hasText: new RegExp(`^Whisper to ${label} · only you two`) }).waitFor();
+      await sheet.locator('#inline-writing-body:focus').waitFor();
+      assert.equal(await sheet.locator('#inline-design').isVisible(), false, 'Whispers have no Design switch');
+      if (expectNew) await writing.fill(text);
+      else assert.equal(await writing.inputValue(), text, 'the explicit menu choice keeps the draft body');
+      const response = await save;
+      const { body, addressees, intent, whisper } = response.request().postDataJSON().args;
+      assert.deepEqual({ body, addressees, intent, whisper }, { body: text, addressees: [recipient], intent: null, whisper: true });
+      assert.equal((await response.json()).status, 'committed');
+    };
+    const sendWhisper = async (recipient, text) => {
+      const [prepared, published] = await Promise.all([
+        command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
+      ]);
+      const receipt = await prepared.json();
+      assert.equal(receipt.status, 'committed');
+      assert.deepEqual(await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id }),
+        { addressees: [recipient], intent: null, whisper: true });
+      const sent = await published.json();
+      assert.equal(sent.status, 'committed');
+      const id = sent.result.message_id;
+      await page.locator(`#messages .message-card.whisper[data-id="${id}"]`).getByText(text, { exact: true }).first().waitFor();
+      const readers = await fixture.control({ method: 'topic-pill-whisper-visibility', message_id: id });
+      assert.deepEqual(Object.entries(readers).filter(([, value]) => value === text).map(([actor]) => actor),
+        ['owner', recipient], 'only the sender and recipient can read the whisper');
+      await sheet.waitFor({ state: 'detached' });
+    };
+    await open(carbon);
+    await whisperDraft('carbon', 'Private first words for carbon.', 'agent-a', true);
+    await sendWhisper('agent-a', 'Private first words for carbon.');
     await reveal(carbon);
     await carbon.click();
     await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
@@ -139,7 +177,7 @@ async function check(device) {
     assert.equal(await sheet.locator('#inline-design-options').isVisible(), false);
     await escape(sheet);
     await open(lin);
-    await addressed('Tell', 'Lin');
+    await addressed('Whisper', 'Lin');
     const body = 'Keep these words when changing who gets the draft.';
     await open(carbon);
     await row('Ask carbon…').click();
@@ -153,29 +191,24 @@ async function check(device) {
     await lin.click();
     await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
     assert.equal(await writing.inputValue(), body, 'the primary pill keeps the saved choice and writing');
+    const withMention = '@carbon ' + body;
+    await writing.fill(withMention);
     await escape(sheet);
     await open(lin);
-    await row('Tell Lin…').click();
-    await who.filter({ hasText: /^Tell Lin ·/ }).waitFor();
-    assert.equal(await writing.inputValue(), body, 'the explicit menu choice keeps the draft body');
-    await page.screenshot({ path: join(output, 'desktop-tell-retargeted-draft.png') });
-    const command = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
-      response.request().postDataJSON()?.kind === kind);
-    const [prepared, published] = await Promise.all([
-      command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
-    ]);
-    const receipt = await prepared.json();
-    assert.equal(receipt.status, 'committed');
-    assert.deepEqual(await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id }),
-      { addressees: ['visitor-person'], intent: 'tell' });
-    const sent = await published.json();
-    assert.equal(sent.status, 'committed');
-    await page.locator(`#messages .message-card[data-id="${sent.result.message_id}"]`).getByText(body, { exact: true }).first().waitFor();
-    await sheet.waitFor({ state: 'detached' });
+    await row('Whisper Lin…').click();
+    await sheet.locator('#inline-notice').filter({ hasText: 'The @names at the start set who receives this draft.' }).waitFor();
+    assert.equal(await writing.inputValue(), withMention, 'the menu leaves conflicting leading addressing intact');
+    await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
+    await writing.fill(body);
+    await escape(sheet);
+    await open(lin);
+    await whisperDraft('Lin', body, 'visitor-person', false);
+    await page.screenshot({ path: join(output, 'desktop-whisper-retargeted-draft.png') });
+    await sendWhisper('visitor-person', body);
 
     await open(lin);
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
-      ['Ask Lin…', 'Tell Lin…', 'Copy @name', 'Remove from topic']);
+      ['Ask Lin…', 'Whisper Lin…', 'Copy @name', 'Remove from topic']);
     await row('Copy @name').click();
     await page.locator('#app-status').filter({ hasText: 'Name copied.' }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '@Lin');
@@ -226,11 +259,17 @@ async function check(device) {
     await open(relay);
     assert.equal(await relay.getAttribute('data-visiting'), '');
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
-      ['Ask Relay…', 'Tell Relay…', 'Open its page', 'Add to topic']);
+      ['Ask Relay…', 'Whisper Relay…', 'Open its page', 'Add to topic']);
+    await whisperDraft('Relay', 'A private note to the visiting agent.', 'relay', true);
+    await sendWhisper('relay', 'A private note to the visiting agent.');
+    await page.reload();
+    await page.locator('body[data-ready=true]').waitFor();
+    await open(relay);
+    assert.equal(await relay.getAttribute('data-visiting'), '', 'whispering does not add the visitor to the topic');
     await change(row('Add to topic'), 'relay', true);
     await page.waitForFunction(() => !document.querySelector('button[data-topic-agent="relay"]')?.hasAttribute('data-visiting'));
     await open(people.getByRole('button', { name: 'Tony', exact: true }));
-    assert.equal(await row('Remove from topic').count(), 0);
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Copy @name']);
     await escape(menu);
     await open(carbon);
     await row('Go to its question for you (2)').click();

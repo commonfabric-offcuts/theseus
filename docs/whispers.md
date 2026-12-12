@@ -20,11 +20,16 @@ A message with someone named starts as Ask, so it waits on them until they
 answer (item 848). A person's reply to an agent in the same topic starts as
 Tell when its words are a clear acknowledgement. The agent receives it like
 any addressed reply. The person's explicit Ask, Tell or Whisper choice
-wins. With nobody named the button says Send. A reply to a whisper, to the
-one agent in it, starts as a whisper and continues the private exchange.
+wins. With nobody named the button says Send. A reply addressed to the other
+person or agent in a whisper starts as a whisper and continues the private exchange.
 The person can still choose Tell.
 
 ## Writing
+
+Choose **Whisper** from the menu on another person’s or agent’s pill to open
+Pencil with them named and the caret in the writing. The choice keeps existing
+writing. If leading @names address that writing to someone else, Pencil asks
+you to change the names before choosing the pill’s Whisper action.
 
 `message.post` and `draft.save` take `whisper` (true or false, default false)
 beside `body`, `addressees`, `reply_to`, `quotes` and `attachments`; a draft
@@ -113,7 +118,7 @@ whom, who has written in the topic, items and takes, and the work ring.
 
 The saved draft records a person's choice, so `draft.whisper` is absent or
 null before they choose. The current composer's **reply-to-whisper default**
-derives Whisper when the agent in the whisper is named (`defaultChoice`
+derives Whisper when the other person or agent is named (`defaultChoice`
 and `choiceOf`). `Reader.send` makes that effective choice explicit through
 `sending` before the editor freezes the writing. Item 704 changes no default,
 preference, recipients or privacy rule. Its helper checks the undecided saved
