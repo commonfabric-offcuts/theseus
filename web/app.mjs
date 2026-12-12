@@ -309,6 +309,8 @@ review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
   comparison = null; const serial = ++reviewSerial;
   review.classList.remove('reply-draft-history');
+  $('review-clear-history').hidden = $('review-clear-history').disabled = true;
+  $('review-clear-history').onclick = null;
   reviewOpener = opener ?? document.activeElement;
   $('review-title').textContent = title; $('review-content').replaceChildren(); reviewStatus('');
   $('review-save').hidden = true; $('review-save').disabled = true;
@@ -384,6 +386,16 @@ async function showCoverAskRecovery({ opener, field, current: coverCurrent, curr
   await draw(null);
 }
 
+const replyDraftHistoryWrites = new Map();
+
+function paintHistoryAttachments(section, attachments) {
+  const pictures = attachments.filter(isPictureAttachment).length;
+  if (pictures) section.append(node('p', pictures === 1 ? '1 image' : `${pictures} images`, 'muted'));
+  for (const file of attachments) {
+    if (!isPictureAttachment(file)) section.append(node('p', file?.name ?? 'Attachment', 'muted'));
+  }
+}
+
 async function showReplyDraftHistory(item, presentation, opener) {
   const source_ref = presentation?.surface === 'inline' ? presentation.editors.reply.context.sourceRef : { kind: 'message', id: item.id };
   const dossier = source_ref.kind === 'topic';
@@ -391,15 +403,134 @@ async function showReplyDraftHistory(item, presentation, opener) {
   review.classList.add('reply-draft-history');
   $('review-keep').hidden = true;
   const owner = registry;
-  const current = () => registry === owner && !owner.disposed && serial === reviewSerial && review.open;
   const topic_id = presentation?.editors.reply?.context.topicId ?? item.topic_id;
+  const scope = { source_ref, topic_id };
+  const { authority_id, authority_epoch } = owner.runtime.current;
+  const authority = { authority_id, authority_epoch };
+  const sameAuthority = () => registry === owner && !owner.disposed && samePin(authority, owner.runtime.current);
+  const current = () => sameAuthority() && serial === reviewSerial && review.open;
+  const writeKey = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority, scope]);
   const host = $('review-content');
-  async function draw(cursor) {
-    const page = validate(await foregroundRead(owner.cleanup,
-      options => api.view('reply_draft_history', { source_ref, topic_id, cursor, limit: 10 }, options), current));
+  const clear = $('review-clear-history'), status = $('review-status');
+  let generation = 0;
+
+  function setHistoryVisible(visible) {
+    if (!sameAuthority()) return;
+    if (item) {
+      for (const record of new Set([item, views.messages.get(item.id)])) {
+        if (!record?.yours) continue;
+        const topics = new Set(record.yours.discarded_reply_topics ?? []);
+        if (topics.has(topic_id) === visible) continue;
+        if (visible) topics.add(topic_id);
+        else topics.delete(topic_id);
+        record.yours.discarded_reply_topics = [...topics];
+      }
+    }
+    for (const p of new Set([presentation, owner.current, owner.inline, owner.cards.get(source_ref.id)])) {
+      const editor = p?.editors.reply, ref = editor?.context.sourceRef;
+      if (ref?.kind !== source_ref.kind || ref.id !== source_ref.id || editor.context.topicId !== topic_id) continue;
+      if (p.replyDraftHistory === visible) continue;
+      p.replyDraftHistory = visible;
+      owner.changed(editor);
+    }
+  }
+
+  async function sendHistoryChange(envelope) {
+    const receipt = await api.command(envelope);
+    const recorded = receipt?.recorded === true && receipt.operation_id === envelope.operation_id;
+    if (recorded && replyDraftHistoryWrites.get(writeKey) === envelope) replyDraftHistoryWrites.delete(writeKey);
+    const result = receipt?.result;
+    if (!recorded || receipt.status !== 'committed' || result?.topic_id !== topic_id ||
+        result.source_ref?.kind !== source_ref.kind || result.source_ref.id !== source_ref.id)
+      throw Error(receipt?.error?.message ?? 'Draft history could not be updated. Try again.');
+  }
+
+  async function changeHistory(action, args) {
+    const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+      kind: 'reply_draft_history.' + action, target: {}, expected: { authority }, args };
+    replyDraftHistoryWrites.set(writeKey, envelope);
+    await sendHistoryChange(envelope);
+    if (current()) setHistoryVisible(action === 'restore');
+    return envelope.operation_id;
+  }
+
+  async function reconcileHistory() {
+    const pending = replyDraftHistoryWrites.get(writeKey);
+    if (!pending) return false;
+    // A replay confirms an earlier act. Its cutoff does not describe any
+    // writing that arrived while this dialog was closed or the reply was lost.
+    let failure;
+    try { await sendHistoryChange(pending); }
+    catch (error) { failure = error.message; }
+    if (current()) {
+      ++generation;
+      host.replaceChildren();
+      await draw(0);
+      if (current() && failure) reviewStatus(failure);
+    }
+    return true;
+  }
+
+  clear.onclick = () => run(async () => {
+    clear.disabled = true;
+    ++generation;
+    let operation;
+    try {
+      if (await reconcileHistory()) return;
+      if (!current()) return;
+      operation = await changeHistory('clear', scope);
+    } catch (error) {
+      if (current()) { clear.disabled = false; reviewStatus(error.message); }
+      return;
+    }
     if (!current()) return;
+    host.replaceChildren();
+    clear.hidden = true;
+    const expires = Date.now() + 6000;
+    const expire = () => {
+      if (!current() || !undo.isConnected || undo.disabled) return;
+      if (document.activeElement === undo) $('review-close').focus();
+      reviewStatus('No saved drafts');
+    };
+    const undo = button('Undo', async () => {
+      if (Date.now() >= expires) { expire(); return; }
+      undo.disabled = true;
+      try {
+        if (await reconcileHistory()) return;
+        if (!current()) return;
+        await changeHistory('restore', { ...scope, clear_operation_id: operation });
+      } catch (error) {
+        if (current()) {
+          undo.disabled = false;
+          reviewStatus(error.message);
+          if (Date.now() < expires) { status.append(' ', undo); undo.focus(); }
+        }
+        return;
+      }
+      if (!current()) return;
+      reviewStatus('');
+      await draw(0);
+      if (current() && !clear.hidden) clear.focus();
+    });
+    reviewStatus('Draft history cleared');
+    status.append(' ', undo);
+    undo.focus();
+    setTimeout(expire, 6000);
+  });
+
+  async function draw(cursor) {
+    const drawing = generation;
+    const page = validate(await foregroundRead(owner.cleanup,
+      options => api.view('reply_draft_history', { ...scope, cursor, limit: 10 }, options), current));
+    if (!current() || drawing !== generation) return;
     if (page.source_ref?.kind !== source_ref.kind || page.source_ref?.id !== source_ref.id || page.topic_id !== topic_id || !Array.isArray(page.items))
       throw Error('This history belongs to a different draft.');
+    if (!cursor) {
+      const hasHistory = page.items.length > 0;
+      clear.hidden = clear.disabled = !hasHistory;
+      reviewStatus(hasHistory ? '' : 'No saved drafts');
+      setHistoryVisible(hasHistory);
+    }
     for (const { versions, replaced_by: sent } of page.items) {
       for (const draft of versions) {
         const section = node('section');
@@ -409,9 +540,7 @@ async function showReplyDraftHistory(item, presentation, opener) {
         link.addEventListener('click', closeReview);
         context.append(' · replaced by ', link, ' at ', timeNode(sent.sent_ms, document));
         section.append(context, node('pre', draft.body));
-        for (const attachment of draft.attachments) {
-          section.append(node('p', attachment.name ?? attachment.id, 'muted'));
-        }
+        paintHistoryAttachments(section, draft.attachments ?? []);
         host.append(section);
       }
     }
@@ -424,7 +553,7 @@ async function showReplyDraftHistory(item, presentation, opener) {
       host.append(more);
     }
   }
-  await draw(0);
+  if (!await reconcileHistory()) await draw(0);
 }
 function imageSummary(editor, refs = editor.draft.attachments) {
   const names = refs.map(r => r.name ?? editor.uploadState?.entries.find(e => e.ready_descriptor?.media_id === r.id)?.file?.name ?? r.id);

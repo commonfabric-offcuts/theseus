@@ -8,13 +8,14 @@ class ClearDraftHistoryCase(ReaderCase):
         super().setUp()
         self.scope = {"source_ref": self.opening, "topic_id": "t1"}
 
-    def prepare_history(self, name, actor="owner", scope=None):
+    def prepare_history(self, name, actor="owner", scope=None, attachments=()):
         scope = self.scope if scope is None else scope
         state = self.store.view(actor, "editor_state", scope)
         draft = state["draft"]
         draft_id = draft["id"] if draft else "draft-" + name
         saved = self.committed(self.command("draft.save", dict(
-            scope, body="Saved words " + name, generation=draft["generation"] if draft else "gA"),
+            scope, body="Saved words " + name, generation=draft["generation"] if draft else "gA",
+            attachments=list(attachments)),
             target={"draft_id": draft_id}, expected={"draft_revision": draft["revision"] if draft else 0},
             actor=actor))
         return self.committed(self.command("submission.prepare", {
@@ -45,6 +46,21 @@ class ClearDraftHistoryCase(ReaderCase):
         return self.command("reply_draft_history.restore",
                             dict(self.scope if scope is None else scope, clear_operation_id=clear_id),
                             actor=actor, op=op)
+
+    def test_history_labels_attachments_kept_as_ids_in_a_saved_draft(self):
+        attachments = [
+            {"id": "history-image", "name": "photo.png", "content_type": "image/png"},
+            {"id": "history-file", "name": "notes.txt", "content_type": "text/plain"},
+        ]
+        for ref in attachments:
+            self.committed(self.command("media.begin", {
+                "name": ref["name"], "content_type": ref["content_type"], "size_bytes": 3,
+                "sha256": "0" * 64, "publish_operation_id": "publish-" + ref["id"],
+            }, target={"media_id": ref["id"]}, expected={"media_revision": 0}))
+        prepared = self.prepare_history("labelled", attachments=[{"id": ref["id"]} for ref in attachments])
+        self.committed(self.send_history(prepared))
+        versions = self.history()["items"][0]["versions"]
+        self.assertEqual(versions[0]["attachments"], attachments)
 
     def test_clear_changes_three_readers_and_preserves_receipts_and_other_editors(self):
         self.participation("other-reader", True)
