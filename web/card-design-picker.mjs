@@ -137,7 +137,6 @@ export class CardDesignPicker {
   };
 
   get selected() { return this.state?.choices?.[this.state.index]; }
-  get inlineOpen() { return this.current?.inline === true && !this.panel.hidden; }
 
   value(editor, recipients) {
     const offeredTo = this.current?.recipients;

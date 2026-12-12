@@ -214,12 +214,7 @@ export class InlineComposer {
           (!this.cardReply && pencilWritingKey(event, this))) return;
       if (event.key === 'Enter' && (event.metaKey || this.agentDay && event.ctrlKey) && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
-        if (event.repeat) return;
-        if (this.designPicker?.inlineOpen && event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
-          this.pop('message');
-        } else {
-          this.send();
-        }
+        if (!event.repeat) this.send();
       }
     });
     if (!cardReply) {
@@ -813,6 +808,11 @@ export class InlineComposer {
       return;
     }
     const { editor } = this;
+    const toggle = this.$('design');
+    const send = this.$('send');
+    const actions = send.parentElement;
+    if (this.popped && toggle.parentElement !== actions) actions.insertBefore(toggle, send);
+    if (!this.popped && toggle.parentElement === actions) actions.after(toggle);
     const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,

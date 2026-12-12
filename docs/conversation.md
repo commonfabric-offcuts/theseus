@@ -160,9 +160,8 @@ such participants has its own preference.
 In the topic feed, the Design control opens the preview and card grid below
 the writing. The feed composer starts a new draft with Design closed. An
 explicit selection carries with the draft between the feed and the pencil
-sheet. With inline Design open, ⌘↩ in the writing opens the sheet. The
-Send button publishes the selected design from either place. A wide sheet
-displays the preview beside the writing.
+sheet. Use Send or ⌘↩ in the writing to publish the selected design from
+either place. A wide sheet displays the preview beside the writing.
 Replies, private messages and delegated writers cannot set a design.
 
 A direct `message.post` or the `submission.prepare` for a durable send can take
