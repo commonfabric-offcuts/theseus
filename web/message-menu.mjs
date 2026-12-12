@@ -93,6 +93,24 @@ function pressOf(doc) {
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
+// Put the fade on the scrolling contents, so the row and its gaps stay clear.
+function readingFade(host, card) {
+  const cutoffs = new Map();
+  if (!host.contains(card) || !card.matches('.scroll-in-place:not([data-dossier-end])') ||
+      card.scrollTop + card.clientHeight >= card.scrollHeight - 1) return cutoffs;
+  const row = card.querySelector(':scope > .message-reactions:has(>.message-card-tools)');
+  const controls = row?.getBoundingClientRect();
+  if (!controls?.height) return cutoffs;
+
+  const cutoff = controls.top - 8;
+  for (const child of card.children) {
+    if (child === row) break;
+    const box = child.getBoundingClientRect();
+    if (box.height && box.bottom > cutoff - 16) cutoffs.set(child, Math.max(0, cutoff - box.top));
+  }
+  return cutoffs;
+}
+
 export class MessageMenu {
   // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
@@ -271,6 +289,33 @@ export class MessageMenu {
     doc.addEventListener('copy', event => this.copySelection(event));
     doc.defaultView.addEventListener('scroll', () => this.place(), { passive: true });
     cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
+    const fading = new WeakMap(), fadeCards = new Set();
+    let fadeFrame = null;
+    this.refreshReadingFade = card => {
+      if (!fading.has(card) && !card.matches('.scroll-in-place:not([data-dossier-end])')) return;
+      fadeCards.add(card);
+      fadeFrame ??= doc.defaultView.requestAnimationFrame(() => {
+        fadeFrame = null;
+        const fades = [...fadeCards].map(card => [card, readingFade(host, card)]);
+        fadeCards.clear();
+        for (const [card, cutoffs] of fades) {
+          const previous = fading.get(card);
+          for (const child of previous?.keys() ?? []) if (!cutoffs.has(child)) {
+            delete child.dataset.readingFade;
+            child.style.removeProperty('--reading-edge');
+          }
+          for (const [child, edge] of cutoffs) if (previous?.get(child) !== edge) {
+            child.dataset.readingFade = '';
+            child.style.setProperty('--reading-edge', edge + 'px');
+          }
+          if (cutoffs.size) fading.set(card, cutoffs);
+          else fading.delete(card);
+        }
+      });
+    };
+    host.addEventListener('scroll', event => {
+      if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
+    }, { passive: true, capture: true });
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
     const refreshTools = entry => {
@@ -662,6 +707,7 @@ export class MessageMenu {
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {
+    this.refreshReadingFade(card);
     let line = card.querySelector(':scope > .message-reactions');
     let tools = line?.querySelector(':scope > .message-card-tools');
     const active = this.doc.activeElement;

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
-const [output, engine = 'chromium'] = process.argv.slice(2);
+const [output, engine = 'chromium', only = ''] = process.argv.slice(2);
 assert.ok(output && ['chromium', 'webkit'].includes(engine));
 await mkdir(output, { recursive: true });
 const browser = engine === 'chromium'
@@ -36,13 +36,24 @@ async function inspectRow(card) {
         gaps.push({ left: left.right, right: right.left, top: Math.max(left.top, right.top), bottom: Math.min(left.bottom, right.bottom) });
       }
     }
+    const preview = element.querySelector('.message-preview');
+    const wordsBox = preview.getBoundingClientRect();
+    const previewPaint = getComputedStyle(preview);
+    const stops = Array.from(previewPaint.maskImage.matchAll(/(-?[\d.]+)px/g), match => Number(match[1]));
+    const paintedBottom = stops.length === 2 ? wordsBox.top + stops[1] : wordsBox.bottom;
     const range = document.createRange();
-    range.selectNodeContents(element.querySelector('.message-preview'));
-    const wordsUnderGap = [...range.getClientRects()].some(words => gaps.some(gap =>
-      words.left < gap.right && words.right > gap.left && words.top < gap.bottom && words.bottom > gap.top));
+    range.selectNodeContents(preview);
+    const glyphs = [...range.getClientRects()];
+    const overlaps = (words, area, cutoff = Infinity) => words.left < area.right && words.right > area.left &&
+      words.top < Math.min(area.bottom, cutoff) && Math.min(words.bottom, cutoff) > area.top;
     return {
       surface: cardPaint.backgroundColor, rowFill: style.backgroundColor, rowImage: style.backgroundImage,
-      position: style.position, gapToBottom: bottom - box.bottom, top: box.top, scrollTop: element.scrollTop, wordsUnderGap,
+      position: style.position, gapToBottom: bottom - box.bottom, top: box.top, scrollTop: element.scrollTop,
+      wordsUnderGap: glyphs.some(words => gaps.some(gap => overlaps(words, gap))),
+      glyphsBehindButtons: glyphs.some(words => controls.some(control => overlaps(words, control.getBoundingClientRect(), paintedBottom))),
+      mask: previewPaint.maskImage, clip: previewPaint.clipPath,
+      fadeDepth: stops.length === 2 ? stops[1] - stops[0] : 0,
+      gapAboveRow: box.top - paintedBottom,
       controls: controls.map(control => {
         const paint = getComputedStyle(control);
         return { name: control.className, fill: paint.backgroundColor, opacity: paint.opacity };
@@ -51,6 +62,11 @@ async function inspectRow(card) {
   });
 }
 
+
+async function settledRow(card) {
+  await card.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  return inspectRow(card);
+}
 
 async function checkPendingThumb(page, scroller, row, variant) {
   const thumb = row.locator('[data-thumb-chip]');
@@ -72,13 +88,15 @@ async function checkPendingThumb(page, scroller, row, variant) {
       const wording = pressed ? 'Saving' : 'Removing';
       assert.match(await status.textContent(), new RegExp(wording));
       assert.equal(await thumb.getAttribute('aria-busy'), 'true');
-      const paint = await inspectRow(scroller);
+      const paint = await settledRow(scroller);
       const pending = paint.controls.find(control => control.name === 'reaction-pending');
       const pendingThumb = paint.controls.find(control => /^reaction-(first|count)(?: |$)/.test(control.name));
       await row.screenshot({ path: join(output, variant + '-' + wording.toLowerCase() + '.png') });
       assert.equal(paint.rowFill, transparent);
-      assert.equal(pending.fill, paint.surface, variant + ' ' + wording + ' status');
-      assert.equal(pendingThumb.fill, paint.surface, variant + ' ' + wording + ' thumb');
+      assert.equal(paint.glyphsBehindButtons, false, variant + ' ' + wording + ' clips the words');
+      assert.ok(Math.abs(paint.gapAboveRow - 8) <= 1, JSON.stringify(paint));
+      assert.equal(pending.fill, transparent, variant + ' ' + wording + ' status');
+      assert.equal(pendingThumb.fill, transparent, variant + ' ' + wording + ' thumb');
       assert.equal(pendingThumb.opacity, '1', variant + ' ' + wording + ' thumb opacity');
     } finally {
       release();
@@ -97,6 +115,7 @@ try {
   for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) for (const look of ['', 'paper', 'black']) {
     const phone = width === 390;
     const variant = `${width}-${colorScheme}-${look || 'bookends'}`;
+    if (only && !variant.includes(only)) continue;
     const topic = `card-bottom-surface-${variant}`;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Long-card surface' }] });
     const send = async (name, body, options) => {
@@ -128,9 +147,9 @@ try {
       const scroller = card.and(page.locator('.scroll-in-place[data-whole=shown]'));
       await scroller.waitFor();
       await scroller.evaluate(node => { node.scrollTop = 120; });
-      const first = await inspectRow(scroller);
+      const first = await settledRow(scroller);
       await scroller.evaluate(node => { node.scrollTop += 260; });
-      let next = await inspectRow(scroller);
+      let next = await settledRow(scroller);
       assert.equal(next.rowFill, transparent, variant + ' row fill');
       assert.equal(next.rowImage, 'none', variant + ' row fade');
       assert.equal(next.position, 'sticky');
@@ -138,17 +157,21 @@ try {
       assert.ok(Math.abs(next.top - first.top) <= 1 && Math.abs(next.gapToBottom) <= 1, JSON.stringify({ first, next }));
       for (let offset = 0; !next.wordsUnderGap && offset < 5; offset++) {
         await scroller.evaluate(node => { node.scrollTop += 7; });
-        next = await inspectRow(scroller);
+        next = await settledRow(scroller);
       }
-      assert.ok(next.wordsUnderGap, variant + ' has words underneath the row between chips');
+      assert.ok(next.wordsUnderGap, variant + ' lays out words within the area where the row is stuck');
+      assert.equal(next.glyphsBehindButtons, false, variant + ' clips the painted glyphs above the chip boxes');
+      assert.equal(next.fadeDepth, 16, variant + ' fades the final 16 px');
+      assert.ok(Math.abs(next.gapAboveRow - 8) <= 1, JSON.stringify(next));
+      assert.notEqual(next.clip, 'none', variant + ' clips hit testing as well as paint');
       for (const selector of ['reaction-first', 'emoji-add', 'message-card-tools', 'message-card-reply'])
         assert.ok(next.controls.some(control => control.name.includes(selector)), JSON.stringify(next));
       for (const control of next.controls) {
-        assert.equal(control.fill, next.surface, variant + ' ' + control.name);
+        assert.equal(control.fill, transparent, variant + ' ' + control.name);
         assert.equal(control.opacity, '1', variant + ' ' + control.name);
       }
       const row = scroller.locator(':scope > .message-reactions');
-      await row.screenshot({ path: join(output, variant + '-sticky.png') });
+      await scroller.screenshot({ path: join(output, variant + '-sticky.png') });
       if (phone && look === 'paper' && colorScheme === 'light') await checkPendingThumb(page, scroller, row, variant);
 
       let windowSurface = null;
@@ -168,6 +191,14 @@ try {
         await window.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
         await scroller.waitFor();
       }
+      await scroller.evaluate(node => { node.scrollTop = node.scrollHeight; });
+      const bottom = await settledRow(scroller);
+      assert.equal(bottom.mask, 'none', variant + ' stops fading when the last line is in view');
+      assert.equal(bottom.clip, 'none', variant + ' the last line returns to the ordinary row');
+      assert.equal(bottom.glyphsBehindButtons, false, variant);
+      assert.ok(bottom.gapAboveRow >= 8, JSON.stringify(bottom));
+      await scroller.screenshot({ path: join(output, variant + '-bottom.png') });
+
       const showAll = row.getByRole('button', { name: 'Show all', exact: true });
       if (phone) await showAll.tap();
       else await showAll.click();
