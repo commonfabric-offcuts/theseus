@@ -163,7 +163,7 @@ class DossierBatchTest(StackCase):
     def test_archive_records_exact_order_and_preserves_the_observed_boundary(self):
         first, second = self.post(), self.post()
         through = self.sql("SELECT max(seq) FROM messages WHERE topic_id='t1'")[0][0]
-        self.post(reply_to=second)
+        self.post(reply_to=second, addressees=["owner"], intent="tell")
         read = lambda root: self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})[
             "items"][0]["stack_position"]
         former = read(second)

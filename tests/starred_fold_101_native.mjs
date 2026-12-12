@@ -135,16 +135,11 @@ try {
       if (!phone) await page.waitForTimeout(260);
       const preview = card.locator('.message-preview');
       const feedRow = card.locator('.starred-fold-feedback');
-      await gesture(page, preview, { phone, dragSurface: card });
+      // A feed swipe on a starred dossier member now closes its dossier.
+      // The message's fold shortcut still shows the starred refusal.
+      await card.press('x');
       await feedRow.waitFor();
       await until(async () => await page.locator('#stack-said').textContent() === reason, 'the feed announces the refusal');
-      if (!phone) {
-        await press(page.locator('#topic-title'));
-        await feedRow.waitFor({ state: 'detached' });
-        await card.focus();
-        await page.keyboard.press('x');
-        await feedRow.waitFor();
-      }
       await page.screenshot({ path: join(evidence, 'feed-' + suffix + '.png'), animations: 'disabled' });
       await press(feedRow.getByRole('button', { name: 'Unstar' }));
       await awaitAttribute('#messages .message-card[data-id="' + id + '"] .card-star', 'aria-pressed', 'false');

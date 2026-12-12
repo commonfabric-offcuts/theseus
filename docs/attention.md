@@ -3,7 +3,7 @@
 New and waiting signals on the page share one highlight palette. The outline
 shows a filled question mark for a wait on the reader, with the count beside
 it when Core supplies one. Plain unread and revision counts use neutral grey.
-In Open dossiers, the unread marker shows its count when the dossier waits on
+In the Dock, the unread marker shows its count when the dossier waits on
 the reader and a dot when it is only new. The unread action still leads to the
 oldest unread message, and its row keeps the count in the accessible name.
 

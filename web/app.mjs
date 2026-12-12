@@ -3503,7 +3503,7 @@ function paintViews(kind, reactionId = null) {
       desktopTopicBar?.setAvailable(true);
       topic = views.topic;
       // Restore the reader's pick before the rail reads again, including in
-      // Conversation, where there is no Open dossiers section.
+      // Conversation, where there is no Dock.
       if (bootstrap.actor_kind === 'human') {
         railTag = savedRailTag();
         openDossiers?.setTag(railTag);
@@ -3764,7 +3764,7 @@ function paintWindowGaps() {
     const button = before.get('kept-dossiers') ?? node('button', undefined, 'open-dossiers-end');
     button.type = 'button';
     button.dataset.windowGap = 'kept-dossiers';
-    const words = `${kept} open dossier${kept === 1 ? '' : 's'} not in the feed · in Open dossiers →`;
+    const words = `${kept} closed · in the Dock →`;
     if (button.textContent !== words) button.textContent = words;
     button.onclick = () => run(async () => {
       const roster = openDossiers, gesture = readingGesture;
@@ -4040,7 +4040,7 @@ function feedOf() {
       };
       return run(() => cardScroll.showFull(card, item, current));
     },
-    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
+    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic', dockShortcuts: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
@@ -7172,6 +7172,18 @@ function dossierHeaderVisible(root) {
   return !popup || rect.right <= popup.left || rect.left >= popup.right || rect.bottom <= popup.top || rect.top >= popup.bottom;
 }
 
+async function openDockDossierWindow(root, point, opener, still) {
+  const windows = messageWindows, gesture = readingGesture;
+  const current = () => still() && gesture === readingGesture && windows === messageWindows && windows?.current();
+  if (!current()) return;
+  if (!feedMessages().has(root)) {
+    const loaded = await loadDossierMembers(root, null, null, current, { keepPage: true });
+    if (!current()) return;
+    if (!loaded) throw Error('This dossier is unavailable or has moved.');
+  }
+  windows.openDossierFromDock(root, point, opener);
+}
+
 async function jumpOpenDossier(root, still = () => true) {
   const serial = ++landingSerial;
   const current = () => canReadOpenDossiers() && landingSerial === serial && still();
@@ -7416,7 +7428,7 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
         run(() => placeOpenDossier(saved, row, { undo: reverse }));
         return false;
       }, { kind: 'kept-dossier' });
-      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Quieted “${title}”`, restore, title);
+      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Closed “${title}”`, restore, title);
     }
   });
 }
@@ -8556,6 +8568,8 @@ async function initialize() {
     views.messageTarget = result.summary.latest_message_id;
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
+      tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
+      inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: root => forYouWindow?.setCurrent(root),
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
       trash: trashOpenDossier,
@@ -9136,6 +9150,7 @@ async function initialize() {
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
+      dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierWindow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: (cover, existing, windowStatus) =>
         refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowStatus }, existing),

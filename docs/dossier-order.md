@@ -1,10 +1,11 @@
 # Dossier order
 
 New dossiers and dossiers with a visible new reply from someone else enter at
-the top of the reader's open order (415). This includes dossiers returning
-from Archive. The reader's own replies leave their order and Archive boundary
-alone. The feed and the Open dossiers rail use the same saved order. A kept
-starred dossier that returns appears once and keeps its stars. Personal moves
+the top of the reader's open order (415). A closed or archived dossier
+returns there for a message from someone else that names the reader or
+replies to one of their messages. The reader's own replies leave their order
+and Archive boundary alone. The feed and the Dock share the same saved order. A kept starred dossier that returns appears once and keeps
+its stars. Personal moves
 and shared joins still use the canonical root (550).
 
 Core keeps a personal numeric order key by topic and canonical dossier root.
