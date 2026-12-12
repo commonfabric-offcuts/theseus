@@ -128,6 +128,9 @@ class SpeedGateCase(unittest.TestCase):
         check_ids = {"speed-team-roster", "speed-team-agent-dossiers"}
         checks = [row for row in speed_checks.definitions() if row["check_id"] in check_ids]
         roster, dossiers = (row["source"] for row in checks)
+        self.assertTrue(all(row["target_value"] > 0 for row in checks))
+        self.assertLessEqual({roster, dossiers}, speed_checks.TIMINGS)
+        self.assertFalse({roster, dossiers} & speed_checks.HARD_SOURCES)
         fixture = dict(messages=31_458, dossiers=7085, notebooks=14800, topics=181, stars=890,
                        notebook_stars=2752, large_messages=6235, medium_messages=1458)
         archive = dict(agents=12, waits_per_agent=12, journal="delete", topic="team-scale-current",

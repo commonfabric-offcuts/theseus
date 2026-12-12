@@ -768,8 +768,9 @@ archived log and waiting work. The Team checks use that 1 GB archive and time
 two warm HTTP requests separately through JSON parsing. `speed-team-roster`
 reads `workspace_team` with the roster and workspace waits. The
 `speed-team-agent-dossiers` reading includes the waiting cards returned to
-Agent Day. Both use paired relative checks. The live Team page's browser
-reload has its own acceptance check.
+Agent Day. Both use paired relative checks. Their outcome targets, 145 ms
+and 35 ms, come from the warm Release 721 HTTP run. The live Team page's
+browser reload has its own acceptance check.
 The window and outcome checks added by item 678 use fixed limits. The
 fixture opens the same topic cold with zero and three saved windows. It
 records the first restored card and the point at which all three windows

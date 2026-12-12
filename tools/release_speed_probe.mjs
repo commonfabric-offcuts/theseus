@@ -20,7 +20,11 @@ export async function sampleTeamReads(server, fixture) {
     assert.equal(answer.instance_id, server.instance);
     assert.equal(answer.workspace_id, 'w');
     if (name === 'workspace_team') {
-      assert.equal(answer.items.filter(row => row.kind !== 'person').length, fixture.agents);
+      const agents = answer.items.filter(row => row.kind !== 'person');
+      assert.equal(agents.length, fixture.agents);
+      for (const { actor_id } of agents) {
+        assert.equal(answer.waiting_on_you[actor_id]?.wait_counts.questions, fixture.waits_per_agent);
+      }
     } else {
       assert.equal(answer.actor_id, 'worker');
       assert.equal(answer.topic_id, fixture.topic);

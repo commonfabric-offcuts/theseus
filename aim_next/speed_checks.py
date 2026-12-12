@@ -35,9 +35,12 @@ HARD_METRICS = (
     ("outcome-card", "Cold outcome open to first card", "ms", 198.5, 39),
     ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5, 0),
 )
+# Release 721 warm HTTP calibration, 12 samples per route. Round the largest
+# sample plus the usual timing floor up to 5 ms for the outcome targets.
+# The release gate compares the paired series for both routes.
 TEAM_METRICS = (
-    ("team-roster", "Team roster HTTP response", "ms", None),
-    ("team-agent-dossiers", "Team agent dossiers HTTP response", "ms", None),
+    ("team-roster", "Team roster HTTP response", "ms", 145),
+    ("team-agent-dossiers", "Team agent dossiers HTTP response", "ms", 35),
 )
 HARD_SOURCES = frozenset(PREFIX + name for name, _, _, _, _ in HARD_METRICS)
 HARD_TIMINGS = frozenset(PREFIX + name for name, _, unit, _, _ in HARD_METRICS if unit == "ms")
