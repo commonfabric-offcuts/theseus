@@ -133,20 +133,54 @@ for (const phone of [false, true]) {
     await press(topics);
     await long.waitFor();
 
+    if (!phone) {
+      let began, finish;
+      const started = new Promise(resolve => { began = resolve; });
+      const waiting = new Promise(resolve => { finish = resolve; });
+      const delaySuccess = async route => {
+        const req = route.request().postDataJSON();
+        if (req?.kind === 'participation.set' && req.target.topic_id === 'build-topic' && !req.args.present) {
+          began();
+          await waiting;
+        }
+        return route.fallback();
+      };
+      await page.route('**/api/command', delaySuccess);
+      try {
+        await press(remove(row));
+        await status('Removed from Topic').waitFor();
+        await press(remove(long));
+        await started;
+        await press(undo);
+        await status('Undoing…').waitFor();
+        finish();
+        await status('Added back to Topic').waitFor();
+        await status('Removed from A long title about workshop').waitFor();
+        await row.waitFor();
+        assert.equal(await undo.getAttribute('aria-disabled'), null, 'the newer Undo remains enabled');
+        await press(undo);
+        await long.waitFor();
+      } finally {
+        finish();
+        await page.unroute('**/api/command', delaySuccess);
+      }
+    }
+
+    const priorRequests = requests.length;
     await press(remove(long));
     await undo.waitFor();
     await press(undo);
     await long.waitFor();
-    assert.deepEqual(requests.filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present),
-      [false, false, false, true]);
+    assert.deepEqual(requests.slice(priorRequests).filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present),
+      [false, true]);
     await press(remove(long));
     await undo.waitFor();
     const shownAt = Date.now();
     await undo.waitFor({ state: 'hidden' });
     assert.ok(Date.now() - shownAt >= 5300, 'Undo stays available for the six-second window');
     assert.equal(await long.count(), 0);
-    assert.deepEqual(requests.filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present),
-      [false, false, false, true, false]);
+    assert.deepEqual(requests.slice(priorRequests).filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present),
+      [false, true, false]);
 
     if (!phone) {
       await press(remove(row));

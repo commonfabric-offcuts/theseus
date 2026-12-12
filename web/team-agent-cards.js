@@ -632,7 +632,9 @@ export class TeamCardViews {
         const row = [...list.children].find(row => row.dataset.topicId === item.topic_id) ??
           list.insertBefore(memberRow({ ...item, topic_revision: receipt.result?.version ?? item.topic_revision }), list.children[index] ?? null);
         if (status.textContent === 'Not in any topics') status.textContent = '';
-        if (!removal || removal === accepted) clearUndo(`Added back to ${item.title}`, row.querySelector('a'));
+        const words = `Added back to ${item.title}`;
+        if (!removal || removal === accepted) clearUndo(words, row.querySelector('a'));
+        else status.textContent = words;
       } catch (error) {
         if (!current()) return;
         const words = error.code === 'TOO_MANY_PARTICIPANTS'
