@@ -186,51 +186,113 @@ export class MessageWindows {
   }
 
   async restoreSaved(records) {
-    const current = () => !this.disposed && this.current() && this.desktop.matches;
+    let active = true;
+    const current = () => active && !this.disposed && this.current() && this.desktop.matches;
+    const groups = new Map(), byRecord = new Map();
+    const pins = this.restorePins = { ids: new Set(), dossiers: new Set() };
     for (const saved of records) {
-      if (!current()) return;
       if (saved.cover === true) {
-        const sheet = this.findCover(saved.id);
-        if (!sheet || !this.openCover(sheet, { saved, focus: false })) this.unrestored.set(coverKey(saved.id), saved);
+        pins.ids.add(saved.id);
         continue;
       }
-      if (saved.dossier === true) {
-        this.restoringDossier = saved.id;
-        try {
-          let cursor = this.earlier(saved.id);
-          while (cursor !== null && !this.findCover(saved.id) &&
-                 (saved.historyCursor == null || cursor === undefined || cursor > saved.historyCursor)) {
-            try {
-              if (!await this.load({ id: saved.id, dossier: saved.id, cursor, current,
-                stopAt: saved.historyCursor, keepPage: true })) break;
-            } catch {
-              // Keep the saved window available when its dossier returns to the list.
-              break;
-            }
-            if (!current()) return;
-            const next = this.earlier(saved.id);
-            if (next !== null && !(next < (cursor ?? Infinity))) break;
-            cursor = next;
-          }
-          if (!current()) return;
-          if (!this.openLoadedDossier(saved.id, { saved, focus: false })) this.unrestored.set(dossierKey(saved.id), saved);
-        } finally {
-          this.restoringDossier = null;
+      const whole = saved.dossier === true, item = this.messages().get(saved.id);
+      if (!whole && item && !this.eligible(item)) continue;
+      const recordedDossier = typeof saved.dossier === 'string' ? saved.dossier : undefined;
+      const dossier = whole ? saved.id : item?.stack_position?.root_id ?? recordedDossier;
+      const key = dossier ?? saved.id;
+      if (!groups.has(key)) groups.set(key, { dossier, messages: new Set() });
+      const group = groups.get(key);
+      byRecord.set(saved, group);
+      pins.ids.add(saved.id);
+      if (dossier) pins.ids.add(dossier);
+      if (whole) {
+        group.dossier = saved.id;
+        group.whole = saved;
+        pins.dossiers.add(saved.id);
+      } else {
+        group.messages.add(saved.id);
+      }
+    }
+
+    try {
+      // Reads are independent across dossiers. Opening in saved order still
+      // determines the stacking order and which window owns each card.
+      const batch = {};
+      for (const group of groups.values()) {
+        let firstRead = true;
+        const load = args => {
+          const read = this.load({ ...args, current, batch: firstRead ? batch : null });
+          firstRead = false;
+          return read;
+        };
+        group.flight = this.readRestoreGroup(group, current, load);
+      }
+      for (const saved of records) {
+        if (!current()) return;
+        if (saved.cover === true) {
+          const sheet = this.findCover(saved.id);
+          if (!sheet || !this.openCover(sheet, { saved, focus: false })) this.unrestored.set(coverKey(saved.id), saved);
+          continue;
         }
-        continue;
+        const group = byRecord.get(saved);
+        if (!group) continue;
+        await group.flight;
+        if (!current()) return;
+        if (saved.dossier === true) {
+          if (!this.openLoadedDossier(saved.id, { saved, focus: false })) this.unrestored.set(dossierKey(saved.id), saved);
+        } else {
+          const item = this.messages().get(saved.id);
+          if (item && !this.eligible(item)) continue;
+          if (!item || !this.open(saved.id, { saved, focus: false, load: false }))
+            this.unrestored.set(saved.id, saved);
+        }
       }
-      const resident = this.messages().get(saved.id);
-      if (resident && !this.eligible(resident)) continue;
-      const dossier = resident?.stack_position?.root_id ?? saved.dossier;
-      // A saved reply can predate the latest dossier page. Recover its card
-      // by name if the opening missed it, and offer history from the window.
-      const named = !resident && dossier !== saved.id;
-      try { await this.load({ id: saved.id, dossier, named, current }); }
-      catch { this.unrestored.set(saved.id, saved); }
+    } finally {
+      active = false;
+      this.restorePins = null;
+    }
+  }
+
+  async readRestoreGroup({ dossier, whole, messages }, current, load) {
+    if (whole) await this.readRestoredDossier(whole, current, load);
+    if (!current()) return;
+    // A saved reply can predate the dossier page. Batch the missing card IDs
+    // for the same dossier and retain the separate Earlier replies cursor.
+    const ids = [...messages];
+    const missing = ids.filter(id => id !== dossier && !this.messages().has(id));
+    if (missing.length) {
+      try {
+        await load({ id: missing[0], dossier, named: true, namedIds: missing });
+      } catch (error) {
+        const code = error?.details?.error?.code ?? error?.code;
+        const oneCardCanRefuse = ['FORBIDDEN', 'NOT_FOUND', 'SOURCE_UNAVAILABLE', 'INVALID_ARGUMENT', 'VIEW_TOO_LARGE'];
+        if (missing.length > 1 && current() && oneCardCanRefuse.includes(code)) {
+          // A denied ID can refuse the whole named read. Keep the other
+          // windows recoverable with their original individual reads.
+          await Promise.allSettled(missing.map(async id => load({ id, dossier, named: true })));
+        }
+      }
+    } else if (!whole) {
+      try { await load({ id: ids[0], dossier }); }
+      catch { /* A missing card is kept in unrestored. */ }
+    }
+  }
+
+  async readRestoredDossier(saved, current, load) {
+    let cursor = this.earlier(saved.id);
+    while (current() && cursor !== null && !this.findCover(saved.id) &&
+           (saved.historyCursor == null || cursor === undefined || cursor > saved.historyCursor)) {
+      try {
+        if (!await load({ id: saved.id, dossier: saved.id, cursor,
+          stopAt: saved.historyCursor, keepPage: true })) return;
+      } catch {
+        // Keep the saved window available when its dossier returns to the list.
+        return;
+      }
       if (!current()) return;
-      const item = this.messages().get(saved.id);
-      if (this.eligible(item)) this.open(saved.id, { saved, focus: false, load: false });
-      else if (!item) this.unrestored.set(saved.id, saved);
+      const next = this.earlier(saved.id);
+      if (next !== null && !(next < (cursor ?? Infinity))) return;
+      cursor = next;
     }
   }
 
@@ -270,8 +332,11 @@ export class MessageWindows {
 
   *pins() {
     // Keep each admitted page resident until the restored window takes its cards.
-    if (this.restoringDossier) for (const item of this.messages().values()) {
-      if (item.stack_position?.root_id === this.restoringDossier && available(item)) yield item.id;
+    if (this.restorePins) {
+      yield* this.restorePins.ids;
+      if (this.restorePins.dossiers.size) for (const item of this.messages().values()) {
+        if (this.restorePins.dossiers.has(item.stack_position?.root_id) && available(item)) yield item.id;
+      }
     }
     for (const [id, record] of this.moved) if (!record.window.cover) yield id;
     for (const index of this.windows.values()) {
