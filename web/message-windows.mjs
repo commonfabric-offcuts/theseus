@@ -51,9 +51,9 @@ export function insideReplyActions(doc, own, { thumb, reply: openReply }) {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged = () => {} }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     watchReadingIntent(this.doc);
@@ -722,7 +722,12 @@ export class MessageWindows {
     body.prepend(sheet);
     this.paint(index);
     this.place(index, { rect: anchor, point, saved, focus });
+    this.dossierWindowChanged?.(rootId);
     return index;
+  }
+
+  hasDossierWindow(root) {
+    return this.desktop.matches && (this.windows.has(coverKey(root)) || this.windows.has(dossierKey(root)));
   }
 
   canOpenLoadedDossier(root) {
@@ -732,7 +737,23 @@ export class MessageWindows {
       !this.findCover(root) && !this.windows.has(coverKey(root));
   }
 
-  openLoadedDossier(root, { saved, focus = true, opener = null } = {}) {
+  openDossierFromDock(root, point, opener) {
+    if (!this.current() || !this.desktop.matches ||
+        this.doc.documentElement.hasAttribute('data-touch-card-tools')) return null;
+    const existing = this.windows.get(coverKey(root)) ?? this.windows.get(dossierKey(root));
+    if (existing) {
+      existing.opener = opener;
+      this.expose(existing);
+      this.place(existing, { point, focus: true, save: true });
+      return existing;
+    }
+    const sheet = this.findCover(root);
+    const index = sheet ? this.openCover(sheet, { point, opener }) : this.openLoadedDossier(root, { point, opener });
+    if (index) this.save();
+    return index;
+  }
+
+  openLoadedDossier(root, { saved, focus = true, opener = null, point = null } = {}) {
     if (!this.current() || !this.canOpenLoadedDossier(root) ||
         opener && this.doc.documentElement.hasAttribute('data-touch-card-tools')) return null;
     const key = dossierKey(root), existing = this.windows.get(key);
@@ -753,7 +774,8 @@ export class MessageWindows {
     index.body.prepend(index.first);
     this.add(index);
     this.paint(index);
-    this.place(index, { rect: opener?.closest('.reply-stack')?.getBoundingClientRect(), saved, focus });
+    this.place(index, { rect: opener?.closest('.reply-stack')?.getBoundingClientRect(), point, saved, focus });
+    this.dossierWindowChanged?.(root);
     return index;
   }
 
@@ -1067,6 +1089,7 @@ export class MessageWindows {
     index.panel.remove();
     this.layout();
     this.windowsChanged();
+    if (index.cover || index.first) this.dossierWindowChanged?.(index.id);
     this.scheduleReading();
     if (save) this.save();
     if (focus) {

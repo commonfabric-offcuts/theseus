@@ -158,15 +158,24 @@ try {
         const star = await control({ method: 'stack_act', sender: facts.actor, kind: 'message.star', message_id: children[1], operation_id: topic + '-star', args: { starred: true } }); assert.equal(star.status, 'committed');
         await page.waitForFunction(id => document.querySelector(`#messages .reply-stack[data-stack="${id}"] .stack-star`), roots[1]);
         await page.locator(toggle).click(); await selectRoot(); await page.keyboard.press('Meta+ArrowRight'); await settledKey();
-        row.afterCore = await truth(); const held = await record('star holds dossier');
-        check('star hold refuses archive without sending a dossier mutation', () => { assert.equal(position(row.afterCore, roots[1]).below, false); assert.equal(held.writes.filter(x => x.request.kind.startsWith('stack.')).length, 0); });
+        row.afterCore = await truth(); const closed = await record('starred dossier closes into the Dock');
+        check('closing keeps a starred dossier and its star', () => {
+          const state = position(row.afterCore, roots[1]);
+          assert.equal(state.below, true);
+          assert.ok(state.starred.includes(children[1]));
+          const writes = closed.writes.filter(x => x.request.kind.startsWith('stack.'));
+          assert.equal(writes.length, 1);
+          assert.equal(writes[0].request.kind, 'stack.aside');
+          assert.equal(writes[0].request.args.keep, true);
+          assert.equal(writes[0].receipt.status, 'committed');
+        });
         await page.locator('#outline-keys summary').click();
         row.visibleLegend = await page.locator('#outline-keys').evaluate(keys => Object.fromEntries([...keys.querySelectorAll('dt')].map(term => [term.textContent, term.nextElementSibling?.textContent])));
-        check('visible Keys names Command-Down reorder and Command-Right archive', () => { assert.match(row.visibleLegend['⌘↓'] ?? '', /stack down/); assert.match(row.visibleLegend['⌘→'] ?? '', /archive the selected dossier/); });
+        check('visible Keys names Command-Down reorder and Command-Right Close and Archive', () => { assert.match(row.visibleLegend['⌘↓'] ?? '', /stack down/); assert.match(row.visibleLegend['⌘→'] ?? '', /closed row to archive it/); });
         await page.locator('.guide-open').click();
         const guide = page.locator('dialog.interaction-guide[open]'); await guide.waitFor({ state: 'visible' });
-        row.visibleGuide = await guide.getByText('Reply stacks', { exact: true }).evaluate(term => term.nextElementSibling.textContent);
-        check('visible interaction guide names both restored defaults', () => { assert.match(row.visibleGuide, /⌘↑ and ⌘↓ move its stack up and down/); assert.match(row.visibleGuide, /⌘→ archives the selected dossier/); });
+        row.visibleGuide = await guide.getByText('Dossier shortcuts', { exact: true }).evaluate(term => term.nextElementSibling.textContent);
+        check('visible interaction guide names reorder and both Command-Right actions', () => { assert.match(row.visibleGuide, /⌘↑ and ⌘↓ move the dossier up or down/); assert.match(row.visibleGuide, /⌘→ closes a dossier into the Dock/); });
         await page.screenshot({ path: out + '/visible-interaction-guide.png' });
         await guide.getByRole('button', { name: 'Close', exact: true }).click();
       } else if (action === 'return') {
@@ -193,8 +202,8 @@ try {
           check('three dossiers reorder in the requested direction', () => assert.deepEqual(after.order, expected));
           check('reorder records placement and never archives', () => { assert.ok(mutations.length > 0); assert.ok(mutations.every(x => x.request.kind === 'stack.place' && x.receipt.status === 'committed')); assert.equal(position(row.afterCore, roots[1]).below, false); });
         } else {
-          check('archive removes only the containing dossier from the feed', () => assert.deepEqual(after.order, before.order.filter(id => id !== roots[1])));
-          check('archive records exactly one whole-dossier act', () => { assert.equal(mutations.length, 1); assert.equal(mutations[0].request.kind, 'stack.aside'); assert.equal(mutations[0].request.target.message_id, roots[1]); assert.equal(mutations[0].receipt.status, 'committed'); assert.equal(position(row.afterCore, roots[1]).below, true); assert.equal(position(row.afterCore, children[1]).below, true); });
+          check('Close removes only the containing dossier from the feed', () => assert.deepEqual(after.order, before.order.filter(id => id !== roots[1])));
+          check('Close records exactly one whole-dossier keep', () => { assert.equal(mutations.length, 1); assert.equal(mutations[0].request.kind, 'stack.aside'); assert.equal(mutations[0].request.args.keep, true); assert.equal(mutations[0].request.target.message_id, roots[1]); assert.equal(mutations[0].receipt.status, 'committed'); assert.equal(position(row.afterCore, roots[1]).below, true); assert.equal(position(row.afterCore, children[1]).below, true); });
         }
         const beforeUndoCount = await mutationsMade();
         await page.keyboard.press('Meta+z'); await settledKey();

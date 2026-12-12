@@ -92,7 +92,7 @@ class RequestedArchive(StackCase):
         root = self.post("First dossier")
         before = self.post("Before the request", reply_to=root)
         request = self.request("Archive %s" % root)
-        self.post("After the request", reply_to=before)
+        self.post("For the reader after the request", reply_to=before, addressees=["owner"], intent="tell")
         self.rejected(self.archive(root, request, revision=2), "REVISION_CONFLICT")
         result = self.committed(self.archive(root, request))
         self.assertEqual(result["through"], self.source({"kind": "message", "id": before})["seq"])

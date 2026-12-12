@@ -107,7 +107,7 @@ try {
       const trackArchive = request => {
         if (new URL(request.url()).pathname !== '/api/command') return;
         const command = request.postDataJSON();
-        if (command?.kind === 'stack.aside') archiveWrites.push(command.target.message_id);
+        if (command?.kind === 'stack.aside') archiveWrites.push([command.target.message_id, command.args.keep]);
       };
       page.on('request', trackArchive);
       await page.locator(`${section(ids.one)} .stack-frame-head .stack-name`).focus();
@@ -116,15 +116,16 @@ try {
         await page.keyboard.down('ArrowRight');
         await becomes(d => d.focusedTitle === neighbor, 'Command-Right moves focus to the neighboring title');
         await page.keyboard.down('ArrowRight');
-        d = await becomes(d => d.replicas.length === 1 && !d.feed.includes(ids.one) && d.ghosts === 0, 'one Archive after a held key');
-        assert.deepEqual(archiveWrites, [ids.one]);
+        d = await becomes(d => d.replicas.length === 0 && !d.feed.includes(ids.one) && d.ghosts === 0, 'one Close after a held key');
+        await page.locator(`#things button[data-open-dossier="${ids.one}"][data-kept]`).waitFor();
+        assert.deepEqual(archiveWrites, [[ids.one, true]]);
         assert.equal(d.focusedTitle, neighbor);
       } finally {
         await page.keyboard.up('ArrowRight');
         await page.keyboard.up('Meta');
         page.off('request', trackArchive);
       }
-      seen.push('Cmd-Z at the neighboring title bar undoes; a held Command-Right sends one Archive');
+      seen.push('Cmd-Z at the neighboring title bar undoes; a held Command-Right sends one Close');
       // Undone while it still flies: its flight goes with its replica, and only the flight back is in the air.
       await page.keyboard.press('Meta+z'); d = await becomes(d => d.replicas.length === 0 && d.feed.includes(ids.one) && d.ghosts === 0, 'undone');
       await page.evaluate(() => { window.mostInAir = 0; window.flights = 0; });
@@ -323,7 +324,7 @@ try {
       const last = d.feed[0];
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        await becomes(d => d.feed.includes(last), 'one open dossier before Archive');
+        await becomes(d => d.feed.includes(last), 'one open dossier before Close');
         const receipt = page.waitForResponse(answer => new URL(answer.url()).pathname === '/api/command' &&
           answer.request().postDataJSON()?.kind === 'stack.aside');
         receipt.catch(() => {});
@@ -331,14 +332,14 @@ try {
         assert.equal((await (await receipt).json()).status, 'committed');
         const heading = width === 390 ? '#open-dossiers-count' : '#things details[data-key="dossiers"] > summary';
         await page.locator(`${heading}:focus`).waitFor();
-        await becomes(d => !d.feed.includes(last) && d.ghosts === 0, 'the last archive settles while the heading keeps focus');
+        await becomes(d => !d.feed.includes(last) && d.ghosts === 0, 'the last Close settles while the heading keeps focus');
         await page.locator(`${heading}:focus`).waitFor();
         await page.screenshot({ path: `${evidence}/${engine}-${width}-${scheme}-last-focus.png` });
         await page.keyboard.press('Meta+z');
         await becomes(d => d.feed.includes(last), 'Undo works from the Open dossiers heading');
       }
       await page.setViewportSize({ width: 1280, height: 900 });
-      seen.push('last Archive and Undo from the wide heading and narrow count');
+      seen.push('last Close and Undo from the wide heading and narrow count');
       // A topic longer than the page loads, with a dossier archived: Earlier messages still loads older messages.
       await loadDocument(() => page.goto(`${facts.origin}/?topic=${long}`));
       d = await becomes(d => d.feed.includes(older.m33) && d.earlier, 'the long topic offers earlier messages');
