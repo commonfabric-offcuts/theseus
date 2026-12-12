@@ -145,8 +145,16 @@ class TeamHoldsCase(unittest.TestCase):
         delivery = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (ask,))[0][0]
         self.committed(self.command("delivery.ack", {}, {"delivery_id": delivery}, actor="agent-a"))
         team = {"workspace_id": "w1"}
-        before = self.store.view("owner", "workspace_team", team)["change_position"]
+        result = lambda: self.store.view("owner", "workspace_team", dict(team, card_locations=True))
+        before = result()["change_position"]
         self.assertEqual(self.member()["holds"]["asks"]["count"], 1)
+        edited = self.committed(self.command("message.edit", {"body": "Please check the revised report."},
+                                            {"message_id": ask}, {"message_revision": 1}, actor="other-owner"))
+        self.assertEqual(edited["corrections"], 0)
+        change = self.store.view("owner", "workspace_team_changes", dict(team, after=before))
+        self.assertTrue(change["changed"], change)
+        self.assertEqual(change["topics"], [])
+        before = result()["change_position"]
         self.committed(self.command("message.resolve", {}, {"message_id": ask}, actor="other-owner"))
         self.assertEqual(self.member()["holds"]["asks"]["count"], 0)
         changed = self.store.view("owner", "workspace_team_changes", dict(team, after=before))

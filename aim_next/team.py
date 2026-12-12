@@ -1357,7 +1357,7 @@ class Team(TeamOutputs):
             " CROSS JOIN workspace_members member ON member.workspace_id=:workspace"
             " JOIN message_addressees a ON a.topic_id=m.topic_id AND a.actor_id=member.actor_id AND a.seq=m.seq"
             " WHERE c.scope_kind='actor' AND c.scope_id=:actor AND c.seq>:after"
-            " AND c.resource_kind IN ('question','withdrawal','removal')"
+            " AND c.resource_kind IN ('edit','question','withdrawal','removal')"
             " UNION ALL SELECT 1 FROM changes c WHERE c.seq>:after AND c.scope_kind='workspace'"
             " AND c.resource_kind IN ('pipeline','workspace') AND EXISTS (SELECT 1 FROM workspace_members viewer"
             " WHERE viewer.workspace_id=c.scope_id AND viewer.actor_id=:actor) AND EXISTS ("
