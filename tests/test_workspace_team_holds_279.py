@@ -78,6 +78,56 @@ class TeamHoldsCase(unittest.TestCase):
         for delivery in self.pending():
             self.committed(self.command("delivery.ack", target={"delivery_id": delivery["id"]}, actor="agent-a"))
 
+    def test_card_counts_match_the_dated_holds_after_subscription_changes(self):
+        self.clear_inbox()
+        self.post("Pending visible subscription")
+        self.post("Private", whisper=True, addressees=["agent-a"])
+        self.post("Direct delivery", intent="tell", addressees=["agent-a"])
+        unsent = self.post("Pending subscription that will be unsent")
+        hidden_topic = self.private_workspace(["agent-a", "agent-b"])
+        self.post("Hidden subscription", topic=hidden_topic, actor="agent-b")
+        args = {"workspace_id": "w1", "card_locations": True}
+
+        def assert_queue_count(count):
+            for delivery_age in (True, False):
+                snapshot = self.store.view("owner", "workspace_team", dict(args, delivery_age=delivery_age))
+                agent = next(row for row in snapshot["items"] if row["actor_id"] == "agent-a")
+                holds = agent["holds"]["deliveries"]
+                self.assertEqual(holds["count"], count, holds)
+                self.assertEqual("oldest_ms" in holds, delivery_age)
+                self.assertEqual("oldest_age_ms" in holds, delivery_age)
+
+        assert_queue_count(3)
+        self.committed(self.command("message.unsend", target={"message_id": unsent}))
+        assert_queue_count(2)
+        self.committed(self.command("participation.set", {"actor_id": "agent-a", "present": False},
+                                    target={"topic_id": "t1"}))
+        assert_queue_count(1)
+
+    def test_opening_and_closing_edit_refreshes_the_team_queue(self):
+        self.clear_inbox()
+        args = {"workspace_id": "w1", "delivery_age": False}
+        message = self.post("Pending visible subscription")
+
+        def queue():
+            result = self.store.view("owner", "workspace_team", args)
+            agent = next(row for row in result["items"] if row["actor_id"] == "agent-a")
+            return result["change_position"], agent["holds"]["deliveries"]["count"]
+
+        before, count = queue()
+        self.assertEqual(count, 1)
+        holder = {"holder": "fixture"}
+        target = {"message_id": message}
+        self.committed(self.command("message.edit_open", holder, target))
+        change = self.store.view("owner", "workspace_team_changes", {"workspace_id": "w1", "after": before})
+        self.assertTrue(change["changed"], change)
+        during, count = queue()
+        self.assertEqual(count, 0)
+        self.committed(self.command("message.edit_close", holder, target))
+        change = self.store.view("owner", "workspace_team_changes", {"workspace_id": "w1", "after": during})
+        self.assertTrue(change["changed"], change)
+        self.assertEqual(queue()[1], 1)
+
     def test_public_refresh_delivery_links_to_its_source_and_becomes_stale_after_the_turn(self):
         self.clear_inbox()
         self.set_pin("agent-a")
@@ -118,14 +168,48 @@ class TeamHoldsCase(unittest.TestCase):
     def test_a_real_accepted_wake_becomes_stale_until_the_agent_acts(self):
         self.clear_inbox()
         self.post("Visible queue work", intent="tell", addressees=["agent-a"])
+        team = {"workspace_id": "w1"}
+        position = self.store.view("owner", "workspace_team", team)["change_position"]
         with self.store.runner_guard("fixture") as guard:
             runner = self.store.acquire_runner(guard)["runner_token"]
             claim, = self.store.claim_wakes(guard, runner, ["agent-a"])["claims"]
             result = self.store.finish_wake(guard, runner, claim["claim_token"], "accepted")
             self.assertEqual(result["status"], "settled")
             self.assertTrue(self.member()["stale"])
+            changed = self.store.view("owner", "workspace_team_changes", dict(team, after=position))
+            self.assertTrue(changed["changed"], changed)
+            self.assertEqual(changed["position"]["stale"], ["agent-a"])
         self.committed(self.command("message.post", {"body": "Acted"}, {"topic_id": "t1"}, actor="agent-a"))
         self.assertFalse(self.member()["stale"])
+
+    def test_resolving_a_public_ask_in_another_readable_outcome_changes_the_team(self):
+        self.workspace()
+        self.store.register_actor("other-owner", "human", "Other owner")
+        other = self.committed(self.command("workspace.create", {
+            "id": "other-outcome", "title": "Other outcome", "team": ["owner", "agent-a"],
+        }, actor="other-owner"))
+        target = {"topic_id": other["conversation_id"]}
+        ask = self.committed(self.command("message.post", {
+            "body": "Please check the report.", "intent": "ask", "addressees": ["agent-a"],
+        }, target, actor="other-owner"))["message_id"]
+        delivery = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (ask,))[0][0]
+        self.committed(self.command("delivery.ack", {}, {"delivery_id": delivery}, actor="agent-a"))
+        team = {"workspace_id": "w1"}
+        result = lambda: self.store.view("owner", "workspace_team", dict(team, card_locations=True))
+        before = result()["change_position"]
+        self.assertEqual(self.member()["holds"]["asks"]["count"], 1)
+        edited = self.committed(self.command("message.edit", {"body": "Please check the revised report."},
+                                            {"message_id": ask}, {"message_revision": 1}, actor="other-owner"))
+        self.assertEqual(edited["corrections"], 0)
+        change = self.store.view("owner", "workspace_team_changes", dict(team, after=before))
+        self.assertTrue(change["changed"], change)
+        self.assertEqual(change["topics"], [])
+        before = result()["change_position"]
+        self.committed(self.command("message.resolve", {}, {"message_id": ask}, actor="other-owner"))
+        self.assertEqual(self.member()["holds"]["asks"]["count"], 0)
+        changed = self.store.view("owner", "workspace_team_changes", dict(team, after=before))
+        self.assertTrue(changed["changed"], changed)
+        self.assertEqual(changed["topics"], [])
 
     def complete_hosted_turn_without_an_act(self):
         with self.store.runner_guard("fixture") as guard:

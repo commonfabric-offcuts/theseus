@@ -515,9 +515,10 @@ The page uses “No recorded writes yet” when the value is null.
 
 Each Team member also has `holds`, with `deliveries`, `asks`, `pieces` and
 `teams` entries. Each entry contains the exact reader-visible `count` and a
-`view` and `args` that open the corresponding list. The delivery entry
-includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending delivery
-or null if it has none. The ask entry gives `oldest_ms` for its oldest timed
+`view` and `args` that open the corresponding list. By default the delivery
+entry includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending
+delivery or null if it has none. Team cards request `delivery_age: false`
+to omit those two fields. The ask entry gives `oldest_ms` for its oldest timed
 open ask or null. These counts use current work across the outcomes
 the viewer can read. They omit whispers and cancelled, held or acknowledged
 deliveries. Public refresh, answer and retraction deliveries link to their
@@ -692,6 +693,16 @@ from `workspace_team` with `topic_id`. The first wait carries
 dossiers, and `sent_ms` for the source. The row opens that source in the
 dossier. Its answer, Accept, reply, and thumbs-up controls act independently
 of the row.
+
+The Team and Agents pages read a `change_position` with `workspace_team`.
+The live feed tells the browser when Core settles a commit. The browser
+checks `workspace_team_changes` with the workspace and its last
+`change_position` as `after`. The response gives a new `position`, whether
+the Team `changed`, and the `topics` whose visible cards may need new
+replies. A null topic list asks the page to reread the open cards. Hidden
+tabs resume from a fresh Team read. Visible tabs keep one reload in
+flight and give a completed reload five seconds before its next live
+check. A successful local action can request an immediate refresh.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team

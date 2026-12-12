@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import http.client
 import json
+from unittest.mock import patch
 import socket
 import struct
 import tempfile
@@ -297,6 +298,23 @@ class HTTPReadAdmissionTests(unittest.TestCase):
 
     def callbacks(self, name):
         return [n for n, phase in self.probe.events if phase == "callback" and n == name]
+
+    def test_read_hold_log_keeps_the_named_route_and_releases_the_lane_before_logging(self):
+        observed = []
+
+        def emit(event):
+            observed.append((event, self.admission().snapshot()["foreground"]["active"]))
+
+        with patch.object(http_server, "_stderr", emit):
+            self.assertEqual(self.request("workspace_team", "foreground", args={"workspace_id": "private-w"})[0], 200)
+            self.assertEqual(self.request("user-controlled-route", "foreground")[0], 200)
+        first, unknown = observed
+        event, active = first
+        self.assertEqual((event["event"], event["route"], active), ("read_hold", "workspace_team", 0))
+        self.assertGreaterEqual(event["ms"], event["store_ms"])
+        self.assertGreaterEqual(event["admission_ms"], 0)
+        self.assertNotIn("private-w", json.dumps(event))
+        self.assertEqual(unknown[0]["route"], "unknown")
 
     def test_many_pages_asking_the_same_view_share_one_waiting_read(self):
         # Seven open pages answer one commit with the same read: one waiting

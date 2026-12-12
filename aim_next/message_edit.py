@@ -1040,8 +1040,8 @@ class MessageEdit:
 
     def _hold(self, db, message_id):
         """Holding begins: every unsettled agent delivery of the message moves from 'pending' to 'held', the same row,
-        uncounted as an acknowledgment uncounts it. It is not an acknowledgment: no change, no operation, nothing
-        settled or read through, no wake answered. To the scheduler it is a departure (_eligibility_changed)."""
+        uncounted as an acknowledgment uncounts it. Nothing is settled or read through and no wake is answered.
+        To the scheduler it is a departure. Team needs a separate queue change to refresh its counts."""
         self._refresh_files_on_messages(db, [message_id])
         self._announce_message_files(db, [message_id])
         for row in db.execute("SELECT d.id,d.recipient_id,d.group_id,g.active FROM deliveries d JOIN delivery_groups g ON g.id=d.group_id "
@@ -1054,6 +1054,7 @@ class MessageEdit:
                 db.execute("UPDATE delivery_groups SET pending_count=pending_count-1,first_pending_seq=? WHERE id=?",
                            (head[0] if head else None, row["group_id"]))
                 self._eligibility_changed(db, row["recipient_id"], -1)
+                self._change(db, "team_member", row["recipient_id"], "delivery_hold", row["id"], 1)
 
     def _release(self, db, message_id, now):
         """Holding ends (the holder's Save or close, or a lapse a write observed): each held delivery of the message is

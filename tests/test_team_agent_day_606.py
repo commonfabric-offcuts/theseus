@@ -22,6 +22,31 @@ class TeamAgentDayCase(ReaderCase):
         return self.committed(self.command("stack.cover", args, target={"message_id": root},
                                            expected={"cover_revision": current["cover_revision"]}, actor="agent-a"))
 
+    def test_another_authors_legacy_ask_still_classifies_the_selected_agents_preview(self):
+        root = self.post("Shared project", actor="owner")
+        preview = self.post("Preview for the owner", reply_to=root)
+        self.cover(root, nature="Build", payload={"text": "Preview", "kind": "preview", "message_id": preview})
+        with patch.object(self.store, "_check_ask_wait", return_value=None):
+            self.post("Which color?", actor="agent-b", reply_to=root, intent="ask", addressees=["owner"])
+        waits = self.view(wait_cards=True)["waiting"]
+        self.assertEqual(waits["wait_counts"], {"questions": 1, "to_accept": 0})
+        self.assertEqual([item["root_id"] for item in waits["items"]], [root])
+        self.assertEqual(waits["items"][0]["wait"]["message_id"], preview)
+
+    def test_selected_agent_reads_only_their_cover_candidates(self):
+        selected = self.post("Selected draft")
+        self.cover(selected, waiting=[{"text": "Read selected draft", "default": "Keep open"}])
+        unrelated = self.post("Other draft", actor="agent-b")
+        revision = self.store.view("agent-b", "dossier_cover", {"message_id": unrelated})["cover_revision"]
+        self.committed(self.command("stack.cover", {
+            "waiting": [{"text": "Read other draft", "default": "Keep open"}],
+        }, {"message_id": unrelated}, {"cover_revision": revision}, actor="agent-b"))
+        with patch.object(self.store, "_waiting_cover_sources", wraps=self.store._waiting_cover_sources) as evaluate:
+            response = self.view()
+        self.assertEqual(response["waiting"]["count"], 1)
+        self.assertTrue(evaluate.call_args_list)
+        self.assertEqual({call.args[2]["message_id"] for call in evaluate.call_args_list}, {selected})
+
     def test_waits_match_the_pill_and_live_cover_without_disclosing_a_whisper(self):
         root = self.opening["id"]
         wait = {"root_id": root, "cover_revision": 0, "questions": [

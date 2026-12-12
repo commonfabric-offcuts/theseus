@@ -24,15 +24,27 @@ export class AgentDayReplies {
   }
 
   async load(earlier = false) {
-    if (this.readingEarlier) {
-      if (!earlier) this.queuedRefresh = true;
-      return;
+    if (this.loading) {
+      if (earlier) return;
+      this.queuedRefresh ??= this.loading.then(() => {
+        this.queuedRefresh = null;
+        return this.load();
+      });
+      return this.queuedRefresh;
     }
-    if (earlier && (this.more.disabled || this.cursor == null)) return;
+    if (this.disposed || earlier && (this.more.disabled || this.cursor == null)) return;
+    this.loading = this.read(earlier);
+    try {
+      return await this.loading;
+    } finally {
+      this.loading = null;
+    }
+  }
+
+  async read(earlier) {
     const { day, opening } = this;
     const current = () => this.request === request && this.host.isConnected && Boolean(day.row) && day.current();
     const request = this.request = {};
-    this.readingEarlier = earlier;
     this.more.disabled = true;
     try {
       const items = [];
@@ -51,6 +63,7 @@ export class AgentDayReplies {
         const floor = admitted.reduce((seq, item) => Math.min(seq, item.seq), Infinity);
         this.floor = Math.min(oldest ?? Infinity, floor);
       }
+      this.loaded = true;
       day.holdOpeningPlace(() => {
         this.notice.textContent = '';
         this.more.hidden = this.cursor == null;
@@ -58,8 +71,9 @@ export class AgentDayReplies {
       });
     } catch (error) {
       if (!current()) return;
+      this.loaded = false;
       const { kind, code } = readFailure(error);
-      if (kind === 'superseded') return;
+      if (kind === 'superseded') return false;
       day.holdOpeningPlace(() => {
         if (['forbidden', 'authority', 'reconnect'].includes(kind) || ['NOT_FOUND', 'INVALID_ARGUMENT'].includes(code)) {
           this.paint([]);
@@ -68,14 +82,9 @@ export class AgentDayReplies {
         }
         this.notice.textContent = 'Replies could not be read.';
       });
+      return false;
     } finally {
-      if (current()) {
-        this.readingEarlier = this.more.disabled = false;
-        if (this.queuedRefresh) {
-          this.queuedRefresh = false;
-          void this.load();
-        }
-      }
+      if (current()) this.more.disabled = false;
     }
   }
 
@@ -199,6 +208,7 @@ export class AgentDayReplies {
   }
 
   dispose() {
+    this.disposed = true;
     this.request = null;
     for (const [id, row] of this.rows) this.day.inside.retire(id, row.card);
     this.rows.clear();

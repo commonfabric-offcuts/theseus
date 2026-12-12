@@ -31,7 +31,7 @@ from .passkey_helper import HealthProbe
 from .passkey_sign_in import PasskeySignIn, SESSION_MAX_AGE, SESSION_MAX_IDLE
 from .people_http import (AUTH_FIELDS, AUTH_REQUEST_BYTES, CeremonyLimits, PersonRequest,
                           bearer, cookie_token, return_path, session_cookie)
-from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS
+from .validation import PEOPLE_COMMANDS, PEOPLE_VIEWS, VIEWS
 from . import web_build
 from .delegation import OPERATOR_WRITER
 
@@ -813,9 +813,23 @@ class Handler(BaseHTTPRequestHandler):
                     store = self._people_admin_store(store)
                 return store.view(self.request_actor, value["name"], value["args"])
 
-            result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
-                view,
-                begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
+            started = time.monotonic()
+            try:
+                result = self.server.shared_reads.read(key, lambda begun, disconnected: self._store_call(
+                    view,
+                    begun=begun, disconnected=disconnected, arrived=arrived), self._read_disconnected, arrived)
+            finally:
+                # Log after the Store and admission slot have been released.
+                # Shared followers have a request time but no local Store hold.
+                route = value["name"] if value["name"] in VIEWS else "unknown"
+                timing = self._action_timing
+                try:
+                    _stderr({"event": "read_hold", "route": route, "at_ms": time.time_ns() // 1_000_000,
+                             "ms": round((time.monotonic() - started) * 1000, 2),
+                             "store_ms": round(timing["aim_store"], 2) if "aim_store" in timing else None,
+                             "admission_ms": round(timing["aim_admission"], 2) if "aim_admission" in timing else None})
+                except OSError:
+                    pass
             if value["name"] == "health" and isinstance(result, dict) and "error" not in result:
                 # The one line Core cannot know: this server, which answered the read.
                 busy, busy_refresh = self.server.busy_answers.snapshot()
@@ -1345,7 +1359,8 @@ def health_due(store_factory, emit):
 
 
 def _stderr(event):
-    print(json.dumps(event, separators=(",", ":")), file=sys.stderr, flush=True)
+    sys.stderr.write(json.dumps(event, separators=(",", ":")) + "\n")
+    sys.stderr.flush()
 
 
 def create_server(store_factory, instance_id, actor, web_root, *, host="127.0.0.1", port=0,

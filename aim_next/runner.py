@@ -586,6 +586,8 @@ class Runner:
             due = now
         db.execute("INSERT INTO wake_results VALUES (?,?,?)", (attempt["id"], "handed", now))
         self._insert_hosted_hand(db, now, attempt, turn, ended)
+        if handed is not None:
+            self._team_turn_changed(db, attempt["id"], attempt["recipient_id"])
         builder_wake.record_hand(db, attempt["recipient_id"], attempt["claim_token"])
         self._recovery_handed(db, attempt, turn)
         self._record_hosted_prompt_hand(db, attempt['recipient_id'], turn)
@@ -605,6 +607,10 @@ class Runner:
             self._wake_named(db, attempt["recipient_id"], handed)
         db.execute("UPDATE runner_state SET child_pid=NULL,child_started_at=NULL,child_claim_token=NULL WHERE id=1 AND child_claim_token=?", (attempt["claim_token"],))
         return {"status": "settled", "wake_status": "handed", "next_due_ms": due, "pending_count": pending, "handed_seq": handed}
+
+    def _team_turn_changed(self, db, attempt_id, member):
+        if db.execute("SELECT 1 FROM hosted_turn_topics WHERE attempt_id=?", (attempt_id,)).fetchone():
+            self._change(db, "team_member", member, "turn", attempt_id, self._commit_seq(db) + 1)
 
     def _record_uncounted_start(self, db, attempt_id):
         # A synthetic or otherwise empty start cannot withdraw a wake counted
@@ -700,6 +706,7 @@ class Runner:
             db.execute("UPDATE hosted_turns SET " + ",".join(key + "=?" for key in sorted(counts)) + " WHERE attempt_id=?",
                        [counts[key] for key in sorted(counts)] + [rows[0]["attempt_id"]])
         for row in rows:
+            self._team_turn_changed(db, row["attempt_id"], row["recipient_id"])
             if row["mode"] == "start":
                 uncounted = db.execute("DELETE FROM metadata WHERE key=?",
                                        (UNCOUNTED_START + row["attempt_id"],)).rowcount

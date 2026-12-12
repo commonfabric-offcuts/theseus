@@ -28,7 +28,7 @@ from .dossier_feed import VisibleWaitDossiers
 from .for_you_checks import pending_checks
 from .message_edit import revision, withheld
 from .prediction_miss import remember_cover
-from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_namer, dossier_unread_by_author, first_public_agent_reply
+from .stacks import EMPTY, MEMBERS, NOT_THE_NAMER, StackRoots, _value, current_acts, dossier_members, dossier_namer, dossier_unread_by_author, first_public_agent_reply
 from .standing_conversation import is_conversation
 from .whispers import STAYS, VISIBLE
 from .removal import ACTIVE
@@ -222,7 +222,7 @@ class Covers:
                     self._change(db, "actor", owner, "source_cover", topic, 1)
         db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')", (_MET_COUNTS_READY,))
 
-    def _pending_cover_waits(self, db, actor, workspace_id=None, topics=None, *, roots=None):
+    def _pending_cover_waits(self, db, actor, workspace_id=None, topics=None, *, roots=None, author=None):
         """Read current wait candidates from the cover index, never act history."""
         if topics is not None and not topics:
             return
@@ -247,7 +247,17 @@ class Covers:
                 "UNION SELECT c.message_id FROM reader_topics r "
                 "CROSS JOIN cover_waiting c INDEXED BY topic_cover_waiting ON c.topic_id=r.id) ")
             candidates = "wait_keys k CROSS JOIN cover_waiting c ON c.message_id=k.id "
-        params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY}
+        if author is not None:
+            # Keep the whole candidate cover. Other sources on it still affect
+            # the dossier's category and whether any of the questions are met.
+            scope += (
+                "AND EXISTS (SELECT 1 FROM json_each(a.value,'$.waiting') entry "
+                "LEFT JOIN messages source ON source.id=coalesce(json_extract(entry.value,'$.ask_id'),"
+                "json_extract(entry.value,'$.message_id')) "
+                "WHERE coalesce(source.author_id,a.actor_id)=:author "
+                "AND coalesce(json_extract(entry.value,'$.actor_id'),w.owner_id)=:actor) ")
+        params = {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics),
+                  "met_key": _MET_OWNER_KEY, "author": author}
         rows = db.execute(prefix +
                           "SELECT c.message_id,c.topic_id,c.workspace_id,m.seq,m.private_to,a.value,a.actor_id AS cover_by,w.owner_id,"
                           "met.key IS NOT NULL AS met FROM " + candidates
@@ -300,10 +310,22 @@ class Covers:
                 previews.setdefault(row["topic_id"], {})[row["message_id"]] = payload
         return payload_releases(db, actor, deliveries, roots).keys() | preview_answers(db, actor, previews).keys()
 
-    def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None):
+    def _pending_payload_covers(self, db, actor, workspace_id, topics, *, roots=None, author=None):
         # An unaccepted payload is actionable even on a cover with no explicit waiting row.
         prefix = ""
-        if workspace_id is None and topics is None:
+        if author is not None:
+            # A payload's message is public and belongs to the same topic.
+            # Seek that author's writing in the selected workspace, then the
+            # cover's payload expression and current revision by their keys.
+            candidates = (
+                "workspaces w CROSS JOIN topics t INDEXED BY workspace_topics ON t.workspace_id=w.id "
+                "CROSS JOIN messages source INDEXED BY public_actor_writing ON source.topic_id=t.id "
+                "AND source.author_id=:author AND source.private_to IS NULL "
+                "CROSS JOIN message_acts a INDEXED BY cover_payloads ON a.kind='cover' "
+                "AND json_extract(a.value,'$.payload.message_id')=+source.id "
+                "CROSS JOIN messages m ON m.id=a.message_id ")
+            scope = "AND w.id=:workspace AND a.id=" + _CURRENT_COVER_ACT + " "
+        elif workspace_id is None and topics is None:
             # The owner alone can accept a payload. Within their active topics,
             # each indexed step jumps past all revisions for the last message.
             prefix = (
@@ -333,13 +355,15 @@ class Covers:
                           "AND json_type(a.value,'$.payload')='object' "
                           "AND json_extract(a.value,'$.payload.kind') IS NOT 'release' "
                           "AND json_extract(a.value,'$.payload.done') IS NULL AND " + ACTIVE,
-                          {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics), "met_key": _MET_OWNER_KEY})
+                          {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics),
+                           "met_key": _MET_OWNER_KEY, "author": author})
         roots = roots if roots is not None else StackRoots(db, actor)
         for row in rows:
             if not withheld(row["message_id"]) and roots.root(row["message_id"]) == row["message_id"]:
                 yield row
 
-    def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+    def _waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
+                          author=None):
         """One current dossier per root, with sources by author and a shared category."""
         if topic_id is not None:
             topics = [topic_id]
@@ -348,8 +372,8 @@ class Covers:
         ancestry = StackRoots(db, actor)
         visibility = VisibleWaitDossiers(db, actor, ancestry)
         rows = {row["message_id"]: row for row in
-                self._pending_cover_waits(db, actor, workspace_id=workspace_id, topics=topics, roots=ancestry)}
-        for row in self._pending_payload_covers(db, actor, workspace_id, topics, roots=ancestry):
+                self._pending_cover_waits(db, actor, workspace_id=workspace_id, topics=topics, roots=ancestry, author=author)}
+        for row in self._pending_payload_covers(db, actor, workspace_id, topics, roots=ancestry, author=author):
             rows.setdefault(row["message_id"], row)
         groups, active, current = {}, {}, []
         for row in rows.values():
@@ -365,8 +389,9 @@ class Covers:
             root = row["message_id"]
             authors = self._waiting_cover_sources(db, actor, row, cover, ancestry,
                                                   settled=root in settled, public_only=public_only)
-            if authors:
+            if authors and (author is None or author in authors):
                 groups[root] = (row, authors)
+        cover_roots = set(groups) if author is not None else set()
 
         # Older asks may have no cover link. Start from the reader's current
         # waiting topics, then apply the same answer rule as their question view.
@@ -384,6 +409,25 @@ class Covers:
             + " JOIN workspaces w ON w.id=t.workspace_id WHERE topic_waiting.actor_id=:actor AND " + WAITS_FROM_AN_ASK
             + " AND t.archived=0 AND t.replaced_by IS NULL" + scope + " AND " + READABLE,
             {"actor": actor, "workspace": workspace_id, "topics": json.dumps(topics)}).fetchall()
+        def add_ask(ask, topic, root=None):
+            source_id = ask["id"]
+            if withheld(source_id) or (public_only and ask["private_to"] is not None):
+                return
+            root = root or ancestry.root(source_id)
+            if withheld(root) or not visibility.includes_root(topic["id"], root):
+                return
+            if root not in groups:
+                row = db.execute("SELECT m.id AS message_id,m.topic_id,t.workspace_id,m.seq,m.private_to "
+                                 "FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
+                                 (root,)).fetchone()
+                if public_only and row["private_to"] is not None:
+                    return
+                groups[root] = (row, {})
+            sources = groups[root][1].setdefault(ask["author_id"], {})
+            # Keep the cover's question options when it links this Ask.
+            if source_id not in sources or sources[source_id][2] is not None:
+                sources[source_id] = (ask, {"ask_id": source_id}, None)
+
         for topic in places:
             workspace = topic["workspace_id"]
             if workspace not in active:
@@ -396,25 +440,29 @@ class Covers:
                 after = (topic["oldest_seq"] or 1) - 1 if is_conversation(topic) else 0
                 asks = self._iter_waiting_asks(db, topic, actor, after=after, skip_settled=True)
             else:
-                asks = self._iter_waiting_asks(db, topic, actor, with_revision=topic_id is not None)
+                asks = self._iter_waiting_asks(db, topic, actor, author=author,
+                                              skip_settled=author is not None, with_revision=topic_id is not None)
             for ask in asks:
-                source_id = ask["id"]
-                if withheld(source_id) or (public_only and ask["private_to"] is not None):
-                    continue
-                root = ancestry.root(source_id)
-                if withheld(root) or not visibility.includes_root(topic["id"], root):
-                    continue
-                if root not in groups:
-                    row = db.execute("SELECT m.id AS message_id,m.topic_id,t.workspace_id,m.seq,m.private_to "
-                                     "FROM messages m JOIN topics t ON t.id=m.topic_id WHERE m.id=?",
-                                     (root,)).fetchone()
-                    if public_only and row["private_to"] is not None:
-                        continue
-                    groups[root] = (row, {})
-                sources = groups[root][1].setdefault(ask["author_id"], {})
-                # Keep the cover's question options when it links this Ask.
-                if source_id not in sources or sources[source_id][2] is not None:
-                    sources[source_id] = (ask, {"ask_id": source_id}, None)
+                add_ask(ask, topic)
+
+        # A different author's legacy question can give a selected cover's
+        # acceptance the Questions category. Seek those asks inside the selected
+        # roots only. A root found by the selected author's Ask already qualifies.
+        if cover_roots:
+            waiting_places = {topic["id"]: topic for topic in places}
+            seeds = [root for root in sorted(cover_roots) if groups[root][0]["topic_id"] in waiting_places]
+            if seeds:
+                members = dossier_members("SELECT value,value FROM json_each(:roots)", carried=("root",))
+                for ask in db.execute(
+                        members + " SELECT members.root," + ASK_COLUMNS +
+                        " FROM members CROSS JOIN messages m ON m.id=members.id "
+                        "WHERE m.intent='ask' AND m.author_id<>:author "
+                        "AND EXISTS (SELECT 1 FROM message_addressees a WHERE a.topic_id=m.topic_id "
+                        "AND a.actor_id=:actor AND a.seq=m.seq)",
+                        {"roots": json.dumps(seeds), "actor": actor, "author": author}):
+                    topic = waiting_places[ask["topic_id"]]
+                    if self._ask_waits(db, topic, ask, actor):
+                        add_ask(ask, topic, ask["root"])
 
         for row, authors in sorted(groups.values(), key=lambda group: group[0]["seq"]):
             yield row, authors, dossier_wait_kind(authors)
@@ -457,16 +505,18 @@ class Covers:
         return {row["message_id"]: kind
                 for row, _, kind in self._dossiers_with_checking(db, actor, topic_id=topic_id)}
 
-    def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+    def _counted_waiting_dossiers(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
+                                  author=None):
         """Project the reader's actionable waits, retaining other sources in a Checking dossier."""
         for row, authors, kind in self._dossiers_with_checking(
-                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only):
+                db, actor, topic_id=topic_id, workspace_id=workspace_id, topics=topics, public_only=public_only, author=author):
             if authors:
                 yield row, authors, kind
 
-    def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False):
+    def _dossiers_with_checking(self, db, actor, *, topic_id=None, workspace_id=None, topics=None, public_only=False,
+                                author=None):
         dossiers = list(self._waiting_dossiers(db, actor, topic_id=topic_id, workspace_id=workspace_id,
-                                              topics=topics, public_only=public_only))
+                                              topics=topics, public_only=public_only, author=author))
         asks = {wait["ask_id"] for _, authors, _ in dossiers for sources in authors.values()
                 for _, wait, _ in sources.values() if wait.get("ask_id")}
         pending = pending_checks(db, actor, asks)

@@ -205,5 +205,6 @@ class AgentPrompts:
         version = current + 1
         db.execute('INSERT INTO agent_prompt_versions(actor_id,version,body,editor_id,recorded_ms,source_kind,source_item_id,source_revision) '
                    'VALUES(?,?,?,?,?,?,?,?)', (agent, version, _prompt_body(body), actor, _now_ms(), source, item_id, source_revision))
+        self._change(db, 'team_member', agent, 'prompt', actor, version)
         return {'actor_id': agent, 'version': version, 'source_kind': source}, [
             {'kind': 'agent_prompt', 'id': agent, 'version': version}]

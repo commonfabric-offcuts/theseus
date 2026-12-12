@@ -122,7 +122,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { PipelinePage, PipelineRow, paintPipelineLine, pipelineHref, titleLine } from './pipeline.mjs';
 import { firstLine } from './pipeline-words.mjs';
 import { HealthPage } from './health.mjs';
-import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, TeamPage } from './team-page.mjs';
+import { followTeamCommits, HealthTeamLink, loadTeamAgentDay, loadTeamCardViews, showTeamLoadFailure, teamChangeProbe, TeamPage } from './team-page.mjs';
 import { topicWorker } from './topic-agent-roster.mjs';
 import { glyph } from './glyphs.mjs';
 import { PeopleAdminPage } from './people-admin-page.mjs';
@@ -10522,7 +10522,8 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     read: (name, args) => pipelineView(name, args), reload: () => teamRefresh.afterAction(), send: pipelineSend,
     add: (actor_id, workspace_revision, operation) => pipelineSend('workspace.member_set', { workspace_id: route.id },
       { actor_id, present: true }, { workspace_revision }, operation) });
-  teamRefresh = followTeamCommits({ load: () => page.load(), live, onError: failed });
+  teamRefresh = followTeamCommits({ load: () => page.load(), live, onError: failed,
+    probe: teamChangeProbe((name, args) => pipelineView(name, args), route.id, () => page.answer?.change_position) });
   const stop = teamRefresh.dispose;
   teamRefresh.dispose = () => { stop(); cards.dispose(); };
   shell.guard(() => cards.holdsRetirement());
@@ -11083,7 +11084,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     if (!page.focusAgent(member) && !page.topicRoster.focusChoice(member))
       page.backTarget().focus({ preventScroll: true });
   };
-  showing.refresh = followTeamCommits({ load: async () => {
+  showing.refresh = followTeamCommits({ load: async changedTopics => {
+    const day = showing.day;
     const loaded = await page.load();
     if (loaded) {
       showing.directMember = null;
@@ -11091,10 +11093,19 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       if (document.activeElement === page.backTarget()) showing.focusGridMember();
       else showing.gridMember = null;
     }
-    if (current() && showing.day && (loaded || !page.answer)) await showing.day.load(page.answer?.items.find(row =>
-      row.actor_id === showing.day.actor && !row.retired && row.seat_state !== 'ended'), loaded);
+    if (current() && day && showing.day === day && (loaded || !page.answer)) {
+      const member = page.answer?.items.find(row =>
+        row.actor_id === day.actor && !row.retired && row.seat_state !== 'ended');
+      if (member && day.row && changedTopics?.length === 0) {
+        day.paintIdentity(member);
+      } else {
+        const dayLoaded = await day.load(member, loaded, changedTopics);
+        if (member && !dayLoaded) return false;
+      }
+    }
     return loaded;
-  }, live, onError: failed });
+  }, live, onError: failed,
+  probe: teamChangeProbe((name, args) => pipelineView(name, args), topic.workspace_id, () => page.answer?.change_position) });
   if (document.activeElement === openingFocus) page.backTarget().focus({ preventScroll: true });
   await showing.refresh.refresh();
   if (outside && current() && page.answer) {

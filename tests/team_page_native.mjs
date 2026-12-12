@@ -375,8 +375,12 @@ try {
       const firstPageRecheck = page.waitForResponse(response => {
         const request = response.request().postDataJSON();
         return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && !request.args.cursor;
-      });
+      }, { timeout: 13000 });
+      const unrelatedProbe = page.waitForResponse(response =>
+        response.request().postDataJSON()?.name === 'workspace_team_changes');
       await fixture.control({ method: 'unrelated-commit', color: 'green', revision: 1 });
+      assert.equal((await (await unrelatedProbe).json()).changed, false, 'Color alone does not reload the Team');
+      await fixture.control({ method: 'team-commit' });
       await firstPageRecheck;
       await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
 
@@ -393,7 +397,7 @@ try {
         const request = response.request().postDataJSON();
         return request?.name === 'workspace_team_holds' && request.args.category === 'teams' && request.args.cursor;
       }, { timeout: 8000 }).then(response => response.finished().then(() => true), () => false);
-      await fixture.control({ method: 'unrelated-commit', color: 'peach', revision: 2 });
+      await fixture.control({ method: 'team-commit' });
       const checked = await rechecked;
       if (checked) await page.waitForFunction(() => !document.querySelector('.team-sheet-more').hasAttribute('aria-disabled'));
       if (!checked || !await focused.evaluate(link => link.isConnected && link === document.activeElement)) {

@@ -309,7 +309,8 @@ VIEWS = {
     "opening": {"opening_id"}, "openings": {"workspace_id", "cursor", "limit"},
     "retirement": {"retirement_id"},
     "workspace_members": {"workspace_id", "cursor", "limit"},
-    "workspace_team": {"workspace_id", "card_locations", "directory_count", "topic_id", "workspace_waits"},
+    "workspace_team": {"workspace_id", "card_locations", "delivery_age", "directory_count", "topic_id", "workspace_waits"},
+    "workspace_team_changes": {"workspace_id", "after"},
     "workspace_team_agent_setup": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
@@ -447,6 +448,8 @@ def _view_arguments(name, args):
         raise Refusal("INVALID_ARGUMENT", "wait_cards is true or false")
     if name == "workspace_team" and type(args.get("card_locations", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "card_locations is true or false")
+    if name == "workspace_team" and type(args.get("delivery_age", True)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "delivery_age is true or false")
     if name == "workspace_team" and type(args.get("directory_count", False)) is not bool:
         raise Refusal("INVALID_ARGUMENT", "directory_count is true or false")
     if name == "workspace_team" and type(args.get("workspace_waits", False)) is not bool:
