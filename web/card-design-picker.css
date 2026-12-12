@@ -11,6 +11,17 @@
   justify-self: end;
 }
 
+#new-message-sheet:not([open]) #inline-composer:has(#inline-design:not([hidden])) > .compose-head > .compose-actions {
+  grid-row: 8;
+}
+
+#new-message-sheet:not([open]) #inline-design-mobile { grid-row: 9; }
+#new-message-sheet:not([open]) #inline-design-options { grid-row: 10; }
+
+#new-message-sheet:not([open]):has(#inline-design[aria-pressed=true]) #inline-send > [aria-hidden=true] {
+  visibility: hidden;
+}
+
 .design-picker {
   grid-area: auto;
   grid-row: 9;
