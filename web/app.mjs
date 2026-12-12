@@ -4646,10 +4646,16 @@ function paintCardAuthor(author, item) {
   }
   const floating = Boolean(author.closest('[data-floating-entry]'));
   const writer = author.querySelector('.author-name');
-  wireWindowAgentPill(writer, floating || !item.writer_id ? messageWriter(item) : null);
-  wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null);
+  if (floating) {
+    wireWindowAgentPill(writer, messageWriter(item));
+    if (principal && !wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null))
+      unwireWindowAgentPill(principal);
+  } else {
+    for (const pill of [writer, principal])
+      if (pill?.dataset?.windowAgentTrigger !== undefined) unwireWindowAgentPill(pill);
+  }
   const byline = principal ?? (!item.writer_id && item.author_kind === 'agent' ? writer : null);
-  if (!floating && byline && !byline.hasAttribute('data-window-agent-trigger') && item.author_id !== bootstrap.actor) {
+  if (!floating && byline && item.author_id !== bootstrap.actor) {
     byline.tabIndex = 0;
     byline.setAttribute('role', 'button');
     if (item.author_kind !== 'agent') byline.setAttribute('aria-haspopup', 'dialog');
@@ -10522,10 +10528,13 @@ function closeTopicAgents(restore = true, force = false) {
 
 async function showMessageAuthorCard(item, name, card) {
   const source = views, access = listAccessEpoch, gesture = readingGesture;
+  const author = name.closest('.message-author');
+  const selector = name.matches('.delegated-for') ? '.delegated-for' : '.author-name';
+  const anchor = () => author?.querySelector(selector);
   if (outcomeMembers === null) await refreshMembers();
-  if (views !== source || access !== listAccessEpoch || gesture !== readingGesture || !name.isConnected) return;
-  if (wireWindowAgentPill(name, item.author_id)) {
-    openWindowAgentCard(item.author_id, () => name);
+  if (views !== source || access !== listAccessEpoch || gesture !== readingGesture || !anchor()?.isConnected) return;
+  if (agentHasWindowCard(item.author_id)) {
+    openWindowAgentCard(item.author_id, anchor);
   } else {
     await showTopicAgents({ member: item.author_id, opener: card, sourceName: displayActor(item.author_id) });
   }
