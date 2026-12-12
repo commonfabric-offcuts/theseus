@@ -991,22 +991,27 @@ export class OpenDossiers {
       const id = row.root_id;
       if (!rows.has(id)) rows.set(id, this.makeRow(id, view === this.rail?.list));
       const controls = rows.get(id);
-      controls.item.hidden = this.archiveFolds.has(id);
-      controls.button.toggleAttribute('data-kept', row.kept === true);
-      controls.back.hidden = row.kept !== true;
-      controls.back.disabled = this.placements.get(id)?.pending === true;
+      const folded = this.archiveFolds.has(id), kept = row.kept === true;
+      if (controls.item.hidden !== folded) controls.item.hidden = folded;
+      controls.button.toggleAttribute('data-kept', kept);
+      const hideBack = !kept;
+      if (controls.back.hidden !== hideBack) controls.back.hidden = hideBack;
+      const placing = this.placements.get(id)?.pending === true;
+      if (controls.back.disabled !== placing) controls.back.disabled = placing;
       if (controls.back === focused && controls.back.hidden) restoreFocus = controls.button;
       const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
         { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
       if (view === this.rail?.list || this.hideDossiers) {
-        if (row.unread) controls.unread.dataset.lands = 'unread';
-        else delete controls.unread.dataset.lands;
+        if (row.unread) {
+          if (controls.unread.dataset.lands !== 'unread') controls.unread.dataset.lands = 'unread';
+        } else delete controls.unread.dataset.lands;
       }
       if (controls.unreadAction) {
         if (controls.unreadAction === focused && !row.unread) restoreFocus = controls.button;
-        controls.unreadAction.hidden = !row.unread;
+        const hidden = !row.unread;
+        if (controls.unreadAction.hidden !== hidden) controls.unreadAction.hidden = hidden;
         const name = `Go to first unread in ${row.title}`;
         if (controls.unreadAction.getAttribute('aria-label') !== name)
           controls.unreadAction.setAttribute('aria-label', name);
@@ -1028,7 +1033,8 @@ export class OpenDossiers {
     const words = page.error ? 'Could not load open dossiers.' : loadingMore ? `Loading ${remaining} more…` :
       loadingFirst ? 'Loading open dossiers…' : !page.items.size && count === 0 ? empty : '';
     if (view.words !== words) { view.words = words; showLine(note, words); }
-    more.hidden = loadingMore || !page.error && page.cursor === null;
+    const hideMore = loadingMore || !page.error && page.cursor === null;
+    if (more.hidden !== hideMore) more.hidden = hideMore;
     const moreWords = page.error ? 'Try again' : `Show ${remaining} more`;
     if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
     view.below?.schedule();

@@ -1770,7 +1770,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-body :is(.message-card>.message-author.message-window-header,
   .dossier-cover>.cover-header:has(.message-window-header)){
   position:fixed;inset:0 0 auto;z-index:2;block-size:var(--message-window-band-height);
-  padding:.45rem .65rem;background:inherit;box-sizing:border-box
+  padding:.45rem .65rem;background-color:inherit;box-sizing:border-box
 }
 .message-window-body>.dossier-cover>.cover-header:has(.message-window-header){border-block-end:0}
 .message-window[data-window-scrolled]>.message-window-body

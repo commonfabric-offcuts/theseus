@@ -299,7 +299,7 @@ class Drafts:
             resolved = dict(snapshot)
             self._resolve_reply(db, resolved, row["topic_id"])
             topic_kind = "topic" if "opening" in snapshot else self._topic(db, actor, row["topic_id"])["kind"]
-            message_design.require_opening(db, topic_kind, snapshot["addressees"], reply=bool(resolved.get("reply_to")),
+            message_design.require_opening(topic_kind, reply=bool(resolved.get("reply_to")),
                                            private=whispers.whispering(snapshot), delegated=act is not None)
             snapshot["design"] = design
         # A message to someone says whether it asks or tells; a person's that

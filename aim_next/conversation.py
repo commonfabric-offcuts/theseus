@@ -606,7 +606,7 @@ class Conversation:
             private = whispers.check_publish(db, actor, snapshot, parent)
         design = snapshot.get("design")
         if design is not None:
-            message_design.require_opening(db, topic["kind"], snapshot["addressees"],
+            message_design.require_opening(topic["kind"],
                                            reply=parent is not None, private=private is not None,
                                            delegated=writer != actor)
         basis = reply_passages.validate(self, db, writer, snapshot)
