@@ -24,6 +24,7 @@ sys.path.insert(0, str(KIT))
 import cards_add  # noqa: E402
 import config  # noqa: E402
 import decisions  # noqa: E402
+import github_commands  # noqa: E402
 import runner_visible  # noqa: E402
 import viewport_checks  # noqa: E402
 
@@ -1417,6 +1418,101 @@ class Carry(Seat):
         self.assertEqual(cancelled, [
             'repos/o/r/actions/runs/402/cancel',
             'repos/o/r/actions/runs/403/cancel',
+        ])
+
+    def test_unreadable_existing_consumer_suppresses_cancellation_and_keeps_carry_while_missing_optional_files_allow_it(self):
+        self.stub_ordinary_preflight()
+        path = self.landing / 'SPEC.json'
+        work = self.root / 'work'
+
+        first = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'unreadable-br-1')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        carry_1 = json.loads(path.read_text())['source']
+
+        sibling = self.folder('1301')
+        sibling_spec_path = sibling / 'SPEC.json'
+        sibling_spec = json.loads(sibling_spec_path.read_text())
+        sibling_spec.update(kind='judged-first', judgment={'producer_runs': [501], 'verdict_checks': [601], 'audit': 'm-a'})
+        sibling_spec_path.write_text(json.dumps(sibling_spec))
+
+        # Optional consumer files and configured cleanup_root are absent throughout.
+        missing_cleanup = self.root / 'missing-cleanup-root'
+        self.settings['cleanup_root'] = str(missing_cleanup)
+        self.write_config()
+        for optional in (sibling / 'TRAIN.json', sibling / 'JUDGED-PREFLIGHT.json', sibling / 'GROUP-PREMERGE.json',
+                         self.landing / 'TRAIN.json', self.landing / 'JUDGED-PREFLIGHT.json', missing_cleanup):
+            self.assertFalse(optional.exists(), optional)
+
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [
+                {'id': 501, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 502, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+            ],
+        }))
+
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-unreadable-2.txt').write_text('second live\n')
+        git(work, 'add', 'live-unreadable-2.txt')
+        git(work, 'commit', '-q', '-m', 'live unreadable 2')
+        live_2 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+
+        # 1. Deterministic PermissionError on reading an existing sibling SPEC.json skips all automatic cancellation.
+        real_read_text = Path.read_text
+        target_resolved = sibling_spec_path.resolve()
+
+        def fail_on_sibling_spec(file_path, *args, **kwargs):
+            if file_path.resolve() == target_resolved:
+                raise PermissionError(13, 'Permission denied', str(file_path))
+            return real_read_text(file_path, *args, **kwargs)
+
+        fake_new_carry = 'e' * 40
+        with patch.dict(os.environ, self.env), patch.object(Path, 'read_text', fail_on_sibling_spec):
+            result = github_commands.cancel_replaced_carry_runs(
+                self.landing, fake_new_carry, live_2, [(carry_1, self.live)], settings=self.settings)
+        self.assertEqual(result, [])
+        self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+
+        # 2. Real end-to-end carry_ordinary.sh replacement with chmod 0o000 keeps the completed carry and skips cancellation.
+        self.addCleanup(lambda: sibling_spec_path.exists() and sibling_spec_path.chmod(0o644))
+        sibling_spec_path.chmod(0o000)
+        second = self.run_kit('carry_ordinary.sh', '1300', self.head, live_2, 'unreadable-br-2')
+        sibling_spec_path.chmod(0o644)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        carry_2 = json.loads(path.read_text())['source']
+        self.assertNotEqual(carry_2, carry_1)
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/unreadable-br-2'), carry_2)
+        if os.geteuid() != 0:
+            self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+            self.assertIn('incomplete', second.stderr)
+
+        # 3. Once the existing consumer file is readable again, missing optional files still allow normal replacement cancellation.
+        sibling_spec['judgment']['producer_runs'] = [601]
+        sibling_spec_path.write_text(json.dumps(sibling_spec))
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [
+                {'id': 601, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 602, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+            ],
+        }))
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-unreadable-3.txt').write_text('third live\n')
+        git(work, 'add', 'live-unreadable-3.txt')
+        git(work, 'commit', '-q', '-m', 'live unreadable 3')
+        live_3 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+        third = self.run_kit('carry_ordinary.sh', '1300', self.head, live_3, 'unreadable-br-3')
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        carry_3 = json.loads(path.read_text())['source']
+        self.assertNotEqual(carry_3, carry_2)
+        self.assertEqual([c[1] for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [
+            'repos/o/r/actions/runs/602/cancel',
         ])
 
 

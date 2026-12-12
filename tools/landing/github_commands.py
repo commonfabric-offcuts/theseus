@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -162,45 +164,84 @@ def _collect_run_ids(record, out):
 
 def _read_consumer_json(path, commits, runs):
     try:
-        if path.is_symlink() or not path.is_file():
-            return None
-        raw_text = path.read_text()
+        st = path.lstat()
+    except FileNotFoundError:
+        return None, True
     except OSError as error:
-        print(f'WARNING: could not read {path}: {error}', file=sys.stderr, flush=True)
-        return None
+        print(f'WARNING: could not stat {path}: {error}', file=sys.stderr, flush=True)
+        return None, False
+    if not stat.S_ISREG(st.st_mode):
+        print(f'WARNING: non-regular consumer entry {path}', file=sys.stderr, flush=True)
+        return None, False
     try:
-        return json.loads(raw_text)
+        raw_text = path.read_text(encoding='utf-8')
+    except (OSError, UnicodeError) as error:
+        print(f'WARNING: could not read {path}: {error}', file=sys.stderr, flush=True)
+        return None, False
+    try:
+        return json.loads(raw_text), True
     except ValueError as error:
         print(f'WARNING: malformed JSON in {path}; shielding any referenced hashes/ids: {error}',
               file=sys.stderr, flush=True)
         commits.update(SHA.findall(raw_text))
         runs.update(int(m) for m in RUN_NUMBER.findall(raw_text))
-        return None
+        return None, True
 
 
 def _collect_sibling_consumers(search_roots, current_folder, live_base):
     commits, runs, visited = set(), set(), set()
-    current_resolved = current_folder.resolve()
+    complete = True
+    try:
+        current_resolved = current_folder.resolve()
+    except OSError as error:
+        print(f'WARNING: could not resolve {current_folder}: {error}', file=sys.stderr, flush=True)
+        return commits, runs, False
     for root in search_roots:
         if not root:
             continue
         root_path = Path(root)
-        if not root_path.is_dir():
+        try:
+            root_st = root_path.stat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            print(f'WARNING: could not inspect consumer root {root_path}: {error}', file=sys.stderr, flush=True)
+            complete = False
+            continue
+        if not stat.S_ISDIR(root_st.st_mode):
             continue
         try:
-            entries = sorted(root_path.resolve().iterdir())
-        except OSError:
+            resolved_root = root_path.resolve()
+            entries = [resolved_root / name for name in sorted(os.listdir(resolved_root))]
+        except OSError as error:
+            print(f'WARNING: could not list consumer root {root_path}: {error}', file=sys.stderr, flush=True)
+            complete = False
             continue
         for sibling in entries:
-            if sibling.is_symlink() or not sibling.is_dir():
+            try:
+                sib_st = sibling.lstat()
+            except FileNotFoundError:
                 continue
-            resolved = sibling.resolve()
+            except OSError as error:
+                print(f'WARNING: could not stat {sibling}: {error}', file=sys.stderr, flush=True)
+                complete = False
+                continue
+            if stat.S_ISLNK(sib_st.st_mode) or not stat.S_ISDIR(sib_st.st_mode):
+                continue
+            try:
+                resolved = sibling.resolve()
+            except OSError as error:
+                print(f'WARNING: could not resolve {sibling}: {error}', file=sys.stderr, flush=True)
+                complete = False
+                continue
             if resolved in visited:
                 continue
             visited.add(resolved)
             same = resolved == current_resolved
             for name in ('SPEC.json', 'TRAIN.json', 'JUDGED-PREFLIGHT.json'):
-                data = _read_consumer_json(sibling / name, commits, runs)
+                data, ok = _read_consumer_json(sibling / name, commits, runs)
+                if not ok:
+                    complete = False
                 if not isinstance(data, dict):
                     continue
                 _collect_run_ids(data, runs)
@@ -220,9 +261,32 @@ def _collect_sibling_consumers(search_roots, current_folder, live_base):
                             commits.add(row['approved_head'])
             if same:
                 continue
-            merged = (sibling / 'MERGED.json').is_file()
-            for group_path in [sibling / 'GROUP-PREMERGE.json', *sorted(sibling.glob('GROUP-COMPARISON-*.json'))]:
-                raw = _read_consumer_json(group_path, commits, runs)
+            try:
+                sibling_names = sorted(os.listdir(sibling))
+            except OSError as error:
+                print(f'WARNING: could not list {sibling}: {error}', file=sys.stderr, flush=True)
+                complete = False
+                continue
+            merged = False
+            if 'MERGED.json' in sibling_names:
+                try:
+                    merged_st = (sibling / 'MERGED.json').lstat()
+                    merged = stat.S_ISREG(merged_st.st_mode)
+                    if not merged:
+                        complete = False
+                except FileNotFoundError:
+                    merged = False
+                except OSError as error:
+                    print(f'WARNING: could not stat {sibling / "MERGED.json"}: {error}', file=sys.stderr, flush=True)
+                    complete = False
+            group_names = [
+                name for name in sibling_names
+                if name == 'GROUP-PREMERGE.json' or (name.startswith('GROUP-COMPARISON-') and name.endswith('.json'))
+            ]
+            for group_name in group_names:
+                raw, ok = _read_consumer_json(sibling / group_name, commits, runs)
+                if not ok:
+                    complete = False
                 comp = raw.get('comparison') if isinstance(raw, dict) and 'comparison' in raw else raw
                 if not isinstance(comp, dict):
                     continue
@@ -238,7 +302,7 @@ def _collect_sibling_consumers(search_roots, current_folder, live_base):
                                 val = src.get(key)
                                 if isinstance(val, str) and SHA.fullmatch(val):
                                     commits.add(val)
-    return commits, runs
+    return commits, runs, complete
 
 
 def _ordinary_carry_commit(clone, old_carry, approved_head, old_base, live_base, guarded_fn):
@@ -309,7 +373,11 @@ def cancel_replaced_carry_runs(folder, new_carry, live_base, pairs, *, settings=
         return []
     settings = settings or config.load()
     roots = [settings.get('work'), settings.get('cleanup_root')]
-    consumed_commits, consumed_runs = _collect_sibling_consumers(roots, folder, live_base)
+    consumed_commits, consumed_runs, complete = _collect_sibling_consumers(roots, folder, live_base)
+    if not complete:
+        print('WARNING: skipping replaced-carry cancellation because consumer evidence is incomplete',
+              file=sys.stderr, flush=True)
+        return []
     repo = settings['repo']
     clone = settings['clone']
     release_branch = settings.get('release_branch') or ''
