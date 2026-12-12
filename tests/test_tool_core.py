@@ -280,14 +280,14 @@ class RunsCase(ToolsCase):
         went_back = self.view("tool", {"tool_id": "kite-flyer"})["went_back"]["items"]
         self.assertEqual([item["words"] for item in went_back], [tool_words.went_back_words(run(**BACK))])
 
-    def test_long_went_back_message_returns_a_tldr_warning_with_the_tool_run(self):
+    def test_core_composed_went_back_notice_does_not_require_an_agent_summary(self):
         fields = run(**dict(BACK, failing=["read_attempt_" + "x" * 117 + str(index) for index in range(3)]))
         result = self.committed(self.record(fields, op="back-with-warning"))
         topic_id = result["run"]["topic"]["topic_id"]
         body = self.sql("SELECT body FROM messages WHERE topic_id=?", (topic_id,))[0][0]
         self.assertGreater(len(body), 500)
-        self.assertEqual(result["warnings"], [{"code": "TLDR_MISSING", "actor_id": "agent-a",
-                                               "operation_id": "back-with-warning", "length": len(body)}])
+        self.assertNotIn("warnings", result)
+        self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"]["count"], 0)
 
     def test_the_topic_goes_to_the_owner_when_the_home_has_no_coordinator(self):
         version = self.view("workspace", {"workspace_id": "w1"})["workspace"]["version"]

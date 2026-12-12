@@ -182,6 +182,8 @@ class TopicState:
         self._conversation_update_refused(topic, args)
         if not args or not set(args) <= {"title", "archived", "state", "note", "waiting_on", "keep_note", "no_tldr"}:
             raise Refusal("INVALID_ARGUMENT", "A topic update changes its title, whether it is archived, its state, note or who it waits on")
+        if "no_tldr" in args and not args.keys() & {"state", "note", "waiting_on"}:
+            raise Refusal("INVALID_ARGUMENT", "A TL;DR exception accompanies the words or state of a topic wait")
         keep = "keep_note" in args
         if keep and (args["keep_note"] is not True or "note" in args or "state" not in args):
             raise Refusal("INVALID_ARGUMENT", "keep_note is true, with a state and without a note")
