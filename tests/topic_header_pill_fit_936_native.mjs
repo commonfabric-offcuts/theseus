@@ -4,7 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output] = process.argv.slice(2);
+const [output, mode] = process.argv.slice(2);
 assert.ok(output, 'provide an evidence directory');
 await mkdir(output, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
@@ -66,10 +66,59 @@ async function capture(page, count, path) {
   return page.evaluate(() => window.finishTopicHeaderCapture());
 }
 
+async function motion(origin) {
+  const topic = 'add-crowd-8';
+  const promoted = 'roster-helper-04';
+  const page = await browser.newPage({ viewport: { width: 1900, height: 860 }, reducedMotion: 'no-preference' });
+  try {
+    await page.goto(origin + '/?topic=' + topic);
+    await page.locator('body[data-ready=true]').waitFor();
+    const bar = page.locator('.topic-header-bar:not([data-phone])');
+    await bar.locator(`.topic-header-folded-pills [data-topic-agent="${promoted}"]`).waitFor({ state: 'attached' });
+    // Keep the leading edge tight as the live Ask changes the waiting action and pill widths.
+    await page.addStyleTag({ content: '.topic-header-bar .topic-header-actions { display: none !important; } '
+      + '.topic-header-bar .topic-header-roster .participants > .chips { justify-content: flex-start; box-sizing: border-box; padding-inline-start: 8px; }' });
+    await bar.evaluate(async (bar, promoted) => {
+      await document.fonts.ready;
+      const tabs = bar.querySelector('.topic-header-tabs');
+      const row = bar.querySelector('#participants > .chips');
+      const frames = [];
+      const sample = () => {
+        const first = row.querySelector('.person-pill');
+        if (first?.querySelector('[data-topic-agent]')?.dataset.topicAgent === promoted) {
+          const slide = first.getAnimations().find(animation => animation.effect.getTiming().duration === 220 && !animation.animationName);
+          frames.push({ gap: first.getBoundingClientRect().left - tabs.getBoundingClientRect().right,
+            highlight: first.classList.contains('pill-arrive'), time: slide?.currentTime ?? null });
+          if (frames.some(frame => frame.time !== null) && !slide) {
+            window.topicHeaderArrivalFrames = frames;
+            return;
+          }
+        }
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    }, promoted);
+    await fixture.control({ method: 'desktop-header-ask', topic, actor: promoted, words: 'May I update the workshop plan?' });
+    await page.waitForFunction(() => window.topicHeaderArrivalFrames?.length > 0);
+    const frames = await page.evaluate(() => window.topicHeaderArrivalFrames);
+    const during = frames.filter(frame => frame.time !== null && frame.time > 0);
+    await writeFile(join(output, 'arrival-motion.json'), JSON.stringify(frames, null, 2) + '\n');
+    assert.ok(during.length >= 3, 'sampled visible frames of the live pill slide');
+    assert.ok(during.some(frame => frame.highlight), 'the promoted pill keeps its arrival highlight');
+    const smallest = Math.min(...during.map(frame => frame.gap));
+    assert.ok(smallest >= 16, `during normal motion the promoted pill was ${smallest}px past Agents`);
+    assert.ok(Math.max(...during.map(frame => frame.gap)) > smallest + 0.5,
+      'the promoted pill still slides when there is room');
+    console.log(`PASS ${during.length} live arrival frames at least 16 px after Agents with normal motion`);
+  } finally {
+    await page.close();
+  }
+}
+
 try {
   const { origin } = await fixture.control({ method: 'ready' });
   await fixture.control({ method: 'topic-add-crowds', counts: [8, 12] });
-  for (const count of [8, 12]) {
+  if (mode !== '--motion-only') for (const count of [8, 12]) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' });
     try {
       const errors = [];
@@ -105,6 +154,7 @@ try {
       await page.close();
     }
   }
+  await motion(origin);
 } finally {
   await writeFile(join(output, 'metrics.json'), JSON.stringify(results, null, 2) + '\n');
   await browser.close();
@@ -112,6 +162,7 @@ try {
   assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
 }
 
+if (mode === '--motion-only') process.exit(0);
 assert.equal(results.length, 4 * widths.length);
 for (const result of results) {
   const { visible, folded, more, people, width, type, frames } = result;

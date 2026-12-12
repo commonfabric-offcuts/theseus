@@ -285,6 +285,7 @@ def main():
                     actor = request["actor"]
                     words = request["words"]
                     answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
+                                       topic=request.get("topic", "t1"),
                                        addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                                            "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
