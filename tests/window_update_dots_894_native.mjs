@@ -58,7 +58,7 @@ try {
       const neighbor = actions.locator('.message-window-more');
       const toolbar = page.getByRole('toolbar', { name: 'This message' });
       const bar = toolbar.locator('[data-act="update"]');
-      const status = actions.locator('.cover-refresh-status');
+      const status = panel.locator('.message-window-update-status').filter({ hasText: /Couldn't ask for an update: / });
       const dots = header.locator('.item-waiting[role="status"]');
       const barDots = bar.locator('.item-waiting');
       await words.hover();
@@ -69,6 +69,7 @@ try {
         return [controls.width, headerBox.width, neighborBox.x - controls.x, hoverBox.width];
       };
       const before = await geometry();
+      const windowBefore = await panel.boundingBox();
 
       const intercepted = [];
       let rejectSend, allowRetry;
@@ -99,7 +100,22 @@ try {
       await showWaiting();
       await page.screenshot({ path: join(output, variant + '-waiting.png') });
       rejectSend();
-      await status.filter({ hasText: /Couldn't ask for an update: / }).waitFor();
+      await status.waitFor();
+      const statusBox = await status.boundingBox();
+      const windowBody = await panel.locator('.message-window-body').boundingBox();
+      const firstLine = await words.evaluate(preview => {
+        const walker = document.createTreeWalker(preview, NodeFilter.SHOW_TEXT);
+        let text;
+        while ((text = walker.nextNode()) && !text.textContent.trim()) {}
+        const range = document.createRange();
+        range.selectNodeContents(text);
+        const line = range.getClientRects()[0];
+        return { top: line.top, bottom: line.bottom };
+      });
+      assert.ok(statusBox.y + statusBox.height <= firstLine.top, 'the error ends before the message begins');
+      assert.ok(firstLine.top >= windowBody.y && firstLine.bottom <= windowBody.y + windowBody.height,
+        'the first line remains visible in the window body');
+      assert.ok((await panel.boundingBox()).height > windowBefore.height, 'the window grows to fit the status');
       assert.equal(await status.getAttribute('role'), 'status');
       assert.equal(await header.getAttribute('aria-disabled'), 'false');
       assert.equal(await bar.getAttribute('aria-disabled'), 'false');
@@ -110,6 +126,8 @@ try {
       const request = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.refresh');
       await header.click();
       await showWaiting();
+      assert.equal(await status.count(), 0, 'the failure clears as soon as retry begins');
+      assert.equal((await panel.boundingBox()).height, windowBefore.height);
       await dots.evaluate(node => { window.durableUpdateDots = node; });
       allowRetry();
       assert.equal((await (await request).json()).status, 'committed');

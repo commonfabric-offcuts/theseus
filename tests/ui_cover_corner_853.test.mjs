@@ -199,8 +199,9 @@ test('894 a refused update removes the window dots and announces the refusal', a
   }); }));
   f.doc.defaultView.clearTimeout = () => {};
   const message = { id: 'message', author_id: 'writer', author_kind: 'agent', revision: 1 };
-  const control = messageWindowUpdate(f.doc, message, f.context);
-  f.root.append(control);
+  const windowStatus = f.doc.createElement('div');
+  const control = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus });
+  f.root.append(control, windowStatus);
   const send = control.querySelector('.message-window-update').onclick({ stopPropagation() {} });
   const waiting = control.querySelector('.item-waiting');
   assert.equal(waiting.getAttribute('role'), 'status');
@@ -209,7 +210,7 @@ test('894 a refused update removes the window dots and announces the refusal', a
   await send;
   assert.equal(control.querySelector('.item-waiting'), null);
   assert.equal(control.querySelector('.message-window-update').getAttribute('aria-disabled'), 'false');
-  assert.equal(control.querySelector('.cover-refresh-status').textContent,
+  assert.equal(windowStatus.textContent,
     "Couldn't ask for an update: The writer is unavailable.");
 });
 
@@ -220,7 +221,7 @@ test('894 a legacy pending update keeps its link in the window header', t => {
     message_refresh_revision: 1,
     message_refresh: { state: 'pending', recipient: 'writer', observed_revision: 1, request_message_id: 'request' },
   } };
-  const host = messageWindowUpdate(f.doc, message, f.context);
+  const host = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus: f.doc.createElement('div') });
   const link = host.querySelector('.message-window-update');
   assert.equal(link.tagName, 'A');
   assert.equal(link.href, '?topic=topic&message=request');

@@ -72,8 +72,9 @@ waiting dots when the request starts. A message window's hover bar shows the
 same state without a second live announcement. Both controls keep their
 space, and the dots stop moving under reduced motion. The writer's update
 restores the glyph with an Updated tooltip for six seconds. A failure restores
-the control and gives the reason in the status line under the header. Legacy
-request links still open their request message.
+the control and gives the reason in a row between the header and message
+body. The window fits the extra row when space allows. The status clears
+on retry. Legacy request links still open their request message.
 
 ## Checks (item 738)
 

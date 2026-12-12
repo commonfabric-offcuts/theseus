@@ -4605,7 +4605,6 @@ function paintMessageUpdates(ids = null) {
     reader.paintOrigin(reader.source);
   }
   messageWindows?.paintUpdates();
-  if (menu?.lit?.closest('.message-window')) menu.paintBar();
 }
 // Generated context may quote a parent whose withdrawal arrived after this
 // reply. Authored words stay unchanged; only this line reads the projection.
@@ -8838,8 +8837,8 @@ async function initialize() {
       }), nameOf: displayActor, unread: dossierForYou,
       writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
       more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
-      update: (item, existing) => current() && !topic.archived && !outcomeReached
-        ? messageWindowUpdate(document, item, updateContext(item.topic_id), existing) : null,
+      update: (item, existing, windowStatus) => current() && !topic.archived && !outcomeReached
+        ? messageWindowUpdate(document, item, { ...updateContext(item.topic_id), windowStatus }, existing) : null,
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
       paintThumb: (host, item) => {
@@ -8867,7 +8866,8 @@ async function initialize() {
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
-      coverUpdate: (cover, existing) => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }, existing),
+      coverUpdate: (cover, existing, windowStatus) =>
+        refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowStatus }, existing),
       paintAuthor: (card, item) => {
         placeDesignedCard(card);
         paintCardAuthor(card.querySelector(':scope > .message-author'), item);

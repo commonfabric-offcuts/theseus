@@ -1792,7 +1792,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-cover-credit>.cover-keeper{
   margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--window-cover-muted)
 }
-.message-window-legacy-open+.message-window-body>.dossier-cover{padding-block-start:.38rem}
+.message-window-legacy-open~.message-window-body>.dossier-cover{padding-block-start:.38rem}
 .message-window-header button,.message-window-footer>button,.cover-window-record>.message-window-history{
   min-height:28px;padding:0 .38rem;border-radius:.35rem;
   border:1px solid transparent;background:transparent;color:inherit;font:inherit
@@ -2049,9 +2049,18 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-actions .cover-refresh-glyph{
   display:inline-grid;place-items:center;box-sizing:border-box;width:28px;height:28px;min-height:28px;white-space:nowrap
 }
-.message-window-actions .cover-refresh-status:not(:empty){
-  position:absolute;inset:100% 0 auto auto;max-inline-size:100%;white-space:normal;
-  padding:.25rem;background:var(--stack-sheet);z-index:1
+.message-window-update-status{
+  grid-row:2;padding:.25rem .65rem;background:var(--stack-sheet);color:var(--ink);
+  font-size:.8rem;overflow-wrap:anywhere
+}
+.message-window-update-status:empty{
+  position:absolute;inline-size:1px;block-size:1px;padding:0;overflow:hidden;clip-path:inset(50%)
+}
+.message-window[data-folded=true]>.message-window-update-status{display:none}
+.message-window:not([data-folded=true]):has(>.message-window-update-status:not(:empty)){
+  grid-template-rows:var(--message-window-band-height,auto) auto minmax(0,1fr) auto;
+  >.message-window-body{grid-row:3}
+  >.message-window-footer{grid-row:4}
 }
 
 .message-window [data-floating-entry] :is(.author-name,.delegated-for):not([data-window-agent-trigger]){

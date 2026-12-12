@@ -553,14 +553,16 @@ export class MessageWindows {
       header.append(legacy);
     }
     header.append(controls);
+    const updateStatus = element(doc, 'div', 'message-window-update-status');
+    updateStatus.setAttribute('role', 'status');
     const body = element(doc, 'div', 'message-window-body');
     body.id = 'message-window-' + key;
     const footer = element(doc, 'footer', 'message-window-footer');
     const resize = element(doc, 'div', 'message-window-resize');
     resize.setAttribute('aria-hidden', 'true');
-    panel.append(header, body, footer, resize);
+    panel.append(header, updateStatus, body, footer, resize);
     title.setAttribute('aria-controls', body.id);
-    const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, body, footer, foldCue, foldPill,
+    const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, updateStatus, body, footer, foldCue, foldPill,
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
@@ -820,7 +822,7 @@ export class MessageWindows {
     const refreshKey = JSON.stringify([cover.root_id, cover.revision, cover.refresh_revision]);
     if (index.refreshKey !== refreshKey) {
       const previous = index.refresh;
-      index.refresh = this.coverUpdate(cover, previous);
+      index.refresh = this.coverUpdate(cover, previous, index.updateStatus);
       if (index.refresh !== previous) {
         previous?.remove();
         if (index.refresh) index.actions.prepend(index.refresh);
@@ -1443,10 +1445,11 @@ export class MessageWindows {
 
   paintUpdate(index, item) {
     const previous = index.update;
-    const update = this.update(item, previous);
+    const update = this.update(item, previous, index.updateStatus);
     if (previous !== update) {
       previous?.remove();
       if (update) index.actions.prepend(update);
+      else index.updateStatus.textContent = '';
       index.update = update;
     }
     if (update) update.hidden = index.folded;

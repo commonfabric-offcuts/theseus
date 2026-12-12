@@ -160,7 +160,8 @@ export function windowUpdateState({ refresh, pending, busy }, nameOf, writer, fi
 function activity(doc, target, context, existing = null) {
   let request = refreshRequest(doc, target);
   if (!request) return null;
-  const isCover = target.type === 'cover', inWindow = Boolean(context.windowHeader);
+  const { windowStatus } = context;
+  const isCover = target.type === 'cover', inWindow = Boolean(windowStatus);
   if ((inWindow || !isCover) && existing?.dataset.coverRefresh === request.key && activityUpdates.has(existing)) {
     activityUpdates.get(existing)(target, context, request);
     return existing;
@@ -175,9 +176,6 @@ function activity(doc, target, context, existing = null) {
     status.setAttribute('role', 'status');
     return status;
   };
-  const windowStatus = inWindow ? createStatus() : null;
-  if (windowStatus) host.append(windowStatus);
-  let windowControl;
   const draw = () => {
     const state = request.state();
     const { refresh, pending, busy, error } = state;
@@ -223,12 +221,11 @@ function activity(doc, target, context, existing = null) {
       };
     }
     const status = windowStatus ?? createStatus();
-    status.textContent = inWindow && error ? `Couldn't ask for an update: ${error}` : error;
+    const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;
+    if (status.textContent !== statusText) status.textContent = statusText;
     const focused = host.contains(doc.activeElement);
     if (inWindow) {
-      windowControl?.remove();
-      host.insertBefore(control, status);
-      windowControl = control;
+      host.replaceChildren(control);
     } else {
       const line = !isCover ? refreshLine(doc, target, context) : null;
       host.hidden = !isCover && !(pending || busy || error || refresh?.request_id);
@@ -248,7 +245,7 @@ export function refreshControl(doc, cover, context, existing) {
 
 export function messageWindowUpdate(doc, item, context, existing) {
   if (!mayAskForUpdate(item, context.viewer)) return null;
-  return activity(doc, messageTarget(item), { ...context, windowHeader: true, writer: item.author_id ?? item.author }, existing);
+  return activity(doc, messageTarget(item), { ...context, writer: item.author_id ?? item.author }, existing);
 }
 // The header and all dossier menus use this same admission and request owner.
 export function firstCoverTarget(stack) {
