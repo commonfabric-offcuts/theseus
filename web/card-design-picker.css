@@ -1,4 +1,3 @@
-#inline-design[aria-pressed=true],
 .design-picker button[aria-pressed=true] {
   background: var(--soft);
   border-color: var(--accent);
@@ -9,18 +8,22 @@
   grid-row: 10;
   grid-column: 1 / -1;
   justify-self: end;
+  column-gap: .5rem;
+}
+
+#new-message-sheet #inline-design {
+  justify-content: center;
+  border: 1px solid var(--sheet-hair);
+  font-weight: 500;
 }
 
 #new-message-sheet:not([open]) #inline-design {
-  inline-size: 28px;
-  block-size: 28px;
-  min-width: 28px;
-  min-height: 28px;
+  inline-size: var(--pencil-action-height);
   padding: 0;
   flex: none;
 }
 
-#new-message-sheet:not([open]) #inline-design[aria-pressed=true] {
+#new-message-sheet #inline-design[aria-pressed=true] {
   color: var(--accent);
   border: 2px solid var(--accent);
   background: color-mix(in srgb, var(--accent) 13%, transparent);
@@ -28,7 +31,7 @@
 
 @media (max-width: 760px) {
   #new-message-sheet:not([open]) #inline-composer:has(> #inline-design:not([hidden])) {
-    grid-template-columns: calc(max(var(--plus-width, 1.75rem), 2.75rem) + 28px + .3rem)
+    grid-template-columns: calc(max(var(--plus-width, 1.75rem), 2.75rem) + var(--pencil-action-height) + .3rem)
       minmax(5rem, 1fr) minmax(0, max-content) auto auto auto;
   }
 
@@ -36,9 +39,7 @@
     grid-area: plus;
     justify-self: end;
     align-self: end;
-    margin-block-end: calc((2.75rem - 28px) / 2);
-    min-width: 28px !important;
-    min-height: 28px !important;
+    margin-block-end: calc((2.75rem - var(--pencil-action-height)) / 2);
   }
 }
 
@@ -243,23 +244,19 @@
     gap: .8rem;
   }
 
-  #new-message-sheet[open]:has(> #inline-composer #inline-design[aria-pressed=true]:not([hidden])) {
+  #new-message-sheet[open][data-width-edges]:has(> .design-picker-beside:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: start;
     gap: .8rem;
     inset-inline: 0;
-    width: min(70rem, calc(100vw - 3rem));
+    --pencil-design-width: 70rem;
+    width: min(max(var(--composer-preferred-width, var(--widest)), var(--pencil-design-width)), calc(100vw - 3rem));
     max-width: calc(100vw - 3rem);
     margin-inline: auto;
     background: transparent;
     border-color: transparent;
     box-shadow: none;
-
-    > .composer-edge {
-      grid-column: 1 / 2;
-      grid-row: 1 / 2;
-    }
   }
 
   .design-picker-beside {

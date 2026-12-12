@@ -1075,24 +1075,31 @@ class Stacks:
             at = row[0]
         raise Refusal("INVALID_ARGUMENT", "This stack is joined too deep to join again")
 
-    def _clear_archive_new(self, db, actor, message, through):
+    def _clear_archive_new(self, db, actor, message, through, *, receipt_actor=None):
         """Read this actor's visible dossier through the observed boundary.
 
         Called only after all placement, root, access and revision fences, within
         the command transaction. Reuse the delivery and mark owners so counts,
         wake eligibility and change records agree. No topic-wide read range,
-        other reader, or later message is consumed. The receipt is counts only.
+        other reader, or later message is consumed. The receipt counts only
+        messages in the same dossier in its reader's view.
         """
+        receipt_actor = actor if receipt_actor is None else receipt_actor
         params = {"actor": actor, "root": message["id"], "through": through}
         eligible = (" m.seq<=:through AND m.author_id<>:actor AND NOT EXISTS ("
                     "SELECT 1 FROM message_removals r WHERE r.message_id=m.id AND r.kind='unsent')")
         roots = StackRoots(db, actor)
+        receipt_roots = roots if receipt_actor == actor else StackRoots(db, receipt_actor)
+
+        def reportable(row, member):
+            return visible(row, receipt_actor) and receipt_roots.root(member) == message["id"]
+
         groups = unread_groups(db, actor, message["topic_id"])
         # The same group owner drives the page, New line and counts; correction,
         # request and answer notifications are not New and stay pending.
         params.update({"group%d" % n: group for n, group in enumerate(groups)})
         delivery = unread_delivery(":actor", human=human_reader(db, actor, {}), root=":root")
-        pending = db.execute(MEMBERS + " SELECT d.* FROM members p JOIN messages m ON m.id=p.id "
+        pending = db.execute(MEMBERS + " SELECT d.*,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                              "JOIN deliveries d ON d.message_id=m.id WHERE d.recipient_id=:actor "
                              "AND d.state='pending' AND d.group_id IN (" +
                              ",".join(":group%d" % n for n in range(len(groups))) + ") AND " + eligible + delivery,
@@ -1103,14 +1110,14 @@ class Stacks:
             if roots.root(row["message_id"]) != message["id"]:
                 continue
             self._acknowledge(db, actor, row)
-            deliveries += 1
-        marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq FROM members p JOIN messages m ON m.id=p.id "
+            deliveries += reportable(row, row["message_id"])
+        marked = db.execute(MEMBERS + " SELECT m.id,m.topic_id,m.seq,m.author_id,m.private_to FROM members p JOIN messages m ON m.id=p.id "
                             "JOIN message_marks k ON k.message_id=m.id AND k.actor_id=:actor "
                             "WHERE k.revision%2=1 AND " + eligible, params).fetchall()
         marks = 0
         for row in marked:
             if roots.root(row["id"]) == message["id"] and self._clear_mark(db, actor, row) is not None:
-                marks += 1
+                marks += reportable(row, row["id"])
         return {"through": through, "deliveries": deliveries, "marks": marks}
 
     def _command_stack_archive_for(self, db, actor, envelope):
@@ -1166,11 +1173,12 @@ class Stacks:
             raise Refusal("ARCHIVE_REQUEST_REQUIRED", "The archive request must follow the dossier")
         revision = (latest["revision"] if latest else 0) + 1
         proof = {"id": request, "revision": current_revision, "authorized_revision": grant_revision, "quote": body, "agent_id": actor}
+        cleared_new = self._clear_archive_new(db, reader, message, through, receipt_actor=actor)
         version = self._record_act(db, "aside", message, reader, actor, {"through": through, "request": proof}, revision, tell=False)
         self._change(db, "actor", reader, "acts", topic["id"], version)
         self._change(db, "actor", reader, "waiting", topic["id"], version)
         result = {"message_id": root, "topic_id": topic["id"], "reader_id": reader, "archived_by": actor,
-                  "through": through, "aside_revision": revision, "acts_version": version}
+                  "through": through, "aside_revision": revision, "acts_version": version, "cleared_new": cleared_new}
         return result, [{"kind": "acts", "id": topic["id"], "version": version}]
 
     def _command_stack_act(self, db, actor, envelope):

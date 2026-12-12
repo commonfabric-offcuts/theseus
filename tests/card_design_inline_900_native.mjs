@@ -138,9 +138,10 @@ try {
       assert.equal(await button.getAttribute('title'), 'Design this message');
       assert.equal(await button.getAttribute('aria-label'), 'Design this message');
       const toggleBox = await button.boundingBox();
-      assert.equal(toggleBox.width, 28);
-      assert.equal(toggleBox.height, 28);
-      const neighbor = await (phone ? plus : send).boundingBox();
+      const sendBox = await send.boundingBox();
+      assert.ok(Math.abs(toggleBox.width - toggleBox.height) <= .5, 'Design is square');
+      assert.ok(Math.abs(toggleBox.height - sendBox.height) <= .5, 'Design matches the Send height');
+      const neighbor = phone ? await plus.boundingBox() : sendBox;
       assert.ok(Math.abs(toggleBox.y + toggleBox.height / 2 - neighbor.y - neighbor.height / 2) < 1,
         'Design shares the existing tool row');
       const gap = phone ? toggleBox.x - neighbor.x - neighbor.width : neighbor.x - toggleBox.x - toggleBox.width;
