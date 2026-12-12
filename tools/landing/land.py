@@ -84,12 +84,16 @@ def require_deploy_resources(receipt):
     estimate = backup_space.expected_bytes(deployment.backup_database(deploy_config), volume)
     free = shutil.disk_usage(volume).free
     minimum = backup_space.MINIMUM + 1_500_000_000
-    save(receipt, {'free': free, 'estimated_backup_bytes': estimate, 'projected_free': free - estimate,
-                   'deploy_floor': backup_space.MINIMUM, 'premerge_floor': minimum})
-    if free - estimate < minimum:
-        raise RuntimeError(f'Projected free bytes after backup: {free - estimate:,}. '
-                           f'Landing needs {minimum:,} before merging, including 1.5 GB above the deploy floor.')
-    deployment.release_check.chrome_path()
+    projected = free - estimate
+    reading = {'free': free, 'estimated_backup_bytes': estimate, 'projected_free': projected,
+               'deploy_floor': backup_space.MINIMUM, 'premerge_floor': minimum}
+    try:
+        if projected < minimum:
+            raise RuntimeError(f'Projected free bytes after backup: {projected:,}. '
+                               f'Landing needs {minimum:,} before merging, including 1.5 GB above the deploy floor.')
+        reading['chrome'] = deployment.release_check.chrome_path()
+    finally:
+        save(receipt, reading)
 
 def before_merge(attempt):
     global pair_offer_message, group_offer
