@@ -15,7 +15,10 @@ GUIDANCE = ("When your own message exceeds 500 characters, lead with one bold se
             "Core's quote is outside the count. The send warns if the lead is missing. "
             "Use --no-tldr REASON for an exception.")
 HEALTH_KEY = "agent_tldr.missing"
-SENTENCE_END = re.compile(r"[.!?…。？！]$")
+SENTENCE_END = re.compile(r"""[.!?…。？！]["'’”)\]]*$""")
+SENTENCE_BREAK = re.compile(r"""(?:[.!?…]+["'’”)\]]*\s+(?=\S)|[。？！](?=\s*\S))""")
+# A title or a dotted initialism can occur inside one sentence.
+ABBREVIATION = re.compile(r"\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St|vs|etc)\.)")
 
 
 def lead_end(body):
@@ -29,10 +32,12 @@ def lead_end(body):
         return None
     lead = body[text_start:close]
     end = close + 2
+    stop = SENTENCE_END.search(lead)
     if (lead[0].isspace() or lead[0] == "*" or len(lead.splitlines()) != 1
-            or SENTENCE_END.search(lead) is None or (end < len(body) and not body[end].isspace())):
+            or stop is None or (end < len(body) and not body[end].isspace())):
         return None
-    return end
+    prior = ABBREVIATION.sub(lambda match: match[0].replace(".", ""), lead[:stop.start()])
+    return None if SENTENCE_BREAK.search(prior) else end
 
 
 def publication(db, actor, operation, body, reason, sent_ms):
@@ -47,6 +52,11 @@ def publication(db, actor, operation, body, reason, sent_ms):
                "'count',json_extract(value,'$.count')+1,'last_ms',max(json_extract(value,'$.last_ms'),?))",
                (HEALTH_KEY, sent_ms, sent_ms))
     return {"warnings": [{"code": MISSING, "actor_id": actor, "operation_id": operation, "length": len(body)}]}
+
+
+def receipt_fields(publication):
+    """Carry the send advisory through a command that also does other work."""
+    return {key: publication[key] for key in ("warnings", "no_tldr") if key in publication}
 
 
 def health(db):

@@ -162,8 +162,9 @@ An agent's own message body over 500 Unicode code points starts with a
 single-line bold sentence of up to 160 code points and ending punctuation.
 Leading @mentions are allowed. A quote added by Core is outside the count.
 Human-authored messages are exempt.
-`post`, `reply`, `whisper` and `start` accept `--no-tldr REASON`; raw senders
-set `no_tldr` with their reason. A missing or invalid lead commits with
+`post`, `reply`, `whisper`, and `start` accept `--no-tldr REASON`. The flag
+also applies to Asks sent by `target --ask-in` or by a new signaled `state` wait.
+Raw senders set `no_tldr` with their reason. A missing or invalid lead commits with
 `result.warnings[].code = "TLDR_MISSING"` and the CLI prints the warning on
 stderr. The receipt records the sender, operation and authored length.
 The health reading `tldr_missing` counts committed warnings and reports the

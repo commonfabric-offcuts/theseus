@@ -17,6 +17,7 @@ from .contract import LIMITS, READABLE, Refusal, _identifier
 from .delivery import _now_ms
 from .outcome_kind import _clock
 from . import tool_records, tool_words
+from .agent_tldr import receipt_fields
 
 TOOLS_SCHEMA = [
     "CREATE TABLE tool_uses (workspace_id TEXT NOT NULL REFERENCES workspaces(id), tool_id TEXT NOT NULL, seq INTEGER NOT NULL CHECK(seq>=1), "
@@ -233,7 +234,9 @@ class Tools:
             if _stored(existing) != dict(run, home_workspace_id=workspace["id"]):
                 raise Refusal("TOOL_RUN_EXISTS", "A different run of %s is already recorded as %s at that tree" % (run["tool_id"], run["fate"]))
             return {"recorded": False, "run": self._run_answer(db, actor, existing)}, []
-        topic_id = self._open_back_topic(db, actor, workspace, run, envelope["operation_id"]) if run["fate"] == "back" else None
+        published = (self._open_back_topic(db, actor, workspace, run, envelope["operation_id"])
+                     if run["fate"] == "back" else None)
+        topic_id = published["topic"]["id"] if published is not None else None
         run_id, ms = "tr-" + uuid.uuid4().hex, _now_ms()
         seq = db.execute("INSERT INTO tool_runs(id,tool_id,name,home_workspace_id,content_id,commit_sha,tree_sha,live_commit,check_path,result,"
                          "passed,total,failing,failing_more,why,fate,first_version,items_back,topic_id,recorded_by,recorded_ms) "
@@ -244,7 +247,8 @@ class Tools:
                           actor, ms)).lastrowid
         self._change(db, "workspace", workspace["id"], "tool_run", run["tool_id"], seq)
         row = db.execute("SELECT * FROM tool_runs WHERE seq=?", (seq,)).fetchone()
-        return {"recorded": True, "run": self._run_answer(db, actor, row)}, [{"kind": "tool_run", "id": run_id, "version": 1}]
+        return {"recorded": True, "run": self._run_answer(db, actor, row), **receipt_fields(published or {})}, [
+            {"kind": "tool_run", "id": run_id, "version": 1}]
 
     def _open_back_topic(self, db, actor, workspace, run, operation_id):
         """A version that went back opens its topic in the home, in the recording's own transaction: addressed to the
@@ -257,9 +261,9 @@ class Tools:
         topic = db.execute("SELECT t.*,w.owner_id,w.coordinator_id FROM topics t JOIN workspaces w ON w.id=t.workspace_id WHERE t.id=?",
                            (topic_id,)).fetchone()
         self._write_link(db, topic, run["tool_id"], 1, 1, actor)
-        self._publish(db, actor, operation_id, topic_id, self._writing({"body": tool_words.topic_message(run), "addressees": [to],
-                                                                         "intent": "tell"}))
-        return topic_id
+        published, _ = self._publish(db, actor, operation_id, topic_id, self._writing({
+            "body": tool_words.topic_message(run), "addressees": [to], "intent": "tell"}))
+        return published
 
     def _readable_topic(self, db, actor, topic_id):
         return db.execute("SELECT t.id,t.title,t.workspace_id,t.state,t.kind FROM topics t JOIN workspaces w ON w.id=t.workspace_id "

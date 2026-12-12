@@ -13,6 +13,7 @@ import uuid
 from .contract import Refusal, _body, _identifier, _json, _page_size, _bounded_page, organises
 from .delivery import _now_ms
 from .outcome_kind import _clock
+from .agent_tldr import receipt_fields
 
 PREFIX = 'assessment.v1:'
 THREAD = 'assessment_thread.v1:'
@@ -216,7 +217,7 @@ class Assessments:
         record.update(state='reported', reported_ms=_now_ms(), report_message_id=result['message_id'],
                       report_fingerprint=fingerprint, recommendation=args['recommendation'],
                       evidence_message_ids=evidence, next_checkpoint=checkpoint)
-        advisory = {key: result[key] for key in ('warnings', 'no_tldr') if key in result}
+        advisory = receipt_fields(result)
         if advisory:
             record['report_advisory'] = advisory
         if 'no_tldr' in args:

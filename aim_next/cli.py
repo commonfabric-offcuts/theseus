@@ -220,7 +220,7 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA "
          "| piece OUTCOME N,M --topic TOPIC --stage S [--take-next --clock FILE] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
          "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
-         "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
+         "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON --no-tldr REASON] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
          "| check-define OUTCOME FILE | check-report OUTCOME FILE | accept-worse OUTCOME CHECK RUN TEXT|- "
          "| problem OUTCOME --kind defect|design-miss (--from m-… | --note TEXT) TEXT|- | problem-cover OUTCOME PROBLEM [--item N] [--test T] TEXT|- "
          "| outcome-kind OUTCOME reach|keep | reached OUTCOME [--unmet] TEXT|- | outcome-end OUTCOME archived|completed|open "
@@ -460,6 +460,7 @@ def _parser(verbs_out=None):
     state.add_argument("state", choices=STATES)
     state.add_argument("--note")
     state.add_argument("--waiting-on")
+    state.add_argument("--no-tldr", metavar="REASON", help="summary exception if the wait sends an Ask")
     responsible = verb("responsible")
     responsible.add_argument("topic")
     responsible.add_argument("text")
@@ -1428,6 +1429,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             args["note"] = options.note
         if options.waiting_on is not None:
             args["waiting_on"] = _names(options.waiting_on)
+        if options.no_tldr is not None:
+            args["no_tldr"] = options.no_tldr
         result = self.update_topic(args)
         line = "%s is %s" % (result["topic_id"], result["state"])
         if result["waiting_on"]:

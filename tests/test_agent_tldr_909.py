@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import unittest
+from unittest.mock import patch
 
 from aim_next import cli
 
@@ -46,11 +47,13 @@ class AgentTldrCase(unittest.TestCase):
         self.create_topic()
         for body in ("a" * 400, "a" * 500, f"@owner **It shipped.**\n\n{LONG}",
                      f"@owner, @agent-b: **Checks passed!**\n{LONG}",
+                     f"**Dr. Lee verified the U.S. deployment in v1.2.**\n{LONG}",
                      "**" + "a" * 159 + ".**\n" + LONG):
             with self.subTest(lead=body[:40]):
                 self.assertNotIn("warnings", self.committed(self.post(body)))
         for body in ("a" * 501, f"Here is **a late lead.**\n{LONG}", f"**No punctuation**\n{LONG}",
-                     f"**Two lines\nwith punctuation.**\n{LONG}", "**" + "a" * 160 + ".**\n" + LONG):
+                     f"**Two lines\nwith punctuation.**\n{LONG}", f"**Checks passed. Release is ready.**\n{LONG}",
+                     f"**検査が済んだ。準備は完了。**\n{LONG}", "**" + "a" * 160 + ".**\n" + LONG):
             with self.subTest(lead=body[:40]):
                 self.assertEqual(self.committed(self.post(body))["warnings"][0]["code"], "TLDR_MISSING")
 
@@ -120,7 +123,7 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         stdout, stderr = io.StringIO(), io.StringIO()
         code = cli.main(["--profile", str(self.profiles["agent-a"]), *args],
                         stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
-        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertEqual(code, 0, stderr.getvalue() or stdout.getvalue())
         return stdout.getvalue(), stderr.getvalue()
 
     def test_reply_warns_on_stderr_and_preserves_the_receipt(self):
@@ -144,6 +147,50 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         result = next(each for each in receipts if each.get("kind") == "message.post")["result"]
         row = self.sql("SELECT value FROM ask_cover_links WHERE ask_id=?", (result["message_id"],))
         self.assertEqual(json.loads(row[0][0])["text"], "Should we ship today?")
+
+    def quiet_topic(self, title):
+        out, _ = self.run_cli("--json", "start", "w1", "--title", title, "")
+        return next(each["result"]["topic"]["id"] for each in map(json.loads, out.splitlines())
+                    if each.get("kind") == "opening.publish")
+
+    def test_target_ask_returns_its_warning_and_preserves_an_exception(self):
+        self.run_cli("target", "w1", "The current target.")
+        wait = json.dumps({"root_id": None, "cover_revision": 0, "questions": [
+            {"actor_id": "owner", "text": "Use the new words?", "options": [], "default": None,
+             "reason": "The owner can answer in their own words."}]})
+        topic = self.quiet_topic("Target Ask")
+        out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic, "--ask-wait", wait, LONG)
+        self.assertIn("TLDR_MISSING", err)
+        receipts = [json.loads(line) for line in out.splitlines()]
+        receipt = next(each for each in receipts if each.get("kind") == "target.propose")
+        result = receipt["result"]
+        body = self.sql("SELECT body FROM messages WHERE id=?", (result["ask_message_id"],))[0][0]
+        self.assertEqual(result["warnings"][0]["length"], len(body))
+        self.assertEqual(self.store.view("agent-a", "operation", {"operation_id": receipt["operation_id"]}), receipt)
+        topic = self.quiet_topic("Second target Ask")
+        out, err = self.run_cli("--json", "target", "w1", "--ask-in", topic,
+                                "--ask-wait", wait, "--no-tldr", REASON, LONG)
+        self.assertNotIn("TLDR_MISSING", err)
+        receipts = [json.loads(line) for line in out.splitlines()]
+        result = next(each for each in receipts if each.get("kind") == "target.propose")["result"]
+        self.assertEqual(result["no_tldr"], REASON)
+        self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"]["count"], 1)
+
+    def test_new_state_wait_retains_the_advisory_for_its_ask(self):
+        with patch("aim_next.owner_signal.wait_recipients", return_value=["owner"]):
+            topic = self.quiet_topic("First state wait")
+            out, err = self.run_cli("--json", "state", topic, "waiting", "--waiting-on", "owner", "--note", "x" * 600)
+            self.assertIn("TLDR_MISSING", err)
+            receipt = next(each for each in map(json.loads, out.splitlines()) if each.get("kind") == "topic.update")
+            self.assertEqual(receipt["result"]["warnings"][0]["length"], 600)
+            self.assertIn("wait_message_id", receipt["result"])
+
+            topic = self.quiet_topic("Second state wait")
+            out, err = self.run_cli("--json", "state", topic, "waiting", "--waiting-on", "owner", "--note", "x" * 600,
+                                    "--no-tldr", REASON)
+            self.assertNotIn("TLDR_MISSING", err)
+            receipt = next(each for each in map(json.loads, out.splitlines()) if each.get("kind") == "topic.update")
+            self.assertEqual(receipt["result"]["no_tldr"], REASON)
 
     def test_start_warns_or_preserves_its_exception_through_publish(self):
         _, err = self.run_cli("start", "w1", "--title", "Opening without a summary", LONG)
