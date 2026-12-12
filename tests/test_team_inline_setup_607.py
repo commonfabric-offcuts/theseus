@@ -44,6 +44,25 @@ class TeamInlineSetupCase(ReaderCase):
         self.assertEqual([row["workspace_id"] for row in next_page["items"]], ["w1"])
         self.assertIsNone(next_page["next_cursor"])
 
+    def test_setup_menu_permission_follows_outcome_handoff_without_role_editing(self):
+        target = {"workspace_id": "w1"}
+        version = self.store.view("owner", "workspace", target)["workspace"]["version"]
+        version = self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                              target, {"workspace_revision": version}))["version"]
+        self.committed(self.command("workspace.create", {"id": "earlier", "title": "Earlier outcome", "team": ["other-reader"]}))
+        self.assertFalse(self.setup_view(reader="other-reader")["can_edit_setup"])
+        self.committed(self.command("workspace.owner_set", {"owner_id": "other-reader"},
+                                    target, {"workspace_revision": version}))
+        roster = self.store.view("other-reader", "workspace_members", target)
+        agent = next(item for item in roster["items"] if item["actor_id"] == "agent-a")
+        first = self.setup_view(reader="other-reader", limit=1)
+        next_page = self.setup_view(reader="other-reader", cursor=first["next_cursor"])
+        self.assertFalse(first["can_edit_roles"])
+        self.assertFalse(first["items"][0]["may_edit"])
+        self.assertTrue(next_page["items"][0]["may_edit"])
+        self.assertTrue(first["can_edit_setup"])
+        self.assertTrue(agent["can_edit_setup"])
+
     def test_runtime_changes_require_the_seat_owner_and_the_read_revision(self):
         seat = self.ready_seat()
         target = {"workspace_id": "w1", "seat_request_id": seat["id"]}

@@ -52,8 +52,9 @@ function button(doc, words, className, activate) {
 }
 
 export class PeopleAdminPage {
-  constructor({ host, add, instanceId, read, readReceipt, send, current = () => true }) {
+  constructor({ host, add, person = null, instanceId, read, readReceipt, send, current = () => true }) {
     Object.assign(this, { host, add, instanceId, read, readReceipt, send, current });
+    this.landingPerson = person;
     this.doc = host.ownerDocument;
     this.people = [];
     this.notices = new Map();
@@ -124,6 +125,17 @@ export class PeopleAdminPage {
     this.retry.disabled = false;
     this.loaded = fresh;
     this.paint(focus);
+    if (fresh && this.landingPerson !== null) {
+      const card = Array.from(this.list.children).find(node => node.dataset.person === this.landingPerson);
+      this.landingPerson = null;
+      if (card) {
+        const name = card.querySelector('.team-card-name');
+        card.scrollIntoView({ block: 'start', behavior: 'instant' });
+        name.focus({ preventScroll: true });
+      } else {
+        this.feedback.textContent = 'This person is no longer in People.';
+      }
+    }
   }
 
   paint(focus = null) {

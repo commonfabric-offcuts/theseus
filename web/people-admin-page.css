@@ -9,7 +9,7 @@
 [data-people-page] .team-summary { margin-bottom: 1rem; }
 [data-people-page] .team-summary:empty { display: none; }
 .people-list { display: grid; gap: .9rem; }
-.people-card { gap: .55rem; }
+.people-card { gap: .55rem; scroll-margin-block-start: 1rem; }
 .people-card .team-role { background: var(--soft); color: var(--accent); border-color: transparent; }
 .people-card[data-off] .team-role { color: var(--alert); background: color-mix(in srgb, var(--alert) 10%, var(--panel)); }
 .people-card[data-off] .team-identity-dot { background: var(--muted); }

@@ -32,6 +32,7 @@ export const GLYPH_OF = Object.freeze({
   'Move or join…': 'move', 'Quote selection': 'quote', 'Start a topic from this': 'topic', 'Add to pipeline': 'pipeline',
   'Wide layout': 'layout', 'Stacked layout': 'layout',
   'Move up': 'up', 'Move down': 'down', 'Open its record': 'openpage', 'Drop…': 'drop',
+  'People settings': 'settings', 'Agent settings': 'settings',
 });
 // Items whose words carry a number or a section's name.
 const NAMED = [[/^Copy Link to Revision \d+$/, 'link'], [/^Move to \S.*$/, 'moveto'], [/^Set aside to \S.*…$/, 'moveto']];
@@ -95,6 +96,8 @@ export const APPROVED = Object.freeze({
   'new-dossier': { d: 'M3 7V4h7l3 3h8v13H3Z M3 7h18 M12 10v7 M8.5 13.5h7' },
   quote: { text: '❝' },
   openpage: { vb: '0 0 20 20', sw: '1.7', d: 'M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 4.5h-4v11h11v-4' },
+  // Item 942, the settings gear approved in #20542.
+  settings: { d: 'M9.5 5.8l.6-2.3h3.8l.6 2.3 1.6.9 2.3-.6 1.9 3.3-1.7 1.7v1.8l1.7 1.7-1.9 3.3-2.3-.6-1.6.9-.6 2.3h-3.8l-.6-2.3-1.6-.9-2.3.6-1.9-3.3 1.7-1.7v-1.8L3.7 9.4l1.9-3.3 2.3.6z M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z' },
   chevron: { d: 'M9 6l6 6-6 6' },
   chevdown: { d: 'M6 9l6 6 6-6' },
   all: { d: 'M4 6h16 M4 12h16 M4 18h16' },

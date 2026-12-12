@@ -49,10 +49,12 @@ class MembershipCase(fixtures.StoreCase):
         self.assertEqual(self.workspace_ids("outsider"), ["w1"])
         listing = self.members("outsider")
         self.assertEqual(listing["relevant_versions"], {"workspace": version})
+        agent = {"kind": "agent", "name_truncated": False, "enabled": True, "roles": [],
+                 "role_revision": 0, "can_edit_roles": False, "can_edit_setup": False}
         self.assertEqual(listing["items"], [
-            {"actor_id": "agent-a", "kind": "agent", "name": "agent-a", "name_truncated": False, "enabled": True},
-            {"actor_id": "agent-b", "kind": "agent", "name": "agent-b", "name_truncated": False, "enabled": True},
-            {"actor_id": "outsider", "kind": "agent", "name": "Outside fixture agent", "name_truncated": False, "enabled": True},
+            dict(agent, actor_id="agent-a", name="agent-a"),
+            dict(agent, actor_id="agent-b", name="agent-b"),
+            dict(agent, actor_id="outsider", name="Outside fixture agent"),
             {"actor_id": "owner", "kind": "human", "name": "owner", "name_truncated": False, "enabled": True}])
 
     def test_removal_ends_workspace_access_but_keeps_topic_participation(self):

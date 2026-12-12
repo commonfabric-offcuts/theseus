@@ -126,7 +126,7 @@ export function makeAgentSetup(page, row, doc) {
 
 export function openInlineAgentSetup(host, page, row, options) {
   const setup = new TeamInlineSetup({ host, page, row, colors: page.agentColors, ...options });
-  void setup.load();
+  setup.loading = setup.load();
   return setup;
 }
 

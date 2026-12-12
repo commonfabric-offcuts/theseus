@@ -1055,17 +1055,32 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         limit = _page_size(args)
         rows = db.execute("SELECT m.actor_id,a.kind,a.enabled,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix, "
-                          + ACTOR_SEAT_ENDED + " AS seat_ended FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "s.state AS seat_state,s.end_state FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "LEFT JOIN hosted_seats AS s ON s.agent_id=a.id "
                           "WHERE m.workspace_id=? AND m.actor_id>? ORDER BY m.actor_id LIMIT ?",
                           (workspace["id"], args.get("cursor", ""), limit + 1)).fetchall()
+
+        owner = workspace["owner_id"]
+        if (organises(workspace, actor) and not self._closed(db, workspace["id"])
+                and not any(row["actor_id"] == owner and row["kind"] == "agent" for row in rows)):
+            outcome_owners = (owner,)
+        else:
+            outcome_owners = self._setup_outcome_owners(db, actor)
 
         def item(row):
             name, truncated = _prefix(row["name_prefix"])
             result = {"actor_id": row["actor_id"], "kind": row["kind"], "name": name, "name_truncated": truncated,
                       "enabled": bool(row["enabled"])}
             if row["kind"] == "agent":
-                result.update(self._team_roles(db, actor, row["actor_id"]))
-            if row["seat_ended"]:
+                agent = row["actor_id"]
+                result.update(self._team_roles(db, actor, agent))
+                active = result["enabled"] and row["end_state"] is None
+                can_edit_setup = active and (result["can_edit_roles"] or any(owner != agent for owner in outcome_owners))
+                if active and not can_edit_setup and row["seat_state"] == "ready":
+                    runtime = self._team_agent_setup_runtime(db, actor, agent, True)
+                    can_edit_setup = bool(runtime and runtime["may_edit"])
+                result["can_edit_setup"] = can_edit_setup
+            if row["end_state"] == "ended":
                 result["seat_ended"] = True
             return result
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},

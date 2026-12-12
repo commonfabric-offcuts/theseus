@@ -25,7 +25,7 @@ const badRoute = () => { throw Error('This destination link is incomplete or amb
 // that it opens at the reader's oldest unread, latest message, or current wait;
 // a topic or an outcome can name a page of its
 // Notebook to open ('page'), at a revision ('revision') or as it stands.
-const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],team:['member','newAgent'],conversation:['member','wait']};
+const OPTIONAL = {cards:['write','view','card'],opening:['from'],topic:['message','land','at','page','revision','act','choice'],workspace:['page','revision','act','person'],people:['person'],team:['member','newAgent'],conversation:['member','wait']};
 const REVISION = /^[1-9][0-9]{0,17}$/;
 export function routeKey(route) {
   const fields = {root:[],health:[],people:[],team:['id'],'work-through':[],image:['id','message'],'phone-check':['id'],topic:['id'],workspace:['id'],conversation:['id'],pipeline:['id'],measurements:['id'],tool:['id','tool'],cards:['id'],item:['id','item'],create:['intent'],opening:['workspace','opening','topic']}[route?.kind];
@@ -49,7 +49,7 @@ export function routeHref(route) {
   routeKey(route);
   const page = route.page ? {page:route.page,...(route.revision?{revision:route.revision}:{})} : {};
   if (route.kind === 'work-through') return '?work-through';
-  if (route.kind === 'people') return '?people';
+  if (route.kind === 'people') return route.person ? '?people&' + new URLSearchParams({person: route.person}) : '?people';
   if (route.kind === 'team') return '?' + new URLSearchParams({ team: route.id, ...(route.member ? { member: route.member } : {}), ...(route.newAgent ? { new: 'agent' } : {}) });
   if (route.kind === 'conversation') return '?' + new URLSearchParams({ conversation: route.id,
     ...(route.member ? { member: route.member } : {}), ...(route.wait ? { wait: route.wait } : {}) });
@@ -74,6 +74,7 @@ export function parseRoute(url) {
   // The instance's Health page (docs/health.md).
   else if (keys.length===1 && p.get('health')==='') route={kind:'health'};
   else if (keys.length===1 && p.get('people')==='') route={kind:'people'};
+  else if (keys.length===2 && p.get('people')==='' && p.has('person')) route={kind:'people',person:p.get('person')};
   else if (keys.length===1 && p.has('team')) route={kind:'team',id:p.get('team')};
   else if (keys.length===2 && p.has('team') && p.get('new')==='agent') route={kind:'team',id:p.get('team'),newAgent:'1'};
   else if (keys.length===2 && p.has('team') && p.has('member')) route={kind:'team',id:p.get('team'),member:p.get('member')};

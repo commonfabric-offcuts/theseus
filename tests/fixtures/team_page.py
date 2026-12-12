@@ -196,6 +196,18 @@ def main():
                     case.member(helper, f"Helper {index:02d}")
                     case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
                                                 {"topic_id": "t1"}))
+            if "--topic-pill-settings" in sys.argv:
+                case.sql("INSERT INTO agent_invitations VALUES ('agent-a','w1','owner')")
+                case.sql("INSERT INTO actors(id,kind,name) VALUES "
+                         "('directory-alba','human','Alba'),('directory-beth','human','Beth')")
+                workspace = {"workspace_id": "w1"}
+                version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
+                                            workspace, {"workspace_revision": version}))
+                if "--topic-pill-settings-handoff" in sys.argv:
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    case.committed(case.command("workspace.owner_set", {"owner_id": "visitor-person"},
+                                                workspace, {"workspace_revision": version}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
@@ -229,6 +241,8 @@ def main():
             reader = "visitor-person"
         write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
+        if "--topic-pill-settings" in sys.argv:
+            server.operator_actor = "owner"
         listener = Thread(target=server.serve_forever)
         listener.start()
         try:
@@ -236,6 +250,17 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
+                    workspace = {"workspace_id": "w1"}
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    seat = case.committed(case.command("workspace.hosted_seat_add", {"name": "Settings seat", "role": "Check settings."},
+                                                       workspace, {"workspace_revision": version}))["seat"]
+                    case.committed(case.command("participation.set", {"actor_id": seat["agent_id"], "present": True},
+                                                {"topic_id": "t1"}))
+                    answer = seat
+                elif request["method"] == "topic-pill-settings-end" and "--topic-pill-settings" in sys.argv:
+                    answer = case.committed(case.command("workspace.hosted_seat_end", {},
+                        {"workspace_id": "w1", "seat_request_id": request["seat"]}, {"seat_revision": request["version"]}))
                 elif request["method"] == "setup-topics-undo-title":
                     title = ("A long title about workshop scheduling and the evidence for release. " * 18).strip()
                     case.sql("UPDATE topics SET title=? WHERE id='build-topic'", (title,))
