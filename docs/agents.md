@@ -718,6 +718,13 @@ so an earlier read cannot replace a send whose receipt is newer. The page
 shows each opening in the writer’s card with a link to its topic. The group
 applies the same topic access, root and archive rules as the working group.
 The viewer can see their own whisper to that agent here.
+Replies appear below their opening as Inside cards. The agent page follows
+message commits and reads the visible dossiers with `topic_messages` and
+`dossier_id`. It passes `read_marks: true` to include each visible message’s
+personal `mark_revision` (zero when it has no mark). Earlier replies use
+the dossier’s returned cursor. A new reply keeps its highlight until it is read, and stays where it was when
+the highlight clears. The other writer’s card offers a thumbs-up and an
+inline Reply. The viewer edits their own reply from its words.
 Other topics show recent public activity without one of
 the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their

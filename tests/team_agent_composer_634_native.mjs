@@ -270,12 +270,129 @@ async function check(browser, engine, theme, width) {
   }
 }
 
+async function checkLiveReplies(browser, engine, theme, width) {
+  const name = `${engine}-${width}-${theme}`;
+  const result = { name, errors: [] };
+  results.push(result);
+  const phone = width === 390;
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  let page;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    await fixture.control({ method: 'agent-day' });
+    const earlier = await fixture.control({ method: 'agent-day-openings' });
+    page = await context.newPage();
+    page.setDefaultTimeout(14000);
+    page.on('pageerror', error => result.errors.push(error.message));
+    const press = locator => phone ? locator.tap() : locator.click();
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    await press(page.locator('#topic-team-link'));
+    await press(page.locator('[data-team-actor=agent-a]').getByRole('button', { name: 'Builder', exact: true }));
+    const day = page.locator('[data-agent-view=agent-a]');
+    const main = day.locator('#inline-composer');
+    const field = day.getByRole('textbox', { name: 'Message Builder', exact: true });
+    const group = day.locator('[data-agent-day-section=with_you]');
+    const startWords = '@Rev Look at the new draft.';
+    await field.fill(startWords);
+    await field.evaluate(node => node.setSelectionRange(4, 4));
+    await field.press('ArrowLeft');
+    await field.press('ArrowRight');
+    await press(main.locator('.mention-pick [data-actor-id=agent-b]'));
+    await main.locator('.to-note').getByText('Reviewer', { exact: true }).waitFor();
+    await press(main.getByRole('button', { name: /^Tell/ }));
+    const first = group.locator('[data-dossier]').filter({ hasText: 'Look at the new draft' });
+    await first.waitFor();
+    const parent = await first.getAttribute('data-dossier');
+    const anchor = group.locator(`[data-dossier="${earlier.at(-1)}"]`);
+    await anchor.evaluate(node => {
+      node.closest('.team-agent-day').style.paddingBottom = '100vh';
+      window.scrollBy({ top: node.getBoundingClientRect().top + 75, behavior: 'instant' });
+    });
+    const before = (await anchor.boundingBox()).y;
+    const one = await fixture.control({ method: 'agent-day-live-reply', actor: 'agent-a', parent, body: 'The draft is ready for your first review.' });
+    const replyOne = first.locator(`[data-agent-day-reply][data-id="${one}"]`);
+    await replyOne.waitFor();
+    const two = await fixture.control({ method: 'agent-day-live-reply', actor: 'agent-b', parent, body: 'I checked the second part of the draft.' });
+    const replyTwo = first.locator(`[data-agent-day-reply][data-id="${two}"]`);
+    await replyTwo.waitFor();
+    const after = (await anchor.boundingBox()).y;
+    assert.ok(Math.abs(after - before) <= 1, `The same opening stays at the reading position (${before} to ${after})`);
+    assert.match(await replyOne.getAttribute('class'), /agent-violet/);
+    assert.equal(await replyOne.getAttribute('data-cover-window-new'), '');
+    assert.equal(await replyOne.locator('.cover-window-new-label').isVisible(), true);
+    const replyButton = replyTwo.getByRole('button', { name: 'Reply', exact: true });
+    await replyOne.scrollIntoViewIfNeeded();
+    await replyOne.locator('.cover-window-new-label').waitFor({ state: 'hidden' });
+    assert.equal(await replyOne.isVisible(), true, 'Reading keeps the original card');
+    const thumb = replyOne.locator('.message-window-thumbs button[data-react=thumb]');
+    await press(thumb);
+    await replyOne.locator('.message-window-thumbs button[data-react=thumb][aria-pressed=true]').waitFor();
+    await press(replyButton);
+    const composer = replyTwo.locator('.card-reply-composer');
+    const words = 'Thank you. I will use that change.';
+    await composer.getByRole('textbox', { name: 'Reply', exact: true }).fill(words);
+    await page.screenshot({ path: join(output, name + '-inline-reply.png') });
+    await press(composer.locator('[id$="-send"]'));
+    const own = first.locator('[data-agent-day-reply].own-message').filter({ hasText: words });
+    await own.waitFor();
+    const [sent] = await fixture.control({ method: 'agent-day-composed', body: words });
+    assert.equal(sent.reply_to, two);
+    assert.equal(await own.getByRole('button', { name: 'Reply', exact: true }).count(), 0);
+    const text = own.locator('.message-preview');
+    if (phone) await press(text);
+    else {
+      await text.scrollIntoViewIfNeeded();
+      const at = await text.evaluate(node => {
+        const first = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+        const range = document.createRange();
+        range.setStart(first, 2);
+        range.setEnd(first, 3);
+        const box = range.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      });
+      await page.mouse.click(at.x, at.y);
+    }
+    const edit = own.getByRole('group', { name: 'Edit your message' });
+    await edit.waitFor();
+    await press(edit.getByRole('button', { name: 'Cancel', exact: true }));
+    if (!phone) {
+      assert.equal(await own.evaluate(node => node.tabIndex), 0);
+      await own.press('Enter');
+      await edit.waitFor();
+      await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+      await press(page.locator('[data-team-actor=agent-a]').getByRole('button', { name: 'Builder', exact: true }));
+      await own.waitFor();
+      await own.press('Enter');
+      await edit.waitFor();
+      await press(edit.getByRole('button', { name: 'Cancel', exact: true }));
+    }
+    await field.fill('Here is another dossier.');
+    await press(main.getByRole('button', { name: /^Tell/ }));
+    await group.getByText('Here is another dossier.', { exact: true }).waitFor();
+    assert.equal(await first.locator('[data-agent-day-reply]').count(), 3);
+    await page.screenshot({ path: join(output, name + '-with-live-replies.png') });
+    assert.deepEqual(result.errors, []);
+    result.passed = true;
+  } catch (error) {
+    result.failure = error.stack;
+    await page?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
+  } finally {
+    await context.close();
+    child.stdin.end();
+    result.fixtureExit = await fixture.exit;
+  }
+}
+
 try {
   for (const [engine, width] of [['webkit', 390], ['chromium', 1280]]) {
     const themes = ['light', 'dark'].filter(theme => !selected || new RegExp(selected).test(`${engine}-${width}-${theme}`));
     if (!themes.length) continue;
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-    try { for (const theme of themes) await (scenario === 'dossiers' ? checkOpenings : check)(browser, engine, theme, width); }
+    const test = ({ dossiers: checkOpenings, replies: checkLiveReplies })[scenario] ?? check;
+    try { for (const theme of themes) await test(browser, engine, theme, width); }
     finally { await browser.close(); }
   }
 } finally {

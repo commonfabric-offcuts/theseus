@@ -734,6 +734,15 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   overflow-wrap: anywhere;
 }
 .agent-day-own-opening { border-inline-start: 2px solid var(--line); }
+.agent-day-own-opening > .cover-window-messages { margin-block-start: .5rem; padding: 0; }
+.agent-day-own-opening > .cover-window-messages:empty { margin: 0; }
+.team-agent-day [data-agent-day-reply] { inline-size: 100%; min-inline-size: 0; margin: 0; }
+.team-agent-day [data-agent-day-reply] .message-author { gap: .3rem; }
+.team-agent-day [data-agent-day-reply] .cover-window-new-label { margin-inline-start: .3rem; }
+.team-agent-day [data-agent-day-reply][data-card-reply] > .cover-window-message-footer { display: none; }
+.team-agent-day .agent-day-full-reply { font-size: .8rem; }
+.team-agent-day .message-window-footer-actions .reaction-ungiven-emoji { filter: none; }
+.team-agent-day .message-window-footer-actions :is(.message-window-reply, button[data-thumb-chip]):hover { background: var(--row-hover); }
 .agent-day-opening-author { margin: 0 0 .35rem; color: var(--muted); font-size: .8rem; }
 .agent-day-own-opening .md-table-wrap { max-inline-size: 100%; overflow-x: auto; }
 .agent-day-question .cover-choice-message { margin-block: .35rem; min-inline-size: 0; }

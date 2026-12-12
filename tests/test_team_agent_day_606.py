@@ -170,6 +170,24 @@ class TeamAgentDayCase(ReaderCase):
         self.assertEqual(item["title"], "Message retracted")
         self.assertEqual(item["opening"], {"body": "Message retracted.", "truncated": False})
 
+    def test_dossier_read_marks_belong_to_the_reader_and_the_visible_page(self):
+        self.open_topic("reply-topic")
+        root = self.post("My opening", actor="owner", topic="reply-topic", addressees=["agent-a"])
+        reply = self.post("A public reply", topic="reply-topic", reply_to=root)
+        private = self.post("A separate whisper", actor="owner", topic="reply-topic", addressees=["agent-b"], whisper=True)
+        self.committed(self.command("message.mark", {"marked": True}, target={"message_id": reply},
+                                    expected={"mark_revision": 0}))
+        args = {"topic_id": "reply-topic", "dossier_id": root, "limit": 3}
+        ordinary = self.store.view("owner", "topic_messages", args)["items"]
+        self.assertTrue(all("mark_revision" not in item for item in ordinary))
+        marked = self.store.view("owner", "topic_messages", dict(args, read_marks=True))["items"]
+        self.assertEqual({item["id"]: item["mark_revision"] for item in marked}, {root: 0, reply: 1})
+        self.assertNotIn(private, json.dumps(marked))
+        self.committed(self.command("message.mark", {"marked": False}, target={"message_id": reply},
+                                    expected={"mark_revision": 1}))
+        cleared = self.store.view("owner", "topic_messages", dict(args, read_marks=True))["items"]
+        self.assertEqual({item["id"]: item["mark_revision"] for item in cleared}, {root: 0, reply: 2})
+
     def test_dossier_title_keeps_long_opening_prose_and_prefers_a_saved_name(self):
         title = ("Release notes and comparison evidence " * 8)[:299] + "."
         root = self.post(title + "\nKeep the supporting details here.")

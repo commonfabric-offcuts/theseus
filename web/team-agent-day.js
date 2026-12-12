@@ -5,6 +5,7 @@ import { coverAnswers } from './cover-answers.mjs';
 import { inlineNodes } from './message-format.mjs';
 import { cardActivity, cardDuration } from './team-agent-cards.js';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
+import { AgentDayReplies } from './agent-day-replies.mjs';
 
 const clock = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
 const sections = { with_you: 'With you', waiting: 'Waiting on you', working: 'Working in' };
@@ -34,8 +35,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, feedBack, backFocus, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
-    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead, backFocus });
+  constructor({ host, actor, current, read, navigate, back, backLabel, feedBack, backFocus, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
+    Object.assign(this, { actor, current, read, navigate, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead, backFocus });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -92,6 +93,12 @@ export class TeamAgentDay {
     columns.append(main, this.activity, this.setupPanel);
     this.host.append(this.nav, this.message, columns);
     host.append(this.host);
+    this.readEvents = new AbortController();
+    const { signal } = this.readEvents;
+    this.openingReading = () => this.scheduleOpeningReading();
+    for (const type of ['scroll', 'focus', 'resize'])
+      this.doc.defaultView.addEventListener(type, this.openingReading, { signal, passive: true });
+    this.doc.addEventListener('visibilitychange', this.openingReading, { signal });
     this.backTarget().focus({ preventScroll: true });
     this.tick = this.doc.defaultView.setInterval(() => this.paintTurn(), 60_000);
   }
@@ -252,11 +259,12 @@ export class TeamAgentDay {
     return card;
   }
 
-  openingCard(item) {
-    const card = element(this.doc, 'article', 'agent-day-cover agent-day-own-opening');
+  openingCard(item, prior) {
+    const card = prior?.card ?? element(this.doc, 'article', 'agent-day-cover agent-day-own-opening');
     card.dataset.dossier = item.root_id;
-    card.append(element(this.doc, 'p', 'agent-day-opening-author', this.nameOf(this.viewer)));
-    if (item.opening?.body) drawChoiceMessage(this.doc, card, item.opening, item.topic_id, item.root_id);
+    const opening = prior?.opening ?? element(this.doc, 'div', 'agent-day-opening');
+    opening.replaceChildren(element(this.doc, 'p', 'agent-day-opening-author', this.nameOf(this.viewer)));
+    if (item.opening?.body) drawChoiceMessage(this.doc, opening, item.opening, item.topic_id, item.root_id);
     const destination = link(this.doc, 'Open in topic ›', item.topic_id, item.root_id);
     destination.onclick = event => {
       if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -265,8 +273,51 @@ export class TeamAgentDay {
     };
     const footer = element(this.doc, 'p', 'agent-day-cover-topic', `In ${item.topic_title} · `);
     footer.append(destination);
-    card.append(footer);
-    return card;
+    opening.append(footer);
+    if (!prior) card.append(opening);
+    const replies = prior?.replies ?? new AgentDayReplies(card, item, this);
+    return { card, opening, replies };
+  }
+
+  // Preserve the position of an existing card when content grows above it.
+  holdOpeningPlace(paint) {
+    const win = this.doc.defaultView;
+    if (win.scrollY === 0) return paint();
+    const anchors = [...this.host.querySelectorAll('.agent-day-opening, [data-agent-day-reply], .agent-day-label')];
+    const visible = anchors.flatMap(node => {
+      const box = node.getBoundingClientRect();
+      return box.height > 0 && box.bottom > 0 && box.top < win.innerHeight ? [{ node, top: box.top }] : [];
+    });
+    paint();
+    const anchor = visible.find(({ node }) => node.isConnected);
+    if (anchor) {
+      const delta = anchor.node.getBoundingClientRect().top - anchor.top;
+      if (Math.abs(delta) >= 1) win.scrollBy({ top: delta, behavior: 'instant' });
+    }
+  }
+
+  scheduleOpeningReading() {
+    if (this.readFrame || !this.current()) return;
+    this.readFrame = this.doc.defaultView.requestAnimationFrame(() => {
+      this.readFrame = 0;
+      if (!this.current() || !this.inside.canRead()) return;
+      for (const { replies } of this.with_you.cards.values()) replies.readShown();
+    });
+  }
+
+  refreshOpeningReplies() {
+    return Promise.all([...this.with_you.cards.values()].map(({ replies }) => replies.load()));
+  }
+
+  containsOpeningReply(id) {
+    return [...this.with_you.cards.values()].some(({ replies }) => replies.rows.has(id));
+  }
+
+  openingReplySurface(card) {
+    const root = card.closest('.agent-day-own-opening')?.dataset.dossier;
+    const row = this.with_you.cards.get(root)?.replies.rows.get(card.dataset.id);
+    if (row?.card !== card) return null;
+    return { card, current: row.current, get item() { return row.item; }, hold: paint => this.holdOpeningPlace(paint) };
   }
 
   sent(topic, receipt, body) {
@@ -290,7 +341,8 @@ export class TeamAgentDay {
     const items = [...sent, ...page.items];
     const shown = items.slice(0, this.with_you.pages * OPENING_PAGE_SIZE);
     const cursor = shown.length < items.length ? [0, -shown.at(-1).seq] : page.next_cursor;
-    this.paintGroup('with_you', { items: shown, count: page.count + sent.length, next_cursor: cursor });
+    this.holdOpeningPlace(() =>
+      this.paintGroup('with_you', { items: shown, count: page.count + sent.length, next_cursor: cursor }));
   }
 
   paintGroup(section, page, append = false) {
@@ -301,7 +353,8 @@ export class TeamAgentDay {
       const prior = group.cards.get(id), key = JSON.stringify(item);
       if (prior?.key === key) { seen.set(id, prior); continue; }
       if (section === 'with_you') {
-        seen.set(id, { card: this.openingCard(item), key });
+        const stable = prior?.replies.opening.topic_id === item.topic_id ? prior : null;
+        seen.set(id, { ...this.openingCard(item, stable), key });
         continue;
       }
       if (item.wait) {
@@ -334,8 +387,9 @@ export class TeamAgentDay {
       seen.set(id, { card, key, drawing });
     }
     let lostFocus = false;
-    for (const [id, old] of group.cards) if (old !== seen.get(id)) {
+    for (const [id, old] of group.cards) if (old.card !== seen.get(id)?.card) {
       lostFocus ||= old.card.contains(this.doc.activeElement);
+      old.replies?.dispose();
       old.card.remove();
     }
     let after = group.items.firstChild;
@@ -512,6 +566,7 @@ export class TeamAgentDay {
     this.openings = emptyOpenings();
     this.sentOpenings.clear();
     for (const group of [this.with_you, this.waiting, this.working]) {
+      for (const { replies } of group.cards.values()) replies?.dispose();
       group.items.replaceChildren();
       group.rows.clear();
       group.cards.clear();
@@ -575,7 +630,8 @@ export class TeamAgentDay {
       const onFirstRead = this.onFirstRead;
       this.onFirstRead = null;
       onFirstRead?.();
-      return true;
+      await this.refreshOpeningReplies();
+      return this.current() && revision === this.revision;
     } catch (error) {
       if (this.current() && revision === this.revision) {
         const code = error?.details?.error?.code ?? error?.code;
@@ -616,6 +672,7 @@ export class TeamAgentDay {
           ...page, through_seq: this.openings.through_seq,
           items: [...this.openings.items, ...page.items],
         });
+        await this.refreshOpeningReplies();
       } else this.paintGroup(section, answer[section], true);
       if (group.more.hidden && this.doc.activeElement === group.more) group.heading.focus();
     } catch {
@@ -641,7 +698,10 @@ export class TeamAgentDay {
 
   dispose() {
     this.doc.defaultView.clearInterval(this.tick);
+    this.readEvents.abort();
+    this.doc.defaultView.cancelAnimationFrame(this.readFrame);
     this.row = null;
+    for (const { replies } of this.with_you.cards.values()) replies.dispose();
     this.composer.unmount(this.composerHost);
     this.side.dispose();
     this.host.remove();
