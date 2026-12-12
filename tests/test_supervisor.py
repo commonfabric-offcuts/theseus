@@ -19,6 +19,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ import threading
 import unittest
 from unittest import mock
 
-from aim_next import authority, effects_runner, supervisor, wake_adapter
+from aim_next import authority, effects_runner, store, supervisor, wake_adapter
 from aim_next.profile import load_profile, write_profile
 from aim_next.runner import RunnerError
 import test_store as core_fixture
@@ -486,6 +487,84 @@ class RealStoreCase(core_fixture.StoreCase):
         except Exception as error:  # an escaped error would end the supervisor: the failure under test
             self.fail("the failure to record escaped: %r" % error)
         self.assertEqual(result["status"], "unrecorded")
+
+    def test_profile_read_distinguishes_database_busy_from_unconfirmed_cleanup(self):
+        open_store = store._connect
+
+        def fail_capabilities(cause):
+            calls = 0
+
+            def connect(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise sqlite3.OperationalError("database is locked") from cause
+                return open_store(*args, **kwargs)
+            return mock.patch.object(store, "_connect", side_effect=connect)
+
+        argv = ["--profile", str(self.profile_path), "--runner-id", "runner", "--routes", "routes"]
+        record_exit, _ = supervisor.core_hooks(str(self.profile_path))
+        for cause, code, exit_status in [
+            (None, "DATABASE_BUSY", 3),
+            (OSError("fixture setup cleanup failed"), "STORE_OPEN_UNCONFIRMED", 2),
+        ]:
+            with self.subTest(code=code):
+                output = io.StringIO()
+                with fail_capabilities(cause) as open_attempts, redirect_stdout(output):
+                    self.assertEqual(effects_runner.main(argv), exit_status)
+                self.assertEqual(open_attempts.call_count, 2)
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["status"], "startup_failed")
+                self.assertEqual(result["reason"], code)
+                self.assertEqual(result["retryable"], cause is None)
+                self.assertEqual(result["cleanup_confirmed"], cause is None)
+                with fail_capabilities(cause):
+                    record = record_exit(os.getpid(), 75)
+                self.assertEqual(record["status"], "unrecorded")
+                self.assertEqual(record["code"], code)
+                self.assertEqual(record.get("retryable", False), cause is None)
+
+    def test_busy_errors_after_committing_an_exit_are_not_retryable(self):
+        open_store = store._connect
+        record_exit, _ = supervisor.core_hooks(str(self.profile_path))
+        for failure in ("commit", "close"):
+            with self.subTest(failure=failure), self.store.runner_guard("fixture") as guard:
+                self.assertEqual(self.store.acquire_runner(guard)["status"], "acquired")
+                connections = []
+
+                class ExitWrite:
+                    def __init__(self, db):
+                        self.db = db
+
+                    def __getattr__(self, name):
+                        return getattr(self.db, name)
+
+                    def commit(self):
+                        self.db.commit()
+                        if failure == "commit":
+                            raise sqlite3.OperationalError("database is locked")
+
+                    def close(self):
+                        if failure == "close":
+                            raise sqlite3.OperationalError("database is locked")
+                        self.db.close()
+
+                def connect(*args, **kwargs):
+                    db, settings = open_store(*args, **kwargs)
+                    if kwargs.get("write"):
+                        connections.append(db)
+                        return ExitWrite(db), settings
+                    return db, settings
+
+                try:
+                    with mock.patch.object(store, "_connect", side_effect=connect):
+                        result = record_exit(os.getpid(), 75)
+                    self.assertEqual(len(connections), 1)
+                    self.assertEqual(self.sql("SELECT state,reason_code FROM runner_state"), [("exited", "lease_lost")])
+                    self.assertEqual(result, {"status": "unrecorded", "code": "RUNNER_STORAGE_ERROR"})
+                finally:
+                    for connection in connections:
+                        connection.close()
 
     def test_guard_wait_does_not_need_a_database_connection(self):
         _, wait_for_guard = supervisor.core_hooks(str(self.profile_path))
