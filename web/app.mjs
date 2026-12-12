@@ -9741,6 +9741,10 @@ async function setParticipation(id, present, at = 0) {
   freshness?.request();
   return receipt;
 }
+function removeAgentFromTopic(actor, entry) {
+  return setPresence('participation.set', { topic_id: entry.topic_id }, 'topic_revision', entry.topic_revision,
+    { actor_id: actor, present: false });
+}
 // participation.set and workspace.member_set check the topic's or outcome's
 // revision, which any message there advances. Each states its result outright
 // (present or not), so a conflict is answered by sending the same change once
@@ -10669,6 +10673,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
   const page = new TeamPage({ personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+    removeAgentTopic: removeAgentFromTopic,
     shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
     openAgentDay: (row, { waiting, opener }) => {
       if (!cards.prepareToLeave()) return;
@@ -10985,6 +10990,20 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     return () => current() && showing.action === action;
   };
   const page = showing.page = new TeamPage({ personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
+    removeAgentTopic: async (actor, entry) => {
+      const panel = participantsPanel;
+      const person = entry.topic_id === topicId && panel?.presentPeople().find(person => person.actor_id === actor);
+      let receipt;
+      if (person) {
+        const changed = await page.topicAgents.roster.change(person, false, { undo: false });
+        receipt = changed ? { status: 'committed' } : { error: { message: panel.error || 'The topic could not be updated.' } };
+      } else receipt = await removeAgentFromTopic(actor, entry);
+      if (receipt?.status === 'committed' && current() && showing.day?.actor === actor) {
+        showing.day.removeJoinedTopic(entry.topic_id);
+        void showing.refresh.afterAction().catch(failed);
+      }
+      return receipt;
+    },
     createAgent: topic.kind === 'conversation' ? null : { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
@@ -11010,7 +11029,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         directory: () => directoryPeople,
         readDirectory: () => refreshDirectory(true),
         color: participantPill,
-        change: (person, present) => current() && participantsPanel?.changeTopic(person, present),
+        change: (person, present, options) => current() && participantsPanel?.changeTopic(person, present, options),
         openWait: wait => {
           const message = wait?.first_message_id;
           const target = message ?? wait?.first;
