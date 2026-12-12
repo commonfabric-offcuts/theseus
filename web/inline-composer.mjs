@@ -173,7 +173,7 @@ export class InlineComposer {
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
       this.sheetHeight.close();
-      this.resetSheetSize();
+      this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
@@ -283,7 +283,7 @@ export class InlineComposer {
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
     this.clearAgentSendReceipt?.();
-    this.resetSheetSize();
+    this.resetSheetHeight({ resetWidth: true });
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
@@ -642,12 +642,10 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
-  resetSheetSize() {
-    this.resetSheetHeight();
-    this.sheet?.style.removeProperty('--pencil-held-width');
-  }
-  resetSheetHeight() {
+  resetSheetHeight({ resetWidth = false } = {}) {
     if (!this.sheet) return;
+    // Opening and closing reset the frame. A height drag only resets height.
+    if (resetWidth || !this.sheet.open) this.sheet.style.removeProperty('--pencil-held-width');
     this.sheetResize?.disconnect();
     if (this.sheetHeightFrame != null) {
       this.root.ownerDocument.defaultView.cancelAnimationFrame(this.sheetHeightFrame);
@@ -694,7 +692,7 @@ export class InlineComposer {
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
     if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
-    this.resetSheetSize();
+    this.resetSheetHeight();
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
