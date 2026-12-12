@@ -83,9 +83,11 @@ try {
     };
     const flash = () => keptRow.evaluate(button => button.getAnimations().some(animation => animation.id === 'kept-row'));
     await keptRow.waitFor();
-    assert.match(await keptRow.getAttribute('aria-label'), /starred, .*not in the feed|starred, not in the feed/);
-    assert.match(await keptRow.locator('.open-dossier-detail').textContent(), /not in the feed/);
-    assert.doesNotMatch(await plain.getAttribute('aria-label'), /not in the feed/);
+    assert.match(await keptRow.getAttribute('aria-label'), /starred, .*closed$/);
+    assert.match(await keptRow.locator('.open-dossier-detail').textContent(), /^closed(?: · |$)/);
+    assert.match(await plain.getAttribute('aria-label'), /, in the feed$/);
+    assert.equal(await keptRow.locator('.open-dossier-mark path').getAttribute('fill'), 'currentColor');
+    assert.equal(await plain.locator('.open-dossier-mark path').getAttribute('fill'), 'none');
     await snap('kept-row');
 
     await keptRow.press('Meta+ArrowRight');

@@ -997,7 +997,7 @@ export class OpenDossiers {
       controls.back.disabled = this.placements.get(id)?.pending === true;
       if (controls.back === focused && controls.back.hidden) restoreFocus = controls.button;
       const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
-        { starInTitle: true, nameFeedState: Boolean(this.hideDossiers) });
+        { starInTitle: true });
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
       if (view === this.rail?.list || this.hideDossiers) {
@@ -1036,7 +1036,7 @@ export class OpenDossiers {
 
   makeRow(id, rail) {
     const item = element(this.doc, 'li');
-    const controls = makeDossierListRow(this.doc, 'button', { folder: rail });
+    const controls = makeDossierListRow(this.doc, 'button', { folder: true });
     controls.button.type = 'button';
     controls.button.dataset.openDossier = id;
     item.append(controls.button);
