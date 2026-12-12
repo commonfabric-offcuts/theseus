@@ -155,7 +155,8 @@ The author can design a public opening with or without addressees. Designed
 text and headings hide resolved @names while the message keeps the submitted
 words and quote positions.
 Fresh drafts start with Design off in the feed and the pencil sheet. In the
-feed, the ✦ button is beside Send on desktop and beside + on a phone. Its
+feed, the ✦ button is immediately before Send at every width, and the phone’s
+recipient and send controls stay on one line. Its
 accessible name is “Design this message.” The pencil sheet shows the labelled
 ✦ Design switch. Both controls match the height of Send, including on touch
 screens. Changes to mentions leave the switch as chosen.
