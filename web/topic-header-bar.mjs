@@ -72,6 +72,7 @@ export class TopicHeaderBar {
     this.attention = null;
     this.coverWaits = [];
     this.pills = new Map();
+    this.rosterMotion = new Set();
     this.moreWidths = new Map();
     this.observedWidth = null;
     this.hasLaidOut = false;
@@ -199,6 +200,17 @@ export class TopicHeaderBar {
       this.layout(width);
     });
     this.resize.observe(this.tray);
+    this.invalidateTypeFit = () => {
+      if (this.phone) return;
+      this.moreWidths.clear();
+      this.heldWidths = null;
+      this.needsLayout = true;
+      this.laidOutSignature = null;
+      this.layoutSoon();
+    };
+    this.typeObserver = new this.win.MutationObserver(this.invalidateTypeFit);
+    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type'] });
+    this.doc.fonts?.addEventListener('loadingdone', this.invalidateTypeFit);
   }
 
   ensurePopup() {
@@ -259,6 +271,7 @@ export class TopicHeaderBar {
   }
 
   mount(active) {
+    this.cancelRosterMotion();
     const focused = this.doc.activeElement;
     const rosterFocus = this.tray.contains(focused);
     const movingFocus = rosterFocus || this.people.contains(focused) || this.tabs.contains(focused);
@@ -583,6 +596,7 @@ export class TopicHeaderBar {
     const arrivals = this.heldWidths ? new Set() : this.pending;
     const previous = new Map(arrivals.size && available > 0 ?
       [...this.chips.children].map(pill => [pill, pill.getBoundingClientRect().left]) : []);
+    if (arrivals.size) this.cancelRosterMotion();
     const order = this.currentOrder(arrivals);
     const pills = order.map(id => this.pills.get(id).chip);
     for (let index = 0; index < pills.length; index++) {
@@ -692,6 +706,7 @@ export class TopicHeaderBar {
     } else if (this.popupPeople?.childElementCount) {
       arrange(this.popupPeople, [], null);
     }
+    this.keepRosterMotionInside();
     this.restoreFocus(focused, folded);
     this.lastFit = fit;
     this.laidOutChips = pills;
@@ -704,20 +719,49 @@ export class TopicHeaderBar {
     }
   }
 
+  cancelRosterMotion() {
+    for (const motion of this.rosterMotion) motion.cancel();
+    this.rosterMotion.clear();
+  }
+
+  keepRosterMotionInside() {
+    if (!this.rosterMotion.size) return;
+    const edge = this.chips.getBoundingClientRect().left;
+    // A running slide stays safe as long as its current box and its settled
+    // layout are inside the row. A refit can move the row or the pill.
+    for (const motion of this.rosterMotion) {
+      const pill = motion.effect.target;
+      if (pill.parentNode === this.chips && pill.getBoundingClientRect().left >= edge) continue;
+      motion.cancel();
+      this.rosterMotion.delete(motion);
+    }
+  }
+
   animate(visible, previous, arrivals) {
     if (!arrivals.size || this.win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const edge = this.phone ? -Infinity : this.chips.getBoundingClientRect().left;
     for (const pill of visible) {
       const was = previous.get(pill);
       const id = this.order.find(id => this.pills.get(id).chip === pill);
-      if (arrivals.has(id)) {
+      const arriving = arrivals.has(id);
+      if (!arriving && was === undefined) continue;
+      const left = arriving && this.phone ? 0 : pill.getBoundingClientRect().left;
+      const distance = arriving ? -10 : was - left;
+      const dx = Math.max(distance, edge - left);
+      const transform = `translateX(${dx}px)`;
+      let motion;
+      if (arriving) {
         pill.classList.add('pill-arrive');
         pill.addEventListener('animationend', () => pill.classList.remove('pill-arrive'), { once: true });
-        pill.animate([{ transform: 'translateX(-10px)', opacity: 0 }, { transform: 'none', opacity: 1 }],
+        motion = pill.animate([{ transform, opacity: 0 }, { transform: 'none', opacity: 1 }],
           { duration: 220, easing: 'ease-out' });
-      } else if (was !== undefined) {
-        const dx = was - pill.getBoundingClientRect().left;
-        if (Math.abs(dx) > .5) pill.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
+      } else if (Math.abs(dx) > .5) {
+        motion = pill.animate([{ transform }, { transform: 'none' }],
           { duration: 260, easing: 'cubic-bezier(.2,0,0,1)' });
+      }
+      if (motion && !this.phone) {
+        this.rosterMotion.add(motion);
+        motion.addEventListener('finish', () => this.rosterMotion.delete(motion), { once: true });
       }
     }
   }
@@ -743,9 +787,12 @@ export class TopicHeaderBar {
     this.desktopQuery.removeEventListener?.('change', this.switchMedia);
     if (!this.bar) return;
     this.win.cancelAnimationFrame(this.frame ?? 0);
+    this.cancelRosterMotion();
     this.stopOutside?.();
     this.pinObserver?.disconnect();
     this.resize.disconnect();
+    this.typeObserver.disconnect();
+    this.doc.fonts?.removeEventListener('loadingdone', this.invalidateTypeFit);
     if (this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();

@@ -458,6 +458,15 @@ dialog.agent-calendar-dialog {
 .agent-card-waiting .team-hold-links { min-height: 1.35rem; }
 .agent-card-gear:focus-visible, .agent-card-all:focus-visible { color: var(--ink); }
 .agent-card-all-sheet { max-width: min(460px, 100%); }
+.agent-setup-topic {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem;
+}
+.agent-setup-topic time { color: var(--muted); font-size: .8rem; }
+.agent-setup-topic button { min-height: 44px; }
+.agent-setup-topics-button { justify-self: start; }
 
 .agent-card-outputs {
   display: grid;
