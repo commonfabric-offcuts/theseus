@@ -2,19 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { stackMenuItems } from '../web/stack-menu-items.mjs';
 import { DossierSetMenu } from '../web/dossier-set-menu.mjs';
+import { messagePaletteParts } from '../web/message-palette.mjs';
 
-test('a dossier menu names Archive, Keep and Trash without changing the action', () => {
-  for (const [below, keepOnArchive, label, keys] of [
-    [false, false, 'Archive', '⌘→'],
-    [false, true, 'Keep in Open dossiers', '⌘→'],
-    [true, true, 'Bring back', ''],
+test('a dossier menu names the action and shows its glyph', () => {
+  for (const [below, keepOnArchive, label, glyph, keys] of [
+    [false, false, 'Archive', 'archive', '⌘→'],
+    [false, true, 'Close · it stays in the Dock', 'close', '⌘→'],
+    [true, true, 'Bring back', 'back', ''],
   ]) {
     const calls = [];
     const { first } = stackMenuItems({ position: true, trash: true, below, keepOnArchive },
       (...args) => calls.push(args));
     const archive = first.find(item => item.key === 'aside');
     const trash = first.find(item => item.key === 'trash');
-    assert.deepEqual([archive.label, archive.keys], [label, keys]);
+    assert.deepEqual([archive.label, archive.glyph, archive.keys], [label, glyph, keys]);
+    const palette = messagePaletteParts(first);
+    assert.ok((glyph === 'close' ? palette.rows : palette.marks).includes(archive));
     assert.deepEqual([trash.label, trash.keys], ['Move to Trash', '⌘⌫']);
     archive.act();
     trash.act();
@@ -22,13 +25,13 @@ test('a dossier menu names Archive, Keep and Trash without changing the action',
   }
 });
 
-test('a topic dossier offers Keep separately from Archive at both layouts', () => {
+test('a topic dossier offers Close separately from Archive at both layouts', () => {
   for (const phone of [false, true]) {
     const calls = [];
     const { first } = stackMenuItems({ position: true, keepDossier: true, phone }, (...args) => calls.push(args));
     const keep = first.find(item => item.key === 'keep-dossier');
     const archive = first.find(item => item.key === 'aside');
-    assert.deepEqual([keep.label, keep.glyph, keep.showLabel], ['Keep in Open dossiers', 'dossier', phone]);
+    assert.deepEqual([keep.label, keep.glyph, keep.showLabel], ['Close', 'close', phone]);
     assert.deepEqual([archive.label, archive.glyph, archive.keys], ['Archive', 'archive', '⌘→']);
     keep.act();
     archive.act();
@@ -37,17 +40,17 @@ test('a topic dossier offers Keep separately from Archive at both layouts', () =
 });
 
 test('a set menu counts the stars read for that set while keeping one archive batch', () => {
-  for (const [stars, label] of [
-    [[false, false, false], 'Archive 3'],
-    [[true, false, false], 'Archive 2, keep 1'],
-    [[true, true, true], 'Keep 3 in Open dossiers'],
+  for (const [stars, label, glyph] of [
+    [[false, false, false], 'Archive 3', 'archive'],
+    [[true, false, false], 'Archive 2, close 1', 'archive'],
+    [[true, true, true], 'Close 3', 'close'],
   ]) {
     const menu = new DossierSetMenu({});
     const calls = [];
     menu.batch = (...args) => calls.push(args);
     menu.show = (_session, items) => {
       const archive = items.find(item => item.key === 'aside');
-      assert.equal(archive.label, label);
+      assert.deepEqual([archive.label, archive.glyph], [label, glyph]);
       assert.equal(items.find(item => item.key === 'trash').label, 'Move 3 to Trash');
       archive.act();
     };

@@ -63,7 +63,7 @@ try {
       body: position ? 'The rehearsal is in the side room.' : 'The rehearsal starts at noon.' });
     const entry = window.panel.locator(`[data-floating-entry][data-id="${arrival}"]`);
     await entry.waitFor({ state: 'attached' });
-    await window.panel.getByText('↩ 1', { exact: true }).waitFor();
+    await window.panel.getByText('1 new', { exact: true }).waitFor();
     pending.set(arrival, { ...window, entry, revision: 1, card: window.panel.locator(`.message-card[data-id="${arrival}"]`) });
   }
   const [initial] = pending.values();
@@ -161,7 +161,7 @@ try {
     await page.screenshot({ path: join(output, label + '-read.png') });
     await title.press('Enter');
     assert.equal(await title.getAttribute('aria-label'), 'Expand message window');
-    assert.equal(await panel.getByText('↩ 1', { exact: true }).count(), 0);
+    assert.equal(await panel.getByText('1 new', { exact: true }).count(), 0);
   }
   await record({ before, order, landings });
   assert.deepEqual(faults, []);

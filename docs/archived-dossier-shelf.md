@@ -8,7 +8,7 @@ Archived follows Links and scrolls with the rail, retaining its Grid and
 List views. On a phone the same shelf appears in Pipeline & pages.
 
 Read Archive candidates through the existing reader-act index. In topics,
-dossiers with one of the reader's stars are kept in Open dossiers, leaving
+dossiers with one of the reader's stars are kept in the Dock, leaving
 the Archived page and its remaining count. Archive reads for Conversation
 keep their star tiers. The cursor carries the tier, key, tie and root
 sequence. Within a visit a just-archived dossier can still go first in its
