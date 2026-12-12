@@ -190,8 +190,33 @@ async function check(device) {
     await sheet.locator('#inline-send:enabled').waitFor();
     await writing.fill(multiple);
     await tellNotice.waitFor();
-    await tellNotice.getByRole('button', { name: 'Tell everyone', exact: true }).click();
-    await tellNotice.waitFor({ state: 'hidden' });
+    const confirm = tellNotice.getByRole('button', { name: 'Tell everyone', exact: true });
+    const unsolicited = [];
+    const observe = request => {
+      if (request.url().endsWith('/api/command') && ['submission.prepare', 'message.send'].includes(request.postDataJSON()?.kind)) {
+        unsolicited.push(request);
+      }
+    };
+    page.on('request', observe);
+    try {
+      await writing.press('Meta+Enter');
+      await tellNotice.waitFor();
+      await who.focus();
+      await page.keyboard.press('Shift+Tab');
+      await confirm.and(page.locator(':focus')).waitFor();
+      await page.keyboard.press('Enter');
+      await tellNotice.waitFor({ state: 'hidden' });
+
+      await writing.fill('@carbon Now tell both people.');
+      await who.click();
+      await sheet.locator('#inline-intent-row [data-intent="whisper"]').click();
+      await sheet.locator('#inline-who-done').click();
+      await writing.fill(multiple);
+      await confirm.waitFor();
+      await confirm.press('Space');
+      await tellNotice.waitFor({ state: 'hidden' });
+      assert.equal(unsolicited.length, 0, 'confirming the audience and the blocked send shortcut do not publish writing');
+    } finally { page.off('request', observe); }
     const [tellPreparation, tellPublication] = await Promise.all([
       command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
     ]);
