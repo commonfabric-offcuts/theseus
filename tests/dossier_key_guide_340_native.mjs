@@ -67,7 +67,7 @@ try {
   const interaction = await readFile('docs/interaction.md', 'utf8');
   assert.match(interaction, /Rows in (?:Open dossiers|the Dock) swipe right too, on either device\. A kept\s+row only flashes/);
   assert.match(interaction, /After clicking or tapping a row in the right\s+rail’s (?:Open dossiers section|Dock), press ⇧↓ on its feed title to select that\s+row and the next/);
-  assert.match(interaction, /⌘Z undoes the last action, including\s+Archive, Trash or a move/);
+  assert.match(interaction, /⌘Z undoes the last action, including Archive,\s+Trash or a move/);
 } finally {
   await browser?.close();
   fixture.stdin.end();

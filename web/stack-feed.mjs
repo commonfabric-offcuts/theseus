@@ -2305,7 +2305,7 @@ export class StackFeed {
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean(found?.head && position && !position.trashed),
-      keepDossier: !reader && this.canKeepDossier(stack),
+      keepDossier: !reader && this.keepArchivedStarred && this.canKeepDossier(stack),
       dockShortcuts: this.dockShortcuts,
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
