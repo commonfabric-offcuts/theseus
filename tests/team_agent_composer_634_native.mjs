@@ -5,11 +5,146 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, selected = ''] = process.argv.slice(2);
+const [output, selected = '', scenario = 'composer'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const results = [];
+
+async function checkOpenings(browser, engine, theme, width) {
+  const name = `${engine}-${width}-${theme}`;
+  const result = { name, errors: [] };
+  results.push(result);
+  const phone = width === 390;
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  let page, resumeReads, resumeFreshReads, resumeRoster;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    const source = await fixture.control({ method: 'name-pill-details', waiting: false });
+    const earlier = await fixture.control({ method: 'agent-day-openings' });
+    page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    page.on('pageerror', error => result.errors.push(error.message));
+    const press = locator => phone ? locator.tap() : locator.click();
+    const keyboard = name === 'chromium-1280-light';
+    const awaitRead = async (promise, label) => {
+      let timeout;
+      try {
+        return await Promise.race([promise, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error(label)), 9000);
+        })]);
+      } finally { clearTimeout(timeout); }
+    };
+    if (keyboard) {
+      const rosterGate = new Promise(resolve => { resumeRoster = resolve; });
+      await page.route('**/api/view', async route => {
+        if (route.request().postDataJSON().name === 'workspace_members') await rosterGate;
+        await route.fallback();
+      });
+    }
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const original = page.locator(`#messages .message-card[data-id="${source}"]`);
+    const card = page.locator('[data-window-agent-card]');
+    const day = page.locator('[data-agent-view=agent-a]');
+    const field = day.getByRole('textbox', { name: 'Message Builder', exact: true });
+    const focusComposer = async (pill, surface) => {
+      if (keyboard && surface === 'feed') {
+        assert.equal(await pill.evaluate(node => node.tabIndex), 0);
+        await pill.press('Enter');
+        resumeRoster();
+        await page.unrouteAll({ behavior: 'wait' });
+      } else await press(pill);
+      await card.getByRole('button', { name: 'Message…', exact: true }).waitFor();
+      await card.getByRole('button', { name: 'Message…', exact: true }).click({ trial: true });
+      await card.screenshot({ path: join(output, `${name}-${surface}-agent-card.png`) });
+      await press(card.getByRole('button', { name: 'Message…', exact: true }));
+      await field.waitFor();
+      assert.equal(await field.evaluate(node => node === document.activeElement), true);
+      await day.getByText('With you · 3', { exact: true }).waitFor();
+      result[surface] = true;
+    };
+    await focusComposer(original.locator('.author-name'), 'feed');
+    if (!phone) {
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
+      await original.locator(':scope > .message-author').hover();
+      await original.getByRole('button', { name: 'Pop out message', exact: true }).click();
+      const floated = page.locator(`.message-window .message-card[data-id="${source}"]`);
+      await focusComposer(floated.locator('.author-name'), 'window');
+    }
+    const group = day.locator('[data-agent-day-section=with_you]');
+    const readyRows = group.locator('[data-dossier]');
+    assert.deepEqual(await readyRows.evaluateAll(rows => rows.map(row => row.dataset.dossier)), earlier.toReversed());
+
+    // Freeze the read answer before a send lands, then let it through only
+    // after the receipt has already rendered its card.
+    let captured = false;
+    const readGate = new Promise(resolve => { resumeReads = resolve; });
+    const freshGate = new Promise(resolve => { resumeFreshReads = resolve; });
+    let sawOldPage, sawFreshPage;
+    const oldPage = new Promise(resolve => { sawOldPage = resolve; });
+    const freshPage = new Promise(resolve => { sawFreshPage = resolve; });
+    await page.route('**/api/view', async route => {
+      const { name, args } = route.request().postDataJSON();
+      if (name !== 'workspace_team_agent_dossiers' || args.section) return route.continue();
+      if (captured) {
+        sawFreshPage();
+        await freshGate;
+        return route.continue();
+      }
+      captured = true;
+      const response = await route.fetch();
+      sawOldPage((await response.json()).with_you?.count);
+      await readGate;
+      await route.fulfill({ response });
+    });
+    await fixture.control({ method: 'agent-day-refresh' });
+    assert.equal(await awaitRead(oldPage, 'The pre-send With you read was not held.'), 3);
+    for (const [index, text] of ['Please check the first decision.', 'Please check the second decision.'].entries()) {
+      const writing = '@agent-b ' + text + '\nA second line for the dossier.';
+      await field.fill(writing);
+      assert.deepEqual(await day.locator('#inline-writing-to .person-pill').allTextContents(), ['Builder', 'Reviewer']);
+      if (index === 0) await page.screenshot({ path: join(output, name + '-recipients.png') });
+      await press(day.getByRole('button', { name: /^Tell/ }));
+      await group.getByText(text, { exact: false }).waitFor();
+      assert.equal(await field.inputValue(), '');
+      assert.equal(await field.evaluate(node => node === document.activeElement), true);
+      assert.equal(await readyRows.count(), 3);
+      assert.match(await readyRows.first().innerText(), new RegExp(text.replace('.', '\\.')));
+      const sent = await fixture.control({ method: 'agent-day-composed', body: writing });
+      assert.equal(sent.length, 1);
+      assert.deepEqual(sent[0].addressees, ['agent-a', 'agent-b']);
+      await group.getByText(`With you · ${4 + index}`, { exact: true }).waitFor();
+      result.sends = index + 1;
+    }
+    resumeReads();
+    await awaitRead(freshPage, 'The agent page did not finish applying the held read.');
+    await group.getByText('With you · 5', { exact: true }).waitFor();
+    assert.match(await readyRows.first().innerText(), /Please check the second decision/);
+    await page.screenshot({ path: join(output, name + '-with-you.png') });
+    resumeFreshReads();
+    await page.unrouteAll({ behavior: 'wait' });
+    await press(group.getByRole('button', { name: '+2 more', exact: true }));
+    await group.getByText('Earlier opening 1', { exact: true }).waitFor();
+    assert.equal(await readyRows.count(), 5);
+    assert.equal(await group.getByRole('link', { name: 'Open in topic ›' }).count(), 5);
+    result.staleReadKeptBothSends = true;
+    assert.deepEqual(result.errors, []);
+    result.passed = true;
+  } catch (error) {
+    result.failure = error.stack;
+    await page?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
+  } finally {
+    resumeReads?.();
+    resumeFreshReads?.();
+    resumeRoster?.();
+    await context.close();
+    child.stdin.end();
+    result.fixtureExit = await fixture.exit;
+  }
+}
 
 async function check(browser, engine, theme, width) {
   const name = `${engine}-${width}-${theme}`;
@@ -140,7 +275,7 @@ try {
     const themes = ['light', 'dark'].filter(theme => !selected || new RegExp(selected).test(`${engine}-${width}-${theme}`));
     if (!themes.length) continue;
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-    try { for (const theme of themes) await check(browser, engine, theme, width); }
+    try { for (const theme of themes) await (scenario === 'dossiers' ? checkOpenings : check)(browser, engine, theme, width); }
     finally { await browser.close(); }
   }
 } finally {

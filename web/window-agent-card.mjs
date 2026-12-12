@@ -107,8 +107,12 @@ export class WindowAgentCard {
     link.type = 'button';
     link.disabled = true;
     link.onclick = () => this.openAgent(this.row);
+    const message = this.message = element(doc, 'button', 'agent-card-wait-link window-agent-message', 'Message…');
+    message.type = 'button';
+    message.disabled = true;
+    message.onclick = () => this.openAgent(this.row, { focusComposer: true });
     const action = this.action = element(doc, 'footer', 'window-agent-action');
-    action.append(link);
+    action.append(link, message);
     panel.append(title, status, waitHost, queue, outputs, action);
     this.entry = { waitHost, waitFallback: link };
 
@@ -149,6 +153,7 @@ export class WindowAgentCard {
       this.paintStatus();
       this.paintQueue();
       this.link.disabled = false;
+      this.message.disabled = !row.enabled;
       status.removeAttribute('role');
       const cardViews = this.cardViews ??= await loadTeamCardViews(shell, () => this.current());
       if (!this.current()) return false;
@@ -276,6 +281,7 @@ export class WindowAgentCard {
     if (!this.current()) { this.close(false); return; }
     this.anchor().setAttribute('aria-expanded', 'true');
     if (!this.waits) return;
+    const messageFocused = this.doc.activeElement === this.message;
     this.waits.paint({
       current: () => this.current(),
       waitSummary: agent => topicAgentWaitSummary(this.detail, this.waiting(agent), this.detailAt, this.waitingAt?.()),
@@ -283,6 +289,9 @@ export class WindowAgentCard {
       reload: () => this.refresh.afterAction(),
       topicAgents: { ...this.topicAgents, openAgent: (row, options) => this.openAgent(row, options) },
     }, this.row, this.entry);
+    const actions = this.entry.waitLink?.parentElement ?? this.action;
+    if (this.message.parentElement !== actions) actions.append(this.message);
+    if (messageFocused && this.doc.activeElement !== this.message) this.message.focus({ preventScroll: true });
     this.schedulePlacement();
   }
 
