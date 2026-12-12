@@ -660,6 +660,14 @@ export class MessageWindows {
     return this.list.querySelector(`[data-cover-window-source="${this.win.CSS.escape(id)}"]`);
   }
 
+  openDossierWindow(root, { opener = null } = {}) {
+    if (!this.current() || !this.desktop.matches) return null;
+    const existing = this.windows.get(coverKey(root)) ?? this.windows.get(dossierKey(root));
+    if (existing) { this.raiseCover(existing, true); return existing; }
+    const sheet = this.findCover(root);
+    return sheet ? this.openCover(sheet, { opener }) : this.openLoadedDossier(root, { opener });
+  }
+
   // Feed reconciliation keeps a reference in the old slot. The sheet it
   // paints is the same node the window is holding.
   coverSlot(sheet, { rootId, section, name, cover }) {
