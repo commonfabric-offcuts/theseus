@@ -123,6 +123,16 @@ try {
       assert.deepEqual(await geometry(), before);
       await page.screenshot({ path: join(output, variant + '-failed.png') });
 
+      await panel.getByRole('button', { name: 'Close (Esc)', exact: true }).click();
+      await panel.waitFor({ state: 'detached' });
+      await card.hover();
+      await pop.click();
+      await words.hover();
+      await bar.waitFor();
+      assert.equal(await status.count(), 0, 'reopening does not announce the previous error');
+      assert.equal((await panel.boundingBox()).height, windowBefore.height);
+      assert.equal(await header.getAttribute('aria-disabled'), 'false');
+
       const request = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'message.refresh');
       await header.click();
       await showWaiting();
@@ -156,7 +166,7 @@ try {
       await actions.locator('.message-window-update[title="Ask for update"]').waitFor();
       assert.equal(await bar.getAttribute('title'), 'Ask for update');
       assert.deepEqual(pageErrors, []);
-      console.log(`OK ${variant}: both controls, stable width, durable pending, transport retry and update receipt`);
+      console.log(`OK ${variant}: both controls, stable width, durable pending, reopen, transport retry and update receipt`);
     } finally {
       await context.close();
     }

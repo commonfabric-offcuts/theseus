@@ -167,12 +167,16 @@ function activity(doc, target, context, existing = null) {
     return existing;
   }
   let drawn = null, windowTimer;
+  // A new window starts without the prior notice. The request keeps its retry data.
+  let priorError = inWindow ? request.state().error : '';
   const host = doc.createElement('span');
   host.className = isCover ? 'cover-refresh' : inWindow ? 'message-window-update-control' : 'message-update';
   host.dataset.coverRefresh = request.key;
   const draw = () => {
     const state = request.state();
-    const { refresh, pending, busy, error } = state;
+    const { refresh, pending, busy, error: requestError } = state;
+    if (!requestError) priorError = '';
+    const error = requestError === priorError ? '' : requestError;
     const windowState = inWindow ? windowUpdateState(state, context.nameOf, context.writer, target.type) : null;
     const legacy = pending && Boolean(refresh.request_message_id), open = legacy ? '. Open the request' : '';
     if (inWindow || !isCover) {

@@ -199,19 +199,33 @@ test('894 a refused update removes the window dots and announces the refusal', a
   }); }));
   f.doc.defaultView.clearTimeout = () => {};
   const message = { id: 'message', author_id: 'writer', author_kind: 'agent', revision: 1 };
-  const windowStatus = f.doc.createElement('div');
-  const control = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus });
-  f.root.append(control, windowStatus);
-  const send = control.querySelector('.message-window-update').onclick({ stopPropagation() {} });
-  const waiting = control.querySelector('.item-waiting');
+  const open = () => {
+    const windowStatus = f.doc.createElement('div');
+    const control = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus });
+    f.root.replaceChildren(control, windowStatus);
+    return { control, windowStatus, ask: () => control.querySelector('.message-window-update').onclick({ stopPropagation() {} }) };
+  };
+  const refusal = 'The writer is unavailable.';
+  const first = open();
+  const send = first.ask();
+  const waiting = first.control.querySelector('.item-waiting');
   assert.equal(waiting.getAttribute('role'), 'status');
   assert.equal(waiting.getAttribute('aria-label'), 'Asked writer to update this message');
-  giveReceipt('The writer is unavailable.');
+  giveReceipt(refusal);
   await send;
-  assert.equal(control.querySelector('.item-waiting'), null);
-  assert.equal(control.querySelector('.message-window-update').getAttribute('aria-disabled'), 'false');
-  assert.equal(windowStatus.textContent,
-    "Couldn't ask for an update: The writer is unavailable.");
+  assert.equal(first.control.querySelector('.item-waiting'), null);
+  assert.equal(first.control.querySelector('.message-window-update').getAttribute('aria-disabled'), 'false');
+  assert.equal(first.windowStatus.textContent, `Couldn't ask for an update: ${refusal}`);
+  assert.equal(f.storage.size, 0);
+
+  f.root.replaceChildren();
+  const reopened = open();
+  assert.equal(reopened.windowStatus.textContent, '', 'reopening does not announce the earlier refusal');
+  const retry = reopened.ask();
+  giveReceipt(refusal);
+  await retry;
+  assert.equal(reopened.windowStatus.textContent, `Couldn't ask for an update: ${refusal}`, 'a fresh refusal is announced');
+  assert.notEqual(f.sent[0].operation_id, f.sent[1].operation_id);
 });
 
 test('894 a legacy pending update keeps its link in the window header', t => {
