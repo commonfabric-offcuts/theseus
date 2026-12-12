@@ -55,7 +55,7 @@ async function checkOpenings(browser, engine, theme, width) {
         assert.equal(await pill.evaluate(node => node.tabIndex), 0);
         await pill.press('Enter');
         resumeRoster();
-        await page.unroute('**/api/view');
+        await page.unrouteAll({ behavior: 'wait' });
       } else await press(pill);
       await card.getByRole('button', { name: 'Message…', exact: true }).waitFor();
       await card.getByRole('button', { name: 'Message…', exact: true }).click({ trial: true });
@@ -125,7 +125,7 @@ async function checkOpenings(browser, engine, theme, width) {
     assert.match(await readyRows.first().innerText(), /Please check the second decision/);
     await page.screenshot({ path: join(output, name + '-with-you.png') });
     resumeFreshReads();
-    await page.unroute('**/api/view');
+    await page.unrouteAll({ behavior: 'wait' });
     await press(group.getByRole('button', { name: '+2 more', exact: true }));
     await group.getByText('Earlier opening 1', { exact: true }).waitFor();
     assert.equal(await readyRows.count(), 5);
