@@ -157,6 +157,17 @@ def window_speed_values(sample):
     return tuple(round(value) for value in values)
 
 
+TEAM_ROUTES = ("workspace_team", "workspace_team_agent_dossiers")
+
+
+def team_speed_values(sample):
+    routes = sample.get("teamViews")
+    if (not isinstance(routes, dict) or set(routes) != set(TEAM_ROUTES)
+            or any(not _finite_mark(value) for value in routes.values())):
+        raise ValueError("The speed run did not produce both Team timings")
+    return tuple(routes[route] for route in TEAM_ROUTES)
+
+
 def steps(report):
     if report.get("repetitions") != speed_checks.REPEATS or not report.get("version"):
         raise ValueError("The speed report did not complete its fixed comparison")
@@ -167,9 +178,24 @@ def steps(report):
     if (any(fixture.get(key, 0) < expected for key, expected in required.items())
             or (fixture.get("large_messages"), fixture.get("medium_messages")) != (6235, 1458)):
         raise ValueError("The speed report used an undersized fixture")
+    team = report.get("team_fixture")
+    if not isinstance(team, dict) or set(team) != {"base", "candidate"}:
+        raise ValueError("The speed report did not bind both Team archives")
+    shapes = []
+    for side in ("base", "candidate"):
+        archive = team[side]
+        if (not isinstance(archive, dict) or archive.get("agents") != 12
+                or archive.get("waits_per_agent") != 12 or archive.get("journal") != "delete"
+                or archive.get("topic") != "team-scale-current"
+                or type(archive.get("bytes")) is not int or archive["bytes"] < 1_000_000_000
+                or type(archive.get("messages")) is not int or archive["messages"] <= fixture["messages"]):
+            raise ValueError("The %s speed report used an incomplete Team archive" % side)
+        shapes.append(archive["messages"])
+    if shapes[0] != shapes[1]:
+        raise ValueError("The Team archive histories do not match")
     measured = {}
     for side in ("base", "candidate"):
-        values = [sample_values(sample) + window_speed_values(sample) for sample in report[side]]
+        values = [sample_values(sample) + window_speed_values(sample) + team_speed_values(sample) for sample in report[side]]
         if len(values) != speed_checks.REPEATS:
             raise ValueError("The %s speed samples are incomplete" % side)
         measured[side] = {"name": speed_checks.STEP, "passed": True,

@@ -2,6 +2,35 @@ import assert from 'node:assert/strict';
 
 const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 
+export async function sampleTeamReads(server, fixture) {
+  const routes = {
+    workspace_team: { workspace_id: 'w', card_locations: true, directory_count: true, workspace_waits: true },
+    workspace_team_agent_dossiers: { workspace_id: 'w', topic_id: fixture.topic, actor_id: 'worker' },
+  };
+  const samples = {};
+  for (const [name, args] of Object.entries(routes)) {
+    const body = JSON.stringify({ name, args });
+    const headers = { Authorization: 'Bearer ' + server.token, 'Content-Type': 'application/json', Origin: server.origin };
+    const start = performance.now();
+    const response = await fetch(server.origin + '/api/view', { method: 'POST', headers, body });
+    const answer = await response.json();
+    const elapsed = performance.now() - start;
+    assert.equal(response.status, 200, JSON.stringify(answer.error));
+    assert.equal(answer.error, undefined);
+    assert.equal(answer.instance_id, server.instance);
+    assert.equal(answer.workspace_id, 'w');
+    if (name === 'workspace_team') {
+      assert.equal(answer.items.filter(row => row.kind !== 'person').length, fixture.agents);
+    } else {
+      assert.equal(answer.actor_id, 'worker');
+      assert.equal(answer.topic_id, fixture.topic);
+      assert.equal(answer.waiting.wait_counts.questions, fixture.waits_per_agent);
+    }
+    samples[name] = Math.round(elapsed * 100) / 100;
+  }
+  return samples;
+}
+
 export function instrument({ instance, actor, delayed }) {
   delayed ??= sessionStorage.getItem('release-speed-delay-editor') === '1';
   localStorage.setItem('aim-next.outline-open.' + JSON.stringify([instance, actor]), JSON.stringify({ every: true, marks: {} }));
