@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, json, os, shutil, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -73,8 +73,27 @@ def require_free_group_gate(observed):
     if observed.get('release_merge_pending'):
         raise RuntimeError('Confirm the admitted group merge before another landing can merge')
 
+def require_deploy_resources(receipt):
+    # Apply the installed guard's backup destination, estimate and hard floor without running its cleanup.
+    instance = Path(deploy_config.instance).resolve(strict=True)
+    backups = instance / 'backups'
+    if backups.is_symlink():
+        raise ValueError('The backup directory must not be a symlink')
+    volume = backups if backups.is_dir() else instance
+    backup_space = deployment.backup_space
+    estimate = backup_space.expected_bytes(deployment.backup_database(deploy_config), volume)
+    free = shutil.disk_usage(volume).free
+    minimum = backup_space.MINIMUM + 1_500_000_000
+    save(receipt, {'free': free, 'estimated_backup_bytes': estimate, 'projected_free': free - estimate,
+                   'deploy_floor': backup_space.MINIMUM, 'premerge_floor': minimum})
+    if free - estimate < minimum:
+        raise RuntimeError(f'Projected free bytes after backup: {free - estimate:,}. '
+                           f'Landing needs {minimum:,} before merging, including 1.5 GB above the deploy floor.')
+    deployment.release_check.chrome_path()
+
 def before_merge(attempt):
     global pair_offer_message, group_offer
+    require_deploy_resources('DEPLOY-RESOURCES-PREMERGE.json')
     receipt = 'ITEM-STAGE-PREMERGE.json' if attempt == 1 else 'ITEM-STAGE-PRERETRY.json'
     observed = item(receipt)
     if GROUP_ORDINARY:
@@ -264,10 +283,16 @@ try:
     (OUT/'PRE-MERGE-MESSAGE.txt').write_text(TITLE+'\n\n'+(OUT/'MERGE-BODY.txt').read_text())
     pre=group_resume_merge or git('commit-tree',TREE,'-p',BASE,'-p',SOURCE,'-F',str(OUT/'PRE-MERGE-MESSAGE.txt')).strip()
     save('PRE-MERGE.json',{'candidate':pre,'tree':TREE,'parents':[BASE,SOURCE],'message':str(OUT/'PRE-MERGE-MESSAGE.txt')})
+    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
+    group = None
     if GROUP_ORDINARY:
         group_carries = git('show', '-s', '--format=%P', SOURCE).split()
-        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
-        releases.shipped_group(run(releases.log_argv(WT, BASE, pre)), pre, SOURCE, ITEMS, group_logs)
+        group = (SOURCE, group_carries, ITEMS)
+    items, _ = deployment.shipped_between(deploy_config, BASE, pre, group=group)
+    if items != ITEMS:
+        raise RuntimeError(f'Prospective merge ships Pipeline items {items}. Landing expects {ITEMS}.')
+    if not group_resume_merge:
+        require_deploy_resources('DEPLOY-RESOURCES-PREFLIGHT.json')
     if '--record-landing-path' in sys.argv and not REUSE_COMBINE and not GROUP_ORDINARY:
         reading = subprocess.run([sys.executable, '-I', '-B', str(KIT/'landing_path_reading.py'),
                                   'record', PIECE, pre, '--repo', str(WT),
@@ -277,7 +302,6 @@ try:
                                            'stdout':reading.stdout,'stderr':reading.stderr})
         if reading.returncode:
             print('LANDING PATH', reading.stderr.strip(), flush=True)
-    run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false','fetch','--no-tags',str(WT),pre])
     if KIND == 'judged-first':
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
         judgment = train.on_commit(github, REPO, JUDGMENT, SOURCE, 'the audited pull request head')
@@ -373,6 +397,7 @@ try:
         merge=pr['mergeCommit']['oid']
     log = run(releases.log_argv(WT, BASE, merge))
     if GROUP_ORDINARY:
+        group_logs = [run(releases.log_argv(WT, BASE, carry, topo_order=True)) for carry in group_carries]
         items, _ = releases.shipped_group(log, merge, SOURCE, ITEMS, group_logs)
     else:
         items, _ = releases.shipped(log)
