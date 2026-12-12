@@ -1946,12 +1946,13 @@ a.cover-wait-source:hover{text-decoration:underline}
 }
 /* The card and the chips share the current surface, including read and hover tints. */
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
-  >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.message-card-tools,.message-card-reply),
+  >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
+       .message-card-tools,.message-card-reply),
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)>.message-emoji>:is(.emoji-chip,.emoji-add){
   background-color:var(--message-card-surface)
 }
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
-  >.reaction-first:not([aria-disabled=true],:disabled){opacity:1}
+  >:is(.reaction-first:not([aria-disabled=true],:disabled),[data-thumb-chip][aria-busy=true]){opacity:1}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
 [data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}

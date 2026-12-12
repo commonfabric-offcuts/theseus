@@ -22,7 +22,7 @@ async function inspectRow(card) {
     const row = element.querySelector(':scope > .message-reactions');
     const style = getComputedStyle(row);
     const controls = [...row.querySelectorAll(
-      ':scope > :is(.reaction-first,.reaction-count,.reaction-choice,.message-card-tools,.message-card-reply), ' +
+      ':scope > :is(.reaction-first,.reaction-count,.reaction-choice,.reaction-pending,.message-card-tools,.message-card-reply), ' +
       ':scope > .message-emoji > :is(.emoji-add,.emoji-chip)',
     )].filter(control => control.getClientRects().length);
     const cardPaint = getComputedStyle(element);
@@ -49,6 +49,45 @@ async function inspectRow(card) {
       }),
     };
   });
+}
+
+
+async function checkPendingThumb(page, scroller, row, variant) {
+  const thumb = row.locator('[data-thumb-chip]');
+  const status = row.locator('.reaction-pending');
+  for (const pressed of [true, false]) {
+    let release;
+    const wait = new Promise(resolve => { release = resolve; });
+    let saving;
+    const hold = route => {
+      const request = route.request();
+      if (request.method() !== 'POST' || request.postDataJSON()?.kind !== 'message.thumb') return route.continue();
+      saving = wait.then(() => route.continue());
+      return saving;
+    };
+    await page.route('**/api/command', hold);
+    try {
+      await thumb.tap();
+      await status.waitFor();
+      const wording = pressed ? 'Saving' : 'Removing';
+      assert.match(await status.textContent(), new RegExp(wording));
+      assert.equal(await thumb.getAttribute('aria-busy'), 'true');
+      const paint = await inspectRow(scroller);
+      const pending = paint.controls.find(control => control.name === 'reaction-pending');
+      const pendingThumb = paint.controls.find(control => /^reaction-(first|count)(?: |$)/.test(control.name));
+      await row.screenshot({ path: join(output, variant + '-' + wording.toLowerCase() + '.png') });
+      assert.equal(paint.rowFill, transparent);
+      assert.equal(pending.fill, paint.surface, variant + ' ' + wording + ' status');
+      assert.equal(pendingThumb.fill, paint.surface, variant + ' ' + wording + ' thumb');
+      assert.equal(pendingThumb.opacity, '1', variant + ' ' + wording + ' thumb opacity');
+    } finally {
+      release();
+      await saving;
+      await page.unroute('**/api/command', hold);
+    }
+    await status.waitFor({ state: 'hidden' });
+    await thumb.and(page.locator(`[aria-pressed="${pressed}"]`)).waitFor();
+  }
 }
 
 try {
@@ -110,6 +149,7 @@ try {
       }
       const row = scroller.locator(':scope > .message-reactions');
       await row.screenshot({ path: join(output, variant + '-sticky.png') });
+      if (phone && look === 'paper' && colorScheme === 'light') await checkPendingThumb(page, scroller, row, variant);
 
       let windowSurface = null;
       if (!phone) {
