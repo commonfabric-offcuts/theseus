@@ -209,6 +209,45 @@ try {
       addressees: [facts.actor], intent: 'tell', reply_without_quote: 'A later follow-up on the decision.' });
     await stack(third).waitFor();
     assert.equal((await position(third)).below, false);
+    const lost = await ask('lost-response');
+    const lostBefore = await position(lost);
+    const repairs = [];
+    await page.route('**/api/view', async route => {
+      const request = route.request().postDataJSON();
+      if (request.name === 'operation') repairs.push(request.args.operation_id);
+      return route.fallback();
+    });
+    let expectedOperation, answerSeen;
+    await page.route('**/api/command', async route => {
+      const request = route.request().postDataJSON();
+      if (request.kind !== 'message.choose' || request.target.message_id !== lost) return route.fallback();
+      expectedOperation = request.operation_id;
+      try {
+        const response = await route.fetch();
+        const result = must(await response.json());
+        // The live Read paints the answer while the original response remains held.
+        answerSeen = await page.waitForFunction(id => Boolean(document.querySelector(
+          `#messages [data-id="${CSS.escape(id)}"]`)), result.choice.reply_id, { timeout: 8000 }).then(() => true);
+      } catch (error) {
+        done.errors.push(error.message);
+      } finally {
+        await route.abort('failed');
+      }
+    });
+    await visit();
+    await press(choice(lost, 0));
+    await undo.waitFor({ timeout: 16000 });
+    assert.equal(answerSeen, true);
+    assert.deepEqual(repairs, [expectedOperation]);
+    assert.equal(done.commands.filter(command => command.kind === 'message.choose' && command.target.message_id === lost).length, 1);
+    const lostPosition = await position(lost);
+    await press(undo);
+    await stack(lost).waitFor();
+    assert.equal((await position(lost)).order_key, lostBefore.order_key);
+    const kept = await view('topic_messages', { topic_id: topic, message_ids: [lostPosition.aside_done.reply_id] });
+    assert.equal(kept.items[0].body, label);
+    done.reconciledLostResponse = true;
+
     for (const ordinal of [1, 2]) {
       const plain = await ask('ordinary-' + ordinal);
       await visit();

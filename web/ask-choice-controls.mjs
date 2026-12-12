@@ -1,4 +1,4 @@
-import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
+import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
@@ -47,7 +47,8 @@ export class AskChoices {
       state = row.can_reply_after_edit ? { notice: state.notice, anchor: state.anchor } : null;
       if (state) this.states.set(keyOf(row), state);
     }
-    const confirmed = row.answer?.reply_id && !this.removed(row.answer.reply_id);
+    const replyId = row.answer?.reply_id;
+    const confirmed = replyId && !this.removed(replyId) ? replyId : null;
     const stale = this.staleStates.get(keyOf(row));
     if (stale && (row.stale_generation > stale.generation || stale.done && !this.staleState(row))) {
       if (stale.replyId && this.reopenFocus?.key === keyOf(row)) this.reopenFocus.approved = true;
@@ -58,10 +59,15 @@ export class AskChoices {
         state.confirmedDuringHold = true;
         return;
       }
+      const matchesChoice = confirmed && state.request && row.revision === state.request.expected.message_revision &&
+        row.answer.ordinal === state.request.args.ordinal;
+      if (matchesChoice && state.reconcileArchive) {
+        void state.reconcileArchive(confirmed);
+        return;
+      }
       if (confirmed && state.busy) {
-        state.confirmedReply = row.answer.reply_id;
-        if (state.feedback?.origin && row.revision === state.request.expected.message_revision &&
-            row.answer.ordinal === state.feedback.selection) return;
+        state.confirmedReply = confirmed;
+        if (matchesChoice && (state.feedback?.origin || state.archive)) return;
       }
       if (!confirmed && row.can_reply_after_edit && state.busy) state.edited = true;
       finishAnswerFeedback(state.feedback, 'clear');
@@ -74,6 +80,13 @@ export class AskChoices {
       if (state.reply !== id) continue;
       this.states.delete(key);
       if (this.current()) state.changed();
+    }
+  }
+  async readChoiceReceipt(request) {
+    try {
+      return await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' });
+    } catch {
+      return null;
     }
   }
   async choose(row, ordinal, changed, group, answered, committed) {
@@ -123,17 +136,42 @@ export class AskChoices {
       try { receipt = await this.api.command(request); }
       catch (error) { failure = error; receipt = attemptOf(error)?.details; }
     }
+    // A refused retry can leave the result of the earlier attempt unknown.
+    const recoverable = pending.archive && (!receipt?.operation_id || failure && unconfirmed(failure) ||
+      uncertain && !receipt.recorded);
+    if (recoverable && current()) {
+      const saved = await this.readChoiceReceipt(request);
+      if (savedChoice(saved, request, row)) receipt = saved;
+    }
     if (!current()) {
       if (this.state(row) === pending) this.states.delete(key);
       finishAnswerFeedback(pending.feedback, 'clear');
       return;
     }
     const reply = savedChoice(receipt, request, row);
-    const accepted = reply && !this.removed(reply);
+    const accepted = reply && !this.removed(reply) && (!pending.confirmedReply || pending.confirmedReply === reply);
     if (accepted) recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
-    const confirmChoice = () => {
-      committed?.(receipt);
-      if (receipt.result.archived) pending.archive?.(receipt.result);
+    const confirmChoice = (saved = receipt) => {
+      committed?.(saved);
+      if (saved.result.archived) pending.archive?.(saved.result);
+    };
+    const keepUncertain = () => {
+      const state = { request, archive: pending.archive, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback };
+      if (recoverable) state.reconcileArchive = async seen => {
+        if (state.reconciling || !current()) return;
+        state.reconciling = true;
+        const saved = await this.readChoiceReceipt(request);
+        state.reconciling = false;
+        if (!current() || this.state(row) !== state || savedChoice(saved, request, row) !== seen || this.removed(seen)) return;
+        recordAnswerForWaitCount(pending.feedback, seen, saved.result.reply_commit_seq);
+        this.states.delete(key);
+        finishAnswerFeedback(pending.feedback, 'clear');
+        confirmChoice(saved);
+        changed();
+        this.refresh(row.ask_id);
+        answered?.(saved);
+      };
+      this.states.set(key, state);
     };
     const afterPaint = accepted && answered ? () => {
       if (this.current() && !this.removed(reply)) return answered(receipt);
@@ -170,7 +208,10 @@ export class AskChoices {
       finishAnswerFeedback(pending.feedback, 'saved', confirmedReply);
       changed();
       await pending.feedback?.shown;
-      if (this.state(row) === confirmed) this.states.delete(key);
+      if (this.state(row) === confirmed) {
+        if (recoverable) keepUncertain();
+        else this.states.delete(key);
+      }
       finishAnswerFeedback(pending.feedback, 'clear');
       if (current()) { changed(); this.refresh(row.ask_id); }
       return;
@@ -190,7 +231,7 @@ export class AskChoices {
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
       // may already have committed, so keep its exact command for the retry.
-      this.states.set(key, { request, archive: pending.archive, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback });
+      keepUncertain();
       finishAnswerFeedback(pending.feedback, 'uncertain');
     }
     if (accepted) {
@@ -200,7 +241,8 @@ export class AskChoices {
     if (current()) {
       // The confirming read may already have drawn the result during the
       // hold. Retire the local choice and complete that paint just once.
-      const settledDuringHold = this.state(row) === saved && saved?.confirmedDuringHold;
+      const settledDuringHold = this.state(row) === saved && saved &&
+        (saved.confirmedDuringHold || confirmedReply === reply);
       if (settledDuringHold) {
         this.states.delete(key);
         finishAnswerFeedback(pending.feedback, 'clear');
@@ -300,13 +342,8 @@ export class AskChoices {
     const pending = { request, archive: previous.archive, busy: true, anchor, feedback: previous.feedback };
     this.states.set(key, pending);
     changed();
-    let receipt;
     const pinned = () => samePin(request.expected.authority, this.authority());
-    try {
-      if (pinned()) receipt = await this.api.view('operation', { operation_id: request.operation_id }, { readClass: 'foreground' });
-    } catch {
-      // Keep the original operation available for another check.
-    }
+    const receipt = pinned() ? await this.readChoiceReceipt(request) : null;
     if (this.state(row) !== pending) return;
     const exact = this.current() && pinned() && exactOperation(receipt, request);
     const unknown = exact && receipt.status === 'unknown' && receipt.recorded === false && Object.keys(receipt).length === 4;
