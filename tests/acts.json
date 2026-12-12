@@ -18845,17 +18845,31 @@
   },
   {
    "item": 127,
-   "act": "Who began a stack is titled in full on its head row, so a name cut short on a phone can still be read",
+   "act": "The head row keeps the complete author name in its text",
    "break": [
     [
      "web/reply-stacks.mjs",
-     " who.title = who.textContent;",
-     ""
+     "else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');",
+     "else detailText(who, original ? nameOf(stack.head.author_id).slice(0, 4) : 'First message not shown');"
     ]
    ],
    "check": {
-    "native": "card-marks",
-    "case": "head rows at 1280px light"
+    "node": "tests/ui_card_details_1264.test.mjs"
+   },
+   "supersedes": {
+    "item": 127,
+    "act": "Who began a stack is titled in full on its head row, so a name cut short on a phone can still be read",
+    "break": [
+     [
+      "web/reply-stacks.mjs",
+      " who.title = who.textContent;",
+      ""
+     ]
+    ],
+    "check": {
+     "native": "card-marks",
+     "case": "head rows at 1280px light"
+    }
    }
   },
   {
