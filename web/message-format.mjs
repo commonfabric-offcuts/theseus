@@ -30,7 +30,9 @@ import { interactiveHTML } from './interactive-html.mjs';
 // after them, so a boundary before a character is just after the one before.
 // runs: [textIndex, messageIndex] where a run of verbatim characters starts.
 class Mapped {
-  constructor(text, runs, left) { this.text = text; this.runs = runs; this.left = left; }
+  constructor(text, runs, left, omissions) {
+    this.text = text; this.runs = runs; this.left = left; this.omissions = omissions;
+  }
 
   // A message's body as lines without the CR of a CR LF.
   static of(body, notebook = false) {
@@ -64,7 +66,7 @@ class Mapped {
       }
       text += part.text;
     }
-    return new Mapped(text, runs.length ? runs : [[0, parts[0].left]], parts[0].left);
+    return new Mapped(text, runs.length ? runs : [[0, parts[0].left]], parts[0].left, parts[0].omissions);
   }
 
   // The run holding character k.
@@ -77,15 +79,23 @@ class Mapped {
   pos(k) { const [t, s] = this.runs[this.run(k)]; return s + k - t; }
   // Where the boundary before character k falls in the message.
   at(k) { return k <= 0 ? this.left : this.pos(Math.min(k, this.text.length) - 1) + 1; }
+  // Starting after a concealed @name skips it. Ending at that boundary stays before it.
+  start(k) {
+    if (this.omissions && k < this.text.length) {
+      const next = this.pos(k);
+      if (this.omissions.has(next)) return next;
+    }
+    return this.at(k);
+  }
   end() { return this.at(this.text.length); }
 
   slice(a, b = this.text.length) {
     a = Math.max(0, Math.min(a, this.text.length)); b = Math.max(a, Math.min(b, this.text.length));
-    const left = this.at(a);
-    if (a === b) return new Mapped('', [[0, left]], left);
+    const left = this.start(a);
+    if (a === b) return new Mapped('', [[0, left]], left, this.omissions);
     const runs = [[0, this.pos(a)]];
     for (let r = this.run(a) + 1; r < this.runs.length && this.runs[r][0] < b; r++) runs.push([this.runs[r][0] - a, this.runs[r][1]]);
-    return new Mapped(this.text.slice(a, b), runs, left);
+    return new Mapped(this.text.slice(a, b), runs, left, this.omissions);
   }
 
   trim() {
@@ -164,7 +174,7 @@ export function sourcePosition(node, offset, end = false, includeDelimiters = tr
       const edge = outerEdge(node, offset <= 0 ? 'start' : 'end');
       if (edge !== null) return edge;
     }
-    if (span.words) return span.words.at(offset);
+    if (span.words) return end ? span.words.at(offset) : span.words.start(offset);
     return offset <= 0 ? span.start : offset >= length || end ? span.end : span.start;
   }
   if (span?.link) return linkPosition(node, span, offset, node.childNodes.length, end);
@@ -214,7 +224,7 @@ function linesOf(m, meter) {
   tick(meter, text.length + 1);
   for (let s = 0; ;) {
     const e = text.indexOf('\n', s), end = e < 0 ? text.length : e;
-    lines.push({ text: text.slice(s, end), s, e: end, start: m.at(s), end: m.at(end) });
+    lines.push({ text: text.slice(s, end), s, e: end, start: m.start(s), end: m.at(end) });
     if (e < 0) return lines;
     s = e + 1;
   }
@@ -661,7 +671,7 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
   coverFragmentControls, renderLink = linkNode } = {}) {
   const text = m.text, n = text.length;
   spans ??= readInlineSpans(m, { partial, meter, coverFragmentControls });
-  const element = (tag, className, start, end) => { const node = doc.createElement(tag); if (className) node.className = className; return placed(node, { start: m.at(start), end: m.at(end) }); };
+  const element = (tag, className, start, end) => { const node = doc.createElement(tag); if (className) node.className = className; return placed(node, { start: m.start(start), end: m.at(end) }); };
   const textNode = words => placed(doc.createTextNode(words.text), { words });
   const unplaced = node => { SOURCE.delete(node); for (const child of node.childNodes ?? []) unplaced(child); return node; };
   // Code's words as CommonMark gives them: line ends as spaces, and one space
@@ -670,7 +680,7 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     const words = text.slice(a, b).replace(/\n/g, ' ');
     if (words.length >= 2 && words[0] === ' ' && words.at(-1) === ' ' && /[^ ]/.test(words)) { a++; b--; }
     const kept = m.slice(a, b);
-    return new Mapped(kept.text.replace(/\n/g, ' '), kept.runs, kept.left);
+    return new Mapped(kept.text.replace(/\n/g, ' '), kept.runs, kept.left, kept.omissions);
   };
   // What from..to holds at its top, in order, each with its node.
   const held = (from, to) => {
@@ -697,10 +707,10 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
     // A bare address or id shows its own words.
-    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true }));
+    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.start(start), end: m.at(end), link: true }));
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
-    const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true });
+    const placeLink = node => placed(node, { start: m.start(start), end: m.at(end), link: true, atomic: true });
     const a = link.fragment === undefined ? renderLink(doc, text.slice(...inner), link, placeLink)
       : placeLink(coverFragmentControls.get(m.at(start)));
     a.textContent = '';
@@ -1034,8 +1044,31 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
 // Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
-export function formatDesignedWords(text, { doc, partial = false }) {
-  const blocks = parseBlocks(text, { partial });
+export function formatDesignedWords(text, { doc, partial = false, concealed = [] }) {
+  const source = Mapped.of(String(text ?? ''));
+  let visible = source;
+  if (concealed.length) {
+    // Link destinations are addresses; only their authored labels are words.
+    const links = readInlineSpans(source, { partial }).flatMap(span => {
+      if (span.kind !== 'link') return [];
+      return span.inner ? [[span.inner[1], span.end]] : [[span.start, span.end]];
+    });
+    let link = 0;
+    concealed = concealed.filter(([start, end]) => {
+      while (links[link]?.[1] <= start) link++;
+      return !links[link] || end <= links[link][0];
+    });
+    source.omissions = new Set(concealed.filter(([, end]) => end < source.text.length).map(([, end]) => source.pos(end)));
+    const parts = [];
+    let from = 0;
+    for (const [start, end] of concealed) {
+      if (from < start) parts.push(source.slice(from, start));
+      from = end;
+    }
+    if (from < source.text.length) parts.push(source.slice(from));
+    visible = parts.length ? Mapped.join(parts) : Mapped.of('');
+  }
+  const blocks = blocksOf(visible, partial, 0);
   const prose = [], links = [];
   for (const [index, block] of blocks.entries()) {
     const cut = partial && index === blocks.length - 1;
@@ -1072,7 +1105,7 @@ export function formatDesignedWords(text, { doc, partial = false }) {
     }
     show(words.text.length, cut);
   }
-  return { prose, links };
+  return { prose, links, body: visible.text, concealed: concealed.length > 0 };
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.

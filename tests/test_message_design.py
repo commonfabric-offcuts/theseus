@@ -58,11 +58,10 @@ class MessageDesignTest(ReaderCase):
             with self.subTest(statement=statement), self.assertRaises(sqlite3.IntegrityError):
                 self.sql(statement, (message,))
 
-    def test_refuses_replies_agent_only_posts_other_authors_and_bad_records(self):
+    def test_refuses_replies_other_authors_and_bad_records(self):
         opening = self.opening["id"]
         count = self.sql("SELECT count(*) FROM messages")[0][0]
         self.rejected(self.post(design=BROADSHEET, reply_to=opening), "INVALID_ARGUMENT")
-        self.rejected(self.post(design=BROADSHEET, addressees=["agent-a"]), "INVALID_ARGUMENT")
         self.assertEqual(self.sql("SELECT count(*) FROM messages")[0][0], count)
         for wrong in (dict(BROADSHEET, face="anton"), dict(BROADSHEET, loudness=True),
                       dict(BROADSHEET, seed=2**53), dict(BROADSHEET, palette={"ground": "#0000"})):
@@ -72,13 +71,19 @@ class MessageDesignTest(ReaderCase):
         self.rejected(self.redesign(message, BROADSHEET, 1, "other-reader"), "FORBIDDEN")
         reply = self.committed(self.post(reply_to=message))["message_id"]
         self.rejected(self.redesign(reply, BROADSHEET, 0), "INVALID_ARGUMENT")
-        plain = self.committed(self.post(addressees=["agent-a"]))["message_id"]
-        self.rejected(self.redesign(plain, BROADSHEET, 0), "INVALID_ARGUMENT")
+
+    def test_public_openings_can_take_a_design_without_human_recipients(self):
+        for names, intent in (([], None), (["agent-a"], "tell")):
+            with self.subTest(names=names):
+                message = self.committed(self.post(design=BROADSHEET, addressees=names, intent=intent))["message_id"]
+                self.assertEqual(self.item(message, "other-reader")["design"], BROADSHEET)
+                plain = self.committed(self.post(addressees=names, intent=intent))["message_id"]
+                self.assertEqual(self.committed(self.redesign(plain, BROADSHEET, 0))["design_revision"], 1)
 
     def test_durable_send_records_the_frozen_design_once(self):
         self.committed(self.command("draft.save", {
             "source_ref": {"kind": "topic", "id": "t1"}, "topic_id": "t1", "generation": "generation",
-            "body": "Cover story", "intent": "tell", "addressees": ["other-reader"],
+            "body": "Cover story", "addressees": [],
         }, {"draft_id": "story"}, {"draft_revision": 0}))
         self.committed(self.command("submission.prepare", {
             "draft_id": "story", "submission_id": "story-send", "send_operation_id": "send-story",

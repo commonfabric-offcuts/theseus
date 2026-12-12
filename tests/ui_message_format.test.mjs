@@ -13,6 +13,7 @@ import { nameTopicsWith, openLinksWith, wordNodes } from '../web/links.mjs';
 import { routeHref } from '../web/topic-navigation.mjs';
 import { CardScroll } from '../web/card-scroll.mjs';
 import { assertPassagePresentation } from './item_758_oracle.mjs';
+import { designMentionRanges } from '../web/at-names.mjs';
 
 // A document whose elements hold child nodes and know their parent, as the browser's do.
 class Text {
@@ -74,6 +75,30 @@ test('designed cards keep multiline Markdown spans around URL-only lines', () =>
     assert.deepEqual(links.map(link => link.href), [standalone]);
     assert.deepEqual(prose.flatMap(node => texts(byTag(node, tag))), [expected]);
   }
+});
+
+test('designed words conceal resolved names without changing quote boundaries', () => {
+  const body = '@Cynthia, KAPUT.\r\n@worker: 🌱 Before @cynthia after @unknown.';
+  const names = [{ id: 'person-c', name: 'Cynthia' }, { id: 'worker' }];
+  const ranges = designMentionRanges(body.replace(/\r\n/g, '\n'), names);
+  const { prose, body: visible } = format.formatDesignedWords(body, { doc, concealed: ranges });
+  assert.equal(visible, 'KAPUT.\n🌱 Before after @unknown.');
+  assert.equal(prose.map(node => node.textContent).join(''), visible);
+  const nodes = prose.flatMap(node => walk(node)).filter(node => node.nodeType === 3);
+  for (const words of ['KAPUT', 'after', '@unknown']) {
+    const node = nodes.find(node => node.data.includes(words));
+    const from = node.data.indexOf(words);
+    const start = format.sourcePosition(node, from);
+    const end = format.sourcePosition(node, from + words.length, true);
+    assert.equal(start, body.lastIndexOf(words));
+    assert.equal(body.slice(start, end), words);
+  }
+  assert.deepEqual(designMentionRanges('A@worker.example /@worker =@worker @shared @Cynthiaé',
+    [...names, { id: 'a', name: 'Shared' }, { id: 'b', name: 'Shared' }]), []);
+  const link = '[For @Cynthia](https://example.com/?@worker)';
+  const drawn = format.formatDesignedWords(link, { doc, concealed: designMentionRanges(link, names) });
+  assert.equal(drawn.links[0].href, 'https://example.com/?@worker');
+  assert.equal(drawn.links[0].title, 'For');
 });
 
 test('78 table Light keeps exact Markdown row spans and copies rendered cells', () => {
