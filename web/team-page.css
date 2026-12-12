@@ -1133,6 +1133,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   margin: 0 calc(-1 * var(--main-inline-padding)) 1rem;
   padding-inline: var(--main-inline-padding);
 }
+.topic-header-bar:not([data-phone]) { column-gap: 16px; }
 :is(.topic-header-bar, .topic-header-pin-edge, .topic-header-roster)[hidden] { display: none; }
 .topic-header-bar::after {
   position: absolute;
@@ -1267,6 +1268,14 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   width: 100%;
   min-width: 0;
   gap: 6px;
+}
+/* The desktop fit measures the flex gap. The older participant row adds
+   its own margins for display: contents, which this row no longer uses. */
+.topic-header-bar .topic-header-roster .participants > .chips {
+  justify-content: safe flex-end;
+}
+.topic-header-bar .topic-header-roster .participants > .chips > :not(:first-child) {
+  margin-inline-start: 0;
 }
 .topic-header-roster .person-pill,
 .topic-header-roster .topic-header-more { margin: 0; }

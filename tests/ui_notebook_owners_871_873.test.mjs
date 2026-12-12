@@ -76,6 +76,7 @@ test('871 actual composer pop, close and confirmed send preserve docked page, sc
   // This prototype-only adapter supplies the constructor's Message mode and queued dialog close.
   const close=f.dialog.close;f.dialog.close=()=>{close();queueMicrotask(()=>f.dialog.listeners.close?.());};
   const composer={kind:'message',finishSend:InlineComposer.prototype.finishSend,sheet:f.dialog,root:f.doc.getElementById('inline-composer'),field,bar:{fit(){},fold(){},holdSend:()=>false},naming:{sheet:{open:false}},
+    resetSheetHeight(){},trackSheetHeight(){}, // Native pencil tests cover the layout observer.
     editor:{draft:{body:'Message',addressees:[],attachments:[],whisper:false},context:{kind:'new'},localVersion:1,clientCycleId:'cycle',edit(){}},
     admits:()=>true,state:()=>({sendDisabled:false}),names:()=>[],kindOf:()=>null,callbacks:{send:async()=>({status:'confirmed'})},notice(error){throw error;}};
   InlineComposer.prototype.pop.call(composer);assert.equal(f.dialog.open,true,'pencil opens existing New message');

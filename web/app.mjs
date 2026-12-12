@@ -2894,8 +2894,14 @@ function afterRecordArrival(saved) {
 function watchListAnchor() {
   anchorWatch?.stop();
   const list = $('messages'), main = $('main'), observed = new Set();
+  let observedFrame = 0;
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    // A deliberate action or a visible Feed can already have settled this layout.
+    if (observedFrame) {
+      cancelAnimationFrame(observedFrame);
+      observedFrame = 0;
+    }
     writingPlaceScrolled();
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
@@ -2906,7 +2912,16 @@ function watchListAnchor() {
     settleWritingPlace();
     paintNewBelow();
   };
-  const sizes = new ResizeObserver(settle);
+  const observedLayout = () => {
+    if (!topicAgents) return settle();
+    // While Feed is hidden, roster and rail paints can produce several
+    // observer rounds together. Give the arrival controls one pass per frame.
+    if (!observedFrame) observedFrame = requestAnimationFrame(() => {
+      observedFrame = 0;
+      settle();
+    });
+  };
+  const sizes = new ResizeObserver(observedLayout);
   const observe = () => {
     const wanted = new Set(anchorHold?.arrivalOwners?.keys() ?? []);
     for (const node of observed) if (!wanted.has(node)) { sizes.unobserve(node); observed.delete(node); }
@@ -2914,7 +2929,7 @@ function watchListAnchor() {
   };
   // A mutation alone says nothing about position. Focus styling and the
   // arrival paint itself can produce records without changing geometry.
-  const mutations = new MutationObserver(settle);
+  const mutations = new MutationObserver(observedLayout);
   mutations.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   const scrolled = event => {
     if (anchorDepth) return;
@@ -2962,6 +2977,7 @@ function watchListAnchor() {
     roomy?.(); roomy = null;
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
+    if (observedFrame) cancelAnimationFrame(observedFrame);
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -7868,7 +7884,7 @@ async function resumeSession(result) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
 }
-let textDisplayPreferences = null, messageChanges = null;
+let textDisplayPreferences = null, messageChanges = null, newPersonMarker = null;
 const displayRules = () => textDisplayPreferences?.enabled ?? [];
 
 function toggleMessageChanges(id, revision) {
@@ -8017,7 +8033,8 @@ async function initialize() {
     open: openDestination, current: () => !retired && shell.page === thisRun });
   let displayStorage;
   try { displayStorage = window.localStorage; } catch { /* device preferences stay in memory */ }
-  if (bootstrap.actor_kind === 'human') finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage);
+  newPersonMarker = bootstrap.actor_kind === 'human'
+    ? finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage) : null;
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();
@@ -9511,7 +9528,7 @@ function runTopicMenuAction(current, key, opener) {
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
