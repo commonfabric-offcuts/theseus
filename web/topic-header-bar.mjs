@@ -596,8 +596,7 @@ export class TopicHeaderBar {
     const arrivals = this.heldWidths ? new Set() : this.pending;
     const previous = new Map(arrivals.size && available > 0 ?
       [...this.chips.children].map(pill => [pill, pill.getBoundingClientRect().left]) : []);
-    // A new fit changes the space an earlier slide was allowed to use.
-    this.cancelRosterMotion();
+    if (arrivals.size) this.cancelRosterMotion();
     const order = this.currentOrder(arrivals);
     const pills = order.map(id => this.pills.get(id).chip);
     for (let index = 0; index < pills.length; index++) {
@@ -707,6 +706,7 @@ export class TopicHeaderBar {
     } else if (this.popupPeople?.childElementCount) {
       arrange(this.popupPeople, [], null);
     }
+    this.keepRosterMotionInside();
     this.restoreFocus(focused, folded);
     this.lastFit = fit;
     this.laidOutChips = pills;
@@ -722,6 +722,19 @@ export class TopicHeaderBar {
   cancelRosterMotion() {
     for (const motion of this.rosterMotion) motion.cancel();
     this.rosterMotion.clear();
+  }
+
+  keepRosterMotionInside() {
+    if (!this.rosterMotion.size) return;
+    const edge = this.chips.getBoundingClientRect().left;
+    // A running slide stays safe as long as its current box and its settled
+    // layout are inside the row. A refit can move the row or the pill.
+    for (const motion of this.rosterMotion) {
+      const pill = motion.effect.target;
+      if (pill.parentNode === this.chips && pill.getBoundingClientRect().left >= edge) continue;
+      motion.cancel();
+      this.rosterMotion.delete(motion);
+    }
   }
 
   animate(visible, previous, arrivals) {
