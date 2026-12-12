@@ -7,11 +7,12 @@
   :is(dialog.composer-home[open]:not(.notebook-mode), dialog.composer-home:not([open]):not(.notebook-mode), dialog#reader[open] #reader-composer, .card-reply-composer) :is(textarea, input){font-size:1rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) :is(.plus-button, .taller-field, .card-reply-close){width:2.5rem;min-width:2.5rem;height:2.5rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) .compose-actions>.compose-send{height:2.5rem;padding:0 1rem;font-size:.9rem}
+  .card-reply-composer .compose-actions>.compose-send{height:2.75rem}
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) .compose-actions>.compose-send>[aria-hidden=true]{display:none}
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer>:is(.plus-button, .sheet-close),
   dialog.composer-home:not([open]):not(.notebook-mode) #inline-composer>:is(.plus-button, .sheet-close){width:2.5rem;min-width:2.5rem;height:2.5rem}
   dialog.composer-home:not(.notebook-mode){
-    --pencil-action-height:2.5rem;
+    --pencil-action-height:2.75rem;
     --pencil-action-padding:0 1.1rem;
     --pencil-action-font-size:.9rem
   }
@@ -33,6 +34,73 @@
       "who who to status act act" "review review review review review review"
       "notice notice notice notice notice notice" "panel panel panel panel panel panel"
       "strip strip strip strip strip strip" "plus field field field field field"}
+  /* In the feed, give the chip its space before spending any on the To line. */
+  #new-message-sheet:not([open]):not(.notebook-mode) #inline-composer:not([data-agent-day-composer]) {
+    grid-template-columns:var(--plus-width,1.75rem) minmax(0,max-content) minmax(0,1fr) repeat(3,max-content);
+    grid-template-areas:"kinds kinds kinds kinds kinds kinds"
+      "who who to status design send" "review review review review review review"
+      "notice notice notice notice notice notice" "retry retry retry retry retry retry"
+      "save-detail save-detail save-detail save-detail save-detail save-detail"
+      "panel panel panel panel panel panel" "strip strip strip strip strip strip" "plus field field field field field"
+      "design-preview design-preview design-preview design-preview design-preview design-preview"
+      "design-options design-options design-options design-options design-options design-options";
+    column-gap:.25rem;
+
+    & .who-chip {
+      display:block;
+      padding-inline-end:1.25rem;
+    }
+    & .who-chip::before {
+      position:absolute;
+      inset-inline-end:.5rem;
+      inset-block-start:50%;
+    }
+    & #inline-writing-to {
+      container:composer-audience / inline-size;
+      min-width:0;
+    }
+    & .save-status {inline-size:calc(.45rem + 2px)}
+    & .save-status > :is([data-save=saved],[data-save=saving]) {
+      max-width:calc(.45rem + 2px);
+      animation:none;
+    }
+    & .save-status > .save-time {display:none}
+    /* A local-only copy or a problem still shows its words on a line of its own. */
+    & .save-status:has(>#inline-save-state:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
+      display:contents;
+      &::before {
+        content:"";
+        grid-area:status;
+        inline-size:.45rem;
+        block-size:.45rem;
+        border-radius:50%;
+        background:var(--muted);
+      }
+      &:has(>[data-save=attention])::before {background:var(--warn)}
+      & > #inline-save-state {
+        grid-area:save-detail;
+        white-space:normal;
+      }
+      & > #inline-save-state::before {content:none}
+    }
+    & #inline-design-mobile {grid-area:design-preview}
+    & #inline-design-options {grid-area:design-options}
+    & .compose-actions {display:contents}
+    & #inline-design {grid-area:design;margin-inline-end:.25rem}
+    & #inline-send {grid-area:send}
+    & #inline-taller-field {
+      grid-area:field;
+      grid-column:send;
+      align-self:end;
+      justify-self:end;
+    }
+    &[data-compose=writing]:is([data-full-field],:has(textarea.noting))>.field-box {
+      padding-inline-end:3rem;
+    }
+  }
+  @container composer-audience (inline-size < 6ch) {
+    .to-note-words {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  }
   /* A short sheet can put a resize handle on the header's row. Keep its buttons reachable. */
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer .compose-actions>button{
     position:relative;z-index:7

@@ -157,8 +157,6 @@ export class InlineComposer {
         preview: document.querySelector('#inline-design-preview'),
         sheet: this.sheet,
       });
-      this.designPhone = this.root.ownerDocument.defaultView.matchMedia('(max-width: 760px)');
-      this.designPhone.addEventListener('change', this.placeDesignToggle);
     }
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
@@ -302,7 +300,6 @@ export class InlineComposer {
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
     this.dossier?.dispose();
-    this.designPhone?.removeEventListener('change', this.placeDesignToggle);
     this.designPicker?.dispose();
     this.sheetHeight?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
@@ -928,16 +925,6 @@ export class InlineComposer {
         choiceOf(draft, names, this.kindOf).choice === 'whisper') return null;
     return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
   }
-  placeDesignToggle = () => {
-    const toggle = this.$('design');
-    if (!this.popped && this.designPhone.matches) {
-      const plus = this.$('plus-button');
-      if (plus.nextElementSibling !== toggle) plus.after(toggle);
-    } else {
-      const send = this.$('send');
-      if (send.previousElementSibling !== toggle) send.before(toggle);
-    }
-  };
   paintDesign(names, readOnly, draft) {
     const recipients = this.designRecipients(names, draft);
     if (recipients === null) {
@@ -945,7 +932,6 @@ export class InlineComposer {
       return;
     }
     const { editor } = this;
-    this.placeDesignToggle();
     const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,

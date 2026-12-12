@@ -239,7 +239,9 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   if (to) { const words = toWords(shownNames, place);
     const label = asker && state.choice === 'tell' ? `Answering ${asker}'s question`
       : asker && state.choice === 'ask' ? `Asking ${asker} back · the question stays open` : words;
-    if (to.textContent !== label) to.textContent = label;
+    if (to.firstElementChild?.className !== 'to-note-words' || to.textContent !== label) {
+      to.replaceChildren(node('span', label, 'to-note-words'));
+    }
     to.hidden = false;
   }
   if (chip) {

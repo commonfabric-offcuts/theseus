@@ -141,11 +141,12 @@ try {
       const sendBox = await send.boundingBox();
       assert.ok(Math.abs(toggleBox.width - toggleBox.height) <= .5, 'Design is square');
       assert.ok(Math.abs(toggleBox.height - sendBox.height) <= .5, 'Design matches the Send height');
-      const neighbor = phone ? await plus.boundingBox() : sendBox;
-      assert.ok(Math.abs(toggleBox.y + toggleBox.height / 2 - neighbor.y - neighbor.height / 2) < 1,
-        'Design shares the existing tool row');
-      const gap = phone ? toggleBox.x - neighbor.x - neighbor.width : neighbor.x - toggleBox.x - toggleBox.width;
-      assert.ok(gap >= 0 && gap <= 12, 'Design is beside the relevant tool');
+      assert.ok(Math.abs(toggleBox.y + toggleBox.height / 2 - sendBox.y - sendBox.height / 2) < 1,
+        'Design shares the Send row');
+      const gap = sendBox.x - toggleBox.x - toggleBox.width;
+      assert.ok(gap >= 0 && gap <= 12, 'Design is immediately before Send');
+      const plusBox = await plus.boundingBox();
+      assert.ok(plusBox.y > toggleBox.y + toggleBox.height - 1, 'the attachment control starts the writing row');
       if (!phone) {
         await send.focus();
         await page.keyboard.press('Shift+Tab');
