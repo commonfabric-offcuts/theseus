@@ -11,7 +11,7 @@ from .contract import Refusal, _revision
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .message_edit import current_words, is_held, words_at
-from .ordinary_landing import _build_actor, audit_decision, audit_messages, independent_auditors
+from .ordinary_landing import _build_actor, audit_decision, audit_messages, independent_auditors, piece_build_lanes
 from .piece_freeze import AUDIT_FREEZE
 from .queue_wake import _record, _save
 from .releases import release_workspace_id
@@ -341,7 +341,7 @@ class AuditHandoffs:
         snapshot = {"body": body, "intent": "ask", "addressees": [recipient], "attachments": [], "quotes": []}
         self._publish(db, HEALTH_ACTOR, operation, topic["id"], snapshot, topic=topic)
         if entering:
-            self._leave(db, HEALTH_ACTOR, dict(piece, seq=piece["entry_seq"]), "passed", now)
+            self._leave(db, HEALTH_ACTOR, dict(piece, seq=piece["entry_seq"], piece_id=piece["id"]), "passed", now)
             self._enter(db, HEALTH_ACTOR, piece, stage, number, piece["size"], now)
             db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
             self._bump(db, workspace["id"], piece["id"])
@@ -385,9 +385,11 @@ class AuditHandoffs:
                 if window["open"]:
                     held[identity] = revision
                 continue
-            owner = coordinator if freeze["judged"] else self._clock_state(db, identity)["lane"] or freeze["by"]
+            clock_state = self._clock_state(db, identity)
+            owner = coordinator if freeze["judged"] else clock_state["lane"] or freeze["by"]
             author = coordinator if freeze["judged"] else freeze["by"]
-            independent = independent_auditors(holders, freeze["by"], build_recipient)
+            independent = independent_auditors(holders, freeze["by"], build_recipient,
+                                               lane=piece_build_lanes(clock_state))
             # The author of a judged handoff may be the coordinator instead of the freezer.
             recipients = [actor for actor in independent if actor != author]
             recipient = next(iter(recipients), None)

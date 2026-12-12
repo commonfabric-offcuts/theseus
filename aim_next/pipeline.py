@@ -433,6 +433,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             if live_ship is not None:
                 builder_wake.record_ship(db, workspace_id, release, ship_builds)
                 prediction_miss.record_release(self, db, workspace_id, release)
+            if ships and release["items"]:
+                self._sync_blocked_pieces_in_workspace(db, workspace_id, now=release["recorded_ms"])
             from .source_item_covers import notify
             for number in release["items"] if ships else ():
                 notify(self, db, workspace_id, number, release_subjects=True)
@@ -775,6 +777,8 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             # open: combine needs releases on, and configure keeps them on while one is).
             self._fact(db, workspace["id"], "ships", _now_ms(), actor, {"on": settings["ships_in_releases"]})
             self._settle(db, workspace["id"])
+        if settings["enabled"] and (shipping_changed or not bool(current and current["enabled"])):
+            self._sync_blocked_pieces_in_workspace(db, workspace["id"])
         self._event(db, workspace["id"], None, "configured", actor, {"before": before, "after": dict(settings, section_words=words)})
         version = self._bump(db, workspace["id"], "configured", release_subjects=shipping_changed)
         return {"workspace_id": workspace["id"], "pipeline_revision": version, "enabled": settings["enabled"]}, [
@@ -954,6 +958,10 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
             before["hands_on"] = self._item_hands_on(db, workspace["id"], item["number"])
             self._set_item_hands_on(db, workspace["id"], item["number"], args["hands_on"])
             after["hands_on"] = args["hands_on"]
+        if "needs" in args:
+            piece = self._open_piece_of(db, workspace["id"], item["number"])
+            if piece is not None:
+                self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
         self._event(db, workspace["id"], item["number"], "edited", actor, {"before": before, "after": after})
         version = self._bump(db, workspace["id"], item["number"])
         return {"workspace_id": workspace["id"], "number": item["number"], "pipeline_revision": version}, []
@@ -1241,6 +1249,9 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         """Closes an open entry, saying who left it and how."""
         self._entry_write(db, entry["workspace_id"], "UPDATE pipeline_stage_entries SET left_ms=?,left_outcome=?,left_note=?,left_by=? WHERE seq=?",
                           (ms, outcome, note, actor, entry["seq"]))
+        if entry["stage_id"] == "build":
+            piece_id = entry["piece_id"] if "piece_id" in entry.keys() else entry["id"]
+            self._clear_return_offer(db, self._clock_state(db, piece_id)["lane"], piece_id)
         if entry["stage_id"] == "review":
             self._record_audit_review_departure(db, entry)
 
@@ -1723,6 +1734,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         self._leave(db, actor, entry, "done", ms, _text(args.get("note", ""), "note", required=False, limit=1024))
         self._fact(db, workspace["id"], "finish", ms, actor, {"piece": piece["id"]})
         self._settle(db, workspace["id"])
+        self._sync_blocked_pieces_in_workspace(db, workspace["id"], now=ms)
         db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "pipeline_revision": version}, []

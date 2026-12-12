@@ -55,6 +55,7 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
                    if SAFE_ID.fullmatch(workspace) else "aim-next piece with --take-next and --clock FILE")
         seat = f"Lane {lane} is free." if lane is not None and SAFE_ID.fullmatch(lane) else "Your lane is free."
         event = (f"Theseus verified Release {wake['release']}." if wake["kind"] == "ship"
+                 else "Theseus stepped aside a blocked Build piece." if wake.get("reason") == "blocked"
                  else "Theseus recorded the freeze handoff.")
         why = f"{event} {seat}"
         task = (f"Read the current Next order in {name}. Take the first eligible item with {command}, "
@@ -72,7 +73,8 @@ def builder_notice(wake, announced_seq, deliveries=None, *, lane=None):
         if lane is not None and SAFE_ID.fullmatch(lane):
             why += f" Your seat is in lane {lane}."
     else:
-        why = "Theseus woke this builder after its previous turn ended and the lane had work to continue."
+        why = ("A blocker cleared on your bound Build piece." if wake.get("reason") == "unblocked"
+               else "Theseus woke this builder after its previous turn ended and the lane had work to continue.")
     if not next_item:
         task = "Continue the interrupted work using your bound inbox."
     if wake["item"] is not None:

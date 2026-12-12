@@ -276,6 +276,8 @@ class RetirementUndo(RetirementHandoff):
                 self._set_linked_wait(db, recipient, ask, True, by=owner, notify_writer=False)
             self._restore_retirement_wait(db, source['wait'], said=bool(source['wait']['said']), replace=True)
             restored_signals.setdefault(topic, set()).add(recipient)
+        for topic_id in sorted(readable | restored_signals.keys()):
+            self._sync_blocked_pieces_in_topic(db, topic_id)
         return readable, restored_signals
 
     def _restore_retired_deliveries(self, db, retirement, now):

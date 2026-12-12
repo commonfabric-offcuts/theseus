@@ -1105,6 +1105,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 self._change(db, "actor", member, "waiting", topic["id"], topic_version)
                 if question is not None:
                     self._question_changed(db, actor, question, topic_version)
+                self._sync_blocked_pieces_in_topic(db, topic["id"])
         version = db.execute("SELECT version FROM workspaces WHERE id=?", (workspace["id"],)).fetchone()[0]
         self._outcome_change(db, workspace["id"], version)
         self._change(db, "actor", member, "workspace", workspace["id"], version)

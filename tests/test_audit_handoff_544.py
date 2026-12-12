@@ -97,7 +97,15 @@ class AuditHandoffCase(PipelineCase):
         self.committed(self.command("agent_roles.set", {"roles": ["audit", "build"]}, {"actor_id": actor},
                                     {"role_revision": 0}, actor="tony"))
 
+    def gate_review(self):
+        # Keep Review check-gated so exact verdicts do not auto-advance (item 887)
+        # and the stale-verdict cover-wait fallback is exercised directly.
+        self.stages(dict(stage_id="build", name="Build"),
+                    dict(stage_id="review", name="Review", rounds="together", gate={"checks": ["review-gate"]}),
+                    dict(stage_id="wait", name="Wait to combine"))
+
     def test_shared_audit_routes_to_primary_and_reads_the_newest_other_verdict(self):
+        self.gate_review()
         self.add_auditor()
         self.freeze()
         self.handoff()
@@ -409,6 +417,7 @@ class AuditHandoffCase(PipelineCase):
         self.assertEqual(self.cover_words(), "Keep this day note.")
 
     def test_only_current_round_and_head_can_raise_a_stale_verdict_wait(self):
+        self.gate_review()
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS)
@@ -422,6 +431,9 @@ class AuditHandoffCase(PipelineCase):
         self.tick(1)
         self.assertIn("act on the Audit approval", self.cover_words())
         self.assertEqual(self.item(self.number)["stage"]["stage_id"], "review")
+        self.stages(dict(stage_id="build", name="Build"),
+                    dict(stage_id="review", name="Review", rounds="together"),
+                    dict(stage_id="wait", name="Wait to combine"))
         self.committed(self.command("pipeline.stage_enter", {
             "stage_id": "wait", "left_outcome": "approved",
         }, {"piece_id": self.piece}, actor="agent-a"))
@@ -429,6 +441,7 @@ class AuditHandoffCase(PipelineCase):
         self.assertNotIn("Audit handoffs:", self.cover_words())
 
     def test_hold_left_in_review_raises_a_wait(self):
+        self.gate_review()
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS)
@@ -437,6 +450,7 @@ class AuditHandoffCase(PipelineCase):
         self.assertIn("act on the Audit hold", self.cover_words())
 
     def test_irrelevant_edits_do_not_hide_or_restart_an_exact_verdict(self):
+        self.gate_review()
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS)

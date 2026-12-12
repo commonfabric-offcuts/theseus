@@ -274,6 +274,7 @@ class Reactions:
         # A thumb given reads the message; one taken back reads and clears nothing.
         now = max(_now_ms(), message["edited_ms"] or 0) if renew else _now_ms()
         version, settled, cleared = self._react(db, actor, message, "thumb", value, current + 1, now, thumbed)
+        self._sync_blocked_piece_for_message(db, message["id"], now=now)
         if value == 'yes':
             self._record_answer_receipt(db, actor, message, 'thumb', current + 1, value)
         # A thumb reads/answers the message, leaving the person's fold choice

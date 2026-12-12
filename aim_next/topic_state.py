@@ -213,6 +213,7 @@ class TopicState:
                 raise Refusal("INVALID_ARGUMENT", "Archived is true or false")
             db.execute("UPDATE topics SET archived=? WHERE id=?", (int(args["archived"]), topic["id"]))
             db.execute("UPDATE topic_waiting SET archived=? WHERE topic_id=?", (int(args["archived"]), topic["id"]))
+            self._sync_blocked_pieces_in_topic(db, topic["id"])
         if args.keys() & {"state", "note", "waiting_on"}:
             state = args.get("state", topic["state"])
             if state not in STATES:

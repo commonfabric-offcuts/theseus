@@ -57,6 +57,7 @@ class Withdrawal:
                 self._topic_ask_answered(db, topic, member, ask)
                 self._sync_linked_attention(db, topic, member)
         version = self._touch_topic(db, topic)
+        self._sync_blocked_piece_for_message(db, ask["id"], now=value["at_ms"])
         for reader in self._message_readers(db, ask, actor):
             self._change(db, "actor", reader, "withdrawal", ask["id"], 1)
         for member in members:
