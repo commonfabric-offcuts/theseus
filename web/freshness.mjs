@@ -381,3 +381,82 @@ export class Freshness {
     }
   }
 }
+
+export function memoryStarVersions(items) {
+  const stars = new Map();
+  let statusAll = false;
+  for (const item of items ?? []) {
+    if (!item || typeof item.resource_id !== 'string' || !item.resource_id) continue;
+    if (item.resource_kind === 'memory_star' && integer(item.version) && item.version > 0) {
+      stars.set(item.resource_id, Math.max(stars.get(item.resource_id) ?? 0, item.version));
+    } else if (item.resource_kind === 'workspace') {
+      statusAll = true;
+    }
+  }
+  if (statusAll) stars.statusAll = true;
+  return stars;
+}
+
+export const hasActorPageSignals = stars =>
+  stars === null || Boolean(stars && (stars.size || stars.statusAll));
+
+export class ActorStarChanges {
+  constructor({ bootstrap, read, current = () => true, binding = () => bootstrap }) {
+    Object.assign(this, { bootstrap, readView: read, current, binding });
+    this.enabled = supportsAdmission(bootstrap);
+    this.cursor = null;
+    this.bindingKey = null;
+    this.initialized = false;
+  }
+  observe(event) {
+    if (event?.state === 'live') this.cursor = null;
+  }
+  identity() { return JSON.stringify(bindingOf(this.binding())); }
+  async read(cursor = null) {
+    const binding = this.binding(), scope = { kind: 'actor', id: binding.actor };
+    return scopedChangesPage(await this.readView('changes', { scope, limit: 50, ...(cursor ? { cursor } : {}) }), binding, scope, cursor);
+  }
+  async baseline() {
+    if (!this.enabled) return false;
+    this.baselining ??= (async () => {
+      const identity = this.identity();
+      const page = await this.read();
+      if (!this.current() || identity !== this.identity()) return false;
+      this.cursor = copy(page.checkpoint);
+      this.bindingKey = identity;
+      this.initialized = true;
+      return true;
+    })().finally(() => { this.baselining = null; });
+    return this.baselining;
+  }
+  async next() {
+    if (!this.enabled) return { stars: undefined, accept() {} };
+    if (this.bindingKey !== this.identity()) this.cursor = null;
+    if (!this.cursor) {
+      await this.baseline();
+      return { stars: null, accept() {} };
+    }
+    const identity = this.identity(), items = [];
+    let cursor = this.cursor, page;
+    try {
+      do {
+        page = await this.read(cursor);
+        if (!this.current() || identity !== this.identity()) return { stars: new Map(), accept() {} };
+        items.push(...page.items);
+        cursor = page.continuation;
+      } while (page.has_more);
+    } catch (error) {
+      if (readFailure(error).kind === 'resync') {
+        this.cursor = null;
+        await this.baseline().catch(() => false);
+        return { stars: null, accept() {} };
+      }
+      throw error;
+    }
+    const checkpoint = copy(page.checkpoint);
+    return {
+      stars: memoryStarVersions(items),
+      accept: () => { if (this.current() && identity === this.identity()) this.cursor = checkpoint; },
+    };
+  }
+}

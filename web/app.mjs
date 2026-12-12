@@ -9127,6 +9127,7 @@ async function initialize() {
   const recordedCurrent = () => !retired && shell.page === thisRun && !registry.disposed && !authorityReviewPending();
   let arrivingMessage = openingMessageLink;
   commitReload = recordedActionRefresh({ follow: followCommits, bootstrap, workspaceId: topic.workspace_id, topicId: topic.id,
+    onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null,
     checkpoints: checkpoint && actorCheckpoint ? { topic: checkpoint, actor: actorCheckpoint } : undefined,
     // A reserved foreground slot during link arrival does not invalidate a
     // scoped change window on a partitioned server. Keep its existing fallback
@@ -9475,7 +9476,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
-    menuChanged: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, ...handles }, options);
+    menuChanged: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null, ...handles }, options);
   topicClosing?.start();
 }
 // A notification opens its readable topic, or Outcomes when access is gone.
@@ -10164,7 +10165,7 @@ async function initializeOutcomePage(route) {
       } });
     outcomePencil.available();
     shell.guard(() => outcomePencil?.hasUnprotectedWriting === true);
-    const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun });
+    const changes = new OutcomeChanges({ api, bootstrap, workspaceId: route.id, outcomesKey: live?.outcomes ?? null, current: () => !retired && shell.page === thisRun, onMemoryStars: typeof observeOpenNotebookStars === 'function' ? observeOpenNotebookStars : null });
     const before = changes.baseline().catch(() => false);
     const refresh=async(dirty=null, outlineReturn=false)=>{
       if (retired) return false;
@@ -11530,9 +11531,12 @@ function notebookSheetOf() {
     goBack: address => openDestination(parseRoute(new URL(address, location.href)), 'the Notebook page'),
     // A topic's page records reads as its Reader did; an outcome's page as its pages opened in place do.
     reads: () => pageReads ?? pageHere?.reads ?? null,
+    bootstrap: typeof bootstrap !== 'undefined' ? bootstrap : null,
+    externalStarChanges: typeof shellOwnsActorChanges === 'function' ? shellOwnsActorChanges : () => false,
     source: async ref => checkedView(await api.view('source', ref, { readClass: 'foreground' }), bootstrap.instance_id) });
   shell.guard(() => notebookSheet.holds());
   const sheet = notebookSheet;
+  if (typeof live !== 'undefined') live?.listen(event => sheet.actorStars?.observe(event));
   followCommits(async () => (await Promise.all(sheet.pages().map(page => sheet.followed(page)))).every(read => read !== false));
   return notebookSheet;
 }
@@ -11666,6 +11670,17 @@ function notebookRailMenu() {
   });
 }
 
+function shellOwnsActorChanges() {
+  return Boolean((typeof commitReload !== 'undefined' && commitReload) ||
+    (typeof shell !== 'undefined' && shell.handles?.outcomeChanges) ||
+    (typeof panes !== 'undefined' && panes.outline?.handles && panes.outline.sidebarChanges?.enabled));
+}
+
+function observeOpenNotebookStars(stars) {
+  void notebookWindows?.observeMemoryStars(stars);
+  void notebookSheet?.observeMemoryStars(stars);
+}
+
 function openedNotebook(id) {
   return notebookWindows?.windows.get(id)?.page ??
     (notebookSheet?.current?.item === id && !notebookSheet.current.writing?.closed ? notebookSheet.current : null);
@@ -11677,6 +11692,7 @@ function notebookWindowsOf() {
   const windows = notebookWindows = new NotebookWindows({
     layer: $('message-windows'), api, bootstrap, scope: JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent,
+    externalStarChanges: shellOwnsActorChanges,
     sheetOwns: id => notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
       host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
@@ -11699,6 +11715,7 @@ function notebookWindowsOf() {
   shell.guard(() => windows.holds());
   const refresh = reloader(() => windows.refresh());
   live?.listen(event => {
+    windows.actorStars.observe(event);
     if (document.visibilityState !== 'visible') return;
     if (refreshesContent(event)) run(refresh);
     else if (refreshesReading(event)) run(() => windows.refreshTalks());
