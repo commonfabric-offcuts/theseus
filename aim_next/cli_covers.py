@@ -13,7 +13,7 @@ import shlex
 import time
 
 from .contract import StoreError
-from .cover_echo import COVER_FIRST, cover_echo, cover_next_words, write_cover_steps
+from .cover_echo import COVER_FIRST, cover_echo, cover_heading_warning, cover_next_words, write_cover_steps
 from .cover_values import COVER_NATURES, COVER_SECTIONS, PAYLOAD_KINDS
 from .release_chart import snapshot, update_stands
 
@@ -210,6 +210,8 @@ class CoverVerbs:
         result = self.command("stack.birth", {"message_id": options.root}, args,
                               {"name_revision": options.expected_name, "cover_revision": options.expected_cover},
                               operation=self.operation_of())
+        if warning := cover_heading_warning(result["cover"], stands_written="stands" in args):
+            self.out.warning(warning)
         self.out.plain("wrote the first cover of %s (name revision %d, cover revision %d)" %
                        (result["message_id"], result["name_revision"], result["cover_revision"]))
 
@@ -287,6 +289,8 @@ class CoverVerbs:
             result = self.command("stack.cover_refresh", {"message_id": found["root_id"]}, {},
                                   {"cover_revision": expected}, operation=self.operation_of())
             refresh = result["refresh"]
+            if warning := cover_heading_warning(found["cover"]):
+                self.out.warning(warning)
             self.out.plain("awaiting a new cover from %s (request %s, observed revision %d)" %
                            (refresh["recipient"], refresh.get("request_id") or refresh["request_message_id"], refresh["observed_revision"]))
             return
@@ -331,10 +335,12 @@ class CoverVerbs:
         result = self.command("stack.cover", {"message_id": found["root_id"]}, args, {"cover_revision": expected})
         self.out.plain("%s the cover of the dossier of %s" % ("wrote" if result["changed"] else "no change to", result["message_id"]))
         cover = result["cover"]
+        if warning := cover_heading_warning(cover, stands_written="stands" in args):
+            self.out.warning(warning)
         for line in cover_lines(result["message_id"], result["cover_revision"], cover, found["owner"], nature=result.get("nature")):
             self.out.plain(line)
         if not self.out.as_json:
-            for line in cover_echo(cover, self.actor, stands_written=self.options.stands is not None):
+            for line in cover_echo(cover, self.actor):
                 self.out.plain(line)
             supplied = args.get("sections", {})
             untouched = [section["key"].title() for section in (cover or {}).get("sections", ())

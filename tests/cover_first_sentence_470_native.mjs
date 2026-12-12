@@ -102,7 +102,7 @@ try {
           return range.getBoundingClientRect().top - node.getBoundingClientRect().top;
         });
         assert.ok(firstLine >= 0 && firstLine < collapsed.line / 2, `body starts on line one: ${firstLine}`);
-        assert.equal(await title.evaluate(node => getComputedStyle(node).webkitLineClamp), '2');
+        assert.equal(await cover.locator('.cover-heading > .cover-label').textContent(), 'TL;DR');
         await cover.screenshot({ path: join(output, label + '-' + name + '.png') });
         for (let repeat = 0; repeat < 2; repeat++) {
           await more.click();
@@ -148,6 +148,8 @@ try {
       await quote(feed, false, 'afternoon', 'bring', inside);
       const sourceWords = dossier.locator(`.message-card[data-id="${root}"] > .message-preview`);
       await sourceWords.click();
+      await page.locator('#reader[open] #reader-cover-line').waitFor();
+      assert.equal(await page.locator('#reader-cover-line .reader-cover-words.stack-cover-lead').textContent(), expectedHeading);
       await page.locator('#reader[open] #reader-cover-line').click();
       await checkFold(reader, 'reader');
       const across = rich ? 'cleared the [morning transfer](https://example.test/schedule)' : 'morning transfer';
@@ -174,6 +176,148 @@ try {
       assert.deepEqual(source.quotes, expectedQuotes);
       assert.deepEqual(pageErrors, []);
       console.log(`OK ${label}, feed and Reader folding and exact quotes`);
+
+      if (colorScheme === 'light') {
+        const linkWords = 'The morning crew checked ' + 'every platform and waiting area '.repeat(11).trimEnd() + '.';
+        const link = `[${linkWords}](https://example.test/schedule)`;
+        const long = rich ? 'Review ' + linkWords : linkWords;
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-long-lead',
+          sender: agent, message_id: root, args: { stands: (rich ? 'Review ' + link : long) + ' The map follows.' },
+        });
+        await page.reload();
+        const title = feed.locator('[data-cover-stands-title]');
+        await title.waitFor();
+        assert.equal(await title.getAttribute('title'), long);
+        const clipped = await title.innerText();
+        assert.ok(clipped.length >= 158 && clipped.length <= 160, clipped);
+        assert.ok(clipped.endsWith('…'));
+        assert.ok(!clipped.includes('The map follows.'));
+        assert.equal(await title.locator('.cover-title-continuation').isVisible(), false);
+        const remainder = feed.locator('.cover-stands-body');
+        assert.equal(await remainder.isVisible(), false);
+        const fits = await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+        assert.ok(fits, 'the entire capped sentence fits the cover width');
+        await feed.screenshot({ path: join(output, label + '-tldr-long.png') });
+        const more = feed.getByRole('button', { name: 'more ›', exact: true });
+        for (let repeat = 0; repeat < 2; repeat++) {
+          await more.click();
+          assert.equal(await title.innerText(), long);
+          assert.equal((await remainder.innerText()).trim(), 'The map follows.');
+          if (rich) assert.equal(await title.locator('a').first().getAttribute('href'), 'https://example.test/schedule');
+          await feed.getByRole('button', { name: 'less ‹', exact: true }).click();
+          assert.equal(await title.innerText(), clipped);
+          assert.equal(await remainder.isVisible(), false);
+        }
+
+        if (rich) {
+          await title.locator('a').first().evaluate(anchor => {
+            document.activeElement?.blur();
+            const words = anchor.firstChild;
+            const range = document.createRange();
+            range.setStart(words, words.data.indexOf('morning'));
+            range.setEnd(words, words.data.indexOf('morning') + 'morning'.length);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+          });
+          await page.keyboard.press('Enter');
+          assert.ok((await composer.inputValue()).includes('> ' + link));
+          await committed({
+            method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-linked-sentences',
+            sender: agent, message_id: root,
+            args: { stands: '[First finding is ready. The second follows.](https://example.test/schedule)' },
+          });
+          await page.reload();
+          assert.equal(await title.innerText(), 'First finding is ready.');
+          assert.equal((await remainder.innerText()).trim(), 'The second follows.');
+          console.log(`OK ${width}px, capped link quotes the authored link and a two-sentence label splits correctly`);
+          continue;
+        }
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-fold-list',
+          sender: agent, message_id: root,
+          args: { stands: '**First finding is ready.**\n\n' + Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n') },
+        });
+        await page.reload();
+        await title.waitFor();
+        const list = feed.locator('.cover-stands .md-list');
+        assert.equal(await list.count(), 1);
+        assert.equal(await list.isVisible(), false);
+        await more.click();
+        assert.equal(await list.locator('.md-item').count(), 10);
+        assert.equal(await list.isVisible(), true);
+        console.log(`OK ${width}px, ten list entries stay folded below the lead`);
+
+        const plainLead = 'Build is ready';
+        const detail = 'Further detail belongs in the body. '.repeat(8).trimEnd();
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-unpunctuated-lead',
+          sender: agent, message_id: root, args: { stands: plainLead + '\n\n' + detail },
+        });
+        await page.reload();
+        assert.equal(await title.innerText(), plainLead);
+        assert.equal(await title.getAttribute('title'), null);
+        assert.equal((await remainder.textContent()).trim(), detail);
+        await feed.screenshot({ path: join(output, width + '-unpunctuated-lead.png') });
+        console.log(`OK ${width}px, an unpunctuated opening keeps later detail out of the headline`);
+
+        const listLead = 'Build is ready.';
+        const listDetail = 'This is more detail.';
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-standalone-list',
+          sender: agent, message_id: root,
+          args: { stands: `- ${listLead} ${listDetail}\n` +
+            Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n') },
+        });
+        await page.reload();
+        const fallback = feed.locator('.cover-lead-fallback');
+        assert.equal(await fallback.innerText(), listLead);
+        assert.equal(await list.isVisible(), false);
+        await feed.screenshot({ path: join(output, width + '-standalone-list.png') });
+        await more.click();
+        assert.equal(await fallback.isVisible(), false);
+        assert.equal(await list.locator('.md-item').count(), 11);
+        assert.equal(await list.locator('.md-item').first().locator('.md-item-words').innerText(), listLead + ' ' + listDetail);
+        await list.locator('.md-item-words').first().evaluate((words, excerpt) => {
+          document.activeElement?.blur();
+          const text = words.firstChild;
+          const start = text.data.indexOf(excerpt);
+          const range = document.createRange();
+          range.setStart(text, start);
+          range.setEnd(text, start + excerpt.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        }, listDetail);
+        await page.keyboard.press('Enter');
+        assert.ok((await composer.inputValue()).includes('> ' + listDetail));
+        console.log(`OK ${width}px, the standalone list folds and quotes its authored words when opened`);
+
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-quoted-lead',
+          sender: agent, message_id: root, args: { stands: '> ' + linkWords },
+        });
+        await page.reload();
+        const quoteLead = feed.locator('.cover-lead-fallback');
+        assert.ok((await quoteLead.innerText()).endsWith('…'));
+        assert.equal(await quoteLead.getAttribute('title'), linkWords);
+        assert.equal(await feed.locator('.cover-stands .md-quote').isVisible(), false);
+        await more.click();
+        assert.equal(await quoteLead.isVisible(), false);
+        assert.equal((await feed.locator('.cover-stands .md-quote').innerText()).trim(), linkWords);
+
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-empty-lead',
+          sender: agent, message_id: root, args: { stands: '' },
+        });
+        await page.reload();
+        const empty = feed.locator('.cover-lead-empty');
+        await empty.waitFor();
+        assert.equal(await empty.textContent(), 'not written yet');
+        assert.equal(await feed.locator('.cover-heading .cover-label').textContent(), 'TL;DR');
+        assert.equal(await feed.locator('.cover-refresh-glyph').count(), 1);
+        await feed.screenshot({ path: join(output, width + '-tldr-empty.png') });
+        console.log(`OK ${width}px, capped TL;DR with full hover text and the empty state`);
+      }
     } finally {
       await context.close();
     }
