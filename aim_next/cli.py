@@ -2259,7 +2259,7 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
             result["message_id"], result["revision"], result["corrections"], result.get("unread_again", 0)))
 
     def do_whisper(self):
-        """A whisper: to one agent, or an agent's answer to the person who whispered to it (--reply-to)."""
+        """A person's whisper to one other actor, or an agent's reply to a person's whisper (--reply-to)."""
         options = self.options
         args = {"body": self.text(), "addressees": _names(options.to), "whisper": True}
         if options.reply_to:
