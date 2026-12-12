@@ -131,7 +131,7 @@ try {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       return before;
     };
-    const checkStars = async (from, folders = false) => {
+    const checkStars = async from => {
       for (const [id, state] of [[starred, ''], [pending, 'waiting'], [starredNew, 'new']]) {
         const target = row(from, id);
         await target.waitFor();
@@ -144,15 +144,15 @@ try {
           const expectedColor = getComputedStyle(color).color;
           color.remove();
           const star = getComputedStyle(title, '::before');
-          const folder = mark.querySelector('[data-glyph=dossier]');
+          const folder = mark.querySelector('[data-glyph=dossier-open]');
           const path = folder?.querySelector('path');
           return { mark: mark.dataset.state, markText: mark.textContent, star: star.content,
             color: star.color, expectedColor, folder: folder?.getBoundingClientRect().width ?? null,
             fill: path && getComputedStyle(path).fill };
         });
-        assert.equal(appearance.mark, folders ? state || 'read' : state);
-        assert.equal(appearance.folder, folders ? 14 : null);
-        if (folders) assert.equal(appearance.fill === 'none', !state);
+        assert.equal(appearance.mark, state || 'read');
+        assert.equal(appearance.folder, 14);
+        assert.equal(appearance.fill, 'none');
         assert.equal(appearance.markText, '');
         assert.match(appearance.star, /★/, 'the title shows the star next to any left mark');
         assert.equal(appearance.color, appearance.expectedColor);
@@ -172,7 +172,7 @@ try {
       assert.ok(Number.parseInt(partial) < total);
       await press(title);
       await box.waitFor();
-      await box.getByText('Loading open dossiers…').waitFor();
+      await box.getByText('Loading the Dock…').waitFor();
       if (!phone && colorScheme === 'light' && look === 'bookends') await snap('initial-loading');
       head.release();
       head = null;
@@ -190,7 +190,7 @@ try {
         const more = box.getByRole('button', { name: `Show ${total - 40} more` });
         failHead = true;
         await react(checked);
-        await box.getByText('Could not load open dossiers.').waitFor();
+        await box.getByText('Could not load the Dock.').waitFor();
         assert.equal(await box.locator('button[data-open-dossier]').count(), 40);
         failHead = false;
         await box.getByRole('button', { name: 'Try again' }).click();
@@ -250,7 +250,7 @@ try {
       await row(rail, starred).waitFor();
       assert.equal(await rail.locator('summary .sum').textContent(), String(total));
       assert.equal(await rail.evaluate(part => part.parentElement.firstElementChild === part), true);
-      await checkStars(rail, true);
+      await checkStars(rail);
       assert.equal(await row(rail, pending).locator('.open-dossier-detail').textContent(), 'Waiting on you');
       assert.match(await row(rail, pending).getAttribute('aria-label'), /waits on you, \d+ new/);
       await snap('rail');
@@ -261,7 +261,7 @@ try {
           return { fill, strokeDasharray };
         });
         assert.equal((await appearance(starred)).fill, 'none');
-        assert.notEqual((await appearance(starredNew)).fill, 'none');
+        assert.equal((await appearance(starredNew)).fill, 'none');
         assert.notEqual((await appearance(pending)).strokeDasharray, 'none');
         await snap('rail-forced-colors');
         await page.emulateMedia({ forcedColors: 'none' });

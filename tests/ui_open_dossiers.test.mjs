@@ -107,11 +107,23 @@ test('the last dossier can hand focus to the count button before counts arrive',
   assert.equal(view.focusHeading(), true);
   assert.equal(doc.activeElement, button);
   assert.equal(button.hidden, false);
-  assert.equal(button.getAttribute('aria-label'), 'Open dossiers');
+  assert.equal(button.getAttribute('aria-label'), 'Dock');
+  assert.equal(button.title, 'Dock');
   assert.equal(view.current, null);
 });
 
-test('the Open dossiers popup heading takes Undo while its editor keeps the key', () => {
+test('the count button names the Dock and its rows without changing its visible count', () => {
+  const doc = miniDocument(), button = doc.createElement('button');
+  const view = Object.assign(Object.create(OpenDossiers.prototype), { button, countAt: -1, paint() {} });
+  for (const [count, label] of [[0, 'Dock, 0 dossiers'], [1, 'Dock, 1 dossier'], [4, 'Dock, 4 dossiers']]) {
+    view.setCount(count, count);
+    assert.equal(button.textContent, `(${count})`);
+    assert.equal(button.getAttribute('aria-label'), label);
+    assert.equal(button.title, label);
+  }
+});
+
+test('the Dock popup heading takes Undo while its editor keeps the key', () => {
   const doc = miniDocument(), popup = doc.createElement('dialog'), heading = doc.createElement('h2');
   const input = doc.createElement('input'), box = doc.createElement('div'), undos = [];
   popup.root = true;
@@ -133,7 +145,7 @@ test('the Open dossiers popup heading takes Undo while its editor keeps the key'
   assert.deepEqual(undos, [true]);
 });
 
-test('Open dossiers counts kept rows without adding them to the feed total', async () => {
+test('Dock counts kept rows without adding them to the feed total', async () => {
   const kept = { ...firstPage[0], starred: true, kept: true };
   const items = [kept, ...firstPage.slice(1)];
   const list = roster(async () => ({

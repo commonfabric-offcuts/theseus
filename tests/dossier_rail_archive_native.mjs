@@ -218,7 +218,7 @@ try {
       }
       if (attempt === 4) {
         const reply = await control({ method: 'agent_message', topic_id, sender: agent,
-          operation_id: topic_id + '-late-reply', reply_to: root.message_id,
+          operation_id: topic_id + '-late-reply', reply_to: root.message_id, addressees: [actor],
           reply_without_quote: 'A reply arriving after the Archive selection read.', body: 'A late field report.' });
         assert.equal(reply.status, 'committed', JSON.stringify(reply));
         lateReply = reply.result;
@@ -312,7 +312,7 @@ try {
       const kept = race === 'star-before-write' || newerSwipe || reopened || keepReadFails;
       const feed = page.locator(`#messages .reply-stack[data-stack="${root.message_id}"]`);
       const toast = page.locator('.kept-dossier-toast', { hasText: 'Archived “Weather log”' });
-      const heading = popup.getByRole('heading', { name: 'Open dossiers' });
+      const heading = popup.getByRole('heading', { name: 'Dock' });
       if (reopened) await heading.focus();
       await swipe(page, row, phone);
       assert.equal(await Promise.race([positionStarted.promise.then(() => true), setTimeout(5000, false, { ref: false })]), true,
