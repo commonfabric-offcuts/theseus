@@ -3,7 +3,7 @@ import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
-import { replyChoiceContext, paintChoice, chosen, choiceOf, unnamed, sending, naming } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, chosen, choiceOf, unnamed, sending, naming, list } from './whisper-choice.mjs';
 import { addressedTo, leadingNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
@@ -176,6 +176,7 @@ export class InlineComposer {
     // A pencil opening restores focus to its trigger, usually New message.
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
+      this.clearPillWhisperNotice();
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
       this.sheetHeight.close();
       this.resetSheetHeight();
@@ -207,6 +208,9 @@ export class InlineComposer {
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
       members:()=>this.members(),mentions:()=>this.kind==='message',
       changed: editor => {
+        if (this.pillWhisperNotice && list(this.pillWhisperAddress(editor).tokens) !== this.pillWhisperNotice.mentions) {
+          this.clearPillWhisperNotice();
+        }
         this.clearAgentSendReceipt?.();
         this.addressAgentDay(editor);
         this.callbacks.edit(editor, this.presentation);
@@ -736,12 +740,15 @@ export class InlineComposer {
         (!explicit && (draft.intent != null || draft.whisper != null || this.names(editor).length))) return true;
     const hasWriting = holdsWriting(draft);
     if (explicit && intent === 'whisper' && hasWriting) {
-      const named = leadingNames(draft.body, this.members(editor));
+      const { named, tokens } = this.pillWhisperAddress(editor);
       if (named.length && (named.length !== 1 || named[0] !== addressees[0])) {
-        this.notice('The @names at the start set who receives this draft. Change them before choosing Whisper from the pill.');
+        const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(addressees[0]) ?? addressees[0];
+        this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
+        this.pillWhisperNotice = { mentions, version: this.noticeVersion };
         return true;
       }
     }
+    this.clearPillWhisperNotice();
     // An untouched opening leaves no draft behind. The editor applies pill
     // addressing to existing writing or takes it with the first words.
     if (explicit && hasWriting) editor.edit({ addressees, ...chosen(intent) });
@@ -832,6 +839,15 @@ export class InlineComposer {
     this.clearAgentSendReceipt?.();
     this.noticeVersion = (this.noticeVersion ?? 0) + 1;
     showLine(this.$('notice'), what);
+  }
+  pillWhisperAddress(editor) {
+    const tokens = [];
+    const named = leadingNames(editor.draft.body, this.members(editor), undefined, token => tokens.push(token));
+    return { named, tokens };
+  }
+  clearPillWhisperNotice() {
+    if (this.pillWhisperNotice && this.pillWhisperNotice.version === this.noticeVersion) this.notice('');
+    this.pillWhisperNotice = null;
   }
   cancelPicker() {
     const picker = this.imagePicker; this.imagePicker = null;

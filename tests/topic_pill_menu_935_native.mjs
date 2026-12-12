@@ -194,15 +194,23 @@ async function check(device) {
     const withMention = '@carbon ' + body;
     await writing.fill(withMention);
     await escape(sheet);
+    const notice = page.locator('#inline-notice');
     await open(lin);
     await row('Whisper Lin…').click();
-    await sheet.locator('#inline-notice').filter({ hasText: 'The @names at the start set who receives this draft.' }).waitFor();
+    await notice.filter({ hasText: 'This draft starts with @carbon. Remove it to whisper Lin.' }).waitFor();
     assert.equal(await writing.inputValue(), withMention, 'the menu leaves conflicting leading addressing intact');
     await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
+    await escape(sheet);
+    await notice.waitFor({ state: 'hidden' });
+    await open(lin);
+    await row('Whisper Lin…').click();
+    await notice.filter({ hasText: 'This draft starts with @carbon.' }).waitFor();
     await writing.fill(body);
+    await notice.waitFor({ state: 'hidden' });
     await escape(sheet);
     await open(lin);
     await whisperDraft('Lin', body, 'visitor-person', false);
+    await notice.waitFor({ state: 'hidden' });
     await page.screenshot({ path: join(output, 'desktop-whisper-retargeted-draft.png') });
     await sendWhisper('visitor-person', body);
 
