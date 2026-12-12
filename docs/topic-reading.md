@@ -667,6 +667,29 @@ bar reads the target and count from the same snapshot. Core seeks indexed
 wait candidates in this topic and attributes each wait to its visible
 asker, payload author, or cover author.
 
+The same attention snapshot includes `waiting_roots`, with one entry for
+each dossier counted in `wait_counts`. Each entry names its root and cover
+revision. If answering its active Asks settles the question count, the entry
+also carries those Ask identities and revisions and says whether a payload
+will still need acceptance.
+The list covers the whole topic for this reader, even when the Open dossiers
+list has more pages. A dossier without a cover has revision zero. A dossier
+whose only wait is a checked, unconfirmed Ask stays under Checking and
+rejoins the count and root list when the Ask is confirmed or the check is pulled back.
+The topic opening and direct dossier page include the whole array when it
+fits alongside the cards and editor. They omit the array when it would exceed
+the response budget. An empty array means there are no counted roots. The
+existing attention refresh and dossier counts read include the complete array.
+
+In this document, the desktop For you count and phone chip omit a dismissed
+dossier while its current waiting root and cover revision both match the
+dismissal. A cover revision change returns the wait to both counts. Local
+answers project against the Asks in the count snapshot. The count retains a
+saved local answer until a read reaches the reply's commit, independently of
+when the topic or the choice itself refreshes. An omitted
+array leaves the projection pending for a delayed count refresh and preserves
+a complete array already read at the same commit.
+
 `topic_open_dossiers {topic_id, cursor?, limit?}` pages both the feed roots
 and kept dossiers in the reader's dossier order, up to 40 per read.
 It returns `items`, `next_cursor`,

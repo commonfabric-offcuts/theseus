@@ -165,7 +165,7 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None):
+def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
@@ -178,6 +178,11 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
         source = "messages m INDEXED BY public_actor_writing"
         narrowed = " AND m.author_id=:member AND m.private_to IS NULL"
         params["member"] = member
+    if recipient is not None:
+        source = "message_addressees addressed CROSS JOIN messages m ON m.seq=addressed.seq"
+        narrowed = (" AND addressed.topic_id=:topic AND addressed.actor_id=:recipient"
+                    " AND m.author_id=:actor AND m.reply_to IS NULL")
+        params["recipient"] = recipient
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
@@ -194,12 +199,21 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
 
 
-def public_open_roots(db, actor, topic, member):
-    """The named author's public roots that remain open for this reader."""
+def _open_roots(db, actor, topic, rows):
     context = {}
-    return [row for row in _topic_root_rows(db, actor, topic, member=member)
+    return [row for row in rows
             if not _archived(db, actor, topic["id"], row["id"],
                              json.loads(row["aside"])[0] if row["aside"] is not None else None, context)]
+
+
+def public_open_roots(db, actor, topic, member):
+    """The named author's public roots that remain open for this reader."""
+    return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, member=member))
+
+
+def addressed_open_roots(db, actor, topic, recipient):
+    """The reader's own open, top-level messages addressed to one recipient."""
+    return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, recipient=recipient))
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,
@@ -425,7 +439,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         unread = newest_other = 0
         observed = row["seq"]
         wait_kind = wait_kinds.get(root)
-        waits = wait_kind is not None
+        waits = wait_kind in ("questions", "to_accept")
+        reader_stage = "Checking" if wait_kind == "checking" else "Waiting on you" if waits else None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             unread += member["pending"] + member["marked"]
@@ -435,7 +450,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
-        stage = "Waiting on you" if waits else None
+        stage = reader_stage
         if cover and not hidden:
             waiting = cover.get("waiting", [])
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
@@ -444,8 +459,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             shipment = (payload or {}).get("shipment") or (done if done and done["how"] == "release" else None)
             if shipment:
                 stage = "Live · Release %d" % shipment["release"]
-            elif waits:
-                stage = "Waiting on you"
+            elif reader_stage:
+                stage = reader_stage
             elif waiting:
                 stage = "Waiting"
             elif payload and payload.get("kind") == "release":

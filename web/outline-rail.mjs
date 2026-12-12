@@ -1240,16 +1240,16 @@ export class OutlineRail {
     const control = this.doc.getElementById('rail-open'), lamp = control?.querySelector('.outcome-light');
     if (!lamp) return;
     lamp.hidden = !waiting;
+    if (lamp.dataset.count !== words) lamp.dataset.count = words;
     const { fresh } = totals(items);
     const phone = control.parentElement?.classList.contains('phone-header-controls');
     const label = phone ? 'Outcomes and topics' : 'Outcomes';
-    const wait = waiting ? phone ? 'waiting on you' : `${waiting} waiting on you` : '';
+    const wait = waiting ? `${waiting} waiting on you` : '';
     control.setAttribute('aria-label', [label, fresh ? `${fresh} new` : '', wait].filter(Boolean).join(', '));
   }
 
-  // On a phone: "☰ Outcomes" carries the total and the lit light, and a line
-  // under the header says how much is new in the other outcomes. Both are the
-  // page's (a move puts them back fresh), so they are found each time.
+  // The phone button shows one mark. The line below the header keeps the
+  // separate counts from other outcomes. Navigation can replace either node.
   paintHeader() {
     const doc = this.doc, items = this.pages?.items ?? [], sum = totals(items);
     const control = doc.getElementById('rail-open');

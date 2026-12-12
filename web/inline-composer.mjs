@@ -37,7 +37,7 @@ function draftNames(editor, firstOfferEditor) {
 }
 
 function addressedToAgentDay(draft, id) {
-  return draft.addressees.length === 1 && draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
+  return draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
 }
 
 function agentDayWritingIsEmpty(editor, draft = editor.draft) {
@@ -779,8 +779,9 @@ export class InlineComposer {
   // Who the message goes to: the members its leading @names name, else whom its
   // chips name (at-names.mjs, the rule Core records it by).
   names(editor = this.editor, report) {
-    if (editor && (report || this.firstOfferEditor === editor)) {
-      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report);
+    const kept = this.agentDay?.editor === editor ? this.agentDay?.id : undefined;
+    if (editor && (kept || report || this.firstOfferEditor === editor)) {
+      return addressedTo(editor.draft.body, this.members(editor), draftNames(editor, this.firstOfferEditor), report, kept);
     }
     return editor ? addressedTo(editor.draft.body, this.members(editor), editor.draft.addressees) : [];
   }
@@ -829,8 +830,7 @@ export class InlineComposer {
     const day = this.agentDay;
     const report = problem => this.input?.paintMentionProblem(readOnly ? null : problem,
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
-    if (day) report(null);
-    const names = day ? [day.id] : this.names(editor, report);
+    const names = this.names(editor, report);
     this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
     paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
       names, kindOf: this.kindOf,
@@ -855,9 +855,9 @@ export class InlineComposer {
   // false when the writing cannot change now.
   addName(name, fromMention = false) {
     const p = this.presentation, editor = this.editor;
-    if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
+    if (this.agentDay && !fromMention || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return false;
     if (fromMention) {
-      if (!this.input.chooseMention(name)) return false;
+      if (!this.input.chooseMention(name, this.agentDay?.id)) return false;
     } else if (!draftNames(editor, this.firstOfferEditor).includes(name)) {
       // Named writing defaults to Ask; adding names holds no private choice (whisper-choice.mjs).
       editor.edit({ addressees: [...editor.draft.addressees, name], ...(this.cardReply ?
@@ -1065,11 +1065,8 @@ export class InlineComposer {
     if (this.bar.holdSend()) return;
     const addVisitor = !this.agentDay && this.visitorAddresses?.(editor);
     if (addVisitor) { addVisitor.focus(); return; }
-    if (this.agentDay && editor.draft.body.trimStart().startsWith('@')) {
-      this.notice('Start with the message text. This form already addresses the agent.', p, editor);
-      return;
-    }
-    if (this.agentDay) {
+    const agentPageAddressee = this.agentDay?.id;
+    if (agentPageAddressee) {
       this.clearAgentSendReceipt?.();
       this.addressAgentDay(editor);
     }
@@ -1083,7 +1080,7 @@ export class InlineComposer {
       const names = this.names(editor);
       const design = this.designPicker?.value(editor, this.designRecipients(names));
       editor.edit(sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId)));
-      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, design);
+      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion, openSent,

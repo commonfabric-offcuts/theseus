@@ -819,7 +819,7 @@ def main():
         # acts, as a running runner does, and the token its acquisition gave.
         health_runner = {}
         if not core_only:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             thread.start()
         try:
             for line in sys.stdin:
@@ -997,7 +997,7 @@ def main():
                         item783_builds.server = server
                         item783_builds.candidate, item783_builds.csp = server.build, server.csp
                         runtime_owners.append((server, server.build, server.csp))
-                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                         thread.start()
                         answer = {"origin": server.origin, "token": server.session_token}
                     elif freshness and request["method"] in ("read_hold", "read_release", "read_cancel", "read_delay", "read_fault", "read_fault_clear", "admission_events"):
@@ -1241,7 +1241,7 @@ def main():
                             command("workspace.member_set", "second-reader-workspace-member", {"actor_id": person, "present": True},
                                     {"workspace_id": workspace}, {"workspace_revision": revision})
                         reader_server = serve(as_actor=person)
-                        reader_thread = threading.Thread(target=reader_server.serve_forever, daemon=True)
+                        reader_thread = threading.Thread(target=reader_server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                         reader_thread.start()
                         answer = {"origin": reader_server.origin}
                     elif freshness and request["method"] == "second_reader_for_you":

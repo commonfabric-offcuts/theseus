@@ -431,6 +431,7 @@ export class StackFeed {
       landReply: (id, options) => this.landReply(id, options),
       exchangeHref: this.exchangeHref, continueExchange: this.continueExchange,
       exchangeEntry: this.exchangeEntry, entryFor: id => this.entryFor(id),
+      floatingEntry: this.floatingEntry,
       openCover: this.openCover, canOpenLoadedDossier: this.canOpenLoadedDossier,
       openLoadedDossier: this.openLoadedDossier, coverSlot: this.coverSlot,
       earlierReplies: this.earlierReplies,
