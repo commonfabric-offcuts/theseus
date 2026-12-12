@@ -117,6 +117,18 @@ wait someone explicitly set still belongs to the whole topic. The dossier's
 cover and the Ask's answer state keep their recorded waits, and other readers
 keep their own views of them.
 
+For you shows a yellow drop when a new wait enters the existing list after
+the first read. Already counted dossiers, the reader's own acts, and release
+notices do not create drops. The drop lands on the counter or the folded
+window's yellow New badge. The phone header shows a drop while the sheet is
+closed, and opening the sheet or a closed desktop window plays up to three
+arrivals from the current scope. A hidden tab uses its existing refresh to
+catch up when shown again. Reduced motion uses a single brightness pulse.
+Rows and accessible totals use the existing read immediately. The arrival
+effect uses one overlay with up to three reusable marks, and its visual count
+steps on contact. A wait that arrives after a fall begins goes into the next
+batch. The animation makes no additional reads and does not move the feed.
+
 A person sent a message by name keeps reading that message after they lose
 its topic, but can no longer read through the topic; `topic_readable` is
 false, and they settle it with `delivery.ack`. When the topic is archived, a

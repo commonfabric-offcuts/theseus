@@ -3,6 +3,12 @@
    footer with the image control and the act. The card carries the focus, not the field. Every screen;
    write-touch.css sizes it for a finger. */
 @media all{
+dialog.composer-home:not(.notebook-mode){
+  --pencil-action-height:1.85rem;
+  --pencil-action-padding:0 .7rem 0 .8rem;
+  --pencil-action-font-size:.8rem
+}
+
 /* The topic-foot field keeps the sheet grammar at rest as well as while writing. */
 dialog.composer-home:not([open]):not(.notebook-mode),
 dialog.composer-home[open]:not(.notebook-mode){
@@ -182,7 +188,12 @@ dialog.composer-home[open]:not(.notebook-mode){
   .composer>.plus-button{grid-area:plus;width:1.75rem;min-width:1.75rem;height:1.75rem;border-radius:.4rem;font-size:1.1rem;color:var(--sheet-quiet)}
   .composer>.plus-button:hover{color:var(--ink)}
   #inline-writing-hint{display:none}
-  .compose-head .compose-send{align-self:center;justify-self:end;min-height:0;height:1.85rem;margin:0;padding:0 .7rem 0 .8rem;border-radius:.45rem;font-size:.8rem;font-weight:650;display:inline-flex;align-items:center;gap:.45rem}
+  #inline-composer :is(.compose-actions > .compose-send, .design-picker-toggle){
+    align-self:center;justify-self:end;min-height:0;height:var(--pencil-action-height);margin:0;
+    padding:var(--pencil-action-padding);border-radius:.45rem;font-size:var(--pencil-action-font-size);
+    display:inline-flex;align-items:center
+  }
+  .compose-head .compose-send{font-weight:650;gap:.45rem}
   .compose-head .compose-send>[aria-hidden=true]{font-size:.72rem;font-weight:500;opacity:.7}
 }
 }

@@ -23,7 +23,12 @@ On a desktop, opening or changing Reader layout restores that surface's choice,
 clamped to the current window and existing CSS minimum/maximum. An automatic
 clamp never overwrites the remembered choice: a later larger window restores it.
 Missing or malformed choices use the existing defaults: min(72rem, viewport -
-48px) for Stacked/New message and min(100rem, viewport - 48px) for Wide. Refused
+48px) for Stacked/New message and min(100rem, viewport - 48px) for Wide. While
+the New message sheet is open, mode changes keep its widest outer width. Design
+shares that width or grows the sheet to fit both panes. Closing Design gives
+the writing the freed room. Beside a docked Notebook, the pencil stays in the
+feed column and shows the preview inside the sheet. Closing the sheet clears
+any automatic growth and keeps the writer's own width choice. Refused
 browser storage leaves the current page's in-memory choices working; it cannot
 promise persistence after reconstruction.
 
