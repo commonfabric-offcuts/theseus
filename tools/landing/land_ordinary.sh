@@ -22,9 +22,26 @@ case "$K/" in "$LIVE"/*) echo "STOP: run the kit from your clone, not from the l
 /usr/bin/python3 -I "$K/check_inputs.py" "$F" || exit 2
 CARD_DRAFTS=("$POSTS/card-$ITEM.md")
 if [ "$#" -eq 3 ]; then
-  SECOND=$(/usr/bin/python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["items"][1])' "$F/SPEC.json") || exit 2
-  [[ "$SECOND" =~ ^[1-9][0-9]*$ ]] || exit 2
-  CARD_DRAFTS+=("$POSTS/card-$SECOND.md")
+  OTHERS=$(/usr/bin/python3 -I -c '
+import json, sys
+spec = json.load(open(sys.argv[1]))
+items = spec.get("items")
+if (
+    "source_piece_ids" not in spec
+    or not isinstance(items, list)
+    or not (2 <= len(items) <= 8)
+    or any(type(n) is not int or n < 1 for n in items)
+    or len(set(items)) != len(items)
+    or str(items[0]) != sys.argv[2]
+):
+    sys.exit(2)
+print(" ".join(map(str, items[1:])))
+' "$F/SPEC.json" "$ITEM") || exit 2
+  IFS=' ' read -r -a OTHER_ITEMS <<< "$OTHERS"
+  for OTHER in "${OTHER_ITEMS[@]}"; do
+    [[ "$OTHER" =~ ^[1-9][0-9]*$ ]] || exit 2
+    CARD_DRAFTS+=("$POSTS/card-$OTHER.md")
+  done
 fi
 # The dossier and cards are drafted before landing.
 for draft in "$POSTS/dossier-$ITEM.txt" "${CARD_DRAFTS[@]}"; do
