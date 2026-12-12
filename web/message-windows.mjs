@@ -18,8 +18,7 @@ const DESKTOP = '(min-width: 761px) and (any-pointer: fine)';
 const clamp = (value, first, last) => Math.min(Math.max(value, first), Math.max(first, last));
 const coverKey = id => 'cover:' + id;
 const dossierKey = id => 'dossier:' + id;
-const available = item => item && !item.withheld && !item.withdrawal && !item.removal && !item.acts?.trashed;
-export { available as insideMessageAvailable };
+export const insideMessageAvailable = item => item && !item.withheld && !item.withdrawal && !item.removal && !item.acts?.trashed;
 
 function element(doc, tag, className, words = '') {
   const node = doc.createElement(tag);
@@ -137,7 +136,7 @@ export class MessageWindows {
   }
 
   eligible(item) {
-    return this.current() && available(item) && item.topic_id === this.topicId;
+    return this.current() && insideMessageAvailable(item) && item.topic_id === this.topicId;
   }
 
   stored() {
@@ -354,7 +353,7 @@ export class MessageWindows {
     if (this.restorePins) {
       yield* this.restorePins.ids;
       if (this.restorePins.dossiers.size) for (const item of this.messages().values()) {
-        if (this.restorePins.dossiers.has(item.stack_position?.root_id) && available(item)) yield item.id;
+        if (this.restorePins.dossiers.has(item.stack_position?.root_id) && insideMessageAvailable(item)) yield item.id;
       }
     }
     for (const [id, record] of this.moved) if (!record.window.cover) yield id;
@@ -665,7 +664,7 @@ export class MessageWindows {
 
   canOpenLoadedDossier(root) {
     const item = this.messages().get(root);
-    return this.desktop.matches && available(item) && item.topic_id === this.topicId &&
+    return this.desktop.matches && insideMessageAvailable(item) && item.topic_id === this.topicId &&
       item.stack_position?.root_id === root &&
       !this.findCover(root) && !this.windows.has(coverKey(root));
   }
@@ -792,7 +791,7 @@ export class MessageWindows {
   }
 
   coverReplies(root, messages) {
-    return Array.from(messages).filter(item => available(item) && item.topic_id === this.topicId && item.id !== root &&
+    return Array.from(messages).filter(item => insideMessageAvailable(item) && item.topic_id === this.topicId && item.id !== root &&
       item.stack_position?.root_id === root).sort((a, b) => a.seq - b.seq);
   }
 
@@ -1085,7 +1084,7 @@ export class MessageWindows {
         if (!index.cover.section.isConnected || !index.cover.sheet.isConnected) this.close(index.key);
       } else {
         const item = messages.get(index.id);
-        if (!available(item) || index.first &&
+        if (!insideMessageAvailable(item) || index.first &&
             (item.stack_position?.root_id !== index.id || this.findCover(index.id))) this.close(index.key);
       }
     }
@@ -1094,7 +1093,7 @@ export class MessageWindows {
     if (!messageWindows.length && !coverWindows.length) return;
     const replies = new Map();
     if (messageWindows.length) for (const item of messages.values()) {
-      if (!item.reply_to || item.topic_id !== this.topicId || !available(item)) continue;
+      if (!item.reply_to || item.topic_id !== this.topicId || !insideMessageAvailable(item)) continue;
       const children = replies.get(item.reply_to) ?? [];
       children.push(item); replies.set(item.reply_to, children);
     }
