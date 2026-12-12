@@ -1289,7 +1289,14 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
-        self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
+        placed_items = items + answer.get("building", [])
+        self._add_topic_placements(db, workspace_id, placed_items)
+        listed_items = placed_items + ([conversation_item] if conversation_item is not None else [])
+        maximum = LIMITS["topic_list_title_chars"]
+        for item in listed_items:
+            if len(item["title"]) > maximum:
+                item["title"] = item["title"][:maximum - 1] + "…"
+                item["title_truncated"] = True
         if move_context is not None:
             answer.update(move_context)
         first_root = root and after is None

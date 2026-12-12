@@ -48,6 +48,7 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
     try { await record(route.id); return route; } catch (error) { if (!unavailableTopicLink(error)) throw error; }
     if (!workspaceId && ownerScope) workspaceId = ownerScope.kind === 'workspace' ? ownerScope.id : (await record(ownerScope.id)).workspace_id;
     const wanted = route.id.toLowerCase();
+    const wantedLength = [...wanted].length;
     const inOutcome = async id => {
       const matches = new Map(); let groups;
       for (const list of ['active', 'done', 'archived']) {
@@ -57,7 +58,11 @@ export async function resolveTopicLink(route, { read, instanceId, workspaceId = 
           const args = { workspace_id: id, ...listArgs(list), limit, ...(cursor === null ? {} : { cursor }) };
           const answer = await readTopicList(view, args); pages.accept(answer, cursor); groups ??= answer.groups;
           for (let item of [...answer.items, ...(answer.conversation_topic ? [answer.conversation_topic] : [])]) {
-            if (item.title_truncated) item = await record(item.id);
+            if (item.title_truncated) {
+              // A clipped title already longer than the label cannot match it.
+              if ([...item.title].length > wantedLength) continue;
+              item = await record(item.id);
+            }
             if (typeof item.title !== 'string' || item.workspace_id !== id) throw invalid();
             if (item.title.toLowerCase() === wanted) matches.set(item.id, item);
           }

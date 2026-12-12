@@ -128,6 +128,11 @@ said, and for a reader outside a person's whisper that reopened the topic
   archived. With `done: true`, the done ones that are not archived. With
   `archived: true`, every archived topic, done or not: the ones not done
   first, then the done ones.
+- Topic list titles take at most 1,000 Unicode characters, including the
+  ellipsis that ends a clipped title. A clipped row carries
+  `title_truncated: true`. The same rule applies to the standing
+  Conversation row and the Build rail's `building` rows. Topic opens
+  use the stored title, and search indexes its full text.
 - An outcome's Build topics (items 297, 837) are the agent-created topics a
   piece of its pipeline is built in, a release's among them, while its pipeline
   is on; while it is off, or there is none, it has none. `build`, an optional boolean, splits the

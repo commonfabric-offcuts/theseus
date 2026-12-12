@@ -95,9 +95,13 @@ export function buildRows(pieces, builds, { titles = new Map(), building = null,
     if (shown.has(topic) || (building && !rows.has(topic))) return false;
     shown.add(topic);
     return true;
-  }).map(piece => ({
-    title: piece.topic?.title || (piece.items ?? []).map(number => titles.get(number) ?? `Item ${number}`).join(', '),
-    topic: piece.topic?.id ?? null, stage: piece.stage?.name ?? null, since: piece.stage?.entered_ms ?? null, item: rows.get(piece.topic?.id) ?? null })));
+  }).map(piece => {
+    const topic = piece.topic?.id ?? null;
+    const item = rows.get(topic) ?? null;
+    const title = item?.title_truncated ? item.title : piece.topic?.title;
+    return { title: title || (piece.items ?? []).map(number => titles.get(number) ?? `Item ${number}`).join(', '),
+      topic, stage: piece.stage?.name ?? null, since: piece.stage?.entered_ms ?? null, item };
+  }));
   const rest = placed((builds ?? []).filter(item => !shown.has(item.id)).map(item => ({ title: item.title, topic: item.id, item })));
   return { now, review: rest.filter(row => row.item.state === 'review'), other: rest.filter(row => row.item.state !== 'review') };
 }

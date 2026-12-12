@@ -189,13 +189,25 @@ export async function readTopicList(read, args, conversationRead = () => {}) {
     addressed: conversation.addressed ?? 0 } };
 }
 
+// Keep the same cap when a list uses a title from an open topic or a pipeline piece.
+function topicListTitle(title, limit) {
+  if (typeof title !== 'string' || !(title.length > limit)) return title;
+  let count = 0, end = 0;
+  for (const point of title) {
+    if (count === limit) return title.slice(0, end) + '…';
+    count++;
+    if (count < limit) end += point.length;
+  }
+  return title;
+}
+
 // Only workspace navigation data lives here. Existing sessions own all writing.
 export class TopicPages {
   // apart: the open topics are listed apart from the outcome's Build topics,
   // which the right rail shows (item 297); a Build topic is in neither list here.
-  constructor(instanceId, workspaceId, current, list = 'active', apart = false) {
+  constructor(instanceId, workspaceId, current, list = 'active', apart = false, titleLimit) {
     if (!Object.hasOwn(TOPIC_LISTS, list) && !(list === 'build' && apart)) throw Error('Unknown topic list.');
-    Object.assign(this, { instanceId, workspaceId, current, list, apart });
+    Object.assign(this, { instanceId, workspaceId, current, list, apart, titleLimit });
     this.loaded = new Map(); this.next = null; this.started = false; this.groups = null;
   }
   // The open topic's row shows what the page knows of it, with the counts the
@@ -205,10 +217,17 @@ export class TopicPages {
     const current = this.current, here = current && listOf(current, this.apart) === this.list;
     const loaded = new Map(this.loaded);
     if (this.conversation && listOf(this.conversation, this.apart) === this.list) loaded.set(this.conversation.id, this.conversation);
-    const items = [...loaded.values()].filter(item => item.id !== current?.id || here)
-      .map(item => item.id === current?.id ? { ...item, ...current } : item);
-    if (here && !loaded.has(current.id)) items.push(current);
-    return projectClosingTopics(this.instanceId, this.workspaceId, items.sort((a, b) => compare(key(a), key(b))));
+    const items = [...loaded.values()].filter(item => item.id !== current?.id);
+    if (here) {
+      const row = { ...loaded.get(current.id), ...current };
+      if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
+      items.push(row);
+    }
+    const projected = items.map(item => {
+      const title = topicListTitle(item.title, this.titleLimit);
+      return title === item.title ? item : { ...item, title, title_truncated: true };
+    });
+    return projectClosingTopics(this.instanceId, this.workspaceId, projected.sort((a, b) => compare(key(a), key(b))));
   }
   accept(answer, cursor = null) {
     if (cursor !== null && (!this.started || cursor !== this.next)) return false;
@@ -239,7 +258,7 @@ export class TopicPages {
     if (groups !== undefined) this.groups = { done: groups.done, archived: groups.archived };
     return true;
   }
-  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart); }
+  empty() { return new TopicPages(this.instanceId, this.workspaceId, this.current, this.list, this.apart, this.titleLimit); }
   copy() { const fresh = this.empty(); takePages(fresh, this); fresh.loaded = new Map(this.loaded); return fresh; }
   last() { const item = [...this.loaded.values()].pop(); return item ? topicPosition(item) : null; }
   precedes(a, b) { return compare(position(a), position(b)) < 0; }
@@ -438,8 +457,9 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, done = null, archived = null, storage = null, area = host, key = null }) {
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null }) {
     Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key });
+    pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
@@ -447,7 +467,7 @@ export class TopicRail {
     const kept = this.kept();
     for (const [name, parts] of [['done', done], ['archived', archived]]) {
       if (!parts) continue;
-      const list = { name, pages: new TopicPages(pages.instanceId, pages.workspaceId, pages.current, name, pages.apart), ...parts };
+      const list = { name, pages: new TopicPages(pages.instanceId, pages.workspaceId, pages.current, name, pages.apart, pages.titleLimit), ...parts };
       this.lists.push(list);
       list.details.open = kept[name] === true;
       list.more.onclick = () => this.load(list);

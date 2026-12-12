@@ -5,6 +5,7 @@ import json
 import sqlite3
 from types import SimpleNamespace
 import uuid
+from unittest.mock import patch
 
 from aim_next import cli
 from aim_next.contract import LIMITS, _json
@@ -180,16 +181,18 @@ class WorkspaceTopicFoldersCase(ReaderCase):
         with sqlite3.connect(self.path) as db:
             db.executemany("INSERT INTO topic_folders VALUES (?,'w1',NULL,?, ?,1,'owner',0)",
                            [(f"f-{n:03}", '"' * LIMITS["folder_name_utf8_bytes"], n) for n in range(40)])
-        root = self.topics(scope="root", limit=2)
+        with patch("aim_next.store.HOSTED_JSON_FRAME_BYTES", 16384):
+            root = self.topics(scope="root", limit=2)
         self.assertEqual([item["id"] for item in root["items"]], ["t2", "t1"])
         self.assertTrue(root["folders_truncated"])
         self.assertGreater(len(root["folders"]), 0)
-        self.assertLessEqual(len(_json({"result": root}).encode("utf-8")), HEADER_LIMIT)
+        self.assertLessEqual(len(_json({"result": root}).encode("utf-8")), 16384)
 
 
 class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
     open_topic = test_outline_order.OutlineOrderCase.topic
     update = WorkspaceTopicFoldersCase.update
+    frame_limit = HEADER_LIMIT
 
     def setUp(self):
         super().setUp()
@@ -226,11 +229,19 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
     def page(self, **args):
         request = self.request("view", {"name": "workspace_topics", "args": dict(args, workspace_id="w1")})
         page = json.loads(self.run_cli("view", "-", payload=_json(request).encode("utf-8")))
-        self.assertLessEqual(len(_json({"result": page}).encode("utf-8")), HEADER_LIMIT)
+        self.assertLessEqual(len(_json({"result": page}).encode("utf-8")), self.frame_limit)
         return page
 
+    def set_frame_limit(self, size):
+        self.frame_limit = size
+        for target in ("aim_next.store.HOSTED_JSON_FRAME_BYTES", "aim_next.hosted_cli.HEADER_LIMIT"):
+            bound = patch(target, size)
+            bound.start()
+            self.addCleanup(bound.stop)
+
     def test_topic_pages_fit_long_titles_and_aliases_through_the_broker(self):
-        title = "é" * 524125 + "x" * 200
+        self.set_frame_limit(12000)
+        title = "é" * 1000
         for identity in ("t1", "t2"):
             self.update(identity, title=title)
         aliases = self.add_aliases(120, ("t1", "t2"))
@@ -251,7 +262,8 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
                          ["t2", "t1"])
 
     def test_one_oversized_alias_list_keeps_its_topic_and_advances(self):
-        title = '"' * 1047000
+        self.set_frame_limit(12000)
+        title = "The complete topic title"
         self.update("t2", title=title)
         home = self.committed(self.command("folder.create", {"name": "Home", "topic_ids": ["t2"]},
                                            target={"workspace_id": "w1"}))["folder"]["id"]
@@ -282,11 +294,12 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
         return ids
 
     def fill_frame_with_title(self, actor, topic, **args):
-        initial = 1040000
+        initial = 100
         self.update(topic, title='"' * initial)
         measured = self.store.view(actor, "workspace_topics", dict(args, workspace_id="w1"))
         used = len(_json({"result": measured}).encode("utf-8"))
-        title = '"' * (initial + (HEADER_LIMIT - 10 - used) // 2)
+        self.set_frame_limit(used + 1000)
+        title = '"' * (initial + (self.frame_limit - 10 - used) // 2)
         self.update(topic, title=title)
         return title
 
@@ -296,7 +309,7 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
                                     {"order_revision": 0}, actor="agent-a"))
         title = self.fill_frame_with_title("agent-a", "t2", limit=1)
         baseline = self.page(limit=1)
-        self.assertLessEqual(HEADER_LIMIT - len(_json({"result": baseline}).encode("utf-8")), 11)
+        self.assertLessEqual(self.frame_limit - len(_json({"result": baseline}).encode("utf-8")), 11)
         self.assertEqual(baseline["items"][0]["aliases"], [])
 
         alias, = self.add_aliases(1, ("t2",))
@@ -320,7 +333,46 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
                                     {"order_revision": 0}, actor="agent-a"))
         self.fill_frame_with_title("agent-a", newest, limit=2)
         page = self.page(limit=2)
-        self.assertLessEqual(HEADER_LIMIT - len(_json({"result": page}).encode("utf-8")), 11)
+        self.assertLessEqual(self.frame_limit - len(_json({"result": page}).encode("utf-8")), 11)
         self.assertEqual([item["id"] for item in page["items"]], [newest, "t2"])
         self.assertEqual(page["next_cursor"], "0:8:t2")
         self.assertEqual([item["id"] for item in self.page(limit=2, cursor=page["next_cursor"])["items"]], ["t1"])
+
+    def test_quote_heavy_long_titles_keep_their_placements_and_following_row(self):
+        title = '"' * 1047000 + " distantmarker"
+        self.update("t2", title=title)
+        aliases = self.add_aliases(400, ("t2",))
+
+        page = self.page(limit=2)
+        newest, following = page["items"]
+        self.assertEqual((newest["id"], following["id"]), ("t2", "t1"))
+        self.assertEqual(newest["title"], '"' * 999 + "…")
+        self.assertTrue(newest["title_truncated"])
+        self.assertEqual(newest["aliases"], aliases)
+        self.assertIsNone(newest["home"])
+        self.assertNotIn("aliases_truncated", newest)
+        self.assertNotIn("title_truncated", following)
+        self.assertIsNone(page["next_cursor"])
+        self.assertEqual(self.page(scope="root", limit=1)["items"][0]["title"], newest["title"])
+        self.assertEqual(self.page(folder_id=aliases[-1], limit=1)["items"][0]["title"], newest["title"])
+
+        output = self.run_cli("topics", "w1")
+        self.assertIn('t2  ' + '"' * 119 + "…", output)
+        self.assertIn("t1  Topic", output)
+        request = self.request("view", {"name": "topic", "args": {"topic_id": "t2"}})
+        opened = json.loads(self.run_cli("view", "-", payload=_json(request).encode("utf-8")))
+        self.assertEqual(opened["topic"]["title"], title)
+        search = self.store.view("owner", "search", {"workspace_id": "w1", "query": "distantmarker", "kinds": ["topic"]})
+        self.assertEqual([item["id"] for item in search["groups"][0]["results"]], ["t2"])
+
+    def test_title_cap_counts_unicode_characters_including_the_ellipsis(self):
+        title = "😀" * 1000
+        self.update("t1", title=title)
+        self.update("t2", title=title + "end")
+        newest, following = self.page(limit=2)["items"]
+        self.assertEqual(newest["title"], "😀" * 999 + "…")
+        self.assertTrue(newest["title_truncated"])
+        self.assertEqual(following["title"], title)
+        self.assertNotIn("title_truncated", following)
+        opening = self.store.view("owner", "topic_opening", {"topic_id": "t2"})
+        self.assertEqual(opening["header"]["topic"]["title"], title + "end")
