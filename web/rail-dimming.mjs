@@ -1,13 +1,14 @@
 // The existing Dim painter/gestures, with Core synchronization in1004.
 import { DimChoices, valid } from './dim-choices.mjs';
 import { DimmingSync } from './dimming-sync.mjs';
+import { unreadWindowGesture } from './topic-navigation.mjs';
 
 export class RailDimming {
   constructor({ host, storage, enabled = () => true, doc = host.ownerDocument }) {
     Object.assign(this, { host, doc, enabled }); this.choices = new DimChoices(storage); this.press = null;
     this.sync = new DimmingSync({ choices:this.choices, storage, visible:()=>this.doc.visibilityState!=='hidden', changed:()=>this.paint() });
-    // Capture only Option name/topic presses. Command/Control and every
-    // other control keep the existing browser or navigation/menu owner.
+    // Capture Option name/topic presses. The unread bubble owns its window
+    // shortcut, and Command/Control keep their existing navigation owner.
     host.addEventListener('pointerdown', event => {
       const row = this.target(event.target);
       this.press = row && event.button === 0 && event.altKey && !event.metaKey && !event.ctrlKey ? { ...row, done: false } : null;
@@ -15,7 +16,8 @@ export class RailDimming {
     host.addEventListener('pointercancel', () => { this.press = null; }, true);
     host.addEventListener('keydown', () => { this.press = null; }, true);
     host.addEventListener('click', event => {
-      if (event.button === 0 && event.detail > 0 && event.altKey && !event.metaKey && !event.ctrlKey) this.act(event);
+      if (event.button === 0 && event.detail > 0 && event.altKey && !event.metaKey && !event.ctrlKey &&
+          !unreadWindowGesture(event)) this.act(event);
     }, true);
     this.observer = new doc.defaultView.MutationObserver(() => {
       if (this.queued) return; this.queued = true;

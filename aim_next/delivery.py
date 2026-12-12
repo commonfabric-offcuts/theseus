@@ -642,10 +642,17 @@ class Delivery:
     def _view_topic_unread(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))
         include_agents = args.get("agent_attention", False)
+        window_target = args.get("window_target", False)
         if not isinstance(include_agents, bool):
             raise Refusal("INVALID_ARGUMENT", "agent_attention must be a boolean")
+        if not isinstance(window_target, bool):
+            raise Refusal("INVALID_ARGUMENT", "window_target must be a boolean")
         topic_id = topic["id"]
         answer = {"instance_id": self.instance_id, "topic_id": topic_id, **self._new_line(db, actor, topic_id)}
+        if window_target:
+            from .stacks import single_unread_dossier
+
+            answer["unread_dossier"] = single_unread_dossier(db, actor, topic_id, answer["oldest_unread"])
         if include_agents and topic["kind"] == "topic":
             answer["agent_attention"] = self._topic_agent_attention(db, actor, topic_id)
         return answer

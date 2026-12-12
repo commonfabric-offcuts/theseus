@@ -2118,7 +2118,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   .window-agent-action>.agent-card-wait-link{min-width:44px;min-height:44px}
 }
 
-#message-windows[data-feed-hidden]>.message-window:not(.floating-window){display:none}
+#message-windows[data-feed-hidden]>.message-window:not(.floating-window,[data-standalone-message-window]){display:none}
 .floating-window{
   grid-template-rows:42px minmax(0,1fr) 36px;
   box-sizing:border-box;background:#000;color:#eff2f2;border:1px solid #565b5c

@@ -560,6 +560,13 @@ reflects (the view reads in one transaction). The `topic_unread` view takes
 commit_seq}`. Reading, marks and replies change no topic version, so a page
 keeps the answer with the highest `commit_seq` it has seen, from either view.
 
+The desktop unread-window gesture asks `topic_unread` for `window_target: true`.
+It adds `unread_dossier`, with `root_id` and `unread` when all counted
+unread messages belong to one current dossier, or null otherwise. The lookup
+reads the active unread deliveries and marks in batches and stops at a second
+dossier. It runs only on the gesture and returns no message bodies. The
+result uses the same snapshot as `oldest_unread`.
+
 Finding it does not read the topic. Each delivery keeps its topic, copied from
 its message, and an index on (group, topic, delivery) over the pending ones
 gives a group's first pending delivery in the topic; deliveries are queued in

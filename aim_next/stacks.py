@@ -52,6 +52,7 @@ written to a topic's or outcome's scope, so no count, light, activity time or
 """
 
 import json
+from itertools import islice
 import math
 import re
 
@@ -710,7 +711,25 @@ def dossier_unread_for_roots(db, actor, topic_id, roots, wanted):
     return result
 
 
-def dossier_unread_rows(db, actor, topic_id, *, roots=None):
+def single_unread_dossier(db, actor, topic_id, oldest):
+    """Check the reader's unread set without opening the topic or a dossier."""
+    if oldest is None:
+        return None
+    roots = StackRoots(db, actor)
+    root = roots.root(oldest["id"])
+    batch_size = 128
+    pending = dossier_unread_rows(db, actor, topic_id, roots=roots, batch_size=batch_size)
+    seen = set()
+    for batch in iter(lambda: list(islice(pending, batch_size)), []):
+        ids = {row["id"] for row in batch} - seen
+        roots.prefetch(ids)
+        if any(roots.root(mid) != root for mid in ids):
+            return None
+        seen.update(ids)
+    return {"root_id": root, "unread": len(seen)} if oldest["id"] in seen else None
+
+
+def dossier_unread_rows(db, actor, topic_id, *, roots=None, batch_size=None):
     """The eligible delivery and mark rows used by dossier unread counts."""
     human = human_reader(db, actor, {})
     if human:
@@ -745,10 +764,11 @@ def dossier_unread_rows(db, actor, topic_id, *, roots=None):
         if not human:
             yield from rows
             continue
-        rows = rows.fetchall()
-        unresolved = [row["id"] for row in rows if row["eligible"] is None]
-        owned = dossiers_started_by(db, actor, unresolved, roots) if unresolved else set()
-        yield from (row for row in rows if row["eligible"] or row["id"] in owned)
+        batches = iter(lambda: rows.fetchmany(batch_size), []) if batch_size else (rows.fetchall(),)
+        for batch in batches:
+            unresolved = [row["id"] for row in batch if row["eligible"] is None]
+            owned = dossiers_started_by(db, actor, unresolved, roots) if unresolved else set()
+            yield from (row for row in batch if row["eligible"] or row["id"] in owned)
     yield from db.execute(
             "SELECT m.id,m.seq,m.sent_ms,m.author_id FROM message_marks k INDEXED BY reader_marks "
             "CROSS JOIN messages m ON m.id=k.message_id CROSS JOIN topics t ON t.id=k.topic_id "
