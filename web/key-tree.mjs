@@ -103,8 +103,8 @@ export class KeyTree {
   rowOf(target, rows = this.list()) { return rows.find(row => row.el === target) ?? null; }
   // The row is the Tab stop; unless held, it is also the place kept.
   visit(row, held = false) {
-    if (this.current && this.current !== row.el && this.current.tabIndex !== -1) this.current.tabIndex = -1;
-    if (row.el.tabIndex !== 0) row.el.tabIndex = 0;
+    if (this.current && this.current !== row.el && this.current.getAttribute('tabindex') !== '-1') this.current.tabIndex = -1;
+    if (row.el.getAttribute('tabindex') !== '0') row.el.tabIndex = 0;
     this.current = row.el;
     if (!held) this.currentKey = row.key;
   }
@@ -123,7 +123,9 @@ export class KeyTree {
       setTreeWord(el, 'aria-posinset', set.indexOf(row) + 1);
       // A row that does not open keeps what its own control says of itself (a pencil's title line, say).
       if (row.expanded !== undefined) setTreeWord(el, 'aria-expanded', row.expanded);
-      if (el !== this.current && el.tabIndex !== -1) el.tabIndex = -1;
+      if (el.getAttribute('tabindex') !== '-1') {
+        if (el !== this.current) el.tabIndex = -1;
+      }
     }
     // A control still on show that is no row now (a folded outcome's pencil) no longer says it is one.
     const now = new Set(rows.map(row => row.el));

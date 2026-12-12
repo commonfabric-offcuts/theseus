@@ -2894,8 +2894,14 @@ function afterRecordArrival(saved) {
 function watchListAnchor() {
   anchorWatch?.stop();
   const list = $('messages'), main = $('main'), observed = new Set();
+  let observedFrame = 0;
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    // A deliberate action or a visible Feed can already have settled this layout.
+    if (observedFrame) {
+      cancelAnimationFrame(observedFrame);
+      observedFrame = 0;
+    }
     writingPlaceScrolled();
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
@@ -2906,7 +2912,6 @@ function watchListAnchor() {
     settleWritingPlace();
     paintNewBelow();
   };
-  let observedFrame = 0;
   const observedLayout = () => {
     if (!topicAgents) return settle();
     // While Feed is hidden, roster and rail paints can produce several
