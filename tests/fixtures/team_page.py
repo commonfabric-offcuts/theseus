@@ -268,7 +268,7 @@ def main():
                     helpers = [f"roster-helper-{index:02d}" for index in range(10)]
                     for index, actor in enumerate(helpers):
                         case.member(actor, f"Workshop coordination helper {index:02d}")
-                    for count in (1, 4, 12):
+                    for count in request.get("counts", (1, 4, 12)):
                         topic = f"add-crowd-{count}"
                         case.topic(topic, f"Add to the workshop with {count} people", actor="owner")
                         if count == 1:
@@ -285,6 +285,7 @@ def main():
                     actor = request["actor"]
                     words = request["words"]
                     answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
+                                       topic=request.get("topic", "t1"),
                                        addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                                            "actor_id": "owner", "text": words, "options": ["Yes", "Later"],

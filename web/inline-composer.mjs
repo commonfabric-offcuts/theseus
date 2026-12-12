@@ -796,14 +796,14 @@ export class InlineComposer {
   designRecipients(names) {
     const { editor } = this;
     if (!this.designPicker || !this.admits() || !this.sheet?.open || !this.popped || this.agentDay ||
-        (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' ||
-        choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return [];
-    return names.filter(name => this.kindOf(name) === 'human');
+        (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' || editor.draft.reply_to ||
+        choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return null;
+    return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
   }
   paintDesign(names, readOnly) {
     const recipients = this.designRecipients(names);
-    if (!recipients.length) {
-      this.designPicker.update(null);
+    if (recipients === null) {
+      this.designPicker?.update(null);
       return;
     }
     const { editor } = this;
@@ -815,6 +815,7 @@ export class InlineComposer {
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
     this.designPicker.update({ editor, recipients, readOnly, item,
       context: { title: messagePreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
+        mentionPeople: this.callbacks.designMentionPeople?.(editor.context.topicId) ?? this.members(editor),
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
   }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
