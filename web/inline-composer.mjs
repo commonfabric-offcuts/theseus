@@ -656,6 +656,12 @@ export class InlineComposer {
     return true;
   }
   popFirstMessage(addressees, returnFocus, sent) {
+    this.popWithRecipients(addressees, { returnFocus, sent });
+  }
+  popAddressed(addressee, intent, returnFocus) {
+    this.popWithRecipients([addressee], { returnFocus, intent });
+  }
+  popWithRecipients(addressees, { returnFocus, sent, intent = null }) {
     const editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus, sent })) return;
     const { draft } = editor;
@@ -664,15 +670,15 @@ export class InlineComposer {
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
         draft.intent != null || draft.whisper != null || this.names(editor).length) return;
     if (holdsWriting(draft)) {
-      editor.edit({ addressees });
+      editor.edit({ addressees, ...(intent && chosen(intent)) });
       this.callbacks.edit(editor, this.presentation);
     } else {
       // Opening and closing an untouched sheet leaves no draft behind.
       // The editor takes its offered names with the first writing.
-      editor.offerAddressees(addressees);
+      editor.offerAddressees(addressees, intent);
       this.firstOfferEditor = editor;
     }
-    this.paintRecipients(); this.paintStatus();
+    this.paintRecipients(); this.paintStatus(); this.paintChoice();
   }
   clearFirstOffer() {
     const editor = this.firstOfferEditor;
@@ -833,7 +839,10 @@ export class InlineComposer {
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
     const names = this.names(editor, report);
     this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
-    paintChoice(this.$('intent-row'), { draft: day ? { ...editor.draft, intent: 'tell', whisper: false } : editor.draft,
+    const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.offeredIntent;
+    const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
+      : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
+    paintChoice(this.$('intent-row'), { draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
@@ -888,7 +897,7 @@ export class InlineComposer {
     if (this.agentDay || this.kind !== 'message' || !this.admits(p, editor) || this.state().readOnly) return;
     const rest = draftNames(editor, this.firstOfferEditor).filter(value => value !== name);
     // The Agents pencil distinguishes declining everyone from opening untouched.
-    if (this.popSent) this.clearFirstOffer();
+    if (this.firstOfferEditor === editor) this.clearFirstOffer();
     const choice = rest.length ? {} : this.popSent ? chosen('tell') : unnamed;
     editor.edit({ addressees: rest, ...choice });
     this.callbacks.edit(editor, p); this.paintRecipients(); this.paintChoice();

@@ -181,6 +181,11 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-pill-actions" in sys.argv:
+                case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
+                case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",

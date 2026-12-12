@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fixtureControl } from './fixture_control.mjs';
+
+const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
+const [output, selected] = process.argv.slice(2);
+await mkdir(output, { recursive: true });
+
+for (const phone of [false, true]) {
+  const device = phone ? 'phone' : 'desktop';
+  if (selected && selected !== device) continue;
+  const browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--topic-pill-actions']);
+  const fixture = fixtureControl(child);
+  let page;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    const first = await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'Is this the oldest question?' });
+    await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'This question came second.' });
+    const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 880 },
+      hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
+    page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(8000);
+    const press = control => phone ? control.tap() : control.click();
+    const shot = name => page.screenshot({ path: join(output, device + '-' + name + '.png') });
+    const header = page.locator('.topic-header-bar');
+    const feed = header.getByRole('tab', { name: 'Feed', exact: true });
+    const agents = header.getByRole('tab', { name: /^Agents/ });
+    const people = page.locator('.topic-header-roster');
+    const pill = people.locator('button[data-topic-agent="agent-a"]:not(.topic-header-measure *)');
+    const human = people.locator('button.pill-name:not(.topic-header-measure *)').filter({ hasText: /^Lin$/ });
+    const more = people.locator('.topic-header-more');
+    const badge = pill.locator('..').locator('.pill-wait-count');
+    const sheet = page.locator('#new-message-sheet[open]');
+    const field = sheet.locator('#inline-writing-body');
+    const who = sheet.locator('#inline-who-chip');
+    const choose = intent => sheet.locator(`#inline-intent-row [data-intent="${intent}"]`);
+    const reveal = async control => {
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      if (!await control.isVisible()) await press(more);
+      await control.waitFor();
+    };
+    const addressed = async (intent, label) => {
+      await sheet.waitFor();
+      await sheet.getByRole('tab', { name: 'Dossier', selected: true }).waitFor();
+      await who.filter({ hasText: new RegExp('^' + intent + ' ' + label + ' ·', 'i') }).waitFor();
+      assert.deepEqual(await field.evaluate(node => [node === document.activeElement, node.selectionStart]), [true, 0]);
+      await press(who);
+      assert.equal(await choose(intent).getAttribute('aria-pressed'), 'true');
+      await press(sheet.locator('#inline-who-done'));
+    };
+    const escape = async () => {
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+    };
+
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await feed.waitFor();
+    await reveal(pill);
+    await badge.filter({ hasText: /^2$/ }).waitFor();
+    for (let opening = 0; opening < 2; opening++) {
+      if (phone || opening === 0) await press(pill);
+      else await pill.press('Enter');
+      await addressed('ask', 'carbon');
+      if (!opening) await shot('ask');
+      await escape();
+      await pill.and(page.locator(':focus')).waitFor();
+    }
+    assert.match(await pill.getAttribute('title'), /^Ask carbon(?: ·|$)/);
+    await press(page.locator('#new-message'));
+    await sheet.waitFor();
+    assert.match(await who.textContent(), /^Everyone here/);
+    await escape();
+
+    await reveal(human);
+    await press(human);
+    await addressed('tell', 'Lin');
+    await field.fill('An update for Lin');
+    await who.filter({ hasText: /^Tell Lin ·/ }).waitFor();
+    await shot('tell');
+    await escape();
+    if (await more.getAttribute('aria-expanded') === 'true') await press(more);
+
+    await press(agents);
+    await agents.and(page.locator('[aria-selected=true]')).waitFor();
+    assert.match(await pill.getAttribute('title'), /^Open carbon's page(?: ·|$)/);
+    for (let opening = 0; opening < 2; opening++) {
+      await reveal(pill);
+      await press(pill);
+      const day = page.locator('[data-agent-view="agent-a"]');
+      await day.getByRole('heading', { name: 'carbon', exact: true }).waitFor();
+      if (!opening) {
+        await shot('agent-page');
+        await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
+        await day.waitFor({ state: 'detached' });
+        const restored = await pill.isVisible() ? pill : agents;
+        await restored.and(page.locator(':focus')).waitFor();
+      }
+    }
+    await reveal(badge);
+    await press(badge);
+    await page.locator(`[data-question-source="${first}"]:focus, .message-card[data-id="${first}"]:focus`).waitFor();
+    await feed.and(page.locator('[aria-selected=true]')).waitFor();
+    await shot('oldest-question');
+    assert.equal(await sheet.count(), 0);
+    assert.deepEqual(errors, []);
+    console.log(`PASS ${device}: addressed Ask and Tell, Escape and focus, agent page and oldest question`);
+  } catch (error) {
+    await page?.screenshot({ path: join(output, device + '-failure.png') }).catch(() => {});
+    throw error;
+  } finally {
+    await browser.close();
+    child.stdin.end();
+    assert.deepEqual(await fixture.exit, { code: 0, signal: null }, fixture.errors());
+  }
+}

@@ -138,7 +138,11 @@ export class Editor {
   // holds nothing: once all that was written is gone (typed and deleted, a
   // quote or image removed, or so saved before), those names are offered again,
   // as before the first word, so the empty reply is empty everywhere.
-  offerAddressees(names) { this.offered = [...names]; reoffer(this.draft, this.offered); }
+  offerAddressees(names, intent = null) {
+    this.offered = [...names];
+    this.offeredIntent = intent;
+    reoffer(this.draft, this.offered);
+  }
   declineAddressee(name) { if (this.offered) this.offered = this.offered.filter(item => item !== name); }
   get offeredAddressees() {
     return holdsWriting(this.draft) ? [] : (this.offered ?? []).filter(name => !this.draft.addressees.includes(name));
@@ -163,6 +167,10 @@ export class Editor {
     }
     if (offered.length && holdsWriting(this.draft)) {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
+      if (this.offeredIntent && this.draft.intent == null && this.draft.whisper == null) {
+        this.draft.intent = this.offeredIntent;
+        this.draft.whisper = false;
+      }
     }
     reoffer(this.draft, this.offered);
     if (editsReply && !this.holdsReplyWriting) this.replyEdit = null;
