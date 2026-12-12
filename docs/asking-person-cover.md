@@ -29,8 +29,16 @@ A question with explicit choices may include `closes`, a zero-based integer
 index into `options`. The designated label must contain “Mark done”
 case-insensitively. Omit the field on ordinary Asks and go-ahead questions.
 Core keeps the index with the linked question and exposes it with the choice
-row. The index records the option's intent. Choosing it still uses the
-existing answer behavior until dossier closure is implemented.
+row. Choosing that option records the answer and archives its dossier for
+the chooser in the same transaction. The archive clears that person's New
+through the answer and carries the Ask and answer IDs. Other options,
+stale choices and a dossier in the chooser’s Trash leave its archive alone.
+Starred dossiers follow the usual archive keep rule.
+
+The choice receipt includes `archived: {root_id, through, aside_revision}`
+when it archives the dossier. Undo uses `stack.aside` with `through: null`
+at that revision. This returns the dossier to the feed and keeps the answer
+recorded. The choice does not mark the shared dossier cover or topic Done.
 
 Required `ask_wait` metadata applies only to public agent Asks to people. Internal health
 notices still use the existing internal `_publish(topic=...)` boundary, with

@@ -94,8 +94,21 @@ class AskCover:
                              (_json(dict(question, choice=choice)), ask_id, actor)).rowcount
         if changed != 1:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
-        return {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
-                "reply_commit_seq": self._commit_seq(db) + 1}, affected
+        result = {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
+                  "reply_commit_seq": self._commit_seq(db) + 1}
+        if not stale and ordinal == question.get("closes"):
+            root = StackRoots(db, actor).root(reply["message_id"])
+            if not (self._act_value(db, root, "trash", actor) or {}).get("trashed"):
+                message, _ = self._acted_message(db, actor, {"message_id": root}, topic=topic)
+                through = reply["seq"]
+                revision = self._act_revision(db, root, "aside", actor) + 1
+                self._clear_archive_new(db, actor, message, through)
+                version = self._record_act(db, "aside", message, actor, actor, {
+                    "through": through, "done": {"ask_id": ask_id, "reply_id": reply["message_id"]},
+                }, revision)
+                result["archived"] = {"root_id": root, "through": through, "aside_revision": revision}
+                affected.append({"kind": "acts", "id": topic_id, "version": version})
+        return result, affected
 
     def _command_message_reopen_stale(self, db, actor, envelope):
         if set(envelope["args"]) != {"reply_id"}:
