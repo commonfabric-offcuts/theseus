@@ -4,7 +4,7 @@ import { glyph } from './glyphs.mjs';
 import { arrange } from './topic-navigation.mjs';
 import { activeAskFor } from './topic-state.mjs';
 import { menuDoor } from './menu-door.mjs';
-import { dismissMenuIn } from './message-menu.mjs';
+import { dismissMenuIn, messageMenuContains } from './message-menu.mjs';
 
 const GAP = 6;
 const count = (waiting, id) => waiting[id]?.count ?? 0;
@@ -237,7 +237,8 @@ export class TopicHeaderBar {
     footer.append(this.make('span', '', 'In the order they had when you opened the topic.'), all);
     this.popup.append(this.popupHeading, this.popupPeople, footer);
     this.tray.append(this.popup);
-    this.stopOutside = closeOnOutsidePress({ doc: this.doc, inside: target => this.tray.contains(target),
+    this.stopOutside = closeOnOutsidePress({ doc: this.doc,
+      inside: target => this.tray.contains(target) || messageMenuContains(this.tray, target),
       isOpen: () => this.active && Boolean(this.popup) && !this.popup.hidden, close: () => this.closeMore(false) });
     return this.popup;
   }

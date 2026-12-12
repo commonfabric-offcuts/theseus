@@ -121,3 +121,128 @@ class TopicFolderCommandsCase(PipelineCase):
         folder = self.folder("Finished", topic_ids=["t1", "build-topic"])
         self.assertEqual(self.sql("SELECT topic_id FROM folder_entries WHERE folder_id=? ORDER BY topic_id", (folder["id"],)),
                          [("build-topic",), ("t1",)])
+
+    def place(self, topic_ids, dest, mode="move", *, actor="owner", workspace="w1", op=None):
+        return self.command("folder.place", {"topic_ids": topic_ids, "dest": dest, "mode": mode},
+                            target={"workspace_id": workspace}, actor=actor, op=op)
+
+    def undo_place(self, forward_id, *, actor="owner", workspace="w1", op=None):
+        return self.command("folder.place_undo", {}, target={"workspace_id": workspace, "operation_id": forward_id},
+                            actor=actor, op=op)
+
+    def entries(self):
+        return set(self.sql("SELECT folder_id,topic_id,alias FROM folder_entries"))
+
+    def test_place_move_promotes_alias_and_undo_restores_exact_batch(self):
+        self.build_topic("t2")
+        home = self.folder("Home", topic_ids=["t1"])["id"]
+        dest = self.folder("Destination")["id"]
+        elsewhere = self.folder("Elsewhere")["id"]
+        self.committed(self.place(["t1"], dest, "alias"))
+        self.committed(self.place(["t1", "t2"], elsewhere, "alias"))
+        before, signals = self.entries(), self.changes()
+        move = self.place(["t2", "t1"], dest, op="move-once")
+        result = self.committed(move)
+        self.assertEqual(move, self.place(["t2", "t1"], dest, op="move-once"))
+        self.assertEqual([row["topic_id"] for row in result["changes"]], ["t2", "t1"])
+        self.assertEqual(result["changes"][1]["before"], {"home": home, "alias": True})
+        self.assertEqual(result["changes"][1]["after"], {"home": dest, "alias": False})
+        self.assertEqual(result["undo"], {"operation_id": "move-once"})
+        self.assertEqual(self.entries(), {(elsewhere, topic, 1) for topic in ("t1", "t2")} |
+                         {(dest, topic, 0) for topic in ("t1", "t2")})
+        self.assertEqual(self.changes()[len(signals):], [("workspace", "w1", "folder", "placements", 3)])
+        undo = self.undo_place(result["undo"]["operation_id"], op="undo-once")
+        self.assertEqual(self.committed(undo)["undo_of"], "move-once")
+        self.assertEqual(undo, self.undo_place("move-once", op="undo-once"))
+        self.rejected(self.undo_place("move-once"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), before)
+        self.assertEqual(self.changes()[-1], ("workspace", "w1", "folder", "placements", 4))
+
+    def test_place_move_to_outermost_and_alias_at_home_are_separate(self):
+        home = self.folder("Home", topic_ids=["t1"])["id"]
+        other = self.folder("Other")["id"]
+        self.committed(self.place(["t1"], other, "alias", actor="agent-b", op="add-alias"))
+        self.committed(self.undo_place("add-alias", actor="agent-b"))
+        self.assertEqual(self.entries(), {(home, "t1", 0)})
+        self.committed(self.place(["t1"], other, "alias"))
+        signals = self.changes()
+        for mode in ("alias", "unalias", "move"):
+            result = self.committed(self.place(["t1"], home, mode))
+            self.assertEqual(result["changes"], [])
+            self.assertEqual(result["unchanged"], ["t1"])
+            self.assertIsNone(result["undo"])
+        self.assertEqual(self.changes(), signals)
+        self.committed(self.place(["t1"], other, "unalias", op="remove-alias"))
+        self.assertEqual(self.entries(), {(home, "t1", 0)})
+        self.committed(self.undo_place("remove-alias"))
+        self.committed(self.place(["t1"], None, op="outermost"))
+        self.assertEqual(self.entries(), {(other, "t1", 1)})
+        self.committed(self.undo_place("outermost"))
+        self.assertEqual(self.entries(), {(home, "t1", 0), (other, "t1", 1)})
+
+    def test_place_refuses_invalid_selection_and_open_build_without_a_partial_write(self):
+        other = {"id": "other", "title": "Other outcome", "purpose": "Separate tree"}
+        self.committed(self.command("workspace.create", other))
+        outside = self.committed(self.create_in("other", "Outside"))["folder"]["id"]
+        dest = self.folder("Destination")["id"]
+        self.build_topic("build-topic")
+        self.committed(self.on())
+        self.stages({"stage_id": "build", "name": "Build"})
+        number = self.add("Work", section="now", size="small")
+        self.committed(self.command("pipeline.piece_start",
+                                    {"numbers": [number], "topic_id": "build-topic", "stage_id": "build"},
+                                    target={"workspace_id": "w1"}))
+        signals = self.changes()
+        for ids in ([], ["t1", "t1"], ["t1"] * 101, "t1"):
+            self.rejected(self.place(ids, dest), "INVALID_ARGUMENT")
+        self.rejected(self.place(["t1"], None, "alias"), "INVALID_ARGUMENT")
+        self.rejected(self.place(["t1"], dest, {"mode": 1}), "INVALID_ARGUMENT")
+        self.rejected(self.place(["t1"], outside), "FOLDER_NOT_FOUND")
+        self.rejected(self.place(["t1", "missing"], dest), "FOLDER_TOPIC_NOT_FOUND")
+        self.rejected(self.place(["t1"], dest, actor="outsider"), "FORBIDDEN")
+        for mode in ("move", "alias", "unalias"):
+            refusal = self.place(["t1", "build-topic"], dest, mode)
+            self.rejected(refusal, "BUILD_TOPIC")
+            self.assertEqual(refusal["error"]["message"], "Build topics file themselves when their item ships")
+        self.assertEqual(self.entries(), set())
+        self.assertEqual(self.changes(), signals)
+        target = {"topic_id": "build-topic"}
+        version = self.store.view("owner", "topic", target)["topic"]["version"]
+        self.committed(self.command("topic.update", {"state": "done"}, target=target, expected={"topic_revision": version}))
+        self.committed(self.place(["t1", "build-topic"], dest))
+        self.assertEqual(self.entries(), {(dest, "t1", 0), (dest, "build-topic", 0)})
+
+    def test_place_undo_is_scoped_and_detects_later_writes_even_after_an_aba(self):
+        self.build_topic("t2")
+        dest = self.folder("Destination")["id"]
+        other = self.folder("Other")["id"]
+        self.committed(self.place(["t1"], dest, "alias", op="old-alias"))
+        self.rejected(self.undo_place("old-alias", actor="agent-b"), "FORBIDDEN")
+        self.committed(self.place(["t2"], other, "alias"))
+        self.committed(self.undo_place("old-alias"))
+        self.assertEqual(self.entries(), {(other, "t2", 1)})
+
+        self.committed(self.place(["t1", "t2"], dest, op="move-two"))
+        self.committed(self.place(["t2"], other))
+        self.committed(self.place(["t2"], dest))
+        before, signals = self.entries(), self.changes()
+        self.rejected(self.undo_place("move-two"), "REVISION_CONFLICT")
+        self.assertEqual(self.entries(), before)
+        self.assertEqual(self.changes(), signals)
+
+    def test_place_undo_checks_folder_delete_and_create_with_topics(self):
+        self.build_topic("t2")
+        home = self.folder("Home", topic_ids=["t1"])
+        dest = self.folder("Destination")
+        other = self.folder("Other")
+        self.committed(self.place(["t1"], dest["id"], op="move-from-home"))
+        self.committed(self.change_folder("delete", home))
+        self.rejected(self.undo_place("move-from-home"), "REVISION_CONFLICT")
+        self.committed(self.place(["t1", "t2"], other["id"], "alias", op="alias-two"))
+        self.folder("New home", topic_ids=["t2"])
+        self.rejected(self.undo_place("alias-two"), "REVISION_CONFLICT")
+        self.assertIn((other["id"], "t1", 1), self.entries())
+        self.committed(self.place(["t1"], dest["id"], "alias"))
+        self.committed(self.place(["t1"], other["id"], "unalias", op="remove-t1-alias"))
+        self.committed(self.change_folder("delete", dest))
+        self.rejected(self.undo_place("remove-t1-alias"), "REVISION_CONFLICT")

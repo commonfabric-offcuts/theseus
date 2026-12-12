@@ -23,6 +23,8 @@ COMMANDS = {
     "folder.create": "_command_folder_create",
     "folder.rename": "_command_folder_rename",
     "folder.delete": "_command_folder_delete",
+    "folder.place": "_command_folder_place",
+    "folder.place_undo": "_command_folder_place_undo",
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
@@ -242,7 +244,8 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
-EXPECTED["folder.create"] = set()
+for kind in ("folder.create", "folder.place", "folder.place_undo"):
+    EXPECTED[kind] = set()
 for kind in ("folder.rename", "folder.delete"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
@@ -295,7 +298,8 @@ VIEWS = {
     "workspaces": {"cursor", "limit", "reached", "ended"},
     "workspace_counts": {"workspace_ids"},
     "outcome_light": {"workspace_id", "oldest_wait"},
-    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
+    "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build", "scope", "folder_id"},
+    "topic": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
     "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},

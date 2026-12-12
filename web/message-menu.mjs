@@ -1,3 +1,4 @@
+import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
 import { inlineStops, focusStop } from './message-controls.mjs';
@@ -1017,6 +1018,10 @@ export class MessageMenu {
 // One is open at a time.
 let open = null;
 
+export function messageMenuContains(host, target) {
+  return Boolean(open?.root.contains(target) && host.contains(open.anchor));
+}
+
 export function dismissMenuIn(host) {
   if (!open?.root.isConnected || open.rail !== host && !host.contains(open.anchor)) return false;
   open.close(true);
@@ -1058,7 +1063,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
-  const glyphs = items.map(item => glyph(item.glyph, doc));
+  const glyphs = items.map(item => item.swatches ? null : glyph(item.glyph, doc));
   open?.close(false);
   if (!items.length) return null;
   const root = element(doc, 'div', { className: 'message-menu-list' });
@@ -1068,11 +1073,12 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   let pressedInMenu = !railSelection && !requirePress;
   if (!pressedInMenu) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
   const blockedKeys = new Set();
+  const canPress = (button, event) => !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
+    !(event.detail > 0 && (!pressedInMenu || blockedPress === button));
   const bindAction = (button, item) => {
     button.onclick = event => {
       event.stopPropagation();
-      if (button.disabled || button.getAttribute('aria-disabled') === 'true' ||
-          event.detail > 0 && (!pressedInMenu || blockedPress === button)) return;
+      if (!canPress(button, event)) return;
       menu.close(true);
       return item.act();
     };
@@ -1096,7 +1102,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     return button;
   };
   const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
-  const buttons=palette?.buttons??items.map(makeButton);
+  const swatches = new Map();
+  const buttons = palette?.buttons ?? items.map((item, index) => {
+    if (!item.swatches) return makeButton(item, index);
+    const row = menuColorSwatches(item.swatches, doc, canPress);
+    swatches.set(row.root, row);
+    return row.root;
+  });
+  const focusTarget = button => swatches.has(button) ? swatches.get(button).focusTarget() : button;
   if (!palette) items.forEach((item, index) => {
     if (item.separator && index > 0) {
       const line = element(doc, 'div', { className: 'menu-divider' });
@@ -1120,7 +1133,9 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     });
   }
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
-  const first = requested && !requested.disabled ? requested : palette?.first??buttons.find(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true');
+  const first = requested && !requested.disabled ? focusTarget(requested) : palette?.first ?? buttons
+    .filter(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true')
+    .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
     if (foot && (event.key === ' ' || event.key === 'Enter')) {
@@ -1136,7 +1151,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity, ...(palette?{ArrowRight:1,ArrowLeft:-1}:{}) }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const enabled = buttons.filter(button => !button.disabled);
+    const enabled = buttons.filter(button => !button.disabled).map(focusTarget).filter(Boolean);
     if (!enabled.length) return;
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
@@ -1166,6 +1181,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
       if (select) byKey.set(select.key, select);
       let changed = false;
       items.forEach((item, index) => {
+        if (item.swatches) return;
         const next = byKey.get(item.key), button = buttons[index];
         // Keep both the button and its meaning beneath the pointer. A change
         // from Archive to Bring back needs a fresh menu, even in the same row.
@@ -1182,6 +1198,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     foot.textContent = words;
   }, close(restore) {
     dismissal();
+    for (const row of swatches.values()) row.close();
     doc.removeEventListener('scroll', scrolled, true);
     root.remove(); anchor.setAttribute?.('aria-expanded', 'false');
     if (open === menu) open = null;

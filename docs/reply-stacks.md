@@ -616,12 +616,15 @@ their acts.
 
   A stack whose replies are all read shows its latest reply and the reader's
   starred replies when folded. A quiet agent dossier (below, 359) still begins as its header
-  alone; its first step opens it to latest plus unread, and only ⌘Z right
-  after takes it back there. A stack left at its header that is no longer
+  alone. If it has new replies, those replies show whole with the latest
+  reply, and the chevron stays closed. Its first step opens it to latest
+  plus unread, and only ⌘Z right after takes it back there. A stack left at its header that is no longer
   agents' alone (a reply to the person arrived, say) shows latest plus
   unread (`levelOf`).
 
-  Replies that were unread or starred when drawn stay in view while being
+  New replies show whole under a folded dossier’s header. Reading them
+  clears their New and the header count. Replies that were unread or starred
+  when drawn stay in view while being
   read or unstarred, so reading them or taking a star off them, here or on
   another device, does not make them vanish under the reader: the keys and
   the light stay on such a reply. Explicitly changing state, or coming back

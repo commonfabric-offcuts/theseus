@@ -304,6 +304,12 @@ body:has(#messages .lit) :is(#rail,#things,#main>.topic-header,#main>.topic-head
 @media(prefers-reduced-motion:reduce){.open-dossiers-hide-answer{transition:none}}
 .open-dossiers-popup::backdrop{background:color-mix(in srgb,var(--ink) 32%,transparent)}
 .open-dossiers-list{max-height:min(40rem,62dvh);overflow:auto;overscroll-behavior:contain;padding:.16rem}
+/* Wheel input at the Dock's edge continues into the right rail. */
+#things .open-dossiers-list{overscroll-behavior-y:auto}
+@media(max-width:760px),(pointer:coarse){
+  /* On touch layouts the sheet owns vertical scrolling through the Dock. */
+  #things .open-dossiers-list{max-height:none;overflow:visible}
+}
 .open-dossiers-list[data-rows-below]{mask-image:linear-gradient(#000 calc(100% - 2.5rem),transparent)}
 .open-dossiers-below{width:100%;min-height:1.75rem;border:0;border-radius:.35rem;background:transparent;
   color:var(--muted);font-size:.78rem;text-align:center}
