@@ -1,5 +1,5 @@
 #!/bin/bash
-# node_suite_check.sh CARRY_WORKTREE [LIVE_CHECKOUT] [OUT_DIR] [SPEC] [--inherit-env]
+# node_suite_check.sh CARRY_WORKTREE [LIVE_CHECKOUT] [OUT_DIR] [SPEC] [--inherit-env | --prepare-cache DIR | --prepared-cache DIR]
 # Runs the whole node unit suite on the carry tree and on live, and names any failure the carry adds, any shared
 # failure whose cause changed, and any case that passed on live and no longer runs on the carry.
 # Receipts in OUT_DIR (a landing names its sealed attempt folder): binding.txt (each path, head and tree, the Node
@@ -21,6 +21,8 @@ SCRATCH=$(cfg scratch) || exit 2
 OUT="${3:-$SCRATCH/node-suite}"; SPEC="${4:-}"; mkdir -p "$OUT" || exit 2
 OUT=$(cd "$OUT" && pwd -P) || exit 2
 suite_cache="$SCRATCH/node-suite-results"
+cache_destination="$suite_cache"
+prepared_cache=
 cache_allowed=yes
 suite_launcher=(/usr/bin/env -i)
 suite_path() {
@@ -39,7 +41,7 @@ suite_path() {
   printf '%s' "$kept"
 }
 case "${5:-}" in
-  '') for key in PATH HOME TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TZ USER LOGNAME; do
+  ''|--prepare-cache|--prepared-cache) for key in PATH HOME TMPDIR TMP TEMP LANG LC_ALL LC_CTYPE TZ USER LOGNAME; do
         if value=$(/usr/bin/printenv "$key"); then
           if [ "$key" = PATH ]; then value=$(suite_path "$value"); fi
           suite_launcher+=("$key=$value")
@@ -47,6 +49,10 @@ case "${5:-}" in
       done ;;
   --inherit-env) cache_allowed=no; suite_launcher=(/usr/bin/env) ;;
   *) echo "unknown suite option: $5"; exit 2 ;;
+esac
+case "${5:-}" in
+  --prepare-cache) cache_destination="${6:?name the preparation cache}" ;;
+  --prepared-cache) prepared_cache="${6:?name the verified preparation cache}" ;;
 esac
 suite_node=$(command -v node) && suite_version=$("${suite_launcher[@]}" "$suite_node" --version) || exit 2
 suite_argv() {
@@ -98,8 +104,8 @@ clean_tree() {
 }
 
 cache() {
-  /usr/bin/python3 -I "$K/node_suite_cache.py" "$1" "$suite_cache" "$OUT" "$2" "$3" \
-    "$suite_node" "$suite_version" "$suite_command" "${4:-}"
+  /usr/bin/python3 -I "$K/node_suite_cache.py" "$1" "$2" "$OUT" "$3" "$4" \
+    "$suite_node" "$suite_version" "$suite_command" "${5:-}"
 }
 
 run_side() {
@@ -109,7 +115,8 @@ run_side() {
     detail="diagnostic environment overrides; reuse disabled"
   elif clean_tree "$dir" "$tree"; then
     clean=yes
-    if detail=$(cache restore "$tag" "$tree"); then
+    if { [ -n "$prepared_cache" ] && detail=$(cache restore "$prepared_cache" "$tag" "$tree"); } ||
+       detail=$(cache restore "$suite_cache" "$tag" "$tree"); then
       if result=$(check_side "$tag" "$dir") && clean_tree "$dir" "$tree"; then
         echo "$result · reused from $detail"
         return 0
@@ -153,6 +160,6 @@ if [ -n "$NEW" ]; then echo "NEW FAILURES on the carry (not on live):"; echo "$N
 # A case that passed on live must still run on the carry; a skip or a lost body adds no failing name.
 /usr/bin/python3 -I "$K/execution_compare.py" "$OUT/carry.events.jsonl" "$OUT/live.events.jsonl" ${SPEC:+"$SPEC"}; ERC=$?
 [ "$ERC" = 0 ] || exit "$ERC"
-[ "$record_carry" != yes ] || cache record carry "$ct" "$ch"
-[ "$record_live" != yes ] || cache record live "$lt" "$lh"
+[ "$record_carry" != yes ] || cache record "$cache_destination" carry "$ct" "$ch"
+[ "$record_live" != yes ] || cache record "$cache_destination" live "$lt" "$lh"
 echo "no new node failure (live carries $(wc -l < "$OUT/live.fails" | tr -d ' ') known)"

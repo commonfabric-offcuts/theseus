@@ -50,6 +50,15 @@ resume_archive() {
   STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" resume "$HEAD" "$LIVE" "$PENDING" "$BR") || exit 3
   [ -n "$STARTUP_RECEIPT" ]
 }
+AHEAD=
+select_ahead() {
+  [ -z "${RESOLVER:-}" ] || return 1
+  local status
+  AHEAD=$(/usr/bin/python3 -I "$K/ordinary_ahead.py" select "$F" "$LIVE"); status=$?
+  [ "$status" != 7 ] || exit 2
+  [ "$status" = 0 ] || { AHEAD=; return 1; }
+  [ -n "$AHEAD" ]
+}
 if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
    [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
@@ -62,6 +71,11 @@ elif resume_archive; then
   PENDING_CARRY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$STARTUP_RECEIPT") || exit 3
   restore_carry "$PENDING_CARRY"
   echo "Reusing staged archive carry $PENDING_CARRY on the same approved head and live base"
+elif select_ahead; then
+  READY=$(/usr/bin/python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["carry"])' "$AHEAD") || exit 2
+  STARTUP_RECEIPT=$(/usr/bin/python3 -I -c 'import json,sys; s=json.loads(sys.argv[1])["startup_archive"]; print(json.dumps(s) if s else "")' "$AHEAD") || exit 2
+  restore_carry "$READY"
+  echo "Reusing prepared carry $READY on the verified predecessor $LIVE"
 else
   [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
   cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
@@ -90,16 +104,20 @@ NEW=$(git rev-parse HEAD); echo "carry $NEW parents $(git log -1 --format=%p)"; 
 git push -q "$REMOTE" "${NEW}:refs/heads/$BR" > "$F/carry-push.out" 2>&1; PUSH=$?
 [ "$PUSH" = 0 ] || { /usr/bin/grep -vE "^remote:|^$" "$F/carry-push.out" | head -3; echo "STOP: the push of $NEW to $BR was refused (git exit $PUSH); SPEC.json is unchanged"; exit 4; }
 # land.py refuses unless SPEC files equals the number of paths the carry changes against live.
-/usr/bin/python3 -I - "$F/SPEC.json" "$NEW" "$(git rev-parse HEAD^{tree})" "$LIVE" "$PR" "$(git diff --name-only "$LIVE" HEAD | wc -l | tr -d ' ')" "$REUSED" "$STARTUP_RECEIPT" <<'PY'
+/usr/bin/python3 -I - "$F/SPEC.json" "$NEW" "$(git rev-parse HEAD^{tree})" "$LIVE" "$PR" "$(git diff --name-only "$LIVE" HEAD | wc -l | tr -d ' ')" "$REUSED" "$STARTUP_RECEIPT" "$AHEAD" <<'PY'
 import json, os, re, subprocess, sys
 from tempfile import NamedTemporaryFile
 p, src, tree, base, pr, files = sys.argv[1:7]; d = json.load(open(p))
 d.update({'source': src, 'tree': tree, 'base': base, 'carry': src, 'files': int(files)})
-reused, startup = sys.argv[7:9]
+reused, startup, ahead = sys.argv[7:10]
 if startup:
     d['startup_archive'] = json.loads(startup)
 elif reused != 'yes':
     d.pop('startup_archive', None)
+if ahead and json.loads(ahead)["carry"] == src:
+    d["ordinary_ahead"] = json.loads(ahead)
+elif (d.get("ordinary_ahead", {}).get("carry"), d.get("ordinary_ahead", {}).get("base")) != (src, base):
+    d.pop("ordinary_ahead", None)
 if pr: d['pr'] = int(pr)
 with NamedTemporaryFile(mode='w', dir=os.path.dirname(p), prefix='carry-spec-', delete=False) as draft:
     try:
