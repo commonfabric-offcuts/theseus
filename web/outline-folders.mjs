@@ -1,0 +1,134 @@
+import { validWaitCounts, waitTotal, waitWords } from './dossier-waits.mjs';
+import { glyph } from './glyphs.mjs';
+import { arrange, hasPlacement, paintUnread } from './topic-navigation.mjs';
+
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const id = value => typeof value === 'string' && value.length > 0;
+
+// A root read confirms the tree before any of its placements can be drawn.
+export function validFolderTree(folders) {
+  if (!Array.isArray(folders) || folders.length > 500) return false;
+  const depths = new Map([[null, 0]]);
+  for (const folder of folders) {
+    if (!id(folder?.id) || depths.has(folder.id) || !depths.has(folder.parent_id) ||
+        typeof folder.name !== 'string' || !folder.name || !count(folder.position) ||
+        !count(folder.revision) || folder.revision === 0) return false;
+    const depth = depths.get(folder.parent_id) + 1;
+    if (depth > 8) return false;
+    depths.set(folder.id, depth);
+  }
+  return true;
+}
+
+export function folderCounts(answer, workspaceId, instanceId) {
+  if (answer?.instance_id !== instanceId) throw Error('Could not confirm folder counts.');
+  const counts = answer.folder_counts?.[workspaceId];
+  if (!counts) return null; // This outcome did not fit the response.
+  const entries = Object.entries(counts);
+  if (!entries.every(([, row]) => count(row?.unread) && count(row.addressed) && validWaitCounts(row.wait_counts)))
+    throw Error('Could not confirm folder counts.');
+  return new Map(entries);
+}
+
+export class OutlineFolders {
+  constructor({ host, opened, makeRail, changed, outcomeTitle }) {
+    Object.assign(this, { host, opened, makeRail, changed, outcomeTitle });
+    this.rows = new Map();
+    this.counts = null;
+  }
+  aliasOf(item, folder) {
+    if (!hasPlacement(item) || item.home === folder) return null;
+    const home = item.home === null ? this.outcomeTitle() : this.rows.get(item.home)?.folder.name;
+    return home ? `Alias · lives in ${home}` : 'Alias';
+  }
+  make(folder) {
+    const doc = this.host.ownerDocument;
+    const box = doc.createElement('div'), button = doc.createElement('button'), body = doc.createElement('div');
+    const children = doc.createElement('div'), name = doc.createElement('span'), marks = doc.createElement('span');
+    box.className = 'ol-folder'; box.dataset.folderId = folder.id; box.setAttribute('role', 'none');
+    button.className = 'ol-folder-name'; button.type = 'button'; button.tabIndex = -1;
+    body.className = 'ol-folder-body'; body.setAttribute('role', 'group');
+    body.id = `ol-folder-body-${folder.id}`;
+    button.setAttribute('aria-controls', body.id);
+    name.className = 'ol-folder-title'; marks.className = 'ol-folder-marks';
+    button.append(name, marks); body.append(children); box.append(button, body);
+    const row = { folder, box, button, body, children, name, marks, rail: null };
+    button.onclick = () => this.setOpen(row, row.body.hidden);
+    return row;
+  }
+  project(folders) {
+    if (this.folders === folders) return false;
+    this.folders = folders;
+    const signature = JSON.stringify(folders);
+    if (this.signature === signature) return false;
+    this.signature = signature;
+    if (!folders?.length) { this.counts = null; this.projected = false; }
+    const grouped = new Map([[null, []]]), keep = new Map();
+    for (const folder of folders ?? []) {
+      const row = this.rows.get(folder.id) ?? this.make(folder);
+      if (row.folder.name !== folder.name) row.said = null;
+      row.folder = folder;
+      keep.set(folder.id, row);
+      grouped.get(folder.parent_id).push(row.box);
+      grouped.set(folder.id, []);
+    }
+    for (const [key, row] of this.rows) if (!keep.has(key)) {
+      row.rail?.invalidate();
+      row.rail?.disposeProjection();
+    }
+    this.rows = keep;
+    arrange(this.host, grouped.get(null));
+    for (const [key, row] of keep) arrange(row.children, grouped.get(key));
+    this.paint();
+    return true;
+  }
+  paint() {
+    for (const row of this.rows.values()) {
+      const open = this.opened.isOpen(row.folder.id), facts = !open ? this.counts?.get(row.folder.id) : null;
+      const waiting = facts ? waitTotal(facts.wait_counts) : 0;
+      const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, waiting]);
+      if (row.said === words) continue;
+      row.said = words;
+      row.body.hidden = !open;
+      row.button.setAttribute('aria-expanded', String(open));
+      row.box.toggleAttribute('data-folder-fresh', Boolean(facts?.unread));
+      row.box.toggleAttribute('data-folder-waiting', waiting > 0);
+      row.name.textContent = row.folder.name;
+      row.button.title = row.folder.name;
+      if (row.button.firstElementChild?.matches('.glyph')) row.button.firstElementChild.remove();
+      row.button.prepend(glyph(open ? 'dossier-open' : 'dossier-closed', this.host.ownerDocument, 15));
+      row.marks.replaceChildren();
+      if (waiting) {
+        const badge = this.host.ownerDocument.createElement('span');
+        badge.className = 'topic-state mine'; badge.textContent = `?${waiting}`;
+        badge.setAttribute('aria-label', waitWords(facts.wait_counts));
+        row.marks.append(badge);
+      }
+      if (facts) paintUnread(row.marks, facts);
+    }
+  }
+  setOpen(row, open) {
+    if (!row || row.body.hidden === !open) return;
+    this.opened.set(row.folder.id, open);
+    this.paint();
+    this.changed();
+    if (open) void this.load(row);
+  }
+  async load(root = null, current = () => true) {
+    let okay = true;
+    for (const row of this.rows.values()) {
+      if (!current()) break;
+      if (root && !root.box.contains(row.box)) continue;
+      if (row.box.closest('[hidden]') || row.body.hidden || this.rows.get(row.folder.id) !== row) continue;
+      row.rail ??= this.makeRail(row);
+      if (!await row.rail.load(false, false, root ? 'initial' : 'folder-refresh')) okay = false;
+    }
+    return okay;
+  }
+  invalidate() {
+    for (const row of this.rows.values()) row.rail?.invalidate();
+  }
+  dispose() {
+    this.project(null);
+  }
+}

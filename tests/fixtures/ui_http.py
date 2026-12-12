@@ -1002,6 +1002,11 @@ def main():
                         answer = {"origin": server.origin, "token": server.session_token}
                     elif freshness and request["method"] in ("read_hold", "read_release", "read_cancel", "read_delay", "read_fault", "read_fault_clear", "admission_events"):
                         answer = controls.control(request, server)
+                    elif freshness and request["method"] == "folder":
+                        kind = request["kind"]
+                        assert kind in ("folder.create", "folder.rename", "folder.place", "folder.delete"), kind
+                        answer = command(kind, request["operation_id"], request["args"],
+                                         request["target"], request.get("expected", {}))
                     elif freshness and request["method"] == "navigation_topics":
                         # Isolated fixture setup through real creation commands; each topic
                         # in w1, or in the outcome its "workspace_id" names.
