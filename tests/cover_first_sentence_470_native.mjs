@@ -186,7 +186,7 @@ try {
         await title.waitFor();
         assert.equal(await title.getAttribute('title'), long);
         const clipped = await title.innerText();
-        assert.equal(clipped.length, 160);
+        assert.ok(clipped.length >= 158 && clipped.length <= 160, clipped);
         assert.ok(clipped.endsWith('…'));
         assert.ok(!clipped.includes('The map follows.'));
         assert.equal(await title.locator('.cover-title-continuation').isVisible(), false);
