@@ -179,13 +179,20 @@ def _read_consumer_json(path, commits, runs):
         print(f'WARNING: could not read {path}: {error}', file=sys.stderr, flush=True)
         return None, False
     try:
-        return json.loads(raw_text), True
+        parsed = json.loads(raw_text)
     except ValueError as error:
         print(f'WARNING: malformed JSON in {path}; shielding any referenced hashes/ids: {error}',
               file=sys.stderr, flush=True)
         commits.update(SHA.findall(raw_text))
         runs.update(int(m) for m in RUN_NUMBER.findall(raw_text))
-        return None, True
+        return None, False
+    if not isinstance(parsed, dict):
+        print(f'WARNING: non-object JSON in {path}; shielding any referenced hashes/ids',
+              file=sys.stderr, flush=True)
+        commits.update(SHA.findall(raw_text))
+        runs.update(int(m) for m in RUN_NUMBER.findall(raw_text))
+        return None, False
+    return parsed, True
 
 
 def _collect_sibling_consumers(search_roots, current_folder, live_base):
@@ -289,6 +296,8 @@ def _collect_sibling_consumers(search_roots, current_folder, live_base):
                     complete = False
                 comp = raw.get('comparison') if isinstance(raw, dict) and 'comparison' in raw else raw
                 if not isinstance(comp, dict):
+                    if isinstance(raw, dict):
+                        complete = False
                     continue
                 if not merged and comp.get('base_commit') != live_base:
                     continue

@@ -1384,15 +1384,12 @@ class Carry(Seat):
             'carry': staged_old_carry, 'base': self.live, 'approved_head': ordinary_head,
         }}))
 
-        # Non-*-land folder with stringified run ID + malformed sibling JSON shielding run 405.
+        # Non-*-land folder with stringified run ID.
         custom_dir = Path(self.settings['work']) / 'custom-judged-folder'
         custom_dir.mkdir()
         (custom_dir / 'JUDGED-PREFLIGHT.json').write_text(json.dumps({
             'judgment': {'producer_runs': [{'id': '404'}]},
         }))
-        corrupt_dir = Path(self.settings['work']) / '1399-land'
-        corrupt_dir.mkdir()
-        (corrupt_dir / 'SPEC.json').write_text('{bad json referencing run 405')
 
         self.gh_state.write_text(json.dumps({
             'calls': [], 'fail_cancel': {},
@@ -1402,8 +1399,6 @@ class Carry(Seat):
                 {'id': 403, 'head_sha': staged_old_carry, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
                  'name': 'Checks', 'status': 'queued', 'conclusion': None},
                 {'id': 404, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
-                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
-                {'id': 405, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
                  'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
                 {'id': 406, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
                  'name': 'Checks', 'status': 'in_progress', 'conclusion': None,
@@ -1419,6 +1414,16 @@ class Carry(Seat):
             'repos/o/r/actions/runs/402/cancel',
             'repos/o/r/actions/runs/403/cancel',
         ])
+
+        # Readable malformed JSON still extracts referenced hashes/run IDs AND marks the scan incomplete.
+        corrupt_dir = Path(self.settings['work']) / '1399-land'
+        corrupt_dir.mkdir()
+        (corrupt_dir / 'SPEC.json').write_text(f'{{bad json referencing run 405 and {carry_on_2}')
+        commits, runs, complete = github_commands._collect_sibling_consumers(
+            [self.settings['work']], self.landing, live_3)
+        self.assertIn(405, runs)
+        self.assertIn(carry_on_2, commits)
+        self.assertFalse(complete)
 
     def test_unreadable_existing_consumer_suppresses_cancellation_and_keeps_carry_while_missing_optional_files_allow_it(self):
         self.stub_ordinary_preflight()
@@ -1489,15 +1494,51 @@ class Carry(Seat):
             self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
             self.assertIn('incomplete', second.stderr)
 
-        # 3. Once the existing consumer file is readable again, missing optional files still allow normal replacement cancellation.
+        # 3. Empty, cut-off, or non-object existing consumer JSON marks the scan incomplete and skips cancellation
+        #    while keeping the completed carry in place.
+        sibling_spec_path.write_text('')
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [
+                {'id': 551, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 552, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+            ],
+        }))
+        for bad_text in ('', '{"kind": "judged-first", "judg', '[]'):
+            sibling_spec_path.write_text(bad_text)
+            with patch.dict(os.environ, self.env):
+                self.assertEqual(
+                    github_commands.cancel_replaced_carry_runs(
+                        self.landing, fake_new_carry, live_2, [(carry_2, live_2)], settings=self.settings),
+                    [])
+            self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+
+        sibling_spec_path.write_text('')
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-empty-consumer.txt').write_text('empty consumer live\n')
+        git(work, 'add', 'live-empty-consumer.txt')
+        git(work, 'commit', '-q', '-m', 'live empty consumer')
+        live_empty = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+        empty_run = self.run_kit('carry_ordinary.sh', '1300', self.head, live_empty, 'unreadable-br-empty')
+        self.assertEqual(empty_run.returncode, 0, empty_run.stdout + empty_run.stderr)
+        carry_empty = json.loads(path.read_text())['source']
+        self.assertNotEqual(carry_empty, carry_2)
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/unreadable-br-empty'), carry_empty)
+        self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+        self.assertIn('incomplete', empty_run.stderr)
+
+        # 4. Once the existing consumer file holds valid JSON again, missing optional files still allow normal replacement cancellation.
         sibling_spec['judgment']['producer_runs'] = [601]
         sibling_spec_path.write_text(json.dumps(sibling_spec))
         self.gh_state.write_text(json.dumps({
             'calls': [], 'fail_cancel': {},
             'runs': [
-                {'id': 601, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                {'id': 601, 'head_sha': carry_empty, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
                  'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
-                {'id': 602, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                {'id': 602, 'head_sha': carry_empty, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
                  'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
             ],
         }))
@@ -1510,7 +1551,7 @@ class Carry(Seat):
         third = self.run_kit('carry_ordinary.sh', '1300', self.head, live_3, 'unreadable-br-3')
         self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
         carry_3 = json.loads(path.read_text())['source']
-        self.assertNotEqual(carry_3, carry_2)
+        self.assertNotEqual(carry_3, carry_empty)
         self.assertEqual([c[1] for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [
             'repos/o/r/actions/runs/602/cancel',
         ])
