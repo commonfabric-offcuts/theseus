@@ -2167,6 +2167,25 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .release-toast { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:flex; align-items:center; gap:.7rem; max-width:min(28rem,calc(100vw - 2rem)); padding:.35rem .7rem; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.5rem; box-shadow:0 .25rem 1rem color-mix(in srgb,var(--ink) 12%,transparent); }
 .release-toast a { display:flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
 .release-toast button { flex:none; min-width:2.75rem; min-height:2.75rem; padding:0 .5rem; }
+.card-reply-undo-tray { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
+.card-reply-undo-tray > .release-toast { position:static; }
+@media (max-width:760px) {
+  .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
+}
+@media (min-width:761px) {
+  .for-you-window:not([hidden])[data-folded="true"] { anchor-name:--for-you-folded; }
+  body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
+  @supports (bottom:anchor(--for-you-folded top)) and (position-try-fallbacks:--reply-undo-below-for-you) {
+    body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray {
+      bottom:max(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem));
+      position-try-fallbacks:--reply-undo-below-for-you;
+    }
+    @position-try --reply-undo-below-for-you {
+      top:calc(anchor(--for-you-folded bottom) + .5rem);
+      bottom:auto;
+    }
+  }
+}
 .topic-participation-undo [role=status]{min-inline-size:0;overflow-wrap:anywhere}
 
 /* Notebook card actions occupy their own column. */
