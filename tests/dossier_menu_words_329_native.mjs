@@ -100,7 +100,8 @@ try {
     await assertCloseGlyph(keep);
     const archive = menu.locator('[data-menu-key=aside]');
     assert.equal(await archive.getAttribute('data-menu-label'), 'Archive');
-    assert.equal(await archive.getAttribute('data-menu-keys'), '⌘→');
+    assert.equal(await keep.getAttribute('data-menu-keys'), '⌘→');
+    assert.equal(await archive.getAttribute('data-menu-keys') || '', '');
     assert.equal(await section(a).locator('.stack-tools [aria-label="Archive"]').count(), 0);
     const trash = menu.getByRole('menuitem', { name: 'Move to Trash', exact: true });
     await trash.waitFor();
@@ -194,7 +195,7 @@ try {
     await page.keyboard.press('Meta+z');
     await section(d).waitFor();
 
-    const closeReceipt = changed(b, args => args.clear_new === true && args.keep === true);
+    const closeReceipt = changed(b, args => args.keep === true && args.clear_new !== true && Number.isSafeInteger(args.through));
     await section(b).locator('.message-card:visible').first().press('Meta+ArrowRight');
     assert.equal((await (await closeReceipt).json()).status, 'committed');
     await section(b).waitFor({ state: 'hidden' });
