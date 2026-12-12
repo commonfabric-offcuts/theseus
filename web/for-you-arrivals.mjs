@@ -6,8 +6,8 @@ const limit = 3;
 const inTopic = (pending, topic) => [...pending].filter(([, sourceTopic]) => topic === null || sourceTopic === topic);
 
 export class ForYouArrivals {
-  constructor(doc, reducedMotion, reader) {
-    Object.assign(this, { doc, reducedMotion, reader });
+  constructor(doc, reducedMotion, reader, repaint = () => {}) {
+    Object.assign(this, { doc, reducedMotion, reader, repaint });
     this.window = doc.defaultView;
     this.pending = new Map();
     this.chipPending = new Map();
@@ -57,10 +57,17 @@ export class ForYouArrivals {
     const matching = inTopic(pending, topic);
     if (!matching.length) {
       if (this.activity && count < this.activity.count) this.stop();
-      else if (this.activity && count > this.activity.count && !this.activity.contacted) {
+      else if (this.activity && count > this.activity.count && !this.activity.launched) {
         this.activity.count = count;
         target.dataset.arrivalCount = this.activity.format(Math.max(0, count - this.activity.entries.length));
       }
+      return;
+    }
+    if (this.activity?.launched) {
+      // The number of balls is fixed when the fall starts. A later arrival
+      // keeps its own place in the next batch and the visible count.
+      this.activity.followUp = true;
+      if (this.activity.complete) target.dataset.arrivalCount = this.activity.format(this.activity.count);
       return;
     }
     const entries = matching.map(([root, sourceTopic]) => [root, sourceTopic, !chip && this.chipPending.has(root)]);
@@ -145,7 +152,8 @@ export class ForYouArrivals {
         const contacted = ++run.contacted;
         const last = contacted === flights;
         run.complete = last;
-        if (last) delete target.dataset.arrivalCount;
+        if (last && !run.followUp) delete target.dataset.arrivalCount;
+        else if (last) target.dataset.arrivalCount = run.format(run.count);
         else target.dataset.arrivalCount = run.format(Math.max(0, run.count - run.entries.length) + contacted);
         this.pulse?.cancel();
         this.pulse = target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.2)' },
@@ -156,7 +164,10 @@ export class ForYouArrivals {
         hop.finished.then(() => {
           if (this.activity !== run) return;
           ball.hidden = true;
-          if (last) this.stop(false);
+          if (last) {
+            this.stop(false);
+            if (run.followUp) this.repaint();
+          }
         }, () => {});
       }, () => {});
     }

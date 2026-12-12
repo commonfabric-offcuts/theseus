@@ -201,7 +201,7 @@ export class ForYouWindow {
     this.desktop = this.win.matchMedia(desktop);
     this.phone = this.win.matchMedia(phoneChip ? phone : 'not all');
     this.motion = this.win.matchMedia('(prefers-reduced-motion: reduce)');
-    this.arrivals = new ForYouArrivals(this.doc, this.motion, reader);
+    this.arrivals = new ForYouArrivals(this.doc, this.motion, reader, () => this.paint());
     this.listeners = new AbortController();
     this.rows = new Map();
     this.checkingRows = new Map();

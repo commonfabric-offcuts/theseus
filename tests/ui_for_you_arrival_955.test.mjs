@@ -29,6 +29,26 @@ test('955 a scheduled arrival follows the title when the folded badge goes away'
   assert.equal(timers.size, 1);
 });
 
+test('955 a second arrival during a fall waits for the next launch', () => {
+  let nextTimer = 0;
+  const doc = { visibilityState: 'visible', defaultView: {
+    setTimeout: () => ++nextTimer, clearTimeout() {}, cancelAnimationFrame() {},
+  } };
+  const arrivals = new ForYouArrivals(doc, { matches: false }, 'reader');
+  const title = { dataset: {}, isConnected: true };
+  const first = wait('first', 5);
+  arrivals.observe([first], new Map(), {});
+  arrivals.paint(title, 2);
+  const flight = arrivals.activity;
+  flight.launched = true;
+
+  arrivals.observe([first, wait('second', 6)], new Map([['first', 'topic']]), {});
+  arrivals.paint(title, 3);
+  assert.equal(arrivals.activity, flight);
+  assert.equal(flight.count, 2);
+  assert.deepEqual(arrivals.rootsFor('topic'), ['second']);
+});
+
 test('955 matching timestamp arrivals are distinct, while old waits and the reader’s acts stay quiet', () => {
   const arrivals = new ForYouArrivals({ defaultView: {} }, { matches: false }, 'reader');
   const first = wait('first', 20);

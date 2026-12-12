@@ -126,7 +126,8 @@ arrivals from the current scope. A hidden tab uses its existing refresh to
 catch up when shown again. Reduced motion uses a single brightness pulse.
 Rows and accessible totals use the existing read immediately. The arrival
 effect uses one overlay with up to three reusable marks, and its visual count
-steps on contact. It makes no additional reads and does not move the feed.
+steps on contact. A wait that arrives after a fall begins goes into the next
+batch. The animation makes no additional reads and does not move the feed.
 
 A person sent a message by name keeps reading that message after they lose
 its topic, but can no longer read through the topic; `topic_readable` is

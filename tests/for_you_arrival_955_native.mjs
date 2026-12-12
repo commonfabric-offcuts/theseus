@@ -18,7 +18,7 @@ async function waitFor(check, label) {
   assert.fail('Did not see ' + label);
 }
 
-for (const scenario of ['desktop', 'catchup', 'reduced', 'hidden', 'phone']) {
+for (const scenario of ['desktop', 'staggered', 'catchup', 'reduced', 'hidden', 'phone']) {
   if (only && scenario !== only) continue;
   const phone = scenario === 'phone';
   const browser = await (phone ? webkit : chromium).launch(phone ? {} : { executablePath: process.env.AIM_CHROME });
@@ -32,7 +32,7 @@ for (const scenario of ['desktop', 'catchup', 'reduced', 'hidden', 'phone']) {
   page.setDefaultTimeout(7000);
   try {
     const { origin } = await control({ method: 'ready' });
-    const seed = ['desktop', 'reduced', 'hidden'].includes(scenario);
+    const seed = ['desktop', 'staggered', 'reduced', 'hidden'].includes(scenario);
     if (seed) await arrive('Already here');
     await page.addInitScript(() => {
       const original = Element.prototype.animate;
@@ -115,6 +115,15 @@ for (const scenario of ['desktop', 'catchup', 'reduced', 'hidden', 'phone']) {
       await arrive('My unaddressed post', 1, 'owner');
       await page.locator('.message-card').filter({ hasText: 'My unaddressed post 1?' }).first().waitFor({ state: 'attached' });
       assert.equal((await traces()).length, before);
+    } else if (scenario === 'staggered') {
+      await arrive('First in a spaced pair');
+      await waitForFlights(1, 'window');
+      await arrive('Second during the first flight');
+      await title.filter({ hasText: /^For you · 3$/u }).waitFor();
+      await waitForFlights(2, 'window');
+      await flight.waitFor({ state: 'hidden' });
+      assert.deepEqual((await traces()).filter(effect => effect.counter !== undefined).map(effect => effect.counter),
+        [' · 2', ' · 3']);
     } else if (scenario === 'catchup') {
       const { messages } = await arrive('While closed', 5);
       await chip.and(page.locator('[aria-label="5 for you"]')).waitFor();
