@@ -198,6 +198,13 @@ for words you actually read and chose. Substitute that passage, not the placehol
 
 ## Asking versus telling
 
+When your own words exceed 500 characters, begin with one bold sentence of
+up to 160 characters that tells the reader what they need. End the sentence
+with punctuation. Leading @mentions may come first, and quotations added by
+Core do not count toward the limit. Core records a warning when the lead is
+missing and still sends the message. Use `--no-tldr REASON` when there is a
+specific reason to omit it.
+
 For Dev build work, follow the owner's recorded queue order. An approved
 item's landing hold goes to Build Master and Triage while the lane advances
 to the next independent build. At 60 minutes from approval, Build Master
@@ -235,7 +242,7 @@ aim-next reply MESSAGE --quote "exact passage from the parent" --tells owner "Th
 - `--tells` when they should know but owe you nothing.
 - Neither, when you are writing to the topic and nobody in particular.
 
-Use `--decide PERSON` when the person owns the choice. Put the question first,
+Use `--decide PERSON` when the person owns the choice. Put the question first after any TL;DR,
 name the outcomes with `--option` and say what happens while the choice is open
 with `--default`. Use `--go-ahead` for a permission decision. The Ask and its
 cover wait are recorded together. If a Tell appears to offer a choice, the CLI
