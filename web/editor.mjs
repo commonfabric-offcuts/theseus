@@ -143,9 +143,14 @@ export class Editor {
     this.offerAddressees(names);
     const applied = holdsWriting(this.draft);
     if (applied) this.edit({ addressees: names, intent, whisper: false });
-    this.offeredAddressing = { names: this.offered, intent, applied };
+    this.addressingOffer = { names: this.offered, intent, applied };
   }
-  get addressingOffer() { return this.offeredAddressing?.names === this.offered ? this.offeredAddressing : null; }
+  dismissAddressingOffer() {
+    this.offerAddressees([]);
+    // Fold the sheet without turning an automatically addressed draft into
+    // a deliberate choice. The same editor owns the writing back in Feed.
+    if (!this.addressingOffer?.applied) this.addressingOffer = null;
+  }
   declineAddressee(name) { if (this.offered) this.offered = this.offered.filter(item => item !== name); }
   get offeredAddressees() {
     return holdsWriting(this.draft) ? [] : (this.offered ?? []).filter(name => !this.draft.addressees.includes(name));
@@ -160,7 +165,10 @@ export class Editor {
 
   edit(patch) {
     const offered = this.offeredAddressees;
-    if (Object.hasOwn(patch, 'intent') || Object.hasOwn(patch, 'whisper')) this.offeredAddressing = null;
+    if (this.addressingOffer && ['addressees', 'intent', 'whisper'].some(field => Object.hasOwn(patch, field))) {
+      this.addressingOffer = null;
+      this.offerAddressees([]);
+    }
     const addressing = this.addressingOffer;
     const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
       Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
@@ -178,14 +186,15 @@ export class Editor {
         addressing.applied = true;
       }
     }
-    reoffer(this.draft, this.offered);
-    // Erasing the writing gives an untouched pill opening back its name and
-    // intent. A choice made explicitly has already cleared the offer.
-    if (addressing?.applied && !holdsWriting(this.draft)) {
+    if (addressing?.applied && this.draft.addressees.every(name => addressing.names.includes(name)) &&
+        !holdsWriting({ ...this.draft, addressees: [] })) {
+      this.draft.addressees = [];
       this.draft.intent = null;
       this.draft.whisper = null;
       addressing.applied = false;
+      if (!this.offered.length) this.addressingOffer = null;
     }
+    reoffer(this.draft, this.offered);
     if (editsReply && !this.holdsReplyWriting) this.replyEdit = null;
     this.localVersion += 1;
   }

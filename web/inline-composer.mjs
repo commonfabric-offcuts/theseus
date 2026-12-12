@@ -683,7 +683,7 @@ export class InlineComposer {
   clearFirstOffer() {
     const editor = this.firstOfferEditor;
     if (!editor) return false;
-    editor.offerAddressees([]);
+    editor.dismissAddressingOffer();
     this.firstOfferEditor = null;
     return editor === this.editor;
   }
