@@ -102,7 +102,7 @@ try {
           return range.getBoundingClientRect().top - node.getBoundingClientRect().top;
         });
         assert.ok(firstLine >= 0 && firstLine < collapsed.line / 2, `body starts on line one: ${firstLine}`);
-        assert.equal(await title.evaluate(node => getComputedStyle(node).webkitLineClamp), '2');
+        assert.equal(await cover.locator('.cover-heading > .cover-label').textContent(), 'TL;DR');
         await cover.screenshot({ path: join(output, label + '-' + name + '.png') });
         for (let repeat = 0; repeat < 2; repeat++) {
           await more.click();
@@ -174,6 +174,48 @@ try {
       assert.deepEqual(source.quotes, expectedQuotes);
       assert.deepEqual(pageErrors, []);
       console.log(`OK ${label}, feed and Reader folding and exact quotes`);
+
+      if (colorScheme === 'light') {
+        const long = 'The morning crew checked ' + 'every platform and waiting area '.repeat(11).trimEnd() + '.';
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-long-lead',
+          sender: agent, message_id: root, args: { stands: (rich ? `[${long}](https://example.test/schedule)` : long) + ' The map follows.' },
+        });
+        await page.reload();
+        const title = feed.locator('[data-cover-stands-title]');
+        await title.waitFor();
+        assert.equal(await title.getAttribute('title'), long);
+        const clipped = await title.innerText();
+        assert.equal(clipped.length, 160);
+        assert.ok(clipped.endsWith('…'));
+        assert.ok(!clipped.includes('The map follows.'));
+        assert.equal(await title.locator('.cover-title-continuation').isVisible(), false);
+        const fits = await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
+        assert.ok(fits, 'the entire capped sentence fits the cover width');
+        await feed.screenshot({ path: join(output, label + '-tldr-long.png') });
+        const more = feed.getByRole('button', { name: 'more ›', exact: true });
+        for (let repeat = 0; repeat < 2; repeat++) {
+          await more.click();
+          assert.equal(await title.innerText(), long);
+          if (rich) assert.equal(await title.locator('a').getAttribute('href'), 'https://example.test/schedule');
+          await feed.getByRole('button', { name: 'less ‹', exact: true }).click();
+          assert.equal(await title.innerText(), clipped);
+        }
+
+        if (rich) continue;
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-empty-lead',
+          sender: agent, message_id: root, args: { stands: '' },
+        });
+        await page.reload();
+        const empty = feed.locator('.cover-lead-empty');
+        await empty.waitFor();
+        assert.equal(await empty.textContent(), 'not written yet');
+        assert.equal(await feed.locator('.cover-heading .cover-label').textContent(), 'TL;DR');
+        assert.equal(await feed.locator('.cover-refresh-glyph').count(), 1);
+        await feed.screenshot({ path: join(output, width + '-tldr-empty.png') });
+        console.log(`OK ${width}px, capped TL;DR with full hover text and the empty state`);
+      }
     } finally {
       await context.close();
     }

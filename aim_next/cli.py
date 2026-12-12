@@ -825,7 +825,10 @@ class Lines:
     def problem(self, text):
         # Plain refusals go to stderr; --json already carried the raw result.
         if not self.as_json:
-            _diagnostic(self.stderr, _shown(text))
+            self.warning(text)
+
+    def warning(self, text):
+        _diagnostic(self.stderr, _shown(text))
 
     def raw(self, value):
         if self.as_json:

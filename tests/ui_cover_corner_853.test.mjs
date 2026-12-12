@@ -45,7 +45,8 @@ test('sheets put the existing refresh beside the revision in the footer without 
     assert.equal(refresh.parent.children[0], footer.querySelector('.cover-revision-line'));
     assert.equal(refresh.parent.children[1], refresh);
     const lines = sheet.querySelectorAll('.cover-line');
-    assert.equal(sheet.querySelectorAll('.cover-heading').length, extra.stands ? 1 : 0);
+    assert.equal(sheet.querySelectorAll('.cover-heading').length, 1);
+    assert.equal(sheet.querySelector('.cover-lead-empty')?.text, extra.stands ? undefined : 'not written yet');
     assert.equal(sheet.children.length, lines.length + 1);
     assert.equal(sheet.children.at(-1), footer);
     assert.equal(refresh.querySelector('.cover-refresh-glyph').tag, 'button');

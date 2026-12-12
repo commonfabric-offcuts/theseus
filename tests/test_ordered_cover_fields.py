@@ -7,6 +7,9 @@ from aim_next import Store
 import test_agent_verbs
 
 
+MISSING_LEAD = "TLDR_MISSING: add --stands: one sentence the reader needs first\n"
+
+
 class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
     def setUp(self):
         super().setUp()
@@ -37,7 +40,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
 
         with patch("aim_next.covers._now_ms", return_value=2000):
             code, out, err = self.run_cli("cover", self.root, "--now", "Water")
-            self.assertEqual((code, err), (0, ""), out)
+            self.assertEqual((code, err), (0, MISSING_LEAD), out)
         partial = self.read()["cover"]
         times = {row["key"]: row["at_ms"] for row in partial["sections"]}
         self.assertEqual(times, {"what": 1000, "when": 1000, "who": 1000, "how": partial["at_ms"]})
@@ -191,7 +194,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
     def test_cli_reads_sections_in_order_and_sets_each_field_on_the_cover_root(self):
         code, out, err = self.run_cli("cover", self.answer, "--expected", "0", "--nature", "Tracking", "--where", "North beds",
                                       "--why", "Water before planting", "--what", "Two beds\nSix trays", "--log", "Checked Tuesday")
-        self.assertEqual((code, err), (0, ""), (code, out, err))
+        self.assertEqual((code, err), (0, MISSING_LEAD), (code, out, err))
         expected = ("  Why: Water before planting", "  What: Two beds", "  Where: North beds", "  Log: Checked Tuesday")
         self.assertEqual(sorted(expected, key=out.index), list(expected))
         self.assertNotIn("Six trays", out)
@@ -207,12 +210,12 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         code, output, error = self.run_cli(
             "cover", self.answer, "--nature", "Tracking", "--where", "North beds", "--when", "Saturday",
             "--why", "Water before planting", "--what", "Two beds", "--log", "Checked Tuesday")
-        self.assertEqual((code, error), (0, ""), output)
+        self.assertEqual((code, error), (0, MISSING_LEAD), output)
         self.assertNotIn("untouched sections:", output)
 
         code, output, error = self.run_cli(
             "cover", self.answer, "--what", "Four beds", "--when", "", "--log", "Checked Tuesday")
-        self.assertEqual((code, error), (0, ""), output)
+        self.assertEqual((code, error), (0, MISSING_LEAD), output)
         self.assertIn("  untouched sections: Why, Where\n", output)
         self.assertEqual(
             [section["key"] for section in self.read()["cover"]["sections"]],
@@ -220,7 +223,7 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         )
 
         code, output, error = self.run_cli("cover", self.answer, "--what", "Four beds")
-        self.assertEqual((code, error), (0, ""), output)
+        self.assertEqual((code, error), (0, MISSING_LEAD), output)
         self.assertIn("revision 3", output)
         self.assertIn("  untouched sections: Why, Where, Log\n", output)
 
@@ -290,12 +293,12 @@ class OrderedCoverCase(test_agent_verbs.AgentVerbCase):
         unread = self.store.view("owner", "topic_messages", {"topic_id": "t1", "limit": 10})["items"]
         code, output, err = self.run_cli("cover", self.answer, "--expected", "0", "--nature", "Tracking", "--what", "Trail checked",
                                          "--note", " Signs   verified ")
-        self.assertEqual((code, err), (0, ""), output)
+        self.assertEqual((code, err), (0, MISSING_LEAD), output)
         self.assertIn("revision 1", output)
         self.committed(self.write({"sections": {"what": "Trail checked", "when": "Saturday"}}, 1))
         self.assertFalse(self.committed(self.write({"sections": {"who": ""}}, 2))["changed"])
         code, output, err = self.run_cli("cover", self.answer, "--expected", "2", "--note", "Corrected the trail label")
-        self.assertEqual((code, err), (0, ""), output)
+        self.assertEqual((code, err), (0, MISSING_LEAD), output)
         page = self.history()
         self.assertEqual([item["revision"] for item in page["items"]], [3, 2, 1])
         self.assertEqual([item["changed_fields"] for item in page["items"]], [[], ["section.when"], ["nature", "section.what"]])
