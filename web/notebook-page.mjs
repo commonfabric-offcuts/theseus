@@ -22,6 +22,7 @@ import { NotebookViews } from './notebook-view.mjs';
 import { watchNotebookCaret } from './notebook-caret.mjs';
 import { chooseNotebookDestination } from './notebook-transfer.mjs';
 import { drawnText, drawnRevision, formatWords, literalWords, composeFormattedWords } from './message-format.mjs';
+import { ActorStarChanges, supportsAdmission } from './freshness.mjs';
 
 // The draft mark's words (docs/notebook-pages.md, "A draft page").
 const DRAFT = { off: 'Mark as a draft: agents see its title and that it is a draft, never its words',
@@ -208,7 +209,99 @@ export class NotebookPage extends DeckPage {
     this.openingLoad=this.loadPage(true, initialSource).finally(()=>{this.openingLoad=null;});
     return this.openingLoad;
   }
+  ownerScope() {
+    if (this.writing?.pageState?.owner_scope && (!this.source || this.source === this.writing.base?.source)) {
+      return this.writing.pageState.owner_scope;
+    }
+    return this.source?.owner_scope ?? null;
+  }
+  async syncScopeHeader() {
+    this.syncRoomScope();
+    if (!this.images || this.writing?.deleted || this.detached || this.listening.signal.aborted) return;
+    if (this.headerOutdated()) await this.paintHeader();
+    else if (this.needsRoom()) await this.readRoom();
+  }
+  notePendingStarVersion(version) {
+    if (version === null) {
+      this.starUnconfirmed = true;
+      this.starSignalSeq = (this.starSignalSeq ?? 0) + 1;
+      return true;
+    }
+    const known = Math.max(this.writing?.pageState?.star_revision ?? 0, this.pendingStarVersion ?? 0);
+    if (Number.isSafeInteger(version) && version > known) {
+      this.pendingStarVersion = version;
+      this.starSignalSeq = (this.starSignalSeq ?? 0) + 1;
+      return true;
+    }
+    return Boolean(this.starUnconfirmed) || (this.pendingStarVersion ?? 0) > (this.writing?.pageState?.star_revision ?? 0);
+  }
+  hasPendingStarRefresh() {
+    return Boolean(this.starRefreshing || this.starUnconfirmed ||
+      (this.pendingStarVersion ?? 0) > (this.writing?.pageState?.star_revision ?? 0));
+  }
+  observeStarVersion(version) {
+    if (!this.notePendingStarVersion(version)) {
+      return Promise.resolve(false);
+    }
+    if (this.detached || this.listening.signal.aborted || this.host?.hidden || this.menuCurrent?.() === false || this.starReadDeferred?.()) {
+      return Promise.resolve(false);
+    }
+    return this.refreshStar().catch(() => false);
+  }
+  async refreshStar() {
+    if (this.openingLoad) await this.openingLoad.catch(() => {});
+    const w = this.writing;
+    if (!w || w.closed || this.detached || this.listening.signal.aborted) return false;
+    if (!this.starRefreshing && !this.starUnconfirmed && (this.pendingStarVersion ?? 0) <= (w.pageState?.star_revision ?? 0)) {
+      this.pendingStarVersion = 0;
+      return false;
+    }
+    if (this.starRefreshing) return this.starRefreshing;
+    let run;
+    run = (async () => {
+      try {
+        let refreshed = false;
+        for (let step = 0; step < 8; step += 1) {
+          await w.running?.catch(() => {});
+          await w.actionRunning?.catch(() => {});
+          if (w.closed || this.detached || this.listening.signal.aborted) break;
+          const current = w.pageState?.star_revision ?? 0;
+          if (!this.starUnconfirmed && (this.pendingStarVersion ?? 0) <= current) {
+            this.pendingStarVersion = 0;
+            break;
+          }
+          if (this.host?.hidden || this.menuCurrent?.() === false || this.starReadDeferred?.() || w.actionPending) break;
+          const signalBefore = this.starSignalSeq ?? 0;
+          const unconfirmedBefore = Boolean(this.starUnconfirmed);
+          const applied = (await w.readStatus({ force: true })) !== false;
+          if (!applied) {
+            if (w.actionRunning) continue;
+            break;
+          }
+          refreshed = true;
+          const after = w.pageState?.star_revision ?? 0;
+          if (after >= (this.pendingStarVersion ?? 0)) this.pendingStarVersion = 0;
+          if (unconfirmedBefore && (this.starSignalSeq ?? 0) === signalBefore && w.pageState) {
+            this.starUnconfirmed = false;
+          }
+          if (!this.detached && !w.closed) this.writingChanged();
+          const stillBehind = Boolean(this.starUnconfirmed) || (this.pendingStarVersion ?? 0) > after;
+          const progressedOrNewSignal = after > current || (this.starSignalSeq ?? 0) > signalBefore;
+          if (!stillBehind || !progressedOrNewSignal) break;
+        }
+        return refreshed;
+      } finally {
+        if (this.starRefreshing === run) this.starRefreshing = null;
+      }
+    })();
+    this.starRefreshing = run;
+    return run;
+  }
   async loadPage(opening, prepared = null) {
+    const observedNotebook = () =>
+      this.writing?.pageState?.relevant_versions?.notebook ??
+      this.writing?.base?.source?.relevant_versions?.notebook ??
+      this.notebook;
     if (opening) {
       try {
         await this.deleteUI?.beforeOpen(this.item);
@@ -233,7 +326,18 @@ export class NotebookPage extends DeckPage {
         return reused ? prepared.source : null;
       }));
       if(this.detached)return false;
-      this.notebook = this.writing.base?.source?.relevant_versions?.notebook ?? this.notebook;
+      this.notebook = observedNotebook();
+      if (typeof this.writing.pageState?.reader_may_write === 'boolean') {
+        this.scopeMayWrite = this.writing.pageState.reader_may_write;
+      }
+      if (!this.inNotebookWindow && !this.inNotebookSheet && supportsAdmission(this.bootstrap)) {
+        this.ownStarChanges = new ActorStarChanges({
+          bootstrap: this.bootstrap,
+          read: (name, args) => this.read(name, args),
+          current: () => !this.detached && !this.listening.signal.aborted,
+        });
+        void this.ownStarChanges.baseline().catch(() => {});
+      }
       await this.deleteUI?.register(this);
       if(this.detached)return false;
       globalThis.addEventListener('pagehide',()=>{this.writing.close();this.writing.serial.finally(()=>this.store.close());},{signal:this.listening.signal});
@@ -251,6 +355,7 @@ export class NotebookPage extends DeckPage {
           this.say(this.writing.error ?? 'The current page could not be confirmed.', 'attention', () => this.load());
           return false;
         }
+        this.notebook = observedNotebook();
         readAt = this.writing.readCommit ?? beforeRead;
       }
       preparing = false;
@@ -261,23 +366,63 @@ export class NotebookPage extends DeckPage {
         return true;
       }
       if(this.writing.pending&&!this.writing.running)await this.writing.flush();
-      await this.writing.readStatus();
-      if(!this.writing.base)await this.writing.refresh();
-      else {
-        const notebook=(await this.read('memory_items',{owner_scope:this.writing.base.source.owner_scope,limit:1})).relevant_versions.notebook;
-        if(notebook!==this.notebook && await this.writing.refresh())this.notebook=notebook;
+      const ownNotebook=this.writing.base?.own?this.writing.pageState?.relevant_versions?.notebook:null;
+      if(Number.isSafeInteger(ownNotebook)&&(this.notebook===null||ownNotebook>this.notebook))this.notebook=ownNotebook;
+      if(!this.writing.base){
+        if(await this.writing.refresh())this.notebook=observedNotebook();
+      } else {
+        let ownStarBatch = null;
+        if (!this.inNotebookWindow && !this.inNotebookSheet && this.ownStarChanges?.enabled) {
+          try {
+            ownStarBatch = await this.ownStarChanges.next();
+            if (ownStarBatch.stars === null || ownStarBatch.stars?.statusAll) this.notePendingStarVersion(null);
+            if (ownStarBatch.stars?.has?.(this.item)) this.notePendingStarVersion(ownStarBatch.stars.get(this.item));
+          } catch { ownStarBatch = null; }
+        }
+        const scope=this.ownerScope()??this.writing.base.source.owner_scope;
+        const probe=await this.read('memory_items',{owner_scope:{kind:scope.kind,id:scope.id},limit:1});
+        const notebook=probe.relevant_versions.notebook;
+        const starMoved=this.hasPendingStarRefresh?.() ?? (Boolean(this.starUnconfirmed)||(this.pendingStarVersion??0)>(this.writing.pageState?.star_revision??0));
+        if(notebook!==this.notebook){
+          const signalBefore=this.starSignalSeq??0;
+          if(await this.writing.refresh()){
+            this.notebook=this.writing.pageState?.relevant_versions?.notebook??notebook;
+            if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
+            if((this.starSignalSeq??0)===signalBefore)this.starUnconfirmed=false;
+            if((this.writing.pageState?.star_revision??0)>=(this.pendingStarVersion??0))this.pendingStarVersion=0;
+            if(this.hasPendingStarRefresh?.()) await this.refreshStar();
+            ownStarBatch?.accept();
+          }
+        } else if(starMoved){
+          if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
+          await this.refreshStar();
+          ownStarBatch?.accept();
+        } else {
+          const scopeChanged=typeof probe.reader_may_write==='boolean' &&
+            (this.writing.deleted ? (this.scopeMayWrite!==undefined && this.scopeMayWrite!==probe.reader_may_write)
+              : Boolean(this.writing.pageState?.reader_may_write)!==probe.reader_may_write);
+          if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
+          if(scopeChanged){
+            await this.writing.readStatus();
+          }
+          ownStarBatch?.accept();
+        }
       }
       if(this.detached)return false;
       this.sync();
     }
     if(!this.writing.base)return false;
+    this.syncRoomScope();
     if(this.writing.deleted){this.writingChanged();return true;}
     if(!this.images){
       this.sync(true); await this.paintHeader();
       if(this.detached)return false;
       this.images=new NotebookImages(this.writing);this.images.resume();
       this.textImages=this.imagePicker(this.text,this.textInput,this.textPanel);
-    } else if(!this.room?.agents.length) await this.readRoom();
+    } else if(this.headerOutdated()){
+      await this.paintHeader();
+      if(this.detached)return false;
+    } else if(this.needsRoom()) await this.readRoom();
     await this.loadTalks();
     if(this.detached)return false;
     this.writingChanged(); return Boolean(this.writing.base);
@@ -532,7 +677,7 @@ export class NotebookPage extends DeckPage {
     if (job.applied && w?.refusalCode) await w.retry();
     if (!job.applied) {
       if (!w || this.unavailable || !await w.refresh()) throw Error(this.unavailable || w?.error || 'This Notebook page is no longer available.');
-      const scope = w.base?.source.owner_scope;
+      const scope = w.pageState?.owner_scope ?? w.base?.source.owner_scope;
       if (!this.cardWritable() || scope?.kind !== job.scope.kind || scope?.id !== job.scope.id) throw Error('This Notebook page is no longer available for writing.');
       if (this.asking?.sending) throw Error('Finish sending the card’s question before adding a Note.');
       if (this.editing) this.finish();
@@ -837,8 +982,8 @@ export class NotebookPage extends DeckPage {
       const latest=this.node('pre','notebook-latest',changed.content.title+'\n\n'+stripDetails(changed.content.body));
       const mine=this.node('button','','Save my version'), saved=this.node('button','','Use saved version');
       mine.type=saved.type='button';
-      mine.onclick=async()=>{await w.resolve(true);this.sync();};
-      saved.onclick=async()=>{this.finish({discard:true});this.textImages?.close();await w.resolve(false);this.sync(true);};
+      mine.onclick=async()=>{await w.resolve(true);this.sync();await this.syncScopeHeader();};
+      saved.onclick=async()=>{this.finish({discard:true});this.textImages?.close();await w.resolve(false);this.sync(true);await this.syncScopeHeader();};
       mine.hidden=!w.hasLocal;
       this.conflictPanel.replaceChildren(title,words,latest,mine,saved);
     }
@@ -862,7 +1007,7 @@ export class NotebookPage extends DeckPage {
     else if(w.base)this.say('Saved to Theseus','saved');
     if(w.readOnly&&!this.unavailable) {
       const discard=this.node('button','','Discard my writing');discard.type='button';
-      discard.onclick=async()=>{if(await w.discard()){this.finish({discard:true});this.sync(true);}};
+      discard.onclick=async()=>{if(await w.discard()){this.finish({discard:true});this.sync(true);await this.syncScopeHeader();}};
       this.status.append(discard);
     }
     this.paintPageState();
@@ -886,7 +1031,7 @@ export class NotebookPage extends DeckPage {
     const w=this.writing,source=w?.base?.source;
     if(!source||w.closed)return;
     const serial=this.copySerial=(this.copySerial??0)+1;
-    const link=pageLink(source.owner_scope,source.source_ref.id);
+    const link=pageLink(this.ownerScope?.()??w.pageState?.owner_scope??source.owner_scope,source.source_ref.id);
     const copied=await copyText(link);
     if(this.writing!==w||w.closed||this.copySerial!==serial)return;
     this.copyNotice?.remove();
@@ -964,9 +1109,14 @@ export class NotebookPage extends DeckPage {
     // Capture the actual visible writing before settling the same writer stream.
     if(this.editing)this.save();this.textEdited();
     if(kind==='memory.delete'&&args.deleted&&this.deleteUI)return this.deleteUI.remove(this,()=>this.closeDeleted?.(this));
-    if(this.writing?.actionPending)await this.writing.retryAction();
-    else await this.writing?.action(kind,args);
-    if(!this.writing?.actionPending)await this.load();
+    const receipt=this.writing?.actionPending?await this.writing.retryAction():await this.writing?.action(kind,args);
+    if(!this.writing?.actionPending){
+      if(receipt?.status==='rejected'){
+        await this.writing?.running?.catch(()=>{});
+        await this.writing?.readStatus({force:true});
+      }
+      await this.load();
+    }
     this.writingChanged();
   }
   chooseTransfer(kind) {return chooseNotebookDestination(this,kind);}
@@ -978,7 +1128,7 @@ export class NotebookPage extends DeckPage {
     // The writer already reads Core's exact linked body after its receipt and
     // keeps read failures in its recovery state. A second unowned read could
     // reject as the person reloads, after the transfer was already confirmed.
-    if(!this.detached&&!this.writing.closed){this.sync();this.writingChanged();}
+    if(!this.detached&&!this.writing.closed){this.sync();this.syncRoomScope?.();this.writingChanged();}
   }
   paintPageState() {
     const w=this.writing;if(!w)return;
@@ -999,7 +1149,7 @@ export class NotebookPage extends DeckPage {
   async startNew(kind,ref=null) {
     try {
       if(!this.startNotebook||this.listening.signal.aborted||this.writing?.closed)return;
-      const link=ref?await this.savedCardLink(ref):pageLink(this.source.owner_scope,this.item);
+      const link=ref?await this.savedCardLink(ref):pageLink(this.ownerScope?.()??this.source.owner_scope,this.item);
       if(this.listening.signal.aborted||this.writing?.closed||ref&&this.cardAt(ref)<0)return;
       return this.startNotebook({kind,source:this.source,link,host:this.pageNotice,anchor:this.more,current:()=>!this.listening.signal.aborted&&!this.writing?.closed});
     }catch(error){this.cardNotice(error.message);}
