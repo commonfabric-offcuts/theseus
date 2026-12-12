@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import sqlite3
+
+from reader_fixture import ReaderCase
+import test_outline_order
+
+
+class WorkspaceTopicFoldersCase(ReaderCase):
+    open_topic = test_outline_order.OutlineOrderCase.topic
+
+    def folder(self, name, *, workspace="w1", **args):
+        return self.committed(self.command("folder.create", dict(args, name=name),
+                                           target={"workspace_id": workspace}))["folder"]
+
+    def topics(self, actor="owner", **args):
+        answer = self.store.view(actor, "workspace_topics", dict(args, workspace_id="w1"))
+        self.assertNotIn("error", answer, answer)
+        return answer
+
+    def ids(self, **args):
+        return [item["id"] for item in self.topics(**args)["items"]]
+
+    def update(self, topic, **args):
+        version = self.store.view("owner", "topic", {"topic_id": topic})["topic"]["version"]
+        self.committed(self.command("topic.update", args, target={"topic_id": topic},
+                                    expected={"topic_revision": version}))
+
+    def test_flat_and_root_paging_and_counts_have_separate_membership(self):
+        for topic in ("t2", "t3", "t4", "t5", "t6", "t7"):
+            self.open_topic(topic)
+        home = self.folder("Home", topic_ids=["t7", "t4", "t2"])
+        child = self.folder("Child", parent_id=home["id"])
+        self.update("t2", state="done")
+        self.update("t3", state="done")
+        self.update("t4", archived=True)
+        self.update("t5", archived=True)
+        flat = self.topics(limit=1)
+        root = self.topics(scope="root", limit=1)
+        fields = ("id", "parent_id", "name", "position", "revision")
+        self.assertEqual(root["folders"], [{key: row[key] for key in fields} for row in (home, child)])
+        self.assertNotIn("folders", flat)
+        self.assertEqual(flat["groups"], {"done": 2, "archived": 2})
+        self.assertEqual(root["groups"], {"done": 1, "archived": 1})
+        self.assertEqual(flat["items"][0]["id"], "t7")
+        self.assertEqual(flat["items"][0]["home"], home["id"])
+        self.assertEqual(flat["items"][0]["aliases"], [])
+        self.assertEqual(root["items"][0]["id"], "t6")
+        self.assertIsNone(root["items"][0]["home"])
+        self.assertEqual(self.ids(limit=1, cursor=flat["next_cursor"]), ["t6"])
+        next_root = self.topics(limit=1, scope="root", cursor=root["next_cursor"])
+        self.assertEqual([row["id"] for row in next_root["items"]], ["t1"])
+        self.assertNotIn("folders", next_root)
+        self.assertEqual(next_root["groups"], root["groups"])
+        self.assertEqual(self.ids(scope="root", done=True), ["t3"])
+        self.assertEqual(self.ids(scope="root", archived=True), ["t5"])
+        self.assertEqual(self.ids(folder_id=home["id"], done=True), ["t2"])
+        self.assertEqual(self.ids(folder_id=home["id"], archived=True), ["t4"])
+
+    def test_open_aliases_leave_done_and_archive_counts_to_the_home(self):
+        for topic in ("t2", "t3"):
+            self.open_topic(topic)
+        home = self.folder("Home", topic_ids=["t1"])
+        other = self.folder("Also here", topic_ids=["t2"])
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO folder_entries VALUES (?,?,1)",
+                           [(other["id"], "t1"), (other["id"], "t3")])
+            db.execute("UPDATE topics SET list_position=100 WHERE id IN ('t1','t2','t3')")
+        self.committed(self.command("outline.order_set", {"ids": ["t1", "t3", "t2"]},
+                                    {"workspace_id": "w1"}, {"order_revision": 0}))
+        first = self.topics(folder_id=other["id"], limit=2)
+        self.assertEqual([row["id"] for row in first["items"]], ["t3", "t2"])
+        self.assertEqual(first["items"][0]["aliases"], [other["id"]])
+        self.assertIsNone(first["items"][0]["home"])
+        self.assertEqual(first["order"], {"ids": ["t1", "t3", "t2"], "revision": 1})
+        self.assertEqual(self.topics("agent-a", folder_id=other["id"])["order"]["ids"], [])
+        self.assertEqual(self.ids(folder_id=other["id"], cursor=first["next_cursor"]), ["t1"])
+        self.assertEqual(self.ids(scope="root"), ["t3"])
+
+        self.update("t1", state="done")
+        self.assertEqual(self.ids(folder_id=other["id"]), ["t3", "t2"])
+        self.assertEqual(self.ids(folder_id=other["id"], done=True), [])
+        self.assertEqual(self.topics(folder_id=other["id"])["groups"]["done"], 0)
+        done, = self.topics(folder_id=home["id"], done=True)["items"]
+        self.assertEqual((done["home"], done["aliases"]), (home["id"], [other["id"]]))
+        self.update("t1", archived=True)
+        self.assertEqual(self.ids(folder_id=other["id"], archived=True), [])
+        self.assertEqual(self.topics(folder_id=other["id"])["groups"]["archived"], 0)
+        self.assertEqual(self.ids(folder_id=home["id"], archived=True), ["t1"])
+        self.update("t1", archived=False)
+        self.send("Reopened by writing")
+        self.assertEqual(self.ids(folder_id=other["id"]), ["t3", "t2", "t1"])
+        self.assertEqual(self.topics(folder_id=home["id"])["groups"], {"done": 0, "archived": 0})
+
+    def test_tree_and_placements_reflect_rename_and_delete_on_the_next_read(self):
+        parent = self.folder("First name")
+        child = self.folder("Child", parent_id=parent["id"], topic_ids=["t1"])
+        target = {"workspace_id": "w1", "folder_id": parent["id"]}
+        self.committed(self.command("folder.rename", {"name": "Renamed"}, target=target,
+                                    expected={"folder_revision": 1}))
+        renamed, nested = self.topics(scope="root")["folders"]
+        self.assertEqual((renamed["name"], renamed["revision"]), ("Renamed", 2))
+        self.assertEqual(nested["parent_id"], parent["id"])
+        self.committed(self.command("folder.delete", {}, target=target, expected={"folder_revision": 2}))
+        lifted, = self.topics(scope="root")["folders"]
+        self.assertEqual((lifted["id"], lifted["parent_id"], lifted["revision"]), (child["id"], None, 2))
+        self.assertEqual(self.ids(folder_id=child["id"]), ["t1"])
+        self.committed(self.command("folder.delete", {}, target=dict(target, folder_id=child["id"]),
+                                    expected={"folder_revision": 2}))
+        root = self.topics(scope="root")
+        self.assertEqual(root["folders"], [])
+        topic, = root["items"]
+        self.assertEqual((topic["id"], topic["home"], topic["aliases"]), ("t1", None, []))
+
+    def test_scope_validation_and_tree_cap(self):
+        self.committed(self.command("workspace.create", {"id": "other", "title": "Other", "purpose": ""}))
+        outside = self.folder("Other folder", workspace="other")
+        for actor, args, code in (
+            ("owner", {"folder_id": outside["id"]}, "FOLDER_NOT_FOUND"),
+            ("owner", {"folder_id": "missing"}, "FOLDER_NOT_FOUND"),
+            ("outsider", {"folder_id": outside["id"]}, "FORBIDDEN"),
+            ("outsider", {"scope": "root"}, "FORBIDDEN"),
+            ("owner", {"scope": "other"}, "INVALID_ARGUMENT"),
+            ("owner", {"scope": None}, "INVALID_ARGUMENT"),
+            ("owner", {"folder_id": None}, "INVALID_ARGUMENT"),
+            ("owner", {"folder_id": outside["id"], "scope": "root"}, "INVALID_ARGUMENT"),
+            ("owner", {"scope": "root", "build": True}, "INVALID_ARGUMENT"),
+        ):
+            with self.subTest(actor=actor, args=args):
+                answer = self.store.view(actor, "workspace_topics", dict(args, workspace_id="w1"))
+                self.assertEqual(answer.get("error", {}).get("code"), code, answer)
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',NULL,?, ?,1,'owner',0)",
+                           [(f"folder-{n:03}", f"Folder {n}", n) for n in range(501)])
+        root = self.topics(scope="root", build=False)
+        self.assertEqual([row["id"] for row in root["folders"]], [f"folder-{n:03}" for n in range(500)])
+        self.assertIn("conversation_topic", root)
+        self.assertNotIn("conversation_topic", self.topics(folder_id="folder-000", build=False))
+        self.assertNotIn("folders", self.store.view("owner", "topic", {"topic_id": "t1"}))

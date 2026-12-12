@@ -429,6 +429,13 @@ class ReadingVerbCase(AgentVerbCase):
         receipt = self.store.command(actor, self.envelope("message.post", {"topic_id": topic}, dict(args, body=body)))
         return self.committed(receipt)["message_id"]
 
+    def test_topics_keeps_a_filed_topic_in_the_flat_list(self):
+        self.committed(self.command("folder.create", {"name": "Filed", "topic_ids": ["t1"]},
+                                    target={"workspace_id": "w1"}))
+        code, out, err = self.run_cli("topics", "w1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(any(line.startswith("t1  Topic") for line in out.splitlines()), out)
+
     def test_outcomes_topics_read_and_inbox(self):
         self.committed(self.command("opening.save", {"workspace_id": "w1", "topic_id": "t0", "title": "Older topic",
             "participants": ["agent-a"], "body": "Quiet", "attachments": []}, target={"opening_id": "o0"},

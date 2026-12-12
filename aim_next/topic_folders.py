@@ -41,6 +41,28 @@ class TopicFolders:
             raise Refusal("FOLDER_NOT_FOUND", "No such folder in this outcome")
         return row
 
+    def _folder_tree(self, db, workspace_id):
+        return [dict(row) for row in db.execute(
+            "SELECT id,parent_id,name,position,revision FROM topic_folders WHERE workspace_id=? "
+            "ORDER BY parent_id,position,id LIMIT ?", (workspace_id, LIMITS["folder_tree_rows"]))]
+
+    def _add_topic_placements(self, db, workspace_id, items):
+        placements = {item["id"]: {"home": None, "aliases": []} for item in items}
+        if not placements:
+            return
+        for entry in db.execute(
+                "SELECT e.topic_id,e.folder_id,e.alias FROM folder_entries e "
+                "JOIN topic_folders f ON f.id=e.folder_id AND f.workspace_id=? "
+                "WHERE e.topic_id IN (SELECT value FROM json_each(?)) ORDER BY e.topic_id,e.folder_id",
+                (workspace_id, _json(list(placements)))):
+            placement = placements[entry["topic_id"]]
+            if entry["alias"]:
+                placement["aliases"].append(entry["folder_id"])
+            else:
+                placement["home"] = entry["folder_id"]
+        for item in items:
+            item.update(placements[item["id"]])
+
     def _folder_depth(self, db, workspace_id, folder_id):
         seen = set()
         while folder_id is not None:

@@ -95,7 +95,7 @@ said, and for a reader outside a person's whisper that reopened the topic
 
 ## `workspace_topics`
 
-- `args`: `{workspace_id, cursor, limit, archived, done, build}`. `archived`
+- `args`: `{workspace_id, cursor, limit, archived, done, build, scope, folder_id}`. `archived`
   and `done` are optional booleans, default false, and may not both be true.
 - With neither, it lists the outcome's topics that are neither done nor
   archived. With `done: true`, the done ones that are not archived. With
@@ -140,6 +140,24 @@ said, and for a reader outside a person's whisper that reopened the topic
   started in it. Each such change moves the topic's version, with a change in
   its own feed, so a page reading the topic reads it again and the outline and
   the right rail move it at once.
+- The default is the flat outcome list, including filed topics. Use
+  `scope: "root"` for topics with no home folder, or `folder_id` for one
+  folder in the outcome. These two arguments are mutually exclusive.
+  `build: true` is for the flat Build rail. The first open root page with
+  `build: false` can carry the Conversation row, just like the flat page.
+  A folder page has no Conversation row.
+- The first page of a root read also carries `folders`, up to 500 rows
+  with `id`, `parent_id`, `name`, `position`, and `revision`, in parent,
+  sibling position and ID order. An unknown folder ID and a folder in
+  another outcome both return `FOLDER_NOT_FOUND` after checking outcome
+  access.
+- Each topic item carries `home`, its folder ID or null, and `aliases`,
+  the other folder IDs where the topic is placed, ordered by ID. A folder's
+  open list includes homes and aliases. Done and Archived list and count its
+  home topics only. The root's Done and Archived counts include unfiled
+  topics only. Closing, archiving or reopening a topic leaves its
+  placements in place. The existing personal outline order accompanies
+  every scope.
 - Each list is ordered by immutable `list_position`, newest first, and then by topic id,
   descending, so topics with the same position keep one order.
 - `next_cursor` is the position of the page's last topic, written
@@ -151,11 +169,11 @@ said, and for a reader outside a person's whisper that reopened the topic
 - Every page carries `groups: {done, archived}`, how many topics the done list
   and the archived list hold, so a client can say "Done (3)" without reading
   them.
-- Each page is read from one index on (outcome, archived, done, list
-  position, id), so its cost follows the page, not the outcome's history. Each
-  count is read from its own stretch of that index, index entries only and no
-  topic rows, so it costs one entry per done or archived topic: it grows with
-  how many topics the outcome has done or archived, and every page carries it.
+- The flat list uses the index on (outcome, archived, done, list position,
+  id), including its two group counts. The root list filters that index
+  through the unique home index. A folder list reads that folder's entries
+  and orders them by the same topic key. Placement metadata is looked up in
+  one batch for the returned topics. Opening a topic adds no folder reads.
 
 ## In the web app
 
