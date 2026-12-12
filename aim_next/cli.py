@@ -25,7 +25,7 @@ from .topic_state import STATES
 from .profile import ProfileError, load_profile
 from .store import StoreOpenError
 from .health import report_lines
-from . import topic_open_timing
+from . import agent_tldr, topic_open_timing
 
 
 class InvalidRequest(ValueError):
@@ -193,8 +193,8 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| seat-add OUTCOME NAME --role TEXT|- [--template ID] [--model MODEL] [--effort LEVEL] [--operation ID] | seat-retry OUTCOME SEAT_REQUEST [--template ID] [--operation ID] | seat-templates OUTCOME | seat-end OUTCOME SEAT_REQUEST [--operation ID] | seat-status OUTCOME [SEAT_REQUEST] "
          "| link-add OUTCOME URL [--title TITLE] | link-rename OUTCOME URL TITLE | link-remove OUTCOME URL "
          "| topics OUTCOME [--archived] | read TOPIC [--after SEQ | --dossier ROOT [--before SEQ]] [--limit N] "
-         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
-         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--attach FILE]... TEXT|- "
+         "| inbox | reply MESSAGE [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--part] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
+         "| post TOPIC [--asks A,B | --decide A,B | --tells A,B [--no-decision REASON]] [--go-ahead|--no-go-ahead] [--reply-to MESSAGE] [--divergence-reason TEXT] [--option TEXT]... [--default TEXT] [--ask-wait JSON] [--subject KIND:REF,...] [--blocks piece:P|release:N] [--exchange LABEL [--continues MESSAGE]] [--quote TEXT | --quote-revision N --quote-start S --quote-end E | --without-quote REASON] [--operation ID] [--no-tldr REASON] [--attach FILE]... TEXT|- "
          "| archive-dossier ROOT --for READER --request MESSAGE [--operation ID] | thumb MESSAGE [--off] | react MESSAGE EMOJI [--off] [--operation ID] | answered-in POST ANSWER [--operation ID] | answer MESSAGE (--go-ahead|--no-go-ahead) [--operation ID] | withdraw MESSAGE [--operation ID] | mint MESSAGE [--expected N] WORDS|- | edit MESSAGE --expected N [--attach FILE]... TEXT|- "
          "| birth REPLY [--root ROOT --expected-name N --expected-cover N [--name TEXT] [--nature TEXT] [--done-when TEXT] [--stands TEXT|-] [--operation ID]] "
          "| day-cover OUTCOME [MESSAGE | --clear] [--expected N] [--operation ID] "
@@ -260,6 +260,7 @@ def self_quote_options(parser):
     parser.add_argument("--quote-start", type=int)
     parser.add_argument("--quote-end", type=int)
     parser.add_argument("--without-quote")
+    parser.add_argument("--no-tldr", metavar="REASON")
 
 
 def _parser(verbs_out=None):
@@ -433,6 +434,7 @@ def _parser(verbs_out=None):
     start.add_argument("outcome")
     start.add_argument("--title", required=True)
     start.add_argument("--with", dest="participants", default="")
+    start.add_argument("--no-tldr", metavar="REASON")
     # The message the topic answers, and the topics already started from it that the caller has seen.
     start.add_argument("--from", dest="source")
     start.add_argument("--seen")
@@ -996,7 +998,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                     and error.get("code") == "DIVERGENCE_REASON_REQUIRED"):
                 self.open_ask_reply_hints(envelope["target"]["topic_id"])
             raise Failed(code, recorded=receipt.get("recorded") is True)
-        return receipt["result"]
+        result = receipt["result"]
+        if isinstance(result, dict) and any(warning.get("code") == agent_tldr.MISSING
+                                            for warning in result.get("warnings", ())):
+            _diagnostic(self.out.stderr, "TLDR_MISSING: Message sent. Start long agent messages with one bold sentence of up to 160 characters.")
+        return result
 
     def envelope(self, kind, target, args, expected=None, operation=None):
         envelope = {"v": 1, "instance_id": self.profile.instance_id, "operation_id": operation or "cli-" + uuid.uuid4().hex,
@@ -1924,6 +1930,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 "revision": options.quote_revision}, "start": options.quote_start, "end": options.quote_end}
         if options.without_quote is not None:
             args["reply_without_quote"] = options.without_quote
+        if options.no_tldr is not None:
+            args["no_tldr"] = options.no_tldr
 
     def do_post(self):
         options = self.options
@@ -1977,7 +1985,11 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         if options.decide is not None:
             decision_question = _first_decision_question(args["body"])
             if decision_question is None:
-                self.refuse("DECISION_QUESTION_REQUIRED", "Start the message with the decision question. Nothing was sent.")
+                lead = agent_tldr.lead_end(args["body"])
+                if lead is not None:
+                    decision_question = _first_decision_question(args["body"][lead:])
+            if decision_question is None:
+                self.refuse("DECISION_QUESTION_REQUIRED", "Put the decision question first after any bold TL;DR. Nothing was sent.")
             decision_people = self.human_addressees(addressees)
             if set(decision_people) != set(addressees):
                 self.refuse("INVALID_ARGUMENT", "--decide asks named people. Nothing was sent.")
@@ -2277,6 +2289,8 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
         seen = self.seen()
         writing = {"workspace_id": options.outcome, "topic_id": topic, "title": options.title,
                    "participants": _names(options.participants), "body": body, "attachments": []}
+        if options.no_tldr is not None:
+            writing["no_tldr"] = options.no_tldr
         if options.source is not None:
             self.started_from(options.source, seen)
             writing["source_message_id"] = options.source
