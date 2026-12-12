@@ -693,6 +693,16 @@ dossiers, and `sent_ms` for the source. The row opens that source in the
 dossier. Its answer, Accept, reply, and thumbs-up controls act independently
 of the row.
 
+The Team and Agents pages read a `change_position` with `workspace_team`.
+The live feed tells the browser when Core settles a commit. The browser
+checks `workspace_team_changes` with the workspace and its last
+`change_position` as `after`. The response gives a new `position`, whether
+the Team `changed`, and the `topics` whose visible cards may need new
+replies. A null topic list asks the page to reread the open cards. Hidden
+tabs resume from a fresh Team read. Visible tabs keep one reload in
+flight and give a completed reload five seconds before its next live
+check. A successful local action can request an immediate refresh.
+
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
 and topic access. It returns the agent’s open public dossiers in that outcome

@@ -217,11 +217,8 @@ WRITE_SOURCES = {
                     "workspace"),
 }
 
-WRITE_CANDIDATES = """
-    SELECT kind,recorded_ms,json_extract(outcome,'$.result') AS result
-    FROM operations INDEXED BY operations_actor_recorded
-    WHERE actor_id=:member AND recorded_ms IS NOT NULL
-      AND kind IN (SELECT value FROM json_each(:kinds))
+VISIBLE_WRITES = """
+      AND recorded_ms IS NOT NULL AND kind IN (SELECT value FROM json_each(:kinds))
       AND json_extract(outcome,'$.status')='committed' AND json_type(outcome,'$.result')='object'
       AND json_extract(outcome,'$.result.changed') IS NOT 0
       AND (kind!='check.report' OR json_extract(outcome,'$.result.recorded')=1
@@ -235,22 +232,22 @@ WRITE_CANDIDATES = """
           WHERE m.id=json_extract(operations.outcome,'$.result.message_id') AND m.private_to IS NULL
           AND """ + READABLE + " AND " + VISIBLE + """
       ))
-    ORDER BY recorded_ms DESC,rowid DESC
 """
+WRITE_CANDIDATES = """
+    SELECT kind,recorded_ms,json_extract(outcome,'$.result') AS result
+    FROM operations INDEXED BY operations_actor_recorded
+    WHERE actor_id=:member
+""" + VISIBLE_WRITES + " ORDER BY recorded_ms DESC,rowid DESC"
 
 # Hosted provenance names the public topics of each hand. The delivery
 # bounds also fence mixed hands, since provenance by itself omits whispers.
 # Unknown or unreadable origins are deliberately indistinguishable from no turn.
-VISIBLE_TURN = """
-    SELECT h.turn_id, h.handed_ms, h.finished_ms
-    FROM hosted_turns h INDEXED BY {index}
-    WHERE h.thread_id=:thread AND h.recipient_id=:member AND h.final_status IS {finished}
-      {first_finished}
+READABLE_TURN = """
       AND NOT EXISTS (
         SELECT 1 FROM hosted_turns hand INDEXED BY hosted_turns_turn
         LEFT JOIN wake_attempts claim ON claim.id=hand.attempt_id
         WHERE hand.thread_id=h.thread_id AND hand.turn_id=h.turn_id
-          AND (hand.recipient_id IS NOT :member OR claim.id IS NULL
+          AND (hand.recipient_id IS NOT h.recipient_id OR claim.id IS NULL
             OR NOT EXISTS (
                 SELECT 1 FROM hosted_turn_topics origin WHERE origin.attempt_id=hand.attempt_id
             )
@@ -263,13 +260,20 @@ VISIBLE_TURN = """
                 SELECT 1 FROM deliveries d INDEXED BY recipient_deliveries
                 LEFT JOIN messages m ON m.id=d.message_id
                 LEFT JOIN topics t ON t.id=m.topic_id LEFT JOIN workspaces w ON w.id=t.workspace_id
-                WHERE d.recipient_id=:member AND d.seq>coalesce(claim.handed_seq,0)
+                WHERE d.recipient_id=h.recipient_id AND d.seq>coalesce(claim.handed_seq,0)
                   AND d.seq<=max(claim.captured_seq,hand.announced_seq)
                   AND d.state IN ('pending','acknowledged','held','cancelled')
                   AND (m.id IS NULL OR d.answer_id IS NOT NULL OR m.private_to IS NOT NULL OR NOT """ + READABLE + """)
             )
           )
       )
+"""
+VISIBLE_TURN = """
+    SELECT h.turn_id, h.handed_ms, h.finished_ms
+    FROM hosted_turns h INDEXED BY {index}
+    WHERE h.thread_id=:thread AND h.recipient_id=:member AND h.final_status IS {finished}
+      {first_finished}
+""" + READABLE_TURN + """
     ORDER BY {order}
     LIMIT 1
 """
@@ -864,7 +868,7 @@ class Team(TeamOutputs):
         wait_counts = {"questions": 0, "to_accept": 0}
         wait_cards = args.get("wait_cards", False)
         for row, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
-                                                               public_only=not wait_cards):
+                                                               public_only=not wait_cards, author=member):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
@@ -1249,6 +1253,131 @@ class Team(TeamOutputs):
                     summary["first"] = {"root_id": dossier["message_id"], "order": order}
         return waits
 
+    @staticmethod
+    def _team_change_position(db):
+        seq, writes = db.execute(
+            "SELECT (SELECT coalesce(max(seq),0) FROM changes),"
+            " (SELECT coalesce(max(rowid),0) FROM operations)").fetchone()
+        return {"changes": seq, "writes": writes}
+
+    def _team_stale_members(self, db, actor, workspace):
+        # The quick indexed signal in _team_stale fails closed for unknown or
+        # private work. Only agents with unread wake facts can enter the queue
+        # provenance checks, so this does not walk retained operations or asks.
+        return sorted(row[0] for row in db.execute(
+            "SELECT m.actor_id FROM workspace_members m JOIN wake_facts f ON f.recipient_id=m.actor_id"
+            " WHERE m.workspace_id=? AND f.unanswered_wakes>0", (workspace,))
+            if self._team_stale(db, {"actor": actor, "member": row[0]}))
+
+    def _team_working_members(self, db, actor, workspace):
+        # A private steer can hide a turn the viewer previously saw. Read
+        # current hands through the same visibility fence as the Working chip.
+        members = db.execute(
+            "SELECT a.id FROM workspace_members m JOIN actors a ON a.id=m.actor_id"
+            " LEFT JOIN hosted_seats s ON s.agent_id=a.id WHERE m.workspace_id=? AND a.kind='agent' AND a.enabled=1"
+            " AND coalesce(s.end_state,s.state,'ready')='ready' ORDER BY a.id LIMIT ?",
+            (workspace, LIMITS["workspace_members"]))
+        working = []
+        for (member,) in members:
+            try:
+                thread = self._hosted_thread(db, member)
+            except RoutePinError:
+                continue
+            if thread and db.execute(VISIBLE_OPEN_TURN, {"thread": thread, "actor": actor, "member": member}).fetchone():
+                working.append(member)
+        return working
+
+    def _view_workspace_team_changes(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        after = args.get("after")
+        through = self._team_change_position(db)
+        if not isinstance(after, dict) or set(after) != {"changes", "writes", "stale", "working"} or any(
+                type(after[key]) is not int or not 0 <= after[key] <= value for key, value in through.items()):
+            raise Refusal("RESYNC_REQUIRED", "Reopen the Team to read its changes")
+        for key in ("stale", "working"):
+            members = after[key]
+            if not isinstance(members, list) or len(members) > LIMITS["workspace_members"] or any(
+                    not isinstance(member, str) for member in members):
+                raise Refusal("RESYNC_REQUIRED", "Reopen the Team to read its changes")
+        through["stale"] = self._team_stale_members(db, actor, workspace["id"])
+        through["working"] = self._team_working_members(db, actor, workspace["id"])
+        # An old tab can re-open from the current Team snapshot. Its cursor
+        # cannot turn this change check into a scan of the whole archive.
+        if max(through["changes"] - after["changes"], through["writes"] - after["writes"]) > 4096:
+            return {"instance_id": self.instance_id, "position": through, "changed": True, "topics": None}
+        scope = {"workspace": workspace["id"], "actor": actor, "instance": self.instance_id,
+                 "after": after["changes"], "after_write": after["writes"]}
+        # Broad roster changes have no dossier. Message and cover changes
+        # identify their topic so other opening cards can keep their replies.
+        rows = db.execute(
+            "SELECT DISTINCT topic_id FROM ("
+            " SELECT resource_id AS topic_id FROM changes c INDEXED BY scoped_changes"
+            " WHERE scope_kind='workspace' AND scope_id=:workspace AND seq>:after AND resource_kind='topic'"
+            " UNION ALL SELECT coalesce(t.id,m.topic_id,d.topic_id) FROM changes c INDEXED BY scoped_changes"
+            " LEFT JOIN topics t ON t.id=c.resource_id AND c.resource_kind IN"
+            " ('acts','participation','waiting','whisper','source_cover','dossier_move')"
+            " LEFT JOIN messages m ON m.id=c.resource_id AND c.resource_kind IN"
+            " ('edit','reaction','question','withdrawal','removal','mark','source_cover_read','message_design')"
+            " LEFT JOIN deliveries d ON d.id=c.resource_id AND c.resource_kind='delivery'"
+            " WHERE c.scope_kind='actor' AND c.scope_id=:actor AND c.seq>:after"
+            " AND EXISTS(SELECT 1 FROM topics target WHERE target.id=coalesce(t.id,m.topic_id,d.topic_id)"
+            " AND target.workspace_id=:workspace)"
+            ") LIMIT :limit", dict(scope, limit=LIMITS["page_max"] + 1)).fetchall()
+        broad = db.execute(
+            "SELECT 1 FROM changes c INDEXED BY scoped_changes WHERE scope_kind='workspace' AND scope_id=:workspace"
+            " AND seq>:after AND resource_kind IN ('workspace','pipeline','hosted_seat','agent_invitation')"
+            " UNION ALL SELECT 1 FROM changes c INDEXED BY scoped_changes WHERE scope_kind='directory'"
+            " AND scope_id=:instance AND seq>:after AND resource_kind='actors'"
+            " UNION ALL SELECT 1 FROM changes c INDEXED BY scoped_changes WHERE scope_kind='actor'"
+            " AND scope_id=:actor AND seq>:after AND resource_kind='workspace'"
+            " UNION ALL SELECT 1 FROM workspace_members member"
+            " CROSS JOIN changes c INDEXED BY scoped_changes ON c.scope_kind='team_member' AND c.scope_id=member.actor_id"
+            " WHERE member.workspace_id=:workspace AND c.seq>:after AND (c.resource_kind IN ('role','seat')"
+            " OR (c.resource_kind='prompt' AND c.resource_id=:actor)"
+            " OR (c.resource_kind='turn' AND EXISTS(SELECT 1 FROM hosted_turns h"
+            " WHERE h.attempt_id=c.resource_id" + READABLE_TURN + "))) LIMIT 1", scope).fetchone()
+        # The queue and Team outcomes include readable work outside the
+        # current workspace. Check recent member keys through their indexes.
+        related = db.execute(
+            "SELECT 1 FROM workspace_members member"
+            " CROSS JOIN changes c INDEXED BY scoped_changes ON c.scope_kind='actor' AND c.scope_id=member.actor_id"
+            " CROSS JOIN workspaces w ON w.id=c.resource_id"
+            " WHERE member.workspace_id=:workspace AND c.seq>:after AND c.resource_kind='workspace'"
+            " AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members viewer"
+            " WHERE viewer.workspace_id=w.id AND viewer.actor_id=:actor))"
+            " UNION ALL SELECT 1 FROM workspace_members member"
+            " CROSS JOIN changes c INDEXED BY scoped_changes ON c.scope_kind='actor' AND c.scope_id=member.actor_id"
+            " CROSS JOIN deliveries d ON d.id=c.resource_id"
+            " LEFT JOIN refresh_requests r ON r.id=d.request_id"
+            " JOIN messages m ON m.id=coalesce(d.message_id,r.message_id,d.retraction_id) AND m.private_to IS NULL"
+            " JOIN topics t ON t.id=d.topic_id JOIN workspaces w ON w.id=t.workspace_id"
+            " WHERE member.workspace_id=:workspace AND c.seq>:after AND c.resource_kind='delivery' AND " + READABLE +
+            " UNION ALL SELECT 1 FROM changes c INDEXED BY scoped_changes"
+            " CROSS JOIN messages m ON m.id=c.resource_id AND m.private_to IS NULL AND m.intent='ask'"
+            " CROSS JOIN workspace_members member ON member.workspace_id=:workspace"
+            " JOIN message_addressees a ON a.topic_id=m.topic_id AND a.actor_id=member.actor_id AND a.seq=m.seq"
+            " WHERE c.scope_kind='actor' AND c.scope_id=:actor AND c.seq>:after"
+            " AND c.resource_kind IN ('question','withdrawal','removal')"
+            " UNION ALL SELECT 1 FROM changes c WHERE c.seq>:after AND c.scope_kind='workspace'"
+            " AND c.resource_kind IN ('pipeline','workspace') AND EXISTS (SELECT 1 FROM workspace_members viewer"
+            " WHERE viewer.workspace_id=c.scope_id AND viewer.actor_id=:actor) AND EXISTS ("
+            " SELECT 1 FROM workspace_members there JOIN workspace_members here ON here.actor_id=there.actor_id"
+            " WHERE there.workspace_id=c.scope_id AND here.workspace_id=:workspace AND here.actor_id<>:actor)"
+            " LIMIT 1", scope).fetchone()
+        changed = bool(rows or broad or related or any(through[key] != after[key] for key in ("stale", "working")))
+        if not changed:
+            # A Team member's visible last work can be in another outcome.
+            # Traverse only operations in this settled window, at their rowids.
+            works = db.execute(
+                "SELECT actor_id,kind,json_extract(outcome,'$.result') AS result"
+                " FROM operations WHERE rowid>:after_write AND EXISTS (SELECT 1 FROM workspace_members member"
+                " WHERE member.workspace_id=:workspace AND member.actor_id=operations.actor_id)" + VISIBLE_WRITES,
+                dict(scope, kinds=_json(list(WRITE_SOURCES)), messages=_json(MESSAGE_WRITES)))
+            changed = any(self._team_write_source(db, actor, row["actor_id"], row["kind"], json.loads(row["result"]))
+                          is not None for row in works)
+        return {"instance_id": self.instance_id, "position": through, "changed": changed,
+                "topics": [row[0] for row in rows] if len(rows) <= LIMITS["page_max"] else None}
+
     def _view_workspace_team(self, db, actor, args):
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         topic = self._topic(db, actor, args["topic_id"]) if "topic_id" in args else None
@@ -1283,6 +1412,10 @@ class Team(TeamOutputs):
             "AND (w.owner_id=? OR EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id=w.id AND m.actor_id=?))",
             (actor, actor)).fetchone()[0]
         answer = {"instance_id": self.instance_id, "workspace_id": workspace["id"], "title": title,
+                "change_position": dict(self._team_change_position(db),
+                                        stale=sorted(item["actor_id"] for item in items if item["stale"]),
+                                        working=sorted(item["actor_id"] for item in items
+                                                       if (item["now"] or {}).get("state") == "working")),
                 'workspace_revision': workspace['version'], 'can_add_agent': organises(workspace, actor),
                 'can_add_hosted': workspace['owner_id'] == actor and self._actor_kind(db, actor) == 'human',
                 "retired_revision": self._retired_roster_revision(db, workspace["id"]),

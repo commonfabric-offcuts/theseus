@@ -962,6 +962,12 @@ report is `INSTANCE/login/health.json`. The startup logs are
 `INSTANCE/login/server.log` and `INSTANCE/login/runner.log`. A successful
 login check does not create a release record.
 
+The server logs each admitted view attempt as a `read_hold` record with its
+Core route, timestamp and elapsed milliseconds. `store_ms` measures the
+attempt's Store call through connection release, and `admission_ms` is its
+wait for a read slot. A request that shares another request's answer has no
+Store time of its own. The records omit actors, arguments and request bodies.
+
 Omit `--seat` to install no CLI wrappers. Repeat it for each explicit seat
 profile. Wrappers are named `aim-next-ACTOR` in `~/.local/bin` unless
 `--wrappers` names another directory. They use the fixed profile selected at

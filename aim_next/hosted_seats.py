@@ -407,6 +407,7 @@ class HostedSeats:
         db.execute('INSERT INTO hosted_seat_events VALUES (?,?,?,?,?,?,?)',
             (row['id'], row['version'], row['end_state'] or row['state'], row['stage'], row['reason'], row['thread_id'], _now_ms()))
         self._change(db, 'workspace', row['workspace_id'], 'hosted_seat', row['id'], row['version'])
+        self._change(db, 'team_member', row['agent_id'], 'seat', row['id'], row['version'])
         owner = db.execute('SELECT owner_id FROM workspaces WHERE id=?', (row['workspace_id'],)).fetchone()[0]
         for actor in {row['inviter_id'], owner}:
             self._change(db, 'actor', actor, 'hosted_seat', row['id'], row['version'])

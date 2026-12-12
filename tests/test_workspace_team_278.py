@@ -39,6 +39,39 @@ class TeamCase(unittest.TestCase):
         with patch("aim_next.delivery._now_ms", return_value=ms):
             return self.command(kind, args, {"topic_id": topic} if topic else None, actor=actor)
 
+    def test_team_change_checkpoint_ignores_color_and_other_outcome_and_names_the_changed_topic(self):
+        self.create_topic()
+        args = {"workspace_id": "w1"}
+        unrelated = self.private_workspace()
+        first = self.store.view("owner", "workspace_team", args)["change_position"]
+        self.committed(self.command("color.set", {"color": "green"}, {"actor_id": "agent-a"}, {"color_revision": 0}))
+        self.committed(self.command("message.post", {"body": "Elsewhere"}, {"topic_id": unrelated}, actor="agent-a"))
+        check = lambda position: self.store.view("owner", "workspace_team_changes", dict(args, after=position))
+        silent = check(first)
+        self.assertFalse(silent["changed"], silent)
+        self.assertGreater(silent["position"]["changes"], first["changes"])
+        self.committed(self.command("message.post", {"body": "Here"}, {"topic_id": "t1"}, actor="agent-a"))
+        change = check(silent["position"])
+        self.assertTrue(change["changed"], change)
+        self.assertEqual(change["topics"], ["t1"])
+        self.assertFalse(check(change["position"])["changed"])
+        denied = self.store.view("agent-b", "workspace_team_changes", {"workspace_id": "hidden-outcome", "after": first})
+        self.assertEqual(denied["error"]["code"], "FORBIDDEN")
+
+    def test_team_changes_include_a_members_removal_from_another_readable_team(self):
+        self.workspace()
+        here = {"workspace_id": "w1"}
+        other = {"workspace_id": "shared"}
+        shared = self.committed(self.command("workspace.create", {
+            "id": "shared", "title": "Shared outcome", "team": ["agent-a"],
+        }))
+        before = self.store.view("owner", "workspace_team", here)
+        self.committed(self.command("workspace.member_set", {"actor_id": "agent-a", "present": False}, other,
+                                    {"workspace_revision": shared["workspace"]["version"]}))
+        change = self.store.view("owner", "workspace_team_changes", dict(here, after=before["change_position"]))
+        self.assertTrue(change["changed"], change)
+        self.assertEqual(change["topics"], [])
+
     def test_card_batches_can_omit_one_unavailable_agent(self):
         self.workspace()
         expected = ["agent-a", "agent-b", *[f"extra-{index}" for index in range(5)]]

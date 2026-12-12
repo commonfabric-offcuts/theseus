@@ -118,14 +118,40 @@ class TeamHoldsCase(unittest.TestCase):
     def test_a_real_accepted_wake_becomes_stale_until_the_agent_acts(self):
         self.clear_inbox()
         self.post("Visible queue work", intent="tell", addressees=["agent-a"])
+        team = {"workspace_id": "w1"}
+        position = self.store.view("owner", "workspace_team", team)["change_position"]
         with self.store.runner_guard("fixture") as guard:
             runner = self.store.acquire_runner(guard)["runner_token"]
             claim, = self.store.claim_wakes(guard, runner, ["agent-a"])["claims"]
             result = self.store.finish_wake(guard, runner, claim["claim_token"], "accepted")
             self.assertEqual(result["status"], "settled")
             self.assertTrue(self.member()["stale"])
+            changed = self.store.view("owner", "workspace_team_changes", dict(team, after=position))
+            self.assertTrue(changed["changed"], changed)
+            self.assertEqual(changed["position"]["stale"], ["agent-a"])
         self.committed(self.command("message.post", {"body": "Acted"}, {"topic_id": "t1"}, actor="agent-a"))
         self.assertFalse(self.member()["stale"])
+
+    def test_resolving_a_public_ask_in_another_readable_outcome_changes_the_team(self):
+        self.workspace()
+        self.store.register_actor("other-owner", "human", "Other owner")
+        other = self.committed(self.command("workspace.create", {
+            "id": "other-outcome", "title": "Other outcome", "team": ["owner", "agent-a"],
+        }, actor="other-owner"))
+        target = {"topic_id": other["conversation_id"]}
+        ask = self.committed(self.command("message.post", {
+            "body": "Please check the report.", "intent": "ask", "addressees": ["agent-a"],
+        }, target, actor="other-owner"))["message_id"]
+        delivery = self.sql("SELECT id FROM deliveries WHERE message_id=? AND recipient_id='agent-a'", (ask,))[0][0]
+        self.committed(self.command("delivery.ack", {}, {"delivery_id": delivery}, actor="agent-a"))
+        team = {"workspace_id": "w1"}
+        before = self.store.view("owner", "workspace_team", team)["change_position"]
+        self.assertEqual(self.member()["holds"]["asks"]["count"], 1)
+        self.committed(self.command("message.resolve", {}, {"message_id": ask}, actor="other-owner"))
+        self.assertEqual(self.member()["holds"]["asks"]["count"], 0)
+        changed = self.store.view("owner", "workspace_team_changes", dict(team, after=before))
+        self.assertTrue(changed["changed"], changed)
+        self.assertEqual(changed["topics"], [])
 
     def complete_hosted_turn_without_an_act(self):
         with self.store.runner_guard("fixture") as guard:

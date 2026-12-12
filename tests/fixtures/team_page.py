@@ -937,6 +937,9 @@ def main():
                 elif request["method"] == "topic-author-mark":
                     answer = case.committed(case.command("message.mark", {"marked": request["marked"]},
                         {"message_id": request["message"]}, {"mark_revision": request["revision"]}))
+                elif request["method"] == "team-commit":
+                    answer = case.post("A Team member recorded work", topic="t1", actor="agent-a",
+                                       ms=int(time.time() * 1000))
                 elif request["method"] == "unrelated-commit":
                     answer = case.committed(case.command("color.set", {"color": request["color"]}, {"actor_id": "relay"},
                                                         {"color_revision": request["revision"]}))

@@ -163,6 +163,7 @@ class AgentRoles:
         db.execute('INSERT INTO agent_role_versions(actor_id,version,role_mask,editor_id,recorded_ms,operate) '
                    'VALUES(?,?,?,?,?,?)', (agent, version, mask & ~OPERATE_BIT, actor, _now_ms(), bool(mask & OPERATE_BIT)))
         self._change(db, 'actor', actor, 'agent_roles', agent, version)
+        self._change(db, 'team_member', agent, 'role', agent, version)
         return {'actor_id': agent, 'role_revision': version, 'roles': new_roles}, [
             {'kind': 'agent_roles', 'id': agent, 'version': version}]
 

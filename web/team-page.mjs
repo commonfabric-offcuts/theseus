@@ -1,3 +1,4 @@
+import { readFailure } from './freshness.mjs';
 import { actorChoice, actorName, opaquePersonId, paintActorChoice } from './actor-names.mjs';
 import { arrange, routeHref, topicTarget, WorkspacePages } from './topic-navigation.mjs';
 import { spokenTime } from './times.mjs';
@@ -130,15 +131,35 @@ export function teamFilterRows(rows, filter) {
   return rows.filter(row => !row.retired && (filter === 'everyone' || row.kind === filter));
 }
 
-export function followTeamCommits({ load, live, doc = document, now = () => performance.now(), timers = globalThis,
+export function teamChangeProbe(read, workspace, position) {
+  let covered;
+  const probe = async () => {
+    covered ??= position();
+    if (!covered) return null;
+    try {
+      const change = await read('workspace_team_changes', { workspace_id: workspace, after: covered });
+      return { ...change, settle: () => { covered = change.position; } };
+    } catch (error) {
+      // The full Team read owns the existing permission and reconnect UI.
+      const { kind, code } = readFailure(error);
+      if (['forbidden', 'authority', 'reconnect'].includes(kind) || code === 'RESYNC_REQUIRED') return null;
+      throw error;
+    }
+  };
+  probe.reset = () => { covered = position(); };
+  return probe;
+}
+
+export function followTeamCommits({ load, live, probe, doc = document, now = () => performance.now(), timers = globalThis,
   onError = () => {} }) {
   const interval = 5000;
-  let lastStart = -Infinity, timer = null, queued = null, reading = false, failed = false, disposed = false;
+  let lastFinish = -Infinity, timer = null, queued = null, reading = false, failed = false, disposed = false;
+  let seenCommit = -1;
   const visible = () => !disposed && doc.visibilityState === 'visible';
 
   function schedule() {
     if (!queued || reading || timer !== null || !visible()) return;
-    const remaining = queued.immediate ? 0 : lastStart + interval - now();
+    const remaining = queued.immediate ? 0 : lastFinish + interval - now();
     if (remaining <= 0) {
       void read();
       return;
@@ -153,31 +174,43 @@ export function followTeamCommits({ load, live, doc = document, now = () => perf
     const request = queued;
     queued = null;
     reading = true;
-    lastStart = now();
     try {
-      failed = (await load()) === false;
+      const change = probe && !request.force && !failed ? await probe() : null;
+      if (!visible()) {
+        request.resolve(false);
+        return;
+      }
+      if (!change || change.changed) failed = (await load(change?.topics ?? null)) === false;
+      if (!failed) {
+        if (change) change.settle?.();
+        else probe?.reset?.();
+      }
       request.resolve(!failed);
     } catch (error) {
       failed = true;
       request.reject(error);
     } finally {
+      lastFinish = now();
       reading = false;
       schedule();
     }
   }
 
-  function requestRefresh(immediate = false) {
+  function requestRefresh(force, immediate = false) {
     if (!visible()) return Promise.resolve(false);
     if (!queued) {
-      const request = { immediate };
+      const request = { immediate, force };
       request.promise = new Promise((resolve, reject) => {
         request.resolve = resolve;
         request.reject = reject;
       });
       queued = request;
-    } else if (immediate) {
-      queued.immediate = true;
-      clearScheduled();
+    } else {
+      queued.force ||= force;
+      if (immediate) {
+        queued.immediate = true;
+        clearScheduled();
+      }
     }
     const { promise } = queued;
     schedule();
@@ -195,19 +228,23 @@ export function followTeamCommits({ load, live, doc = document, now = () => perf
     queued = null;
   }
 
-  // Team can change on commits outside the live feed's content and reading versions.
   const stop = live?.listen(event => {
-    const changed = event.kind === 'commit' && !(event.initial && event.seq === live.initialSeq);
-    if (changed || (failed && event.state === 'live' && !event.initial)) {
-      void requestRefresh().catch(onError);
+    if (event.kind === 'commit' && !(event.initial && event.seq === live.initialSeq)) {
+      if (Number.isSafeInteger(event.seq)) {
+        if (event.seq <= seenCommit) return;
+        seenCommit = event.seq;
+      }
+      void requestRefresh(false).catch(onError);
+    } else if (event.kind === 'state' && event.state === 'live' && !event.initial && (failed || probe)) {
+      void requestRefresh(failed).catch(onError);
     }
   });
   const visibilityChanged = () => {
-    if (visible()) void requestRefresh().catch(onError);
+    if (visible()) void requestRefresh(true).catch(onError);
     else cancelQueued();
   };
   doc.addEventListener('visibilitychange', visibilityChanged);
-  return { refresh: () => requestRefresh(), afterAction: () => requestRefresh(true), dispose() {
+  return { refresh: () => requestRefresh(true), afterAction: () => requestRefresh(true, true), dispose() {
     disposed = true;
     stop?.();
     doc.removeEventListener('visibilitychange', visibilityChanged);
@@ -547,7 +584,7 @@ export class TeamPage {
       if (this.member) {
         if (this.topicAgents) {
           const row = answer.items.find(item => item.actor_id === this.member && topicAgent(item));
-          if (row && this.topicAgents.openAgent) this.topicAgents.openAgent(row, { setup: this.topicAgents.setup });
+          if (row && this.topicAgents.openAgent) await this.topicAgents.openAgent(row, { setup: this.topicAgents.setup });
           else if (this.topicAgents.missingAgent) this.topicAgents.missingAgent();
           else this.focusAgent(this.member, this.topicAgents.setup, this.topicAgents.sourceName);
         }

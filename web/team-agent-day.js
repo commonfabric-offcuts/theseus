@@ -309,8 +309,11 @@ export class TeamAgentDay {
     });
   }
 
-  refreshOpeningReplies() {
-    return Promise.all([...this.with_you.cards.values()].map(({ replies }) => replies.load()));
+  refreshOpeningReplies(changedTopics = null) {
+    const changed = changedTopics && new Set(changedTopics);
+    return Promise.all([...this.with_you.cards.values()]
+      .filter(({ replies }) => !changed || changed.has(replies.opening.topic_id) || !replies.loaded)
+      .map(({ replies }) => replies.load()));
   }
 
   containsOpeningReply(id) {
@@ -590,7 +593,7 @@ export class TeamAgentDay {
     this.inlineSetup = null;
   }
 
-  async load(row, teamReadable = true) {
+  async load(row, teamReadable = true, changedTopics = null) {
     const revision = this.revision = (this.revision ?? 0) + 1;
     if (!row) {
       if (teamReadable && this.retirementPending && this.inlineSetup) {
@@ -634,8 +637,8 @@ export class TeamAgentDay {
       const onFirstRead = this.onFirstRead;
       this.onFirstRead = null;
       onFirstRead?.();
-      await this.refreshOpeningReplies();
-      return this.current() && revision === this.revision;
+      const replies = await this.refreshOpeningReplies(changedTopics);
+      return this.current() && revision === this.revision && replies.every(result => result !== false);
     } catch (error) {
       if (this.current() && revision === this.revision) {
         const code = error?.details?.error?.code ?? error?.code;

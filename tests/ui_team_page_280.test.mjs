@@ -117,7 +117,7 @@ test('returning to This team refreshes Retired only when its cached roster is st
   assert.equal(retiredReads.length, 2, 'an unchanged revision keeps its cached roster');
 });
 
-function refreshFixture(load = () => true) {
+function refreshFixture(load = () => true, probe) {
   const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
   const listeners = new Set(), jobs = new Map(), starts = [];
   let time = 0, serial = 0;
@@ -132,14 +132,14 @@ function refreshFixture(load = () => true) {
     listeners.add(listener);
     return () => listeners.delete(listener);
   } };
-  const follower = followTeamCommits({ doc, live, timers, now: () => time, load: () => {
+  const follower = followTeamCommits({ doc, live, probe, timers, now: () => time, load: topics => {
     starts.push(time);
-    return load();
+    return load(topics);
   } });
   return {
     ...follower, starts,
-    commit() {
-      for (const listener of listeners) listener({ kind: 'commit', contentChanged: false, readingChanged: false });
+    commit(fields = {}) {
+      for (const listener of listeners) listener({ kind: 'commit', contentChanged: false, readingChanged: false, ...fields });
     },
     show(visibilityState) {
       doc.visibilityState = visibilityState;
@@ -205,7 +205,33 @@ test('a commit during a Team read queues one follow-up after the read and the ca
   finish(true);
   await first;
   await team.advance(12000);
-  assert.deepEqual(team.starts, [0, 6000]);
+  assert.deepEqual(team.starts, [0, 11000]);
+});
+
+test('only relevant settled commits reload Team and repeated commit numbers are covered once', async () => {
+  const reloads = [];
+  let relevant = false;
+  let probes = 0;
+  const team = refreshFixture(topics => { reloads.push(topics); return true; }, async () => {
+    probes++;
+    return { changed: relevant, topics: relevant ? ['t2'] : [] };
+  });
+  await team.refresh();
+  for (let seq = 1; seq <= 50; seq++) {
+    await team.advance(seq * 100);
+    team.commit({ seq, contentChanged: true });
+  }
+  await team.advance(5500);
+  assert.deepEqual(reloads, [null]);
+  assert.equal(probes, 1);
+  relevant = true;
+  team.commit({ seq: 51, contentChanged: true });
+  team.commit({ seq: 51, contentChanged: true });
+  await team.advance(11000);
+  assert.deepEqual(reloads, [null, ['t2']]);
+  team.commit({ seq: 51, contentChanged: true });
+  await team.advance(20000);
+  assert.equal(probes, 2);
 });
 
 test('a completed Team action can refresh immediately and resets the commit interval', async () => {
