@@ -83,12 +83,27 @@ try {
         });
         const before = await fieldPosition();
         await field.press('A');
-        await beside.waitFor();
+        assert.equal(await beside.isVisible(), false);
         assert.deepEqual(await fieldPosition(), before, 'the first character leaves the writing area in place');
         await field.fill('A one-line draft with Design off.');
         await sheet.screenshot({ path: join(output, 'sheet-off-written-1280.png') });
+        await press(button);
+        await beside.waitFor();
+        await options.waitFor();
+        assert.ok((await fieldPosition()).width < before.width, 'enabling Design makes room for the side preview');
+        await press(button);
+        assert.equal(await beside.isVisible(), false, 'the switch closes the preview with writing still present');
+        assert.equal(await options.isVisible(), false, 'the switch closes the grid');
+        assert.deepEqual(await fieldPosition(), before, 'the switch restores the plain writing width');
+        assert.equal(await field.inputValue(), 'A one-line draft with Design off.');
+        await sheet.screenshot({ path: join(output, 'sheet-on-to-off-1280.png') });
+        await press(button);
+        await beside.waitFor();
         await field.fill('');
-        assert.equal(await beside.isVisible(), false);
+        assert.equal(await designPressed(), 'false', 'clearing writing turns Design off');
+        assert.equal(await beside.isVisible(), false, 'clearing writing closes the preview');
+        assert.equal(await options.isVisible(), false, 'clearing writing closes the grid');
+        assert.deepEqual(await fieldPosition(), before, 'clearing writing restores the plain width');
       }
       await press(button);
       assert.equal(await designPressed(), 'true');
@@ -103,10 +118,7 @@ try {
       await openSheet();
       assert.equal(await designPressed(), 'false', `${width}: the untouched inline draft stays plain in the sheet`);
       assert.equal(await mobile.isVisible(), false, 'a plain sheet has no inline preview');
-      assert.equal(await beside.isVisible(), !phone, 'a plain draft with writing draws the side preview on desktop');
-      if (!phone) {
-        assert.match(await beside.textContent(), /This was written inline as a plain draft\./);
-      }
+      assert.equal(await beside.isVisible(), false, 'a plain draft never draws the side preview');
       await putBack();
       assert.equal(await field.inputValue(), plainBody);
       assert.equal(await designPressed(), 'false');

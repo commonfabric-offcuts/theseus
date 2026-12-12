@@ -1,6 +1,5 @@
 import { cardDesignFamilies, isCardDesign, paintDesignedCard } from './designed-card.mjs';
-import { dropCardImages, paintCardImages } from './card-images.mjs';
-import { paintCardWords } from './message-card-content.mjs';
+import { dropCardImages } from './card-images.mjs';
 import { DESIGN_FAMILY_WORDS, DESIGN_STEERS, isNewsDraft, rollCardDesigns } from './card-design-roll.mjs';
 
 const cropWords = { whole: 'Whole image', photo: 'Photo crop', headline: 'Headline crop' };
@@ -29,11 +28,11 @@ export class CardDesignPicker {
     this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
     this.wide.addEventListener('change', this.placePreview);
     this.large = this.previewSlot(doc);
-    this.plain = node(doc, 'div', 'design-picker-plain');
     this.previewArt = node(doc, 'div', 'design-picker-current');
     this.previewArt.inert = true;
     this.previewArt.setAttribute('aria-hidden', 'true');
-    this.previewArt.append(this.large, this.plain);
+    this.previewArt.append(this.large);
+    this.preview.setAttribute('aria-label', 'Selected card design');
     this.grid = node(doc, 'div', 'design-picker-grid');
     const fitPending = new Set();
     const win = doc.defaultView;
@@ -126,7 +125,7 @@ export class CardDesignPicker {
     const beside = this.wide.matches && !inline;
     const host = beside ? this.preview : this.mobile;
     if (this.previewArt.parentElement !== host) host.append(this.previewArt);
-    this.preview.hidden = !beside || (this.panel.hidden && this.plain.hidden);
+    this.preview.hidden = !beside || this.panel.hidden;
     this.mobile.hidden = beside || this.panel.hidden;
   };
 
@@ -190,8 +189,6 @@ export class CardDesignPicker {
   show() {
     const active = Boolean(this.current);
     const enabled = active && this.enabled();
-    const showPlain = active && !this.current.inline && !enabled &&
-      (this.item.body.trim() !== '' || this.item.attachments.length > 0);
     if (this.toggle) {
       this.toggle.hidden = !active;
       this.toggle.disabled = this.readOnly;
@@ -201,8 +198,6 @@ export class CardDesignPicker {
     }
     this.panel.hidden = !enabled;
     this.large.hidden = !enabled;
-    this.plain.hidden = !showPlain;
-    this.preview.setAttribute('aria-label', enabled ? 'Selected card design' : 'Plain card preview');
     this.placePreview();
     if (!enabled) {
       if (this.last != null) {
@@ -211,19 +206,10 @@ export class CardDesignPicker {
         this.clear(this.large);
       }
       this.last = null;
-      if (showPlain) {
-        paintCardWords(this.plain, this.item);
-        if (this.item.attachments.length) paintCardImages(this.plain, this.item, this.context.loadImage, false);
-        else dropCardImages(this.plain);
-      } else {
-        this.imageReads.clear();
-        dropCardImages(this.plain);
-        this.plain.replaceChildren();
-      }
+      this.imageReads.clear();
       if (this.current?.hasWriting) this.rememberDesign();
       return;
     }
-    dropCardImages(this.plain);
     if (!this.state.choices) { this.recompute(); return; }
     const { choices, index, lockFamily, lockPalette, loudness, steer } = this.state;
     const doc = this.panel.ownerDocument;

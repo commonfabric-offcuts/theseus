@@ -152,14 +152,10 @@ try {
       await design.click();
       assert.equal(await options.first().isVisible(), false);
       assert.equal(await design.textContent(), '✦ Design: off');
-      const plainPreview = sheet.locator('.design-picker-plain');
-      assert.equal(await plainPreview.isVisible(), !phone);
-      if (!phone) {
-        assert.equal(await plainPreview.locator('.message-preview').evaluate(async node =>
-          (await import('/message-format.mjs')).drawnText(node)), words);
-        assert.equal(await plainPreview.locator(`a[href="${standaloneUrl}"]`).textContent(), standaloneUrl);
-        await plainPreview.locator('img.image-thumb:not([hidden])').waitFor();
-      }
+      assert.equal(await sheet.locator('#inline-design-preview').isVisible(), false);
+      assert.equal(await sheet.locator('#inline-design-mobile').isVisible(), false);
+      assert.equal(await field.inputValue(), words);
+      assert.equal(await sheet.locator('.image-strip img').count(), 1, 'turning Design off keeps the draft image');
       await page.screenshot({ path: join(output, 'design-off-' + width + '.png') });
       await chooseRecipient(recipient);
       await chooseRecipient(recipient);

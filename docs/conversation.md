@@ -158,9 +158,9 @@ Fresh drafts start with Design off in the feed and the pencil sheet. Press
 ✦ Design to turn it on or off. Changes to mentions leave that switch as chosen.
 The draft keeps its Design switch and selected design between the feed and
 sheet and when saved writing is reopened. Clearing the writing and images
-resets Design to off. The feed shows the design preview and grid below the
-writing. A wide sheet displays a preview beside the writing when Design is
-on or the draft has text or an image.
+resets Design to off. When Design is on, the feed shows the preview and grid
+below the writing and a wide sheet displays the preview beside the writing.
+Turning Design off closes both and restores the sheet’s regular width.
 Use Send or ⌘↩ in the writing to publish from either place.
 Replies, private messages and delegated writers cannot set a design.
 

@@ -180,15 +180,6 @@
   margin-block-end: .5rem;
 }
 
-.design-picker-plain {
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: .5rem;
-  background: var(--paper);
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-
 .card-redesign {
   box-sizing: border-box;
   width: min(70rem, calc(100% - 1.5rem));
@@ -228,7 +219,7 @@
     gap: .8rem;
   }
 
-  #new-message-sheet[open]:has(> #inline-composer #inline-design:not([hidden])) {
+  #new-message-sheet[open]:has(> #inline-composer #inline-design[aria-pressed=true]:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: start;
