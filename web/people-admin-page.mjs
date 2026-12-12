@@ -130,7 +130,7 @@ export class PeopleAdminPage {
       this.landingPerson = null;
       if (card) {
         const name = card.querySelector('.team-card-name');
-        name.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+        card.scrollIntoView({ block: 'start', behavior: 'instant' });
         name.focus({ preventScroll: true });
       } else {
         this.feedback.textContent = 'This person is no longer in People.';

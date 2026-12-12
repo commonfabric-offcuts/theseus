@@ -717,6 +717,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   border-block-start: 1px solid var(--day-rule);
   padding-block-start: .6rem;
 }
+.agent-day-setup { scroll-margin-block-start: 1rem; }
 .agent-day-label {
   margin: 0 0 .4rem;
   color: var(--muted);

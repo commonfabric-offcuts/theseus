@@ -4718,9 +4718,9 @@ function openTopicPillMenu(name) {
   if (!current()) return;
   const fromMore = bar.popup?.contains(name);
   const opener = fromMore ? bar.more : name;
-  const go = act => () => run(() => {
+  const go = (act, { closeMore = false } = {}) => () => run(() => {
     if (!current()) return;
-    if (fromMore) bar.closeMore(true);
+    if (fromMore || closeMore) bar.closeMore(fromMore);
     return act();
   });
   const address = intent => go(() => {
@@ -4760,11 +4760,15 @@ function openTopicPillMenu(name) {
   }
   if (person.kind === 'human' && bootstrap.people_admin === true) {
     items.push({ label: 'People settings', glyph: 'settings',
-      act: go(() => openDestination({ kind: 'people', person: id }, 'People settings', opener)) });
+      act: go(() => openDestination({ kind: 'people', person: id }, 'People settings', opener), { closeMore: true }) });
   }
-  if (agent && !person.seat_ended && outcomeMembers?.some(member => member.actor_id === id && member.can_edit_roles === true)) {
+  const canOpenAgentSettings = () => agent &&
+    outcomeMembers?.some(member => member.actor_id === id && member.can_edit_roles === true);
+  if (canOpenAgentSettings()) {
     items.push({ label: 'Agent settings', glyph: 'settings',
-      act: go(() => showTopicAgents({ member: id, opener, setup: true, returnToAgents: Boolean(topicAgents) })) });
+      act: go(() => canOpenAgentSettings()
+        ? showTopicAgents({ member: id, opener, setup: true, returnToAgents: Boolean(topicAgents) })
+        : status('Agent settings are no longer available.'), { closeMore: true }) });
   }
   if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
     act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });

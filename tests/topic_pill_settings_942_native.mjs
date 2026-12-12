@@ -16,6 +16,7 @@ async function check(browser, operator) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 650 }, reducedMotion: 'reduce' });
   try {
     const { origin } = await fixture.control({ method: 'ready' });
+    const seat = operator ? await fixture.control({ method: 'topic-pill-settings-seat' }) : null;
     const page = await context.newPage();
     page.setDefaultTimeout(6500);
     const errors = [];
@@ -30,15 +31,18 @@ async function check(browser, operator) {
     });
     const header = page.locator('.topic-header-bar');
     const roster = page.locator('.topic-header-roster');
+    const more = roster.locator('.topic-header-more');
+    const popup = page.locator('.topic-header-people-popover');
     const menu = page.getByRole('menu', { name: 'People pill actions' });
     const row = name => menu.getByRole('menuitem', { name, exact: true });
     const order = () => menu.getByRole('menuitem').allTextContents();
-    const open = async id => {
+    const open = async (id, withMore = false) => {
       const edge = page.locator('.topic-header-pin-edge');
       if (await edge.evaluate(node => node.getBoundingClientRect().top < 0))
         await header.locator('.topic-header-compact').click();
       const pill = roster.locator(`button[data-topic-team="${id}"]:not(.topic-header-measure *)`);
-      if (!await pill.isVisible()) await roster.locator('.topic-header-more').click();
+      if ((withMore || !await pill.isVisible()) && !await popup.isVisible()) await more.click();
+      if (withMore) await popup.waitFor();
       await pill.click({ button: 'right' });
       await menu.waitFor();
     };
@@ -49,7 +53,7 @@ async function check(browser, operator) {
     assert.equal(identity.actor, operator ? 'owner' : 'visitor-person');
     assert.equal(identity.people_admin === true, operator);
     await page.locator('body[data-ready=true]').waitFor();
-    await open('agent-a');
+    await open('agent-a', operator);
     assert.equal(await row('People settings').count(), 0);
     assert.equal(await row('Agent settings').count(), Number(operator));
     if (operator) {
@@ -66,14 +70,38 @@ async function check(browser, operator) {
       assert.equal(setup.actor_id, 'agent-a');
       assert.equal(setup.can_edit_roles, true);
       await day.locator('.agent-setup-advanced > summary').waitFor();
+      await popup.waitFor({ state: 'hidden' });
+      await menu.waitFor({ state: 'detached' });
+      await page.waitForFunction(() => {
+        const element = document.querySelector('.team-agent-day[data-agent-view="agent-a"] .agent-setup-header');
+        const box = element.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight;
+      });
       await page.screenshot({ path: join(out, 'agent-setup.png') });
       await day.getByRole('button', { name: 'Done', exact: true }).click();
       await day.locator('.agent-setup-tag').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('#topic-team-link').getAttribute('aria-selected'), 'true');
+      await page.setViewportSize({ width: 1640, height: 900 });
       await open('agent-a');
       await row('Agent settings').click();
       await day.locator('.agent-setup-advanced > summary').waitFor();
+      await page.screenshot({ path: join(out, 'agent-setup-wide.png') });
+      await page.setViewportSize({ width: 1280, height: 650 });
       await page.goto(origin + '/?topic=t1');
       await page.locator('body[data-ready=true]').waitFor();
+      await open(seat.agent_id);
+      const rosterRead = page.waitForResponse(async response => response.url().endsWith('/api/view') &&
+        response.request().postDataJSON()?.name === 'workspace_members' &&
+        (await response.json()).items?.some(member => member.actor_id === seat.agent_id && member.can_edit_roles === false));
+      const priorPill = await roster.locator(`button[data-topic-team="${seat.agent_id}"]:not(.topic-header-measure *)`).elementHandle();
+      await fixture.control({ method: 'topic-pill-settings-end', seat: seat.id, version: seat.version });
+      await rosterRead;
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await priorPill.evaluate(pill => pill.isConnected), true);
+      await row('Agent settings').click();
+      await menu.waitFor({ state: 'detached' });
+      await page.locator('#app-status', { hasText: 'Agent settings are no longer available.' }).waitFor({ state: 'attached' });
+      assert.equal(await page.locator('#topic-team-link').getAttribute('aria-selected'), 'false');
     } else {
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'detached' });
@@ -93,7 +121,7 @@ async function check(browser, operator) {
       await name.and(page.locator(':focus')).waitFor();
       assert.equal(await name.innerText(), 'Lin');
       assert.deepEqual(peoplePages, [null, 'directory-alba', 'directory-beth', 'owner']);
-      assert.ok(await name.evaluate(element => {
+      assert.ok(await name.locator('xpath=ancestor::article').evaluate(element => {
         const box = element.getBoundingClientRect();
         return scrollY > 0 && box.top >= 0 && box.bottom <= innerHeight;
       }));

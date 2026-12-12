@@ -246,6 +246,17 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "topic-pill-settings-seat" and "--topic-pill-settings" in sys.argv:
+                    workspace = {"workspace_id": "w1"}
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    seat = case.committed(case.command("workspace.hosted_seat_add", {"name": "Settings seat", "role": "Check settings."},
+                                                       workspace, {"workspace_revision": version}))["seat"]
+                    case.committed(case.command("participation.set", {"actor_id": seat["agent_id"], "present": True},
+                                                {"topic_id": "t1"}))
+                    answer = seat
+                elif request["method"] == "topic-pill-settings-end" and "--topic-pill-settings" in sys.argv:
+                    answer = case.committed(case.command("workspace.hosted_seat_end", {},
+                        {"workspace_id": "w1", "seat_request_id": request["seat"]}, {"seat_revision": request["version"]}))
                 elif request["method"] == "setup-topics-undo-title":
                     title = ("A long title about workshop scheduling and the evidence for release. " * 18).strip()
                     case.sql("UPDATE topics SET title=? WHERE id='build-topic'", (title,))
