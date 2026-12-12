@@ -128,6 +128,28 @@ class AtNamesCase(test_conversation.ConversationCase):
                                            {"topic_id": "t1"}, op="visible-agent-page-publish"))["message_id"]
         self.assertEqual(self.recorded(sent), (words, ["agent-a", "agent-b"], "tell"))
 
+    def test_whisper_preparation_refuses_a_changed_recipient_and_keeps_writing(self):
+        # The person opened Whisper on agent-a. At that point @newname was ordinary text.
+        words = "@newname These words are private."
+        writing = {"source_ref": {"kind": "topic", "id": "t1"}, "body": words,
+                   "addressees": ["agent-a"], "whisper": True}
+        draft_id = "private-address"
+        self.committed(self.command("draft.save", dict(writing, topic_id="t1", generation="gA"),
+                                    {"draft_id": draft_id}, {"draft_revision": 0}))
+        args = {"draft_id": draft_id, "submission_id": "private-prepared",
+                "send_operation_id": "private-publish", "whisper_addressee": "agent-a"}
+        target = {"topic_id": "t1"}
+        self.sql_write("UPDATE actors SET name='newname' WHERE id='agent-b'")
+        self.refusal(self.command("submission.prepare", args, target, {"draft_revision": 1}),
+                     "WHISPER_RECIPIENT_CHANGED")
+        self.refusal(self.command("submission.prepare", dict(args, visible_reply=writing),
+                                  target, {"draft_revision": 1, "reply_through": 0}), "WHISPER_RECIPIENT_CHANGED")
+        self.assertEqual(self.sql("SELECT id FROM submissions WHERE id='private-prepared'"), [])
+        self.sql_write("UPDATE actors SET name='Builder' WHERE id='agent-b'")
+        self.committed(self.command("submission.prepare", args, target, {"draft_revision": 1}))
+        frozen = self.store.view("owner", "submission", {"submission_id": "private-prepared"})
+        self.assertEqual((frozen["body"], frozen["addressees"], frozen["whisper"]), (words, ["agent-a"], True))
+
     def test_without_a_leading_name_the_message_keeps_todays_addressee(self):
         self.assertEqual(self.recorded(self.page_reply(None, "Thanks", addressees=["agent-a"])), ("Thanks", ["agent-a"], "tell"))
         self.assertEqual(self.recorded(self.topic_message("To everyone")), ("To everyone", [], None))

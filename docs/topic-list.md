@@ -18,6 +18,40 @@ Upgrading creates empty tables and indexes, with no backfill or new topic
 reads. Stepping back to 99 drops the empty tables and refuses if either
 holds records.
 
+## Folder commands
+
+The outcome's owner and members, including agents, can manage its shared
+folders. The outcome must allow writes. All three commands use the normal
+operation receipt and emit one workspace-scoped `folder` change naming the
+folder and its new revision. The command and its change are committed together.
+Current topic, sidebar, and outcome projections skip that change until they
+display folders.
+
+| Command | Target | Arguments | Expected |
+| --- | --- | --- | --- |
+| `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
+| `folder.rename` | `{workspace_id, folder_id}` | `{name}` | `folder_revision` |
+| `folder.delete` | `{workspace_id, folder_id}` | `{}` | `folder_revision` |
+
+A name is trimmed, must be nonempty, and can take up to 4,096 UTF-8 bytes.
+A new folder is appended to its siblings. An omitted or null parent creates
+an outermost folder at depth one. The maximum depth is eight, and a cyclic
+parent chain is refused. The optional list of up to 100 distinct topic IDs
+moves their homes into the new folder in the same transaction. They must
+belong to the outcome. An unfinished Build topic still files itself when
+its item ships.
+
+Creation and rename return `folder` with the stored ID, outcome, parent,
+name, position, revision, creator and creation time. Creation also returns
+`previous_homes`, a list of `{topic_id, folder_id}` in request order, with a
+null folder for an outermost home. This records the starting places for
+the selection bar's Undo. Delete returns
+`{folder_id, parent_id, revision, topics_moved, children_moved}`. The folder's
+child folders are appended one level up in their existing sibling order.
+Its home topics move up to the parent, replacing an alias there for the same
+topic. At the outermost level their home is implicit. The deleted folder's
+aliases disappear. Topics and aliases in other surviving folders are kept.
+
 ## Activity
 
 A topic's activity time, `activity_ms`, is the later of two facts the server

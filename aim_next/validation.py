@@ -18,9 +18,11 @@ PEOPLE_VIEWS = {
     "people_sessions": {"person_id", "cursor", "limit"},
 }
 
-
 COMMANDS = {
     **PEOPLE_COMMANDS,
+    "folder.create": "_command_folder_create",
+    "folder.rename": "_command_folder_rename",
+    "folder.delete": "_command_folder_delete",
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
@@ -240,6 +242,10 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
+EXPECTED["folder.create"] = set()
+for kind in ("folder.rename", "folder.delete"):
+    EXPECTED[kind] = {"folder_revision"}
+    REQUIRED_EXPECTED[kind] = "folder_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
