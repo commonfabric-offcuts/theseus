@@ -7,8 +7,13 @@ There is one active reply surface, with the same source reference, destination,
 saved writing, recipients and attachments when opened in either place.
 
 The card remains in its dossier and the page keeps its reading position.
-The reply's title names its dossier/topic; × or Escape keeps the writing and
-returns to the card. Sending uses the existing real submission path. The full
+The reply's title names its dossier or topic. × clears the card reply's
+saved text, images, quotes, and addressing before returning to the card.
+The Undo button remains available for six seconds. It restores the exact
+writing to the same editor and puts the caret at the end. A later edit keeps
+its place. Escape and outside close keep writing. A send still pending or in
+doubt keeps its writing and notice even when × closes the editor.
+Sending uses the existing submission path. The full
 Reader remains available through a card click, quoted passage, dossier Reply,
 links and other explicit opening controls. Opening it moves the same reply bar
 back to its full surface. A card removed or hidden by a feed/access change also
