@@ -175,8 +175,8 @@ said, and for a reader outside a person's whisper that reopened the topic
   carries a prefix of the aliases in ID order, and sets
   `aliases_truncated: true`. If even that metadata cannot fit, the row
   omits the placement fields together. Missing fields mean the placements
-  were unavailable on this page. An explicit empty list means no aliases.
-  The topic still appears in each alias folder.
+  were unavailable on this page. An empty alias list without a truncation
+  flag means no aliases. The topic still appears in each alias folder.
   Activity changes between pages never move a topic across the cursor.
   A new topic appears before the cursor and is read on the next reload.
 - Every page carries `groups: {done, archived}`, how many topics the done list
