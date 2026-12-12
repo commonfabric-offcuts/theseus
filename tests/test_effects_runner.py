@@ -616,7 +616,7 @@ class EffectsRunnerCase(unittest.TestCase):
                        'fault':{'exception_class':'AdapterFault','message':'Exception text withheld.'}},self.trace)
 
     def test_persistent_renew_busy_exits_idle_and_fresh_guard_finds_pending_work(self):
-        self.api();self.create_topic();self.wait.stop_at=40
+        self.api();self.create_topic();self.wait.stop_at=130
         claim_times=[]
         def claim(*args,**kwargs):
             claim_times.append(self.clock.elapsed)
@@ -626,10 +626,10 @@ class EffectsRunnerCase(unittest.TestCase):
             result=self.loop()
         old_token=self.runner.token
         self.assertEqual(result['status'],'idle_lease_lost')
-        self.assertEqual(self.clock.elapsed,30)
+        self.assertEqual(self.clock.elapsed,120)
         self.assertEqual(self.sql('SELECT count(*) FROM wake_attempts'),[(0,)])
         self.assertEqual(self.sql('SELECT state FROM runner_state'),[('running',)])
-        self.wait=Wait(self.clock,stop_at=31)
+        self.wait=Wait(self.clock,stop_at=121)
         with mock.patch.object(wake_adapter,'run_route',return_value=
                 wake_adapter.RouteResult('unavailable',None,'controlled-clock')):
             result=self.loop()
@@ -829,6 +829,80 @@ db.rollback();db.close()
         self.assertEqual(len({token for _,token in calls}),1)
         self.assertEqual(result['status'],'stopped')
         self.assertEqual(self.sql('SELECT state FROM runner_state'),[('stopped',)])
+
+    def test_hosted_write_retries_after_six_second_reader_lock_with_same_lease(self):
+        api = self.api()
+        original = api.EffectsLoop._read
+        observations = []
+
+        def read(runner, hint):
+            if not observations:
+                release = self.blocker('reader')
+                timer = threading.Timer(6, release)
+                old_clock, old_sleep = runner.storage_clock, runner.storage_sleep
+                runner.storage_clock, runner.storage_sleep = time.monotonic, time.sleep
+                token, lease = runner.token, runner.lease
+                started = time.monotonic()
+                timer.start()
+                try:
+                    result = runner._core('record_hosted_child', str(self.root), 4242, 'isolated-fixture')
+                    observations.append((result['status'], time.monotonic() - started))
+                finally:
+                    timer.join()
+                    runner.storage_clock, runner.storage_sleep = old_clock, old_sleep
+                self.assertEqual(self.sql('SELECT state,runner_token,lease_until_ms FROM runner_state'),
+                                 [('running', token, lease)])
+            return original(runner, hint)
+
+        with mock.patch.object(api.EffectsLoop, '_read', read):
+            result = self.loop()
+        self.assertEqual(result['status'], 'stopped', result)
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0][0], 'recorded')
+        self.assertGreaterEqual(observations[0][1], 5.9)
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(1,)])
+
+    def test_persistent_hosted_write_contention_stops_at_lease_expiry_without_pause(self):
+        api = self.api()
+        self.wait.stop_at = 130
+        calls = []
+
+        def busy(*args):
+            calls.append(self.clock.elapsed)
+            raise RunnerError('DATABASE_BUSY', 'fixture', retryable=True)
+
+        def read(runner, hint):
+            runner._core('record_hosted_child', str(self.root), 4242, 'isolated-fixture')
+
+        with mock.patch.object(api.EffectsLoop, '_read', read), \
+                mock.patch.object(self.store, 'record_hosted_child', busy):
+            result = self.loop()
+        self.assertEqual(result['status'], 'idle_lease_lost', result)
+        self.assertFalse(result['pause_saved'])
+        self.assertEqual(self.clock.elapsed, 120)
+        self.assertEqual(calls[:2], [0, 0.1])
+        self.assertTrue(all(t < 120 for t in calls))
+        self.assertIn({'event': 'idle_lease_lost'}, self.trace)
+        self.assertEqual(self.sql('SELECT state,reason_code FROM runner_state'), [('running', None)])
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(0,)])
+
+    def test_stop_during_hosted_write_contention_records_a_clean_stop(self):
+        api = self.api()
+
+        def busy(*args):
+            self.wait.stopped = True
+            raise RunnerError('DATABASE_BUSY', 'fixture', retryable=True)
+
+        def read(runner, hint):
+            runner._core('record_hosted_child', str(self.root), 4242, 'isolated-fixture')
+
+        with mock.patch.object(api.EffectsLoop, '_read', read), \
+                mock.patch.object(self.store, 'record_hosted_child', side_effect=busy) as write:
+            result = self.loop()
+        self.assertEqual(result['status'], 'stopped', result)
+        self.assertTrue(result['stop_recorded'])
+        self.assertEqual(write.call_count, 1)
+        self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(0,)])
 
     def test_native_lock_contender_refuses_held_lock_and_accepts_after_release(self):
         self.api()
@@ -1275,7 +1349,7 @@ finally:db.close()
             def rollback(inner):
                 inner.db.rollback()
                 if mode=='view-rollback':
-                    raise sqlite3.OperationalError('fixture rollback cleanup failure')
+                    raise sqlite3.OperationalError('database is locked')
                 if mode=='view-os':
                     raise OSError('fixture rollback cleanup failure')
         def connect(path, *args, **kwargs):
@@ -1332,6 +1406,10 @@ finally:db.close()
             self.assertEqual(result['status'],'paused')
             if mode=='busy':
                 self.assertEqual(observed,[dict(type='ProfileError',code='DATABASE_BUSY',cause='StoreOpenError')])
+                self.assertTrue(result['cleanup_confirmed'])
+                self.assertIsNone(watches[0].fd)
+                self.assertEqual(handles, [])
+                return
             if mode=='view-chained-busy':
                 self.assertEqual(observed,[dict(type='ProfileError',code='STORE_OPEN_UNCONFIRMED',cause='StoreOpenError')],
                                  'Core retains the failed cleanup and the runner stays conservative')
@@ -1341,9 +1419,12 @@ finally:db.close()
             self.assertIsInstance(watches[0].fd,int,'uncertain SQL cleanup must retain actual watch fd')
             self.assertGreaterEqual(fcntl.fcntl(watches[0].fd,fcntl.F_GETFD),0)
             self.assertIn(watches[0],api._UNCONFIRMED_WATCHES)
-            self.assertEqual(len(handles),0 if mode=='busy' else 1)
-            for handle in handles:
-                self.assertEqual(handle.execute('SELECT 1').fetchone()[0],1,
+            self.assertEqual(len(handles), 1)
+            if mode in ('view-rollback', 'view-os'):
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    handles[0].execute('SELECT 1')
+            else:
+                self.assertEqual(handles[0].execute('SELECT 1').fetchone()[0], 1,
                                  'the controlled fault retained an actual SQLite connection')
         finally:
             # Only this fixture knows these handles and can finish their cleanup.

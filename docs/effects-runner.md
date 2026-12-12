@@ -28,7 +28,7 @@ retries before faulting (1038); uncertain cleanup or a possible committed mutati
 is never replayed.
 
 One actual guard acquisition owns the entire process. The singleton lease is
-30 seconds, renewed every nine elapsed seconds or before a 20-second claim
+120 seconds, renewed every nine elapsed seconds or before a 20-second claim
 would lack coverage. Claims are taken one at a time, only when a successful
 schedule read or claim response reports due work. Both read only the actors the
 route map names, one primary-key probe each: a person or an agent without a
@@ -51,13 +51,22 @@ deadline. Idle operation has no periodic claim/write polling. Database
 replacement, deletion, revocation or watcher failure refuses further work.
 There is no generic-open or polling fallback.
 
-Each known clean DATABASE_BUSY call gets at most six attempts at the existing
-250ms SQLite timeout, with100/200/400/800/1000ms backoffs:4s configured contention
-waiting and a4s monotonic retry deadline. Core work/cleanup and OS scheduling are
-additional; an in-flight call may finish after that deadline. Non-busy faults
-are not retried. After those attempts, clean pre-claim busy in acquire, renew, claim or schedule uses
-independent 1, 2, 4, 8, 16, 32, 60 second pacing. A successful action resets only
-its own gate. Returned acquire-busy instead waits for the returned lease end.
+The bounded storage retry uses at most six attempts, with backoffs of 100,
+200, 400, 800 and 1,000 ms. Its monotonic retry deadline is the five-second
+SQLite write timeout plus the 2.5 seconds of backoff. A write can therefore
+retry after the first busy timeout. An in-flight call may finish after the
+deadline. Only confirmed busy or locked results with successful storage
+cleanup are eligible. After those attempts, acquire, renew, claim, schedule,
+Signal and machine health use independent pacing from one second to 60 seconds.
+A successful action resets only its own gate. Returned acquire-busy waits
+for the returned lease end.
+
+A hosted callback or wake settlement with a confirmed busy result retries
+the same storage call, leaving the callback and any external effect in place.
+Those calls may continue to retry with backoff while the lease remains valid.
+Lease expiry exits through idle lease loss, and a stop signal ends the retry.
+Quota samples use the bounded budget and may drop a sample after contention.
+Ambiguous commits and uncertain cleanup still follow the storage-fault path.
 Lost idle ownership exits and requires a fresh process with bounded supervisor
 backoff; it never silently reacquires. A short-lease refusal gets one immediate
 renewal and retry, with subsequent cycles paced at least one second apart.

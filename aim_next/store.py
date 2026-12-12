@@ -285,8 +285,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             raise StoreOpenError(exc.code, exc.message) from exc
         if opening_error is not None:
             # _connect chains failed setup cleanup from the original error.
-            if (isinstance(opening_error, sqlite3.OperationalError) and opening_error.__cause__ is None
-                    and ("locked" in str(opening_error).lower() or "busy" in str(opening_error).lower())):
+            if runner_faults.busy(opening_error):
                 raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from opening_error
             raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "The selected instance could not be opened") from opening_error
 
@@ -741,12 +740,18 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from exc
             raise StoreError("Storage view could not be read") from exc
         finally:
-            if db is not None:
-                if db.in_transaction:
-                    db.rollback()
-                db.close()
-            if fence is not None:
-                fence.close()
+            try:
+                if db is not None:
+                    try:
+                        if db.in_transaction:
+                            db.rollback()
+                    finally:
+                        db.close()
+            except sqlite3.Error as error:
+                raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from error
+            finally:
+                if fence is not None:
+                    fence.close()
 
     def _read_once(self, db, actor, kind, args, handler, marks):
         """Run the handler once with the read context set, and walk its answer at the boundary: the answer with this
@@ -825,7 +830,12 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
         self._health_commit(db, now, content_unchanged=True)
-        db.commit()
+        try:
+            db.commit()
+        except sqlite3.Error as error:
+            if not db.in_transaction:
+                raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage exposure commit could not be confirmed") from error
+            raise
         hold.released()
         hold.publish(self.path, 'read_exposure')
         return answer
