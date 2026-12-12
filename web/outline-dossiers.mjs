@@ -442,6 +442,12 @@ export class OutlineDossiers {
       if (!link) {
         link = doc.createElement('a'); link.className = 'ol-dossier'; if(this.pageStars){link.classList.add('ol-page');link.dataset.pageId=id;}else link.dataset.dossierId = id; link.tabIndex = -1;
         link.onclick = event => {
+          if (this.pageStars && !event.defaultPrevented && event.button === 0 && event.altKey &&
+              !event.metaKey && !event.ctrlKey && !event.shiftKey &&
+              this.outline.handles?.floatStarredPage?.(link.pageTarget.page, link)) {
+            event.preventDefault();
+            return;
+          }
           if (!plain(event)) return;
           event.preventDefault();
           const target = landsOnUnread(event.target, event) && link.unreadTarget ? link.unreadTarget : link.pageTarget;

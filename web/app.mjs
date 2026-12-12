@@ -9473,6 +9473,7 @@ function readyRails(workspaceId, handles = {}, options = {}) {
     open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
+    floatStarredPage,
     notebookMenu: (source, row, choose) => notebookRailMenu().items(source, choose, row.ownerDocument, row),
     notebookMenuAction: (source, key, label, row, commands, notice) => notebookRailMenu().act(source, key, label, row, commands, shell.handles, notice),
     markMenu: markFromRail, captureArchiveReading: (root, through, topicId) => topic?.id === topicId ? captureArchiveReading(root, through) : null,
@@ -11431,11 +11432,13 @@ function notebookCreator(host, scope) {
 // A card's ask goes to the page's topic, or to its outcome's conversation, and to an agent there (docs/decks.md).
 let notebookStarts=null;
 function notebookStartsOf(){return notebookStarts??=new NotebookStarts({api,bootstrap,read:pipelineView,open:openDestination});}
-async function notebookAskIn(scope) {
-  const topicId=scope.kind==='topic'?scope.id:(await pipelineView('conversation',{workspace_id:scope.id})).conversation?.topic_id;
-  if(!topicId)return null;
-  const {participants}=await pipelineView('topic',{topic_id:topicId});
-  return {topicId,agents:participants.filter(p=>p.kind==='agent'&&p.enabled).map(p=>p.actor_id)};
+async function notebookAskIn(scope, { reuseCurrentTopic = false } = {}) {
+  const topicId = scope.kind === 'topic' ? scope.id : (await pipelineView('conversation', { workspace_id: scope.id })).conversation?.topic_id;
+  if (!topicId) return null;
+  const room = reuseCurrentTopic && topic?.id === topicId && views?.participants
+    ? { topic, participants: views.participants }
+    : await pipelineView('topic', { topic_id: topicId });
+  return { topicId, title: room.topic?.title, agents: room.participants.filter(person => person.kind === 'agent' && person.enabled).map(person => person.actor_id) };
 }
 let notebookPassages = null;
 function notebookPassagesOf() {
@@ -11692,10 +11695,12 @@ function notebookWindowsOf() {
   const windows = notebookWindows = new NotebookWindows({
     layer: $('message-windows'), api, bootstrap, scope: JSON.stringify([route.kind, route.id, route.member]),
     current: imageWindowsCurrent,
+    currentTopic: () => topic?.id,
     externalStarChanges: shellOwnsActorChanges,
     sheetOwns: id => notebookSheet?.current?.item === id || notebookSheet?.leaving.has(id),
     make: (id, host, header, mode, closeDeleted) => new NotebookPage({
-      host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend, askIn: notebookAskIn, api, bootstrap,
+      host, header, item: id, read: (name, args) => windows.readView(name, args), send: pipelineSend,
+      askIn: scope => notebookAskIn(scope, { reuseCurrentTopic: true }), api, bootstrap,
       startNotebook: options => notebookStartsOf().show(options), viewPreference: notebookViewsOf(),
       deleteUI: notebookDeleting, closeDeleted, mode, idSuffix: '-window-' + id, shortKeys: true,
       passages: notebookPassagesOf(), place: async scope => ({ href: routeHref({ ...scope, page: id }), title: '' }),
@@ -11756,6 +11761,13 @@ async function dockNotebook(entry) {
   const sheet = notebookSheetOf();
   const page = windows.detach(entry);
   return page && sheet.open(page.item, { beside: true, opener: entry.opener, adopted: page });
+}
+
+function floatStarredPage(id, opener) {
+  const windows = notebookWindowsOf();
+  if (!windows.current() || !windows.desktop.matches) return false;
+  void run(() => floatNotebook(id, { opener, bottomRight: true, acrossTopics: true }));
+  return true;
 }
 
 async function floatNotebook(id, options) {
