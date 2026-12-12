@@ -149,6 +149,7 @@ export class InlineComposer {
     if (callbacks.designAuthor) this.designPicker = new CardDesignPicker({
       toggle: this.$('design'), panel: this.$('design-options'), mobile: this.$('design-mobile'),
       preview: document.querySelector('#inline-design-preview'),
+      sheet: this.sheet,
     });
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
@@ -283,7 +284,7 @@ export class InlineComposer {
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
     this.clearAgentSendReceipt?.();
-    this.resetSheetHeight();
+    this.resetSheetHeight({ resetWidth: true });
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
@@ -642,8 +643,10 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
-  resetSheetHeight() {
+  resetSheetHeight({ resetWidth = false } = {}) {
     if (!this.sheet) return;
+    // Opening and closing reset the frame. A height drag only resets height.
+    if (resetWidth || !this.sheet.open) this.sheet.style.removeProperty('--pencil-held-width');
     this.sheetResize?.disconnect();
     if (this.sheetHeightFrame != null) {
       this.root.ownerDocument.defaultView.cancelAnimationFrame(this.sheetHeightFrame);

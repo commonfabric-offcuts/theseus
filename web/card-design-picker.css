@@ -219,23 +219,19 @@
     gap: .8rem;
   }
 
-  #new-message-sheet[open]:has(> #inline-composer #inline-design[aria-pressed=true]:not([hidden])) {
+  #new-message-sheet[open][data-width-edges]:has(> .design-picker-beside:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: start;
     gap: .8rem;
     inset-inline: 0;
-    width: min(70rem, calc(100vw - 3rem));
+    --pencil-design-width: 70rem;
+    width: min(max(var(--composer-preferred-width, var(--widest)), var(--pencil-design-width)), calc(100vw - 3rem));
     max-width: calc(100vw - 3rem);
     margin-inline: auto;
     background: transparent;
     border-color: transparent;
     box-shadow: none;
-
-    > .composer-edge {
-      grid-column: 1 / 2;
-      grid-row: 1 / 2;
-    }
   }
 
   .design-picker-beside {
