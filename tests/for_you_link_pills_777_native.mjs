@@ -56,6 +56,10 @@ for (const width of [1280, 390]) {
     assert.equal(await named.count(), 1, 'named link is a pill in the visible window row');
     assert.equal(await named.textContent(), 'Phone header mock');
     assert.match(await bare.textContent(), /^example\.test\/artifact\/.+…$/);
+    for (const target of [named, bare, row(ids.named).locator('.agent-card-wait-source'),
+      row(ids.named).locator('.agent-card-wait-meta'), row(ids.named).locator('a.for-you-dossier')]) {
+      assert.equal(await target.getAttribute('title'), null);
+    }
     assert.equal(await row(ids.repeat).locator('.for-you-context').count(), 0);
     assert.doesNotMatch(await row(ids.bare).locator('.for-you-context').textContent(), /Which mock|\*\*/);
     const box = await bare.boundingBox();

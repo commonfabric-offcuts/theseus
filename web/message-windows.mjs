@@ -843,13 +843,11 @@ export class MessageWindows {
       if (newest) {
         const [, at, who, words] = newest;
         const author = element(doc, 'span', 'cover-window-author', who);
-        author.title = who;
         const writer = element(doc, 'span', 'cover-window-writer');
         writer.append('Newest: ', author);
         const date = element(doc, 'span', 'cover-window-time');
         date.append(' · ', timeNode(at, doc));
         const excerpt = element(doc, 'span', 'cover-window-excerpt', words && ' · ' + words);
-        excerpt.title = words;
         index.newest.replaceChildren(writer, date, excerpt);
       } else index.newest.textContent = 'No replies yet';
     }

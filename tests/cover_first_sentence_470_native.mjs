@@ -188,7 +188,7 @@ try {
         await page.reload();
         const title = feed.locator('[data-cover-stands-title]');
         await title.waitFor();
-        assert.equal(await title.getAttribute('title'), long);
+        assert.equal(await title.getAttribute('title'), null);
         const clipped = await title.innerText();
         assert.ok(clipped.length >= 158 && clipped.length <= 160, clipped);
         assert.ok(clipped.endsWith('…'));
@@ -298,8 +298,9 @@ try {
         });
         await page.reload();
         const quoteLead = feed.locator('.cover-lead-fallback');
-        assert.ok((await quoteLead.innerText()).endsWith('…'));
-        assert.equal(await quoteLead.getAttribute('title'), linkWords);
+        assert.ok((await quoteLead.locator('[aria-hidden=true]').textContent()).endsWith('…'));
+        assert.equal(await quoteLead.getAttribute('title'), null);
+        assert.equal(await quoteLead.locator('.sr-only').textContent(), linkWords);
         assert.equal(await feed.locator('.cover-stands .md-quote').isVisible(), false);
         await more.click();
         assert.equal(await quoteLead.isVisible(), false);

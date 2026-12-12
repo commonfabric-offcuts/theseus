@@ -74,7 +74,8 @@ try {
   await page.reload();
   const title = link.locator('.answer-link-dossier > span');
   await title.waitFor();
-  assert.equal(await title.getAttribute('title'), longName);
+  assert.equal(await title.getAttribute('title'), null);
+  assert.equal(await title.textContent(), longName);
   const geometry = await title.evaluate(node => {
     const link = node.closest('a');
     const author = link.querySelector('.answer-link-author'), time = link.querySelector('time');

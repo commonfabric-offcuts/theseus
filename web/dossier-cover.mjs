@@ -123,8 +123,12 @@ function clippedLead(text) {
 }
 
 function leadSnippet(doc, className, text) {
-  const snippet = element(doc, 'span', className, clippedLead(text));
-  snippet.title = text;
+  const clipped = clippedLead(text);
+  if (clipped === text) return element(doc, 'span', className, text);
+  const snippet = element(doc, 'span', className);
+  const shown = element(doc, 'span', '', clipped);
+  shown.setAttribute('aria-hidden', 'true');
+  snippet.append(shown, element(doc, 'span', 'sr-only', text));
   return snippet;
 }
 
@@ -251,16 +255,18 @@ export function payloadPill(doc, payload, context) {
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
     if (done) {
       pill.append(glyph('kept', doc, 15));
-      if (Number.isSafeInteger(done.at_ms)) pill.title = `${words.textContent} at ${timeNode(done.at_ms, doc).textContent}`;
-    } else pill.title = words.textContent;
+      if (Number.isSafeInteger(done.at_ms)) pill.title = `Accepted at ${timeNode(done.at_ms, doc).textContent}`;
+    }
     pill.append(words);
     return pill;
   }
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
-    : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
+  if (done?.how !== 'answer') {
+    pill.title = done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
+      : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
+  }
   return pill;
 }
 
@@ -580,7 +586,6 @@ function capStandsTitle(doc, heading) {
   if (!onlyLink) ellipsis.setAttribute('aria-hidden', 'true');
   continuation.append(...tail);
   heading.replaceChildren(...lead, ellipsis, continuation);
-  heading.title = full;
   return true;
 }
 
@@ -890,7 +895,6 @@ function drawDecided(doc, row, decisions, ctx) {
     arrow.append(literalTextAt(doc, ' → ', text.length));
     chosen.append(literalTextAt(doc, answer.option, text.length + 3));
     words.append(question, arrow, chosen);
-    words.title = decisionWords(choice);
     const credit = element(doc, 'span', 'cover-decision-credit');
     credit.append(element(doc, 'span', 'cover-decision-clip', whom(answer.actor_id, ctx)),
       timeNode(answer.at_ms, doc));

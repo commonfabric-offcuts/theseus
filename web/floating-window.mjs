@@ -149,7 +149,6 @@ export class FloatingWindow {
 
   setName(label) {
     this.name.textContent = label;
-    this.name.title = label;
     this.panel.setAttribute('aria-label', label);
   }
 
