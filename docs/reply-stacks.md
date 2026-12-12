@@ -319,6 +319,12 @@ update (↻) where offered, ⋯, and Close (✕). Close or Escape returns the
 cards to the dossier. A folded window shows the author, first words and
 new-reply count, and offers Ask for update in ⋯.
 
+When a message lights in a floating window, its hover bar aligns with the
+window's right edge above the window. Near the top of the screen the bar
+moves inside, 12 px in from the right edge and 4 px below the header.
+Pointer Light paints the passage's text rows in the scrolling body.
+The pinned header keeps its own color as the text scrolls.
+
 The drag area spans the full width from the window's top edge through the
 header, including padding and gaps between controls. The bottom corner
 stops at the natural height of the header, messages and footer or at the

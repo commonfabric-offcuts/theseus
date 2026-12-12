@@ -142,6 +142,13 @@ export class MessageMenu {
       // While the bar's ⋯ menu is open the light stays on its message.
       if (still || this.menuOpen()) return;
       cardToolInput(false);
+      const header = this.cardLayer?.contains(event.target) && event.target.closest?.('.message-window-header');
+      if (header && this.lit?.closest('.message-window') === header.closest('.message-window')) {
+        // The header lies on the way to a window-aligned bar. Moving across it
+        // clears the passage light without changing which message the bar acts on.
+        this.passages.follow(null);
+        return;
+      }
       const entry = this.entryOf(event.target);
       if (entry && entry !== this.lit) this.light(entry);
       else if (!entry && !this.ownsControls(event.target)) this.light(null);
@@ -149,7 +156,7 @@ export class MessageMenu {
       if (this.host.contains(event.target)) this.hover(event);
       else if (this.cardLayer?.contains(event.target)) this.hover(event);
       // Then the passage under it lights, where Return would quote it (FeedPassages).
-      if (entry && entry === this.lit) this.passages.point(event, entry);
+      if (entry && entry === this.lit && !header) this.passages.point(event, entry);
     });
     // What was lit when the press began: the press itself focuses the card,
     // which lights it, before its click arrives.
@@ -498,10 +505,11 @@ export class MessageMenu {
     if (section.dataset.single === 'false' && (card.hidden || card.dataset.folded === 'true' || card.dataset.earlier === 'true')) return true;
     return card.classList.contains('stack-head-card') && section.dataset.headOpen === 'false';
   }
-  // Over the lit card's top end corner, inside the window while any of the
-  // card is, and scrolled away with it. Where that would cover the reply arrow
-  // beside the card's time, or the 👍 on a folded message's row (item 390),
-  // it sits above that line, or else below it.
+  // A floating window owns its toolbar while its lit card is visible. The
+  // toolbar sits above the window or just below its header.
+  // In the feed the toolbar follows the card's top end corner. Where that
+  // would cover the reply arrow beside its time or a folded row's 👍, the
+  // bar sits above that line, or else below it.
   // In a reply stack it stays below the tab's bottom edge while the tab is in
   // the window, so it never crosses where the tab meets the stack; once the tab
   // has gone above the window it scrolls away with the card as any bar does.
@@ -521,11 +529,22 @@ export class MessageMenu {
     this.bar.style.visibility = feedTop && box.bottom <= feedTop ? 'hidden' : '';
     if (this.bar.style.visibility) return;
     const view = this.doc.documentElement.clientWidth;
-    const width = this.fitBar(view), height = this.bar.offsetHeight;
+    const window = body?.closest('.message-window');
+    const panel = window?.getBoundingClientRect();
+    const width = this.fitBar(view, panel ? panel.width - 24 : undefined), height = this.bar.offsetHeight;
+    if (panel) {
+      const above = panel.top - height >= 4;
+      const row = above ? null : window.querySelector('.message-window-header:not([hidden])');
+      const header = row?.closest('.cover-header') ?? row;
+      const top = above ? panel.top - height : (header?.getBoundingClientRect().bottom ?? clip.top) + 4;
+      this.bar.style.left = `${panel.right - width - (above ? 0 : 12)}px`;
+      this.bar.style.top = `${top}px`;
+      return;
+    }
     // A bar taking more than half its card (on a phone, four buttons a finger wide) sits flush with the card's end,
     // so it reaches over as little of the card as it can: clear of the star after who wrote it (item 473).
     const inset = width > box.width / 2 ? 0 : 12;
-    let left = Math.max(BAR_MARGIN, Math.min(box.right - width - inset, view - width - BAR_MARGIN));
+    const left = Math.max(BAR_MARGIN, Math.min(box.right - width - inset, view - width - BAR_MARGIN));
     const tab = this.lit.closest('.reply-stack')?.querySelector(':scope > [data-id] .stack-head, :scope > .stack-rename')?.getBoundingClientRect();
     const dockTop = feedTop + 4;
     const floor = Math.max(4, tab?.height ? tab.bottom + 2 : 4);
@@ -549,35 +568,26 @@ export class MessageMenu {
     // A wide toolbar can reach the header's center on a phone. Keep that
     // cue clear when the toolbar can still fit above it in the viewport.
     avoid(card.querySelector(':scope > .message-header-fold-glyph'), false);
-    const windowControls = card.querySelector(':scope > .message-author.message-window-header > .message-window-controls');
-    if (windowControls) {
-      const panel = body.closest('.message-window').getBoundingClientRect();
-      // Meet the card edge so a pointer can travel from the card to its
-      // toolbar without crossing the feed or covering the card's controls.
-      if (panel.top - height >= 4) top = panel.top - height + 1;
-      else if (box.left - width >= 8) left = box.left - width + 1;
-      else if (box.right + width + 8 <= view) left = box.right - 1;
-      else avoid(windowControls);
-    }
     this.bar.style.left = `${left}px`;
     this.bar.style.top = `${top}px`;
   }
-  // Only remeasure when the viewport or the painted controls changed.
-  fitBar(view) {
+  // Only remeasure when the available width or the painted controls changed.
+  fitBar(view, limit = view - 2 * BAR_MARGIN) {
     const measure = () => this.bar.getBoundingClientRect()?.width ?? this.bar.offsetWidth;
     let width = measure();
-    if (!this.barActions || this.barFit && this.barFit.view === view && this.barFit.width === width) return width;
+    if (!this.barActions || this.barFit && this.barFit.view === view && this.barFit.limit === limit &&
+        this.barFit.width === width) return width;
     const offered = BAR_OPTIONAL_ACTIONS.filter(name => this.barActions[name]);
     const overflow = [];
     for (const name of offered) this.buttons[name].hidden = false;
     width = measure();
     for (const name of offered) {
-      if (view >= BAR_COMPACT_WIDTH && width <= view - 2 * BAR_MARGIN) break;
+      if (view >= BAR_COMPACT_WIDTH && width <= limit) break;
       this.buttons[name].hidden = true;
       overflow.push(name);
       width = measure();
     }
-    this.barFit = { view, width, overflow };
+    this.barFit = { view, limit, width, overflow };
     if (overflow.some(name => this.buttons[name] === this.doc.activeElement))
       this.buttons.more.focus({ preventScroll: true });
     return width;
