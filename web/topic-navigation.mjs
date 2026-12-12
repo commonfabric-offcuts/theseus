@@ -468,7 +468,7 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null }) {
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null, orderHost = host }) {
     Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, aliasOf });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
@@ -498,7 +498,8 @@ export class TopicRail {
       this.extents = extents;
       for (const list of this.lists) {
         const scope = [pages.instanceId, reader, pages.workspaceId, pages.apart, list.name];
-        list.extentKey = JSON.stringify(pages.folderId ? [...scope, pages.folderId] : scope);
+        const placement = pages.folderId ?? (outline ? 'root' : null);
+        list.extentKey = JSON.stringify(placement ? [...scope, placement] : scope);
         list.pages.extent = extents.get(list.extentKey) ?? null;
       }
     }
@@ -527,7 +528,7 @@ export class TopicRail {
     // or on another device, shows wherever the list is drawn. It is asked for,
     // so it shows under the pointer too.
     this.scope = scopeOf(pages.workspaceId);
-    book.listen(scope => { if (scope === this.scope) this.paint(true); }, host);
+    this.stopOrder = book.listen(scope => { if (scope === this.scope) this.paint(true); }, orderHost);
     this.paint();
   }
   // An intentional kept act, distinct from a background read publication.
@@ -542,11 +543,15 @@ export class TopicRail {
     }
     this.paint(true); this.updated?.();
   }
-  disposeProjection() { this.stopCloseProjection?.(); this.stopCloseProjection = null; }
+  disposeProjection() {
+    this.stopCloseProjection?.(); this.stopCloseProjection = null;
+    this.stopOrder?.(); this.stopOrder = null;
+  }
   // Which folded lines this person keeps open, on this browser.
   get storageKey() {
     const key = `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`;
-    return this.pages.folderId ? `${key}.${this.pages.folderId}` : key;
+    const placement = this.pages.folderId ?? (this.outline ? 'root' : null);
+    return placement ? `${key}.${placement}` : key;
   }
   kept() {
     try { const value = JSON.parse(this.storage?.getItem(this.storageKey) ?? '{}'); return value && typeof value === 'object' ? value : {}; }

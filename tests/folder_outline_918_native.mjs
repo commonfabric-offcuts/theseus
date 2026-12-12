@@ -193,16 +193,42 @@ try {
       await row(box(alias)).waitFor();
       await row(box(home)).waitFor();
 
-      record.step = 'rename';
+      record.step = 'filed-card';
       await act(scope.locator('.ol-name'));
       await page.waitForURL(url => url.searchParams.get('workspace') === 'w1');
       await page.locator('body[data-ready=true]').waitFor();
+      const filedCard = page.locator('.outcome-topic-card[data-topic-id="folder-topic-918"]');
+      await filedCard.waitFor();
+      assert.equal(await filedCard.count(), 1, 'one card represents the topic, regardless of aliases');
+      await filedCard.screenshot({ path: `${evidence}/${engine}-${phone ? 'phone' : 'desktop'}-filed-card.png` });
       await waitDrawer();
+      await act(name(parent));
+      assert.equal(await name(parent).getAttribute('aria-expanded'), 'false');
+      assert.equal(await filedCard.count(), 1, 'the flat card survives folding its folder');
+      await act(name(parent));
+
+      record.step = 'rename';
       await name(home).waitFor();
       await folder('folder.rename', { name: 'Home renamed' }, { folder_id: home }, { folder_revision: 1 + Number(phone) * 2 });
       await name(home).filter({ hasText: 'Home renamed' }).waitFor();
       await folder('folder.rename', { name: 'Home' }, { folder_id: home }, { folder_revision: 2 + Number(phone) * 2 });
       await name(home).filter({ hasText: /^Home$/ }).waitFor();
+
+      record.step = 'closed-card';
+      if (phone) await page.locator('#rail-backdrop').tap({ position: { x: 385, y: 180 } });
+      else await page.mouse.move(900, 250);
+      const cards = page.locator('.outcome-topic-cards');
+      await state({ state: 'done' });
+      const cardDone = cards.getByRole('button', { name: 'Done (1)', exact: true });
+      await cardDone.waitFor();
+      await act(cardDone);
+      await filedCard.waitFor();
+      assert.equal(await filedCard.count(), 1);
+      assert.equal(await scope.locator('.ol-own > .ol-topic-foot summary').filter({ hasText: 'Done (1)' }).count(), 0);
+      assert.ok(record.reads.some(read => read.step === 'closed-card' && read.name === 'workspace_topics' &&
+        read.args.done && !read.args.scope && !read.args.folder_id));
+      await state({ state: 'active' });
+      await cards.locator('.outcome-topic-grid').first().locator('[data-topic-id="folder-topic-918"]').waitFor();
 
       record.step = 'remembered';
       await go();

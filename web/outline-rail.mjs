@@ -160,6 +160,16 @@ const element = (doc, tag, props = {}, ...children) => {
   const node = Object.assign(doc.createElement(tag), props);
   node.append(...children); return node;
 };
+function closedTopicGroup(doc, name, where) {
+  const title = name === 'done' ? 'Done' : 'Archived';
+  const details = element(doc, 'details', { className: 'topic-group', hidden: true });
+  const label = element(doc, 'summary', { textContent: title });
+  const host = element(doc, 'div', { className: 'topic-list' });
+  const more = element(doc, 'button', { type: 'button', textContent: `More ${name} topics`, hidden: true });
+  host.setAttribute('aria-label', `${title} topics in ${where}`);
+  details.append(label, host, more);
+  return { details, label, host, more };
+}
 // A pencil means "new": the glyph of the page's New message (index.html), named and given its tooltip.
 function pencil(doc, { id, className, label, tip }) {
   const button = element(doc, 'button', { type: 'button', className: 'ol-pencil ' + className, id, title: tip, tabIndex: -1 });
@@ -281,6 +291,7 @@ export class OutlineRail {
     this.colorUnlisten?.(); this.colorUnlisten = null;
     for (const outcome of this.outcomes.values()) { outcome.rail?.invalidate(); outcome.folders?.invalidate(); }
     this.folderRefresh = this.folderRefreshReading = null;
+    this.clearCardRail();
     if (!feed) return;
     // Under the page's header on a phone: how much is new in the other
     // outcomes, which opens the outline (rail-drawer.mjs opens on data-opens-rail).
@@ -477,6 +488,7 @@ export class OutlineRail {
     this.notebookStars.saved = null;
   }
   clearRows() {
+    this.clearCardRail();
     for (const outcome of this.outcomes.values()) {
       outcome.rail?.invalidate();
       outcome.folders?.dispose();
@@ -588,7 +600,7 @@ export class OutlineRail {
   // the side rail did. A run's own reads go through that run (handles.view):
   // one still waiting for its turn when the run goes is never sent.
   own(handles) { return (name, args) => handles.view(name, args, 'foreground'); }
-  // The current outcome's topics first, then outcomes and other open topics,
+  // The current outcome's cards first, then the outcomes and open rail lists,
   // for the run that is up. Settles false when any of them could not be read;
   // what it read lands only while its run is still the page.
   async load(dirty = null) {
@@ -597,10 +609,10 @@ export class OutlineRail {
     const starReads = new Set([...this.dossiers.states.values(), ...this.notebookStars.states.values()].map(state => state.busy).filter(Boolean));
     const view = this.own(handles), read = args => view('workspaces', args), here = handles.workspaceId, max = handles.pageMax ?? PAGE;
     const wants = key => !dirty || dirty.has(key);
-    // Read the current outcome's topics before the global outcome list. Its
-    // provisional row is this same outline owner, not a second card list.
-    const first = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) && handles.route?.kind === 'workspace' ? this.outcomes.get(here) : null;
-    const firstRead = first ? await this.loadTopics(first) : true;
+    // Keep the flat card list on the outcome home even when the rail is folded.
+    const first = wants('topics') && (!dirty?.topicWorkspaces || dirty.topicWorkspaces.has(here)) &&
+      handles.route?.kind === 'workspace' && handles.outcomeTopics ? this.outcomes.get(here) : null;
+    const firstRead = first ? await this.cardsFor(first).load() : true;
     if (!mine()) return true;
     this.starting = false;
     try {
@@ -634,9 +646,7 @@ export class OutlineRail {
     // person's workspaces list. Its provisional outline row owns its topics too.
     for (const item of this.shownItems()) {
       if (!wants('topics') || dirty?.topicWorkspaces && !dirty.topicWorkspaces.has(item.id) || !this.isOpen(item.id) || !shownUnder(this.filter, item)) continue;
-      const outcome = this.outcome(item);
-      if (outcome === first) continue;
-      reads.push(this.loadTopics(outcome));
+      reads.push(this.loadTopics(this.outcome(item)));
     }
     const settled = await Promise.all(reads.map(read => Promise.resolve(read).catch(() => false)));
     if (!mine()) return true;
@@ -733,14 +743,7 @@ export class OutlineRail {
     const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', className: 'ol-core-more', textContent: 'More topics', hidden: true });
     const retry = part('button', { type: 'button', textContent: 'Retry topics', hidden: true }), message = part('div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
-    const group = name => {
-      const details = part('details', { className: 'topic-group', hidden: true }), label = part('summary', { textContent: name === 'done' ? 'Done' : 'Archived' });
-      const list = part('div', { className: 'topic-list' }), button = part('button', { type: 'button', textContent: `More ${name} topics`, hidden: true });
-      list.setAttribute('aria-label', `${name === 'done' ? 'Done' : 'Archived'} topics in ${item.title}`);
-      details.append(label, list, button);
-      return { details, label, host: list, more: button };
-    };
-    const done = group('done'), archived = group('archived');
+    const done = closedTopicGroup(doc, 'done', item.title), archived = closedTopicGroup(doc, 'archived', item.title);
     const own = part('div', { className: 'ol-own' });
     const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
     foldButton.dataset.foldToggle = 'true';
@@ -1084,26 +1087,19 @@ export class OutlineRail {
     const retry = element(doc, 'button', { type: 'button', textContent: 'Retry topics', hidden: true });
     const message = element(doc, 'div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
-    const groups = {};
-    for (const [name, title] of [['done', 'Done'], ['archived', 'Archived']]) {
-      const details = element(doc, 'details', { className: 'topic-group', hidden: true });
-      const label = element(doc, 'summary', { textContent: title });
-      const list = element(doc, 'div', { className: 'topic-list' });
-      const more = element(doc, 'button', { type: 'button', textContent: `More ${name} topics`, hidden: true });
-      details.append(label, list, more);
-      groups[name] = { details, label, host: list, more };
-    }
-    const footer = element(doc, 'div', { className: 'ol-folder-foot' }, groups.done.details, groups.archived.details);
+    const done = closedTopicGroup(doc, 'done', folder.folder.name), archived = closedTopicGroup(doc, 'archived', folder.folder.name);
+    const footer = element(doc, 'div', { className: 'ol-folder-foot' }, done.details, archived.details);
     const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
     folder.body.append(area);
     const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
       undefined, folder.folder.id);
-    return this.makeRail(outcome, { pages, host, more, retry, message, ...groups }, area);
+    return this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area);
   }
-  makeRail(outcome, { pages, ...parts }, area) {
-    const folderId = pages.folderId;
+  makeRail(outcome, { pages, ...parts }, area, cards = false) {
+    const folderId = pages.folderId, cardRun = cards ? this.run : null;
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
-      pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: true,
+      pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: !cards,
+      orderHost: cards ? null : parts.host,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
@@ -1111,8 +1107,9 @@ export class OutlineRail {
         return denied;
       },
       painted: () => {
+        if (cards) { this.publishTopics(); return; }
         if (!folderId) {
-          outcome.fold.soon(); this.publishTopics();
+          outcome.fold.soon();
           const pages = outcome.rail?.pages;
           if (outcome.rail?.denied) outcome.folders.dispose();
           else if (outcome.folders.project(pages?.folders ?? null)) this.refreshFolders(outcome);
@@ -1121,7 +1118,7 @@ export class OutlineRail {
         this.scheduleSnapshot();
       },
       read: async (args, openingTrigger) => {
-        const run = this.run;
+        const run = cardRun ?? this.run;
         let conversation;
         const view = async (name, query) => {
           if (run !== this.run) throw new Superseded();
@@ -1226,12 +1223,29 @@ export class OutlineRail {
       }
     }, 0));
   }
-  // The outcome page consumes the root rail's rows and closed-list controls.
+  // The cards keep the complete flat list and its own paging and closed
+  // groups. Reuse the same list actions without mounting a second tree.
+  cardsFor(outcome) {
+    if (this.cardRail?.pages.workspaceId === outcome.id) return this.cardRail;
+    this.clearCardRail();
+    const doc = this.doc;
+    const host = element(doc, 'div'), more = element(doc, 'button', { hidden: true });
+    const retry = element(doc, 'button', { hidden: true }), message = element(doc, 'div', { hidden: true });
+    const done = closedTopicGroup(doc, 'done', outcome.item.title), archived = closedTopicGroup(doc, 'archived', outcome.item.title);
+    const area = element(doc, 'div', {}, host, more, retry, message, done.details, archived.details);
+    const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, null, 'active', true);
+    this.cardRail = this.makeRail(outcome, { pages, host, more, retry, message, done, archived }, area, true);
+    return this.cardRail;
+  }
+  clearCardRail() {
+    this.cardRail?.invalidate();
+    this.cardRail?.disposeProjection();
+    this.cardRail = null;
+  }
   publishTopics() {
     if (this.handles?.route?.kind !== 'workspace') return;
-    const outcome = this.outcomes.get(this.here);
     const readable = this.handles.readable?.() !== false;
-    this.handles.outcomeTopics?.(readable ? outcome?.rail?.presentation() ?? null : null);
+    this.handles.outcomeTopics?.(readable ? this.cardRail?.presentation() ?? null : null);
   }
   // A topic page already requested this exact rail through OutcomeScope.
   // Other open outcomes (and outcome homes) refresh their own retained owner.
@@ -1335,7 +1349,7 @@ export class OutlineRail {
       if (outcome.topics.hidden !== !open) outcome.topics.hidden = !open;
       outcome.disclosure.setAttribute('aria-expanded', String(open));
       outcome.disclosure.setAttribute('aria-label', `${open ? 'Fold' : 'Open'} topics in ${item.title}`);
-      // One retained owner supplies these rows on both topic and outcome pages.
+      // The same outline owner keeps these rows between topic and outcome pages.
       outcome.own.hidden = false;
       const topicLabel = `Topics in ${item.title}`;
       if (outcome.topics.getAttribute('aria-label') !== topicLabel) outcome.topics.setAttribute('aria-label', topicLabel);
