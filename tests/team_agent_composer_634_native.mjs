@@ -5,11 +5,102 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, selected = ''] = process.argv.slice(2);
+const [output, selected = '', scenario = 'composer'] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 const results = [];
+
+async function checkOpenings(browser, engine, theme, width) {
+  const name = `${engine}-${width}-${theme}`;
+  const result = { name, errors: [] };
+  results.push(result);
+  const phone = width === 390;
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, hasTouch: phone });
+  const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
+  const fixture = fixtureControl(child);
+  let resumeReads;
+  try {
+    const { origin } = await fixture.control({ method: 'ready' });
+    const source = await fixture.control({ method: 'name-pill-details', waiting: false });
+    const earlier = await fixture.control({ method: 'agent-day-openings' });
+    const page = await context.newPage();
+    page.setDefaultTimeout(9000);
+    page.on('pageerror', error => result.errors.push(error.message));
+    const press = locator => phone ? locator.tap() : locator.click();
+    await page.goto(origin + '/?topic=t1');
+    await page.locator('body[data-ready=true]').waitFor();
+    const original = page.locator(`#messages .message-card[data-id="${source}"]`);
+    const card = page.locator('[data-window-agent-card]');
+    const day = page.locator('[data-agent-view=agent-a]');
+    const field = day.getByRole('textbox', { name: 'Message Builder', exact: true });
+    const focusComposer = async pill => {
+      await press(pill);
+      await press(card.getByRole('button', { name: 'Message…', exact: true }));
+      await field.waitFor();
+      assert.equal(await field.evaluate(node => node === document.activeElement), true);
+      await day.getByText('With you · 3', { exact: true }).waitFor();
+    };
+    await focusComposer(original.locator('.author-name'));
+    if (!phone) {
+      await day.getByRole('button', { name: '‹ Feed', exact: true }).click();
+      await original.locator(':scope > .message-author').hover();
+      await original.getByRole('button', { name: 'Pop out message', exact: true }).click();
+      const floated = page.locator(`.message-window .message-card[data-id="${source}"]`);
+      await focusComposer(floated.locator('.author-name'));
+    }
+    const group = day.locator('[data-agent-day-section=with_you]');
+    const readyRows = group.locator('[data-dossier]');
+    assert.deepEqual(await readyRows.evaluateAll(rows => rows.map(row => row.dataset.dossier)), earlier.toReversed());
+
+    // Freeze the read answer before a send lands, then let it through only
+    // after the receipt has already rendered its card.
+    let hold = true, held = 0;
+    const readGate = new Promise(resolve => { resumeReads = resolve; });
+    await page.route('**/api/view', async route => {
+      const args = route.request().postDataJSON();
+      if (!hold || (args.view ?? args.name) !== 'workspace_team_agent_dossiers') return route.continue();
+      held++;
+      const response = await route.fetch();
+      await readGate;
+      await route.fulfill({ response });
+    });
+    for (const [index, text] of ['Please check the first decision.', 'Please check the second decision.'].entries()) {
+      const writing = '@agent-b ' + text + '\nA second line for the dossier.';
+      await field.fill(writing);
+      assert.equal(await day.locator('#inline-writing-to .person-pill').count(), 2);
+      await press(day.getByRole('button', { name: /^Tell/ }));
+      await group.getByText(text, { exact: false }).waitFor();
+      assert.equal(await field.inputValue(), '');
+      assert.equal(await field.evaluate(node => node === document.activeElement), true);
+      assert.equal(await readyRows.count(), 3);
+      assert.match(await readyRows.first().innerText(), new RegExp(text.replace('.', '\\.')));
+      const sent = await fixture.control({ method: 'agent-day-composed', body: writing });
+      assert.equal(sent.length, 1);
+      assert.deepEqual(sent[0].addressees, ['agent-a', 'agent-b']);
+      await group.getByText(`With you · ${4 + index}`, { exact: true }).waitFor();
+      result.sends = index + 1;
+    }
+    hold = false;
+    resumeReads();
+    await page.unroute('**/api/view');
+    await press(group.getByRole('button', { name: '+2 more', exact: true }));
+    await group.getByText('Earlier opening 1', { exact: true }).waitFor();
+    assert.equal(await readyRows.count(), 5);
+    assert.equal(await group.getByRole('link', { name: 'Open in topic ›' }).count(), 5);
+    await day.screenshot({ path: join(output, name + '-with-you.png') });
+    result.readsHeld = held;
+    assert.deepEqual(result.errors, []);
+    result.passed = true;
+  } catch (error) {
+    result.failure = error.stack;
+  } finally {
+    resumeReads?.();
+    await context.close();
+    child.stdin.end();
+    result.fixtureExit = await fixture.exit;
+  }
+}
 
 async function check(browser, engine, theme, width) {
   const name = `${engine}-${width}-${theme}`;
@@ -140,7 +231,7 @@ try {
     const themes = ['light', 'dark'].filter(theme => !selected || new RegExp(selected).test(`${engine}-${width}-${theme}`));
     if (!themes.length) continue;
     const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
-    try { for (const theme of themes) await check(browser, engine, theme, width); }
+    try { for (const theme of themes) await (scenario === 'dossiers' ? checkOpenings : check)(browser, engine, theme, width); }
     finally { await browser.close(); }
   }
 } finally {

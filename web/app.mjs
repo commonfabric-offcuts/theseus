@@ -4646,15 +4646,9 @@ function paintCardAuthor(author, item) {
   }
   const floating = Boolean(author.closest('[data-floating-entry]'));
   const writer = author.querySelector('.author-name');
-  if (floating) {
-    wireWindowAgentPill(writer, messageWriter(item));
-    if (principal && !wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null))
-      unwireWindowAgentPill(principal);
-  } else {
-    for (const pill of [writer, principal])
-      if (pill?.dataset?.windowAgentTrigger !== undefined) unwireWindowAgentPill(pill);
-  }
-  if (!floating && principal && item.author_id !== bootstrap.actor) {
+  wireWindowAgentPill(writer, messageWriter(item));
+  const principalCard = wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null);
+  if (!floating && principal && !principalCard && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;
     principal.setAttribute('role', 'button');
     if (item.author_kind !== 'agent') principal.setAttribute('aria-haspopup', 'dialog');
@@ -10631,8 +10625,8 @@ function openWindowAgentCard(actor, anchor) {
         closeWindowAgentCard();
         run(() => landOnMessage(id, { dossier, question, exact: true, highlight: true }));
       },
-      openAgent: (row, { waiting, opener }) => run(() => showTopicAgents({ member: row.actor_id,
-        sourceName: displayActor(row.actor_id), waiting, opener })),
+      openAgent: (row, { waiting, opener, focusComposer }) => run(() => showTopicAgents({ member: row.actor_id,
+        sourceName: displayActor(row.actor_id), waiting, opener, focusComposer })),
     },
   });
   windowAgentCard.paint();
@@ -10693,13 +10687,13 @@ function emptyTopicForFirstMessage() {
 }
 
 async function showTopicAgents({ member = null, gridMember = null, opener = null, setup = false, sourceName = null, outside = false,
-  creation = false, returnToAgents = false, returnToTeam = false, waiting = null } = {}) {
+  creation = false, returnToAgents = false, returnToTeam = false, waiting = null, focusComposer = false } = {}) {
   if (!topic || retired || topicUnavailable || authorityReviewPending()) return;
   if (topicAgents) {
     if (!gridMember) {
       if (member) {
         const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
-        if (row) await topicAgents.openAgent(row, { setup });
+        if (row) await topicAgents.openAgent(row, { setup, focusComposer });
         else topicAgents.page?.focusAgent(member, setup, sourceName);
       }
       return;
@@ -10727,14 +10721,14 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   window.scrollTo({ top: 0, behavior: 'instant' });
   paintNewAbove();
   paintNewBelow();
-  const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting };
+  const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer };
   return loadTopicAgents(showing, options, current, undoCurrent);
 }
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
   if (!current()) return;
   const { host } = showing, topicId = topic.id, workspace = topic.workspace_id;
-  const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting } = options;
+  const { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer } = options;
   const reopenTeam = () => openDestination({ kind: 'team', id: workspace, member }, 'Team');
   const agentTab = () => desktopTopicBar?.visible ? $('topic-team-link') : null;
   const openingNote = node('p', 'Opening Agents…', 'team-note');
@@ -10834,7 +10828,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       },
       openAgent: (row, dayOptions) => {
         if (row.actor_id === member && !dayOptions.opener) {
-          dayOptions = { ...dayOptions, waiting };
+          dayOptions = { ...dayOptions, waiting, focusComposer };
           if (returnToAgents) {
             const card = [...page.grid.children].find(child => child.dataset.teamActor === member);
             dayOptions.opener = card?.querySelector('.pill-name') ?? page.backTarget();
@@ -10846,7 +10840,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   });
   // The shared Team dialog remains available when the gallery is hidden.
   host.append(page.sheet);
-  showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null } = {}) => {
+  showing.openAgent = async (row, { setup: editing = false, waiting = null, opener: fromList = null,
+    focusComposer: focusWriting = false } = {}) => {
     const mayLeave = () => showing.day?.inlineSetup?.prepareToLeave() !== false && cards.prepareToLeave();
     if (!mayLeave()) return;
     const requested = startAction();
@@ -10861,9 +10856,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
           updated: error.updated, words: 'The agent’s day could not open.',
           back: returnToTeam ? reopenTeam : () => closeTopicAgents(),
           backLabel: returnToTeam ? '‹ Team' : '‹ Feed', feedBack: !returnToTeam,
-          retry: () => run(() => showing.openAgent(row, { setup: editing, waiting, opener: fromList })),
+          retry: () => run(() => showing.openAgent(row, { setup: editing, waiting, opener: fromList, focusComposer: focusWriting })),
           reload: () => reloadAgents(topic.id, { member: row.actor_id, setup: editing, outside: page.outside,
-            returnToAgents: Boolean(fromList), returnToTeam, waiting }),
+            returnToAgents: Boolean(fromList), returnToTeam, waiting, focusComposer: focusWriting }),
         });
       }
       return;
@@ -10922,7 +10917,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       composer: {
         mount: (slot, name) => inline.showAgentDay(slot, {
           id, name, current: () => still() && Boolean(day.row?.enabled), leave: () => closeTopicAgents(false),
-          openSent: openDayDossier,
+          openSent: openDayDossier, receive: (topic, receipt, body) => day.sent(topic, receipt, body),
         }),
         unmount: slot => inline.hideAgentDay(slot),
         open: () => { if (still() && closeTopicAgents(false)) inline.pop(); },
@@ -10964,7 +10959,9 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       day.paintIdentity(row);
       if (!day.gear.hidden) day.setup(true);
     }
-    await day.load(row);
+    const loading = day.load(row);
+    if (focusWriting) inline.focusAgentDay(day.composerHost);
+    await loading;
   };
   showing.focusGridMember = () => {
     if (!current() || !page.answer || !showing.gridMember) return;

@@ -153,11 +153,14 @@ class TeamAgentDayCase(ReaderCase):
         self.assertEqual(second["count"], 5)
         self.assertEqual([row["root_id"] for row in first["items"]], [private, roots[3], roots[2]])
         self.assertEqual([row["root_id"] for row in second["items"]], [roots[1], roots[0]])
+        self.assertEqual(first["items"][0]["opening"], {"body": "My private opening", "truncated": False})
+        self.assertGreaterEqual(first["through_seq"], first["items"][0]["seq"])
         self.assertIsNone(second["next_cursor"])
         workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
         self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
                                     {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))
-        self.assertEqual(self.view("other-reader")["with_you"], {"count": 0, "items": [], "next_cursor": None})
+        self.assertEqual(self.view("other-reader")["with_you"],
+                         {"count": 0, "items": [], "next_cursor": None, "through_seq": first["through_seq"]})
 
     def test_dossier_title_keeps_long_opening_prose_and_prefers_a_saved_name(self):
         title = ("Release notes and comparison evidence " * 8)[:299] + "."

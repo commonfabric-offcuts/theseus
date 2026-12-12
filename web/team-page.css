@@ -642,6 +642,18 @@ html[data-topic-header-bar] [data-topic-agents] .topic-agents-controls:not(:has(
 }
 dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 [data-agent-day-composer] .sheet-close { display: none; }
+[data-agent-day-composer] .to-note:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem;
+}
+[data-agent-day-composer] .to-note .person-pill {
+  display: inline-block;
+  padding: .08rem .45rem;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+}
 @media (max-width: 760px) {
   #inline-composer[data-agent-day-composer] .compose-head > .to-note {
     grid-column: who-start / to-end;
@@ -719,6 +731,9 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   background: var(--day-fill);
   overflow-wrap: anywhere;
 }
+.agent-day-own-opening { border-inline-start: 2px solid var(--line); }
+.agent-day-opening-author { margin: 0 0 .35rem; color: var(--muted); font-size: .8rem; }
+.agent-day-own-opening .md-table-wrap { max-inline-size: 100%; overflow-x: auto; }
 .agent-day-question .cover-choice-message { margin-block: .35rem; min-inline-size: 0; }
 .agent-day-question .cover-choice-message .md-block + .md-block { margin-block-start: .45rem; }
 .agent-day-question .md-table-wrap { max-inline-size: 100%; overflow-x: auto; }
