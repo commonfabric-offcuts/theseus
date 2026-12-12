@@ -12,7 +12,12 @@
    piece, review, approved head, pull request and release details. Prepare the
    release dossier and card before landing. Use `carry_ordinary.sh ITEM` for the
    landing checkout. Verify its source and tree against the approved head and
-   the actual live predecessor. With the exact head approved in the pipeline,
+   the actual live predecessor. Newly generated ordinary carries include
+   `[skip ci]` across clean merges, startup-archive regenerations, and resolved
+   conflicts, while reused carries and already-current heads preserve their
+   exact reviewed commits. Replacing an ordinary carry cancels any active
+   pull-request `Checks` run on the superseded carry when nothing consumes its
+   evidence. With the exact head approved in the pipeline,
    carry also compares the whole Node suite under the lane lock. Its receipts
    are in the landing folder's `comparisons` directory. The piece's ordinary
    landing-path reading keeps the result, carry and live base. To prepare the
@@ -312,9 +317,11 @@ directory for inspection and use a fresh destination for the next attempt.
 
 ## GitHub Checks
 
-- Keep draft and stacked PRs on scoped checks. Push drafts with `[skip ci]`
-  or the equivalent. Run full GitHub Checks only on a ready, unstacked PR
-  for a schema step or immediately before build-master freezes its exact head.
+- Keep draft and stacked PRs on scoped checks. Push drafts and generated
+  ordinary carries with `[skip ci]` or the equivalent. Run full GitHub Checks
+  only on a ready, unstacked PR for a schema step or immediately before
+  build-master freezes its exact head. Release-branch pushes still run Checks,
+  and judged pieces keep their required candidate and control pair.
 - Before starting a schema step's full run, run these locally on both the
   candidate and the Dev control tree: the schema test fixtures, every Python
   test that exercises a migration (old steps included, not only the new
