@@ -75,6 +75,10 @@ The people listener compares the actor from the verified session with the
 Mac listener's configured actor. Core rechecks the active session in each
 transaction. The HTTP bootstrap reports `people_admin: true` for this actor.
 
+On a topic, **People settings** in a person's pill menu opens People at
+that person's card and focuses the name. A link with `?people&person=<id>`
+opens the same card for the operator. The People link in Health opens the list.
+
 While a visible operator People page has no live feed, it validates the
 session every 30 seconds. The check uses `X-AIM-Session-Check: passive` on
 bootstrap and on the page read used to renew a bearer. These lookups and

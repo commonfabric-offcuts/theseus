@@ -78,6 +78,9 @@ Refusals are recorded unless the code is `INVALID_ARGUMENT`.
   its participants (the author plus the saved participants) and the summary,
   and marks the opening `published` with `publish_operation_id` and
   `message_id`.
+- An agent opening from a message takes the source topic's home in that
+  outcome at publish time, in the same transaction. See
+  [topic-list.md](topic-list.md#start-a-topic-from-a-message).
 - The opening message is the saved body and attachments, published with its
   deliveries exactly as an ordinary publication is. With no body and no
   attachment, an opening that answers a message opens with that message's

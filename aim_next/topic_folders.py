@@ -82,6 +82,42 @@ class TopicFolders:
         for item in items:
             item.update(placements[item["id"]])
 
+    def _folder_counts(self, db, workspace_id, unread, waits):
+        # Membership was checked for the whole requested page. Match the
+        # outline's tree row limit before looking up any placements.
+        limit = LIMITS["folder_tree_rows"]
+        parents = dict(db.execute("SELECT id,parent_id FROM topic_folders WHERE workspace_id=? LIMIT ?",
+                                  (workspace_id, limit + 1)))
+        if len(parents) > limit:
+            return None
+        result = {}
+        if not parents or not (unread or waits):
+            return result
+        reached = {}
+        for topic, folder in db.execute(
+                "SELECT t.id,e.folder_id FROM json_each(?) counted "
+                "CROSS JOIN topics t ON t.id=counted.value "
+                "CROSS JOIN folder_entries e ON e.topic_id=t.id "
+                "WHERE t.workspace_id=? AND t.kind='topic' AND t.archived=0 AND t.state<>'done'",
+                (_json(list(unread.keys() | waits.keys())), workspace_id)):
+            folders = reached.setdefault(topic, set())
+            while folder in parents and folder not in folders:
+                folders.add(folder)
+                folder = parents[folder]
+        for topic, folders in reached.items():
+            new, addressed = unread.get(topic, (0, 0))
+            wait = waits.get(topic)
+            for folder in folders:
+                total = result.setdefault(folder, {
+                    "unread": 0, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+                })
+                total["unread"] += new
+                total["addressed"] += addressed
+                if wait:
+                    total["wait_counts"]["questions"] += wait["questions"]
+                    total["wait_counts"]["to_accept"] += wait["to_accept"]
+        return result
+
     def _folder_depth(self, db, workspace_id, folder_id):
         seen = set()
         while folder_id is not None:
@@ -231,6 +267,21 @@ class TopicFolders:
         db.execute("INSERT INTO metadata(key,value) VALUES (?,'1')" + ADVANCE_REVISION, (key,))
         revision = int(db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()[0])
         return self._folder_change(db, workspace, "placements", revision)
+
+    def _inherit_folder_home(self, db, actor, workspace, topic, source):
+        # The source has already passed message access checks. A new topic
+        # can only take a home in its own outcome.
+        home = db.execute(
+            "SELECT home.folder_id FROM messages m "
+            "JOIN topics parent ON parent.id=m.topic_id AND parent.workspace_id=? "
+            "JOIN folder_entries home ON home.topic_id=parent.id AND home.alias=0 "
+            "WHERE m.id=? AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent')",
+            (workspace, source, actor)).fetchone()
+        if home is None:
+            return []
+        dest = home["folder_id"]
+        return self._write_folder_placements(db, workspace, dest, [
+            {"topic_id": topic, "before": {"home": None, "alias": False}, "after": {"home": dest, "alias": False}}])
 
     def _command_folder_place(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]

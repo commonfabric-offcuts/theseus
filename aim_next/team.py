@@ -32,6 +32,10 @@ from .topic_preview import OPENING_CHARS, opening
 from .work import work_by_topic
 
 
+SETUP_OUTCOMES = (" FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
+                  "WHERE m.actor_id=:actor AND NOT " + ENDED)
+SETUP_ORGANISES = "(w.owner_id=:actor OR w.coordinator_id=:actor)"
+
 MESSAGE_WRITES = ("message.post", "message.send", "topic.create_and_send", "opening.publish", "message.edit",
                   "message.withdraw", "message.retract", "release_card.create", "release_card.update",
                   "stack.name", "stack.birth", "stack.cover")
@@ -1155,12 +1159,15 @@ class Team(TeamOutputs):
         return _bounded_page({"instance_id": self.instance_id, "workspace_id": workspace["id"],
                               "actor_id": member, "category": category}, rows, limit, item, "position")
 
-    def _view_workspace_team_agent_setup(self, db, actor, args):
+    def _setup_outcome_owners(self, db, actor):
+        # One owner other than the agent is enough to edit Outcomes. Two
+        # distinct owners let the same answer serve the entire Team roster.
+        return [row["owner_id"] for row in db.execute(
+            "SELECT DISTINCT w.owner_id" + SETUP_OUTCOMES + " AND " + SETUP_ORGANISES + " LIMIT 2",
+            {"actor": actor})]
+
+    def _team_agent_setup_runtime(self, db, actor, agent, enabled):
         from .broker_routes import HOSTED_EFFORTS
-        workspace = self._workspace(db, actor, args.get("workspace_id"))
-        agent = _identifier(args.get("actor_id"), "actor_id")
-        member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
-        roles = self._team_roles(db, actor, agent)
         seat = db.execute(
             "SELECT s.id,s.workspace_id,s.version,s.state,s.end_state,s.model,s.reasoning_effort,"
             "EXISTS (SELECT 1 FROM workspace_members origin_member WHERE origin_member.workspace_id=s.workspace_id "
@@ -1177,30 +1184,40 @@ class Team(TeamOutputs):
                 "model": seat["model"], "reasoning_effort": seat["reasoning_effort"],
                 "state": seat["end_state"] or seat["state"],
                 "can_end": may_end, "may_edit": bool(
-                    may_end and seat["state"] == "ready" and member["enabled"] and seat["origin_member"]),
+                    may_end and seat["state"] == "ready" and enabled and seat["origin_member"]),
                 "models": list(SEAT_MODELS), "efforts": list(HOSTED_EFFORTS),
             }
+        return runtime
+
+    def _view_workspace_team_agent_setup(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))
+        agent = _identifier(args.get("actor_id"), "actor_id")
+        member = self._team_card_members(db, actor, workspace["id"], [agent])[0]
+        roles = self._team_roles(db, actor, agent)
+        runtime = self._team_agent_setup_runtime(db, actor, agent, member["enabled"])
+        active = bool(member["enabled"]) and member["seat_state"] not in ("ending", "ended")
 
         limit = _page_size(args)
         rows = db.execute(
-            "SELECT w.id,w.owner_id,w.coordinator_id,w.version,substr(CAST(w.title AS BLOB),1,1025) AS name_prefix, "
-            "EXISTS (SELECT 1 FROM workspace_members other WHERE other.workspace_id=w.id AND other.actor_id=?) AS present "
-            "FROM workspace_members m JOIN workspaces w ON w.id=m.workspace_id "
-            "WHERE m.actor_id=? AND m.workspace_id>? AND NOT " + ENDED + " ORDER BY m.workspace_id LIMIT ?",
-            (agent, actor, args.get("cursor", ""), limit + 1)).fetchall()
+            "SELECT w.id,w.owner_id,w.version,substr(CAST(w.title AS BLOB),1,1025) AS name_prefix, "
+            + SETUP_ORGANISES + " AS can_organise, "
+            "EXISTS (SELECT 1 FROM workspace_members other WHERE other.workspace_id=w.id AND other.actor_id=:agent) AS present "
+            + SETUP_OUTCOMES + " AND m.workspace_id>:cursor ORDER BY m.workspace_id LIMIT :limit",
+            {"agent": agent, "actor": actor, "cursor": args.get("cursor", ""), "limit": limit + 1}).fetchall()
 
         def outcome(row):
             present = bool(row["present"])
             return {"workspace_id": row["id"], "title": _prefix(row["name_prefix"])[0], "present": present,
                     "workspace_revision": row["version"],
-                    "may_edit": (organises(row, actor) and row["owner_id"] != agent
-                                 and member["enabled"] and member["seat_state"] not in ("ending", "ended"))}
+                    "may_edit": active and bool(row["can_organise"]) and row["owner_id"] != agent}
 
-        can_edit_roles = roles["can_edit_roles"] and member["enabled"] and member["seat_state"] not in ("ending", "ended")
+        can_edit_roles = active and roles["can_edit_roles"]
+        can_edit_setup = active and (can_edit_roles or bool(runtime and runtime["may_edit"])
+                                    or any(owner != agent for owner in self._setup_outcome_owners(db, actor)))
         return _bounded_page({
             "instance_id": self.instance_id, "workspace_id": workspace["id"], "actor_id": agent,
             "roles": roles["roles"], "catalog": list(AGENT_ROLES), "resolved_roles": list(RESOLVED_ROLES),
-            "can_edit_roles": bool(can_edit_roles), "runtime": runtime,
+            "can_edit_roles": can_edit_roles, "can_edit_setup": can_edit_setup, "runtime": runtime,
         }, rows, limit, outcome, "workspace_id")
 
     def _team_waits_for_viewer(self, db, actor, topic, members):

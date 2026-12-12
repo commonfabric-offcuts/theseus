@@ -28,6 +28,11 @@ Placement batches emit one such change for the outcome's `placements` record.
 Current topic, sidebar, and outcome projections skip that change until they
 display folders.
 
+Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
+they belong to. The verbs take outcome, folder and topic IDs, and support
+`--operation ID` and `--json` for the regular outbox and Core receipt. Rename
+and delete take the last known folder revision with `--expected`.
+
 | Command | Target | Arguments | Expected |
 | --- | --- | --- | --- |
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
@@ -78,6 +83,13 @@ filed again or a required folder is gone. The placement revisions also cover
 folder creation with topics and folder deletion. Editing a folder name or
 filing a different topic leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.
+
+### Start a topic from a message
+
+When an agent publishes an opening from a message in the same outcome, the
+new topic takes the source topic's home at publish time. Only the home is
+copied. If the source has no home in that outcome, the new topic opens at
+the outermost level. The topic, home and placement change commit together.
 
 ## Activity
 
@@ -214,6 +226,24 @@ said, and for a reader outside a person's whisper that reopened the topic
   through the unique home index. A folder list reads that folder's entries
   and orders them by the same topic key. Placement metadata is looked up in
   one batch for the returned topics. Opening a topic adds no folder reads.
+
+### Folder counts in the rail
+
+`workspace_counts` accepts `folder_counts: true` alongside the existing
+`workspace_ids`. The same response also carries a `folder_counts` map keyed
+by outcome ID. Each value maps folder IDs to
+`{unread, addressed, wait_counts: {questions, to_accept}}`. Absent folder
+IDs within a map have zero counts. Outcomes above the folder tree row limit
+are absent. Complete maps are admitted in request order until the summary byte
+budget is full. Callers can request absent maps again in a smaller batch.
+Every outcome keeps its ordinary counts, including when the response has
+too little space for the added field.
+
+Each folder totals its subtree's open topics, including homes and aliases.
+A topic counts once per folder even when it appears several times in the
+subtree. Done and archived topics keep their placement and contribute to
+their own lists through `workspace_topics`. The rollup uses the existing
+per-topic counts and looks up current placements in the same read.
 
 ## In the web app
 
