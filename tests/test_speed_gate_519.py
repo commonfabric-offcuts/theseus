@@ -103,11 +103,12 @@ class SpeedGateCase(unittest.TestCase):
             self.assertEqual(
                 (fixture["messages"], fixture["topics"], fixture["notebooks"], fixture["stars"], fixture["notebook_stars"],
                  fixture["large_messages"], fixture["medium_messages"]),
-                (402, 13, 50, 25, 30, 95, 82),
+                (405, 14, 50, 25, 30, 95, 82),
             )
             self.assertEqual(fixture["resident"], "m-00000000000000000000000000000547")
             self.assertNotIn("agent_activity", fixture)
             self.assertNotIn("set_aside_dossiers", fixture)
+            self.assertEqual(fixture["unread_topic"], "speed-unread-window")
             store, _ = open_seed(root)
             team = store.view("reader", "workspace_team", {"workspace_id": "w"})
             self.assertNotIn("error", team, team)
@@ -325,6 +326,28 @@ class SpeedGateCase(unittest.TestCase):
             mutate(broken)
             with self.assertRaisesRegex(ValueError, message):
                 release_speed.window_speed_values({"windowSpeed": broken})
+
+    def test_unread_window_uses_the_slower_native_gesture_and_rejects_reference_as_candidate(self):
+        source = speed_checks.UNREAD_WINDOW
+        check = {"source": source, "repeats": 3, "name": "Unread window first card"}
+        click = {"started": 123.5, "firstCard": 164}
+        key = {"started": 500, "firstCard": 560}
+        self.assertEqual(release_speed.unread_window_value({"click": click, "keyboard": key}), ("native", 60))
+        self.assertEqual(release_speed.unread_window_value({"reference": click}), ("reference", 40.5))
+        with self.assertRaisesRegex(ValueError, "missed a gesture"):
+            release_speed.unread_window_value({"click": click})
+        with self.assertRaisesRegex(ValueError, "missed its first-card marks"):
+            release_speed.unread_window_value({"reference": dict(click, firstCard=0)})
+
+        base_step = dict(name=speed_checks.STEP, passed=True, series={}, unread_window_reference=[40] * 3)
+        candidate_step = dict(name=speed_checks.STEP, passed=True, series={source: [60] * 3})
+        tools = {"release-speed": "fixture"}
+        pair = {"commit": "candidate", "tools": tools, "archives": {"live": "a" * 64, "candidate": "b" * 64},
+                "steps": [candidate_step], "base": {"commit": "base", "tools": tools, "steps": [base_step]}}
+        self.assertEqual(release_speed._paired_series(pair, "base", "candidate", [check]), ({}, {source: [60] * 3}))
+        pair["steps"] = [base_step]
+        with self.assertRaisesRegex(ValueError, "did not finish Unread window first card"):
+            release_speed._paired_series(pair, "base", "candidate", [check])
 
     def test_runtime_identity_reads_the_three_trees_at_the_exact_commits(self):
         with TemporaryDirectory(prefix="speed-trees-") as folder:

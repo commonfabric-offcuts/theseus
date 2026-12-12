@@ -31,13 +31,18 @@ export function instrument({ instance, actor, delayed }) {
   };
   const start = event => {
     const action = trace.action;
-    if (!action || action.started != null || (event.type === 'keydown' && (action.kind !== 'reader' || event.key !== 'Enter'))) return;
+    if (!action || action.started != null) return;
+    if (action.kind === 'window') {
+      if (!event.isTrusted || !event.altKey || event.defaultPrevented || event.type !== action.eventType ||
+          (event.type === 'keydown' && event.key !== 'Enter') || !event.target.closest(action.selector)) return;
+    } else if (event.type === 'keydown' && (action.kind !== 'reader' || event.key !== 'Enter')) return;
     action.started = performance.now();
     const frame = () => {
       if (trace.action !== action) return;
       const card = document.querySelector(`#messages .message-card[data-id="${action.id}"]`);
       const body = document.querySelector('#reader[open] #source-body');
-      const landed = action.kind === 'jump' ? visible(card) && document.activeElement === card
+      const landed = action.kind === 'window' ? [...document.querySelectorAll(action.cards)].some(visible)
+        : action.kind === 'jump' ? visible(card) && document.activeElement === card
         : action.kind === 'reader' ? visible(body) && body.textContent.includes('Speed fixture resident dossier')
         : visible(card) && new URLSearchParams(location.search).get('topic') === action.topic;
       if (action.kind === 'reader') {
@@ -317,4 +322,67 @@ export async function sampleWindowSpeed(browser, server) {
   const withWindows = await openingSample(browser, server, { windowIds: server.window_roots });
   const outcome = await openingSample(browser, server, { outcome: true });
   return { noWindows, withWindows, outcome };
+}
+
+export async function sampleUnreadWindow(browser, server) {
+  const { actor, instance, origin, unread_topic: topic, unread_root: root, unread_window_gesture: native } = server;
+  assert.ok(topic && root, 'the fixture has an unread dossier for the window probe');
+  const context = await browser.newContext({ viewport: { width: 1280, height: 960 }, reducedMotion: 'reduce' });
+  try {
+    await context.addInitScript(instrument, { instance, actor });
+    const page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const panel = `[data-cross-topic-window="${topic}"][data-window-dossier="${root}"]`;
+    const ready = () => page.locator('body[data-ready=true]').waitFor();
+    if (native) await server.markUnread();
+    await page.goto(origin + '/?topic=' + server.target_topic);
+    await ready();
+    const railRow = `#outline .ol-own a[data-topic-id="${topic}"]`;
+    const bubble = '.unread-count[data-lands="unread"]';
+    const railBubble = page.locator(railRow + ' ' + bubble);
+
+    async function open(selector, key = false) {
+      const control = page.locator(selector);
+      await control.scrollIntoViewIfNeeded();
+      if (key) await control.focus();
+      await quietViews(page);
+      const priorURL = page.url();
+      assert.equal(await page.locator(panel).count(), 0, 'the requested window is closed at the start');
+      await page.evaluate(({ selector, key, cards }) => {
+        window.speedTrace.endpoint = null;
+        window.speedTrace.action = { kind: 'window', selector, cards, eventType: key ? 'keydown' : 'click' };
+      }, { selector, key, cards: panel + ' .message-card' });
+      if (key) await page.keyboard.press('Alt+Enter');
+      else await control.click({ modifiers: ['Alt'] });
+      await page.waitForFunction(() => window.speedTrace.endpoint != null);
+      assert.equal(page.url(), priorURL, 'opening the window preserves the page');
+      const reading = await page.evaluate(topic => {
+        const { action, endpoint, reads } = window.speedTrace;
+        return { started: action.started, firstCard: endpoint, reads: reads.filter(read =>
+          read.started >= action.started && read.started <= endpoint &&
+          (read.args?.topic_id === topic || read.args?.scope?.id === topic)) };
+      }, topic);
+      const snapshot = reading.reads.find(read => read.name === 'topic_messages' &&
+        read.args.dossier_id === root && read.args.window_snapshot === true);
+      assert.ok(snapshot?.finished <= reading.firstCard, 'the card came from the requested bounded snapshot');
+      assert.equal(reading.reads.some(read => read.name === 'topic_unread' && read.args.window_target === true), native,
+        'the native gesture resolves the unread dossier before opening it');
+      return reading;
+    }
+
+    if (!native) {
+      await page.getByRole('tab', { name: 'Agents', exact: true }).click();
+      await page.locator('[data-team-actor=worker]').getByRole('button', { name: 'worker', exact: true }).click();
+      const selector = `[data-agent-view=worker] [data-dossier="${root}"] a[href*="message="]`;
+      return { reference: await open(selector) };
+    }
+    await railBubble.waitFor();
+    const click = await open(railRow + ' ' + bubble);
+    await server.markUnread();
+    await page.goto(origin + '/?workspace=w');
+    await ready();
+    const outcomeRow = `a.outcome-topic-card[data-topic-id="${topic}"]`;
+    await page.locator(outcomeRow + ' ' + bubble).waitFor();
+    return { click, keyboard: await open(outcomeRow, true) };
+  } finally { await context.close(); }
 }

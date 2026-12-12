@@ -157,6 +157,23 @@ def window_speed_values(sample):
     return tuple(round(value) for value in values)
 
 
+def unread_window_value(trace):
+    if set(trace) == {"reference"}:
+        mode, gestures = "reference", ("reference",)
+    elif set(trace) == {"click", "keyboard"}:
+        mode, gestures = "native", ("click", "keyboard")
+    else:
+        raise ValueError("The unread window speed run missed a gesture")
+    times = []
+    for gesture in gestures:
+        reading = trace[gesture]
+        start, end = reading.get("started"), reading.get("firstCard")
+        if not _finite_mark(start) or not _finite_mark(end) or end < start:
+            raise ValueError("The unread window speed run missed its first-card marks")
+        times.append(end - start)
+    return mode, round(max(times), 3)
+
+
 def steps(report):
     if report.get("repetitions") != speed_checks.REPEATS or not report.get("version"):
         raise ValueError("The speed report did not complete its fixed comparison")
@@ -172,8 +189,15 @@ def steps(report):
         values = [sample_values(sample) + window_speed_values(sample) for sample in report[side]]
         if len(values) != speed_checks.REPEATS:
             raise ValueError("The %s speed samples are incomplete" % side)
-        measured[side] = {"name": speed_checks.STEP, "passed": True,
-                          "series": {source: list(samples) for source, samples in zip(speed_checks.SOURCES, zip(*values))}}
+        modes, unread = zip(*(unread_window_value(sample["unreadWindow"]) for sample in report[side]))
+        if len(set(modes)) != 1:
+            raise ValueError("The %s unread window samples used different entry points" % side)
+        series = {source: list(samples) for source, samples in zip(speed_checks.SOURCES, zip(*values))}
+        measured[side] = {"name": speed_checks.STEP, "passed": True, "series": series}
+        if modes[0] == "native":
+            series[speed_checks.UNREAD_WINDOW] = list(unread)
+        else:
+            measured[side]["unread_window_reference"] = list(unread)
     return measured
 
 
@@ -288,10 +312,14 @@ def _paired_series(pair, base, candidate, checks):
     baseline, = live["steps"]
     if any(step["name"] != speed_checks.STEP or not step.get("passed") for step in (current, baseline)):
         raise ValueError("The speed pair did not finish both comparisons")
+    unread_reference = baseline.get("unread_window_reference")
     current, baseline = current["series"], baseline["series"]
     for check in checks:
         source, repeats = check["source"], check.get("repeats") or 1
-        if not all(speed_checks.complete_runs(side.get(source), repeats) for side in (baseline, current)):
+        live_samples = baseline.get(source)
+        if source == speed_checks.UNREAD_WINDOW and live_samples is None:
+            live_samples = unread_reference
+        if not all(speed_checks.complete_runs(samples, repeats) for samples in (live_samples, current.get(source))):
             raise ValueError("The speed pair did not finish %s" % check["name"])
     return baseline, current
 
@@ -308,14 +336,17 @@ def _gate_step(summary, gate, replay=None):
 def seed_equivalence(fresh, copied):
     if any(fresh[key] != copied[key] for key in ("tools", "archives", "fixture")):
         raise SeedUnavailable("The copied comparison used different tools, archived trees or fixture shape")
-    checks = speed_checks.definitions()
+    definitions = speed_checks.definitions()
+    if fresh["steps"][0].get("unread_window_reference"):
+        definitions = [check for check in definitions if check["source"] != speed_checks.UNREAD_WINDOW]
+    checks = definitions
     original = _paired_series(fresh, fresh["base"]["commit"], fresh["commit"], checks)
     repeated = _paired_series(copied, fresh["base"]["commit"], fresh["commit"], checks)
     outside_floor = {}
     for side, fresh_series, copied_series in zip(("base", "candidate"), original, repeated):
         for check in checks:
             source = check["source"]
-            if check["unit"] != "ms":
+            if check["unit"] != "ms" or source not in fresh_series:
                 continue
             baseline, reading = fresh_series[source], copied_series[source]
             if (speed_checks.timing_trips(check, baseline, reading)

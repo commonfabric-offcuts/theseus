@@ -46,6 +46,9 @@ def collect_release(report, readings):
             raise ValueError("A release speed comparison did not finish.")
         for source, samples in readings.items():
             batch = step["series"].get(source)
+            if source == speed_checks.UNREAD_WINDOW and batch is None and speed_checks.complete_runs(
+                    step.get("unread_window_reference"), speed_checks.REPEATS):
+                continue
             if not speed_checks.complete_runs(batch, speed_checks.REPEATS) or len(batch) != speed_checks.REPEATS:
                 raise ValueError(f"The release speed comparison missed samples for {source}.")
             samples.extend(batch)
@@ -133,6 +136,7 @@ def measure(args):
             check["source"]: dict(name=check["name"], **statistics(
                 release_readings[check["source"]], check["unit"], check["target_value"]))
             for check in speed_checks.definitions()
+            if release_readings[check["source"]]
         },
         "agent_card_store": {
             "roster": statistics(store_readings.pop("workspace_team"), "ms"),

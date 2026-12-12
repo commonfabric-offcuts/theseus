@@ -40,6 +40,7 @@ HARD_TIMINGS = frozenset(PREFIX + name for name, _, unit, _, _ in HARD_METRICS i
 SOURCES = tuple(PREFIX + name for name, *_ in METRICS + HARD_METRICS)
 TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
 WINDOW_COMMIT_READS = PREFIX + "window-commit-reads"
+UNREAD_WINDOW = PREFIX + "unread-window-card"
 MATCHING_TREES = "matching-trees"
 CONFIRM_TIMINGS = "confirm-timings"
 

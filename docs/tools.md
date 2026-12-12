@@ -781,6 +781,17 @@ apply even when the paired live reading is slower or the trees match.
 A timing over its limit triggers a confirmation run against that same
 fixed limit, and the release stops when the median of the candidate's first and
 confirmation samples together exceeds it.
+
+The unread-window first-card probe measures native Option-click on the desktop
+outline and Option+Return on the outcome page. Each repetition uses the slower
+of those two gesture-to-visible-card readings and retains both traces. The
+fixture re-marks one agent reply unread between openings of the same dossier.
+For a predecessor without the gesture, the paired trace uses the existing
+cross-topic opener on the Agents page. That reference supports the comparison
+but cannot satisfy the hard limit on an introducing candidate. Define the
+unread-window check after the matching guard is installed and before deploying
+the candidate that introduces the gesture.
+
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end
 of Triage's Release 389 readings. The existing owner acceptance applies to one
