@@ -466,7 +466,7 @@ export class MessageWindows {
     return true;
   }
 
-  openRemote(topicId, rootId, { opener = null, rect = null, fromPanel = null, point = null } = {}) {
+  openRemote(topicId, rootId, { opener = null, rect = null, fromPanel = null, point = null, sourceId = null } = {}) {
     if (!this.createCross || !this.current() || !this.desktop.matches || topicId === this.topicId || !rootId) return false;
     if (this.raiseRemote(topicId, rootId)) return true;
     if (!this.canOpen()) return true;
@@ -477,7 +477,7 @@ export class MessageWindows {
       return true;
     }
     const index = this.panel(rootId, rootId, null, null, this.remoteKey(topicId, rootId));
-    index.remote = { topicId, rootId, slot };
+    index.remote = { topicId, rootId, slot, sourceId };
     index.opener = opener;
     delete index.panel.dataset.windowMessage;
     index.panel.dataset.crossTopicWindow = topicId;

@@ -128,7 +128,7 @@ export class CrossTopicDossiers {
     };
     remote.replies = new AgentDayReplies(host, { root_id: rootId, topic_id: topicId }, day);
     remote.replies.notice.textContent = 'Opening dossier…';
-    remote.shown = new Set();
+    remote.shown = new Set(remote.sourceId ? [remote.sourceId] : []);
     void this.load(index, state);
   }
 

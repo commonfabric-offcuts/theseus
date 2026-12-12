@@ -11303,7 +11303,7 @@ async function openForYouWindow() {
       if (cardReplies?.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
       if (!current()) return false;
       if (item.topic_id !== topic?.id &&
-          messageWindows?.openRemote(item.topic_id, item.root_id, { point, rect, fromPanel, opener })) return true;
+          messageWindows?.openRemote(item.topic_id, item.root_id, { point, rect, fromPanel, opener, sourceId: id })) return true;
       return openWait(item, opener);
     },
     isPoppedOut: item => Boolean(
