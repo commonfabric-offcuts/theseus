@@ -10529,8 +10529,8 @@ function closeTopicAgents(restore = true, force = false) {
 async function showMessageAuthorCard(item, name, card) {
   const source = views, access = listAccessEpoch, gesture = readingGesture;
   const author = name.closest('.message-author');
-  const selector = name.matches('.delegated-for') ? '.delegated-for' : '.author-name';
-  const anchor = () => author?.querySelector(selector);
+  const selector = name.classList.contains('delegated-for') ? '.delegated-for' : '.author-name';
+  const anchor = () => author?.querySelector(`:scope > ${selector}`);
   if (outcomeMembers === null) await refreshMembers();
   if (views !== source || access !== listAccessEpoch || gesture !== readingGesture || !anchor()?.isConnected) return;
   if (agentHasWindowCard(item.author_id)) {
