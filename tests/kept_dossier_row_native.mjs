@@ -91,7 +91,7 @@ try {
     await snap('kept-row');
 
     await keptRow.press('Meta+ArrowRight');
-    assert.equal(await flash(), true);
+    assert.equal(await flash(), false, 'Archive is already recorded for this starred row');
     if (!phone) {
       await keptRow.hover();
       await page.mouse.wheel(-110, 0);

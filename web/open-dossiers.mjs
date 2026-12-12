@@ -702,6 +702,26 @@ export class OpenDossiers {
     return row?.isConnected && this.readCurrent() && this.rowProjection(row)?.kept === true ? row : null;
   }
 
+  dockShortcut(row, ids = [row.dataset.openDossier]) {
+    if (!this.readCurrent() || !row.isConnected || !row.getClientRects().length) return;
+    const targets = ids.map(id => {
+      const target = id === row.dataset.openDossier ? row : this.rail?.list.rows.get(id)?.button;
+      return { id, projection: target && this.rowProjection(target) };
+    });
+    if (targets.some(target => !target.projection || this.placements.get(target.id)?.pending)) return;
+    const open = targets.filter(target => !target.projection.kept);
+    if (!open.length) {
+      const closed = targets.filter(target => target.projection.placement?.aside_keep === true);
+      if (closed.length) return this.archiveShortcut?.(row, closed.map(target => target.id));
+      return;
+    }
+    if (targets.length === 1) return this.quietDossier(open[0].projection, row);
+    return this.hideDossiers?.({ root_ids: open.map(target => target.id) }, {
+      committed: ({ hidden }) => { if (hidden) this.announce(`Closed ${hidden} ${hidden === 1 ? 'dossier' : 'dossiers'}`); },
+      failed: words => this.announce(words),
+    });
+  }
+
   keptKey(event) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const active = this.doc.activeElement, undo = event.key.toLowerCase() === 'z';
@@ -716,18 +736,21 @@ export class OpenDossiers {
       }
       return;
     }
-    const railRow = dossierRailRow(active);
-    if (railRow && (event.key === 'Backspace' ||
-        event.key === 'ArrowRight' && (!this.keptRow(railRow) || railRow.getAttribute('aria-selected') === 'true'))) return;
+    if (dossierRailRow(active)) return;
     const focused = active?.closest?.(ROW);
+    if (event.key === 'ArrowRight' && focused && this.popup.open && this.popup.contains(focused)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat) Promise.resolve(this.dockShortcut(focused)).catch(this.failed);
+      return;
+    }
     const hovered = (this.popup.open ? this.popList : this.rail?.list)?.box.querySelector(`${ROW}:hover`);
     const row = this.keptRow(focused ?? hovered);
-    if (row && (event.key === 'ArrowRight' || event.key === 'Backspace')) {
+    if (row && event.key === 'Backspace') {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.repeat) return;
-      if (event.key === 'ArrowRight') flashKeptRow(row);
-      else Promise.resolve(this.trash(row.dataset.openDossier, row)).catch(this.failed);
+      Promise.resolve(this.trash(row.dataset.openDossier, row)).catch(this.failed);
     }
   }
 

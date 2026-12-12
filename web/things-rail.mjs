@@ -463,8 +463,12 @@ export class ThingsRail {
     event.stopPropagation();
     if (event.repeat) return true;
     if (move) this.moveDossier(targets.row, action);
-    else if (!(action === 'aside' && targets.section === 'archived'))
-      this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
+    else if (action === 'aside') {
+      if (targets.section === 'open') {
+        const roster = this.handles?.openDossiers;
+        if (roster) Promise.resolve(roster.dockShortcut(targets.row, targets.ids)).catch(roster.failed);
+      }
+    } else this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
     return true;
   }
 
@@ -740,6 +744,7 @@ export class ThingsRail {
     this.openingNotebook = this.shows() ? handles.openingNotebook : null;
     if (handles.openDossiers) {
       handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+      handles.openDossiers.archiveShortcut = (row, ids) => this.dossierSetMenu.shortcut(row, ids, 'aside');
       handles.openDossiers.hideDossiers = (args, feedback) => this.dossierSetMenu.hideDossiers(args, feedback);
     }
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);

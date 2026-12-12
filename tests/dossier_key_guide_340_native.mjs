@@ -26,15 +26,16 @@ try {
     await guide.waitFor();
     const help = term => guide.locator('dt').filter({ hasText: term }).locator('xpath=following-sibling::dd[1]');
     const keys = await help(/^Dossier shortcuts$/).innerText();
-    assert.match(keys, /⌘→ to archive or ⌘⌫ to move to Trash.*chevron, message card or folded message row/);
+    assert.match(keys, /⌘→ closes a dossier into the Dock.*closed Dock row to archive it.*⌘⌫ moves it to Trash/);
     assert.match(keys, /⌘↑ and ⌘↓ move the dossier up or down, as in the feed/);
     assert.match(keys, /After clicking or tapping a row in the right rail’s Dock, press ⇧↓ on its feed title to select that row and the next/);
     assert.match(keys, /⌘Z undoes the last action.*including Archive, Trash or a move/);
     assert.match(keys, /Writing and Decks keep their own keys/);
-    const swipe = await help(/^Swipe to archive$/).innerText();
+    const swipe = await help(/^Swipe a dossier$/).innerText();
     assert.match(swipe, /two fingers on a dossier’s feed title.*80 pixels across/);
     assert.match(swipe, /On a phone, swipe the title at least 80 pixels to the right and lift/);
-    assert.match(swipe, /Rows in the Dock swipe right too, on either device\. A kept row only flashes/);
+    assert.match(swipe, /A starred dossier closes into the Dock\. Other dossiers archive/);
+    assert.match(swipe, /Swiping right on a closed Dock row flashes that row/);
     await guide.getByText('Dossier shortcuts', { exact: true }).evaluate(el => el.scrollIntoView({ block: 'start' }));
     await page.screenshot({ path: join(out, engine + '-' + width + '-' + colorScheme + '.png') });
 
@@ -62,12 +63,12 @@ try {
     console.log(engine + ' ' + width + ' ' + colorScheme + ': rendered keys, trackpad and phone swipe, repeat, Escape and offline guide passed');
   }
   const archive = await readFile('docs/dossier-below-more.md', 'utf8');
-  assert.match(archive, /Command–Right Arrow archives a dossier/);
+  assert.match(archive, /Command–Right Arrow closes a dossier into the Dock/);
   assert.match(archive, /Command–Down Arrow moves the dossier down/);
-  assert.match(archive, /Rows in (?:Open dossiers|the Dock) swipe right too, on either device\. A kept\s+row only flashes/);
   const interaction = await readFile('docs/interaction.md', 'utf8');
+  assert.match(interaction, /Swiping right on a closed Dock row flashes that row/);
   assert.match(interaction, /After clicking or tapping a row in the right\s+rail’s (?:Open dossiers section|Dock), press ⇧↓ on its feed title to select that\s+row and the next/);
-  assert.match(interaction, /⌘Z undoes the last action, including\s+Archive, Trash or a move/);
+  assert.match(interaction, /⌘Z undoes the last action, including Archive,\s+Trash or a move/);
 } finally {
   await browser?.close();
   fixture.stdin.end();

@@ -3877,7 +3877,7 @@ function feedOf() {
       };
       return run(() => cardScroll.showFull(card, item, current));
     },
-    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
+    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic', dockShortcuts: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,
@@ -7162,7 +7162,7 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
         run(() => placeOpenDossier(saved, row, { undo: reverse }));
         return false;
       }, { kind: 'kept-dossier' });
-      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Quieted “${title}”`, restore, title);
+      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Closed “${title}”`, restore, title);
     }
   });
 }

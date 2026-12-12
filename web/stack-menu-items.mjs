@@ -10,11 +10,11 @@ export function stackMenuItems(s, act) {
   const items = [choice('star', s.starred ? 'Unstar' : 'Star for me', s.starred ? 'starred' : 'star', [!s.starred])];
   if (s.cover) items.push({ ...s.cover, key: 'cover-refresh' });
   if (s.head) items.push(choice('rename', 'Rename', 'pencil'));
-  if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { showLabel: s.phone }));
+  if (s.keepDossier) items.push(choice('keep-dossier', 'Close', 'close', [], { keys: s.dockShortcuts ? '⌘→' : '', showLabel: s.phone }));
   const closes = !s.below && Boolean(s.keepOnArchive) && !s.keepDossier;
   if (s.position) items.push(choice('aside', dossierArchiveLabel(s.below, closes),
     s.below ? 'back' : closes ? 'close' : 'archive', [!s.below],
-    { keys: !s.below && !s.reader ? '⌘→' : '', showLabel: closes }));
+    { keys: !s.below && !s.reader && !s.dockShortcuts ? '⌘→' : '', showLabel: closes }));
   if (s.trash) items.push(choice('trash', 'Move to Trash', 'trash', [], { keys: s.reader ? '' : '⌘⌫' }));
   if (s.folded) items.push(choice('fold', 'Unfold', 'unfold', [false]));
   else items.push(choice('fold', s.starred ? `Fold — ${STARRED_FOLD_REASON}` : 'Fold', 'fold', [true], { disabled: Boolean(s.starred && !s.foldFeedback) }));

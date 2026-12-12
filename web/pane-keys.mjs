@@ -140,7 +140,7 @@ export const MESSAGE_KEY_WORDS = [
   ['↑ ↓', 'move the light from message to message, down a stack to its newer replies and on to the stack below'],
   ['⌘↑', 'move the message\'s stack up; your order is yours, kept wherever you sign in'],
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
-  ['⌘→', 'archive a dossier from its chevron or one of its messages'],
+  ['⌘→', 'close a dossier into the Dock from its chevron or one of its messages'],
   ['⌘⌫', 'move a dossier to Trash from its chevron or one of its messages'],
   ['⇧↓', 'after clicking or tapping a row in the right rail’s Dock, press this on its feed title to select that row and the next'],
   ['→', 'shows every message in a stack, then goes to the visible right rail'],
@@ -154,7 +154,7 @@ export const MESSAGE_KEY_WORDS = [
 export const DOSSIER_RAIL_KEY_WORDS = [
   ['⌘↑ ⌘↓', 'move the dossier up or down, as in the feed'],
   ['⇧↑ ⇧↓', 'extend the selection from its starting row to the next row in that direction'],
-  ['⌘→', 'archive the focused dossier or its selected set'],
+  ['⌘→', 'close a dossier into the Dock, then press again on its closed row to archive it'],
   ['⌘⌫', 'move the focused dossier or its selected set to Trash'],
   ['⌘Z', 'undo the last action, including Archive, Trash or a move'],
 ];
