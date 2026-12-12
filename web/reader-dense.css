@@ -121,6 +121,12 @@ dialog#reader[open]:not([data-card-reply]){
   &.card-reply-composer>.card-reply-close:hover{background:var(--soft);color:var(--ink)}
   &.card-reply-composer .reply-height{align-self:center;width:1.75rem;height:1.75rem;min-height:0;border:0;border-radius:.4rem;background:transparent;font-size:.9rem;color:var(--sheet-quiet)}
   &.card-reply-composer .reply-height:hover{background:var(--soft);color:var(--ink)}
+  @media(max-width:760px){
+    &.card-reply-composer:not([data-full-field]) .reply-height{display:none}
+    &.card-reply-composer>.compose-head>.save-status:has(>:is([data-save=saved],[data-save=saving])){
+      flex:none;min-width:.8rem
+    }
+  }
 }
 /* The wide layout's writing column is its own card already; the reply card fills it. */
 /* Its card sits inside the column with a margin all round, so it is that much shorter than the column; the Send button

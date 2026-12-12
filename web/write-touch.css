@@ -60,6 +60,11 @@
       min-width:0;
     }
     & .save-status {inline-size:calc(.45rem + 2px)}
+    & .save-status > :is([data-save=saved],[data-save=saving]) {
+      max-width:calc(.45rem + 2px);
+      animation:none;
+    }
+    & .save-status > .save-time {display:none}
     /* A local-only copy or a problem still shows its words on a line of its own. */
     & .save-status:has(>#inline-save-state:is([data-save=device],[data-save=attention],[data-save=""],:not([data-save])):not(:empty)) {
       display:contents;
@@ -77,7 +82,6 @@
         white-space:normal;
       }
       & > #inline-save-state::before {content:none}
-      & > .save-time {display:none}
     }
     & #inline-design-mobile {grid-area:design-preview}
     & #inline-design-options {grid-area:design-options}

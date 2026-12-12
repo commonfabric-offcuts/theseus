@@ -100,8 +100,9 @@ try {
       for (const [state, { design, send, plus, composer }] of [['off', inlineOff], ['on', inlineOn]]) {
         closeEnough(design.width, design.height, key + ' inline ' + state + ' square icon');
         closeEnough(design.height, send.height, key + ' inline ' + state + ' icon uses Send height');
-        const gap = phone ? design.left - plus.right : send.left - design.right;
-        assert.ok(gap >= 0 && gap <= 12, key + ' inline Design stays beside its neighboring tool');
+        closeEnough(send.left - design.right, 8, key + ' inline Design sits immediately before Send');
+        closeEnough(design.top, send.top, key + ' inline Design and Send share a row');
+        assert.ok(plus.top >= design.bottom - 1, key + ' the attachment control stays by the field');
         assert.ok(design.left >= composer.left && design.right <= composer.right, key + ' inline Design fits');
       }
       closeEnough(inlineOff.send.left, inlineOn.send.left, key + ' inline Send keeps its horizontal position');
