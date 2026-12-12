@@ -50,6 +50,39 @@ try {
       const taller = composer.locator('#inline-taller-field');
       const send = composer.locator('#inline-send');
       const press = control => phone ? control.tap() : control.click();
+      const openSheet = async () => {
+        if (phone) await page.locator('#new-message').tap();
+        else await field.press('Alt+KeyD');
+        await page.locator('#new-message-sheet[open]').waitFor();
+      };
+      const putBack = async () => {
+        await field.press('Escape');
+        await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+      };
+      const sendDraft = async () => {
+        const [prepared, published] = await Promise.all([
+          page.waitForRequest(request => kind(request, 'submission.prepare')),
+          page.waitForResponse(response => kind(response.request(), 'message.send')),
+          phone ? send.tap() : field.press('Meta+Enter'),
+        ]);
+        const receipt = await published.json();
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+        return { design: prepared.postDataJSON().args.design, messageId: receipt.result.message_id };
+      };
+      const designPressed = () => button.getAttribute('aria-pressed');
+      const plainBody = 'This was written inline as a plain draft.';
+      await field.fill(plainBody);
+      assert.equal(await designPressed(), 'false');
+      await openSheet();
+      assert.equal(await designPressed(), 'false', `${width}: the untouched inline draft stays plain in the sheet`);
+      await putBack();
+      assert.equal(await field.inputValue(), plainBody);
+      assert.equal(await designPressed(), 'false');
+      await openSheet();
+      assert.equal((await sendDraft()).design ?? null, null, `${width}: the sheet sends the moved draft without a design`);
+      await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+
       const cardAbove = page.locator(`#messages .message-card[data-id="${previous.result.message_id}"]`);
       const body = 'The delegates agreed on a new schedule.\n\nThe next session is on Friday.';
       await field.fill(body);
@@ -87,15 +120,12 @@ try {
         await page.screenshot({ fullPage: true, path: join(output, 'feed-1280.png') });
       }
 
-      if (phone) await page.locator('#new-message').tap();
-      else await field.press('Alt+KeyD');
-      await page.locator('#new-message-sheet[open]').waitFor();
+      await openSheet();
       const sheetPreview = phone ? preview : beside.locator('.designed-card');
       await sheetPreview.waitFor();
       assert.deepEqual(await appearance(sheetPreview), selected);
       await sheet.screenshot({ path: join(output, `sheet-${width}.png`) });
-      await field.press('Escape');
-      await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+      await putBack();
       assert.equal(await field.inputValue(), body);
       await preview.waitFor();
       assert.deepEqual(await appearance(preview), selected);
@@ -105,32 +135,29 @@ try {
       await press(button);
       assert.deepEqual(await appearance(preview), selected);
 
-      const [prepared, published] = await Promise.all([
-        page.waitForRequest(request => kind(request, 'submission.prepare')),
-        page.waitForResponse(response => kind(response.request(), 'message.send')),
-        phone ? send.tap() : field.press('Meta+Enter'),
-      ]);
+      const designed = await sendDraft();
       assert.ok(Number.isInteger(selectedDesign.seed));
-      assert.deepEqual(prepared.postDataJSON().args.design, selectedDesign);
-      const receipt = await published.json();
-      assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
-      const sent = page.locator(`#messages .message-card[data-id="${receipt.result.message_id}"] .designed-card`);
+      assert.deepEqual(designed.design, selectedDesign);
+      const sent = page.locator(`#messages .message-card[data-id="${designed.messageId}"] .designed-card`);
       await sent.waitFor();
       assert.deepEqual(await appearance(sent), selected);
       await page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
-      await field.fill('A new plain draft.');
-      assert.equal(await button.getAttribute('aria-pressed'), 'false');
-      if (!phone) {
-        const [plain, receipt] = await Promise.all([
-          page.waitForRequest(request => kind(request, 'submission.prepare')),
-          page.waitForResponse(response => kind(response.request(), 'message.send')),
-          field.press('Meta+Enter'),
-        ]);
-        assert.equal(plain.postDataJSON().args.design ?? null, null);
-        assert.equal((await receipt.json()).status, 'committed');
-      }
+      await field.fill('A new plain inline draft.');
+      assert.equal(await designPressed(), 'false');
+      assert.equal((await sendDraft()).design ?? null, null);
+      await page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+
+      await openSheet();
+      await field.fill('A new draft begun in the sheet.');
+      assert.equal(await designPressed(), 'true', `${width}: writing begun in the sheet keeps its usual Design default`);
+      await sheetPreview.waitFor();
+      const sheetDefault = await sheetPreview.evaluate(card => card.parentElement.design);
+      await putBack();
+      assert.equal(await designPressed(), 'true');
+      await preview.waitFor();
+      assert.deepEqual((await sendDraft()).design, sheetDefault);
       assert.deepEqual(faults, []);
-      console.log(`PASS ${width}: inline layout, close, sheet round trip and exact sent design`);
+      console.log(`PASS ${width}: plain and designed drafts keep their state and send across both placements`);
     } finally {
       await browser.close();
     }
