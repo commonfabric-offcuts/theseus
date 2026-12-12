@@ -558,7 +558,7 @@ export class EditorSession {
     if (this.editor.dossierSendPending) throw Error('Check the earlier send first. Your writing is kept.');
     const item = this.editor.beginPrepare({ prepareOperationId: this.id(), sendOperationId: this.id(), submissionId: this.id(),
       replySource: options.replySource, replyArchiveConfirmed: options.replyArchiveConfirmed, design: options.design,
-      agentPageAddressee: options.agentPageAddressee });
+      agentPageAddressee: options.agentPageAddressee, whisperAddressee: options.whisperAddressee });
     item.authority = authorityPair(this.authority);
     // The page hears of the reply once it is under way, so it is never shown in doubt.
     const sending = this.start(item, options);
@@ -638,6 +638,7 @@ export class EditorSession {
     const args = { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId };
     if (item.design) args.design = item.design;
     if (item.agentPageAddressee) args.agent_page_addressee = item.agentPageAddressee;
+    if (item.whisperAddressee) args.whisper_addressee = item.whisperAddressee;
     if (Number.isSafeInteger(item.snapshot.reply_through)) {
       expected.reply_through = item.snapshot.reply_through;
       if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;

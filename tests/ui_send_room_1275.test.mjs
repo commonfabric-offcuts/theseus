@@ -46,6 +46,7 @@ function fixture({y=0, height=1400, cardTop=730, before='', priority=''}={}) {
     inline:null,registry:{},views:{},typingField:()=>false,actedListCard:()=>null,firstInView:()=>card,
     entries:()=>[card],drawn:()=>true,loadedAfter:()=>null,retainArrivalAnchor:()=>{},newAbove:new Set(),newAboveButton:null,
     ResizeObserver:Observer,MutationObserver:Observer,stackState:()=>({waiting:new Set()}),
+    trackInteractionLayout:()=>({rebase(){},settle(){},stop(){}}),observeFlowChildren:()=>()=>{},
     rememberListAnchor:()=>{},arrivalLayoutChanged:()=>false,requestAnimationFrame:()=>1,cancelAnimationFrame(){},
     clearWritingPlace(){},settleWritingPlace(){},trimWritingRooms(){},writingPlaceScrolled(){}});
   const recordStart=source.indexOf('const newBelow =');

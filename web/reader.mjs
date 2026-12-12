@@ -25,7 +25,8 @@ import { drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePositio
 import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
-import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, canWhisper,
+  CHECKING_WHISPER_RECIPIENT, list } from './whisper-choice.mjs';
 import { addressedTo } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { ComposeBar, revealCardReply } from './compose-bar.mjs';
@@ -1670,7 +1671,12 @@ export class Reader {
       const archive = editor.sourceRef?.kind === 'message' && this.callbacks.checkReplyTarget
         ? await this.callbacks.checkReplyTarget(editor, presentation, this.$('reply-target')) : undefined;
       if (archive === null || this.viewToken !== token || this.mode === 'note' || !this.admits(editor, presentation)) return;
-      editor.edit(sending(editor.draft, this.names(editor), this.kindOf, this.answering()));
+      const names = this.names(editor), choice = sending(editor.draft, names, this.kindOf, this.answering());
+      if (choice.whisper && !canWhisper(names, this.kindOf)) {
+        this.notice(CHECKING_WHISPER_RECIPIENT);
+        return;
+      }
+      editor.edit(choice);
       const draft = editor.draft;
       // The controller freezes A synchronously. Reflect that deliberate act
       // before awaiting its journal or network; later receipts only paint status.

@@ -2,7 +2,7 @@ import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
-import { holdInteraction, watchReadingIntent } from './interaction-anchor.mjs';
+import { holdInteraction, observeFlowChildren, trackInteractionLayout, watchReadingIntent } from './interaction-anchor.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -325,6 +325,8 @@ export class MessageWindows {
     if (this.readFrame) this.win.cancelAnimationFrame(this.readFrame);
     this.readSizes?.disconnect();
     for (const index of this.windows.values()) {
+      index.interactionLayout?.stop();
+      index.stopFlowSizes?.();
       if (index.remote) this.cross?.closed(index);
       index.record?.finish?.();
       this.clearHeader(index);
@@ -631,8 +633,16 @@ export class MessageWindows {
     this.windows.set(index.key, index);
     this.unrestored.delete(index.key);
     this.layer.append(index.panel);
-    if (!this.readSizes && this.win.ResizeObserver) this.readSizes = new this.win.ResizeObserver(() => this.scheduleReading());
-    this.readSizes?.observe(index.body);
+    if (!this.win.ResizeObserver) return;
+    index.interactionLayout = trackInteractionLayout(index.body, {
+      enabled: () => !index.folded && this.current() && this.windows.get(index.key) === index,
+    });
+    this.readSizes ??= new this.win.ResizeObserver(() => {
+      for (const current of this.windows.values()) current.interactionLayout?.settle();
+      this.scheduleReading();
+    });
+    this.readSizes.observe(index.body);
+    index.stopFlowSizes = observeFlowChildren(index.body, this.readSizes);
   }
 
   place(index, { rect, fromPanel = null, avoidComposer = null, point, saved, focus, save = false }) {
@@ -1075,6 +1085,8 @@ export class MessageWindows {
     const index = this.windows.get(id);
     if (!index) return;
     this.windows.delete(id);
+    index.interactionLayout?.stop();
+    index.stopFlowSizes?.();
     if (index.remote) this.cross?.closed(index);
     index.record?.finish?.();
     this.closeAgentCard?.(index.panel);
@@ -1160,7 +1172,10 @@ export class MessageWindows {
     for (const index of this.windows.values()) {
       if (index.folded) continue;
       const restore = holdInteraction(index.body);
-      if (restore) held.push(restore);
+      if (restore) held.push(() => {
+        restore();
+        index.interactionLayout?.rebase();
+      });
     }
     return held.length ? () => held.forEach(restore => restore()) : null;
   }

@@ -2,6 +2,7 @@ import { timingCall } from './action-timing.mjs';
 import { InlineComposer } from './inline-composer.mjs';
 import { revealCardReply } from './compose-bar.mjs';
 import { holdsWriting } from './editor.mjs';
+import { showDossierUndo } from './dossier-undo-notice.mjs';
 import { uploadWork, currentImages, imageBarrier } from './upload-state.mjs';
 
 const keepsReply = editor => holdsWriting(editor.draft) || uploadWork(editor) || editor.submissions?.length;
@@ -138,8 +139,8 @@ export class CardReplies {
             event.preventDefault(); event.stopPropagation(); this.close(id).catch(error => ui.notice(error));
           });
           const close = root.ownerDocument.createElement('button'); close.type = 'button'; close.className = 'card-reply-close';
-          close.textContent = '×'; close.title = 'Close, keeping the writing'; close.setAttribute('aria-label', 'Close reply, keeping the writing');
-          close.onclick = () => this.close(id).catch(error => ui.notice(error)); root.append(close);
+          close.textContent = '×'; close.title = 'Close and clear the reply'; close.setAttribute('aria-label', close.title);
+          close.onclick = () => this.clear(id).catch(error => ui.notice(error)); root.append(close);
           ui.$('taller-field').classList.add('reply-height');
           ui.bar.setTall(false);
           ui.field.placeholder = 'Write a reply…'; ui.$('writing-to').hidden = true;
@@ -204,6 +205,31 @@ export class CardReplies {
     const current = () => this.rows.get(id) === row && row.ui.opening === opening && !this.disposed;
     if (!await this.registry.hideCard(row.p, { current }) || !current()) return false;
     return this.hide(id, row, { focus });
+  }
+  async clear(id) {
+    const row = this.rows.get(id);
+    if (!row || row.p.closing) return false;
+    const { p, ui } = row, opening = ui.opening;
+    const current = () => this.rows.get(id) === row && ui.opening === opening && !this.disposed;
+    const undo = await this.registry.clearCardReply(p, { current });
+    if (!undo) return current() && this.close(id);
+    if (current()) {
+      ui.drawEditor();
+      ui.paintRecipients();
+      this.hide(id, row);
+    }
+    const report = error => this.say(error);
+    showDossierUndo(ui.root.ownerDocument, 'Reply cleared', async () => {
+      try {
+        if (this.disposed || !await undo.restore()) return;
+        if (this.rows.get(id) !== row || !row.card.isConnected) return;
+        ui.drawEditor();
+        ui.paintRecipients();
+        if (!this.registry.current && !this.registry.pendingOpen) await this.open(id, row.card, { opener: row.opener });
+      } catch (error) { report(error); }
+      finally { await undo.expire().catch(report); }
+    }, undefined, 'Undo', { duration: 6000, stack: 'card-reply-undo-tray', expired: () => undo.expire().catch(report) });
+    return true;
   }
   hide(id, row, { focus = true } = {}) {
     row.p.hidden = true;
