@@ -100,7 +100,35 @@ try {
       await menuEntry.click();
       await dialog.getByText(later, { exact: true }).waitFor();
       assert.equal(await dialog.getByText(words, { exact: true }).count(), 0);
-      console.log(name + ' passed attachment labels, Clear, Undo, expiry, menu, and later history');
+
+      const clearOperations = [];
+      await page.route('**/api/command', async route => {
+        const command = route.request().postDataJSON();
+        if (command?.kind !== 'reply_draft_history.clear') { await route.continue(); return; }
+        clearOperations.push(command.operation_id);
+        if (clearOperations.length > 1) { await route.continue(); return; }
+        const response = await route.fetch();
+        assert.equal((await response.json()).status, 'committed');
+        await route.abort('failed');
+      });
+      await clear.click();
+      await dialog.getByRole('status').waitFor();
+      await page.waitForFunction(() => !document.querySelector('#review-clear-history').disabled);
+      assert.equal(clearOperations.length, 1);
+      assert.deepEqual(await history(), []);
+      await dialog.getByRole('button', { name: 'Close comparison' }).click();
+      const newest = 'Draft replaced after a lost Clear receipt on ' + name;
+      await seedHistory(scope, name + '-after-lost-clear', newest);
+      await menu.click();
+      await menuEntry.click();
+      await dialog.getByText(newest, { exact: true }).waitFor();
+      assert.deepEqual(clearOperations, [clearOperations[0], clearOperations[0]]);
+      await clear.click();
+      await dialog.getByRole('status').filter({ hasText: 'Draft history cleared' }).waitFor();
+      assert.equal(clearOperations.length, 3);
+      assert.notEqual(clearOperations[2], clearOperations[0]);
+      assert.deepEqual(await history(), []);
+      console.log(name + ' passed attachment labels, Clear, Undo, expiry, later history, and a lost Clear receipt');
     } finally {
       await browser.close();
     }
