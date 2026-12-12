@@ -196,6 +196,12 @@ for (const [device, width, height] of [
     await press(feed);
     await reveal(human);
     await press(human);
+    if (width < 900) {
+      const design = sheet.locator('#inline-design');
+      assert.equal(await design.getAttribute('aria-pressed'), 'false', 'writing moved from Feed starts plain');
+      await press(design);
+      await sheet.locator('#inline-design-options').waitFor();
+    }
     await press(who);
     await press(choose('ask'));
     const checkStackedDesign = async () => {
