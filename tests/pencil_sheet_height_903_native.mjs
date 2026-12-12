@@ -56,21 +56,25 @@ try {
   for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
     const context = await browser.newContext({ viewport: { width, height: width === 390 ? 844 : 900 },
       hasTouch: width === 390, colorScheme: theme, reducedMotion: theme === 'dark' ? 'reduce' : 'no-preference' });
+    // Each case needs its own server-side draft.
+    const topic = `t-height-${runs.length}`;
     const run = { width, theme, errors: [], cycles: [] };
     runs.push(run);
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       page.on('pageerror', error => run.errors.push(error.message));
-      await page.addInitScript(() => {
+      await page.addInitScript(preference => {
+        // Start with Design off so the shorter Dossier has room to grow.
+        localStorage.setItem(preference, 'false');
         window.sheetGrowth = [];
         const animate = Element.prototype.animate;
         Element.prototype.animate = function (frames, options) {
           if (this.id === 'new-message-sheet' && frames?.height) window.sheetGrowth.push(options);
           return animate.call(this, frames, options);
         };
-      });
-      await page.goto(origin + '/?topic=t1');
+      }, 'theseus-design-topic-preference:' + JSON.stringify([facts.instance_id, 'fixture-person', topic]));
+      await page.goto(origin + '/?topic=' + topic);
       await page.locator('body[data-ready=true]').waitFor();
       run.served = await verifyPencilBuild(page, build);
       const open = page.locator('#new-message');
