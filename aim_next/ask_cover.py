@@ -40,6 +40,40 @@ def is_closed_as_stale(db, ask_id, member):
 
 
 class AskCover:
+    def _done_aside_for_acknowledgement(self, db, asker, parent, topic):
+        """Find a Mark done archive the original asker can acknowledge without returning it."""
+        if parent["reply_to"] is None:
+            return None
+        reader = parent["author_id"]
+        link = db.execute(
+            "SELECT q.root_id FROM ask_cover_links q JOIN messages ask ON ask.id=q.ask_id "
+            "WHERE q.ask_id=? AND q.actor_id=? AND ask.author_id=? AND q.active=0 "
+            "AND json_extract(q.value,'$.choice.reply_id')=?",
+            (parent["reply_to"], reader, asker, parent["id"])).fetchone()
+        if link is None:
+            return None
+        root = link["root_id"]
+        aside = self._act_value(db, root, "aside", reader)
+        if (not aside or aside["through"] is None
+                or aside.get("done") != {"ask_id": parent["reply_to"], "reply_id": parent["id"]}
+                or (self._act_value(db, root, "trash", reader) or {}).get("trashed")):
+            return None
+        roots = StackRoots(db, reader)
+        try:
+            if roots.root(parent["id"]) != root:
+                return None
+            message, _ = self._acted_message(db, reader, {"message_id": root})
+        except Refusal as error:
+            if error.code in ("STACK_CHANGED", "FORBIDDEN"):
+                return None
+            raise
+        from .dossier_feed import _archived
+        # A directed reply or a new Ask may already have returned the dossier
+        # without replacing the stored aside. An acknowledgement must leave it open.
+        if not _archived(db, reader, topic["id"], root, aside["through"], {"roots": roots, "human_reader": True}):
+            return None
+        return message, aside
+
     def _command_message_choose(self, db, actor, envelope):
         args = envelope["args"]
         if set(args) != {"ordinal"} or type(args["ordinal"]) is not int or args["ordinal"] < 0:
