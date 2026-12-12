@@ -1,5 +1,6 @@
 import { dossierExchangeRows } from './dossier-exchange-rows.mjs';
 import { animateRecordFolds, captureRecordFolds, recordFoldAnchor, recordToggle } from './fold-motion.mjs';
+import { holdInteraction, interactionTarget } from './interaction-anchor.mjs';
 import { foldReadOnArrival } from './stack-order.mjs';
 
 function placeRows(host, rows, fixed) {
@@ -115,9 +116,11 @@ export class DossierWindowRecord {
     const selection = this.doc.getSelection?.();
     const ranges = selection && !selection.isCollapsed
       ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
+    const interaction = interactionTarget(this.body);
     const inUse = item => {
       const entry = entries.get(item.id);
       return this.writing(item.id) || entry.contains(this.doc.activeElement) ||
+        Boolean(interaction && entry.contains(interaction.node)) ||
         ranges.some(range => range.intersectsNode(entry));
     };
     const held = item => item.yours?.note === true || item.acts?.starred === true || inUse(item);
@@ -134,10 +137,12 @@ export class DossierWindowRecord {
     const folding = new Set([...this.ids].filter(id => !prior.has(id)));
     if (folding.size) this.finish?.();
     const open = !this.record.hidden;
-    const before = folding.size || (open && (next || this.groupingPending))
+    const restore = holdInteraction(this.body, interaction);
+    const before = !restore && (folding.size || (open && (next || this.groupingPending)))
       ? this.snapshot(cards.map(({ entry }) => entry), open) : null;
     placeRows(this.stream, rows.filter(({ item }) => !this.ids.has(item.id)).map(({ entry }) => entry));
     this.paintRecord(this.ids.size ? windowExchangeItems(items, this.ids) : [], entries, inUse);
+    restore?.();
     if (!before) return;
     if (open) {
       const anchor = recordFoldAnchor(before);
