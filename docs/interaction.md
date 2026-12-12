@@ -200,6 +200,12 @@ selects1. The rail menu uses the same choice writer.
   A cancelled press does not close them. These rules also hold while an add
   is out or refused; a late answer never opens the controls again. A reader
   who cannot change the Team sees no Add or Done. (item 643)
+  Right-click, a held touch, the Context Menu key or Shift+F10 opens the
+  pill's action menu. Ask and Tell address the pencil sheet. An agent's menu
+  can jump to its oldest waiting question, open its page or card, or show it
+  in Agents. The dashed visitor pill offers Add to topic to managers. A
+  manager can remove another participant and has six seconds to Undo. Escape
+  or an outside press dismisses the menu and returns focus to its pill.
 - **A Notebook page** opens in that sheet, over the feed, from wherever it is
   listed or linked as it stands; ✕, Escape (a second one while a card is
   written) or a press outside closes it, keeping a card half written, and puts

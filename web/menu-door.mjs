@@ -76,6 +76,10 @@ export function menuDoor(root, locate, open, {
   root.addEventListener('pointermove', event => { if (hold && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > 8) cancel(); });
   root.addEventListener('pointerup', cancel, true);
   for (const kind of ['pointercancel', 'scroll']) root.addEventListener(kind, () => { cancel(); secondary = null; }, true);
+  root.addEventListener('mousedown', event => {
+    // The compatibility mouse press after a hold must leave focus in the menu.
+    if (suppress?.contains(event.target)) event.preventDefault();
+  }, true);
   root.addEventListener('click', event => {
     // WebKit can emit a primary click after the contextmenu from this mouse press.
     const trailing = followsContext(secondary?.row, event);

@@ -4604,12 +4604,12 @@ const topicTeamNames = new Map(), topicTeamBadges = new Map();
 function topicTeamName(person, label, visiting) {
   // Topic participants can belong to another outcome. Use the members the
   // page already reads for addressing before offering a Team destination.
-  if (!outcomeMembers) return null;
   const id = person.actor_id, agent = person.kind === 'agent';
-  const onTeam = outcomeMembers.some(member => member.actor_id === id);
   const onHeader = desktopTopicBar?.active;
+  if (!outcomeMembers && !onHeader) return null;
+  const onTeam = outcomeMembers?.some(member => member.actor_id === id) ?? false;
   const mayAddress = onHeader && id !== bootstrap.actor && person.enabled !== false;
-  if (!onTeam && !agent && !mayAddress) return participantName(person, label);
+  if (!onHeader && !onTeam && !agent) return participantName(person, label);
   let name = topicTeamNames.get(id);
   if (!name) {
     name = node('button', label, 'pill-name');
@@ -4618,12 +4618,17 @@ function topicTeamName(person, label, visiting) {
   }
   if (onTeam) name.dataset.topicTeam = id;
   else delete name.dataset.topicTeam;
+  name.toggleAttribute('data-topic-pill-menu', onHeader);
+  name.pillMenuPerson = { person, label, visiting, onTeam };
+  if (onHeader) name.setAttribute('aria-keyshortcuts', 'ContextMenu Shift+F10');
+  else name.removeAttribute('aria-keyshortcuts');
   if (name.textContent !== label) name.textContent = label;
   const addresses = () => mayAddress && !topicAgents;
   const agentsHeader = () => onHeader && topicAgents && !person.seat_ended;
   const opensAgent = () => agentsHeader() && (topicAgents.page?.answer
     ? topicAgents.page.answer.items.some(member => member.actor_id === id) : onTeam);
   name.actionTip = () => {
+    if (!outcomeMembers) return '';
     if (addresses()) return `${agent ? 'Ask' : 'Tell'} ${label}`;
     if (agent) return opensAgent() ? `Open ${label}'s page` : `Open ${label} in Agents`;
     return onTeam ? '' : `Change ${label}'s color`;
@@ -4633,9 +4638,10 @@ function topicTeamName(person, label, visiting) {
     if (agent && onTeam) paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
     else if (!agent && !onTeam && !addresses()) name.setAttribute('aria-haspopup', 'dialog');
     else name.removeAttribute('aria-haspopup');
+    if (onHeader) name.setAttribute('aria-haspopup', 'menu');
   };
   name.onclick = event => {
-    if (!topic || retired || event.defaultPrevented || event.button !== 0 ||
+    if (!outcomeMembers || !topic || retired || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     const fromMore = desktopTopicBar?.popup?.contains(name);
     const opener = fromMore ? desktopTopicBar.more : name;
@@ -4653,7 +4659,7 @@ function topicTeamName(person, label, visiting) {
   if (agent) {
     name.dataset.topicAgent = id;
     name.toggleAttribute('data-visiting', visiting);
-    name.oncontextmenu = event => {
+    name.oncontextmenu = onHeader ? null : event => {
       event.preventDefault();
       if (onTeam) run(() => showTopicAgents({ member: id, opener: name, setup: true }));
       else run(() => pickColor(id, name, name, person.kind));
@@ -4665,17 +4671,78 @@ function topicTeamName(person, label, visiting) {
     } else if (!topicTeamBadges.has(id)) {
       const badge = node('button', '', 'pill-wait-count');
       badge.type = 'button';
-      badge.onclick = () => run(() => {
-        const target = topicAgentWaiting(id)?.first_message_id;
-        if (!target || !closeTopicAgents(false)) return;
-        return landOnMessage(target, { question: true, exact: true });
-      });
+      badge.onclick = () => run(() => jumpTopicAgentQuestion(id));
       topicTeamBadges.set(id, badge);
     }
   }
   name.refreshAction();
   return name;
 }
+
+function jumpTopicAgentQuestion(id) {
+  const target = topicAgentWaiting(id)?.first_message_id;
+  if (target && closeTopicAgents(false)) return landOnMessage(target, { question: true, exact: true });
+}
+
+function openTopicPillMenu(name) {
+  const panel = participantsPanel, bar = desktopTopicBar;
+  const { person, label, visiting, onTeam } = name.pillMenuPerson;
+  const id = person.actor_id, agent = person.kind === 'agent';
+  const current = () => name.isConnected && participantsPanel === panel && bar.active && panel.topicAdd.current();
+  if (!current()) return;
+  const fromMore = bar.popup?.contains(name);
+  const opener = fromMore ? bar.more : name;
+  const go = act => () => run(() => {
+    if (!current()) return;
+    if (fromMore) bar.closeMore(true);
+    return act();
+  });
+  const address = intent => go(() => {
+    if (closeTopicAgents(false)) inline?.popAddressed(id, intent, opener);
+  });
+  const items = [];
+  if (id !== bootstrap.actor && person.enabled !== false && !person.seat_ended) {
+    items.push({ label: `Ask ${label}…`, glyph: 'waits', act: address('ask') },
+      { label: `Tell ${label}…`, glyph: 'draft', act: address('tell') });
+  }
+  if (agent && !person.seat_ended) {
+    if (!visiting && name.dataset.agentWaiting) {
+      items.push({ label: `Go to its question for you (${name.dataset.agentWaiting})`, glyph: 'waits',
+        act: go(() => jumpTopicAgentQuestion(id)) });
+    }
+    if (onTeam) {
+      items.push({ label: 'Open its page', glyph: 'openpage',
+        act: go(() => showTopicAgents({ member: id, opener, returnToAgents: Boolean(topicAgents) })) });
+    }
+    if (!visiting) {
+      if (agentHasWindowCard(id)) items.push({ label: 'Open its card in a window', glyph: 'layout',
+        act: go(() => { if (closeTopicAgents(false)) openWindowAgentCard(id, () => opener); }) });
+      items.push({ label: 'Show in Agents', glyph: 'agents',
+        act: go(() => showTopicAgents({ gridMember: id, opener })) });
+    }
+  }
+  if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy', act: () => {
+    if (current()) return copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED));
+  } });
+  if (panel.manage && id !== bootstrap.actor) {
+    const settled = () => {
+      const fallback = name.getClientRects().length ? name : bar.more?.getClientRects().length ? bar.more : bar.feedTab;
+      fallback?.focus({ preventScroll: true });
+    };
+    items.push(visiting ? {
+      label: 'Add to topic', glyph: 'person-add',
+      act: go(() => panel.changeTopic(person, true, { settled })),
+    } : {
+      label: 'Remove from topic', glyph: 'drop', separator: true,
+      act: go(() => {
+        settled();
+        return panel.changeTopic(person, false, { settled, undo: { duration: 6000, words: `Removed ${label} from this topic` } });
+      }),
+    });
+  }
+  return openMessageMenu({ anchor: name, items, label: 'People pill actions', fit: true, requirePress: true, restoreOnOutside: true });
+}
+
 function refreshTopicPillActions() {
   // Switching tabs changes the buttons' actions while keeping the fitted row.
   for (const name of topicTeamNames.values()) name.refreshAction();
@@ -8631,6 +8698,7 @@ async function initialize() {
   desktopTopicBar = new TopicHeaderBar({
     header: $('topic-title').closest('.topic-header'), title: $('topic-title'), people: $('topic-people'), team: teamLink,
     reader: bootstrap.actor,
+    pillMenu: openTopicPillMenu,
     feed: () => {
       const opener = topicAgents?.opener;
       if (opener?.isConnected && opener !== teamLink) closeTopicAgents();
@@ -10868,7 +10936,7 @@ function readTopicAgentCard(name, args, options) {
 
 function openWindowAgentCard(actor, anchor) {
   const topicId = topic?.id, workspace = topic?.workspace_id, access = listAccessEpoch;
-  if (windowAgentCard && windowAgentCard.anchor() === anchor()) {
+  if (windowAgentCard && windowAgentCard.agent === actor && windowAgentCard.anchor() === anchor()) {
     windowAgentCard.close(true);
     return;
   }

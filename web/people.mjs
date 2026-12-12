@@ -631,7 +631,7 @@ export class PeoplePanel {
 
   // Both topic add surfaces submit through this action. A receipt bridges
   // the gap before the next topic read, and that read resumes ownership.
-  async changeTopic(person, present, { settled = () => {}, undo = true, dialog = null, refused = null } = {}) {
+  async changeTopic(person, present, { settled = () => {}, undo = {}, dialog = null, refused = null } = {}) {
     const id = person && actorId(person);
     if (!id || !this.topicAdd || !this.manage || this.busy || this.topicAdd.current?.() === false) return false;
     if (this.presentPeople().some(person => person.actor_id === id) === present) return false;
@@ -645,7 +645,7 @@ export class PeoplePanel {
       applied = true;
       this.topicChanges.set(id, { person: changing, present, version });
       if (present) this.topicArrivals.add(id);
-      if (undo) this.showTopicUndo(changing, present, dialog);
+      if (undo) this.showTopicUndo(changing, present, dialog, undo);
       this.topicAdd.arrived?.(id, present);
     }, settled, refused);
     this.topicAdd.changed?.();
@@ -663,8 +663,8 @@ export class PeoplePanel {
     this.topicUndo = null;
   }
 
-  showTopicUndo(person, present, dialog) {
-    const undo = { person, present, dialog, deadline: Date.now() + 5000 };
+  showTopicUndo(person, present, dialog, { duration = 5000, words } = {}) {
+    const undo = { person, present, dialog, words, deadline: Date.now() + duration };
     if (this.requestedTopicUndo) this.requestedTopicUndo.next = undo;
     else this.paintTopicUndo(undo);
   }
@@ -675,7 +675,7 @@ export class PeoplePanel {
     if (remaining <= 0) return;
     const { person, present } = undo;
     const label = this.choiceName(person, [...this.people, ...this.candidates()]);
-    const words = element('span', { textContent: present ? `Added ${label}` : `Removed ${label}` });
+    const words = element('span', { textContent: undo.words ?? (present ? `Added ${label}` : `Removed ${label}`) });
     words.setAttribute('role', 'status');
     const button = element('button', { type: 'button', textContent: 'Undo' });
     button.onclick = () => {
