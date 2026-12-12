@@ -9099,6 +9099,7 @@ async function initialize() {
       if (card.dataset?.designed) paintFeedDesign(card, item);
     },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
+  cardScroll.watchCovers(document);
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
   // copies; a cut-off card's whole message, read from its source (lighting it
