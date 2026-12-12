@@ -165,7 +165,7 @@ class VisibleWaitDossiers:
         return self.visible[root]
 
 
-def _topic_root_rows(db, actor, topic, tag=None, member=None):
+def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None):
     # An effective parent can be a joined message or a reply target. A cross-topic,
     # invisible or unsent parent ends the walk, just as StackRoots.root does.
     parent_visible = VISIBLE.replace("m.", "parent.")
@@ -178,6 +178,11 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
         source = "messages m INDEXED BY public_actor_writing"
         narrowed = " AND m.author_id=:member AND m.private_to IS NULL"
         params["member"] = member
+    if recipient is not None:
+        source = "message_addressees addressed CROSS JOIN messages m ON m.seq=addressed.seq"
+        narrowed = (" AND addressed.topic_id=:topic AND addressed.actor_id=:recipient"
+                    " AND m.author_id=:actor AND m.reply_to IS NULL")
+        params["recipient"] = recipient
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
         " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
@@ -194,12 +199,21 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None):
         " ORDER BY rank DESC,tie DESC,m.seq DESC", params)
 
 
-def public_open_roots(db, actor, topic, member):
-    """The named author's public roots that remain open for this reader."""
+def _open_roots(db, actor, topic, rows):
     context = {}
-    return [row for row in _topic_root_rows(db, actor, topic, member=member)
+    return [row for row in rows
             if not _archived(db, actor, topic["id"], row["id"],
                              json.loads(row["aside"])[0] if row["aside"] is not None else None, context)]
+
+
+def public_open_roots(db, actor, topic, member):
+    """The named author's public roots that remain open for this reader."""
+    return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, member=member))
+
+
+def addressed_open_roots(db, actor, topic, recipient):
+    """The reader's own open, top-level messages addressed to one recipient."""
+    return _open_roots(db, actor, topic, _topic_root_rows(db, actor, topic, recipient=recipient))
 
 
 def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None, *, include_kept=False, context=None,

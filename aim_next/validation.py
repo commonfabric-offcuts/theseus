@@ -483,7 +483,10 @@ def _view_arguments(name, args):
             if not isinstance(cursor, dict):
                 raise Refusal("INVALID_ARGUMENT", "Invalid pipeline event cursor")
         elif name == "workspace_team_agent_dossiers":
-            priorities = (0, 1, 2) if args.get("wait_cards") and args.get("section") == "waiting" else (0, 1)
+            section = args.get("section")
+            priorities = (0,) if section == "with_you" else (0, 1)
+            if section == "waiting" and args.get("wait_cards"):
+                priorities = (0, 1, 2)
             if args.get("section") not in ("written_topics", "joined_topics") and (
                     not isinstance(cursor, list) or len(cursor) != 2
                     or any(type(part) is not int for part in cursor) or cursor[0] not in priorities
