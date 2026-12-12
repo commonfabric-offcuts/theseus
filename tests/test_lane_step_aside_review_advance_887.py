@@ -365,6 +365,231 @@ class BlockedLaneStepAsideCase(QueueWakeFixture):
         self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
         self.assertEqual(returned["builder_wake"]["item"], self.next)
 
+    def _update_topic(self, topic_id, args, *, actor="owner"):
+        version = self.store.view(actor, "topic", {"topic_id": topic_id})["topic"]["version"]
+        return self.committed(self.command("topic.update", args, {"topic_id": topic_id},
+                                           {"topic_revision": version}, actor=actor))
+
+    def test_archiving_blocked_piece_topic_keeps_lane_free_and_unarchiving_preserves_active_next_piece(self):
+        ready = self.add_next("Eligible item after archive")
+        following = self.add_next("Third item behind active second")
+        source = self.topic("after-archive-next", BUILDER)
+        self.clear(BUILDER)
+
+        ask_id = self.holding_ask(self.original, to=("owner",), topic="first-build")
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        # Archiving the blocked piece's own topic keeps the lane free for Next and does not record a return wake.
+        self.now += 10
+        self._update_topic("first-build", {"archived": True})
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+        with sqlite3.connect(self.path) as db:
+            self.assertIsNone(queue_wake._record(db, piece_freeze.RETURN_OFFER + BUILDER))
+
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["kind"], "handoff")
+        self.assertEqual(claim["builder_wake"]["reason"], "blocked")
+        self.assertEqual(claim["builder_wake"]["next_item"]["number"], ready)
+        self.hand(claim, "archived-next-turn")
+
+        next_piece = self.committed(self.start(ready, BUILDER, "after-archive-next",
+                                               actor=BUILDER, source=source, take=True))["piece_id"]
+        self.end("archived-next-turn")
+        busy = self.start(following, BUILDER, "after-archive-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(busy["error"]["code"], "LANE_BUSY")
+        self.assertIn(next_piece, busy["error"]["message"])
+
+        # Unarchiving first-build while next_piece is building preserves next_piece on the lane.
+        self.now += 10
+        self._update_topic("first-build", {"archived": False})
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+        self.assertEqual(self.claims(), [])
+        still_busy = self.start(following, BUILDER, "after-archive-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(still_busy["error"]["code"], "LANE_BUSY")
+        self.assertIn(next_piece, still_busy["error"]["message"])
+
+        # Answering the ask after unarchiving still preserves next_piece until next_piece leaves Build.
+        self.now += 10
+        self.committed(self.command("message.post", {
+            "body": "Decision settled.", "intent": "tell", "addressees": [BUILDER], "reply_to": ask_id,
+        }, {"topic_id": "first-build"}, actor="owner"))
+        self.assertIsNone(self.handoff_record(self.original))
+        self.clear(BUILDER)
+        self.assertEqual(self.claims(), [])
+        still_second = self.start(following, BUILDER, "after-archive-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(still_second["error"]["code"], "LANE_BUSY")
+        self.assertIn(next_piece, still_second["error"]["message"])
+
+        self.now += 10
+        self.review(next_piece)
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+
+    def test_unarchiving_topic_whose_blocker_cleared_while_archived_preserves_active_second_piece(self):
+        prereq = self.add_item("Prerequisite shipped while archived", section="now")
+        ready = self.add_next("Second item while archived")
+        following = self.add_next("Third item")
+        source = self.topic("needs-archived-next", BUILDER)
+        self.clear(BUILDER)
+
+        self.edit_needs(self.next, [prereq])
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        self.now += 10
+        self._update_topic("first-build", {"archived": True})
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["next_item"]["number"], ready)
+        self.hand(claim, "needs-archived-turn")
+        next_piece = self.committed(self.start(ready, BUILDER, "needs-archived-next",
+                                               actor=BUILDER, source=source, take=True))["piece_id"]
+        self.end("needs-archived-turn")
+
+        # Ship prereq while first-build is archived: no premature return offer while archived.
+        self.now += 10
+        self.record(prereq, release=1)
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+        self.assertEqual(self.claims(), [])
+
+        # Unarchiving first-build syncs via pipeline_pieces.topic_id, clears blocked handoff,
+        # and keeps next_piece as the active lane until next_piece leaves Build.
+        self.now += 10
+        self._update_topic("first-build", {"archived": False})
+        self.assertIsNone(self.handoff_record(self.original))
+        self.assertEqual(self.claims(), [])
+        busy = self.start(following, BUILDER, "needs-archived-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(busy["error"]["code"], "LANE_BUSY")
+        self.assertIn(next_piece, busy["error"]["message"])
+
+        self.now += 10
+        self.review(next_piece)
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+
+    def test_marking_blocked_piece_topic_done_keeps_lane_free_and_reopening_preserves_active_piece(self):
+        ready = self.add_next("Eligible item after done")
+        following = self.add_next("Third item after done")
+        source = self.topic("after-done-next", BUILDER)
+        self.clear(BUILDER)
+
+        self.holding_ask(self.original, to=("owner",), topic="first-build")
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        self.now += 10
+        self._update_topic("first-build", {"state": "done"})
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+        claim, = self.claims()
+        self.assertEqual(claim["builder_wake"]["next_item"]["number"], ready)
+        self.hand(claim, "done-next-turn")
+        next_piece = self.committed(self.start(ready, BUILDER, "after-done-next",
+                                               actor=BUILDER, source=source, take=True))["piece_id"]
+        self.end("done-next-turn")
+
+        self.now += 10
+        self._update_topic("first-build", {"state": "active"})
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+        self.assertEqual(self.claims(), [])
+        busy = self.start(following, BUILDER, "after-done-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(busy["error"]["code"], "LANE_BUSY")
+        self.assertIn(next_piece, busy["error"]["message"])
+
+    def test_archiving_external_holding_ask_topic_still_unblocks_active_build_piece(self):
+        self.topic("external-ask", BUILDER)
+        ready = self.add_next("Cannot take after external archive unblocks")
+        source = self.topic("external-next", BUILDER)
+        self.clear(BUILDER)
+
+        self.holding_ask(self.original, to=("owner",), topic="external-ask")
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        self.now += 10
+        self._update_topic("external-ask", {"archived": True})
+        self.assertIsNone(self.handoff_record(self.original))
+        busy = self.start(ready, BUILDER, "external-next", actor=BUILDER, source=source, take=True)
+        self.assertEqual(busy["error"]["code"], "LANE_BUSY")
+        self.assertIn(self.original, busy["error"]["message"])
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+
+    def test_reblocking_returned_earlier_piece_after_newer_piece_froze_emits_fresh_offer(self):
+        ready = self.add_next("Second item")
+        third = self.add_next("Third item after reblock")
+        source = self.topic("reblock-after-freeze", BUILDER)
+        self.clear(BUILDER)
+
+        ask1 = self.holding_ask(self.original, to=("owner",), body="First blocker?")
+        claim1, = self.claims()
+        self.hand(claim1, "take-second-turn")
+        next_piece = self.committed(self.start(ready, BUILDER, "reblock-after-freeze",
+                                               actor=BUILDER, source=source, take=True))["piece_id"]
+        self.end("take-second-turn")
+
+        # Freeze second piece (entry=2) and deliver its Next offer for third without taking third.
+        self.now += 10
+        self.freeze(next_piece)
+        claim2, = self.claims()
+        self.assertEqual(claim2["builder_wake"]["kind"], "handoff")
+        self.assertEqual(claim2["builder_wake"]["next_item"]["number"], third)
+        self.hand(claim2, "freeze-offer-turn")
+        self.end("freeze-offer-turn")
+        self.assertEqual(self.claims(), [])
+
+        # Unblock original piece (entry=1), resume it, then hit a second blocker on original piece.
+        self.now += 10
+        self.committed(self.command("message.post", {
+            "body": "Answered first blocker.", "intent": "tell", "addressees": [BUILDER], "reply_to": ask1,
+        }, {"topic_id": "first-build"}, actor="owner"))
+        self.clear(BUILDER)
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.hand(returned, "resume-original-turn")
+        self.end("resume-original-turn")
+
+        self.now += 10
+        self.holding_ask(self.original, to=("owner",), body="Second blocker after resume?")
+        fresh, = self.claims()
+        self.assertEqual(fresh["builder_wake"]["kind"], "handoff")
+        self.assertEqual(fresh["builder_wake"]["reason"], "blocked")
+        self.assertEqual(fresh["builder_wake"]["next_item"]["number"], third)
+
+    def test_reopening_done_topic_by_message_syncs_unblock_and_future_reblock(self):
+        prereq = self.add_item("Prereq shipped while done", section="now")
+        ready = self.add_next("Eligible item after reblock")
+        self.clear(BUILDER)
+
+        self.edit_needs(self.next, [prereq])
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        # Mark topic done, ship prereq while done, then reopen topic via a regular message post.
+        self.now += 10
+        self._update_topic("first-build", {"state": "done"})
+        self.now += 10
+        self.record(prereq, release=1)
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+
+        self.now += 10
+        self.committed(self.command("message.post", {
+            "body": "Reopening build topic.", "intent": "tell", "addressees": [BUILDER],
+        }, {"topic_id": "first-build"}, actor="owner"))
+        self.assertIsNone(self.handoff_record(self.original))
+        self.clear(BUILDER)
+        returned, = self.claims()
+        self.assertEqual(returned["builder_wake"]["reason"], "unblocked")
+        self.assertEqual(returned["builder_wake"]["item"], self.next)
+        self.hand(returned, "reopened-return-turn")
+        self.end("reopened-return-turn")
+
+        # Subsequent blocking Ask on the reopened piece must emit a fresh blocked handoff offer.
+        self.now += 10
+        self.holding_ask(self.original, to=("owner",), body="New blocker after message reopen?")
+        self.assertEqual(self.handoff_record(self.original)["reason"], "blocked")
+        fresh, = self.claims()
+        self.assertEqual(fresh["builder_wake"]["kind"], "handoff")
+        self.assertEqual(fresh["builder_wake"]["reason"], "blocked")
+        self.assertEqual(fresh["builder_wake"]["next_item"]["number"], ready)
+
 
 class ReviewVerdictAdvanceCase(PipelineCase):
     def setUp(self):

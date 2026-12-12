@@ -515,7 +515,9 @@ class PieceClock:
         row = db.execute(
             "SELECT p.id,e.seq FROM pipeline_pieces p "
             "JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.piece_id=p.id "
-            "WHERE p.id=? AND p.workspace_id=? AND p.kind='piece' AND e.stage_id='build' AND e.left_ms IS NULL",
+            "JOIN topics t ON t.id=p.topic_id "
+            "WHERE p.id=? AND p.workspace_id=? AND p.kind='piece' AND e.stage_id='build' AND e.left_ms IS NULL "
+            "AND t.archived=0 AND t.state<>'done'",
             (piece_id, workspace_id)).fetchone()
         if row is None:
             return
@@ -536,13 +538,14 @@ class PieceClock:
             seq = self._next_blocked_handoff_seq(db)
             _save(db, handoff_key, {"entry": row["seq"], "at_ms": at_ms, "lane": lane, "reason": "blocked", "seq": seq})
             self._clear_return_offer(db, lane, piece_id)
-            offer_key = HANDOFF_OFFER + lane
-            pending = _record(db, offer_key) or {}
-            pending[workspace_id] = {
-                "piece": piece_id, "entry": row["seq"], "at_ms": at_ms,
-                "reason": "blocked", "event": f"blocked-{row['seq']}-{seq}",
-            }
-            _save(db, offer_key, pending)
+            if self._build_lane_piece(db, workspace_id, lane) is None:
+                offer_key = HANDOFF_OFFER + lane
+                pending = _record(db, offer_key) or {}
+                pending[workspace_id] = {
+                    "piece": piece_id, "entry": row["seq"], "at_ms": at_ms,
+                    "reason": "blocked", "event": f"blocked-{row['seq']}-{seq}",
+                }
+                _save(db, offer_key, pending)
         elif same_entry and previous.get("reason") == "blocked":
             db.execute("DELETE FROM metadata WHERE key=?", (handoff_key,))
             self._clear_blocked_handoff_offer(db, lane, workspace_id, piece_id, row["seq"])
@@ -559,10 +562,13 @@ class PieceClock:
             self._sync_build_lane_handoff(db, row["workspace_id"], row["ref"], now=now)
 
     def _sync_blocked_pieces_in_topic(self, db, topic_id, now=None):
-        rows = db.execute("SELECT DISTINCT workspace_id,ref FROM message_blocks WHERE topic_id=? AND kind='piece'",
-                          (topic_id,)).fetchall()
+        rows = db.execute(
+            "SELECT workspace_id,ref AS piece_id FROM message_blocks WHERE topic_id=? AND kind='piece' "
+            "UNION "
+            "SELECT workspace_id,id AS piece_id FROM pipeline_pieces WHERE topic_id=? AND kind='piece'",
+            (topic_id, topic_id)).fetchall()
         for row in rows:
-            self._sync_build_lane_handoff(db, row["workspace_id"], row["ref"], now=now)
+            self._sync_build_lane_handoff(db, row["workspace_id"], row["piece_id"], now=now)
 
     def _sync_blocked_pieces_in_workspace(self, db, workspace_id, now=None):
         rows = db.execute(
@@ -576,9 +582,11 @@ class PieceClock:
     def _build_lane_piece(self, db, workspace_id, lane):
         rows = db.execute(
             "SELECT p.id FROM pipeline_stage_entries e INDEXED BY open_entries JOIN pipeline_pieces p ON p.id=e.piece_id "
+            "JOIN topics t ON t.id=p.topic_id "
             "JOIN metadata c ON c.key=?||p.id LEFT JOIN metadata h ON h.key=?||p.id "
             "WHERE e.workspace_id=? AND e.stage_id='build' AND e.left_ms IS NULL "
-            "AND p.kind='piece' AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
+            "AND p.kind='piece' AND t.archived=0 AND t.state<>'done' "
+            "AND CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END=? "
             "AND (json_extract(h.value,'$.reason') IS 'blocked' "
             "OR json_extract(h.value,'$.entry') IS NOT e.seq OR json_extract(h.value,'$.lane') IS NOT ?) "
             "ORDER BY e.seq DESC",
