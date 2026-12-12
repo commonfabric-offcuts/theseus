@@ -5,8 +5,15 @@ import { endPeopleSession } from '../web/person-account.mjs';
 
 const topic = 't-' + '1'.repeat(32), message = 'm-' + '2'.repeat(32);
 const turn = async () => { await new Promise(resolve => setImmediate(resolve)); };
+const newPersonChoices = {
+  'theseus-look': 'paper',
+  'theseus-type': 'editorial',
+  'theseus-agent-colors': 'vivid',
+  'theseus-rail-roomy': '0',
+  'theseus-new-person:fixture-alice': '1',
+};
 
-function fixture(mode, request, { hash = '', search = '', assertion, locks = true } = {}) {
+function fixture(mode, request, { hash = '', search = '', assertion, locks = true, choices, storageBlocked = false } = {}) {
   const listeners = new Map(), calls = [], moves = [], credentials = [];
   const nodes = Object.fromEntries(['title', 'lead', 'action', 'error', 'details', 'already', 'return-note', 'expiry']
     .map(name => ['passkey-' + name, { hidden: true, textContent: '', focus() {} }]));
@@ -25,13 +32,21 @@ function fixture(mode, request, { hash = '', search = '', assertion, locks = tru
       const answer = await request(path, value);
       return { ok: !answer.error, async json() { return answer; } };
     } };
+  const saved = new Map(Object.entries(choices ?? {}));
+  if (storageBlocked) Object.defineProperty(win, 'localStorage', { get() { throw new Error('Storage blocked'); } });
+  else if (choices) win.localStorage = {
+    getItem: key => saved.get(key) ?? null,
+    setItem: (key, value) => saved.set(key, String(value)),
+    removeItem: key => saved.delete(key),
+  };
   if (locks) win.navigator.locks = { request: async (key, handle) => handle({ name: key }) };
   for (const kind of ['create', 'get']) win.navigator.credentials[kind] = ({ publicKey }) => {
     credentials.push({ kind, publicKey });
     return assertion ? assertion() : Promise.resolve({ toJSON: () => ({ id: 'fixture-credential' }) });
   };
   mountPasskeyPage(doc, win);
-  return { nodes, button, calls, credentials, moves, events, click: () => listeners.get('click')() };
+  const appearance = () => Object.fromEntries([...saved].filter(([key]) => Object.hasOwn(newPersonChoices, key)));
+  return { nodes, button, calls, credentials, moves, events, appearance, click: () => listeners.get('click')() };
 }
 
 test('accept only a relative topic and optional message', () => {
@@ -60,6 +75,16 @@ test('the challenge is fetched before the tap and the authenticator runs within 
   assert.deepEqual(f.moves, [`/?topic=${topic}&message=${message}`]);
 });
 
+test('ordinary sign-in leaves appearance choices alone', async () => {
+  const choices = { 'theseus-look': 'black' };
+  const f = fixture('sign-in', path => path.endsWith('/options')
+    ? { challenge_ticket: 'offered', options: { challenge: 'AA' } }
+    : { location: '/' }, { choices });
+  await turn();
+  await f.click();
+  assert.deepEqual(f.appearance(), choices);
+});
+
 test('sign-in explains an unavailable account-change lock before sending verification', async () => {
   const f = fixture('sign-in', path => {
     assert.match(path, /\/options$/);
@@ -73,14 +98,17 @@ test('sign-in explains an unavailable account-change lock before sending verific
   assert.ok(f.calls.every(({ path }) => path.endsWith('/options')));
 });
 
+const setupAnswer = path => path === '/api/auth/setup/options' ? {
+  options: { challenge: 'AQ', user: { id: 'Ag' } }, challenge_id: 'setup-challenge', person_name: '<Fixture Alice>', expires_ms: 5e9,
+} : path === '/api/auth/setup/verify' ? { enrolled: true, person_id: 'fixture-alice' }
+  : { options: { challenge: 'Aw' }, challenge_ticket: 'sign-in' };
+
 test('registration uses only the fragment and explicitly prefetches an ordinary sign-in after setup', async () => {
-  const f = fixture('setup', path => path === '/api/auth/setup/options' ? {
-    options: { challenge: 'AQ', user: { id: 'Ag' } }, challenge_id: 'setup-challenge', person_name: '<Fixture Alice>', expires_ms: 5e9,
-  } : path === '/api/auth/setup/verify' ? { enrolled: true } : { options: { challenge: 'Aw' }, challenge_ticket: 'sign-in' },
-  { hash: '#setup-one-time-value', search: '?setup_token=discard-this' });
+  const f = fixture('setup', setupAnswer, { hash: '#setup-one-time-value', search: '?setup_token=discard-this', choices: {} });
   await turn();
   assert.equal(f.nodes['passkey-title'].textContent, 'Make a passkey for <Fixture Alice>');
   assert.equal(f.calls[0].value.setup_token, 'setup-one-time-value');
+  assert.deepEqual(f.appearance(), {});
   const step = f.click();
   assert.equal(f.credentials[0].kind, 'create');
   assert.deepEqual([...f.credentials[0].publicKey.user.id], [2]);
@@ -91,6 +119,27 @@ test('registration uses only the fragment and explicitly prefetches an ordinary 
   assert.equal(f.calls[2].path, '/api/auth/sign-in/options');
   assert.deepEqual(f.calls[2].value, {});
   assert.deepEqual(f.moves, ['/setup']);
+  assert.deepEqual(f.appearance(), newPersonChoices);
+});
+
+test('setup keeps values already saved on this device', async () => {
+  const choices = { 'theseus-look': 'black', 'theseus-type': 'terminal', 'theseus-agent-colors': '', 'theseus-rail-roomy': '1' };
+  const f = fixture('setup', setupAnswer, { hash: '#fixture', choices });
+  await turn();
+  await f.click();
+  assert.deepEqual(f.appearance(), { ...choices, 'theseus-new-person:fixture-alice': '1' });
+});
+
+test('refused verification leaves appearance alone and blocked storage leaves a verified setup usable', async () => {
+  const refused = fixture('setup', path => path === '/api/auth/setup/verify'
+    ? { error: { code: 'PASSKEY_REFUSED' } } : setupAnswer(path), { hash: '#fixture', choices: {} });
+  await turn();
+  await refused.click();
+  assert.deepEqual(refused.appearance(), {});
+  const blocked = fixture('setup', setupAnswer, { hash: '#fixture', storageBlocked: true });
+  await turn();
+  await blocked.click();
+  assert.equal(blocked.nodes['passkey-title'].textContent, 'Your passkey is ready');
 });
 
 test('expired and used setup links present separate approved next steps', async () => {

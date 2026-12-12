@@ -12,7 +12,7 @@ export function caretRevealBy(caret, area, top, maximum) {
 // A textarea exposes its selection offsets but no caret rectangle. Lay out
 // the same text/font/width in an inert, hidden projection. The native producer
 // independently checks the result against actual painted textarea carets.
-function caretRect(field) {
+export function caretRect(field) {
   const doc = field.ownerDocument, view = doc.defaultView, style = view.getComputedStyle(field);
   const mirror = doc.createElement('div'), suffix = doc.createElement('span');
   mirror.setAttribute('aria-hidden', 'true'); mirror.inert = true;

@@ -12,6 +12,7 @@ import { ComposeBar } from './compose-bar.mjs';
 import { holdPlace } from './sheet-holder.mjs';
 import { currentImages, imageBarrier } from './upload-state.mjs';
 import { composerWidth } from './composer-width.mjs';
+import { PencilHeight } from './pencil-height.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
@@ -151,6 +152,12 @@ export class InlineComposer {
     });
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
+    if (this.sheet) this.sheetHeight = new PencilHeight(this.sheet, this.root, height => {
+      this.resetSheetHeight();
+      this.sheetHeight.paint(height);
+      if (height === null) this.bar.fit();
+      this.trackSheetHeight();
+    });
     const headerPencil = !cardReply && !outcome ? document.querySelector('#new-message') : null;
     headerPencil?.addEventListener('click', () => this.pop(undefined, { returnFocus: headerPencil }));
     callbacks.headerNote?.addEventListener('click', () => {
@@ -165,6 +172,8 @@ export class InlineComposer {
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
+      this.sheetHeight.close();
+      this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
@@ -213,7 +222,8 @@ export class InlineComposer {
       if (this.images.key(event) || this.input.writingKey(event) ||
           (!this.cardReply && pencilWritingKey(event, this))) return;
       if (event.key === 'Enter' && (event.metaKey || this.agentDay && event.ctrlKey) && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault(); if (!event.repeat) this.send();
+        event.preventDefault();
+        if (!event.repeat) this.send();
       }
     });
     if (!cardReply) {
@@ -273,11 +283,13 @@ export class InlineComposer {
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
     this.clearAgentSendReceipt?.();
+    this.resetSheetHeight();
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
     this.dossier?.dispose();
     this.designPicker?.dispose();
+    this.sheetHeight?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
   }
   admits(p = this.presentation, editor = this.editor) { return Boolean(!this.disposed && editor && this.callbacks.admits(p, editor)); }
@@ -630,11 +642,44 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
+  resetSheetHeight() {
+    if (!this.sheet) return;
+    this.sheetResize?.disconnect();
+    this.sheetGrowth?.cancel();
+    this.root.style.removeProperty('--pencil-held-height');
+    this.heldSheetHeight = this.drawnSheetHeight = 0;
+  }
+  trackSheetHeight() {
+    const { sheet, root } = this;
+    const view = root.ownerDocument.defaultView;
+    const keep = () => {
+      if (!sheet.open || !this.popped || sheet.classList.contains('notebook-mode')) return;
+      const height = root.getBoundingClientRect().height;
+      if (height <= this.heldSheetHeight) {
+        if (this.sheetGrowth?.playState !== 'running') this.drawnSheetHeight = sheet.getBoundingClientRect().height;
+        return;
+      }
+      const before = this.sheetGrowth?.playState === 'running'
+        ? sheet.getBoundingClientRect().height : this.drawnSheetHeight;
+      this.sheetGrowth?.cancel();
+      this.heldSheetHeight = height;
+      root.style.setProperty('--pencil-held-height', `${height}px`);
+      const after = this.drawnSheetHeight = sheet.getBoundingClientRect().height;
+      if (before && after > before && !view.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        // The composer lays out at the new size while the bottom-anchored dialog grows around it.
+        this.sheetGrowth = sheet.animate({ height: [`${before}px`, `${after}px`] }, { duration: 120, easing: 'ease' });
+      }
+    };
+    this.sheetResize ??= new ResizeObserver(keep);
+    keep();
+    this.sheetResize.observe(root, { box: 'border-box' });
+  }
   pop(kind, { returnFocus = null, sent = null } = {}) {
     if (this.agentDay && !this.agentDay.leave()) return;
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
     if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
+    this.resetSheetHeight();
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
@@ -653,6 +698,7 @@ export class InlineComposer {
     field.focus();
     if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
+    if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
   popFirstMessage(addressees, returnFocus, sent) {
@@ -795,26 +841,33 @@ export class InlineComposer {
   }
   designRecipients(names) {
     const { editor } = this;
-    if (!this.designPicker || !this.admits() || !this.sheet?.open || !this.popped || this.agentDay ||
-        (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' ||
-        choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return [];
-    return names.filter(name => this.kindOf(name) === 'human');
+    if (!this.designPicker || !this.admits() || this.agentDay ||
+        (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' || editor.draft.reply_to ||
+        choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return null;
+    return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
   }
   paintDesign(names, readOnly) {
     const recipients = this.designRecipients(names);
-    if (!recipients.length) {
-      this.designPicker.update(null);
+    if (recipients === null) {
+      this.designPicker?.update(null);
       return;
     }
     const { editor } = this;
+    const toggle = this.$('design');
+    const send = this.$('send');
+    const actions = send.parentElement;
+    if (this.popped && toggle.parentElement !== actions) actions.insertBefore(toggle, send);
+    if (!this.popped && toggle.parentElement === actions) actions.after(toggle);
     const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,
       content_type: image.ready_descriptor?.content_type ?? image.file?.type,
     })).filter(isPictureAttachment);
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
-    this.designPicker.update({ editor, recipients, readOnly, item,
+    this.designPicker.update({ editor, recipients, readOnly, item, inline: !this.popped,
+      hasWriting: holdsWriting(editor.draft) || attachments.length > 0,
       context: { title: messagePreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
+        mentionPeople: this.callbacks.designMentionPeople?.(editor.context.topicId) ?? this.members(editor),
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
   }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.

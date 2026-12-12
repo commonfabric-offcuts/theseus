@@ -707,7 +707,9 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     const a = link.fragment === undefined ? renderLink(doc, text.slice(...inner), link, placeLink)
       : placeLink(coverFragmentControls.get(m.at(start)));
     a.textContent = '';
-    for (const child of words(inner)) a.append(linkLabelRanges ? child : unplaced(child));
+    const mappedLabel = typeof linkLabelRanges === 'function'
+      ? linkLabelRanges(m.pos(inner[0]), m.at(inner[1])) : linkLabelRanges;
+    for (const child of words(inner)) a.append(mappedLabel ? child : unplaced(child));
     return a;
   }
   return { items: held(0, n), draw };
@@ -1046,16 +1048,136 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
 }
 
+function designedRanges(ranges) {
+  const first = start => {
+    let lo = 0, hi = ranges.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ranges[mid][1] <= start) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  };
+  const overlaps = (start, end) => start < end && (ranges[first(start)]?.[0] ?? Infinity) < end;
+  return { first, overlaps };
+}
+
+function designWords(doc, ranges) {
+  const { first, overlaps } = designedRanges(ranges);
+  const edge = (node, end) => {
+    const span = SOURCE.get(node);
+    return span?.words
+      ? end ? span.words.end() : span.words.left
+      : end ? span?.end : span?.start;
+  };
+  const trim = node => {
+    if (!ranges.length) return [node];
+    const span = SOURCE.get(node), words = span?.words;
+    if (node.nodeType === 3 && words) {
+      if (!overlaps(words.pos(0), words.end())) return [node];
+      const parts = [];
+      const keep = (from, to) => {
+        if (to <= from) return;
+        const part = words.slice(from, to);
+        part.left = words.pos(from);
+        parts.push(placed(doc.createTextNode(part.text), { words: part }));
+      };
+      const indexAt = position => {
+        let lo = 0, hi = words.text.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (words.pos(mid) < position) lo = mid + 1; else hi = mid;
+        }
+        return lo;
+      };
+      let from = 0;
+      for (let i = first(words.pos(0)); i < ranges.length && ranges[i][0] < words.end(); i++) {
+        const [start, end] = ranges[i];
+        keep(from, indexAt(start));
+        from = indexAt(end);
+      }
+      keep(from, words.text.length);
+      return parts;
+    }
+    const children = [...node.childNodes];
+    if (!children.length) return [node];
+    const kept = children.flatMap(trim);
+    if (!kept.length) return [];
+    if (kept.length !== children.length || kept.some((child, i) => child !== children[i])) node.replaceChildren(...kept);
+    const start = edge(kept[0], false), end = edge(kept.at(-1), true);
+    // Keep paired delimiters only when their edges can reach the visible text.
+    if (span && start !== undefined && end !== undefined &&
+        (overlaps(span.start, start) || overlaps(end, span.end))) placed(node, { ...span, start, end });
+    return [node];
+  };
+  return { trim, edge, overlaps };
+}
+
+// Formatting marks are not words. Find punctuation stranded at the start of
+// the rendered line after a name was concealed, using the remaining source map.
+function designLeadingPunctuation(nodes, source, concealed) {
+  const ranges = [];
+  let line = -1, lineEnd = -1, leading = true, removed = false;
+  const beginLine = position => {
+    if (line >= 0 && position <= lineEnd) return;
+    line = position > 0 ? source.lastIndexOf('\n', position - 1) + 1 : 0;
+    const next = source.indexOf('\n', position);
+    lineEnd = next === -1 ? source.length : next;
+    leading = true;
+    removed = false;
+  };
+  const keepOut = position => {
+    const last = ranges.at(-1);
+    if (last?.[1] === position) last[1]++;
+    else ranges.push([position, position + 1]);
+  };
+  for (const host of nodes) {
+    const texts = host.nodeType === 3 ? [host] : textsIn(host);
+    for (const text of texts) {
+      const span = SOURCE.get(text), words = span?.words;
+      if (!words) {
+        // Unmapped link labels still count as visible words before a name.
+        const position = !span && text.data.trim() ? sourcePosition(text, 0, false, false) : null;
+        if (position !== null) {
+          beginLine(position);
+          leading = false;
+        }
+        continue;
+      }
+      for (let i = 0; i < words.text.length; i++) {
+        const position = words.pos(i), char = words.text[i];
+        beginLine(position);
+        if (!leading || char === '\n' || char === '\r') continue;
+        if (/\s/u.test(char)) {
+          if (removed) keepOut(position);
+        } else if ((char === ',' || char === ':') && concealed(line, position)) {
+          keepOut(position);
+          removed = true;
+        } else leading = false;
+      }
+    }
+  }
+  return ranges;
+}
+
 // Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
-export function formatDesignedWords(text, { doc, partial = false }) {
-  const blocks = parseBlocks(text, { partial });
+export function formatDesignedWords(text, { doc, partial = false, concealed = [] }) {
+  const raw = String(text ?? ''), source = Mapped.of(raw);
+  const blocks = blocksOf(source, partial, 0);
+  const hidden = designWords(doc, concealed.map(([start, end]) => [source.pos(start), source.at(end)]));
+  const clean = nodes => {
+    if (!concealed.length) return nodes;
+    const visible = nodes.flatMap(hidden.trim);
+    const punctuation = designLeadingPunctuation(visible, raw, hidden.overlaps);
+    return punctuation.length ? visible.flatMap(designWords(doc, punctuation).trim) : visible;
+  };
+  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, false, false, hidden.overlaps)]);
   const prose = [], links = [];
   for (const [index, block] of blocks.entries()) {
     const cut = partial && index === blocks.length - 1;
     if (block.kind !== 'paragraph') {
-      prose.push(blockNode(block, doc, cut));
+      prose.push(...draw(block, cut));
       continue;
     }
     const { words } = block;
@@ -1064,7 +1186,7 @@ export function formatDesignedWords(text, { doc, partial = false }) {
     const show = (to, excerpt = false) => {
       if (to <= from) return;
       const part = words.slice(from, to);
-      prose.push(blockNode({ ...block, words: part, start: part.left, end: part.end() }, doc, excerpt));
+      prose.push(...draw({ ...block, words: part, start: part.left, end: part.end() }, excerpt));
     };
     for (const { text, s, e } of linesOf(words)) {
       const trimmed = text.trimStart();
@@ -1077,10 +1199,19 @@ export function formatDesignedWords(text, { doc, partial = false }) {
       const span = spans[start];
       if (at !== start || span?.kind !== 'link' || span.end !== end || !/^https?:\/\//i.test(span.link.href)) continue;
       const line = words.slice(start, end);
-      const title = span.inner ? inlineNodes(words.slice(...span.inner), { doc })
-        .map(node => node.textContent).join('').trim() : '';
+      const titleWords = span.inner ? clean(inlineNodes(words.slice(...span.inner), { doc })) : [];
+      const title = titleWords.map(node => node.textContent).join('').trim();
+      let titleStart = line.left, titleEnd = line.end();
+      if (span.inner && hidden.overlaps(words.pos(span.inner[0]), words.at(span.inner[1]))) {
+        if (title) {
+          titleStart = hidden.edge(titleWords[0], false) ?? words.pos(span.inner[0]);
+          titleEnd = hidden.edge(titleWords.at(-1), true) ?? words.at(span.inner[1]);
+        } else {
+          titleStart = words.at(span.inner[1]);
+        }
+      }
       const render = label => linkNode(doc, label, span.link,
-        node => placed(node, { start: line.left, end: line.end(), link: true, atomic: true }));
+        node => placed(node, { start: titleStart, end: titleEnd, link: true, atomic: true }));
       links.push({ href: span.link.href, title, render });
       show(s - 1);
       from = e + 1;

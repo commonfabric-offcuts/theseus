@@ -69,6 +69,7 @@ export class CardDesignPicker {
     this.flip = () => {
       if (!this.current || this.readOnly) return;
       const enabled = this.toggle.getAttribute('aria-pressed') !== 'true';
+      this.state.toggled = true;
       for (const key of this.current.preferenceKeys) {
         this.storage.set(key, enabled);
         try { this.local?.setItem(key, String(enabled)); } catch {}
@@ -127,10 +128,12 @@ export class CardDesignPicker {
   }
 
   placePreview = () => {
-    const host = this.wide.matches ? this.preview : this.mobile;
+    const inline = this.current?.inline === true;
+    const beside = this.wide.matches && !inline;
+    const host = beside ? this.preview : this.mobile;
     if (this.previewArt.parentElement !== host) host.append(this.previewArt);
-    this.preview.hidden = !this.wide.matches || !this.current;
-    this.mobile.hidden = this.wide.matches || !this.current;
+    this.preview.hidden = !beside || !this.current;
+    this.mobile.hidden = beside || !this.current || (inline && this.panel.hidden);
   };
 
   get selected() { return this.state?.choices?.[this.state.index]; }
@@ -138,7 +141,7 @@ export class CardDesignPicker {
   value(editor, recipients) {
     const offeredTo = this.current?.recipients;
     if (this.panel.hidden || editor !== this.editor || editor.clientCycleId !== this.cycle ||
-        !offeredTo || !recipients.length || recipients.length !== offeredTo.length ||
+        !offeredTo || !recipients || recipients.length !== offeredTo.length ||
         recipients.some(id => !offeredTo.includes(id))) return undefined;
     return this.selected;
   }
@@ -148,15 +151,28 @@ export class CardDesignPicker {
     this.readOnly = current?.readOnly ?? true;
     if (!current) { this.show(); return; }
     const { editor, recipients, item, context } = current;
-    current.preferenceKeys = editor ? recipients.map(id => 'theseus-design-preference:' +
-      JSON.stringify([editor.context.instanceId, editor.context.actor, id])) : [];
+    current.preferenceKeys = [];
+    if (editor) {
+      const { instanceId, actor, topicId } = editor.context;
+      current.preferenceKeys = recipients.length
+        ? recipients.map(id => 'theseus-design-preference:' + JSON.stringify([instanceId, actor, id]))
+        : ['theseus-design-topic-preference:' + JSON.stringify([instanceId, actor, topicId])];
+    }
     this.item = item;
     if (!this.state || this.editor !== editor || this.cycle !== editor?.clientCycleId) {
       this.editor = editor;
       this.cycle = editor?.clientCycleId;
       this.imageReads.clear();
-      this.state = (editor && this.recoveredDesign(editor)) ?? { index: 0, loudness: item.design?.loudness ?? 1,
-        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now() };
+      this.state = { index: 0, loudness: item.design?.loudness ?? 1,
+        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now(),
+        ...(editor && this.recoveredDesign(editor)) };
+    }
+    // The empty inline composer is present before someone starts writing in the sheet.
+    if (current.hasWriting) {
+      this.state.startedInline ??= current.inline;
+    } else if (this.state.startedInline !== undefined) {
+      delete this.state.startedInline;
+      this.rememberDesign();
     }
     const subject = [isNewsDraft(item.body), item.attachments.length > 0].join(':');
     if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
@@ -182,6 +198,8 @@ export class CardDesignPicker {
   }
 
   enabled() {
+    const startsPlain = this.state.startedInline ?? this.current.inline;
+    if (startsPlain && !this.state.toggled && !this.state.customized) return false;
     return this.current.preferenceKeys.every(key => {
       if (this.storage.has(key)) return this.storage.get(key);
       try { return this.local?.getItem(key) !== 'false'; }
@@ -192,6 +210,7 @@ export class CardDesignPicker {
   show() {
     const active = Boolean(this.current);
     const enabled = active && this.enabled();
+    const showPlain = active && !this.current.inline && !enabled;
     if (this.toggle) {
       this.toggle.hidden = !active;
       this.toggle.disabled = this.readOnly;
@@ -201,7 +220,7 @@ export class CardDesignPicker {
     }
     this.panel.hidden = !enabled;
     this.large.hidden = !enabled;
-    this.plain.hidden = !active || enabled;
+    this.plain.hidden = !showPlain;
     this.preview.setAttribute('aria-label', enabled ? 'Selected card design' : 'Plain card preview');
     this.placePreview();
     if (!enabled) {
@@ -211,7 +230,7 @@ export class CardDesignPicker {
         this.clear(this.large);
       }
       this.last = null;
-      if (active) {
+      if (showPlain) {
         paintCardWords(this.plain, this.item);
         if (this.item.attachments.length) paintCardImages(this.plain, this.item, this.context.loadImage, false);
         else dropCardImages(this.plain);
@@ -220,6 +239,7 @@ export class CardDesignPicker {
         dropCardImages(this.plain);
         this.plain.replaceChildren();
       }
+      if (this.current?.hasWriting) this.rememberDesign();
       return;
     }
     dropCardImages(this.plain);
@@ -279,13 +299,14 @@ export class CardDesignPicker {
     try {
       const saved = JSON.parse(this.local?.getItem('theseus-design-draft:' + editor.key) ?? 'null');
       if (saved?.id !== editor.draft.id || saved?.generation !== editor.draft.generation) return null;
-      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized } = saved.state;
+      const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized, toggled, startedInline } = saved.state;
+      const placement = { startedInline: typeof startedInline === 'boolean' ? startedInline : undefined };
       if (!Array.isArray(choices) || !choices.length || choices.length > 6 ||
           !choices.every(isCardDesign) || !Number.isInteger(index) || !choices[index] ||
-          ![0, 1, 2].includes(loudness)) return null;
+          ![0, 1, 2].includes(loudness)) return placement;
       return { choices, index, loudness, steer: DESIGN_STEERS.some(option => option.id === steer) ? steer : null,
         lockFamily: lockFamily === true, lockPalette: lockPalette === true, writtenAt: Date.now(),
-        subject, customized: customized === true };
+        subject, customized: customized === true, toggled: toggled === true, ...placement };
     } catch { return null; }
   }
 

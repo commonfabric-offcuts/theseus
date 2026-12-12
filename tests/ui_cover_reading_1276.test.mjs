@@ -10,6 +10,7 @@ import { arrangeStacks, stackState, drawn } from '../web/reply-stacks.mjs';
 import { coverSheet } from '../web/dossier-cover.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 import { keepPendingSendPlace } from '../web/pending-sends.mjs';
+import { captureInteraction, interactionTarget } from '../web/interaction-anchor.mjs';
 import { QuestionStates, configureQuestionStates } from '../web/question-state.mjs';
 const source = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const anchorSource = source.slice(source.indexOf('let roomy = null, anchorDepth'), source.indexOf('// The New line, just below the oldest message'));
@@ -81,7 +82,8 @@ function fixture(placement = 'visible', stands = 'Initial cover words') {
   doc.querySelectorAll = selector => selector.startsWith('#messages') ? [...list.descendants()].filter(n=>n.dataset.id||n.classList.contains('dossier-cover')||n.classList.contains('stack-earlier')||n.dataset.line==='older') : list.querySelectorAll(selector);
   const Observer=class{observe(){}disconnect(){}takeRecords(){return[]}};
   const context=vm.createContext({window:win,document:doc,innerWidth:600,innerHeight:800,Node:{DOCUMENT_POSITION_FOLLOWING:4,TEXT_NODE:3},
-    windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
+    windowReadSerial:0,listAccessEpoch:0,keepPendingSendPlace,captureInteraction,interactionTarget,menu:null,messageWindows:null,
+    inline:null,registry:{},retired:null,topicUnavailable:false,authorityReviewPending:()=>false,
     entries,drawn,typingField:()=>false,views:{messages},bootstrap:{actor:'reader'},messageEntries:cards,topic:{id:'isolated-1276'},stackState,
     cardIn:n=>n,opened:n=>n,reveal(){},button:()=>doc.createElement('button'),$:id=>({main,messages:list,'new-message-sheet':home})[id],
     ResizeObserver:Observer,MutationObserver:Observer,requestAnimationFrame:f=>{frames.set(++frame,f);return frame;},cancelAnimationFrame:id=>frames.delete(id),
