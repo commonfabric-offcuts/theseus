@@ -17,13 +17,20 @@ GUIDANCE = ("When your own message exceeds 500 characters, lead with one bold se
 HEALTH_KEY = "agent_tldr.missing"
 SENTENCE_END = re.compile(r"""[.!?…。？！]["'’”)\]]*$""")
 SENTENCE_BREAK = re.compile(r"""(?:[.!?…]+["'’”)\]]*\s+(?=\S)|[。？！](?=\s*\S))""")
-# Titles and numbered references can continue a sentence. A dotted
-# initialism can also finish one before an independent clause begins.
+# Before a capital, retain the last dot of an initialism as a possible
+# sentence boundary. The ambiguous cases receive an advisory.
 ABBREVIATION = re.compile(
-    r"\b(?:(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St)\.|No\.(?=\s+\d)"
-    r"|(?:(?:[A-Za-z]\.){2,}|(?:vs|etc)\.)"
-    r"(?!\s+(?:I|We|You|He|She|It|They|This|That|These|Those|There|The|A|An|However|Next|Then|Please)\b))"
+    r"\b(?:(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St|e\.g|i\.e|vs)\.|No\.(?=\s+\d)"
+    r"|(?P<initialism>(?:[A-Za-z]\.){2,}|etc\.))"
 )
+
+
+def _mask_abbreviation(match):
+    plain = match[0].replace(".", "")
+    following = match.string[match.end():].lstrip()[:1]
+    if match.lastgroup == "initialism" and (following.isupper() or following.istitle()):
+        return plain + "."
+    return plain
 
 
 def lead_end(body):
@@ -41,7 +48,7 @@ def lead_end(body):
     if (lead[0].isspace() or lead[0] == "*" or len(lead.splitlines()) != 1
             or stop is None or (end < len(body) and not body[end].isspace())):
         return None
-    prior = ABBREVIATION.sub(lambda match: match[0].replace(".", ""), lead[:stop.start()])
+    prior = ABBREVIATION.sub(_mask_abbreviation, lead[:stop.start()])
     return None if SENTENCE_BREAK.search(prior) else end
 
 

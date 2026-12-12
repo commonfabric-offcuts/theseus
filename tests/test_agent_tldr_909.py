@@ -49,13 +49,15 @@ class AgentTldrCase(unittest.TestCase):
                      f"@owner, @agent-b: **Checks passed!**\n{LONG}",
                      f"**Dr. Lee verified the U.S. deployment in v1.2.**\n{LONG}",
                      f"**Release No. 723 passed its checks.**\n{LONG}",
+                     f"**The U.S. market starts tomorrow.**\n{LONG}",
                      "**" + "a" * 159 + ".**\n" + LONG):
             with self.subTest(lead=body[:40]):
                 self.assertNotIn("warnings", self.committed(self.post(body)))
         for body in ("a" * 501, f"Here is **a late lead.**\n{LONG}", f"**No punctuation**\n{LONG}",
                      f"**Two lines\nwith punctuation.**\n{LONG}", f"**Checks passed. Release is ready.**\n{LONG}",
                      f"**検査が済んだ。準備は完了。**\n{LONG}",
-                     f"**The rollout reached the U.S. It can expand tomorrow.**\n{LONG}", "**" + "a" * 160 + ".**\n" + LONG):
+                     f"**The rollout reached the U.S. It can expand tomorrow.**\n{LONG}",
+                     f"**The rollout reached the U.S. Canada starts tomorrow.**\n{LONG}", "**" + "a" * 160 + ".**\n" + LONG):
             with self.subTest(lead=body[:40]):
                 self.assertEqual(self.committed(self.post(body))["warnings"][0]["code"], "TLDR_MISSING")
 
