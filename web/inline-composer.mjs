@@ -659,7 +659,7 @@ export class InlineComposer {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
   popAddressed(addressee, intent, returnFocus) {
-    this.popWithRecipients([addressee], { returnFocus, intent });
+    return this.popWithRecipients([addressee], { returnFocus, intent });
   }
   popWithRecipients(addressees, { returnFocus, sent, intent = null }) {
     const editor = this.editor;
@@ -668,17 +668,19 @@ export class InlineComposer {
     // The old To row saved an explicit Tell even when everyone was removed.
     // Preserve that choice and any other saved addressing in the shared draft.
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
-        draft.intent != null || draft.whisper != null || this.names(editor).length) return;
+        draft.intent != null || draft.whisper != null || this.names(editor).length) return true;
     if (holdsWriting(draft)) {
       editor.edit({ addressees, ...(intent && chosen(intent)) });
       this.callbacks.edit(editor, this.presentation);
     } else {
       // Opening and closing an untouched sheet leaves no draft behind.
       // The editor takes its offered names with the first writing.
-      editor.offerAddressees(addressees, intent);
+      if (intent) editor.offerAddressing(addressees, intent);
+      else editor.offerAddressees(addressees);
       this.firstOfferEditor = editor;
     }
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
+    return true;
   }
   clearFirstOffer() {
     const editor = this.firstOfferEditor;

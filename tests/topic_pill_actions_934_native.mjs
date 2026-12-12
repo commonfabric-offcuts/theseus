@@ -34,15 +34,19 @@ for (const phone of [false, true]) {
     const pill = people.locator('button[data-topic-agent="agent-a"]:not(.topic-header-measure *)');
     const human = people.locator('button.pill-name:not(.topic-header-measure *)').filter({ hasText: /^Lin$/ });
     const more = people.locator('.topic-header-more');
+    const popup = people.locator('.topic-header-people-popover');
     const badge = pill.locator('..').locator('.pill-wait-count');
     const sheet = page.locator('#new-message-sheet[open]');
     const field = sheet.locator('#inline-writing-body');
     const who = sheet.locator('#inline-who-chip');
     const choose = intent => sheet.locator(`#inline-intent-row [data-intent="${intent}"]`);
+    const shownPills = () => people.locator('.chips > .person-pill > .pill-name')
+      .evaluateAll(pills => pills.map(node => node.textContent));
     const reveal = async control => {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       if (!await control.isVisible()) await press(more);
       await control.waitFor();
+      return await control.evaluate(node => Boolean(node.closest('.topic-header-folded-pills')));
     };
     const addressed = async (intent, label) => {
       await sheet.waitFor();
@@ -62,15 +66,16 @@ for (const phone of [false, true]) {
     await page.locator('body[data-ready=true]').waitFor();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await feed.waitFor();
-    await reveal(pill);
     await badge.filter({ hasText: /^2$/ }).waitFor();
     for (let opening = 0; opening < 2; opening++) {
+      const folded = await reveal(pill);
       if (phone || opening === 0) await press(pill);
       else await pill.press('Enter');
       await addressed('ask', 'carbon');
+      await popup.waitFor({ state: 'hidden' });
       if (!opening) await shot('ask');
       await escape();
-      await pill.and(page.locator(':focus')).waitFor();
+      await (folded ? more : pill).and(page.locator(':focus')).waitFor();
     }
     assert.match(await pill.getAttribute('title'), /^Ask carbon(?: ·|$)/);
     await press(page.locator('#new-message'));
@@ -78,28 +83,33 @@ for (const phone of [false, true]) {
     assert.match(await who.textContent(), /^Everyone here/);
     await escape();
 
-    await reveal(human);
+    const foldedHuman = await reveal(human);
     await press(human);
     await addressed('tell', 'Lin');
+    await popup.waitFor({ state: 'hidden' });
     await field.fill('An update for Lin');
     await who.filter({ hasText: /^Tell Lin ·/ }).waitFor();
     await shot('tell');
     await escape();
-    if (await more.getAttribute('aria-expanded') === 'true') await press(more);
+    await (foldedHuman ? more : human).and(page.locator(':focus')).waitFor();
 
+    const onFeed = await shownPills();
     await press(agents);
     await agents.and(page.locator('[aria-selected=true]')).waitFor();
+    await page.locator('.topic-agent-roster').waitFor();
+    assert.deepEqual(await shownPills(), onFeed, 'switching tabs keeps the same pills in view');
     assert.match(await pill.getAttribute('title'), /^Open carbon's page(?: ·|$)/);
     for (let opening = 0; opening < 2; opening++) {
-      await reveal(pill);
+      const folded = await reveal(pill);
       await press(pill);
       const day = page.locator('[data-agent-view="agent-a"]');
       await day.getByRole('heading', { name: 'carbon', exact: true }).waitFor();
+      await popup.waitFor({ state: 'hidden' });
       if (!opening) {
         await shot('agent-page');
         await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
         await day.waitFor({ state: 'detached' });
-        const restored = await pill.isVisible() ? pill : agents;
+        const restored = folded ? more : await pill.isVisible() ? pill : agents;
         await restored.and(page.locator(':focus')).waitFor();
       }
     }
@@ -110,7 +120,7 @@ for (const phone of [false, true]) {
     await shot('oldest-question');
     assert.equal(await sheet.count(), 0);
     assert.deepEqual(errors, []);
-    console.log(`PASS ${device}: addressed Ask and Tell, Escape and focus, agent page and oldest question`);
+    console.log(`PASS ${device}: addressed Ask and Tell, closed More, focus restored (Tell from ${foldedHuman ? 'More' : 'row'}), agent page and oldest question`);
   } catch (error) {
     await page?.screenshot({ path: join(output, device + '-failure.png') }).catch(() => {});
     throw error;

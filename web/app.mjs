@@ -4451,8 +4451,8 @@ function topicTeamName(person, label, visiting) {
   const id = person.actor_id, agent = person.kind === 'agent';
   const onTeam = outcomeMembers.some(member => member.actor_id === id);
   const onHeader = desktopTopicBar?.active;
-  const address = onHeader && !topicAgents && id !== bootstrap.actor && person.enabled !== false;
-  if (!onTeam && !agent && !address) return participantName(person, label);
+  const mayAddress = onHeader && id !== bootstrap.actor && person.enabled !== false;
+  if (!onTeam && !agent && !mayAddress) return participantName(person, label);
   let name = topicTeamNames.get(id);
   if (!name) {
     name = node('button', label, 'pill-name');
@@ -4462,15 +4462,34 @@ function topicTeamName(person, label, visiting) {
   if (onTeam) name.dataset.topicTeam = id;
   else delete name.dataset.topicTeam;
   if (name.textContent !== label) name.textContent = label;
-  name.title = person.seat_ended ? 'seat ended' : !agent && address ? `Tell ${label}` : '';
+  const addresses = () => mayAddress && !topicAgents;
+  // Topic-only agents have a scoped card. Their Team dossier view requires membership.
+  const opensAgent = () => onHeader && topicAgents && onTeam && !person.seat_ended;
+  name.actionTip = () => {
+    if (addresses()) return `${agent ? 'Ask' : 'Tell'} ${label}`;
+    if (agent) return opensAgent() ? `Open ${label}'s page` : `Open ${label} in Agents`;
+    return onTeam ? '' : `Change ${label}'s color`;
+  };
+  name.refreshAction = () => {
+    name.title = person.seat_ended ? 'seat ended' : name.actionTip();
+    if (agent && onTeam) paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
+    else if (!agent && !onTeam && !addresses()) name.setAttribute('aria-haspopup', 'dialog');
+    else name.removeAttribute('aria-haspopup');
+  };
   name.onclick = event => {
     if (!topic || retired || event.defaultPrevented || event.button !== 0 ||
         event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (address) return inline?.popAddressed(id, agent ? 'ask' : 'tell', name);
-    // Topic-only agents have a scoped card. Their Team dossier view requires membership.
-    if (agent) return run(() => onHeader && topicAgents && onTeam && !person.seat_ended
-      ? showTopicAgents({ member: id, opener: name, returnToAgents: true })
-      : showTopicAgents({ gridMember: id, opener: name }));
+    const fromMore = desktopTopicBar?.popup?.contains(name);
+    const opener = fromMore ? desktopTopicBar.more : name;
+    if (addresses()) {
+      if (inline?.popAddressed(id, agent ? 'ask' : 'tell', opener) && fromMore) desktopTopicBar.closeMore(false);
+      return;
+    }
+    if (!agent && !onTeam) return run(() => pickColor(id, name, name, person.kind));
+    if (fromMore) desktopTopicBar.closeMore(false);
+    if (agent) return run(() => opensAgent()
+      ? showTopicAgents({ member: id, opener, returnToAgents: true })
+      : showTopicAgents({ gridMember: id, opener }));
     if (onTeam) return run(() => openDestination({ kind: 'team', id: topic.workspace_id, member: id }, label));
   };
   if (agent) {
@@ -4485,10 +4504,7 @@ function topicTeamName(person, label, visiting) {
       name.removeAttribute('data-agent-unread');
       name.removeAttribute('aria-label');
       delete name.dataset.agentWaiting;
-      if (!person.seat_ended) name.title = topicAgentPillTip(name);
-      return name;
-    }
-    if (!topicTeamBadges.has(id)) {
+    } else if (!topicTeamBadges.has(id)) {
       const badge = node('button', '', 'pill-wait-count');
       badge.type = 'button';
       badge.onclick = () => run(() => {
@@ -4498,15 +4514,13 @@ function topicTeamName(person, label, visiting) {
       });
       topicTeamBadges.set(id, badge);
     }
-    paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
   }
+  name.refreshAction();
   return name;
 }
-function topicAgentPillTip(name) {
-  const label = name.textContent;
-  if (!desktopTopicBar?.active) return `Open ${label} in Agents`;
-  if (!topicAgents) return `Ask ${label}`;
-  return name.dataset.topicTeam ? `Open ${label}'s page` : `Open ${label} in Agents`;
+function refreshTopicPillActions() {
+  // Switching tabs changes the buttons' actions while keeping the fitted row.
+  for (const name of topicTeamNames.values()) name.refreshAction();
 }
 function paintTopicAgentAttention(name, counts) {
   const id = name.dataset.topicTeam;
@@ -4537,7 +4551,7 @@ function paintTopicAgentAttention(name, counts) {
   }
   const visiting = name.hasAttribute('data-visiting') && wait?.count > 0;
   const visitorTip = visiting ? `${name.textContent} isn't in this topic · ${wait.count} waiting on you here` : '';
-  if (name.title !== 'seat ended') name.title = [topicAgentPillTip(name), ...(visitorTip ? [visitorTip] : words)].join(' · ');
+  if (name.title !== 'seat ended') name.title = [name.actionTip(), ...(visitorTip ? [visitorTip] : words)].join(' · ');
   if (visitorTip) name.setAttribute('aria-label', visitorTip);
   else if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
@@ -10592,7 +10606,7 @@ function closeTopicAgents(restore = true, force = false) {
   toggle.setAttribute('aria-expanded', 'false');
   desktopTopicBar?.setAgents(false);
   if (!force) {
-    participantsPanel?.paintPeople();
+    refreshTopicPillActions();
     paintNewAbove();
     paintNewBelow();
   }
@@ -10816,7 +10830,7 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
   desktopTopicBar?.setAgents(true);
-  participantsPanel?.paintPeople();
+  refreshTopicPillActions();
   window.scrollTo({ top: 0, behavior: 'instant' });
   paintNewAbove();
   paintNewBelow();

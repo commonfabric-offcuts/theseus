@@ -3598,7 +3598,7 @@ test('the topic participants’ names target their Team cards and retain their p
     'person-pill', 'person-pill agent-pill agent-green', 'person-pill own-pill',
   ], 'only the agent pill can opt out of its agent color');
   assert.equal(names[0]['aria-haspopup'], 'dialog');
-  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && typeof name.onclick === 'function'));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
   const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
