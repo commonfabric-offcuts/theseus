@@ -11,16 +11,17 @@ const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME }
 const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/ui_http.py', '--freshness', '--live']);
 const { control, exit, errors } = fixtureControl(child);
 const topic = '901-new-person';
-const marker = 'theseus-new-person';
 const afterSetup = {
   'theseus-look': 'paper', 'theseus-type': 'editorial', 'theseus-agent-colors': 'vivid',
-  'theseus-rail-roomy': '0', [marker]: '1',
+  'theseus-rail-roomy': '0',
 };
 const ready = page => page.locator('body[data-ready=true]').waitFor();
 const pressed = (page, name) => page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
 
 try {
   const { origin, instance_id: instanceId, actor, agent } = await control({ method: 'ready' });
+  const marker = 'theseus-new-person:' + actor;
+  afterSetup[marker] = '1';
   const paragraphKey = JSON.stringify(['aim-next', instanceId, actor, 'text-display', 'break-out-paragraphs']);
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
   const posting = await control({

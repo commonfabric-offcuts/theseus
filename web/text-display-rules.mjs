@@ -1,5 +1,5 @@
 import * as breakParagraphs from './text-display-break-paragraphs.mjs';
-import { NEW_PERSON_APPEARANCE } from './new-person-appearance.mjs';
+import { newPersonAppearanceKey } from './new-person-appearance.mjs';
 
 export const textDisplayRules = [breakParagraphs];
 
@@ -85,11 +85,12 @@ const preferenceKey = (instanceId, reader, rule) =>
   JSON.stringify(['aim-next', instanceId, reader, 'text-display', rule]);
 
 export function finishNewPersonTextDisplay(instanceId, reader, storage) {
+  const marker = newPersonAppearanceKey(reader);
   try {
-    if (storage?.getItem(NEW_PERSON_APPEARANCE) !== '1') return;
+    if (storage?.getItem(marker) !== '1') return;
     const key = preferenceKey(instanceId, reader, breakParagraphs.id);
     if (storage.getItem(key) === null) storage.setItem(key, 'on');
-    storage.removeItem(NEW_PERSON_APPEARANCE);
+    storage.removeItem(marker);
   } catch { /* Keep opening the app. A saved marker can be retried on a later start. */ }
 }
 

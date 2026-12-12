@@ -10,7 +10,7 @@ const newPersonChoices = {
   'theseus-type': 'editorial',
   'theseus-agent-colors': 'vivid',
   'theseus-rail-roomy': '0',
-  'theseus-new-person': '1',
+  'theseus-new-person:fixture-alice': '1',
 };
 
 function fixture(mode, request, { hash = '', search = '', assertion, locks = true, choices, storageBlocked = false } = {}) {
@@ -100,7 +100,8 @@ test('sign-in explains an unavailable account-change lock before sending verific
 
 const setupAnswer = path => path === '/api/auth/setup/options' ? {
   options: { challenge: 'AQ', user: { id: 'Ag' } }, challenge_id: 'setup-challenge', person_name: '<Fixture Alice>', expires_ms: 5e9,
-} : path === '/api/auth/setup/verify' ? { enrolled: true } : { options: { challenge: 'Aw' }, challenge_ticket: 'sign-in' };
+} : path === '/api/auth/setup/verify' ? { enrolled: true, person_id: 'fixture-alice' }
+  : { options: { challenge: 'Aw' }, challenge_ticket: 'sign-in' };
 
 test('registration uses only the fragment and explicitly prefetches an ordinary sign-in after setup', async () => {
   const f = fixture('setup', setupAnswer, { hash: '#setup-one-time-value', search: '?setup_token=discard-this', choices: {} });
@@ -126,7 +127,7 @@ test('setup keeps values already saved on this device', async () => {
   const f = fixture('setup', setupAnswer, { hash: '#fixture', choices });
   await turn();
   await f.click();
-  assert.deepEqual(f.appearance(), { ...choices, 'theseus-new-person': '1' });
+  assert.deepEqual(f.appearance(), { ...choices, 'theseus-new-person:fixture-alice': '1' });
 });
 
 test('refused verification leaves appearance alone and blocked storage leaves a verified setup usable', async () => {
