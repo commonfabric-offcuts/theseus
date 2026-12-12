@@ -218,6 +218,59 @@ dialog.composer-home[open]:not(.notebook-mode){
 #new-message-sheet[open]:not(.notebook-mode) #inline-composer[data-kind=conversation] #inline-taller-field {
   display: none;
 }
+.pencil-height-edge { display: none; }
+@media (min-width: 761px) and (pointer: fine) {
+  #new-message-sheet[open]:not(.notebook-mode) > .pencil-height-edge {
+    display: block;
+    position: absolute;
+    z-index: 7;
+    inset: 0 0 auto;
+    height: 8px;
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .pencil-height-edge:is(:hover, :focus)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 32px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--muted);
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode) {
+    --pencil-drag-limit: calc(var(--vv-height, 100dvh) - 2.5rem);
+    max-height: var(--pencil-drag-limit);
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode) > #inline-composer {
+    --pencil-height-limit: calc(var(--pencil-drag-limit) - var(--pencil-sheet-frame, 0px));
+    min-height: min(max(var(--pencil-held-height, 0px), var(--pencil-resized-height, 0px)), var(--pencil-height-limit));
+    max-height: var(--pencil-height-limit);
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode) #inline-taller-field {
+    display: none;
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
+    #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
+    flex: 1 0 3.4rem;
+    height: auto !important;
+    min-height: 3.4rem !important;
+    max-height: none;
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
+    :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+    flex-basis: 0;
+    min-height: 0;
+    max-height: none;
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
+    :is(#inline-search-results:not(:empty), #inline-sheet-dossier > [data-dossier-scroll]:has(article)) {
+    min-height: 2.75rem;
+  }
+}
 @keyframes sheet-say-saving{to{max-width:30rem}}
 @keyframes sheet-pulse{50%{opacity:.35}}
 
