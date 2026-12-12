@@ -427,8 +427,13 @@ applies the change directly.
 
 A swipe in the Dock keeps the first surviving whole row or section in
 place through the fold and refill, within the scroll range left by the change.
-In the rail and in the title popup, the lower edge of the scroll box fades
-when loaded rows extend below it. The line underneath gives their count.
+On a narrow screen or touch pointer, the right sheet scrolls through the
+Dock, Notebook, Files and Links. With a fine pointer on a wider screen,
+the rail keeps the Dock's capped list and wheel input continues into the
+rail at either edge. The title popup keeps its own capped list.
+
+The lower edge of a capped list fades when loaded rows extend below it.
+The line underneath gives their count.
 Press it to bring the first of those rows into view. After the last loaded
 row, **Show N more** gives the number still to load. If only that button is
 below the edge, the cue scrolls to it. The heading gives the total.

@@ -94,9 +94,14 @@ export async function savedInlineReply851Checks(
         phases.push('Reader shares exact writing and destination');
 
         await centre(p, `#reply-${ids.first}-composer .card-reply-close`); await press(p, device, `#reply-${ids.first}-composer .card-reply-close`);
-        await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(field('first'))}).getClientRects().length`), 'close finishes keeping the writing before hiding its field');
+        await until(() => p.evaluate(`!document.querySelector(${JSON.stringify(field('first'))}).getClientRects().length`), 'close finishes clearing the writing before hiding its field');
+        await until(async () => (await read('first')).draft.body === '', 'close cleared the shared Core reply');
+        await press(p, device, '.kept-dossier-toast button');
+        await restored();
+        await until(async () => (await read('first')).draft.body === bodies.first, 'Undo saves the exact reply again');
+        assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(field('first'))}).selectionStart`), bodies.first.length);
         await go(other); await go(topic); await restored();
-        phases.push('manual close retains writing and return restores both');
+        phases.push('Undo restores the exact cleared reply and it survives return');
 
         await replace(field('first'), '');
         await until(async () => (await read('first')).draft.body === '', 'cleared reply reaches real Core');
