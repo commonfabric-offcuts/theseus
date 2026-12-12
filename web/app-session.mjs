@@ -190,28 +190,34 @@ export class EditorRegistry {
     if (!canClear()) return null;
     checkSavedDraft();
     p.closing = true; this.activity();
-    try {
-      await uploads?.settleForReplyClear();
+    const clear = () => {
       if (!canClear()) return null;
       checkSavedDraft();
-      return await this.clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend });
-    } finally { p.closing = false; this.activity(); }
+      return this.clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend });
+    };
+    try { return await (uploads ? uploads.settleForReplyClear(clear) : clear()); }
+    finally { p.closing = false; this.activity(); }
   }
 
   async clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend }) {
     const { editor, uploads } = session;
-    const images = currentImages(editor);
-    if (!holdsWriting(editor.draft) && editor.draft.intent == null && editor.draft.whisper == null && !images.length) return null;
     const replyFields = ['reply_to', 'exchange_id'];
-    const original = copy(Object.fromEntries([...WRITING_FIELDS, ...replyFields]
-      .filter(field => Object.hasOwn(editor.draft, field)).map(field => [field, editor.draft[field]])));
-    const replyEdit = editor.replyEdit;
-    let clearedVersion;
+    let images = [], original, replyEdit, clearedVersion;
     let available = true;
     const write = async (writing, selected, stillCurrent = valid) => {
       let applied = false;
       const apply = () => {
         if (!stillCurrent()) return;
+        if (!selected) {
+          // Earlier attachment actions can be queued in the same journal.
+          // Capture the draft they left in the transaction that parks it.
+          images = currentImages(editor);
+          if (!holdsWriting(editor.draft) && editor.draft.intent == null && editor.draft.whisper == null && !images.length) return;
+          original = copy(Object.fromEntries([...WRITING_FIELDS, ...replyFields]
+            .filter(field => Object.hasOwn(editor.draft, field)).map(field => [field, editor.draft[field]])));
+          replyEdit = editor.replyEdit;
+          if (images.length) session.replyClearUndo = (session.replyClearUndo ?? 0) + 1;
+        }
         for (const image of images) {
           image.selected = selected;
           if (selected) delete image.discarded; else image.discarded = true;
@@ -232,7 +238,7 @@ export class EditorRegistry {
         else clearedVersion = editor.localVersion;
         applied = true;
       };
-      if (images.length) await uploads.transition(apply);
+      if (selected ? images.length : editor.uploadState) await uploads.transition(apply);
       else {
         apply();
         if (applied) await this.persistLocal(editor);
@@ -285,7 +291,6 @@ export class EditorRegistry {
       } finally { p.closing = false; this.activity(); await expire(); }
     };
 
-    if (images.length) session.replyClearUndo = (session.replyClearUndo ?? 0) + 1;
     if (await applyClear()) return { restore, expire };
     await expire();
     return null;

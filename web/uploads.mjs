@@ -1,3 +1,4 @@
+import { waitForRead } from './api.mjs';
 import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -33,7 +34,7 @@ export class Uploads {
       !this.selected(e) || e.local_error || (!tasks[index] && !e.association))) return null;
     return { selections, tasks: tasks.filter(Boolean) };
   }
-  async settleForReplyClear() {
+  async settleForReplyClear(clear) {
     this.stoppingReplyUploads = true;
     try {
       if (this.editor.imageReservation) this.cancel(this.editor.imageReservation);
@@ -44,6 +45,7 @@ export class Uploads {
         return this.adding.get(id) ?? this.running.get(id);
       });
       await Promise.allSettled(tasks);
+      return await clear();
     } finally { this.stoppingReplyUploads = false; }
   }
   status(id) {
@@ -272,9 +274,9 @@ export class Uploads {
       // One actual publication fetch per document. An aborted fetch owns its
       // slot until it settles; a second selection waits without changing IDs.
       const previous = this.registry.uploadTail ?? Promise.resolve();
-      let started = false, leaveQueue;
-      const cancelled = new Promise(resolve => { leaveQueue = resolve; });
-      const cancelQueued = () => { if (!started) leaveQueue(); };
+      let started = false;
+      const queueWait = new AbortController();
+      const cancelQueued = () => { if (!started) queueWait.abort(signal.reason); };
       signal.addEventListener('abort', cancelQueued, { once: true });
       const transport = previous.catch(() => {}).then(async () => {
         if (!allowed()) return;
@@ -287,7 +289,8 @@ export class Uploads {
       // Cancelling a queued selection releases its writer immediately. The
       // transport queue retains its slot until the earlier publication ends.
       this.registry.uploadTail = transport;
-      try { await Promise.race([transport, cancelled]); }
+      try { await waitForRead(transport, queueWait.signal); }
+      catch (error) { if (!queueWait.signal.aborted) throw error; }
       finally { signal.removeEventListener('abort', cancelQueued); }
       if (this.selected(e) && e.association) this.schedule();
     } catch (error) {

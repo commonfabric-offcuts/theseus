@@ -143,7 +143,7 @@ test('973 cancelling a queued reply image keeps its bytes and leaves the other u
     const queue = f.registry.uploadTail;
     assert.notEqual(queue, earlier.promise, 'the reply image reached the publication queue');
     await Promise.race([
-      f.u.settleForReplyClear(),
+      f.u.settleForReplyClear(() => {}),
       new Promise((_, reject) => { deadline = setTimeout(() => reject(Error('Clear waited for a different reply upload')), 1000); }),
     ]);
     await upload;
@@ -157,6 +157,32 @@ test('973 cancelling a queued reply image keeps its bytes and leaves the other u
     earlier.resolve();
     await upload;
   }
+});
+
+test('973 Undo keeps an attachment removal queued before clear', async t => {
+  const f = await fixture(t);
+  f.editor.edit({ body: draft().body });
+  const selection = await f.u.add(f.image);
+  await f.registry.flush(f.editor);
+  assert.equal(f.editor.draft.attachments.length, 1);
+  assert.ok(await f.registry.close(f.registry.current));
+  const card = await f.registry.initializeCard(f.facts.sources[1], { id: f.facts.topic_id });
+  assert.equal(card.editors.reply, f.editor);
+  const entered = deferred(), release = deferred();
+  const blocked = f.journal.enqueue(f.editor.key, async () => { entered.resolve(); await release.promise; });
+  await entered.promise;
+  const removing = f.u.remove(selection);
+  const clearing = f.registry.clearCardReply(card);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+  } finally { release.resolve(); }
+  const [, , undo] = await Promise.all([blocked, removing, clearing]);
+  assert.ok(undo);
+  assert.equal(f.editor.draft.body, '');
+  assert.equal(await undo.restore(), true);
+  assert.equal(f.editor.draft.body, draft().body);
+  assert.deepEqual(f.editor.draft.attachments, []);
+  assert.equal(f.u.current().length, 0);
 });
 
 test('every-put instrument rejects bytes hidden in metadata, independent of sibling count', () => {
