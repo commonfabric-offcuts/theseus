@@ -120,9 +120,10 @@ In either case the approved sources must still be current to record a group.
 The owner or coordinator selects the
 group on Next release. Run `tools/landing/release_group.py offer FOLDER` to
 publish the bound detached command. The ordinary worker repeats the checks
-for the chosen group. It waits for any known runner boundary before asking
-Core to admit the exact group to merge. A missed cutoff at that decision
-leaves the release branch on the predecessor and the ready fix available.
+for the chosen group before asking Core to admit it to merge. A missed cutoff
+at that decision leaves the release branch on the predecessor and the ready fix
+available. If deploy restarts the runner, it waits up to 15 seconds for hosted
+turns after speed checks and before backup.
 Once GitHub merges under that admission, the worker transfers both approvals
 and continues through Checks even if the cutoff passes. The final merge
 trailer must list the approved items in group order. Both landing and deploy

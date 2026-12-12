@@ -3106,6 +3106,44 @@ class OutcomeChecksBeforeAnythingStops(DeployCase):
             with self.assertRaisesRegex(deploy.Refused, "different tools"):
                 deploy.outcome_summary(self.config, SHA, HEAD, self.evidence, None, view)
 
+    def test_restart_wait_is_after_speed_and_before_backup(self):
+        check = speed_checks.definitions()[0]
+        values = {check["source"]: [20, 22, 24]}
+        speed_pair = self.pair(values, values)
+        view = dict(live_view(), checks=[check], readings={})
+
+        class AtBackup(Exception):
+            pass
+
+        cases = (("restart", False, ["wait", "backup"]), ("keep", False, ["backup"]), ("restart", True, []))
+        for policy, dry, expected in cases:
+            with self.subTest(policy=policy, dry=dry):
+                host = ChecksHost(self.config, checks=[(json.dumps(view) + "\n", 0)])
+                events = []
+
+                def wait():
+                    self.assertTrue((self.evidence / "02-speed.json").is_file())
+                    self.assertTrue((self.evidence / "02-checks.json").is_file())
+                    events.append("wait")
+
+                def backup(*args, **kwargs):
+                    events.append("backup")
+                    raise AtBackup
+
+                with mock.patch.object(deploy, "runner_policy", return_value={"kind": policy}), \
+                        mock.patch.object(deploy, "kept_runner", return_value={}), \
+                        mock.patch.object(deploy.release_speed, "runtime_trees", side_effect=[{"web": HEAD}, {"web": SHA}]), \
+                        mock.patch.object(deploy.release_speed, "measure", return_value=speed_pair) as compare, \
+                        mock.patch.object(deploy, "take_backup", side_effect=backup):
+                    if dry:
+                        self.deploy(host, dry=True, before_restart=wait)
+                    else:
+                        with self.assertRaises(AtBackup):
+                            self.deploy(host, before_restart=wait)
+                compare.assert_called_once()
+                self.assertEqual(events, expected)
+                self.assertEqual(self.kills, [])
+
     def test_a_speed_check_holds_a_train_before_anything_stops(self):
         check = speed_checks.definitions()[0]
         at = "2026-11-07T05:00:00-08:00"

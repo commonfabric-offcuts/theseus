@@ -513,7 +513,7 @@ class Landing(Seat):
             "    (Path(os.environ['FIXTURE_FOLDER']) / 'fixture-term').touch()\n"
             "    raise RuntimeError('the normalizer would stop the resumed supervisor here')\n"
             "if sys.argv[0].endswith('normalize_runner.py'): os.kill = simulated_term\n"
-            "def deploy(config, source, evidence, *args, **kwargs):\n"
+            "def deploy(config, source, evidence, *args, before_restart=None, **kwargs):\n"
             "    from land_detached import require_detached\n"
             "    folder = evidence.parent\n"
             "    previous = json.loads((folder / 'RUNNER-POLICY-PREDEPLOY.json').read_text())\n"
@@ -521,6 +521,7 @@ class Landing(Seat):
             "    os.environ['FIXTURE_RUNNER_POLICY'] = 'restart'\n"
             "    actual = runner_policy(config, source)\n"
             "    assert actual['kind'] == 'restart'\n"
+            "    before_restart()\n"
             "    require_detached(folder)\n"
             "    (folder / 'fixture-deploy.json').write_text(json.dumps(actual))\n"
         )
@@ -539,10 +540,13 @@ class Landing(Seat):
             "    assert judgment == {'producer_runs': [11], 'verdict_checks': [12], 'audit': 'm-audit'}\n"
             "    return {'head': head, 'audit': judgment['audit'], 'verdict_checks': [{'conclusion': 'failure'}]}\n"
         )
-        (Path(self.settings['coordinator']) / self.settings['guard']).write_text(json.dumps({
-            'checkout': str(guard_dir), 'tool': str(deploy), 'tool_sha256': hashlib.sha256(deploy.read_bytes()).hexdigest(),
-            'verified_file_sha256': {}, 'head': base,
-        }))
+        def write_guard_manifest():
+            (Path(self.settings['coordinator']) / self.settings['guard']).write_text(json.dumps({
+                'checkout': str(guard_dir), 'tool': str(deploy), 'tool_sha256': hashlib.sha256(deploy.read_bytes()).hexdigest(),
+                'verified_file_sha256': {}, 'head': base,
+            }))
+
+        write_guard_manifest()
         folder = self.folder()
         self.env['FIXTURE_FOLDER'] = str(folder)
         (folder / 'SPEC.json').write_text(json.dumps({
@@ -573,6 +577,16 @@ class Landing(Seat):
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn('landing profile does not bind to the selected instance', blocked.stderr)
         linked_database.unlink()
+        current_guard = deploy.read_text()
+        deploy.write_text(current_guard.replace(", before_restart=None", "", 1))
+        write_guard_manifest()
+        blocked = self.run_kit('land.py', folder, '--preflight')
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn('Install the release guard that supports the restart turn wait before merging', blocked.stdout)
+        self.assertFalse((folder / 'PRE-MERGE.json').exists())
+        self.assertFalse((folder / 'MERGED.json').exists())
+        deploy.write_text(current_guard)
+        write_guard_manifest()
         (folder / 'BACKUP-VERIFIED.json').write_text(json.dumps({'verified': True, 'bundle_path': str(self.root / 'backup')}))
         (self.kit / 'realdata_proof.py').write_text(
             "import json, os, subprocess, sys\nfrom pathlib import Path\n"
@@ -653,10 +667,20 @@ class Landing(Seat):
             "print('fixture refresh refused', file=sys.stderr)\n"
             "sys.exit(7)\n"
         )
+        (self.kit / 'turn_boundary.py').write_text(
+            "import os\n"
+            "from pathlib import Path\n"
+            "def check_boundary_log(instance): pass\n"
+            "def wait_boundary(instance, seat):\n"
+            "    folder = Path(os.environ['FIXTURE_FOLDER'])\n"
+            "    assert (folder / 'DEPLOY-START.json').exists()\n"
+            "    with (folder / 'fixture-turn-wait').open('a') as receipt: receipt.write('after deploy start\\n')\n"
+        )
         launch = self.run_kit('land_detached.py', folder)
         self.assertEqual(launch.returncode, 0, launch.stdout + launch.stderr)
         log, = folder.glob('landing-*.log')
         self.assertEqual(self.wait_for_landing_file(log.with_suffix('.exit')).strip(), '0', log.read_text())
+        self.assertEqual((folder / 'fixture-turn-wait').read_text(), 'after deploy start\n')
         self.assertFalse((folder / 'CARRY-WORK-COPY.json').exists())
         policy_at_deploy = json.loads((folder / 'fixture-deploy.json').read_text())
         self.assertEqual(policy_at_deploy['kind'], 'restart')

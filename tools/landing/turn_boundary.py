@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import select
 import time
+from contextlib import ExitStack
 
 
 def open_turns(watched, landing_seat):
@@ -57,28 +58,49 @@ def open_turns(watched, landing_seat):
     return legacy + sum(actor != landing_seat for _, actor in turns.values()), thread
 
 
-def wait_boundary(instance, landing_seat, limit=120.0):
+def boundary_log(instance):
     runs = (path for path in instance.glob("run-runner-*") if path.name.rsplit("-", 1)[1].isdigit())
     latest = max(runs, key=lambda path: int(path.name.rsplit("-", 1)[1]), default=None)
     if latest is None:
-        raise RuntimeError("No hosted runner log for the landing boundary.")
-    started = time.monotonic()
-    with (latest / "stdout.log").open() as watched:
-        queue = select.kqueue()
+        raise FileNotFoundError("No hosted runner log for the landing boundary.")
+    return latest / "stdout.log"
+
+
+def check_boundary_log(instance):
+    # Deploy needs this same log to verify a clean stop. Check its readability
+    # while a group can still refuse before merge.
+    with boundary_log(instance).open() as watched:
+        for _ in watched:
+            pass
+
+
+def wait_boundary(instance, landing_seat, limit=15.0):
+    deadline = time.monotonic() + limit
+    with boundary_log(instance).open() as watched, ExitStack() as resources:
         try:
+            queue = select.kqueue()
+            resources.callback(queue.close)
             queue.control([select.kevent(watched, filter=select.KQ_FILTER_VNODE,
                                          flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
                                          fflags=select.KQ_NOTE_WRITE)], 0)
-            while True:
-                turns, detail = open_turns(watched, landing_seat)
-                print("BOUNDARY", turns, detail, flush=True)
-                if turns == 0:
-                    return
-                remaining = limit - (time.monotonic() - started)
-                if remaining <= 0:
-                    print("NO BOUNDARY within", limit, "s:", turns,
-                          "turns open; the deploy stops the runner mid-turn and those turns are redone", flush=True)
-                    return
-                queue.control(None, 1, min(10, remaining))
-        finally:
-            queue.close()
+        except OSError as error:
+            print("BOUNDARY watch unavailable, polling:", error, flush=True)
+            queue = None
+        while True:
+            turns, detail = open_turns(watched, landing_seat)
+            print("BOUNDARY", turns, detail, flush=True)
+            if turns == 0:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                print("NO BOUNDARY within", limit, "s:", turns,
+                      "turns open; the deploy stops the runner mid-turn and those turns are redone", flush=True)
+                return
+            if queue is None:
+                time.sleep(min(5, remaining))
+            else:
+                try:
+                    queue.control(None, 1, min(5, remaining))
+                except OSError as error:
+                    print("BOUNDARY watch lost, polling:", error, flush=True)
+                    queue = None

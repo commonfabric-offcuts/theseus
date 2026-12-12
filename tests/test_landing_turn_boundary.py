@@ -61,6 +61,39 @@ class BoundaryCase(unittest.TestCase):
         self.queue.close.assert_called_once()
         return self.output.getvalue()
 
+    def test_empty_runner_log_clears_without_waiting(self):
+        self.assertIn("BOUNDARY 0", self.boundary())
+        self.assertEqual(self.waits, [])
+        self.assertEqual(self.elapsed, 0.0)
+
+    def test_missing_or_invalid_log_refuses_before_waiting(self):
+        with mock.patch.object(turn_boundary.time, "sleep") as sleep:
+            self.log.write_bytes(b"\xff")
+            with self.assertRaises(UnicodeError):
+                turn_boundary.check_boundary_log(self.instance)
+            self.log.unlink()
+            with self.assertRaises(FileNotFoundError):
+                turn_boundary.wait_boundary(self.instance, self.caller)
+        sleep.assert_not_called()
+
+    def test_unavailable_watch_polls_until_the_turn_closes(self):
+        self.write(opened("other", "other-turn"))
+        watcher = SimpleNamespace(kqueue=mock.Mock(side_effect=OSError("watch unavailable")))
+
+        def finished(delay):
+            self.assertEqual(delay, 5)
+            self.elapsed += delay
+            self.write(ended("other", "other-turn"))
+
+        with mock.patch.object(turn_boundary, "select", watcher), \
+                mock.patch.object(turn_boundary.time, "monotonic", lambda: self.elapsed), \
+                mock.patch.object(turn_boundary.time, "sleep", side_effect=finished) as sleep, \
+                redirect_stdout(self.output):
+            turn_boundary.wait_boundary(self.instance, self.caller)
+        sleep.assert_called_once()
+        self.assertIn("BOUNDARY watch unavailable, polling", self.output.getvalue())
+        self.assertIn("BOUNDARY 0", self.output.getvalue())
+
     def test_only_the_landing_seat_is_open(self):
         self.write(opened(self.caller, "caller-turn"))
         output = self.boundary()
@@ -74,7 +107,7 @@ class BoundaryCase(unittest.TestCase):
         output = self.boundary()
         self.assertIn("BOUNDARY 1", output)
         self.assertIn("BOUNDARY 0", output)
-        self.assertEqual(self.waits, [10])
+        self.assertEqual(self.waits, [5])
 
     def test_a_recovered_other_seat_steer_waits_for_its_end(self):
         self.write(opened(self.caller, "caller-turn"), opened("other", "recovered", mode="steer"))
@@ -85,7 +118,7 @@ class BoundaryCase(unittest.TestCase):
         self.on_wait = finish
         output = self.boundary()
         self.assertEqual(output.splitlines(), ["BOUNDARY 1 other-thread", "BOUNDARY 0 other-thread"])
-        self.assertEqual(self.waits, [10])
+        self.assertEqual(self.waits, [5])
 
     def test_a_stale_steer_cannot_displace_another_seats_newer_turn(self):
         self.write(opened(self.caller, "caller-turn"),
@@ -95,14 +128,14 @@ class BoundaryCase(unittest.TestCase):
         self.on_wait = lambda: self.write(ended("other", "newer-turn"))
         output = self.boundary()
         self.assertEqual(output.splitlines(), ["BOUNDARY 1 other-thread", "BOUNDARY 0 other-thread"])
-        self.assertEqual(self.waits, [10])
+        self.assertEqual(self.waits, [5])
 
-    def test_other_seat_times_out_at_the_existing_cap(self):
+    def test_other_seat_times_out_after_fifteen_seconds(self):
         self.write(opened(self.caller, "caller-turn"), opened("other", "other-turn"))
         output = self.boundary()
-        self.assertIn("NO BOUNDARY within 120.0 s: 1 turns open", output)
-        self.assertEqual(self.waits, [10] * 12)
-        self.assertEqual(self.elapsed, 120.0)
+        self.assertIn("NO BOUNDARY within 15.0 s: 1 turns open", output)
+        self.assertEqual(self.waits, [5] * 3)
+        self.assertEqual(self.elapsed, 15.0)
 
     def test_a_new_turn_supersedes_a_missing_end_on_its_thread(self):
         self.write(opened(self.caller, "caller-turn"), opened("other", "other-early"), opened("other", "other-later"))
@@ -110,7 +143,7 @@ class BoundaryCase(unittest.TestCase):
         output = self.boundary()
         self.assertIn("BOUNDARY 1", output)
         self.assertIn("BOUNDARY 0", output)
-        self.assertEqual(self.waits, [10])
+        self.assertEqual(self.waits, [5])
 
     def test_a_new_start_that_ended_early_still_supersedes_the_previous_turn(self):
         self.write(opened(self.caller, "caller-turn"), opened("other", "previous-turn"))
@@ -121,7 +154,7 @@ class BoundaryCase(unittest.TestCase):
         self.on_wait = finish_before_start_answer
         output = self.boundary()
         self.assertEqual(output.splitlines(), ["BOUNDARY 1 other-thread", "BOUNDARY 0 other-thread"])
-        self.assertEqual(self.waits, [10])
+        self.assertEqual(self.waits, [5])
 
     def test_old_dispatch_without_a_seat_is_still_counted(self):
         self.write({"event": "host_dispatch", "outcome": "handed", "mode": "start"})
@@ -129,4 +162,4 @@ class BoundaryCase(unittest.TestCase):
         output = self.boundary()
         self.assertIn("BOUNDARY 1", output)
         self.assertIn("BOUNDARY 0", output)
-        self.assertEqual(self.waits, [10])
+        self.assertEqual(self.waits, [5])
