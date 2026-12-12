@@ -30,9 +30,105 @@ function clipsVertically(box) {
     box.ownerDocument.defaultView.getComputedStyle(box).overflowY !== 'visible';
 }
 
+const FEED_COVER = '#messages .reply-stack > .dossier-cover, #team-page .agent-day-cover > .dossier-cover';
+const COVER_REST_MS = 500;
+
 export class CardScroll {
   // press: the page's PressHold, which a redraw of the words waits on.
   constructor({ read, press = null, displayRules = () => [], changes = null, changed = () => {}, hold = paint => paint() }) { this.read = read; this.press = press; this.displayRules = displayRules; this.changes = changes; this.changed = changed; this.hold = hold; this.loading = new WeakMap(); this.wholes = new Map(); this.revisions = new Map(); this.strikes = new Map(); this.bases = new Map(); this.epochs = new Map(); this.ends = new Map(); }
+  // Cover words are already drawn. One set of feed listeners offers native
+  // scrolling to the cover someone stops on, focuses, or taps.
+  watchCovers(doc) {
+    const win = doc.defaultView;
+    const coverOf = target => target?.closest?.(FEED_COVER) ?? null;
+    let box = null, pointerCover = null, pointer, lastMove, timer, moves;
+    const activate = cover => {
+      if (box === cover) return;
+      box?.classList.remove('scroll-in-place');
+      // A focused disclosure can make a short cover tall without moving
+      // focus. Let the browser decide whether the selected cover overflows.
+      moves?.disconnect();
+      box = cover;
+      if (!box) return;
+      box.classList.add('scroll-in-place');
+      // The same sheet can leave its folder for a window and come back.
+      // Observe only the selected sheet's slot, up to its feed.
+      moves ??= new win.MutationObserver(() => {
+        if (box?.isConnected && coverOf(box) === box) return;
+        if (pointerCover === box) pointerCover = null;
+        activate(null);
+      });
+      for (let parent = box.parentElement; parent; parent = parent.parentElement) {
+        moves.observe(parent, { childList: true });
+        if (parent.matches('#messages, #team-page')) break;
+      }
+    };
+    const cancelRest = () => win.clearTimeout(timer);
+    const rest = () => {
+      if (!pointerCover || pointerCover === box) return;
+      cancelRest();
+      timer = win.setTimeout(() => {
+        const underPointer = coverOf(doc.elementFromPoint(pointer.x, pointer.y));
+        if (pointerCover === underPointer) activate(underPointer);
+      }, COVER_REST_MS);
+    };
+    // A scroll can move a new cover under a pointer that hasn't moved.
+    // Keep it out of the scroll chain until the gesture has gone quiet.
+    const point = event => {
+      if (event.pointerType === 'touch' || event.buttons) return;
+      const next = coverOf(event.target);
+      if (box !== next) activate(null);
+      if (!next) cancelRest();
+      pointerCover = next;
+      pointer = { x: event.clientX, y: event.clientY };
+      rest();
+    };
+    doc.addEventListener('pointermove', event => {
+      if (event.pointerType === 'touch') return;
+      const still = lastMove?.x === event.screenX && lastMove?.y === event.screenY;
+      lastMove = { x: event.screenX, y: event.screenY };
+      if (!still) point(event);
+    }, { passive: true });
+    doc.addEventListener('pointerover', event => {
+      // Scrolling under a stationary pointer cannot take the box that a
+      // keyboard or touch action selected. Actual pointer movement can.
+      if ((!box || pointerCover) && coverOf(event.target)) point(event);
+    }, { passive: true });
+    doc.addEventListener('pointerout', event => {
+      if (!pointerCover || coverOf(event.target) !== pointerCover) return;
+      const next = coverOf(event.relatedTarget);
+      if (next === pointerCover) return;
+      pointerCover = null;
+      cancelRest();
+      if (box !== next) activate(null);
+    }, { passive: true });
+    win.addEventListener('wheel', rest, { passive: true });
+    doc.addEventListener('scroll', rest, { passive: true, capture: true });
+    doc.addEventListener('focusin', event => {
+      if (!event.target.matches(':focus-visible')) return;
+      pointerCover = null;
+      cancelRest();
+      activate(coverOf(event.target));
+    });
+    doc.addEventListener('focusout', event => {
+      if (box && box === coverOf(event.target) && !box.contains(event.relatedTarget)) activate(null);
+    });
+    doc.addEventListener('pointerup', event => {
+      // A swipe ends in pointercancel, so its first contact leaves the page
+      // scrollable. Only a completed tap takes the light.
+      if (event.pointerType !== 'touch') return;
+      pointerCover = null;
+      cancelRest();
+      const at = event.composedPath().find(node => node.nodeType === 1 && node.isConnected);
+      activate(coverOf(at));
+    }, { passive: true });
+    win.addEventListener('pagehide', () => {
+      pointerCover = null;
+      cancelRest();
+      activate(null);
+    });
+  }
+
   // The whole of a cut-off message, read from its source once (a read that
   // fails is asked again next time); known(id) has it once it has come.
   // readClass: 'background' for what lighting a card reads ahead, which the

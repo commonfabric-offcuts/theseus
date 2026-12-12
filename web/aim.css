@@ -775,6 +775,7 @@ button:is(.reaction-count:not(.reaction-stale),.reaction-first):hover{background
 .reaction-stale:is(button,[role=button]):focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(pointer:coarse){.reaction-stale:is(button,[role=button]){min-height:2.75rem}}
 .reaction-said{opacity:.8}
+:where(#messages .reply-stack, #team-page .agent-day-cover)>.dossier-cover.scroll-in-place,
 .message-card.scroll-in-place{overflow-y:auto;overflow-x:hidden;overscroll-behavior:auto;scrollbar-gutter:stable}
 .message-preview.scroll-in-place{display:block}
 .message-card.show-full{max-height:none;overflow:visible}

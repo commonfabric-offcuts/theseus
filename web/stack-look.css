@@ -761,6 +761,8 @@
 /* Small source links keep full-strength ink on the folder too. */
 .reply-stack>.dossier-cover .cover-src{opacity:1}
 .dossier-cover{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.38rem .4rem;font-size:.9rem;line-height:1.4;color:var(--ink);text-align:left;white-space:normal;max-height:100vh;max-height:100dvh;overflow-y:auto}
+/* A clipped feed cover keeps its reading position when it releases the wheel. */
+:where(#messages .reply-stack, #team-page .agent-day-cover)>.dossier-cover{overflow:hidden;scrollbar-gutter:stable}
 .cover-line{display:block;grid-column:1;min-width:0}
 .cover-line>.row-pill,.cover-line>.topic-state{margin:0 .4rem 0 0}
 .cover-stands{font-size:.95rem;font-weight:550;white-space:pre-line}
@@ -1617,7 +1619,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 
 .reply-stack > .dossier-cover:has(.dev-release-charts) {
   max-height: none;
-  overflow-y: visible;
+  overflow: visible;
+  scrollbar-gutter: auto;
 }
 .cover-reader-waits{
   display:grid;gap:.3rem;min-width:0;margin-block:.35rem;
