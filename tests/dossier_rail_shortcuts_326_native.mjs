@@ -98,6 +98,15 @@ try {
     assert.equal(closed.envelope.args.keep, true);
     await row(trail).and(section.locator('button[data-kept]')).waitFor();
     assert.match(await row(trail).getAttribute('aria-label'), /closed$/);
+    await toast.getByRole('status', { name: 'Closed “North trail”', exact: true }).waitFor();
+    await row(trail).evaluate(async button => {
+      const list = button.closest('.open-dossiers-rows');
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const animations = list.getAnimations({ subtree: true })
+        .filter(animation => animation.effect?.getTiming().iterations !== Infinity);
+      await Promise.allSettled(animations.map(animation => animation.finished));
+    });
+    assert.equal(await row(trail).evaluate(button => button === document.activeElement), true);
     await capture('closed');
     const rowList = section.locator('.open-dossiers-rows');
     const hasFollowingRow = await row(trail).evaluate(button => {

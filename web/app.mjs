@@ -7162,7 +7162,7 @@ function placeOpenDossier(projection, row, { unread = false, undo } = {}) {
         run(() => placeOpenDossier(saved, row, { undo: reverse }));
         return false;
       }, { kind: 'kept-dossier' });
-      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Quieted “${title}”`, restore, title);
+      const dismiss = showOpenDossierUndo(returning ? `Brought back “${title}”` : `Closed “${title}”`, restore, title);
     }
   });
 }
