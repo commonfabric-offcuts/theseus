@@ -422,7 +422,7 @@ test('a link to a page in a topic\'s Notebook shows "Notebook page in" and the t
   here(t);
   nameTopicsWith(id => names.get(id) ?? null);
   assert.deepEqual(drawn(wordNodes(`See https://theseus.example:5211/?topic=${T1}&page=n-1&revision=2 now`, { doc })),
-    ['See ', ['Notebook page in Launch copy', `https://theseus.example:5211/?topic=${T1}&page=n-1&revision=2`, `?topic=${T1}&page=n-1&revision=2`], ' now']);
+    ['See ', ['Notebook page in Launch copy', '', `?topic=${T1}&page=n-1&revision=2`], ' now']);
 });
 
 test('a link to an outcome\'s conversation, its pipeline or one of its items opens here', t => {
@@ -443,7 +443,7 @@ test('a topic\'s id standing on its own is a link that shows the topic\'s name a
   const opened = [];
   openLinksWith((target, title) => opened.push([target, title]));
   const text = `See ${T1}, then x${T2} and ${T2}x and ${T2}-2 and ${NOWHERE}.`;
-  assert.deepEqual(drawn(wordNodes(text, { doc })), ['See ', ['Launch copy', T1, `?topic=${T1}`],
+  assert.deepEqual(drawn(wordNodes(text, { doc })), ['See ', ['Launch copy', '', `?topic=${T1}`],
     `, then x${T2} and ${T2}x and ${T2}-2 and `, NOWHERE, '.'], 'the id no topic answers to is words, in its own text node');
   assert.deepEqual(words(`(${T2})`), [T2], 'a bracket is not part of a word');
   assert.deepEqual(words(`_${T1}_ __${T2}__ ~~${T1}~~ *${T2}*`), [T1, T2, T1, T2], 'nor is a mark: an id in italics, bold or struck words is its own');
@@ -461,8 +461,8 @@ test('a link to a topic shows its name, a link to a message shows "Message in" a
   nameTopicsWith(id => names.get(id) ?? null);
   const topic = `https://theseus.example:5211/?topic=${T1}`, message = `https://theseus.example:5211/?topic=${T2}&message=m-9`;
   const unnamed = `https://theseus.example:5211/?topic=${NOWHERE}`;
-  assert.deepEqual(drawn(wordNodes(`${topic} ${message} ${unnamed}`, { doc })), [['Launch copy', topic, `?topic=${T1}`], ' ',
-    ['Message in Where the plan carried on', message, `?topic=${T2}&message=m-9`], ' ', [unnamed, '', `?topic=${NOWHERE}`]]);
+  assert.deepEqual(drawn(wordNodes(`${topic} ${message} ${unnamed}`, { doc })), [['Launch copy', '', `?topic=${T1}`], ' ',
+    ['Message in Where the plan carried on', '', `?topic=${T2}&message=m-9`], ' ', [unnamed, '', `?topic=${NOWHERE}`]]);
   // A namer that fails is a name not known.
   nameTopicsWith(() => { throw Error('no read'); });
   assert.deepEqual(drawn(wordNodes(`${T1} ${topic}`, { doc })), [T1, ' ', [topic, '', `?topic=${T1}`]]);
@@ -477,8 +477,8 @@ test('a name the page must read first arrives in place: a bare id becomes its li
   assert.deepEqual(host.children.map(node => node.tagName ?? '#text'), ['#text', '#text', '#text', '#text', '#text', '#text', 'A'],
     'until the names arrive, a bare id is words and an address is its link');
   await Promise.allSettled(reads.values()); await null;
-  assert.deepEqual(drawn(host.children), [['Launch copy', T1, `?topic=${T1}`], ' ', NOWHERE, ' ', T2, ' ',
-    ['Launch copy', `https://theseus.example:5211/?topic=${T1}`, `?topic=${T1}`]]);
+  assert.deepEqual(drawn(host.children), [['Launch copy', '', `?topic=${T1}`], ' ', NOWHERE, ' ', T2, ' ',
+    ['Launch copy', '', `?topic=${T1}`]]);
   assert.equal(host.text, `Launch copy ${NOWHERE} ${T2} Launch copy`);
 });
 

@@ -178,12 +178,11 @@ function anchor(doc, words, link) {
   }
   return a;
 }
-// The link shows its topic's name in place of the words it stands for, which
-// stay its title; data-words keeps their length, so a selection in the Reader
-// still counts the words the source holds.
+// The link shows its topic's name. Keep the source length so a selection in
+// the Reader still counts the words the source holds.
 function showName(a, words, link, name) {
   if (typeof name !== 'string' || !name) return false;
-  a.textContent = shown(link.route, name); a.title = words; a.dataset.words = String(words.length);
+  a.textContent = shown(link.route, name); a.dataset.words = String(words.length);
   return true;
 }
 // A topic's id or address as a link with the topic's name. A bare id the page
