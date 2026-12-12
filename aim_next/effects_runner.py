@@ -12,7 +12,7 @@ from . import broker_routes, codex_host, hosted_notice, machine_health, owner_si
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
-from .runner import RunnerError
+from .runner import LEASE_LOST_EXIT, STARTUP_DATABASE_BUSY_EXIT, RunnerError
 from .store import StoreOpenError
 from .effects_watch import NativeWatch
 from .profile import ProfileError, load_profile
@@ -952,4 +952,11 @@ def main(argv=None):
                             emit=report,host_dir=args.host_dir,seat_template=args.seat_template,
                             **({'selected_executable': args.broker_executable} if args.broker_executable else {}))
     report(result)
-    return 0 if result['status']=='stopped' else (75 if result['status']=='idle_lease_lost' else 2)
+    if result['status'] == 'stopped':
+        return 0
+    if result['status'] == 'idle_lease_lost':
+        return LEASE_LOST_EXIT
+    if (result['status'] == 'startup_failed' and result.get('code') == 'DATABASE_BUSY'
+            and result.get('retryable') is True and result.get('cleanup_confirmed') is True):
+        return STARTUP_DATABASE_BUSY_EXIT
+    return 2

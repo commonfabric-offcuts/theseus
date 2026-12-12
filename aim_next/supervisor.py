@@ -3,7 +3,7 @@ from __future__ import annotations
 """Bring the agent runner back when it ends, where that is safe.
 
 One supervisor process starts one runner process and waits on the kernel's
-exit event for it; it never polls and keeps no timer. When the runner ends,
+exit event for it without polling. When the runner ends,
 the supervisor tells Core how (`record_runner_exit`), which Core writes only
 while that process still held the runner role. It starts the runner again
 only when all of these hold:
@@ -11,12 +11,12 @@ only when all of these hold:
 - nobody asked the supervisor to stop (TERM or INT, which it passes to the
   runner, the one process it started);
 - the runner did not stop itself cleanly (0) or refuse to run or pause (2);
-- Core recorded the exit, so this runner still held the role when it ended:
-  no other runner took over, nothing paused it, and it got as far as
-  acquiring it;
+- Core recorded the exit, or a retryable database-busy result explains
+  an idle lease-loss or startup failure;
 - it has not ended within RUN_AT_START_S of starting RUNS_AT_START times in
   a row, which would only repeat a fault.
 
+Database-busy retries wait 1, 2, 4 seconds and so on up to one minute.
 Before starting it again it waits for the runner guard to be free: a broker
 child of the runner that ended inherits the guard and may still hold it.
 Its own events go to stderr as JSON lines; the runner's own output passes
@@ -43,8 +43,11 @@ import signal
 import sys
 import time
 
+from .runner import LEASE_LOST_EXIT, STARTUP_DATABASE_BUSY_EXIT
+
 RUN_AT_START_S = 30
 RUNS_AT_START = 3
+MAX_DATABASE_BUSY_BACKOFF_S = 60
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 # Exit statuses of the runner (effects_runner.main): a clean stop, and a refusal or pause.
 STOPPED, REFUSED = 0, 2
@@ -93,6 +96,7 @@ class Supervisor:
 
     def _run(self):
         at_start = 0
+        busy_delay = 1
         extra = []
         while True:
             started = self.clock()
@@ -105,12 +109,14 @@ class Supervisor:
             record = self.record_exit(pid, code)
             self._event("runner_exited", pid=pid, exit=code, ran_s=round(ran, 3), record=record)
             at_start = at_start + 1 if ran < RUN_AT_START_S else 0
-            why = self._why_not_again(code, record, at_start)
+            busy = self._retryable_database_busy(code, record)
+            why = self._why_not_again(code, record, at_start, busy)
             pause = self._resumable(pid, why, at_start)
             if why is not None and pause is None:
                 self._event("not_restarting", why=why)
                 return code if code >= 0 else 128 - code
-            extra = []
+            if code != STARTUP_DATABASE_BUSY_EXIT:
+                extra = []
             try:
                 if pause is not None:
                     self.waiting = "waiting_for_child_group"
@@ -126,6 +132,15 @@ class Supervisor:
                         return code
                     self._event("resuming", reason="cleanup_confirmed", **child)
                     extra = ["--resume-version", str(pause["version"]), "--resume-reason", "cleanup_confirmed"]
+                if busy:
+                    self.waiting = "database_busy_backoff"
+                    if self.stopping:
+                        raise _Stop(self.waiting)
+                    self._event("retrying_database_busy", delay_s=busy_delay)
+                    time.sleep(busy_delay)
+                    busy_delay = min(busy_delay * 2, MAX_DATABASE_BUSY_BACKOFF_S)
+                else:
+                    busy_delay = 1
                 self.waiting = "waiting_for_guard"
                 if self.stopping:
                     raise _Stop(self.waiting)
@@ -141,14 +156,23 @@ class Supervisor:
             return None
         return self.cleanup_pause(pid)
 
-    def _why_not_again(self, code, record, at_start):
+    def _retryable_database_busy(self, code, record):
+        status = record.get("status")
+        busy = status == "unrecorded" and record.get("code") == "DATABASE_BUSY" and record.get("retryable") is True
+        if code == STARTUP_DATABASE_BUSY_EXIT:
+            # The runner reports this exit only for a confirmed retryable startup failure.
+            # Core may have recovered enough to report that the runner held no role.
+            return busy or status in ("not_holder", "recorded")
+        return code == LEASE_LOST_EXIT and busy
+
+    def _why_not_again(self, code, record, at_start, busy):
         if self.stopping:
             return "stopping"
         if code == STOPPED:
             return "stopped"
         if code == REFUSED:
             return "refused_or_paused"
-        if record.get("status") != "recorded":
+        if record.get("status") != "recorded" and not busy:
             return record.get("status") or "unrecorded"
         if at_start >= RUNS_AT_START:
             return "ending_at_start"
@@ -193,9 +217,9 @@ class Supervisor:
 
 def core_hooks(profile_path):
     """Record an exit in, and wait for the runner guard of, the instance the runner profile names."""
-    from .authority import AuthorityError
+    from .authority import Authority, AuthorityError
     from .contract import StoreError
-    from .profile import ProfileError, load_profile
+    from .profile import ProfileError, load_profile, read_binding
     from .runner import RunnerError
     known = (AuthorityError, StoreError, ProfileError, RunnerError)
 
@@ -205,10 +229,15 @@ def core_hooks(profile_path):
         except known as error:
             # Could not record is not "did not hold the role": say which.
             reason = getattr(error, "code", None)
-            return {"status": "unrecorded", "code": reason if isinstance(reason, str) else type(error).__name__}
+            result = {"status": "unrecorded", "code": reason if isinstance(reason, str) else type(error).__name__}
+            if reason == "DATABASE_BUSY":
+                result["retryable"] = getattr(error, "retryable", False) is True
+            return result
 
     def wait_for_guard():
-        load_profile(profile_path).store().wait_for_runner_guard()
+        # Waiting on the bound guard must still work while SQLite is busy.
+        profile = read_binding(profile_path)
+        Authority(profile.db_path, profile.instance_id, profile.binding).wait_for_runner_guard()
 
     return record_exit, wait_for_guard
 
