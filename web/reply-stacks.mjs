@@ -2243,7 +2243,7 @@ function paintStack(section, stack, byId, context) {
   const newInDossier = state.headerUnread ?? unread;
   const kept = item => {
     if (state.kept.has(item.id)) return true;
-    if (!(drawnOpen || state.only ? unread(item) : newInDossier(item))) return false;
+    if (!unread(item)) return false;
     state.kept.add(item.id); return true;
   };
   head.hidden = false;
@@ -2395,7 +2395,8 @@ function paintStack(section, stack, byId, context) {
     state.on?.folded?.(stack, level); state.again();
   };
   const desired = [];
-  const rowOptions = { level: repliesLevel, kept, writing: item => state.writing.has(item.id), unread, newReply,
+  const rowOptions = { level: repliesLevel, kept: state.only ? kept : item => state.kept.has(item.id),
+    writing: item => state.writing.has(item.id), unread, newReply,
     reading: readingReply(state, sent, kept), revealed: item => !sent && state.revealedFilled.has(item.id),
     peeked: item => wholeNew(item) || state.peeked.has(item.id) || Boolean(byId.get(item.id)?.dataset.windowReference),
     landed: item => state.landingPeeks.has(item.id), earlier: earlierOpen, held, headWhole: open, record };
