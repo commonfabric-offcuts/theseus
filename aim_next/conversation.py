@@ -425,9 +425,11 @@ class Conversation:
         topic_id = _identifier(target["topic_id"], "topic_id")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
         deferred_superseded = [] if blocks is not None else None
+        deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
                                          mail=delivery is not None,
-                                         deferred_superseded_blocks=deferred_superseded)
+                                         deferred_superseded_blocks=deferred_superseded,
+                                         deferred_reopened_topics=deferred_reopened)
         if delivery is not None:
             mail_delivery.record(db, result["message_id"], delivery)
         if exchange is not None:
@@ -443,6 +445,8 @@ class Conversation:
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
             for question_id in deferred_superseded:
                 self._sync_blocked_piece_for_message(db, question_id)
+            for reopened_topic_id in deferred_reopened:
+                self._sync_blocked_pieces_in_topic(db, reopened_topic_id)
         if not result.get("whisper"):
             from .ordinary_landing import review_verdict_advance
             topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()
@@ -587,7 +591,7 @@ class Conversation:
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
-                 supersede_questions=True, deferred_superseded_blocks=None):
+                 supersede_questions=True, deferred_superseded_blocks=None, deferred_reopened_topics=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -794,10 +798,11 @@ class Conversation:
             db, message_id, parent, actor, private, intent, snapshot["addressees"])
         settles = not record_only and not question_back and self._reply_settles_ask(
             db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
+        reopened = False
         if not record_only:
             if settles:
                 covered += self._set_linked_wait(db, actor, parent["id"], False)
-            self._message_activity(db, topic, actor, message_id, sent_ms)
+            reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
         if record_only:
             waited = []
         elif topic["kind"] == "conversation":
@@ -819,6 +824,11 @@ class Conversation:
             else:
                 for question in superseded:
                     self._sync_blocked_piece_for_message(db, question["id"], now=sent_ms)
+            if reopened:
+                if deferred_reopened_topics is not None:
+                    deferred_reopened_topics.append(topic["id"])
+                else:
+                    self._sync_blocked_pieces_in_topic(db, topic["id"], now=sent_ms)
         if not record_only:
             if intent == "ask":
                 owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,

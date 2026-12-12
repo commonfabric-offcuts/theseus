@@ -1359,6 +1359,7 @@ class Pipeline(DayCover, PieceFreezes, PieceLandingPaths, AuditHandoffs):
         self._settle(db, workspace["id"])
         if self._open_entry(db, piece["id"]) is not None:
             self._open_build_topic(db, topic["id"])
+        self._sync_build_lane_handoff(db, workspace["id"], piece["id"])
         self._build_moved(db, {before, topic["id"]})
         version = self._bump(db, workspace["id"], piece["id"])
         return {"piece_id": piece["id"], "from_topic_id": before, "topic_id": topic["id"],
