@@ -324,12 +324,13 @@ export class MessageMenu {
       if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
     }, { passive: true, capture: true });
     host.addEventListener('focusin', event => {
-      const focused = event.target;
-      if (!focused.closest?.('[data-reading-fade]')) return;
+      const focused = event.target, press = pressOf(doc);
+      // A pointer press needs the target to stay under it until release.
+      if (!press.keyboard || !focused.closest?.('[data-reading-fade]')) return;
       const card = focused.closest('.message-card');
       if (!card || !scrollsUnderControls(card)) return;
       doc.defaultView.requestAnimationFrame(() => {
-        if (doc.activeElement !== focused || !host.contains(card) || !scrollsUnderControls(card)) return;
+        if (!press.keyboard || doc.activeElement !== focused || !host.contains(card) || !scrollsUnderControls(card)) return;
         const row = card.querySelector(READING_ACTION_ROW)?.getBoundingClientRect();
         if (!row?.height) return;
         // Native focus scrolling knows the card's edge, not the mask. Leave

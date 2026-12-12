@@ -90,6 +90,30 @@ async function checkFocusAboveFade(page, scroller) {
   assert.equal(visible.focused, true, JSON.stringify(visible));
   assert.ok(visible.bottom <= visible.row - 24 && visible.scroll > hidden.scroll,
     'Tab reveals the link above the fade: ' + JSON.stringify({ hidden, visible }));
+
+  // A link that is partly painted remains clickable at that spot.
+  await from.focus();
+  const beforeClick = await position();
+  await scroller.evaluate((node, offset) => { node.scrollTop += offset; }, beforeClick.top - beforeClick.row + 14);
+  await settledRow(scroller);
+  const point = await to.evaluate(link => {
+    const box = link.getBoundingClientRect();
+    const x = box.left + 5, y = box.top + 2;
+    if (!link.contains(document.elementFromPoint(x, y))) throw Error('The link must be visible at the press.');
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      link.dataset.fixtureClicked = '';
+    }, { once: true });
+    return { x, y };
+  });
+  const press = await position();
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.down();
+  await settledRow(scroller);
+  await page.mouse.up();
+  const release = await position();
+  assert.equal(release.scroll, press.scroll, 'Pointer focus leaves the link in place throughout the click.');
+  assert.notEqual(await to.getAttribute('data-fixture-clicked'), null, 'The visible link receives the click.');
 }
 
 async function checkPendingThumb(page, scroller, row, variant) {
