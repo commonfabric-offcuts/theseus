@@ -25,6 +25,37 @@ test('838 keyboard visibility uses visual viewport offset and height; full Reade
   const full = viewport(470, 550, vv, false); revealCardReply(full.field, full.win);
   assert.deepEqual(full.moves, []);
 });
+test('893 opening a floating reply reveals the whole composer in its own body', () => {
+  for (const [top, bottom, reduced, expected] of [
+    [290, 470, true, { top: 102, behavior: 'instant' }],
+    [210, 375, false, null],
+    [240, 570, false, { top: 140, behavior: 'smooth' }],
+    [80, 270, true, { top: -20, behavior: 'instant' }],
+    [250, 530, false, { top: 150, behavior: 'smooth' }],
+  ]) {
+    const f = viewport(470, 550), scrolls = [];
+    const body = { getBoundingClientRect: () => ({ top: 100, bottom: 380 }), scrollBy: options => scrolls.push(options) };
+    const composer = {
+      closest: selector => selector === '.message-window-body' ? body : null,
+      ownerDocument: { defaultView: f.win }, isConnected: true,
+      getBoundingClientRect: () => ({ top, bottom }),
+    };
+    const closest = f.field.closest;
+    f.field.closest = selector => selector === '.card-reply-composer' ? composer : closest(selector);
+    f.win.getComputedStyle = () => ({});
+    f.win.matchMedia = () => ({ matches: reduced });
+    revealCardReply(f.field, f.win);
+    assert.deepEqual(scrolls, expected === null ? [] : [expected]);
+    assert.deepEqual(f.moves, []);
+  }
+});
+test('893 a reply in a fixed window footer does not reveal anything in the page', () => {
+  const f = viewport(900, 1000), closest = f.field.closest;
+  const composer = { closest: selector => selector === '.message-window' ? {} : null };
+  f.field.closest = selector => selector === '.card-reply-composer' ? composer : closest(selector);
+  revealCardReply(f.field, f.win);
+  assert.deepEqual(f.moves, []);
+});
 test('838 Reader Reply focuses existing writing and then reveals its field', () => {
   const f = viewport(900, 1000), ref = { kind: 'message', id: 'm' }, events = [];
   Object.assign(f.field, { value: 'Kept writing', focus: options => events.push(options), setSelectionRange: (...args) => events.push(args) });
