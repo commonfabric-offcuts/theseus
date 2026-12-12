@@ -37,6 +37,11 @@ function draftNames(editor, firstOfferEditor) {
     ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
 }
 
+function whisperAddressConflict(draft, names) {
+  const recipient = draft.whisper && draft.addressees?.length === 1 ? draft.addressees[0] : null;
+  return recipient && (names.length !== 1 || names[0] !== recipient) ? recipient : null;
+}
+
 function addressedToAgentDay(draft, id) {
   return draft.addressees[0] === id && draft.intent === 'tell' && !draft.whisper;
 }
@@ -850,10 +855,6 @@ export class InlineComposer {
     this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
     this.pillWhisperNotice = { mentions, version: this.noticeVersion };
   }
-  whisperAddressConflict(draft, names) {
-    const recipient = draft.whisper && draft.addressees?.length === 1 ? draft.addressees[0] : null;
-    return recipient && (names.length !== 1 || names[0] !== recipient) ? recipient : null;
-  }
   confirmPublicTell(editor, recipient) {
     const mentions = list(this.pillWhisperAddress(editor).tokens);
     const { named, tokens } = this.pillWhisperAddress(editor, recipient);
@@ -982,7 +983,7 @@ export class InlineComposer {
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
-    const conflict = day ? null : this.whisperAddressConflict(draft, names);
+    const conflict = day ? null : whisperAddressConflict(draft, names);
     const send = this.$('send');
     send.disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true || Boolean(conflict);
     if (conflict) {
@@ -1258,7 +1259,7 @@ export class InlineComposer {
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       const names = this.names(editor);
-      const conflict = this.whisperAddressConflict(editor.draft, names);
+      const conflict = whisperAddressConflict(editor.draft, names);
       if (conflict) {
         this.confirmPublicTell(editor, conflict);
         return;
