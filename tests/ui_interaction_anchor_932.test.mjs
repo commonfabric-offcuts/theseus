@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { holdInteraction } from '../web/interaction-anchor.mjs';
+import { holdInteraction, trackInteractionLayout } from '../web/interaction-anchor.mjs';
 
 function scrollPort({ contentHeight, top, offset }) {
   const padding = new Map();
@@ -86,4 +86,56 @@ test('falling back to normal reading releases reserved space', () => {
   assert.equal(port.style.getPropertyValue('padding-bottom'), '80px');
   assert.equal(holdInteraction(port, null), null);
   assert.equal(port.style.getPropertyValue('padding-bottom'), '');
+});
+
+function resizePort() {
+  const { port, card, y } = scrollPort({ contentHeight: 800, top: 600, offset: 700 });
+  const win = Object.assign(new EventTarget(), port.ownerDocument.defaultView, {
+    cancelAnimationFrame() {}, clearTimeout() {},
+  });
+  Object.assign(port, { getBoundingClientRect: () => ({ top: 0 }) });
+  port.ownerDocument = Object.assign(new EventTarget(), { defaultView: win });
+  card.ownerDocument = port.ownerDocument;
+  card.isConnected = true;
+  return { port, card, y };
+}
+
+test('late layout keeps the place when a temporary shrink clamped the scroll end', () => {
+  const { port, card, y } = resizePort();
+  const layout = trackInteractionLayout(port, { target: () => ({ node: card }) });
+  layout.rebase();
+  // Neither intermediate size has been observed yet.
+  port.contentHeight -= 6;
+  port.scrollTop = port.scrollTop;
+  port.contentHeight += 17;
+  card.offset += 11;
+  assert.equal(y(), 117);
+  layout.settle();
+  assert.equal(y(), 100);
+  port.scrollTop -= 40;
+  port.dispatchEvent(new Event('scroll'));
+  assert.equal(y(), 140);
+  layout.stop();
+});
+
+test('an edit and height change in the same layout still keep the focused field', () => {
+  const { port, card, y } = resizePort();
+  const cardRect = card.getBoundingClientRect;
+  card.getBoundingClientRect = () => ({ top: cardRect().top + port.getBoundingClientRect().top });
+  Object.assign(card, { tagName: 'INPUT', value: 'Draft', selectionStart: 5, selectionEnd: 5, scrollTop: 0 });
+  port.ownerDocument.activeElement = card;
+  const layout = trackInteractionLayout(port, { target: () => ({ node: card, writing: true }) });
+  layout.rebase();
+  card.value += 's';
+  card.selectionStart = card.selectionEnd = 6;
+  port.contentHeight -= 6;
+  port.scrollTop = port.scrollTop;
+  port.contentHeight += 17;
+  card.offset += 11;
+  port.getBoundingClientRect = () => ({ top: 20 });
+  layout.settle();
+  assert.equal(y(), 120);
+  assert.equal(card.value, 'Drafts');
+  assert.equal(card.selectionEnd, 6);
+  layout.stop();
 });

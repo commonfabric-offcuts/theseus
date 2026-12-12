@@ -28,6 +28,7 @@ try {
   for (const [name, width, reducedMotion] of [
     ['cover-rest', 1280, 'reduce'], ['cover-ask', 1280, 'no-preference'],
     ['cover-ask-phone', 390, 'reduce'], ['cover-keyboard', 1280, 'reduce'], ['inline', 1280, 'reduce'],
+    ['inline-refresh', 1280, 'reduce'],
     ['reply', 1280, 'reduce'], ['window', 1280, 'reduce'], ['window-arrival', 1280, 'reduce'],
     ['for-you', 1280, 'reduce'], ['for-you-phone', 390, 'reduce'],
   ]) {
@@ -105,7 +106,7 @@ try {
       await field.waitFor().catch(async error => {
         throw Error(await row.innerText(), { cause: error });
       });
-    } else if (name === 'inline') {
+    } else if (name.startsWith('inline')) {
       field = page.locator('#inline-writing-body');
     } else if (name === 'reply') {
       const reply = stations.find(station => station.id === target).reply;
@@ -136,7 +137,15 @@ try {
         await page.waitForTimeout(620);
       }
     } else {
-      await field.fill('I am still writing the question.\nThe next line stays here.');
+      const draft = 'I am still writing the question.\nThe next line stays here.';
+      await field.fill(draft);
+      if (name === 'inline-refresh') {
+        await page.locator('#inline-save-state[data-save="saved"]').waitFor();
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await page.waitForFunction(words => document.querySelector('#inline-writing-body')?.value === words, draft);
+        await field.focus();
+      }
       await field.evaluate((node, selector) => {
         const box = node.getBoundingClientRect();
         if (selector) {
@@ -167,9 +176,18 @@ try {
     run.before = await measure();
     assert.ok(run.before.top >= 0 && run.before.top < 860, JSON.stringify(run.before));
     if (!rest) assert.equal(run.before.focus, true);
+    let caret;
+    if (name === 'inline-refresh') {
+      caret = () => field.evaluate(async node => (await import('/notebook-caret.mjs')).caretRect(node)?.top);
+      run.beforeCaret = await caret();
+      assert.ok(Number.isFinite(run.beforeCaret));
+    }
     await field.evaluate(node => {
       const frames = [], read = () => {
-        frames.push({ top: node.getBoundingClientRect().top, page: window.scrollY, fieldScroll: node.scrollTop });
+        // Sample the painted frame after ResizeObserver has delivered layout.
+        window.arrivalAnchorSample = setTimeout(() => {
+          frames.push({ top: node.getBoundingClientRect().top, page: window.scrollY, fieldScroll: node.scrollTop });
+        }, 0);
         window.arrivalAnchorFrame = requestAnimationFrame(read);
       };
       window.arrivalAnchorFrames = frames;
@@ -190,21 +208,67 @@ try {
       : floating ? panel.locator(`[data-floating-entry][data-id="${arrival}"]`)
         : page.locator(`#messages [data-id="${arrival}"]`);
     await entry.first().waitFor({ state: 'visible' });
+    if (caret) {
+      run.arrivalMaxMove = await page.evaluate(before => {
+        cancelAnimationFrame(window.arrivalAnchorFrame);
+        clearTimeout(window.arrivalAnchorSample);
+        return Math.max(...window.arrivalAnchorFrames.map(frame => Math.abs(frame.top - before)));
+      }, run.before.top);
+      run.arrivalCaret = await caret();
+      const words = area(target).locator('.message-preview:visible').first();
+      run.fontGrowth = await words.evaluate(async node => {
+        const before = node.getBoundingClientRect().height;
+        const font = new FontFace('Late fixture', 'url("/fonts/newsreader/newsreader-latin-normal.woff2")',
+          { sizeAdjust: '220%' });
+        node.ownerDocument.fonts.add(font);
+        node.style.lineHeight = 'normal';
+        node.style.fontFamily = '"Late fixture", ' + getComputedStyle(node).fontFamily;
+        await font.load();
+        return node.getBoundingClientRect().height - before;
+      });
+      assert.ok(Math.abs(run.fontGrowth) > 10, 'the late font changed the preceding card height');
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      run.fontCaret = await caret();
+      // The image enters flow without a size. Only the delayed bytes supply
+      // its height, after Core's arrival has already painted.
+      await page.route('**/944-late.png', async route => {
+        await new Promise(resolve => setTimeout(resolve, 140));
+        await route.fulfill({ path: 'tests/fixtures/media/screen.png' });
+      });
+      await words.evaluate(node => {
+        const image = node.ownerDocument.createElement('img');
+        image.style.cssText = 'display:block;width:100px';
+        image.src = '/944-late.png';
+        node.append(image);
+      });
+      await words.locator('img[src="/944-late.png"]').evaluate(image => image.decode());
+    }
     await page.waitForTimeout(410);
     run.frames = await page.evaluate(() => {
       cancelAnimationFrame(window.arrivalAnchorFrame);
+      clearTimeout(window.arrivalAnchorSample);
       return window.arrivalAnchorFrames;
     });
     run.after = await measure();
+    if (caret) {
+      run.afterCaret = await caret();
+      await page.keyboard.type('x');
+      assert.ok((await field.inputValue()).includes('x'));
+      run.typedCaret = await caret();
+    }
     run.arrivalTop = await entry.first().evaluate(node => node.getBoundingClientRect().top);
     if (name === 'window-arrival' || forYou) assert.ok(run.arrivalTop < run.after.top, JSON.stringify(run.after));
-    run.maxMove = Math.max(...run.frames.map(({ top }) => Math.abs(top - run.before.top)));
+    run.maxMove = caret ? Math.max(run.arrivalMaxMove,
+      ...[run.arrivalCaret, run.fontCaret, run.afterCaret, run.typedCaret].map(top => Math.abs(top - run.beforeCaret)))
+      : Math.max(...run.frames.map(({ top }) => Math.abs(top - run.before.top)));
     assert.ok(run.maxMove < 1, JSON.stringify({ ...run, frames: run.frames.length }));
     if (!rest) assert.ok(run.frames.every(frame =>
       Math.abs(frame.top - frame.fieldScroll - run.before.top + run.before.fieldScroll) < 1));
     assert.deepEqual(run.after.selection, run.before.selection);
     assert.equal(run.after.focus, run.before.focus);
     assert.equal(run.after.text, run.before.text);
+    if (caret) for (const top of [run.arrivalCaret, run.fontCaret, run.afterCaret, run.typedCaret])
+      assert.ok(Math.abs(top - run.beforeCaret) < 1, JSON.stringify(run));
     if (ime) {
       run.composition = await page.evaluate(() => window.arrivalComposition);
       assert.deepEqual(run.composition, ['compositionstart']);
@@ -215,7 +279,7 @@ try {
     if (portSelector) {
       if (forYou && !phone) assert.equal(run.after.page, run.before.page);
       assert.ok(run.after.port > run.before.port, JSON.stringify({ ...run, frames: run.frames.length }));
-    } else if (name !== 'inline') {
+    } else if (!name.startsWith('inline')) {
       assert.equal(run.after.pill, 'New above · 1 ↑');
       if (rest) {
         const offer = page.getByRole('button', { name: 'Read 1 new message above' });
