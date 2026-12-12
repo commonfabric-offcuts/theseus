@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import sqlite3
 
-from aim_next.migrations import MigrationError, migrate
+from aim_next.migrations import MigrationError, STEPS, migrate
+from aim_next.topic_folders import FOLDER_SCHEMA
 from migration_fixtures import schema
 from reader_fixture import ReaderCase
 
 
 class TopicFolderMigrationCase(ReaderCase):
+    before, after = next(step[:2] for step in STEPS if step[2] is FOLDER_SCHEMA)
+
     def move_schema(self, version):
         return migrate(self.path, "test-instance", self.binding, version)
 
@@ -28,19 +31,19 @@ class TopicFolderMigrationCase(ReaderCase):
         fresh = schema(self.path)
         tables = {"topic_folders", "folder_entries"}
         self.assertEqual({name for name, in self.sql("SELECT name FROM sqlite_schema WHERE type='table'")} & tables, tables)
-        self.assertEqual(self.move_schema("99")["schema_version"], "99")
+        self.assertEqual(self.move_schema(self.before)["schema_version"], self.before)
         before = self.retained_rows()
         old_layout = schema(self.path)
         self.assertTrue(any(before["operations"]))
         self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE tbl_name IN ('topic_folders','folder_entries')"), [])
         for _ in range(2):
-            self.assertEqual(self.move_schema("100")["schema_version"], "100")
+            self.assertEqual(self.move_schema(self.after)["schema_version"], self.after)
             self.assertEqual(schema(self.path), fresh)
             self.assertEqual(self.sql("SELECT count(*) FROM topic_folders"), [(0,)])
             self.assertEqual(self.sql("SELECT count(*) FROM folder_entries"), [(0,)])
             self.assertEqual(self.retained_rows(), before)
             self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
-            self.assertEqual(self.move_schema("99")["schema_version"], "99")
+            self.assertEqual(self.move_schema(self.before)["schema_version"], self.before)
             self.assertEqual(schema(self.path), old_layout)
             self.assertEqual(self.retained_rows(), before)
 
@@ -52,7 +55,7 @@ class TopicFolderMigrationCase(ReaderCase):
             with self.subTest(occupied=occupied):
                 before = self.records()
                 with self.assertRaises(MigrationError) as failed:
-                    self.move_schema("99")
+                    self.move_schema(self.before)
                 self.assertEqual(failed.exception.code, "RECORDS_WOULD_BE_LOST")
                 self.assertEqual(self.records(), before)
             if occupied == "folder":
