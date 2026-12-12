@@ -790,7 +790,9 @@ For a predecessor without the gesture, the paired trace uses the existing
 cross-topic opener on the Agents page. That reference supports the comparison
 but cannot satisfy the hard limit on an introducing candidate. Define the
 unread-window check after the matching guard is installed and before deploying
-the candidate that introduces the gesture.
+the candidate that introduces the gesture. The limit is 232.65 ms, from the
+202.05 ms median and 30.6 ms widest run-median gap across three same-code pairs
+on product head `4799c08f` for item 891.
 
 Targets describe what the outcome wants to keep. The Reader and
 authored-link ceilings subtract the requested improvement from the upper end

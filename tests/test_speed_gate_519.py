@@ -329,7 +329,9 @@ class SpeedGateCase(unittest.TestCase):
 
     def test_unread_window_uses_the_slower_native_gesture_and_rejects_reference_as_candidate(self):
         source = speed_checks.UNREAD_WINDOW
-        check = {"source": source, "repeats": 3, "name": "Unread window first card"}
+        check = next(check for check in speed_checks.definitions() if check["source"] == source)
+        self.assertEqual(check["target_value"], 232.65)
+        self.assertTrue(speed_checks.hard_timing_trips(check, [240, 245, 250]))
         click = {"started": 123.5, "firstCard": 164}
         key = {"started": 500, "firstCard": 560}
         self.assertEqual(release_speed.unread_window_value({"click": click, "keyboard": key}), ("native", 60))
@@ -346,7 +348,7 @@ class SpeedGateCase(unittest.TestCase):
                 "steps": [candidate_step], "base": {"commit": "base", "tools": tools, "steps": [base_step]}}
         self.assertEqual(release_speed._paired_series(pair, "base", "candidate", [check]), ({}, {source: [60] * 3}))
         pair["steps"] = [base_step]
-        with self.assertRaisesRegex(ValueError, "did not finish Unread window first card"):
+        with self.assertRaisesRegex(ValueError, "did not finish Unread window gesture"):
             release_speed._paired_series(pair, "base", "candidate", [check])
 
     def test_runtime_identity_reads_the_three_trees_at_the_exact_commits(self):
