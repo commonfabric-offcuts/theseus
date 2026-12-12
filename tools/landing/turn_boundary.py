@@ -58,27 +58,35 @@ def open_turns(watched, landing_seat):
 
 
 def wait_boundary(instance, landing_seat, limit=15.0):
-    runs = (path for path in instance.glob("run-runner-*") if path.name.rsplit("-", 1)[1].isdigit())
-    latest = max(runs, key=lambda path: int(path.name.rsplit("-", 1)[1]), default=None)
-    if latest is None:
-        raise RuntimeError("No hosted runner log for the landing boundary.")
-    started = time.monotonic()
-    with (latest / "stdout.log").open() as watched:
-        queue = select.kqueue()
-        try:
-            queue.control([select.kevent(watched, filter=select.KQ_FILTER_VNODE,
-                                         flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
-                                         fflags=select.KQ_NOTE_WRITE)], 0)
-            while True:
-                turns, detail = open_turns(watched, landing_seat)
-                print("BOUNDARY", turns, detail, flush=True)
-                if turns == 0:
-                    return
-                remaining = limit - (time.monotonic() - started)
-                if remaining <= 0:
-                    print("NO BOUNDARY within", limit, "s:", turns,
-                          "turns open; the deploy stops the runner mid-turn and those turns are redone", flush=True)
-                    return
-                queue.control(None, 1, min(5, remaining))
-        finally:
-            queue.close()
+    deadline = time.monotonic() + limit
+    try:
+        runs = (path for path in instance.glob("run-runner-*") if path.name.rsplit("-", 1)[1].isdigit())
+        latest = max(runs, key=lambda path: int(path.name.rsplit("-", 1)[1]), default=None)
+        if latest is None:
+            raise FileNotFoundError("No hosted runner log for the landing boundary.")
+        with (latest / "stdout.log").open() as watched:
+            queue = select.kqueue()
+            try:
+                queue.control([select.kevent(watched, filter=select.KQ_FILTER_VNODE,
+                                             flags=select.KQ_EV_ADD | select.KQ_EV_CLEAR,
+                                             fflags=select.KQ_NOTE_WRITE)], 0)
+                while True:
+                    turns, detail = open_turns(watched, landing_seat)
+                    print("BOUNDARY", turns, detail, flush=True)
+                    if turns == 0:
+                        return
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        print("NO BOUNDARY within", limit, "s:", turns,
+                              "turns open; the deploy stops the runner mid-turn and those turns are redone", flush=True)
+                        return
+                    queue.control(None, 1, min(5, remaining))
+            finally:
+                queue.close()
+    except (OSError, UnicodeError) as error:
+        # A lost observation cannot strand the merged release. Give turns the
+        # remainder of the same deadline before deploy's own stop checks.
+        remaining = max(0.0, deadline - time.monotonic())
+        print("BOUNDARY unavailable:", error, "| waiting", remaining, "s before continuing", flush=True)
+        if remaining:
+            time.sleep(remaining)

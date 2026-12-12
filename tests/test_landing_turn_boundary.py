@@ -66,6 +66,15 @@ class BoundaryCase(unittest.TestCase):
         self.assertEqual(self.waits, [])
         self.assertEqual(self.elapsed, 0.0)
 
+    def test_an_unavailable_log_waits_only_the_remaining_budget(self):
+        self.log.unlink()
+        clock = mock.Mock(side_effect=[0.0, 3.0])
+        with mock.patch.object(turn_boundary.time, "monotonic", clock), \
+                mock.patch.object(turn_boundary.time, "sleep") as sleep, redirect_stdout(self.output):
+            turn_boundary.wait_boundary(self.instance, self.caller)
+        self.assertIn("BOUNDARY unavailable", self.output.getvalue())
+        sleep.assert_called_once_with(12.0)
+
     def test_only_the_landing_seat_is_open(self):
         self.write(opened(self.caller, "caller-turn"))
         output = self.boundary()
