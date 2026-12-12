@@ -57,9 +57,21 @@ class AgentTldrCase(unittest.TestCase):
                      f"**Two lines\nwith punctuation.**\n{LONG}", f"**Checks passed. Release is ready.**\n{LONG}",
                      f"**検査が済んだ。準備は完了。**\n{LONG}",
                      f"**The rollout reached the U.S. It can expand tomorrow.**\n{LONG}",
-                     f"**The rollout reached the U.S. Canada starts tomorrow.**\n{LONG}", "**" + "a" * 160 + ".**\n" + LONG):
+                     "**" + "a" * 160 + ".**\n" + LONG):
             with self.subTest(lead=body[:40]):
                 self.assertEqual(self.committed(self.post(body))["warnings"][0]["code"], "TLDR_MISSING")
+
+    def test_ambiguous_initialism_boundary_does_not_increase_missing_count(self):
+        self.create_topic()
+        for lead in ("The rollout reached the U.S. Canada starts tomorrow.",
+                     "The U.S. Treasury opens tomorrow."):
+            with self.subTest(lead=lead):
+                result = self.committed(self.post(f"**{lead}**\n{LONG}"))
+                self.assertEqual([warning["code"] for warning in result["warnings"]], ["TLDR_AMBIGUOUS"])
+        self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"], {"count": 0, "last_ms": None})
+        certain = self.committed(self.post(f"**The U.S. Treasury opens tomorrow. Staff must attend.**\n{LONG}"))
+        self.assertEqual([warning["code"] for warning in certain["warnings"]], ["TLDR_MISSING"])
+        self.assertEqual(self.store.view("owner", "health", {})["tldr_missing"]["count"], 1)
 
     def test_exception_is_recorded_and_humans_do_not_get_checked(self):
         self.create_topic()
@@ -151,6 +163,17 @@ class AgentTldrCLICase(test_agent_cli.AgentCLIBase):
         result = next(each for each in receipts if each.get("kind") == "message.post")["result"]
         row = self.sql("SELECT value FROM ask_cover_links WHERE ask_id=?", (result["message_id"],))
         self.assertEqual(json.loads(row[0][0])["text"], "Should we ship today?")
+
+    def test_ambiguous_summary_keeps_the_ask_question_and_prints_its_advisory(self):
+        body = "**The U.S. Treasury opens tomorrow.**\n\nShould we go today?\n\n" + LONG
+        out, err = self.run_cli("--json", "reply", self.opening["id"], "--quote", "Opening message",
+                                "--decide", "owner", "--option", "Go", "--option", "Wait", "--default", "Wait", body)
+        self.assertIn("TLDR_AMBIGUOUS", err)
+        self.assertNotIn("TLDR_MISSING", err)
+        result = next(each["result"] for each in map(json.loads, out.splitlines()) if each.get("kind") == "message.post")
+        self.assertEqual([warning["code"] for warning in result["warnings"]], ["TLDR_AMBIGUOUS"])
+        row = self.sql("SELECT value FROM ask_cover_links WHERE ask_id=?", (result["message_id"],))
+        self.assertEqual(json.loads(row[0][0])["text"], "Should we go today?")
 
     def quiet_topic(self, title):
         out, _ = self.run_cli("--json", "start", "w1", "--title", title, "")

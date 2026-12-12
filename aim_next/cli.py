@@ -1000,9 +1000,12 @@ class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs,
                 self.open_ask_reply_hints(envelope["target"]["topic_id"])
             raise Failed(code, recorded=receipt.get("recorded") is True)
         result = receipt["result"]
-        if isinstance(result, dict) and any(warning.get("code") == agent_tldr.MISSING
-                                            for warning in result.get("warnings", ())):
-            _diagnostic(self.out.stderr, "TLDR_MISSING: Message sent. Start long agent messages with one bold sentence of up to 160 characters.")
+        if isinstance(result, dict):
+            warnings = {warning.get("code") for warning in result.get("warnings", ())}
+            if agent_tldr.MISSING in warnings:
+                _diagnostic(self.out.stderr, "TLDR_MISSING: Message sent. Start long agent messages with one bold sentence of up to 160 characters.")
+            if agent_tldr.AMBIGUOUS in warnings:
+                _diagnostic(self.out.stderr, "TLDR_AMBIGUOUS: Message sent. Check for a sentence break after an abbreviation in the bold TL;DR.")
         return result
 
     def envelope(self, kind, target, args, expected=None, operation=None):

@@ -167,8 +167,10 @@ also applies to Asks sent by `target --ask-in` or by a new signaled `state` wait
 Raw senders set `no_tldr` with their reason. A missing or invalid lead commits with
 `result.warnings[].code = "TLDR_MISSING"` and the CLI prints the warning on
 stderr. The receipt records the sender, operation and authored length.
-The health reading `tldr_missing` counts committed warnings and reports the
-time of the last one. A nonblank exception is recorded in the send result.
+When an initialism may either continue a name or end a sentence, the
+receipt and stderr say `TLDR_AMBIGUOUS`. The health reading `tldr_missing`
+counts committed `TLDR_MISSING` warnings and reports the time of the last
+one. A nonblank exception is recorded in the send result.
 
 ## Public writing for a person
 
