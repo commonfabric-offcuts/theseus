@@ -1,16 +1,18 @@
 from __future__ import annotations
 
-"""Check an exact two-source ordinary carry before Core can propose it."""
+"""Check and pack exact 2-to-8-source ordinary carries before Core can propose a group."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 import time
 
 KIT = Path(__file__).resolve().parent
@@ -24,26 +26,390 @@ from compare_ordinary import _head, _result  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes, _keep  # noqa: E402
 from lane_lock import inside_admission, landing_lock  # noqa: E402
 
+MAX_GROUP_SIZE = 8
+SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
-def git(repository, *arguments):
-    completed = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True)
+
+class FoldConflict(Refused):
+    def __init__(self, conflicts, message=None):
+        self.conflicts = list(conflicts)
+        super().__init__(message or ("Group fold conflicted on: " + ", ".join(self.conflicts)))
+
+
+def _source_item(source):
+    value = source["number"] if source.get("number") is not None else source.get("item")
+    if value is not None and not (type(value) is int or isinstance(value, str)):
+        raise Refused("Source item identifier must be an integer or string")
+    return value
+
+
+def _is_ancestor(repository, ancestor, descendant):
+    completed = subprocess.run(
+        ["git", "-C", str(repository), "merge-base", "--is-ancestor", ancestor, descendant],
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode == 0
+
+
+def git(repository, *arguments, env=None):
+    completed = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True, env=env)
     if completed.returncode:
         raise Refused("Git could not verify the ordinary group: " + completed.stderr.strip()[:400])
     return completed.stdout.strip()
 
 
-def verify_carry(repository, candidate, base, sources):
-    carries = [source["carry"] for source in sources]
-    if len(carries) != 2 or carries[0] == carries[1] or any(source["base"] != base for source in sources):
-        raise Refused("The two carries must be distinct and use this live predecessor")
-    if git(repository, "rev-parse", candidate + "^@").splitlines() != carries:
-        raise Refused("The group candidate must have both exact approved carries as its parents, in order")
+def _merge_tree_step(repository, base, left, right, *, env):
+    completed = subprocess.run(
+        [
+            "git", "-C", str(repository),
+            "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+            "--merge-base", base, left, right,
+        ],
+        capture_output=True,
+        env=env,
+    )
+    if completed.returncode not in (0, 1):
+        raise Refused("Git could not fold the ordinary group: " + completed.stderr.decode("utf-8", errors="replace").strip()[:400])
+    parts = completed.stdout.split(b"\0")
+    tree = parts[0].decode("ascii", errors="replace")
+    if not SHA_RE.fullmatch(tree):
+        raise Refused("Git merge-tree did not return a valid tree OID")
+    if completed.returncode == 0:
+        return tree, []
+    conflicts = [os.fsdecode(p) for p in parts[1:] if p]
+    if not conflicts:
+        conflicts = ["<unnamed conflict>"]
+    return tree, conflicts
+
+
+def _replace_archive_blob(repository, tree, base_archive_blob, env):
+    with TemporaryDirectory(prefix="group-fold-idx-") as scratch:
+        idx_env = dict(env, GIT_INDEX_FILE=str(Path(scratch) / "index"))
+        git(repository, "read-tree", tree, env=idx_env)
+        git(repository, "update-index", "--cacheinfo", f"100644,{base_archive_blob},{startup_archive_carry.ARCHIVE}", env=idx_env)
+        return git(repository, "write-tree", env=idx_env)
+
+
+@contextmanager
+def _fold_in_store(repository, base, carries, *, write_to_repo=False):
+    """Fold 2..MAX_GROUP_SIZE carries on `base` with automatic startup-archive conflict deferral.
+
+    Yields `(expected_tree, archive_regenerated, env)`. When `write_to_repo=False`, all intermediate
+    objects live inside a disposable `GIT_OBJECT_DIRECTORY` so conflicts never pollute `repository`.
+    """
+    if not (2 <= len(carries) <= MAX_GROUP_SIZE) or len(set(carries)) != len(carries):
+        raise Refused(f"An ordinary group needs 2 to {MAX_GROUP_SIZE} distinct carries")
+    if not isinstance(base, str) or not SHA_RE.fullmatch(base) or any(not isinstance(c, str) or not SHA_RE.fullmatch(c) for c in carries):
+        raise Refused("Group folding requires full 40-character commit hashes")
     for carry in carries:
         git(repository, "merge-base", "--is-ancestor", base, carry)
-    tree = git(repository, "merge-tree", "--write-tree", *carries)
-    if tree != git(repository, "rev-parse", candidate + "^{tree}"):
-        raise Refused("The group candidate changes the tree of the clean merge")
-    return tree
+
+    objects = git(repository, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+
+    def _run(env):
+        acc = carries[0]
+        archive_regenerated = False
+        base_archive_blob = None
+        for carry in carries[1:]:
+            merged_tree, conflicts = _merge_tree_step(repository, base, acc, carry, env=env)
+            if not conflicts:
+                if archive_regenerated:
+                    # Keep ARCHIVE pinned to base_archive_blob throughout the fold so later carries
+                    # never observe a stale single-carry archive or produce spurious archive conflicts.
+                    current_blob = subprocess.run(
+                        ["git", "-C", str(repository), "rev-parse", f"{merged_tree}:{startup_archive_carry.ARCHIVE}"],
+                        capture_output=True,
+                        text=True,
+                        env=env,
+                    )
+                    if current_blob.returncode != 0 or current_blob.stdout.strip() != base_archive_blob:
+                        merged_tree = _replace_archive_blob(repository, merged_tree, base_archive_blob, env)
+                acc = merged_tree
+                continue
+            if conflicts != [startup_archive_carry.ARCHIVE]:
+                raise FoldConflict(conflicts)
+            if base_archive_blob is None:
+                for commit in (base, *carries):
+                    entry = subprocess.run(
+                        ["git", "-C", str(repository), "ls-tree", commit, "--", startup_archive_carry.ARCHIVE],
+                        capture_output=True,
+                        env=env,
+                    ).stdout
+                    if not entry.startswith(b"100644 blob "):
+                        raise FoldConflict(conflicts)
+                base_archive_blob = git(repository, "rev-parse", f"{base}:{startup_archive_carry.ARCHIVE}", env=env)
+            archive_regenerated = True
+            # Reset ARCHIVE to base's blob in the intermediate tree so later carries merge cleanly
+            # against base without cascading binary archive conflicts; bundle.mjs runs once at the end.
+            acc = _replace_archive_blob(repository, merged_tree, base_archive_blob, env)
+        if archive_regenerated:
+            base_bundler = subprocess.run(
+                ["git", "-C", str(repository), "rev-parse", f"{base}:{startup_archive_carry.BUNDLER}"],
+                capture_output=True, text=True, env=env,
+            )
+            acc_bundler = subprocess.run(
+                ["git", "-C", str(repository), "rev-parse", f"{acc}:{startup_archive_carry.BUNDLER}"],
+                capture_output=True, text=True, env=env,
+            )
+            if (base_bundler.returncode != 0 or acc_bundler.returncode != 0
+                    or base_bundler.stdout.strip() != acc_bundler.stdout.strip()):
+                raise FoldConflict(
+                    [startup_archive_carry.BUNDLER],
+                    "The carry changes the bundler pinned by the live base",
+                )
+            listing = subprocess.run(
+                ["git", "-C", str(repository), "ls-tree", "-r", "-z", acc, "--", "web", startup_archive_carry.BUNDLER],
+                capture_output=True, env=env,
+            )
+            if listing.returncode != 0:
+                raise FoldConflict(["web"], "Git could not inspect the bundle inputs")
+            for row in listing.stdout.split(b"\0"):
+                if not row:
+                    continue
+                entry, raw_path = row.split(b"\t", 1)
+                mode, kind, _ = entry.split()
+                if mode not in (b"100644", b"100755") or kind != b"blob":
+                    bad_path = os.fsdecode(raw_path)
+                    raise FoldConflict([bad_path], f"The bundle inputs need regular files ({bad_path})")
+        return acc, archive_regenerated
+
+    if write_to_repo:
+        env = dict(os.environ)
+        tree, regenerated = _run(env)
+        yield tree, regenerated, env
+        return
+
+    with TemporaryDirectory(prefix="group-fold-objects-") as scratch:
+        env = dict(os.environ, GIT_OBJECT_DIRECTORY=scratch, GIT_ALTERNATE_OBJECT_DIRECTORIES=objects)
+        tree, regenerated = _run(env)
+        yield tree, regenerated, env
+
+
+def fold_carries(repository, base, carries, *, build_archive=False, write_to_repo=False):
+    """Fold 2..8 carries on `base`, optionally regenerating `web/startup-modules.json.gz` once."""
+    with _fold_in_store(repository, base, carries, write_to_repo=write_to_repo) as (tree, regenerated, env):
+        proof = None
+        if regenerated and build_archive:
+            try:
+                data, identity = startup_archive_carry.bundle(repository, tree, base, env, build=True)
+                tree = startup_archive_carry.write_tree_with_archive(repository, tree, data, env)
+                proof = dict(identity, base=base)
+            except startup_archive_carry.Refused as error:
+                raise Refused(str(error)) from error
+        return {"tree": tree, "archive_regenerated": regenerated, "group_startup_archive": proof}
+
+
+def pack_carries(repository, base, sources, *, max_size=MAX_GROUP_SIZE, build_archive=False):
+    """Greedily pack up to `max_size` conflict-free carries starting from `sources[0]`.
+
+    Any carry whose only conflict is `web/startup-modules.json.gz` is packed cleanly for
+    single-pass archive regeneration; true source conflicts, bundler changes, or stale/non-ancestor
+    carries are deferred without stalling the batch.
+    """
+    if not isinstance(base, str) or not SHA_RE.fullmatch(base):
+        raise Refused("Pack requires a full 40-character base commit hash")
+    if type(max_size) is not int or not (1 <= max_size <= MAX_GROUP_SIZE):
+        raise Refused(f"Pack max_size must be an integer between 1 and {MAX_GROUP_SIZE}")
+    if not isinstance(sources, list) or not sources or any(not isinstance(s, dict) for s in sources):
+        raise Refused("Pack needs a non-empty list of prepared carry objects")
+    head = sources[0]
+    if head.get("base") != base or not isinstance(head.get("carry"), str) or not SHA_RE.fullmatch(head["carry"]):
+        raise Refused("The lead carry must use this live predecessor with a full commit hash")
+    if head["carry"] == base or not _is_ancestor(repository, base, head["carry"]):
+        raise Refused("The lead carry must descend from this live predecessor")
+    head_item = _source_item(head)
+    head_piece = head.get("piece_id")
+    if head_piece is not None and not isinstance(head_piece, str):
+        raise Refused("Source piece_id must be a string")
+    packed = [head]
+    deferred = []
+    seen_carries = {head["carry"]}
+    seen_items = {head_item} - {None}
+    seen_pieces = {head_piece} - {None}
+    for source in sources[1:]:
+        carry = source.get("carry")
+        if not isinstance(carry, str) or not SHA_RE.fullmatch(carry):
+            raise Refused("Each source carry must be a full 40-character commit hash")
+        item_num = _source_item(source)
+        piece_id = source.get("piece_id")
+        if piece_id is not None and not isinstance(piece_id, str):
+            raise Refused("Source piece_id must be a string")
+        if len(packed) >= max_size:
+            deferred.append({"source": source, "reason": "batch_cap", "conflicts": []})
+            continue
+        if source.get("base") != base:
+            deferred.append({"source": source, "reason": "different_base", "conflicts": []})
+            continue
+        if carry == base or not _is_ancestor(repository, base, carry):
+            deferred.append({"source": source, "reason": "not_based_on_live", "conflicts": []})
+            continue
+        if carry in seen_carries or (item_num is not None and item_num in seen_items) or (
+                piece_id is not None and piece_id in seen_pieces):
+            deferred.append({"source": source, "reason": "duplicate_carry", "conflicts": []})
+            continue
+        trial_carries = [s["carry"] for s in packed] + [carry]
+        try:
+            fold_carries(repository, base, trial_carries, build_archive=False, write_to_repo=False)
+        except FoldConflict as conflict:
+            deferred.append({"source": source, "reason": "conflict", "conflicts": conflict.conflicts})
+            continue
+        packed.append(source)
+        seen_carries.add(carry)
+        if item_num is not None:
+            seen_items.add(item_num)
+        if piece_id is not None:
+            seen_pieces.add(piece_id)
+
+    if len(packed) == 1:
+        tree = git(repository, "rev-parse", packed[0]["carry"] + "^{tree}")
+        return {"packed": packed, "deferred": deferred, "tree": tree,
+                "archive_regenerated": False, "group_startup_archive": None}
+
+    folded = fold_carries(repository, base, [s["carry"] for s in packed], build_archive=build_archive, write_to_repo=False)
+    return {"packed": packed, "deferred": deferred, **folded}
+
+
+def create_octopus_candidate(repository, base, sources, message):
+    """Create the exact N-parent octopus candidate commit (2..8 carries) on `base`."""
+    if not isinstance(sources, list) or any(not isinstance(s, dict) for s in sources):
+        raise Refused("Octopus candidate creation needs a list of carry objects")
+    carries = [source.get("carry") for source in sources]
+    if any(source.get("base") != base for source in sources):
+        raise Refused("All carries must use this live predecessor")
+    # Fold and (if needed) build the startup archive in a disposable store first so conflicts or
+    # bundler failures never write objects into `repository`, and bundle.mjs still runs only once.
+    with _fold_in_store(repository, base, carries, write_to_repo=False) as (probe_tree, regenerated, probe_env):
+        archive_bytes = None
+        proof = None
+        expected_tree = probe_tree
+        if regenerated:
+            try:
+                archive_bytes, identity = startup_archive_carry.bundle(repository, probe_tree, base, probe_env, build=True)
+                expected_tree = startup_archive_carry.write_tree_with_archive(repository, probe_tree, archive_bytes, probe_env)
+                proof = dict(identity, base=base)
+            except startup_archive_carry.Refused as error:
+                raise Refused(str(error)) from error
+    with _fold_in_store(repository, base, carries, write_to_repo=True) as (repo_tree, repo_regen, repo_env):
+        if repo_regen != regenerated:
+            raise Refused("Group fold archive state changed unexpectedly during candidate creation")
+        if repo_regen:
+            try:
+                final_tree = startup_archive_carry.write_tree_with_archive(repository, repo_tree, archive_bytes, repo_env)
+            except startup_archive_carry.Refused as error:
+                raise Refused(str(error)) from error
+        else:
+            final_tree = repo_tree
+    if final_tree != expected_tree:
+        raise Refused("Group candidate tree changed between verification and commit creation")
+    parent_args = [arg for carry in carries for arg in ("-p", carry)]
+    candidate = git(repository, "commit-tree", final_tree, *parent_args, "-m", message)
+    return {
+        "candidate": candidate,
+        "tree": final_tree,
+        "parents": carries,
+        "archive_regenerated": regenerated,
+        "group_startup_archive": proof,
+    }
+
+
+def bisect_sources(sources, test_subset):
+    """Binary-search a failing batch (`len >= 2`) to isolate culprit(s) and a verified passing subset.
+
+    Callers must already know the full batch failed and `test_subset` must accept subsets down to size 1.
+    """
+    if not isinstance(sources, (list, tuple)) or any(not isinstance(s, dict) for s in sources):
+        raise Refused("Bisect requires a sequence of source objects")
+    items = list(sources)
+    if len(items) < 2:
+        raise Refused("Bisect requires at least two sources")
+    probes = []
+    cache = {}
+
+    def _probe(indices):
+        key = tuple(indices)
+        if key in cache:
+            return cache[key]
+        sub = [items[i] for i in key]
+        ok = bool(test_subset(sub))
+        cache[key] = ok
+        probes.append({"items": [_source_item(s) for s in sub], "passed": ok})
+        return ok
+
+    def _isolate(indices):
+        if len(indices) == 1:
+            return (list(indices), []) if _probe(indices) else ([], list(indices))
+        mid = len(indices) // 2
+        left, right = indices[:mid], indices[mid:]
+        left_ok = _probe(left)
+        right_ok = _probe(right)
+        if left_ok and right_ok:
+            # Cross-half interaction failure: preserve higher-priority left half as verified passing,
+            # deferring right half to culprits so the partition stays exact.
+            return list(left), list(right)
+        passing, culprits = [], []
+        if left_ok:
+            passing.extend(left)
+        elif len(left) == 1:
+            culprits.extend(left)
+        else:
+            lp, lc = _isolate(left)
+            passing.extend(lp)
+            culprits.extend(lc)
+        if right_ok:
+            passing.extend(right)
+        elif len(right) == 1:
+            culprits.extend(right)
+        else:
+            rp, rc = _isolate(right)
+            passing.extend(rp)
+            culprits.extend(rc)
+        if passing and not _probe(passing):
+            # Both halves produced verified survivors that conflict when combined; `left_surv` is
+            # already cached as passing, so retain the higher-priority left survivors and defer right.
+            left_set = set(left)
+            left_surv = [i for i in passing if i in left_set]
+            right_surv = [i for i in passing if i not in left_set]
+            passing = left_surv
+            culprits = sorted(set(culprits) | set(right_surv))
+        return passing, culprits
+
+    passing_idx, culprit_idx = _isolate(list(range(len(items))))
+    passing_idx = sorted(passing_idx)
+    culprit_idx = sorted(culprit_idx)
+    return {
+        "passing": [items[i] for i in passing_idx],
+        "culprits": [items[i] for i in culprit_idx],
+        "probes": probes,
+    }
+
+
+def verify_carry(repository, candidate, base, sources, *, group_startup_archive=None):
+    if not isinstance(candidate, str) or not SHA_RE.fullmatch(candidate) or not isinstance(base, str) or not SHA_RE.fullmatch(base):
+        raise Refused("Verifying a group carry requires full 40-character candidate and base hashes")
+    carries = [source["carry"] for source in sources]
+    if (not (2 <= len(carries) <= MAX_GROUP_SIZE) or len(set(carries)) != len(carries)
+            or any(source["base"] != base for source in sources)):
+        raise Refused(f"The 2 to {MAX_GROUP_SIZE} carries must be distinct and use this live predecessor")
+    if git(repository, "rev-parse", candidate + "^@").splitlines() != carries:
+        raise Refused("The group candidate must have all exact approved carries as its parents, in order")
+    candidate_tree = git(repository, "rev-parse", candidate + "^{tree}")
+    with _fold_in_store(repository, base, carries, write_to_repo=False) as (expected_tree, regenerated, env):
+        if regenerated:
+            if not isinstance(group_startup_archive, dict):
+                raise Refused("The group candidate regenerated the startup archive without a group_startup_archive receipt")
+            try:
+                startup_archive_carry.verify_tree_archive(
+                    repository, expected_tree, candidate_tree, base, group_startup_archive, env
+                )
+            except startup_archive_carry.Refused as error:
+                raise Refused(str(error)) from error
+        else:
+            if group_startup_archive is not None:
+                raise Refused("A clean group fold must not carry a regenerated group_startup_archive receipt")
+            if expected_tree != candidate_tree:
+                raise Refused("The group candidate changes the tree of the clean merge")
+    return candidate_tree
 
 
 def current_options(recorder):
@@ -57,11 +423,12 @@ def current_options(recorder):
 def group_folder(work, spec):
     piece_ids = spec["source_piece_ids"]
     items = spec["items"]
-    if (spec["kind"] != "ordinary" or not isinstance(piece_ids, list) or len(piece_ids) != 2
-            or any(not isinstance(piece, str) for piece in piece_ids) or piece_ids[0] == piece_ids[1]
-            or not isinstance(items, list) or len(items) != 2
-            or any(type(item) is not int or item < 1 for item in items) or items[0] == items[1]):
-        raise Refused("A group specification names two independent ordinary pieces and their two ordered items")
+    if (spec["kind"] != "ordinary" or not isinstance(piece_ids, list)
+            or not (2 <= len(piece_ids) <= MAX_GROUP_SIZE)
+            or any(not isinstance(piece, str) for piece in piece_ids) or len(set(piece_ids)) != len(piece_ids)
+            or not isinstance(items, list) or len(items) != len(piece_ids)
+            or any(type(item) is not int or item < 1 for item in items) or len(set(items)) != len(items)):
+        raise Refused(f"A group specification names 2 to {MAX_GROUP_SIZE} independent ordinary pieces and their ordered items")
     return Path(work).resolve() / ("-".join(map(str, items)) + "-land")
 
 
@@ -86,7 +453,10 @@ def checked_group(folder, spec, options, *, require_message):
             comparison.get("tree"), comparison.get("sources")) != (
             "passed", spec["base"], spec["source"], spec["tree"], group["sources"]):
         raise Refused("The combined comparison needs both exact sources and the selected candidate tree")
-    verify_carry(Path(spec["wt"]), spec["source"], spec["base"], group["sources"])
+    if "group_startup_archive" in spec and spec["group_startup_archive"] != comparison.get("group_startup_archive"):
+        raise Refused("The group specification startup archive differs from the saved comparison")
+    kwargs = {"group_startup_archive": comparison["group_startup_archive"]} if "group_startup_archive" in comparison else {}
+    verify_carry(Path(spec["wt"]), spec["source"], spec["base"], group["sources"], **kwargs)
     return dict(offer, comparison_sha256=digest), comparison
 
 
@@ -214,7 +584,10 @@ def resumed_group(folder, spec, recorder, merge):
             raise Refused("The verified group is no longer in Combine or Checks")
         if [source["piece_id"] for source in comparison["sources"]] != spec["source_piece_ids"]:
             raise Refused("The saved group no longer names its exact transferred sources")
-        verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"])
+        if "group_startup_archive" in spec and spec["group_startup_archive"] != comparison.get("group_startup_archive"):
+            raise Refused("The group specification startup archive differs from the saved comparison")
+        kwargs = {"group_startup_archive": comparison["group_startup_archive"]} if "group_startup_archive" in comparison else {}
+        verify_carry(Path(spec["wt"]), spec["source"], spec["base"], comparison["sources"], **kwargs)
     else:
         options = current_options(recorder)
         if ((options.get("merge_gate") or {}).get("message_id") != offer["message_id"]
@@ -236,11 +609,18 @@ def run_suite(folder, receipts, carry, live):
         output.stdout).hexdigest()
 
 
+def _format_items(items):
+    parts = [str(item) for item in items]
+    if len(parts) == 2:
+        return f"{parts[0]} and {parts[1]}"
+    return ", ".join(parts[:-1]) + f", and {parts[-1]}"
+
+
 def require_combined_pass(result, items, receipt):
     if result["status"] != "passed":
-        first, second = items
-        raise Refused(f"The combined Node comparison failed for items {first} and {second} after both passed separately. "
-                      f"See {receipt}.")
+        joined = _format_items(items)
+        tail = "after both passed separately" if len(items) == 2 else "on the combined candidate"
+        raise Refused(f"The combined Node comparison failed for items {joined} {tail}. See {receipt}.")
 
 
 def source_archives(work, repository, base, sources):
@@ -311,7 +691,8 @@ def compare_with_sources(settings, folder, receipts, spec, fallback_at_ms):
                 or _head(Path(source["wt"])) != source["source"]):
             raise Refused(f"Prepare the exact ordinary carry for item {item} against this predecessor")
         sources.append({"item": item, "piece_id": piece, "folder": single, "base": base, "carry": source["source"]})
-    if verify_carry(carry, candidate, base, sources) != spec["tree"]:
+    kwargs = {"group_startup_archive": spec["group_startup_archive"]} if "group_startup_archive" in spec else {}
+    if verify_carry(carry, candidate, base, sources, **kwargs) != spec["tree"]:
         raise Refused("The group specification names a different tree")
 
     receipts.mkdir(parents=True, exist_ok=True)
@@ -349,7 +730,7 @@ def compare_with_sources(settings, folder, receipts, spec, fallback_at_ms):
     failed = ", ".join(f"item {row['item']}" for row in comparisons if row["status"] != "passed")
     if failed:
         raise Refused(f"Grouped landing stopped at the individual Node comparison for {failed}. See {attempt}.")
-    command = lane_command(f"Group {' and '.join(map(str, spec['items']))} Node comparison", "release_group.py", "compare",
+    command = lane_command(f"Group {_format_items(spec['items'])} Node comparison", "release_group.py", "compare",
                            folder, combined, "--fallback-at-ms", fallback_at_ms)
     _keep(combined / "comparison-command.json", _json_bytes(command))
     return subprocess.run(command, env=env).returncode
@@ -372,8 +753,9 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
         raise Refused("The candidate and live checkouts must match the group specification")
     sources = [recorder.path_state(piece_id).get("release_group_source") for piece_id in piece_ids]
     if any(source is None for source in sources) or [source["number"] for source in sources] != items:
-        raise Refused("Both sources need their exact current Audit and ordinary comparison evidence")
-    tree = verify_carry(carry, candidate, base, sources)
+        raise Refused("All group sources need their exact current Audit and ordinary landing evidence")
+    kwargs = {"group_startup_archive": spec["group_startup_archive"]} if "group_startup_archive" in spec else {}
+    tree = verify_carry(carry, candidate, base, sources, **kwargs)
     if spec["tree"] != tree:
         raise Refused("The group specification names a different tree")
     source_evidence = receipts / "source-comparisons.json"
@@ -395,6 +777,8 @@ def compare(folder, receipts, fallback_at_ms, *, with_sources=False):
                "node_output_sha256": node_digest, "status": comparison["status"], "reason": comparison["reason"]}
     if archives:
         receipt["startup_archives"] = archives
+    if spec.get("group_startup_archive") is not None:
+        receipt["group_startup_archive"] = spec["group_startup_archive"]
     evidence = _json_bytes(receipt)
     digest = hashlib.sha256(evidence).hexdigest()
     timed = _json_bytes(dict(receipt, started_ms=comparison["started_ms"], finished_ms=comparison["finished_ms"],
@@ -505,8 +889,20 @@ def main():
     recover_args = verbs.add_parser("recover-restored")
     recover_args.add_argument("folder", type=Path)
     recover_args.add_argument("--archive-ref", required=True)
+    pack_args = verbs.add_parser("pack")
+    pack_args.add_argument("--repo", type=Path, required=True)
+    pack_args.add_argument("--base", required=True)
+    pack_args.add_argument("--sources", type=Path, required=True)
+    pack_args.add_argument("--max-size", type=int, default=MAX_GROUP_SIZE)
+    pack_args.add_argument("--build-archive", action="store_true")
     args = parser.parse_args()
     try:
+        if args.verb == "pack":
+            sources = json.loads(args.sources.read_text())
+            result = pack_carries(args.repo.resolve(), args.base, sources,
+                                  max_size=args.max_size, build_archive=args.build_archive)
+            print(json.dumps(result, sort_keys=True))
+            return 0
         folder = args.folder.resolve()
         if args.verb == "recover-restored":
             settings = config.load()
@@ -530,7 +926,7 @@ def main():
         if args.verb == "compare" and args.with_sources:
             return result
         print(json.dumps(result))
-    except (Refused, OSError, KeyError, ValueError, subprocess.SubprocessError, github_commands.CommandFailed) as error:
+    except (Refused, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError, github_commands.CommandFailed) as error:
         print(str(error), file=sys.stderr)
         return 2
     return 0

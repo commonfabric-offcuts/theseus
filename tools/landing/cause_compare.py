@@ -35,7 +35,7 @@ def blocks(path):
 
 def normalize(text):
     text = re.sub(r'file://\S+|/(?:Users|private|tmp|var)/\S+', '<path>', text)
-    text = re.sub(r'warp-land-\d+|aim-worktrees/\S+', '<tree>', text)
+    text = re.sub(r'warp-land-\d+(?:-\d+)*|aim-worktrees/\S+', '<tree>', text)
     text = re.sub(r':\d+:\d+', '', text)
     # A source-reading test quotes file:line, and the line moves whenever the change edits that file.
     text = re.sub(r'(\.(?:mjs|js|py|css|html|md|json)):\d+\b', r'\1:<line>', text)

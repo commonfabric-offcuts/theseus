@@ -19,6 +19,7 @@ from cleanup_released_work import releases  # noqa: E402
 from aim_next.ordinary_landing import VERDICT  # noqa: E402
 from github_commands import CommandFailed, read_command  # noqa: E402
 from landing_path_reading import Recorder, Refused, _atomic_write, _json_bytes  # noqa: E402
+import release_group  # noqa: E402
 from release_group import verify_premerge_packet  # noqa: E402
 from released_evidence_archive import regular_file, sync_directory  # noqa: E402
 
@@ -176,17 +177,21 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
         comparison = packet['comparison']
         sources = comparison['sources']
         require([(member['number'], member['frozen_head']) for member in sources]
-                == [(row['item'], row['approved_head']) for row in rows] and len(sources) == 2,
+                == [(row['item'], row['approved_head']) for row in rows] and 2 <= len(sources) <= 8,
                 'The saved group comparison differs from the approved sources')
         carries = [member['carry'] for member in sources]
         require(all(isinstance(carry, str) and SHA.fullmatch(carry) for carry in carries)
                 and git(live, 'rev-parse', source + '^@').decode().splitlines() == carries,
-                'The group does not contain both recorded carries')
+                'The group does not contain all recorded carries')
         archives = comparison.get('startup_archives', {})
+        group_archive = comparison.get('group_startup_archive')
         require(isinstance(archives, dict) and set(archives) <= {str(member['number']) for member in sources},
                 'The startup archive receipts must name group members')
-        if archives:
+        if 'offer' in packet or archives or group_archive is not None:
             verify_premerge_packet(packet, spec)
+        if 'group_startup_archive' in spec:
+            require(spec['group_startup_archive'] == group_archive,
+                    'The group specification startup archive differs from the saved comparison')
         verified = {}
         for row, member in zip(rows, sources):
             number = str(member['number'])
@@ -204,8 +209,21 @@ def check_approved_tree(live, folder, spec, rows, original, recorder, record):
             else:
                 require(ref(live, member['carry'] + '^{tree}') == expected,
                         'The carry for item %s differs from its approved change' % member['number'])
-        require(clean_merge(*carries) == tree, 'The group tree differs from the clean merge of its approved carries')
-        return {'startup_archives': verified} if verified else None
+        try:
+            verified_tree = release_group.verify_carry(
+                live, source, base,
+                [dict(member, base=member.get('base', base)) for member in sources],
+                group_startup_archive=group_archive,
+            )
+        except release_group.Refused as error:
+            raise Refused(str(error)) from error
+        require(verified_tree == tree, 'The group tree differs from the verified merge of its approved carries')
+        out = {}
+        if verified:
+            out['startup_archives'] = verified
+        if group_archive is not None:
+            out['group_startup_archive'] = group_archive
+        return out or None
 
 
 def verify(settings, folder, item, release):

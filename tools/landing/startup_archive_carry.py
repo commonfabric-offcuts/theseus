@@ -104,6 +104,34 @@ def bundle(repo, tree, base, env, *, build):
     return data, archive_identity(data, pin)
 
 
+def write_tree_with_archive(repo, tree, data, env):
+    """Return a new tree OID identical to `tree` except `ARCHIVE` holds `data` (no worktree writes)."""
+    require(isinstance(tree, str) and SHA.fullmatch(tree) is not None,
+            "Writing a startup archive needs a full 40-character tree hash")
+    blob = git(repo, "hash-object", "-w", "--stdin", env=env, input=data).decode().strip()
+    require(SHA.fullmatch(blob) is not None, "Git did not return a blob id for the startup archive")
+    with TemporaryDirectory(prefix="archive-tree-index-") as scratch:
+        idx_env = dict(env, GIT_INDEX_FILE=str(Path(scratch) / "index"))
+        git(repo, "read-tree", tree, env=idx_env)
+        git(repo, "update-index", "--cacheinfo", f"100644,{blob},{ARCHIVE}", env=idx_env)
+        new_tree = git(repo, "write-tree", env=idx_env).decode().strip()
+    require(SHA.fullmatch(new_tree) is not None, "Git did not write a tree for the startup archive")
+    return new_tree
+
+
+def verify_tree_archive(repo, expected_tree, candidate_tree, base, receipt, env):
+    """Verify `candidate_tree` matches `expected_tree` outside `ARCHIVE` and passes `bundle.mjs --check`."""
+    require(all(isinstance(v, str) and SHA.fullmatch(v) is not None for v in (expected_tree, candidate_tree, base)),
+            "Verifying a group startup archive needs full 40-character tree and base hashes")
+    same_sources(repo, expected_tree, (candidate_tree,), env)
+    item = git(repo, "ls-tree", candidate_tree, "--", ARCHIVE, env=env)
+    require(item.startswith(b"100644 blob "), "The group candidate needs a regular startup archive")
+    _, identity = bundle(repo, candidate_tree, base, env, build=False)
+    expected = dict(identity, base=base)
+    require(expected == receipt, "The checked group startup archive differs from its saved receipt")
+    return expected
+
+
 def archive_identity(data, pin):
     modules = json.loads(gzip.decompress(data))["source"]
     require(isinstance(modules, str) and re.fullmatch(r"[0-9a-f]{64}", modules), "The archive has no module digest")

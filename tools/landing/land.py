@@ -212,8 +212,15 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
-    if GROUP_ORDINARY and not callable(getattr(releases, 'shipped_group', None)):
-        raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
+    if GROUP_ORDINARY:
+        if not callable(getattr(releases, 'shipped_group', None)):
+            raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
+        guard_max = getattr(train, 'MAX_ORDINARY_GROUP_ITEMS', 2)
+        if len(ITEMS) > guard_max:
+            raise RuntimeError(
+                f'Install a release guard supporting {len(ITEMS)}-item ordinary groups '
+                f'(installed guard supports at most {guard_max}) before merging'
+            )
     admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
     # LANDED ON READS (Tony, Nov 23 6:42), item 1182: the installed guard predates live's file classification, under which
     # live's PLANNING_PATHS (aim_next/judgment.py at BASE) are planning inputs, not deploy-tool files, and Core freezes a
