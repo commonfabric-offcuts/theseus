@@ -19,7 +19,7 @@ async function checkOpenings(browser, engine, theme, width) {
   const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
   const fixture = fixtureControl(child);
-  let page, resumeReads;
+  let page, resumeReads, resumeFreshReads, resumeRoster;
   try {
     const { origin } = await fixture.control({ method: 'ready' });
     const source = await fixture.control({ method: 'name-pill-details', waiting: false });
@@ -28,6 +28,22 @@ async function checkOpenings(browser, engine, theme, width) {
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => result.errors.push(error.message));
     const press = locator => phone ? locator.tap() : locator.click();
+    const keyboard = name === 'chromium-1280-light';
+    const awaitRead = async (promise, label) => {
+      let timeout;
+      try {
+        return await Promise.race([promise, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error(label)), 9000);
+        })]);
+      } finally { clearTimeout(timeout); }
+    };
+    if (keyboard) {
+      const rosterGate = new Promise(resolve => { resumeRoster = resolve; });
+      await page.route('**/api/view', async route => {
+        if (route.request().postDataJSON().name === 'workspace_members') await rosterGate;
+        await route.fallback();
+      });
+    }
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     const original = page.locator(`#messages .message-card[data-id="${source}"]`);
@@ -35,20 +51,24 @@ async function checkOpenings(browser, engine, theme, width) {
     const day = page.locator('[data-agent-view=agent-a]');
     const field = day.getByRole('textbox', { name: 'Message Builder', exact: true });
     const focusComposer = async (pill, surface) => {
-      result[surface] = await pill.evaluate(node => ({
-        agent: node.dataset.windowAgentActor, topic: document.location.search, author: node.textContent,
-      }));
-      await press(pill);
+      if (keyboard && surface === 'feed') {
+        assert.equal(await pill.evaluate(node => node.tabIndex), 0);
+        await pill.press('Enter');
+        resumeRoster();
+        await page.unroute('**/api/view');
+      } else await press(pill);
       await card.getByRole('button', { name: 'Message…', exact: true }).waitFor();
+      await card.getByRole('button', { name: 'Message…', exact: true }).click({ trial: true });
       await card.screenshot({ path: join(output, `${name}-${surface}-agent-card.png`) });
       await press(card.getByRole('button', { name: 'Message…', exact: true }));
       await field.waitFor();
       assert.equal(await field.evaluate(node => node === document.activeElement), true);
       await day.getByText('With you · 3', { exact: true }).waitFor();
+      result[surface] = true;
     };
     await focusComposer(original.locator('.author-name'), 'feed');
     if (!phone) {
-      await day.getByRole('button', { name: '‹ Feed', exact: true }).click();
+      await page.getByRole('tab', { name: 'Feed', exact: true }).click();
       await original.locator(':scope > .message-author').hover();
       await original.getByRole('button', { name: 'Pop out message', exact: true }).click();
       const floated = page.locator(`.message-window .message-card[data-id="${source}"]`);
@@ -60,34 +80,33 @@ async function checkOpenings(browser, engine, theme, width) {
 
     // Freeze the read answer before a send lands, then let it through only
     // after the receipt has already rendered its card.
-    let hold = true, held = 0;
+    let captured = false;
     const readGate = new Promise(resolve => { resumeReads = resolve; });
-    let sawOldPage, releasedOldPage;
+    const freshGate = new Promise(resolve => { resumeFreshReads = resolve; });
+    let sawOldPage, sawFreshPage;
     const oldPage = new Promise(resolve => { sawOldPage = resolve; });
-    const staleResponse = new Promise(resolve => { releasedOldPage = resolve; });
+    const freshPage = new Promise(resolve => { sawFreshPage = resolve; });
     await page.route('**/api/view', async route => {
-      const args = route.request().postDataJSON();
-      if (!hold || (args.view ?? args.name) !== 'workspace_team_agent_dossiers') return route.continue();
-      held++;
+      const { name, args } = route.request().postDataJSON();
+      if (name !== 'workspace_team_agent_dossiers' || args.section) return route.continue();
+      if (captured) {
+        sawFreshPage();
+        await freshGate;
+        return route.continue();
+      }
+      captured = true;
       const response = await route.fetch();
-      const old = (await response.json()).with_you?.count === 3;
-      if (old) sawOldPage();
+      sawOldPage((await response.json()).with_you?.count);
       await readGate;
       await route.fulfill({ response });
-      if (old) releasedOldPage();
     });
     await fixture.control({ method: 'agent-day-refresh' });
-    let timer;
-    try {
-      await Promise.race([oldPage, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(Error('The pre-send With you read was not held.')), 9000);
-      })]);
-    } finally { clearTimeout(timer); }
+    assert.equal(await awaitRead(oldPage, 'The pre-send With you read was not held.'), 3);
     for (const [index, text] of ['Please check the first decision.', 'Please check the second decision.'].entries()) {
       const writing = '@agent-b ' + text + '\nA second line for the dossier.';
       await field.fill(writing);
-      assert.equal(await day.locator('#inline-writing-to .person-pill').count(), 2);
-      if (index === 0) await day.screenshot({ path: join(output, name + '-recipients.png') });
+      assert.deepEqual(await day.locator('#inline-writing-to .person-pill').allTextContents(), ['Builder', 'Reviewer']);
+      if (index === 0) await page.screenshot({ path: join(output, name + '-recipients.png') });
       await press(day.getByRole('button', { name: /^Tell/ }));
       await group.getByText(text, { exact: false }).waitFor();
       assert.equal(await field.inputValue(), '');
@@ -100,18 +119,18 @@ async function checkOpenings(browser, engine, theme, width) {
       await group.getByText(`With you · ${4 + index}`, { exact: true }).waitFor();
       result.sends = index + 1;
     }
-    hold = false;
     resumeReads();
-    await staleResponse;
+    await awaitRead(freshPage, 'The agent page did not finish applying the held read.');
     await group.getByText('With you · 5', { exact: true }).waitFor();
     assert.match(await readyRows.first().innerText(), /Please check the second decision/);
-    await day.screenshot({ path: join(output, name + '-with-you.png') });
+    await page.screenshot({ path: join(output, name + '-with-you.png') });
+    resumeFreshReads();
     await page.unroute('**/api/view');
     await press(group.getByRole('button', { name: '+2 more', exact: true }));
     await group.getByText('Earlier opening 1', { exact: true }).waitFor();
     assert.equal(await readyRows.count(), 5);
     assert.equal(await group.getByRole('link', { name: 'Open in topic ›' }).count(), 5);
-    result.readsHeld = held;
+    result.staleReadKeptBothSends = true;
     assert.deepEqual(result.errors, []);
     result.passed = true;
   } catch (error) {
@@ -119,6 +138,8 @@ async function checkOpenings(browser, engine, theme, width) {
     await page?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
   } finally {
     resumeReads?.();
+    resumeFreshReads?.();
+    resumeRoster?.();
     await context.close();
     child.stdin.end();
     result.fixtureExit = await fixture.exit;

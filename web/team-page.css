@@ -649,8 +649,10 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   gap: .25rem;
 }
 [data-agent-day-composer] .to-note .person-pill {
-  display: inline-block;
-  padding: .08rem .45rem;
+  min-height: 0;
+  padding: .25rem .45rem;
+  background: var(--soft);
+  color: var(--ink);
   border: 1px solid var(--line);
   border-radius: 1rem;
 }

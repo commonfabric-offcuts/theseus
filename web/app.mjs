@@ -4647,20 +4647,21 @@ function paintCardAuthor(author, item) {
   const floating = Boolean(author.closest('[data-floating-entry]'));
   const writer = author.querySelector('.author-name');
   wireWindowAgentPill(writer, floating || !item.writer_id ? messageWriter(item) : null);
-  const principalCard = wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null);
-  if (!floating && principal && !principalCard && item.author_id !== bootstrap.actor) {
-    principal.tabIndex = 0;
-    principal.setAttribute('role', 'button');
-    if (item.author_kind !== 'agent') principal.setAttribute('aria-haspopup', 'dialog');
-    principal.setAttribute('aria-label', item.author_kind === 'agent'
+  wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null);
+  const byline = principal ?? (!item.writer_id && item.author_kind === 'agent' ? writer : null);
+  if (!floating && byline && !byline.hasAttribute('data-window-agent-trigger') && item.author_id !== bootstrap.actor) {
+    byline.tabIndex = 0;
+    byline.setAttribute('role', 'button');
+    if (item.author_kind !== 'agent') byline.setAttribute('aria-haspopup', 'dialog');
+    byline.setAttribute('aria-label', item.author_kind === 'agent'
       ? `Open ${displayActor(item.author_id)} in Agents` : `Change ${displayActor(item.author_id)}’s color`);
-    principal.onkeydown = event => {
+    byline.onkeydown = event => {
       if (event.isComposing || event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       event.stopPropagation();
       run(() => item.author_kind === 'agent'
-        ? showMessageAuthorCard(item, principal, author.closest('.message-card') ?? principal)
-        : pickColor(item.author_id, principal, principal, item.author_kind));
+        ? showMessageAuthorCard(item, byline, author.closest('.message-card') ?? byline)
+        : pickColor(item.author_id, byline, byline, item.author_kind));
     };
   }
   paintWithdrawal(author, item, document);
@@ -10520,9 +10521,9 @@ function closeTopicAgents(restore = true, force = false) {
 }
 
 async function showMessageAuthorCard(item, name, card) {
-  const source = views;
+  const source = views, access = listAccessEpoch, gesture = readingGesture;
   if (outcomeMembers === null) await refreshMembers();
-  if (views !== source || !name.isConnected) return;
+  if (views !== source || access !== listAccessEpoch || gesture !== readingGesture || !name.isConnected) return;
   if (wireWindowAgentPill(name, item.author_id)) {
     openWindowAgentCard(item.author_id, () => name);
   } else {
