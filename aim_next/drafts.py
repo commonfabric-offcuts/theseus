@@ -743,6 +743,7 @@ class Drafts:
             " m.id AS message_id,m.topic_id,m.sent_ms" + scope + " ORDER BY s.seq LIMIT ?",
             bounds + (limit + 1,)).fetchall()
         items = []
+        attachment_labels = {}
         for row in rows[:limit]:
             versions = [dict(json.loads(row["writing"]), saved=True)] if row["writing"] else []
             if row["last_saved"]:
@@ -753,8 +754,21 @@ class Drafts:
                 writing = json.loads(entry[0])
                 if _distinct_reply(writing, *versions):
                     versions.append(dict(writing, saved=False))
+            for version in versions:
+                for ref in version.get("attachments", ()):
+                    if "content_type" not in ref:
+                        attachment_labels.setdefault(ref["id"], []).append(ref)
             items.append({"id": row["id"], "versions": versions,
                           "replaced_by": {"id": row["message_id"], "topic_id": row["topic_id"], "sent_ms": row["sent_ms"]}})
+        if attachment_labels:
+            # Older saves kept only media IDs. Resolve this page's labels for
+            # its writer in one lookup, without opening any attachment bytes.
+            labels = db.execute("SELECT id,name,content_type FROM media_intents WHERE actor_id=?"
+                                " AND id IN (SELECT value FROM json_each(?))",
+                                (actor, _json(sorted(attachment_labels)))).fetchall()
+            for label in labels:
+                for ref in attachment_labels[label["id"]]:
+                    ref.update(name=label["name"], content_type=label["content_type"])
         return dict(requested, items=items, next_cursor=rows[limit - 1]["seq"] if len(rows) > limit else None)
 
     def _view_editor_state(self, db, actor, args, *, submission_budget=None):
