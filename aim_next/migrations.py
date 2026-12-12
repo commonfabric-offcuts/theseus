@@ -85,6 +85,7 @@ from .cover_refresh import WRITER_SCHEMA, WRITER_BACKFILL
 from .piece_freeze import FREEZE_SCHEMA, FREEZE_DOWN, FREEZE_OCCUPIED
 from .source_item_covers import SOURCE_COVER_SCHEMA
 from .rail_dimming import DIM_SCHEMA, DIM_DOWN, DIM_OCCUPIED
+from .topic_folders import FOLDER_SCHEMA, FOLDER_DOWN, FOLDER_OCCUPIED
 from .hosted_seats import SEAT_SCHEMA, SEAT_DOWN, SEAT_OCCUPIED, END_SCHEMA, END_DOWN, END_OCCUPIED
 from .workspace_links import (LINK_SCHEMA, LINK_DOWN, LINK_OCCUPIED,
                               LINK_TAG_DOWN, LINK_TAG_OCCUPIED, LINK_TAG_UP)
@@ -311,6 +312,7 @@ STEPS = (
     ("96", "97", EMOJI_UP, EMOJI_DOWN, EMOJI_OCCUPIED),
     ("97", "98", DESIGN_UP, DESIGN_DOWN, DESIGN_OCCUPIED),
     ("98", "99", DIRECTED_DELIVERY_UP, DIRECTED_DELIVERY_DOWN, None),
+    ("99", "100", FOLDER_SCHEMA, FOLDER_DOWN, FOLDER_OCCUPIED),
 )
 
 

@@ -405,7 +405,7 @@ class AttentionCase(AgentLoopCase):
         before_layout = schema(self.path)
 
         # Build legacy-shaped rows at the previous version by posting after re-upgrading, then stepping down and back up.
-        self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
+        self.assertEqual(migrate(self.path, "test-instance", self.binding)["schema_version"], store_module.SCHEMA_VERSION)
         self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
 
         def post(body, actor="agent-a", **args):
@@ -425,7 +425,7 @@ class AttentionCase(AgentLoopCase):
         old_rows = everything(self.path)
 
         self.assertEqual(migrate(self.path, "test-instance", self.binding, current)["schema_version"], current)
-        self.assertEqual(schema(self.path), fresh_schema(self.temp.name))
+        self.assertEqual(schema(self.path), fresh_schema(self.temp.name, version=current))
         self.assertEqual(everything(self.path), old_rows)
 
         scores = dict(self.sql(
@@ -440,6 +440,7 @@ class AttentionCase(AgentLoopCase):
             "JOIN actors a ON a.id=g.recipient_id WHERE g.kind<>'subscription' OR a.kind<>'human'")
         self.assertEqual(non_subscription_rows, [(0,)])
 
+        migrate(self.path, "test-instance", self.binding)
         self.store = store_module.Store(self.path, "test-instance", expected_binding=self.binding)
         self.assertEqual(self.counts(reader)[2], (5, 1))
 
