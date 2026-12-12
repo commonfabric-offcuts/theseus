@@ -750,6 +750,22 @@ def main():
                         {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
                 elif request["method"] == "for-you-link-unrelated":
                     answer = case.post("Unrelated fixture words.", ms=int(time.time() * 1000))
+                elif request["method"] == "for-you-arrivals-955":
+                    now = int(time.time() * 1000)
+                    actor = request.get("actor", "agent-a")
+                    messages = []
+                    for index in range(request.get("count", 1)):
+                        text = f"{request['word']} {index + 1}?"
+                        if actor == "owner":
+                            messages.append(case.post(text, ms=now + index, actor=actor))
+                            continue
+                        messages.append(case.post(text, ms=now + index, actor=actor, intent="ask",
+                                                  addressees=["owner"], divergence_reason="A separate arrival.",
+                                                  ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                                      "actor_id": "owner", "text": text, "options": ["Keep", "Change"],
+                                                      "default": "Keep", "reason": None,
+                                                  }]}))
+                    answer = {"messages": messages}
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
