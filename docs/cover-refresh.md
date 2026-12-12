@@ -22,7 +22,8 @@ identity are durable in append-only act history. Nothing schedules another promp
 Core records one request in the existing delivery queue, addressed only to its
 agent. It creates no reply, unread mark or subscription delivery. Current source
 reach and closed outcome checks apply; instructions are visible only through
-the recipient's delivery. No model call, route discovery or scheduler is introduced.
+the recipient's delivery. The request asks for one standing sentence, with
+Settled available for a closed cover. No model call, route discovery or scheduler is introduced.
 
 For a first cover, prefer the author of the latest agent reply visible to the
 requester in the dossier's current membership, including any joined dossier.

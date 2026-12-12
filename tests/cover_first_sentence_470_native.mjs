@@ -190,6 +190,8 @@ try {
         assert.ok(clipped.endsWith('…'));
         assert.ok(!clipped.includes('The map follows.'));
         assert.equal(await title.locator('.cover-title-continuation').isVisible(), false);
+        const remainder = feed.locator('.cover-stands-body');
+        assert.equal(await remainder.isVisible(), false);
         const fits = await title.evaluate(node => node.scrollWidth <= node.clientWidth + 1);
         assert.ok(fits, 'the entire capped sentence fits the cover width');
         await feed.screenshot({ path: join(output, label + '-tldr-long.png') });
@@ -197,9 +199,11 @@ try {
         for (let repeat = 0; repeat < 2; repeat++) {
           await more.click();
           assert.equal(await title.innerText(), long);
+          assert.equal((await remainder.innerText()).trim(), 'The map follows.');
           if (rich) assert.equal(await title.locator('a').getAttribute('href'), 'https://example.test/schedule');
           await feed.getByRole('button', { name: 'less ‹', exact: true }).click();
           assert.equal(await title.innerText(), clipped);
+          assert.equal(await remainder.isVisible(), false);
         }
 
         if (rich) continue;

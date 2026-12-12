@@ -148,7 +148,7 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
         cover = written["result"]["cover"]
         self.assertEqual(cover["sections"], [{"key": "what", "text": text, "at_ms": cover["at_ms"]}])
 
-    def test_heading_warnings_measure_only_the_first_sentence(self):
+    def test_heading_warnings_describe_the_saved_stands_without_changing_it(self):
         root = self.post("Check the cover heading")
         at_limit = "The cover is " + "é" * 146 + "."
         for stands, warning in (

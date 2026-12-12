@@ -112,7 +112,8 @@ sentence of Where it stands.
 Covers with a Settled section can use its summary when Where it stands is
 empty. The cover labels the lead TL;DR, or Finding for research. A first
 sentence longer than 160 characters ends in an ellipsis with its full text on
-hover. The rest of the standing words keeps its own fold. An empty lead
+hover. Opening the fold after a capped lead reveals the full sentence and
+the rest of the standing words in order. An empty lead
 reads “not written yet” and the existing refresh control requests an update.
 
 CLI cover and birth writes warn on stderr when the saved cover has neither

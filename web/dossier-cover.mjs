@@ -96,7 +96,7 @@ const sectionPeek = (section, doc) => section ? fieldPeek(parseBlocks(section.te
 function standLead(doc, text) {
   const blocks = parseBlocks(text);
   const opening = blocks[0];
-  const words = opening?.kind === 'paragraph' ? plainWords(opening.words, doc) : fieldPeek(blocks, doc).text;
+  const words = opening?.kind === 'paragraph' ? inlineText(opening.words, doc) : fieldPeek(blocks, doc).text;
   const lead = words.replace(/[ \t]+\{(?:folded|bars)\}$/u, '');
   return lead.slice(0, firstSentenceEnd(lead) ?? lead.length);
 }

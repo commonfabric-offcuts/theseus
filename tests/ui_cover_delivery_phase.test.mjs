@@ -38,7 +38,7 @@ test('Core and the page list the same kinds and render only approved labels', ()
   }
 });
 
-test('the shared cover puts its lead before the payload and folds ordered authored fields', () => {
+test('the shared cover puts payload first, folds ordered authored fields, and keeps the words and the delivery link', () => {
   const cover = { ...base, owner_name: 'Tony', sections: fields, payload: proposal };
   const view = sheet(cover, { ...context, viewer: 'reader' });
   assert.match(view.children[1].className, /cover-heading/);

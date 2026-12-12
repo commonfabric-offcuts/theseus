@@ -1136,12 +1136,13 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   font-weight: 400;
   line-height: 1.45;
 }
-.dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded]) .cover-stands-body {
+.dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded], [data-cover-long-lead]) .cover-stands-body {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--cover-lines, 3);
 }
+.cover-heading[data-cover-long-lead]:not([data-cover-expanded]) .cover-stands-body,
 .dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded]) [data-cover-tail-hidden],
 .dossier-cover[data-cover-choice-card] > .cover-heading:not([data-cover-long-lead]) > .cover-stands-more { display: none; }
 .cover-stands-more {
