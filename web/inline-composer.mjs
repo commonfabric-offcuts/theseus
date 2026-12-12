@@ -720,24 +720,27 @@ export class InlineComposer {
   popFirstMessage(addressees, returnFocus, sent) {
     this.popWithRecipients(addressees, { returnFocus, sent });
   }
-  popAddressed(addressee, intent, returnFocus) {
-    return this.popWithRecipients([addressee], { returnFocus, intent });
+  popAddressed(addressee, intent, returnFocus, { explicit = false } = {}) {
+    return this.popWithRecipients([addressee], { returnFocus, intent, explicit });
   }
-  popWithRecipients(addressees, { returnFocus, sent, intent = null }) {
+  popWithRecipients(addressees, { returnFocus, sent, intent = null, explicit = false }) {
     const editor = this.editor;
     if (!this.admits() || !this.pop('message', { returnFocus, sent })) return;
     const { draft } = editor;
-    // The old To row saved an explicit Tell even when everyone was removed.
-    // Preserve that choice and any other saved addressing in the shared draft.
+    // A default opening keeps saved addressing, including a Tell whose To row
+    // was emptied. An explicit menu choice updates the saved writing as To does.
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
-        draft.intent != null || draft.whisper != null || this.names(editor).length) return true;
+        (!explicit && (draft.intent != null || draft.whisper != null || this.names(editor).length))) return true;
     const hasWriting = holdsWriting(draft);
     // An untouched opening leaves no draft behind. The editor applies pill
     // addressing to existing writing or takes it with the first words.
-    if (intent) editor.offerAddressing(addressees, intent);
-    else if (hasWriting) editor.edit({ addressees });
-    else editor.offerAddressees(addressees);
-    if (intent || !hasWriting) this.firstOfferEditor = editor;
+    if (explicit && hasWriting) editor.edit({ addressees, ...chosen(intent) });
+    else {
+      if (intent) editor.offerAddressing(addressees, intent);
+      else if (hasWriting) editor.edit({ addressees });
+      else editor.offerAddressees(addressees);
+      if (intent || !hasWriting) this.firstOfferEditor = editor;
+    }
     if (hasWriting) this.callbacks.edit(editor, this.presentation);
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
     return true;

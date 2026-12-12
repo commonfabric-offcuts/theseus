@@ -961,7 +961,7 @@ const element = (doc, tag, props = {}) => Object.assign(doc.createElement(tag), 
 
 // Place a surface at the message's menu anchor or point. Use the bottom sheet
 // on a narrow window when the caller offers one.
-export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet = false, win = globalThis } = {}) {
+export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet = false, fit = false, win = globalThis } = {}) {
   const atWindow = Boolean(anchor?.closest('#message-windows, [data-window-controls]'));
   root.toggleAttribute('data-window-controls', atWindow);
   if (atWindow) keepWindowOverlayScroll(root, true);
@@ -973,7 +973,8 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
   const W = win.innerWidth ?? Infinity, H = win.innerHeight ?? Infinity;
   const x = at ? at.x : box.right - width, below = at ? at.y : box.bottom + 4, above = (at ? at.y : box.top - 4) - height;
   const top = below + height + 8 <= H || above < 8 ? below : above;
-  Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, top))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
+  const y = fit ? Math.min(top, H - height - 8) : top;
+  Object.assign(root.style, { position: 'fixed', top: `${Math.round(Math.max(8, y))}px`, left: `${Math.round(Math.max(8, Math.min(x, W - width - 8)))}px` });
 }
 
 // anchor: a ⋯ button, or the card a right-click landed on; at: where the
@@ -984,7 +985,7 @@ export function placeMessageOverlay(root, box, { anchor = null, at = null, sheet
 // item's end.
 // sheet: on a phone (a narrow window) the menu opens as a sheet from the
 // bottom of the window, its items full width, rather than under its button.
-export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, selectRow = true, requirePress = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
+export function openMessageMenu({ anchor, at = null, items, label = 'Message', heading = null, sheet = false, fit = false, selectRow = true, requirePress = false, restoreOnOutside = false, focusKey = null, scrollContainer = null, status = null, doc = globalThis.document, win = globalThis }) {
   if (open?.anchor === anchor && !at) { open.close(true); return null; }
   if(label==='This message')items=items.map(item=>item.label==='Withdraw question'?{...item,glyph:'waits'}:item);
   const railSelection = sheet && phoneRailSelection(anchor);
@@ -1030,7 +1031,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   };
   const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
   const buttons=palette?.buttons??items.map(makeButton);
-  if(!palette)root.append(...buttons);
+  if (!palette) items.forEach((item, index) => {
+    if (item.separator && index > 0) {
+      const line = element(doc, 'div', { className: 'menu-divider' });
+      line.setAttribute('role', 'separator');
+      root.append(line);
+    }
+    root.append(buttons[index]);
+  });
   const foot = status === null ? null : element(doc, 'div', { className: 'menu-check', textContent: status });
   if (foot) {
     foot.setAttribute('role', 'status');
@@ -1067,9 +1075,11 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
     enabled[next].focus({ preventScroll: true });
+    if (fit && root.scrollHeight > root.clientHeight) enabled[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
   };
   const dismissal = dismissPopoverOnPress(doc, root,
-    target => root.contains(target) || (at === null && anchor.contains(target)), restore => menu.close(restore));
+    target => root.contains(target) || (!restoreOnOutside && at === null && anchor.contains(target)),
+    restore => menu.close(restore || restoreOnOutside));
   const scrolled = event => {
     if (root.contains(event.target)) return;
     if (at && scrollContainer) {
@@ -1116,7 +1126,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   // Inside the Reader's dialog it belongs to the dialog's layer; elsewhere, to the page.
   (anchor.closest?.('dialog[open]') ?? doc.body).append(root);
   const box = anchor.getBoundingClientRect();
-  placeMessageOverlay(root, box, { anchor, at, sheet, win });
+  placeMessageOverlay(root, box, { anchor, at, sheet, fit, win });
   first?.focus({ preventScroll: true });
   return menu;
 }

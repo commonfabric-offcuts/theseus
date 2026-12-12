@@ -914,6 +914,10 @@ dialog.interaction-guide{width:min(32rem,calc(100vw - 2rem));height:fit-content;
 .message-menu-list button{min-height:2.5rem;padding:.3rem .85rem;border:0;border-radius:.4rem;background:transparent;text-align:left;font-size:.9rem;-webkit-tap-highlight-color:transparent}
 /* The keys that do what an item does, at its end. */
 .message-menu-list button{display:flex;align-items:center}.menu-keys{margin-left:auto;padding-left:1.5rem;color:var(--muted);font-size:.8rem}
+.message-menu-list .menu-divider{margin:.25rem .35rem;border-block-start:1px solid var(--line)}
+.message-menu-list[aria-label="People pill actions"]{z-index:25;max-inline-size:min(24rem,calc(100vw - 16px));max-block-size:calc(100dvh - 16px);overflow:auto;overscroll-behavior:contain}
+.message-menu-list[aria-label="People pill actions"] button{overflow-wrap:anywhere;white-space:normal}
+.topic-header-roster [data-topic-pill-menu]{-webkit-touch-callout:none;user-select:none}
 .message-menu-list button:hover{background:var(--row-current)}
 .message-menu-list button:is([aria-pressed=true],[aria-checked=true]){background:var(--row-current);color:var(--ink)}
 .message-menu-list button:focus-visible{background:transparent}
@@ -2162,6 +2166,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .release-toast { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:flex; align-items:center; gap:.7rem; max-width:min(28rem,calc(100vw - 2rem)); padding:.35rem .7rem; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:.5rem; box-shadow:0 .25rem 1rem color-mix(in srgb,var(--ink) 12%,transparent); }
 .release-toast a { display:flex; align-items:center; min-height:2.75rem; overflow-wrap:anywhere; }
 .release-toast button { flex:none; min-width:2.75rem; min-height:2.75rem; padding:0 .5rem; }
+.topic-participation-undo [role=status]{min-inline-size:0;overflow-wrap:anywhere}
 
 /* Notebook card actions occupy their own column. */
 .deck-card:has(>.notebook-card-actions){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.5rem}

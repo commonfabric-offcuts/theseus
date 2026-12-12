@@ -3,6 +3,8 @@ import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { arrange } from './topic-navigation.mjs';
 import { activeAskFor } from './topic-state.mjs';
+import { menuDoor } from './menu-door.mjs';
+import { dismissMenuIn } from './message-menu.mjs';
 
 const GAP = 6;
 const count = (waiting, id) => waiting[id]?.count ?? 0;
@@ -58,8 +60,8 @@ export function oldestCoverWait(destinations, sourceTime) {
 }
 
 export class TopicHeaderBar {
-  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, closePicker = () => {} }) {
-    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, closePicker });
+  constructor({ header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker = () => {} }) {
+    Object.assign(this, { header, title, people, team, reader, feed, agents, refresh, forYou, jump, done, sourceTime, pillMenu, closePicker });
     this.doc = title.ownerDocument;
     this.win = this.doc.defaultView;
     this.phoneQuery = this.win.matchMedia('(max-width: 760px), (pointer: coarse)');
@@ -154,6 +156,13 @@ export class TopicHeaderBar {
     people.before(this.peopleHome);
     this.tray = this.make('div', 'topic-header-roster');
     this.tray.hidden = true;
+    if (this.pillMenu) {
+      const menuName = pill => pill?.querySelector('[data-topic-pill-menu]');
+      this.cancelPillHold = menuDoor(this.tray, target => {
+        const pill = target.closest?.('.person-pill');
+        return menuName(pill) && !pill.closest('.topic-header-measure') ? pill : null;
+      }, pill => this.pillMenu(menuName(pill)), { clearSecondarySelection: true });
+    }
     this.more = this.button('', () => (!this.popup || this.popup.hidden) ? this.openMore() : this.closeMore(false), 'topic-header-more');
     this.more.setAttribute('aria-expanded', 'false');
     this.more.setAttribute('aria-haspopup', 'dialog');
@@ -775,6 +784,7 @@ export class TopicHeaderBar {
   }
 
   closeMore(focus) {
+    if (this.popup) dismissMenuIn(this.popup);
     if (this.popup && !this.popup.hidden) this.popup.hidden = true;
     if (this.more && this.more.getAttribute('aria-expanded') !== 'false') {
       this.more.setAttribute('aria-expanded', 'false');
@@ -786,6 +796,8 @@ export class TopicHeaderBar {
     this.phoneQuery.removeEventListener?.('change', this.switchMedia);
     this.desktopQuery.removeEventListener?.('change', this.switchMedia);
     if (!this.bar) return;
+    this.cancelPillHold?.();
+    dismissMenuIn(this.tray);
     this.win.cancelAnimationFrame(this.frame ?? 0);
     this.cancelRosterMotion();
     this.stopOutside?.();
