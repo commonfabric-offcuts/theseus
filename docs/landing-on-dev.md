@@ -195,18 +195,37 @@ still needed by a publication retry and records any active evidence it could
 not retire. Legacy evidence without the stronger verification receipt still
 follows the older-deployment archive window.
 
-The same pass removes the pre-merge bundle named by the verified landing.
-It keeps the newest receipt-backed pre-deploy bundle whose database and
-media match the backup manifest. Superseded verified bundles go under
-`release-backups/` on `archive_root`, where their checksummed copies expire
-after 24 hours. If a configured drive is unavailable, the local originals
-stay in place. Without an overflow setting, the pass removes superseded
-verified bundles locally. Unverified and in-use bundles stay available.
+Set `backup_root` in the coordinator’s `deploy-trains.json` to put both
+pre-merge and pre-deploy bundles on the same SSD. The configured parent
+directory must already exist. The writers create the private backup directory
+if needed. A missing mount under `/Volumes` stops the landing with
+`SSD not attached` before it writes a backup, merges, or stops Live.
+Keep existing backup receipts and bundles at their recorded absolute paths.
+To inspect or make a recovery copy, use the bundle path and digest saved in
+`deploy/04-backup.json` or `BACKUP-VERIFIED.json`. A code-only rollback uses
+the existing database after checking predecessor and schema compatibility.
 
-Both backup entry points estimate space for the snapshot before writing it.
-Below 50 GB projected free they retire eligible released work, then measure
-again. Below 47 GB projected free they refuse and report space used by the
-largest known release directories on that volume.
+After verifying publication, cleanup removes the pre-merge bundle named by the
+landing. It keeps the two newest receipt-backed pre-deploy bundles in the
+configured backup directory, verified against their manifests and ordered by
+release number. The legacy `instance/backups` layout continues to keep one
+verified rollback in this pass. Superseded verified bundles go under
+`release-backups/` on `archive_root`, where their checksummed copies expire
+after 24 hours. If the archive is unavailable, those bundles stay in place.
+Without an archive setting, the pass removes superseded verified bundles.
+Unverified and in-use bundles stay available.
+Direct deploys using a configured backup directory defer SSD retention and
+record that verified publication receipts are required. The publication pass
+uses those receipts to establish release order and verify the replacement
+bundles before retiring any older SSD backup.
+
+Both backup entry points report free space on the database volume and the
+backup volume. Below 50 GB projected free on the database volume, or when a
+bundle cannot fit, the guard retires eligible released work and measures again.
+It warns below 47 GB projected free on the database volume and refuses below
+40 GB or when the bundle still cannot fit. It charges the bundle’s estimated
+bytes to the destination volume. Landing preflight and pre-merge use the same
+volume checks and floor without running cleanup.
 
 After a source freeze is accepted, the CLI records the hosted checkout and
 Git ref for that piece. Pass `--work-copy PATH` to register

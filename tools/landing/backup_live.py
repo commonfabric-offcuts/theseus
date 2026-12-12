@@ -21,9 +21,6 @@ SPEC = json.loads((OUT / 'SPEC.json').read_text()); BASE = SPEC['base']; PREV = 
 assert subprocess.check_output(['git', '-C', LIVE, 'rev-parse', 'HEAD'], text=True).strip() == BASE
 with sqlite3.connect('file:%s?mode=ro' % (Path(SETTINGS['instance']) / 'data.sqlite3'), uri=True) as db:
     assert db.execute('SELECT number,commit_sha FROM releases ORDER BY number DESC LIMIT 1').fetchone() == (PREV, BASE)
-backups = instance / 'backups'
-backups.mkdir(mode=0o700, exist_ok=True)
-destination = str(backups / ('pre-merge-' + ITEM + '-' + datetime.datetime.now().strftime('%Y%m%dT%H%M%S')))
 
 
 def free():
@@ -34,10 +31,23 @@ def free():
 # blocks with the live media, so no per-file size shows it. Other writers on the volume add to the difference.
 # The guard runs from the landing kit. Keep its imports separate from
 # the verified backup writer, which runs the still-Live schema.
-admit = subprocess.run([sys.executable, '-I', '-B', str(Path(__file__).with_name('backup_space.py')),
-                        str(instance), str(profile.db_path), str(OUT / 'BACKUP-ADMISSION.json')])
+admission = OUT / 'BACKUP-ADMISSION.json'
+backup_root = config.backup_setting(SETTINGS)
+command = [sys.executable, '-I', '-B', str(Path(__file__).with_name('backup_space.py')),
+           str(instance), str(profile.db_path), str(admission), '--make-directory']
+if backup_root is not None:
+    command.extend(['--backup-root', backup_root])
+admit = subprocess.run(command)
 if admit.returncode:
     sys.exit(admit.returncode)
+reading = json.loads(admission.read_text())
+try:
+    backups = config.backup_directory(instance, backup_root)
+    if backups != Path(reading['backup_directory']) or backups.stat().st_dev != reading['backup_device']:
+        raise ValueError('The backup volume changed after admission')
+except (OSError, ValueError) as error:
+    sys.exit(str(error))
+destination = str(backups / ('pre-merge-' + ITEM + '-' + datetime.datetime.now().strftime('%Y%m%dT%H%M%S')))
 before = free()
 result = backup(profile.db_path, profile.instance_id, expected_binding=profile.binding, bundle_path=destination)
 after = free()
