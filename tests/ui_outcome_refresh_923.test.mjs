@@ -48,6 +48,14 @@ test('a directory update refreshes names without invalidating unrelated lists', 
   assert.deepEqual([...sidebarInvalidation(windows, {})], []);
 });
 
+test('914 a folder write leaves the current topic, sidebar, and outcome projections clean', () => {
+  const item = { resource_kind: 'folder', resource_id: 'f-one', version: 2 };
+  const windows = [{ scope: { kind: 'workspace', id: 'w' }, items: [item] }];
+  assert.deepEqual([...outcomeInvalidation([item], [])], []);
+  assert.deepEqual([...recordedInvalidation(windows)], []);
+  assert.deepEqual([...sidebarInvalidation(windows, {})], []);
+});
+
 test('923 B2 ordinary commits never dirty the global outcomes list', () => {
   for (const kind of ['topic', 'pipeline', 'new-public-key']) {
     const dirty = outcomeInvalidation([{ resource_kind: kind }], []);
