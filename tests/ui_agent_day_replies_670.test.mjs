@@ -8,7 +8,8 @@ test('live refresh keeps Earlier replies behind the admitted boundary', async ()
   const opening = { root_id: 'root' };
   const message = seq => ({ id: String(seq), seq });
   let newest = 9;
-  let earlierStarted, releaseEarlier;
+  let earlierStarted, releaseEarlier, holdEarlier = false;
+  let active = 0, maxActive = 0;
   const earlier = new Promise(resolve => { earlierStarted = resolve; });
   const unblock = new Promise(resolve => { releaseEarlier = resolve; });
   Object.assign(pane, {
@@ -22,13 +23,19 @@ test('live refresh keeps Earlier replies behind the admitted boundary', async ()
       current: () => true,
       holdOpeningPlace: paint => paint(),
       inside: { read: async (_opening, cursor) => {
-        if (pane.readingEarlier) {
-          earlierStarted();
-          await unblock;
+        maxActive = Math.max(maxActive, ++active);
+        try {
+          if (holdEarlier) {
+            holdEarlier = false;
+            earlierStarted();
+            await unblock;
+          }
+          const top = Math.min(newest, cursor == null ? newest : cursor - 1);
+          const seqs = [top, top - 1, top - 2].filter(seq => seq > 0);
+          return { items: seqs.map(message), next_cursor: top > 3 ? seqs.at(-1) : null };
+        } finally {
+          active--;
         }
-        const top = Math.min(newest, cursor == null ? newest : cursor - 1);
-        const seqs = [top, top - 1, top - 2].filter(seq => seq > 0);
-        return { items: seqs.map(message), next_cursor: top > 3 ? seqs.at(-1) : null };
       } },
     },
     paint(items) {
@@ -42,13 +49,18 @@ test('live refresh keeps Earlier replies behind the admitted boundary', async ()
   await pane.load();
   assert.deepEqual([...pane.rows.keys()], [7, 8, 9, 10]);
   assert.equal(pane.cursor, 7);
+  holdEarlier = true;
   const requested = pane.load(true);
   await earlier;
   newest = 11;
-  await pane.load();
+  let refreshed = false;
+  const refresh = pane.load().then(() => { refreshed = true; });
+  const duplicate = pane.load();
+  await Promise.resolve();
+  assert.equal(refreshed, false);
   releaseEarlier();
-  await requested;
-  await new Promise(resolve => setImmediate(resolve));
+  await Promise.all([requested, refresh, duplicate]);
+  assert.equal(maxActive, 1);
   assert.deepEqual([...pane.rows.keys()], [4, 5, 6, 7, 8, 9, 10, 11]);
   assert.equal(pane.cursor, 4);
 });
