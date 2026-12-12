@@ -91,11 +91,18 @@ def main():
         try:
             for line in sys.stdin:
                 request = json.loads(line)
-                if request["method"] != "ready":
+                if request["method"] == "ready":
+                    answer = {"origin": server.origin, "root": root, "notebook": NOTEBOOK}
+                elif request["method"] == "reply_above_composer":
+                    message = case.post(
+                        "The courier is at the next stop.\n\n" + "Use the shorter platform entrance.\n\n" * 7,
+                        ms=int(time.time() * 1000), actor="agent-a", intent="tell", addressees=["owner"],
+                        reply_to=root, reply_without_quote="Continue the phone layout fixture.",
+                    )
+                    answer = {"message": message}
+                else:
                     raise ValueError(request["method"])
-                print(json.dumps({"id": request["id"], "answer": {
-                    "origin": server.origin, "root": root, "notebook": NOTEBOOK,
-                }}), flush=True)
+                print(json.dumps({"id": request["id"], "answer": answer}), flush=True)
         finally:
             server.shutdown()
             server.server_close()

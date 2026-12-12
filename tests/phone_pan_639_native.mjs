@@ -128,6 +128,54 @@ async function checkStickyHeader(dialog) {
   });
 }
 
+async function checkKeyboardArrival(page) {
+  const field = page.locator('#new-message-sheet:not([open]) #inline-writing-body');
+  const draft = 'The first line is saved.\nKeep the caret on this line.';
+  await field.fill(draft);
+  await page.locator('#inline-save-state[data-save="saved"]').waitFor();
+  await page.reload();
+  await page.locator('body[data-ready=true]').waitFor();
+  await page.waitForFunction(words => document.querySelector('#inline-writing-body')?.value === words, draft);
+  await field.tap();
+  // Model the visual viewport left by the software keyboard while the
+  // field has focus. WebKit still lays out the real page and native caret.
+  await page.setViewportSize({ ...dimensions, height: 430 });
+  try {
+    await field.evaluate(node => {
+      node.setSelectionRange(node.value.length, node.value.length);
+      const top = visualViewport.offsetTop + visualViewport.height * 0.55;
+      window.scrollBy({ top: node.getBoundingClientRect().top - top, behavior: 'instant' });
+    });
+    const measure = () => field.evaluate(async node => {
+      const { caretRect } = await import('/notebook-caret.mjs');
+      return { caret: caretRect(node)?.top, focus: document.activeElement === node, words: node.value,
+        selection: [node.selectionStart, node.selectionEnd], height: visualViewport.height,
+        width: visualViewport.width, visibleFrom: visualViewport.offsetTop };
+    });
+    await tick(page);
+    const before = await measure();
+    assert.ok(before.height < dimensions.height && Math.abs(before.width - dimensions.width) < 0.5);
+    assert.ok(before.focus && before.caret >= before.visibleFrom && before.caret < before.visibleFrom + before.height);
+    const { message } = await fixture.control({ method: 'reply_above_composer' });
+    const arrival = page.locator(`#messages .message-card[data-id="${message}"]`);
+    await arrival.waitFor();
+    await tick(page);
+    const after = await measure();
+    const arrivalTop = await arrival.evaluate(node => node.getBoundingClientRect().top);
+    await page.keyboard.type('!');
+    await tick(page);
+    const typed = await measure();
+    const move = Math.max(Math.abs(after.caret - before.caret), Math.abs(typed.caret - before.caret));
+    return { before, after, typed, arrivalTop, move,
+      passed: move < 1 && arrivalTop < after.caret && after.focus && typed.focus &&
+        after.height === before.height && typed.height === before.height &&
+        JSON.stringify(after.selection) === JSON.stringify(before.selection) &&
+        after.words === draft && typed.words === draft + '!' };
+  } finally {
+    await page.setViewportSize(dimensions);
+  }
+}
+
 let browser;
 try {
   const { origin, root, notebook } = await fixture.control({ method: 'ready' });
@@ -188,6 +236,7 @@ try {
       await (await selection).setFiles({ name: 'phone-width-fixture.png', mimeType: 'image/png', buffer: png });
       await composer.locator('.image-open').filter({ hasText: / · Ready$/ }).waitFor();
     }],
+    ['inline composer above the keyboard', today, '#inline-writing-body', checkKeyboardArrival],
   ];
   expectedCount = surfaces.length;
   browser = await webkit.launch();
@@ -204,7 +253,7 @@ try {
         await page.goto(origin + url);
         await page.locator('body[data-ready=true]').waitFor();
         await page.locator(visible).first().waitFor();
-        await action?.(page);
+        row.keyboardArrival = await action?.(page);
         await tick(page);
         row.normal = await page.evaluate(geometry, { width: dimensions.width, guard });
         await page.evaluate(name => document.documentElement.removeAttribute(name), guard);
@@ -232,7 +281,7 @@ try {
         const drawerLocked = name === 'Pipeline & pages' && row.normal.bodyOverflowY === 'hidden';
         const guardWorks = row.normal.guard && row.normal.pageOverflow === 'clip' &&
           (row.normal.bodyOverflow === 'clip' || drawerLocked && row.normal.bodyOverflow === 'hidden');
-        const details = [row.table, row.code, row.outputs, row.sticky, row.pagePan, row.todayControls].filter(Boolean);
+        const details = [row.table, row.code, row.outputs, row.sticky, row.pagePan, row.todayControls, row.keyboardArrival].filter(Boolean);
         row.passed = !row.unguarded.guard && fits(row.unguarded) && fits(row.normal) && (guardWorks || control) &&
           details.every(check => check.passed) && row.errors.length === 0;
         console.log(`${row.passed ? 'PASS' : 'FAIL'} ${name}: ${describe(row.unguarded)}`);
@@ -242,7 +291,7 @@ try {
           }
           for (const edge of row.unguarded.beyond) console.log(`  ${edge.selector} → ${edge.right}px · ${edge.words}`);
           for (const [label, check] of [['table', row.table], ['code', row.code], ['outputs', row.outputs], ['sticky', row.sticky],
-            ['page pan', row.pagePan], ['Today controls', row.todayControls]]) {
+            ['page pan', row.pagePan], ['Today controls', row.todayControls], ['keyboard arrival', row.keyboardArrival]]) {
             if (check && !check.passed) console.log(`  ${label}: ${JSON.stringify(check)}`);
           }
           if (!guardWorks && !control) console.log(`  guard: ${row.normal.guard} · html ${row.normal.pageOverflow} · body ${row.normal.bodyOverflow}`);
