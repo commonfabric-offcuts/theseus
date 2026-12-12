@@ -76,9 +76,14 @@ browser case is chosen.
 
 `tools/acts_anchors.py REPO CONTROL CANDIDATE` reads the act ledgers and
 source from both commits. It checks quotes from both ledgers against both
-source trees, so editing a ledger entry cannot hide a lost quote. It names
+source trees, including historical evidence under `supersedes`. It names
 quotes present on CONTROL and missing on CANDIDATE, then exits 1 when it
-finds any. Run it before a schema step's GitHub pair
+finds any. The item 127 author tooltip has one reviewed replacement for item
+939. Both ledgers must carry the same historical entry and full-name
+replacement, and the candidate must keep the full-name source and the browser
+test blob reviewed for the complete name and absence of a title on the first
+carry. The tool reports that replacement by name. Changing the quote checker
+goes through judged Review. Run the comparison before a schema step's GitHub pair
 ([Landing on Dev](landing-on-dev.md#github-checks)).
 
 ## Release check: `tools/release_check.py`

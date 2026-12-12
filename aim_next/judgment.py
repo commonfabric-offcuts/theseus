@@ -7,13 +7,14 @@ import subprocess
 from pathlib import Path
 
 # What an ordinary train may not change: the deploy tool and the modules it
-# loads, the files GitHub's classifier pins to its event base, the controller,
-# and every schema step. Item1071 makes only three planning paths ordinary.
+# loads, the pre-freeze act quote comparison, the files GitHub's classifier
+# pins to its event base, the controller, and every schema step. Item 1071
+# makes only three planning paths ordinary.
 # tests/test_tools_train.py derives all other dependencies/pinned files from
 # their real owners, so a newly loaded module must still be guarded.
 PLANNING_PATHS = ("tools/unit_shards.py", ".github/check-weights.json", "tools/ci-input-reads.json")
 DEPLOY_TOOL = ("tools/deploy.py", "tools/backup_retention.py", "tools/release_check.py", "tools/known_reds.py", "tools/releases.py", "tools/train.py",
-               "tools/checks.py", "tools/ci_known_reds.py", "tools/ci_input_reads.py",
+               "tools/checks.py", "tools/ci_known_reds.py", "tools/ci_input_reads.py", "tools/acts_anchors.py",
                "tools/quarantine.py", "tools/steps_for.py", "tools/base_move.py", "tools/own_case_receipt.py", "tools/continuation_envelope.py",
                "tools/runner_runtime.py", "tools/gauntlet_admission.py", "aim_next/judgment.py", "aim_next/backup.py",
                "tools/browser_parts.py", "tools/release_speed.py", "tools/release_speed_native.mjs", "tools/release_speed_fixture.py",

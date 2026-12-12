@@ -12,7 +12,7 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from tools import acts, mutant, release_check
+from tools import acts, acts_anchors, mutant, release_check
 
 # How a native harness reads its case filter (tools/native.py passes the ledger's "case" through unchanged): as a
 # regular expression, or as text whose parts, split at |, each select the case names that hold them.
@@ -156,6 +156,45 @@ class Ledger(unittest.TestCase):
                     mutant.plan([(str(acts.REPO / name), old, new) for name, old, new in act["break"]])
                 except mutant.Refused as refusal:
                     self.fail("item %s: %s: %s" % (act["item"], act["act"], refusal))
+
+
+class AnchorReplacement(unittest.TestCase):
+    def test_author_transition_requires_control_approval_and_keeps_other_quotes(self):
+        item, path, old = acts_anchors.AUTHOR_TITLE
+        _, _, full_name = acts_anchors.AUTHOR_TEXT
+        other_path = 'web/another.mjs'
+        historical = {"item": item, "break": [[path, old, ""]]}
+        replacement = {"item": item, "break": [[path, full_name, "short name"]], "supersedes": historical}
+        other = {"item": 128, "break": [[other_path, "an unrelated line", ""]]}
+        native = acts_anchors.AUTHOR_CHECK_BLOB
+        cases = [
+            ('reviewed replacement', [replacement, other], [replacement, other], full_name, native, 'an unrelated line', 0),
+            ('unrelated loss', [replacement, other], [replacement], full_name, native, '', 1),
+            ('candidate-only authorization', [historical, other], [replacement, other], full_name, native, 'an unrelated line', 1),
+            ('historical row removed', [replacement, other], [dict(replacement, supersedes={}), other], full_name, native, 'an unrelated line', 1),
+            ('full name source lost', [replacement, other], [replacement, other], '', native, 'an unrelated line', 1),
+            ('native assertions missing', [replacement, other], [replacement, other], full_name, '', 'an unrelated line', 1),
+        ]
+        for name, control, candidate, head, check, unrelated, expected in cases:
+            with self.subTest(name=name):
+                sources = {
+                    ('base', path): '\n'.join([old, full_name]),
+                    ('head', path): head,
+                    ('base', other_path): 'an unrelated line',
+                    ('head', other_path): unrelated,
+                }
+                ledgers = {'base': control, 'head': candidate}
+                with mock.patch.object(acts_anchors.sys, 'argv', ['acts_anchors.py', 'repo', 'base', 'head']), \
+                     mock.patch.object(acts_anchors.subprocess, 'check_output',
+                                       side_effect=lambda argv, **_: json.dumps({'acts': ledgers[argv[-1].split(':')[0]]})), \
+                     mock.patch.object(acts_anchors.subprocess, 'run',
+                                       return_value=subprocess.CompletedProcess([], 0, stdout=check)), \
+                     mock.patch.object(acts_anchors, 'show', side_effect=lambda _, rev, file: sources[(rev, file)]), \
+                     redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(acts_anchors.main(), expected)
+                if name == 'unrelated loss':
+                    self.assertIn('REPLACED item 127', output.getvalue())
+                    self.assertIn('LOST item 128', output.getvalue())
 
 
 if __name__ == "__main__":
