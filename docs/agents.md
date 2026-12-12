@@ -755,6 +755,10 @@ The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+
+On a fresh Ask, the 14 px circled question mark in the For you row has the
+tooltip “Still needed?” and the accessible name “Ask if still needed”.
+
 `for_you.check` takes target `{ask_id}` and empty arguments. A person can
 check the public Ask shown for a dossier in their For you. One transaction
 posts a question back to the asker and records a marker for the reader and
