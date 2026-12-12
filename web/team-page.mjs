@@ -560,7 +560,7 @@ export class TeamPage {
     try {
       const topicId = this.topicAgents?.topicId;
       const answer = await this.read('workspace_team', { workspace_id: this.workspace, directory_count: true,
-        ...(this.cards && { card_locations: true }), ...(topicId && { topic_id: topicId }),
+        ...(this.cards && { card_locations: true, delivery_age: false }), ...(topicId && { topic_id: topicId }),
         ...(this.openAgentDay && { workspace_waits: true }) });
       if (!this.current()) return false;
       if (answer.workspace_id !== this.workspace || !Array.isArray(answer.items) || !answer.hosted_seats ||

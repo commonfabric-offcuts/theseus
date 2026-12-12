@@ -78,6 +78,32 @@ class TeamHoldsCase(unittest.TestCase):
         for delivery in self.pending():
             self.committed(self.command("delivery.ack", target={"delivery_id": delivery["id"]}, actor="agent-a"))
 
+    def test_card_counts_match_the_dated_holds_after_subscription_changes(self):
+        self.clear_inbox()
+        self.post("Pending visible subscription")
+        self.post("Private", whisper=True, addressees=["agent-a"])
+        self.post("Direct delivery", intent="tell", addressees=["agent-a"])
+        unsent = self.post("Pending subscription that will be unsent")
+        hidden_topic = self.private_workspace(["agent-a", "agent-b"])
+        self.post("Hidden subscription", topic=hidden_topic, actor="agent-b")
+        args = {"workspace_id": "w1", "card_locations": True}
+
+        def assert_queue_count(count):
+            for delivery_age in (True, False):
+                snapshot = self.store.view("owner", "workspace_team", dict(args, delivery_age=delivery_age))
+                agent = next(row for row in snapshot["items"] if row["actor_id"] == "agent-a")
+                holds = agent["holds"]["deliveries"]
+                self.assertEqual(holds["count"], count, holds)
+                self.assertEqual("oldest_ms" in holds, delivery_age)
+                self.assertEqual("oldest_age_ms" in holds, delivery_age)
+
+        assert_queue_count(3)
+        self.committed(self.command("message.unsend", target={"message_id": unsent}))
+        assert_queue_count(2)
+        self.committed(self.command("participation.set", {"actor_id": "agent-a", "present": False},
+                                    target={"topic_id": "t1"}))
+        assert_queue_count(1)
+
     def test_public_refresh_delivery_links_to_its_source_and_becomes_stale_after_the_turn(self):
         self.clear_inbox()
         self.set_pin("agent-a")

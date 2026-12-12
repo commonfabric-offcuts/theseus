@@ -293,11 +293,24 @@ DELIVERY_HOLDS = """
     LEFT JOIN refresh_requests r ON r.id=d.request_id
     LEFT JOIN answer_receipts a ON a.id=d.answer_id
     LEFT JOIN message_removals x ON x.message_id=d.retraction_id
-    LEFT JOIN message_revisions edit ON edit.message_id=d.message_id AND edit.revision=d.revision
+    LEFT JOIN message_revisions edit ON d.revision>1 AND edit.message_id=d.message_id AND edit.revision=d.revision
     JOIN messages m ON m.id=coalesce(d.message_id,r.message_id,d.retraction_id)
     JOIN topics t ON t.id=m.topic_id JOIN workspaces w ON w.id=t.workspace_id
     WHERE g.recipient_id=:member AND g.active=1 AND g.pending_count>0
       AND m.private_to IS NULL AND """ + READABLE + " AND " + VISIBLE + """
+      AND NOT EXISTS (SELECT 1 FROM hosted_seats s WHERE s.agent_id=:member AND s.end_state='ended')
+"""
+
+# Subscription deliveries are public and stay with their source topic.
+# Removal settles pending rows. A dossier move transfers them to the
+# destination's active subscription group or settles them.
+SUBSCRIPTION_HOLD_COUNT = """
+    SELECT coalesce(sum(g.pending_count),0)
+    FROM delivery_groups g INDEXED BY eligible_groups
+    CROSS JOIN topics t ON t.id=g.topic_id
+    CROSS JOIN workspaces w ON w.id=t.workspace_id
+    WHERE g.recipient_id=:member AND g.active=1 AND g.pending_count>0
+      AND g.kind='subscription' AND """ + READABLE + """
       AND NOT EXISTS (SELECT 1 FROM hosted_seats s WHERE s.agent_id=:member AND s.end_state='ended')
 """
 
@@ -1054,9 +1067,13 @@ class Team(TeamOutputs):
         return {"state": "saved", "version": row["version"], "recorded_ms": row["recorded_ms"],
                 "editor_name": _prefix(row["editor_name"], 80)[0], "applied_version": applied}
 
-    def _team_holds(self, db, workspace, reader, member, now, card_openings=False):
+    def _team_holds(self, db, workspace, reader, member, now, card_openings=False, delivery_age=True):
         scope = {"actor": reader, "member": member}
-        count, oldest = db.execute("SELECT count(*),min(recorded_ms) FROM (" + DELIVERY_HOLDS + ")", scope).fetchone()
+        if delivery_age:
+            count, oldest = db.execute("SELECT count(*),min(recorded_ms) FROM (" + DELIVERY_HOLDS + ")", scope).fetchone()
+        else:
+            count = db.execute(SUBSCRIPTION_HOLD_COUNT, scope).fetchone()[0]
+            count += db.execute("SELECT count(*) FROM (" + DELIVERY_HOLDS + " AND g.kind<>'subscription')", scope).fetchone()[0]
         asks, earliest, ask_id = 0, None, None
         for ask in self._team_asks(db, scope):
             at = ask["recorded_ms"]
@@ -1070,7 +1087,8 @@ class Team(TeamOutputs):
         holds = {category: {"count": counts[category], "view": "workspace_team_holds",
                             "args": {"workspace_id": workspace, "actor_id": member, "category": category}}
                  for category in HOLD_CATEGORIES}
-        holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
+        if delivery_age:
+            holds["deliveries"].update(oldest_ms=oldest, oldest_age_ms=max(0, now - oldest) if oldest is not None else None)
         holds["asks"]["oldest_ms"] = earliest
         if card_openings:
             builds = list(db.execute(
@@ -1394,7 +1412,8 @@ class Team(TeamOutputs):
         items = []
         for row in rows:
             item = self._team_member(db, actor, row, card_since=card_since)
-            holds, stale = self._team_holds(db, workspace["id"], actor, row["actor_id"], now, card_openings=card_locations)
+            holds, stale = self._team_holds(db, workspace["id"], actor, row["actor_id"], now,
+                                           card_openings=card_locations, delivery_age=args.get("delivery_age", True))
             prompt = self._team_prompt(db, row["actor_id"]) if item.get("can_edit_roles") else None
             item.update(holds=holds, stale=stale, prompt=prompt)
             if row['kind'] == 'agent' and row['enabled']:

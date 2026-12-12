@@ -515,9 +515,10 @@ The page uses “No recorded writes yet” when the value is null.
 
 Each Team member also has `holds`, with `deliveries`, `asks`, `pieces` and
 `teams` entries. Each entry contains the exact reader-visible `count` and a
-`view` and `args` that open the corresponding list. The delivery entry
-includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending delivery
-or null if it has none. The ask entry gives `oldest_ms` for its oldest timed
+`view` and `args` that open the corresponding list. By default the delivery
+entry includes `oldest_ms` and `oldest_age_ms` for its oldest timed pending
+delivery or null if it has none. Team cards request `delivery_age: false`
+to omit those two fields. The ask entry gives `oldest_ms` for its oldest timed
 open ask or null. These counts use current work across the outcomes
 the viewer can read. They omit whispers and cancelled, held or acknowledged
 deliveries. Public refresh, answer and retraction deliveries link to their
