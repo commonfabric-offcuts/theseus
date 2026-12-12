@@ -6,6 +6,18 @@ Done topics are listed apart, below the rest, and archived topics apart again.
 The web app's topic list (in the sidebar and on the outcome page) and the CLI's
 `topics` verb both show the server's order.
 
+## Folder storage
+
+Schema 100 adds an outcome's folder tree and its topic placements. A root
+folder has a null parent. A child references a folder in the same outcome.
+In `folder_entries`, `alias=0` is a topic's home and `alias=1` is an alias.
+Each topic can have one home and aliases in other folders in the same
+outcome. Topic placement commands validate that the outcome matches.
+
+Upgrading creates empty tables and indexes, with no backfill or new topic
+reads. Stepping back to 99 drops the empty tables and refuses if either
+holds records.
+
 ## Activity
 
 A topic's activity time, `activity_ms`, is the later of two facts the server

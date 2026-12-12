@@ -1827,7 +1827,11 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-preview{
   display:none;flex:1 1 4ch;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
-.message-window-new{display:none;flex:none;margin-inline-start:auto;color:var(--highlight-text)}
+.message-window-new{
+  display:none;flex:none;align-items:center;margin-inline-start:auto;block-size:18px;padding-inline:7px;
+  border-radius:999px;background:var(--highlight);color:var(--highlight-ink);
+  font-size:11px;font-weight:600;line-height:1;white-space:nowrap
+}
 .message-window-actions{display:flex;gap:.15rem;white-space:nowrap}
 .message-window-header :is(.message-window-close,.message-window-more,.message-window-star,.message-window-update,.cover-refresh-glyph){
   min-inline-size:28px;padding:0;font-size:1rem;flex:none
@@ -1849,7 +1853,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   font-weight:650;cursor:pointer;padding-inline:.18rem
 }
 .message-window-fold :is(.message-window-fold-agent,.message-window-fold-cue)[hidden]{display:none}
-.message-window-fold :is(.message-window-cue,.message-window-byline,.message-window-preview,.message-window-new:not(:empty)){display:block}
+.message-window-fold :is(.message-window-cue,.message-window-byline,.message-window-preview){display:block}
+.message-window-fold .message-window-new:not(:empty){display:inline-flex}
 .message-window[data-folded=true] .message-window-resize{display:none}
 .message-window-body{
   position:relative;grid-row:2;min-height:0;overflow:auto;overscroll-behavior:contain;
