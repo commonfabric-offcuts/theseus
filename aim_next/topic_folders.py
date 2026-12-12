@@ -82,6 +82,42 @@ class TopicFolders:
         for item in items:
             item.update(placements[item["id"]])
 
+    def _folder_counts(self, db, workspace_id, unread, waits):
+        # Membership was checked for the whole requested page. Match the
+        # outline's tree row limit before looking up any placements.
+        limit = LIMITS["folder_tree_rows"]
+        parents = dict(db.execute("SELECT id,parent_id FROM topic_folders WHERE workspace_id=? LIMIT ?",
+                                  (workspace_id, limit + 1)))
+        if len(parents) > limit:
+            return None
+        result = {}
+        if not parents or not (unread or waits):
+            return result
+        reached = {}
+        for topic, folder in db.execute(
+                "SELECT t.id,e.folder_id FROM json_each(?) counted "
+                "CROSS JOIN topics t ON t.id=counted.value "
+                "CROSS JOIN folder_entries e ON e.topic_id=t.id "
+                "WHERE t.workspace_id=? AND t.kind='topic' AND t.archived=0 AND t.state<>'done'",
+                (_json(list(unread.keys() | waits.keys())), workspace_id)):
+            folders = reached.setdefault(topic, set())
+            while folder in parents and folder not in folders:
+                folders.add(folder)
+                folder = parents[folder]
+        for topic, folders in reached.items():
+            new, addressed = unread.get(topic, (0, 0))
+            wait = waits.get(topic)
+            for folder in folders:
+                total = result.setdefault(folder, {
+                    "unread": 0, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+                })
+                total["unread"] += new
+                total["addressed"] += addressed
+                if wait:
+                    total["wait_counts"]["questions"] += wait["questions"]
+                    total["wait_counts"]["to_accept"] += wait["to_accept"]
+        return result
+
     def _folder_depth(self, db, workspace_id, folder_id):
         seen = set()
         while folder_id is not None:
