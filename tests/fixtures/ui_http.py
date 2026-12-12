@@ -183,7 +183,8 @@ class FreshnessControls:
         with self.lock:
             for rule in self.faults:
                 if self.matches(rule, name) and ("source_ref" not in rule or
-                        rule["source_ref"] == (args or {}).get("source_ref")):
+                        rule["source_ref"] == (args or {}).get("source_ref")) and all(
+                            (args or {}).get(key) == value for key, value in rule.get("args_match", {}).items()):
                     rule["count"] -= 1
                     return dict(rule)
         return None

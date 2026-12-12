@@ -83,12 +83,14 @@ export class OutlineFolders {
     return true;
   }
   paint() {
+    let needsRead = false;
     for (const row of this.rows.values()) {
       const open = this.opened.isOpen(row.folder.id), facts = !open ? this.counts?.get(row.folder.id) : null;
       const waiting = facts ? waitTotal(facts.wait_counts) : 0;
       const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, waiting]);
       if (row.said === words) continue;
       row.said = words;
+      if (open && row.body.hidden && !row.rail?.pages.started) needsRead = true;
       row.body.hidden = !open;
       row.button.setAttribute('aria-expanded', String(open));
       row.box.toggleAttribute('data-folder-fresh', Boolean(facts?.unread));
@@ -106,13 +108,13 @@ export class OutlineFolders {
       }
       if (facts) paintUnread(row.marks, facts);
     }
+    return needsRead;
   }
   setOpen(row, open) {
     if (!row || row.body.hidden === !open) return;
     this.opened.set(row.folder.id, open);
     this.paint();
-    this.changed();
-    if (open) void this.load(row);
+    this.changed(open ? row : null);
   }
   async load(root = null, current = () => true) {
     let okay = true;

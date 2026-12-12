@@ -59,22 +59,13 @@ try {
         const body = await response.json().catch(() => null);
         record.failures.push({ name, args, status: response.status(), error: body?.error });
       });
-      let packet = 'missing';
-      await page.route('**/api/view', async route => {
-        const { name, args } = route.request().postDataJSON();
-        if (name !== 'workspace_topics' || args.workspace_id !== 'w1' || args.scope !== 'root' ||
-            args.cursor || args.done || args.archived || packet === 'plain') return route.continue();
-        const response = await route.fetch(), json = await response.json();
-        record.rootResponse = { status: response.status(), keys: Object.keys(json), error: json.error, headers: response.headers() };
-        delete record.rootResponse.headers['set-cookie'];
-        const headers = { ...response.headers() };
-        delete headers['content-encoding']; delete headers['content-length'];
-        if (packet === 'truncated') json.folders_truncated = true;
-        else for (const item of json.items ?? []) if (item.id === 'folder-unavailable-918') {
-          delete item.home; delete item.aliases;
-        }
-        await route.fulfill({ status: response.status(), headers, json });
-      });
+      const injectRoot = async edit => {
+        const args = { workspace_id: 'w1', scope: 'root', build: false, limit: 20 };
+        const body = await control({ method: 'agent_view', actor: facts.actor, name: 'workspace_topics', args });
+        edit(body);
+        await control({ method: 'read_fault', name: 'workspace_topics', args_match: args,
+          status: 200, body, count: 30 });
+      };
       const act = control => phone ? control.tap() : control.click();
       const waitDrawer = async () => {
         if (phone && !await page.locator('#rail').evaluate(node => node.classList.contains('open'))) await page.locator('#rail-open').tap();
@@ -107,6 +98,10 @@ try {
       assert.deepEqual(expected, counts.folder_counts.w1[home]);
       assert.deepEqual(expected, counts.folder_counts.w1[alias]);
       record.step = 'folded';
+      await injectRoot(body => {
+        const unavailable = body.items.find(item => item.id === 'folder-unavailable-918');
+        delete unavailable.home; delete unavailable.aliases;
+      });
       await go();
       try { await name(parent).locator('.unread-count').waitFor(); }
       catch (error) {
@@ -130,6 +125,7 @@ try {
       assert.ok(!record.reads.some(read => read.args?.folder_id), 'folded folders have no list read');
       await page.screenshot({ path: `${evidence}/${engine}-${phone ? 'phone' : 'desktop'}-folded.png` });
 
+      await control({ method: 'read_fault_clear' });
       record.step = 'opened';
       if (phone) await name(parent).tap();
       else {
@@ -200,13 +196,12 @@ try {
       await name(home).filter({ hasText: /^Home$/ }).waitFor();
 
       record.step = 'remembered';
-      packet = 'plain';
       await go();
       await row(box(alias)).waitFor();
       assert.equal(await name(parent).getAttribute('aria-expanded'), 'true');
 
       record.step = 'truncated';
-      packet = 'truncated';
+      await injectRoot(body => { body.folders_truncated = true; });
       await go();
       await row(scope).waitFor();
       assert.equal(await box(parent).count(), 0);
@@ -215,6 +210,7 @@ try {
       await act(row(scope));
       await page.waitForURL(url => url.searchParams.get('topic') === 'folder-topic-918');
       assert.deepEqual(record.errors, []);
+      await control({ method: 'read_fault_clear' });
       record.step = 'passed';
     } finally { await context.close(); }
   }

@@ -313,6 +313,9 @@ export class OutlineRail {
     if (this.here && this.phone) this.opened.set(this.here, true);
     else this.opened.read();
     this.folderOpened.read();
+    for (const outcome of this.outcomes.values()) {
+      if (outcome.folders.paint()) this.refreshFolders(outcome);
+    }
     this.unlisten?.();
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current,
@@ -749,7 +752,12 @@ export class OutlineRail {
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
       parts: { host, foldButton, more, retry, message, done, archived } };
     outcome.folders = new OutlineFolders({ host: foldersHost, opened: this.folderOpened,
-      makeRail: row => this.folderRail(outcome, row), changed: () => this.tree.soon(),
+      makeRail: row => this.folderRail(outcome, row),
+      changed: row => {
+        this.tree.soon();
+        const run = this.run;
+        if (row && this.handles) void outcome.folders.load(row, () => run === this.run);
+      },
       outcomeTitle: () => outcome.item.title });
     outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
       scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
@@ -1173,8 +1181,12 @@ export class OutlineRail {
       if (run !== this.run) return;
       const visible = [...pending].filter(each => this.isOpen(each.id) && !each.li.hidden && each.folders.rows.size);
       const countable = visible.filter(each => this.pages.loaded.has(each.id));
-      this.folderRefreshReading = pending;
-      const current = () => run === this.run && this.folderRefreshReading === pending;
+      const reading = this.folderRefreshReading ??= new Set();
+      reading.add(pending);
+      for (const each of visible) each.folderRefreshToken = pending;
+      const current = () => run === this.run;
+      const owns = each => current() && each.folderRefreshToken === pending;
+      const counted = new Set();
       const max = handles.bootstrap.limits?.page_max ?? PAGE;
       const read = workspace_ids => handles.view('workspace_counts', { workspace_ids, folder_counts: true }, 'background');
       try {
@@ -1184,10 +1196,12 @@ export class OutlineRail {
             const answer = await read(outcomes.map(each => each.id));
             for (const each of outcomes) {
               if (!current()) return;
+              if (!owns(each)) continue;
               let counts = folderCounts(answer, each.id, handles.bootstrap.instance_id);
               if (!counts && outcomes.length > 1) counts = folderCounts(await read([each.id]), each.id, handles.bootstrap.instance_id);
               if (!current()) return;
-              if (!each.folders.rows.size) continue;
+              if (!owns(each) || !each.folders.rows.size) continue;
+              counted.add(each);
               each.folders.counts = counts;
               each.folders.paint();
             }
@@ -1195,12 +1209,14 @@ export class OutlineRail {
         }
         for (const each of visible) {
           if (!current()) return;
-          const loaded = await each.folders.load(null, current);
-          if (current() && loaded && this.pages.loaded.has(each.id)) each.folders.projected = true;
+          if (!owns(each)) continue;
+          const loaded = await each.folders.load(null, () => owns(each));
+          if (owns(each) && loaded && counted.has(each)) each.folders.projected = true;
         }
       } finally {
         if (current()) {
-          this.folderRefreshReading = null;
+          reading.delete(pending);
+          if (!reading.size) this.folderRefreshReading = null;
           this.restoreSnapshotScroll(true);
         }
       }
