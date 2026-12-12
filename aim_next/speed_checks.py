@@ -35,10 +35,17 @@ HARD_METRICS = (
     ("outcome-card", "Cold outcome open to first card", "ms", 198.5, 39),
     ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5, 0),
 )
+# Release 721 warm HTTP calibration, 12 samples per route. Round the largest
+# sample plus the usual timing floor up to 5 ms for the outcome targets.
+# The release gate compares the paired series for both routes.
+TEAM_METRICS = (
+    ("team-roster", "Team roster HTTP response", "ms", 145),
+    ("team-agent-dossiers", "Team agent dossiers HTTP response", "ms", 35),
+)
 HARD_SOURCES = frozenset(PREFIX + name for name, _, _, _, _ in HARD_METRICS)
 HARD_TIMINGS = frozenset(PREFIX + name for name, _, unit, _, _ in HARD_METRICS if unit == "ms")
-SOURCES = tuple(PREFIX + name for name, *_ in METRICS + HARD_METRICS)
-TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
+SOURCES = tuple(PREFIX + name for name, *_ in METRICS + HARD_METRICS + TEAM_METRICS)
+TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS + TEAM_METRICS if unit == "ms")
 WINDOW_COMMIT_READS = PREFIX + "window-commit-reads"
 MATCHING_TREES = "matching-trees"
 CONFIRM_TIMINGS = "confirm-timings"
@@ -90,4 +97,4 @@ def definitions():
     return [dict(check_id="speed-" + slug, group_name="Release speed", position=index, name=name,
                  kind="measure", source=PREFIX + slug, unit=unit, better="lower", target_value=target,
                  tolerance=0, repeats=REPEATS)
-            for index, (slug, name, unit, target) in enumerate(METRICS + hard, 1)]
+            for index, (slug, name, unit, target) in enumerate(METRICS + hard + TEAM_METRICS, 1)]

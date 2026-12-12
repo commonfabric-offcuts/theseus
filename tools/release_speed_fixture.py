@@ -21,6 +21,9 @@ HARNESS = Path(__file__).resolve().parents[1]
 STARS = (890, 2752)
 MEDIUM_TOPIC = "t-00000000000000000000000000000280"
 DAY_MS = 86_400_000
+TEAM_WORK = "team-scale-current"
+TEAM_ARCHIVE = "team-scale-archive"
+TEAM_AGENTS = ("worker", *(f"team-scale-{index:02}" for index in range(11)))
 # ID, display name, topics, command volume, percentage of message posts, hosted turns.
 AGENTS = (
     ("scale-triage", "Field Triage", 4, 50_000, 13, 6_000),
@@ -100,6 +103,62 @@ def agent_activity(path, plan):
             raise ValueError(f"Activity for {actor} is {recorded}, expected {plan[actor]}")
         activity[actor] = recorded
     return activity
+
+
+def prepare_team_reads(store, quick):
+    from fixtures.scale_1250 import Seed, construction_batch
+
+    class TeamHistory(Seed):
+        def __init__(self):
+            self.store, self.instance, self.binding = store, store.instance_id, store.binding
+            self.ledger, self.serial = [], 3_000_000
+
+    seed = TeamHistory()
+    workspace = {"workspace_id": "w"}
+    current = {"topic_id": TEAM_WORK}
+    archive = {"topic_id": TEAM_ARCHIVE}
+    for member in TEAM_AGENTS[1:]:
+        store.register_actor(member, "agent", member)
+        version = seed.view("workspace", workspace)["workspace"]["version"]
+        seed.command("workspace.member_set", {"actor_id": member, "present": True}, workspace,
+                     {"workspace_revision": version})
+    waits_per_agent = 2 if quick else 12
+    with construction_batch(store.path):
+        seed.topic(TEAM_ARCHIVE)
+        for number in range(2 if quick else 96):
+            body = f"Archived log {number}\n" + "\n".join(
+                "Recorded result %04d %s" % (line, sha256(f"{number}.{line}".encode()).hexdigest())
+                for line in range(50 if quick else 10_000))
+            seed.command("message.post", {"body": body}, archive)
+        version = seed.view("topic", archive)["topic"]["version"]
+        seed.command("topic.update", {"archived": True}, archive, {"topic_revision": version})
+        seed.topic(TEAM_WORK)
+        for member in TEAM_AGENTS:
+            version = seed.view("topic", current)["topic"]["version"]
+            seed.command("participation.set", {"actor_id": member, "present": True}, current,
+                         {"topic_revision": version})
+            for number in range(waits_per_agent):
+                root = seed.command("message.post", {
+                    "body": f"Work request {member} {number}", "addressees": [member],
+                }, current, actor="reader")["message_id"]
+                cover = seed.view("dossier_cover", {"message_id": root})["cover_revision"]
+                seed.command("message.post", {
+                    "body": f"Question {member} {number}", "reply_to": root, "intent": "ask", "addressees": ["reader"],
+                    "reply_without_quote": "This question follows the whole work request.",
+                    "ask_wait": {"root_id": root, "cover_revision": cover, "questions": [
+                        {"actor_id": "reader", "text": "Check the field reading",
+                         "options": ["Accept", "Inspect"], "default": "Accept", "reason": None}]},
+                }, current, actor=member)
+    with closing(sqlite3.connect(store.path.as_uri() + "?mode=ro", uri=True)) as db:
+        agents = db.execute("SELECT count(*) FROM workspace_members m JOIN actors a ON a.id=m.actor_id "
+                            "WHERE m.workspace_id='w' AND a.kind='agent'").fetchone()[0]
+        messages = db.execute("SELECT count(*) FROM messages").fetchone()[0]
+        journal = db.execute("PRAGMA journal_mode").fetchone()[0]
+    size = store.path.stat().st_size
+    if agents != len(TEAM_AGENTS) or journal != "delete" or (not quick and size < 1_000_000_000):
+        raise ValueError("The Team speed fixture did not match its archive or roster shape")
+    return {"agents": agents, "bytes": size, "messages": messages, "journal": journal,
+            "waits_per_agent": waits_per_agent, "topic": TEAM_WORK}
 
 
 def main():
@@ -391,10 +450,15 @@ def run_fixture(checkout, root, args):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        print(json.dumps({"origin": server.origin, "actor": "reader", "instance": instance,
+        print(json.dumps({"origin": server.origin, "actor": "reader", "instance": instance, "token": server.session_token,
                           "window_roots": window_roots, **fixture}), flush=True)
         message_revision = 1
+        team_prepared = False
         for index, request in enumerate(sys.stdin, 1):
+            if args.routine and request.strip() == "prepare team reads" and not team_prepared:
+                print(json.dumps(prepare_team_reads(factory(), args.quick)), flush=True)
+                team_prepared = True
+                continue
             if not args.routine or request.strip() != "window commit":
                 raise ValueError("Unknown release speed fixture request")
             body = "Speed fixture live window update %d" % index

@@ -124,6 +124,37 @@ class SpeedGateCase(unittest.TestCase):
                     release_speed.steps({"repetitions": speed_checks.REPEATS, "version": "test",
                                          "fixture": {field: {}}})
 
+    def test_team_speed_receipt_requires_two_separate_production_scale_series(self):
+        check_ids = {"speed-team-roster", "speed-team-agent-dossiers"}
+        checks = [row for row in speed_checks.definitions() if row["check_id"] in check_ids]
+        roster, dossiers = (row["source"] for row in checks)
+        self.assertTrue(all(row["target_value"] > 0 for row in checks))
+        self.assertLessEqual({roster, dossiers}, speed_checks.TIMINGS)
+        self.assertFalse({roster, dossiers} & speed_checks.HARD_SOURCES)
+        fixture = dict(messages=31_458, dossiers=7085, notebooks=14800, topics=181, stars=890,
+                       notebook_stars=2752, large_messages=6235, medium_messages=1458)
+        archive = dict(agents=12, waits_per_agent=12, journal="delete", topic="team-scale-current",
+                       bytes=1_011_000_000, messages=31_844)
+        sample = {"teamViews": {"workspace_team": 65.25, "workspace_team_agent_dossiers": 15.5}}
+        report = dict(repetitions=3, version="test", fixture=fixture, team_fixture=dict(base=archive, candidate=archive),
+                      base=[sample] * 3, candidate=[sample] * 3)
+        with (patch.object(release_speed, "sample_values", return_value=(0,) * len(speed_checks.METRICS)),
+              patch.object(release_speed, "window_speed_values", return_value=(0,) * len(speed_checks.HARD_METRICS))):
+            series = release_speed.steps(report)["candidate"]["series"]
+            self.assertEqual(series[roster], [65.25] * 3)
+            self.assertEqual(series[dossiers], [15.5] * 3)
+            for check in checks:
+                slower = {**series, check["source"]: [value + 50 for value in series[check["source"]]]}
+                self.assertEqual([entry["check_id"] for entry in checks if speed_checks.timing_trips(
+                    entry, series[entry["source"]], slower[entry["source"]])], [check["check_id"]])
+            missing = deepcopy(report)
+            del missing["candidate"][0]["teamViews"]["workspace_team_agent_dossiers"]
+            with self.assertRaisesRegex(ValueError, "both Team timings"):
+                release_speed.steps(missing)
+            undersized = {**report, "team_fixture": dict(base=archive, candidate=dict(archive, bytes=999_999_999))}
+            with self.assertRaisesRegex(ValueError, "incomplete Team archive"):
+                release_speed.steps(undersized)
+
     def test_speed_comparison_puts_disposable_data_in_the_selected_instance_temp(self):
         with TemporaryDirectory(prefix="speed-owned-") as directory:
             root = Path(directory)

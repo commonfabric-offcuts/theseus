@@ -756,13 +756,21 @@ Reader open adds 80 ms to its editor-state read with the ordinary open as its
 control.
 
 Each measure has three samples per tree. Measurements keeps the first and
-replay samples from both sides. The eleven relative checks pass when the
+replay samples from both sides. The relative checks pass when the
 application, web and tools Git trees and their archived contents match
 Live. For changed trees, a relative
 timing can hold a candidate only if it exceeds the timing floor in both
 pairs. Each side's replay uses the same tools and archived contents as the
 first comparison. Read counts use their initial comparison. The timing
 floor and owner acceptance are described in [What got worse](targets.md#what-got-worse).
+After the browser samples, the routine fixture adds a 12-agent roster, an
+archived log and waiting work. The Team checks use that 1 GB archive and time
+two warm HTTP requests separately through JSON parsing. `speed-team-roster`
+reads `workspace_team` with the roster and workspace waits. The
+`speed-team-agent-dossiers` reading includes the waiting cards returned to
+Agent Day. Both use paired relative checks. Their outcome targets, 145 ms
+and 35 ms, come from the warm Release 721 HTTP run. The live Team page's
+browser reload has its own acceptance check.
 The window and outcome checks added by item 678 use fixed limits. The
 fixture opens the same topic cold with zero and three saved windows. It
 records the first restored card and the point at which all three windows
