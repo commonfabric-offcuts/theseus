@@ -179,7 +179,7 @@ import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
-import { TextDisplayPreferences } from './text-display-rules.mjs';
+import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
@@ -8017,6 +8017,7 @@ async function initialize() {
     open: openDestination, current: () => !retired && shell.page === thisRun });
   let displayStorage;
   try { displayStorage = window.localStorage; } catch { /* device preferences stay in memory */ }
+  if (bootstrap.actor_kind === 'human') finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage);
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();

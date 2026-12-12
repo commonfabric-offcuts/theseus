@@ -40,6 +40,13 @@ minutes and is bound to that link, ceremony and origin. A successful
 registration saves the credential and consumes both the link and the
 challenge together. People use a separate sign-in ceremony after setup.
 
+After registration, the browser saves Paper, Editorial, Vivid and Compact
+where the device has no saved choice. The verified setup reply identifies the
+enrolled person. The browser keeps a separate marker for that person until
+their first signed-in app start, when it sets Broken out if their paragraph
+preference is absent. Bookends, System and Quiet are stored as absent values,
+so a later setup on the same browser can apply a preset in those slots.
+
 ## Sign in and session lifetime
 
 The people listener uses discoverable credentials without a list of accounts
