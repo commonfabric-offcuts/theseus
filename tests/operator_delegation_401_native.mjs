@@ -92,6 +92,19 @@ try {
         assert.deepEqual(attempts[0], attempts[2]);
       }
       await composer.waitFor({state: 'hidden'});
+      if (width === 390) {
+        await tony.reload();
+        await tony.locator('body[data-ready=true] #open-dossiers-count').waitFor();
+        const rows = await start.evaluate(button => {
+          const title = document.getElementById('topic-title').getBoundingClientRect();
+          const count = document.getElementById('open-dossiers-count');
+          const chip = count.getBoundingClientRect();
+          const hitHeight = parseFloat(getComputedStyle(count, '::after').height);
+          const hitBottom = chip.y + (chip.height + hitHeight) / 2;
+          return { top: button.getBoundingClientRect().top, titleBottom: Math.max(title.bottom, hitBottom) };
+        });
+        assert.ok(rows.top >= rows.titleBottom, 'the operator trigger stays below the count hit area');
+      }
 
       await cynthia.reload();
       await cynthia.locator('body[data-ready=true]').waitFor();

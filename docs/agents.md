@@ -763,7 +763,8 @@ dossier is current. Release-only reads have an empty Checking list.
 For you sends its displayed `question_id` as `expected.checking_question_id`.
 With that identity, Pull back clears only the matching unanswered check.
 The page reloads the list after the command so a newer check or confirmation
-appears in its current place.
+appears in its current place. A cleared check in a readable topic also
+refreshes that reader's wait counts.
 The original Ask can appear in For you again. Both receipts give the
 original `ask_id` and whether the operation `changed` Checking. A check
 receipt also gives the `question_id` and `checked_ms`. When the original asker answers the check in a direct public reply, the

@@ -11,7 +11,7 @@ test('648 reading an older reply paged into a cover leaves the same card in its 
   doc.body.append(feed, body);
   const index = {
     id: 'root', openedThrough: 42, priorUnread: new Set(), references: new Map(), stream,
-    cover: { section: feed, sheet }, since, fresh: doc.createElement('span'),
+    cover: { section: feed, sheet }, since, fresh: doc.createElement('span'), title: doc.createElement('button'),
     record: new DossierWindowRecord({ id: 'root', body, stream, heading: since, viewer: 'person',
       unread: item => item.unread, writing: () => false, current: () => true, reading() {} }),
   };
@@ -34,7 +34,7 @@ test('648 reading an older reply paged into a cover leaves the same card in its 
       feed.append(moved.get(id).entry);
       moved.delete(id);
     },
-    paint(window) { this.paintCoverReading(window); },
+    paint(window) { this.paintWindowReading(window); },
   });
 
   surface.sync();

@@ -5,14 +5,15 @@ import assert from 'node:assert/strict';
 export async function teamBarChecks({ check, page, until, shot, control, view, facts, prefix = 'colors', onlySpelling = false }) {
   const opener = '#participants .add-chip', label = '#participants .topic-add-team';
   const shown = p => p.evaluate(`!document.querySelector('#participants .people-add').hidden`);
-  const word = p => p.evaluate(`document.querySelector('${opener}').textContent`);
+  const word = p => p.evaluate(`document.querySelector('${opener}').getAttribute('aria-label')`);
   const membership = async () => (await view('topic', { topic_id: 't1' })).participants.map(x => x.actor_id).sort();
   // Warp #7715: half a CSS pixel admits engine rounding, not a moved line or
   // an undersized touch control. Each case's fit assertion names this bound.
   const fitTolerancePx = 0.5;
   const fit = p => p.evaluate(`(()=>{const nodes=[...document.querySelectorAll('#topic-team-link,#participants button,#participants input,#participants .notice')].filter(e=>e.getClientRects().length);
     return {sideways:document.documentElement.scrollWidth>innerWidth+${fitTolerancePx},out:nodes.filter(e=>{const b=e.getBoundingClientRect();return b.left<-${fitTolerancePx}||b.right>innerWidth+${fitTolerancePx}}).map(e=>e.textContent||e.tagName),
-      small:matchMedia('(pointer:coarse)').matches?nodes.filter(e=>e.matches('#topic-team-link,.add-chip,.people-add button')&&e.getBoundingClientRect().height<44-${fitTolerancePx}).map(e=>e.textContent):[]}})()`);
+      small:matchMedia('(pointer:coarse)').matches?nodes.filter(e=>e.matches('#topic-team-link,.add-chip,.people-add button')&&
+        (e.matches('.topic-empty-seat')?parseFloat(getComputedStyle(e,'::after').height):e.getBoundingClientRect().height)<44-${fitTolerancePx}).map(e=>e.getAttribute('aria-label')||e.textContent):[]}})()`);
   const place = p => p.evaluate(`['#topic-title','#topic-description'].map(s=>{const e=document.querySelector(s),r=document.createRange();r.selectNodeContents(e);const b=s==='#topic-description'?r.getBoundingClientRect():e.getBoundingClientRect();return [b.x,b.y,b.width,b.height]})`);
   for (const width of [320, 375, 390, 1280]) for (const theme of ['light', 'dark']) {
     const tag = `${width}-${theme}`;
@@ -103,7 +104,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await until(() => p.evaluate(`document.querySelector('${opener}')===document.activeElement`), 'Done has focus');
       assert.equal(await p.evaluate("document.querySelector('#participants .topic-add-row input')"), null);
       await shot(p, `item-643-${tag}-open`);
-      assert.equal(await word(p), 'Done', 'Add reads Done while the team choices show');
+      assert.equal(await word(p), 'Done', 'the seat is named Done while the team choices show');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'true');
       const geometryTolerancePx = 0.5, openedPlace = await place(p);
       for (const [index, selector] of ['#topic-title', '#topic-description'].entries()) {
@@ -117,12 +118,12 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       await p.key(initial);
       await until(() => p.evaluate(`document.activeElement===document.querySelector('${choice}')`), 'a name leads the focus to its pill');
       await press(p, opener); await until(async () => !await shown(p), 'Done closes the choices');
-      assert.equal(await word(p), '+ Add');
+      assert.equal(await word(p), 'Add to this topic');
       assert.equal(await p.evaluate(`document.querySelector('${opener}').getAttribute('aria-expanded')`), 'false');
       assert.deepEqual(await membership(), before, 'typing to focus and pressing Done do not add anyone');
       await open(p);
       await p.key('Escape'); await until(async () => !await shown(p), 'Escape still closes');
-      assert.equal(await word(p), '+ Add');
+      assert.equal(await word(p), 'Add to this topic');
       await p.close();
     });
     await check(`${prefix} item 643 outside closes and inside stays open ${tag}`, async () => {
@@ -131,7 +132,7 @@ export async function teamBarChecks({ check, page, until, shot, control, view, f
       assert.equal(await shown(p), true, 'a press inside never closes');
       await press(p, '#topic-title');
       await until(async () => !await shown(p), 'a click outside closes as Done');
-      assert.equal(await word(p), '+ Add');
+      assert.equal(await word(p), 'Add to this topic');
       assert.deepEqual(await membership(), before, 'outside never adds a team member');
       // The outside press must still do its own work, without a second press.
       await finishTitlePress(p);

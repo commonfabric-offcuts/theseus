@@ -439,7 +439,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
         unread = newest_other = 0
         observed = row["seq"]
         wait_kind = wait_kinds.get(root)
-        waits = wait_kind is not None
+        waits = wait_kind in ("questions", "to_accept")
+        reader_stage = "Checking" if wait_kind == "checking" else "Waiting on you" if waits else None
         starred = stars is not None and root in stars
         for member in _row_members(db, actor, topic, root, groups, read_stars=stars is None, return_after=return_after):
             unread += member["pending"] + member["marked"]
@@ -449,7 +450,7 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             if include_archive_state and member["returns"]:
                 newest_other = max(newest_other, member["seq"])
         kind = display_cover_nature(current.get("cover_nature")) if not hidden else None
-        stage = "Waiting on you" if waits else None
+        stage = reader_stage
         if cover and not hidden:
             waiting = cover.get("waiting", [])
             kind = display_cover_nature((cover.get("birth") or {}).get("nature", kind))
@@ -458,8 +459,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             shipment = (payload or {}).get("shipment") or (done if done and done["how"] == "release" else None)
             if shipment:
                 stage = "Live · Release %d" % shipment["release"]
-            elif waits:
-                stage = "Waiting on you"
+            elif reader_stage:
+                stage = reader_stage
             elif waiting:
                 stage = "Waiting"
             elif payload and payload.get("kind") == "release":

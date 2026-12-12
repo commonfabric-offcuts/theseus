@@ -800,6 +800,14 @@ class Team(TeamOutputs):
             if marker is None or marker["question_id"] != expected or check_confirmations(db, checked):
                 return {"ask_id": ask_id, "changed": False}, []
         changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
+        if changed:
+            # Pull back can restore a count without publishing a message.
+            topic = db.execute("SELECT t.id,t.version FROM messages m JOIN topics t ON t.id=m.topic_id "
+                               "JOIN workspaces w ON w.id=t.workspace_id "
+                               "WHERE m.id=:ask AND m.private_to IS NULL AND " + READABLE,
+                               {"ask": ask_id, "actor": actor}).fetchone()
+            if topic is not None:
+                self._change(db, "actor", actor, "waiting", topic["id"], topic["version"])
         return {"ask_id": ask_id, "changed": changed}, []
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
@@ -843,7 +851,8 @@ class Team(TeamOutputs):
         waiting = []
         wait_counts = {"questions": 0, "to_accept": 0}
         wait_cards = args.get("wait_cards", False)
-        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
+        for row, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
+                                                               public_only=not wait_cards):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
@@ -1152,7 +1161,7 @@ class Team(TeamOutputs):
                 or self._actor_kind(db, actor) != "human"):
             return {}
         waiting = {}
-        for dossier, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
+        for dossier, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
             questions = dossier_question_ids(authors)
             only_question = next(questions, None)
@@ -1214,7 +1223,8 @@ class Team(TeamOutputs):
         if not members or self._closed(db, workspace) is not None or self._actor_kind(db, actor) != "human":
             return {}
         waits = {}
-        for dossier, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        for dossier, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
+                                                                   public_only=True):
             if withheld(dossier["message_id"]):
                 continue
             order = [dossier["seq"], 0]

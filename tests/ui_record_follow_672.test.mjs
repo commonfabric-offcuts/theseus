@@ -8,7 +8,7 @@ const start = source.indexOf('const newBelow =');
 const end = source.indexOf('function watchListAnchor(', start);
 assert.ok(start >= 0 && end > start);
 
-function nearBottom() {
+function nearBottom(withWindow = false) {
   const id = 'arrival';
   const item = { topic_id: 'topic', author_id: 'agent', stack_position: { root_id: 'dossier' } };
   const frames = [], scrolls = [];
@@ -50,7 +50,17 @@ function nearBottom() {
     }),
   });
   vm.runInContext(source.slice(start, end), context, { filename: 'actual-app:record-arrivals' });
-  const saved = context.beforeRecordArrival([id]);
+  const ids = [id];
+  if (withWindow) {
+    const moved = 'in-window';
+    ids.push(moved);
+    context.views.messages.set(moved, { ...item, id: moved });
+    context.messageEntries.set(moved, { dataset: { id: moved, seq: '3' }, isConnected: true });
+    context.messageWindows = { isMoved: id => id === moved };
+    context.dossierForYou = reply => reply.id === moved;
+    context.paintNewBelow = () => {};
+  }
+  const saved = context.beforeRecordArrival(ids);
   assert.equal(document.scrollingElement.scrollHeight - 900 - window.scrollY, 78);
   assert.equal(saved.nearBottom, true);
   document.scrollingElement.scrollHeight += 180;
@@ -65,6 +75,13 @@ function nearBottom() {
     growCard(height) { cardBottom += height; cardHeight += height; document.scrollingElement.scrollHeight += height; },
   };
 }
+
+test('866 the floating reply still gets a feed offer when the same update follows an ordinary arrival', () => {
+  const page = nearBottom(true);
+  assert.deepEqual([...vm.runInContext('newBelow.keys()', page.context)], ['in-window']);
+  page.frame();
+  assert.equal(page.scrolls.length, 1, 'the ordinary arrival still starts its glide');
+});
 
 test('672 wheeling away before the first near-bottom glide keeps the arrival in the catch-up pill', () => {
   const page = nearBottom();
