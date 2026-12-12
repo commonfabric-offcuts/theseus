@@ -28,7 +28,7 @@ const row = async (composer, { touch, design, card = false }) => {
       chip: box(chip), to: box(to), status: box(node.querySelector('.save-status')),
       design: box(design), send: box(send), plus: box(node.querySelector('.plus-button')),
       root: box(node), chipText: chip.textContent, chipOverflow: chip.scrollWidth > chip.clientWidth,
-      toVisible: !to.hidden && (words ? getComputedStyle(words).display !== 'none' && getComputedStyle(words).visibility !== 'hidden' : true),
+      toVisible: !to.hidden && (words ? getComputedStyle(words).position !== 'absolute' : true),
       designAdjacent: design.nextElementSibling === send,
       overflow: node.scrollWidth - node.clientWidth,
     };
@@ -92,11 +92,14 @@ try {
           if (width === 1280) assert.equal(ordinary.toVisible, true, 'To remains visible with room');
           await composer.screenshot({ path: join(output, variant + '-off.png') });
           const tab = engine === 'webkit' ? 'Alt+Tab' : 'Tab';
-          await chip.focus();
-          await page.keyboard.press(tab);
-          assert.equal(await design.evaluate(node => node === document.activeElement), true);
-          await page.keyboard.press(tab);
-          assert.equal(await send.evaluate(node => node === document.activeElement), true);
+          const checkKeyboard = async () => {
+            await chip.focus();
+            await page.keyboard.press(tab);
+            assert.equal(await design.evaluate(node => node === document.activeElement), true);
+            await page.keyboard.press(tab);
+            assert.equal(await send.evaluate(node => node === document.activeElement), true);
+          };
+          await checkKeyboard();
 
           await writing.fill(`@${longActor} The workshop runs on Thursday.`);
           await page.waitForFunction(() => document.querySelector('#inline-who-chip').textContent.includes('Alexandria'));
@@ -114,6 +117,14 @@ try {
           const field = await writing.boundingBox();
           assert.ok(preview.y >= field.y + field.height - 1, 'the preview stays below the writing');
           await composer.screenshot({ path: join(output, variant + '-long-on.png') });
+          await writing.fill(`@${longActor} ${'The workshop runs on Thursday.\n'.repeat(12)}`);
+          await composer.and(page.locator('[data-full-field]')).waitFor();
+          await checkKeyboard();
+          if (touch) {
+            const taller = await composer.locator('#inline-taller-field').boundingBox();
+            const expandedField = await writing.boundingBox();
+            assert.ok(taller.x >= expandedField.x + expandedField.width, 'Taller has room beside the writing');
+          }
           await press(design);
 
           await writing.fill(`@${agent} The schedule is ready.`);

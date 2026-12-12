@@ -1273,6 +1273,7 @@ dialog.reply-target-confirm{box-sizing:border-box;width:min(26rem,calc(100vw - 2
 .composer>.field-box{grid-area:field;grid-column:2/-1}
 .compose-actions{display:flex;align-items:center;justify-content:flex-end;gap:.3rem;flex:none;order:10}
 .compose-actions>:is(.compose-send,.taller-field){margin:0;flex:none}
+.compose-actions>.taller-field{order:-1}
 .composer>.muted[id$=writing-hint]{display:none}
 /* While reading in the Reader, the review and thumb share the quiet line. */
 #reader-composer[data-compose=line]>.image-strip,#reader-composer[data-compose=line] .compose-send{display:none}
