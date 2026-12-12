@@ -62,6 +62,22 @@ for (const phone of [false, true]) {
       await sheet.waitFor({ state: 'detached' });
     };
 
+    const sendAsk = async (addressee, label) => {
+      const command = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
+        response.request().postDataJSON()?.kind === kind);
+      const [prepared, published] = await Promise.all([
+        command('submission.prepare'), command('message.send'), press(sheet.locator('#inline-send')),
+      ]);
+      const receipt = await prepared.json();
+      assert.equal(receipt.status, 'committed');
+      const snapshot = await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id });
+      assert.deepEqual(snapshot, { addressees: [addressee], intent: 'ask' }, label);
+      const sent = await published.json();
+      assert.equal(sent.status, 'committed');
+      await page.locator(`#messages .message-card[data-id="${sent.result.message_id}"]`).waitFor();
+      await sheet.waitFor({ state: 'detached' });
+    };
+
     await page.goto(origin + '/?topic=t1');
     await page.locator('body[data-ready=true]').waitFor();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
@@ -155,19 +171,7 @@ for (const phone of [false, true]) {
       await reveal(pill);
       await press(pill);
       await field.fill(`Could you check the notes about ${eraseIn}?`);
-      const command = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
-        response.request().postDataJSON()?.kind === kind);
-      const [prepared, published] = await Promise.all([
-        command('submission.prepare'), command('message.send'), press(sheet.locator('#inline-send')),
-      ]);
-      const receipt = await prepared.json();
-      assert.equal(receipt.status, 'committed');
-      const snapshot = await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id });
-      assert.deepEqual(snapshot, { addressees: ['agent-a'], intent: 'ask' }, `erasing in ${eraseIn} clears the automatic Tell`);
-      const sent = await published.json();
-      assert.equal(sent.status, 'committed');
-      await page.locator(`#messages .message-card[data-id="${sent.result.message_id}"]`).waitFor();
-      await sheet.waitFor({ state: 'detached' });
+      await sendAsk('agent-a', `erasing in ${eraseIn} clears the automatic Tell`);
     }
     await inlineField.fill('Writing with a deliberate choice');
     await press(feed);
@@ -175,14 +179,17 @@ for (const phone of [false, true]) {
     await press(human);
     await press(who);
     await press(choose('ask'));
+    await shot('recipient-picker');
     await press(sheet.locator('#inline-who-done'));
+    await sheet.locator('#inline-who-panel').waitFor({ state: 'hidden' });
     await escape();
     await inlineField.fill('');
     await press(feed);
     await reveal(pill);
     await press(pill);
     await who.filter({ hasText: /^Ask Lin ·/ }).waitFor();
-    await escape();
+    await field.fill('Lin, could you check this deliberate choice?');
+    await sendAsk('visitor-person', 'erasing preserves the deliberate Ask to Lin');
 
     assert.deepEqual(errors, []);
     console.log(`PASS ${device}: prepared Ask to carbon after erasing in the sheet or Feed, preserved deliberate Ask to Lin, More and waiting badge`);
