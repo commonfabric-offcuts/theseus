@@ -12,6 +12,7 @@ import { ComposeBar } from './compose-bar.mjs';
 import { holdPlace } from './sheet-holder.mjs';
 import { currentImages, imageBarrier } from './upload-state.mjs';
 import { composerWidth } from './composer-width.mjs';
+import { PencilHeight } from './pencil-height.mjs';
 import { ReaderLayout } from './layout.mjs';
 import { reach } from './arrow-reach.mjs';
 import { departing, landingIn, land, rowAppears, settle } from './paper-flight.mjs';
@@ -151,6 +152,12 @@ export class InlineComposer {
     });
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
+    if (this.sheet) this.sheetHeight = new PencilHeight(this.sheet, this.root, height => {
+      this.resetSheetHeight();
+      this.sheetHeight.paint(height);
+      if (height === null) this.bar.fit();
+      this.trackSheetHeight();
+    });
     const headerPencil = !cardReply && !outcome ? document.querySelector('#new-message') : null;
     headerPencil?.addEventListener('click', () => this.pop(undefined, { returnFocus: headerPencil }));
     callbacks.headerNote?.addEventListener('click', () => {
@@ -165,6 +172,7 @@ export class InlineComposer {
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
+      this.sheetHeight.close();
       this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
@@ -280,6 +288,7 @@ export class InlineComposer {
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
     this.dossier?.dispose();
     this.designPicker?.dispose();
+    this.sheetHeight?.dispose();
     this.bar.dispose(); this.images.close(); this.input?.mentions?.dispose();
   }
   admits(p = this.presentation, editor = this.editor) { return Boolean(!this.disposed && editor && this.callbacks.admits(p, editor)); }
@@ -688,7 +697,7 @@ export class InlineComposer {
     field.focus();
     if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
-    this.trackSheetHeight();
+    if (!this.sheetHeight?.open()) this.trackSheetHeight();
     return true;
   }
   popFirstMessage(addressees, returnFocus, sent) {

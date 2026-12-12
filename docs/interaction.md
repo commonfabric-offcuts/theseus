@@ -251,6 +251,13 @@ selects1. The rail menu uses the same choice writer.
   held drag restores its width. Tab reaches either edge; Left/Right moves it.
   Writing, destination and sending stay as they were. (item 650,
   [composer-width.md](composer-width.md))
+- On a desktop with a fine pointer, drag the top edge of the pencil sheet to
+  set its starting height on this device. The bottom stays put. The sheet can
+  grow for a taller mode and keeps that room until it closes or you resize
+  it again. The height applies across Dossier, Note, Search and Conversation.
+  Tab to Sheet height and use Up or Down to move it by 24 pixels, or Home and
+  End to reach its limits. Double-click the edge to clear the device height
+  and bring back the draft's own Taller Writing choice.
 
 - **The reply in the Reader** is one quiet line while you read (+, the field
   saying whom it answers, 👍) and opens to the who chip, the field and Send when
