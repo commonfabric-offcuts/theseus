@@ -73,6 +73,8 @@ try {
       const emptyField = () => page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
       await openSheet();
       assert.equal(await designPressed(), 'false', 'a fresh sheet starts with Design off');
+      assert.equal(await mobile.isVisible(), false, 'an empty sheet has no inline preview');
+      assert.equal(await beside.isVisible(), false, 'an empty sheet has no side preview');
       await sheet.screenshot({ path: join(output, `sheet-off-${width}.png`) });
       await press(button);
       assert.equal(await designPressed(), 'true');
@@ -86,6 +88,12 @@ try {
       assert.equal(await designPressed(), 'false');
       await openSheet();
       assert.equal(await designPressed(), 'false', `${width}: the untouched inline draft stays plain in the sheet`);
+      assert.equal(await mobile.isVisible(), false, 'a plain sheet has no inline preview');
+      assert.equal(await beside.isVisible(), !phone, 'a plain draft with writing draws the side preview on desktop');
+      if (!phone) {
+        assert.match(await beside.textContent(), /This was written inline as a plain draft\./);
+        await sheet.screenshot({ path: join(output, 'sheet-off-written-1280.png') });
+      }
       await putBack();
       assert.equal(await field.inputValue(), plainBody);
       assert.equal(await designPressed(), 'false');

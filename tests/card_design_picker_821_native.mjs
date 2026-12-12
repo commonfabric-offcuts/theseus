@@ -153,11 +153,13 @@ try {
       assert.equal(await options.first().isVisible(), false);
       assert.equal(await design.textContent(), '✦ Design: off');
       const plainPreview = sheet.locator('.design-picker-plain');
-      assert.equal(await plainPreview.isVisible(), true);
-      assert.equal(await plainPreview.locator('.message-preview').evaluate(async node =>
-        (await import('/message-format.mjs')).drawnText(node)), words);
-      assert.equal(await plainPreview.locator(`a[href="${standaloneUrl}"]`).textContent(), standaloneUrl);
-      await plainPreview.locator('img.image-thumb:not([hidden])').waitFor();
+      assert.equal(await plainPreview.isVisible(), !phone);
+      if (!phone) {
+        assert.equal(await plainPreview.locator('.message-preview').evaluate(async node =>
+          (await import('/message-format.mjs')).drawnText(node)), words);
+        assert.equal(await plainPreview.locator(`a[href="${standaloneUrl}"]`).textContent(), standaloneUrl);
+        await plainPreview.locator('img.image-thumb:not([hidden])').waitFor();
+      }
       await page.screenshot({ path: join(output, 'design-off-' + width + '.png') });
       await chooseRecipient(recipient);
       await chooseRecipient(recipient);

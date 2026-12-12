@@ -132,8 +132,8 @@ export class CardDesignPicker {
     const beside = this.wide.matches && !inline;
     const host = beside ? this.preview : this.mobile;
     if (this.previewArt.parentElement !== host) host.append(this.previewArt);
-    this.preview.hidden = !beside || !this.current;
-    this.mobile.hidden = beside || !this.current || (inline && this.panel.hidden);
+    this.preview.hidden = !beside || (this.panel.hidden && this.plain.hidden);
+    this.mobile.hidden = beside || this.panel.hidden;
   };
 
   get selected() { return this.state?.choices?.[this.state.index]; }
@@ -218,7 +218,8 @@ export class CardDesignPicker {
   show() {
     const active = Boolean(this.current);
     const enabled = active && this.enabled();
-    const showPlain = active && !this.current.inline && !enabled;
+    const showPlain = active && !this.current.inline && !enabled &&
+      (this.item.body.trim() !== '' || this.item.attachments.length > 0);
     if (this.toggle) {
       this.toggle.hidden = !active;
       this.toggle.disabled = this.readOnly;
