@@ -7630,6 +7630,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
       if (topics.has(topic?.id) || workspaces.has(topic?.workspace_id)) stackFeed?.shelf?.refresh();
     },
     actorRead: cursor => shell.fileChangesRead(cursor),
+    actorChanges: items => messageWindows?.cross?.changed(items),
     changeGap: () => {
       shell.fileChangesGap();
       topicSharedLinks?.refresh({ clear: true });
@@ -8913,6 +8914,32 @@ async function initialize() {
       paintAgentPill: wireWindowAgentPill,
       closeAgentCard: closeWindowAgentCard,
     });
+    const windows = messageWindows;
+    windows.createCross = () => import('./cross-topic-dossiers.mjs').then(({ CrossTopicDossiers }) => new CrossTopicDossiers({
+      api, bootstrap, live: () => live, current, nameOf: displayActor, colorOf: colorShown,
+      navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
+      close: key => windows.close(key), resize: index => windows.size(index),
+      scheduleReading: () => windows.scheduleReading(),
+      inside: {
+        displayRules,
+        marked: item => Number(item.mark_revision ?? 0) % 2 === 1,
+        onScreen,
+        canRead: () => current() && !readingStopped && !registry.current && !reader.dialog.open &&
+          document.visibilityState === 'visible' && document.hasFocus() && !document.querySelector('dialog:modal'),
+        seen: item => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision: revisionOf(item) }),
+        paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+          reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
+        thumb: (item, still, paint, refresh) => run(async () => {
+          if (!still() || reactions.busy.has(item.id)) return;
+          try {
+            const pending = thumbMessage(item, !thumbed(item, bootstrap.actor));
+            paint();
+            if ((await pending)?.status === 'committed' && still()) refresh();
+          } finally { if (still()) paint(); }
+        }),
+        retire() {},
+      },
+    }));
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
@@ -10947,6 +10974,8 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         return answer;
       },
       navigate: openDayDossier,
+      openWindow: (targetTopic, rootId, opener) => still() &&
+        messageWindows?.openRemote(targetTopic, rootId, { opener }),
       inside: {
         read: async (opening, cursor, current) => {
           const page = checkedView(await api.view('topic_messages', {
@@ -11273,13 +11302,17 @@ async function openForYouWindow() {
       }
       if (cardReplies?.shown(id) && !await cardReplies.close(id, { focus: false })) return false;
       if (!current()) return false;
+      if (item.topic_id !== topic?.id &&
+          messageWindows?.openRemote(item.topic_id, item.root_id, { point, rect, fromPanel, opener })) return true;
       return openWait(item, opener);
     },
     isPoppedOut: item => Boolean(
-      messageWindows && item.topic_id === topic?.id && messageWindows.isPoppedOut(sourceOf(item))
+      messageWindows && (item.topic_id === topic?.id ? messageWindows.isPoppedOut(sourceOf(item)) :
+        messageWindows.windows.has(messageWindows.remoteKey(item.topic_id, item.root_id)))
     ),
-    raisePoppedOut: item => current() && item.topic_id === topic?.id &&
-      messageWindows?.current() && messageWindows.raise(sourceOf(item), true),
+    raisePoppedOut: item => current() && messageWindows?.current() &&
+      (item.topic_id === topic?.id ? messageWindows.raise(sourceOf(item), true) :
+        messageWindows.raiseRemote(item.topic_id, item.root_id)),
     isAnswered: (item, { ignoreThumb = false, listReadPending = false } = {}) => {
       if (item.topic_id !== topic?.id) return false;
       const id = sourceOf(item);

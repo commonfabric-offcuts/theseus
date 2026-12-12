@@ -41,7 +41,7 @@ export class AgentDayReplies {
       do {
         const page = await day.inside.read(opening, cursor, current);
         if (!current()) return;
-        items.push(...page.items.filter(item => item.id !== opening.root_id));
+        items.push(...page.items.filter(item => this.includeOpening || item.id !== opening.root_id));
         cursor = page.next_cursor;
       } while (!earlier && oldest !== undefined && cursor != null && cursor > oldest);
       const admitted = earlier || oldest === undefined ? items : items.filter(item => item.seq >= oldest);
@@ -94,7 +94,7 @@ export class AgentDayReplies {
     const footer = doc.createElement('div');
     footer.className = 'cover-window-message-footer';
     const current = () => day.current() && Boolean(day.row) && card.isConnected && this.rows.get(item.id) === row;
-    const { footerActions, thumbs } = insideReplyActions(doc, item.author_id === day.viewer, {
+    const { footerActions, thumbs, reply } = insideReplyActions(doc, item.author_id === day.viewer, {
       thumb: () => {
         if (current()) day.inside.thumb(row.item, current, row.paint);
       },
@@ -102,6 +102,7 @@ export class AgentDayReplies {
         if (current()) day.inside.reply(row.item, card, opener, current);
       },
     });
+    if (!day.inside.reply) reply.hidden = true;
     footer.append(footerActions);
     const row = { card, author, fresh, footer, thumbs, item, current, paint: () => this.paintRow(row) };
     const words = doc.createElement('span');
@@ -129,7 +130,7 @@ export class AgentDayReplies {
     const { day, doc } = this;
     const revision = revisionOf(item);
     paintCardColor(card, item, day.viewer, day.colorOf);
-    card.tabIndex = item.author_id === day.viewer ? 0 : -1;
+    card.tabIndex = item.author_id === day.viewer && day.inside.edit ? 0 : -1;
     const byline = JSON.stringify([item.author_id, item.writer_id, item.sent_ms, day.nameOf(item.writer_id ?? item.author_id)]);
     if (author.dataset.byline !== byline) {
       paintByline(author, item, day.nameOf);

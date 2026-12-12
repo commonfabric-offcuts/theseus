@@ -35,8 +35,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, feedBack, backFocus, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
-    Object.assign(this, { actor, current, read, navigate, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead, backFocus });
+  constructor({ host, actor, current, read, navigate, openWindow, back, backLabel, feedBack, backFocus, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
+    Object.assign(this, { actor, current, read, navigate, openWindow, composer, reply, inside, cover, viewer, nameOf, colorOf, side, onFirstRead, backFocus });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -267,7 +267,11 @@ export class TeamAgentDay {
     if (item.opening?.body) drawChoiceMessage(this.doc, opening, item.opening, item.topic_id, item.root_id);
     const destination = link(this.doc, 'Open in topic ›', item.topic_id, item.root_id);
     destination.onclick = event => {
-      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.altKey) {
+        if (this.openWindow?.(item.topic_id, item.root_id, destination)) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       this.navigate(item.topic_id, item.root_id, destination);
     };

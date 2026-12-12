@@ -1850,6 +1850,13 @@ a.cover-wait-source:hover{text-decoration:underline}
   display:flex;flex-direction:column;gap:var(--message-window-gap);overflow-wrap:anywhere;background:#080909
 }
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
+.message-window-origin{
+  padding:.45rem .65rem;color:#afbdba;font-size:.82rem;overflow-wrap:anywhere
+}
+.message-window-origin a{color:#8fc8c1}
+[data-cross-topic-window]>.message-window-header{color:#e0e8e5;background:#111819}
+[data-cross-topic-window] .cover-window-messages{padding-inline:.4rem}
+[data-cross-topic-window] .agent-day-feedback:empty{display:none}
 :is(#messages,.message-window-body)[style*="--sent-room-start"]::before{
   content:"";display:block;flex:none;height:var(--sent-room-start)
 }

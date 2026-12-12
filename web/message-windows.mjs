@@ -152,8 +152,9 @@ export class MessageWindows {
     const saved = Object.fromEntries(Object.entries(all).filter(([, records]) =>
       Array.isArray(records) && records.some(record => record?.seen > recent))
       .map(([topic, records]) => [topic, records.filter(record => record?.seen > recent).slice(0, LIMIT)]));
-    if (this.windows.size || this.unrestored.size) saved[this.topicId] = [
-      ...Array.from(this.windows.values(), ({ id, dossier, cover, first, x, y, width, height, folded, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
+    const local = [...this.windows.values()].filter(index => !index.remote);
+    if (local.length || this.unrestored.size) saved[this.topicId] = [
+      ...local.map(({ id, dossier, cover, first, x, y, width, height, folded, seen, openedThrough, priorUnread, tornFromCover, historyCursor, recordBefore }) =>
         ({ id, dossier: first ? true : dossier, x, y, width, height, folded, seen,
           ...(tornFromCover && { tornFromCover }),
           ...(cover && { cover: true }),
@@ -322,6 +323,7 @@ export class MessageWindows {
     if (this.readFrame) this.win.cancelAnimationFrame(this.readFrame);
     this.readSizes?.disconnect();
     for (const index of this.windows.values()) {
+      if (index.remote) this.cross?.closed(index);
       this.win.clearTimeout(index.updateTimer);
       index.record?.finish?.();
       this.clearHeader(index);
@@ -386,7 +388,10 @@ export class MessageWindows {
     if (this.disposed || this.readFrame || this.gesture?.active) return;
     this.readFrame = this.win.requestAnimationFrame(() => {
       this.readFrame = 0;
-      if (this.current() && !this.gesture?.active) this.read();
+      if (this.current() && !this.gesture?.active) {
+        this.read();
+        this.cross?.readShown();
+      }
     });
   }
   writingChanged(id) { this.moved.get(id)?.window.record?.settleGrouping(); }
@@ -447,6 +452,61 @@ export class MessageWindows {
     if (this.windows.size < LIMIT) return true;
     this.notice('Bring something back before opening another window.');
     return false;
+  }
+
+  remoteKey(topicId, rootId) {
+    return 'cross-topic:' + JSON.stringify([topicId, rootId]);
+  }
+
+  raiseRemote(topicId, rootId) {
+    const index = this.windows.get(this.remoteKey(topicId, rootId));
+    if (!index) return false;
+    this.expose(index, rootId);
+    index.title.focus({ preventScroll: true });
+    return true;
+  }
+
+  openRemote(topicId, rootId, { opener = null, rect = null, fromPanel = null, point = null } = {}) {
+    if (!this.createCross || !this.current() || !this.desktop.matches || topicId === this.topicId || !rootId) return false;
+    if (this.raiseRemote(topicId, rootId)) return true;
+    if (!this.canOpen()) return true;
+    const occupied = new Set([...this.windows.values()].map(index => index.remote?.slot));
+    const slot = [0, 1, 2].find(each => !occupied.has(each));
+    if (slot === undefined) {
+      this.notice('Close a window from another topic before opening another.');
+      return true;
+    }
+    const index = this.panel(rootId, rootId, null, null, this.remoteKey(topicId, rootId));
+    index.remote = { topicId, rootId, slot };
+    index.opener = opener;
+    delete index.panel.dataset.windowMessage;
+    index.panel.dataset.crossTopicWindow = topicId;
+    index.panel.dataset.windowDossier = rootId;
+    index.byline.textContent = 'Dossier';
+    index.preview.textContent = '· Opening…';
+    this.add(index);
+    this.crossOpening ??= this.createCross().then(cross => this.cross = cross).catch(error => {
+      this.crossOpening = null;
+      throw error;
+    });
+    void this.crossOpening.then(cross => {
+      if (!this.disposed && this.windows.get(index.key) === index) cross.open(index);
+    }, () => {
+      if (!this.disposed && this.windows.get(index.key) === index) {
+        this.close(index.key, true);
+        this.notice('The dossier window could not be opened.');
+      }
+    });
+    this.paint(index);
+    this.place(index, { rect: rect ?? opener?.getBoundingClientRect(), fromPanel, point, focus: true });
+    if (!point && !fromPanel) {
+      const width = this.win.innerWidth;
+      const stride = width >= (index.width + 12) * 3 ? index.width + 12 : 36;
+      this.position(index, width - index.width - 12 - slot * stride,
+        Math.min(index.y, this.win.innerHeight * .32) - slot * 34, true);
+    }
+    this.windowsChanged();
+    return true;
   }
 
   moreButton(id, index = null) {
@@ -824,7 +884,7 @@ export class MessageWindows {
   }
 
   paintReading() {
-    for (const index of this.windows.values()) this.paintWindowReading(index);
+    for (const index of this.windows.values()) if (!index.remote) this.paintWindowReading(index);
   }
 
   async loadHistory(index, cursor) {
@@ -987,6 +1047,7 @@ export class MessageWindows {
     const index = this.windows.get(id);
     if (!index) return;
     this.windows.delete(id);
+    if (index.remote) this.cross?.closed(index);
     index.record?.finish?.();
     this.win.clearTimeout(index.updateTimer);
     this.closeAgentCard?.(index.panel);
@@ -1080,6 +1141,7 @@ export class MessageWindows {
     }
     const messages = this.messages();
     for (const index of this.windows.values()) {
+      if (index.remote) continue;
       if (index.cover) {
         if (!index.cover.section.isConnected || !index.cover.sheet.isConnected) this.close(index.key);
       } else {
@@ -1088,7 +1150,7 @@ export class MessageWindows {
             (item.stack_position?.root_id !== index.id || this.findCover(index.id))) this.close(index.key);
       }
     }
-    const messageWindows = [...this.windows.values()].filter(index => !index.record);
+    const messageWindows = [...this.windows.values()].filter(index => !index.record && !index.remote);
     const coverWindows = [...this.windows.values()].filter(index => index.record);
     if (!messageWindows.length && !coverWindows.length) return;
     const replies = new Map();
@@ -1261,7 +1323,11 @@ export class MessageWindows {
   }
 
   paint(index) {
-    if (index.cover) this.paintCover(index);
+    if (index.remote) {
+      index.header.classList.add('message-window-header');
+      index.title.setAttribute('aria-label', index.folded ? 'Expand dossier window' : 'Fold dossier window');
+    }
+    else if (index.cover) this.paintCover(index);
     else if (index.first) {
       const item = this.messages().get(index.id);
       if (!item) return;
@@ -1288,13 +1354,13 @@ export class MessageWindows {
       this.paintThumb(index.thumbs, item);
       this.paintUpdate(index, item);
     }
-    this.paintWindowReading(index);
+    if (!index.remote) this.paintWindowReading(index);
     index.title.setAttribute('aria-expanded', String(!index.folded));
     index.panel.dataset.folded = String(index.folded);
     index.body.hidden = index.folded; index.footer.hidden = index.folded;
-    this.paintHeader(index);
+    if (!index.remote) this.paintHeader(index);
     this.size(index);
-    if (!index.folded && (!index.cover || this.moved.get(index.id)?.window === index)) this.expandRoot(index);
+    if (!index.remote && !index.folded && (!index.cover || this.moved.get(index.id)?.window === index)) this.expandRoot(index);
     this.scheduleReading();
   }
 

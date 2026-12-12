@@ -1470,6 +1470,17 @@ class Stacks:
         """The acts as they stand for the reader on one topic's messages, newest message first, paged by sequence:
         only messages with any, and only messages the reader may see. `version` is the newest act the reader hears of."""
         topic = self._topic(db, actor, args.get("topic_id"))
+        if "versions" in args:
+            versions = args["versions"]
+            if (set(args) - {"topic_id", "versions"} or type(versions) is not list or not 1 <= len(versions) <= 50
+                    or any(type(version) is not int or not 1 <= version <= 9223372036854775807 for version in versions)):
+                raise Refusal("INVALID_ARGUMENT", "Name one to 50 exact act versions")
+            rows = db.execute(
+                "SELECT a.id AS version,a.message_id,a.seq,a.kind FROM json_each(:versions) requested "
+                "CROSS JOIN message_acts a ON a.id=requested.value JOIN messages m ON m.id=a.message_id "
+                "WHERE a.topic_id=:topic AND a.owner IN ('',:actor) AND " + VISIBLE + " ORDER BY a.id",
+                {"topic": topic["id"], "actor": actor, "versions": json.dumps(list(dict.fromkeys(versions)))})
+            return {"instance_id": self.instance_id, "topic_id": topic["id"], "items": [dict(row) for row in rows]}
         limit = _page_size(args)
         cursor = args.get("cursor", 9223372036854775807)
         if isinstance(cursor, bool) or not isinstance(cursor, int) or cursor < 0:

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AgentDayReplies } from '../web/agent-day-replies.mjs';
+import { CrossTopicDossiers } from '../web/cross-topic-dossiers.mjs';
 
 test('live refresh keeps Earlier replies behind the admitted boundary', async () => {
   const pane = Object.create(AgentDayReplies.prototype);
@@ -50,4 +51,27 @@ test('live refresh keeps Earlier replies behind the admitted boundary', async ()
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([...pane.rows.keys()], [4, 5, 6, 7, 8, 9, 10, 11]);
   assert.equal(pane.cursor, 4);
+});
+
+test('a cross-topic window retries its unfinished messages without rereading the accepted changes page', async () => {
+  const follow = new CrossTopicDossiers({ current: () => true });
+  let changes = 0, messages = 0, painted = 0;
+  const state = { owner: () => true, windows: new Map(), items: new Map(), events: [],
+    cursor: { after_seq: 1 }, handled: 1, version: 1, topic: 'remote', sequence: 10 };
+  follow.changes = async (_state, cursor) => {
+    changes++;
+    assert.deepEqual(cursor, { after_seq: 1 });
+    return { has_more: false, checkpoint: { after_seq: 2 }, covered_versions: { topic: 2 } };
+  };
+  follow.messages = async (_state, args) => {
+    messages++;
+    assert.deepEqual(args, { direction: 'after', cursor: 10, limit: 24 });
+    if (messages === 1) throw Object.assign(Error('Busy'), { code: 'SERVER_BUSY' });
+    return { items: [], next_cursor: null, newest_seq: 11, relevant_versions: { topic: 2 } };
+  };
+  follow.paint = source => { assert.equal(source, state); painted++; };
+  await assert.rejects(follow.refresh(state, 2, []), /Busy/);
+  assert.equal(state.handled, 2);
+  await follow.refresh(state, 2, []);
+  assert.deepEqual([changes, messages, painted, state.sequence], [1, 2, 1, 11]);
 });

@@ -288,7 +288,7 @@ VIEWS = {
     "outcome_light": {"workspace_id", "oldest_wait"},
     "workspace_topics": {"workspace_id", "cursor", "limit", "archived", "done", "build"}, "topic": {"topic_id"},
     "reply_destination": {"topic_id"}, "topic_opening": {"topic_id"},
-    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "position_format", "exchanges", "exchange_layout", "read_marks"}, "source": {"source_ref", "kind", "id", "revision"},
+    "topic_messages": {"topic_id", "cursor", "limit", "audience", "direction", "items", "message_ids", "dossier_id", "dossier_branch", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}, "source": {"source_ref", "kind", "id", "revision"},
     "topic_dossiers": {"topic_id", "cursor", "through", "limit"}, "topic_dossier_counts": {"topic_id", "window"},
     "topic_open_dossiers": {"topic_id", "cursor", "limit"},
     "dossier_oldest_unread": {"topic_id", "root_id"},
@@ -345,7 +345,7 @@ VIEWS = {
     "topic_membership": {"topic_id", "message_ids"}, "dossier_move_targets": {"message_id", "cursor", "limit", "build"}, "dossier_moves": {"topic_id", "cursor", "limit"},
     "stack_positions": {"topic_id", "message_ids", "position_format", "reading"},
     "stack_namer": {"message_id", "include_examples"}, "dossier_cover": {"message_id"},
-    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit"}, "stars": {"topic_id", "cursor", "limit"},
+    "dossier_cover_revisions": {"message_id", "cursor", "limit"}, "message_acts": {"topic_id", "cursor", "limit", "versions"}, "stars": {"topic_id", "cursor", "limit"},
     "dossier_cover_revision": {"message_id", "revision"},
     "post_edit_hint": {"message_id", "topic_id", "reply_to"},
     "open_ask_replies": {"topic_id"},
@@ -458,12 +458,17 @@ def _view_arguments(name, args):
     if name == "topic_messages" and "exchange_layout" in args and (
             "dossier_id" not in args or "exchanges" in args or type(args["exchange_layout"]) is not bool):
         raise Refusal("INVALID_ARGUMENT", "exchange_layout is a boolean on a dossier read")
-    if name == "topic_messages" and "read_marks" in args and (
-            "dossier_id" not in args or type(args["read_marks"]) is not bool):
-        raise Refusal("INVALID_ARGUMENT", "read_marks is a boolean on a dossier read")
+    if name == "topic_messages" and type(args.get("window_snapshot", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "window_snapshot is true or false")
+    if name == "topic_messages" and type(args.get("read_marks", False)) is not bool:
+        raise Refusal("INVALID_ARGUMENT", "read_marks is true or false")
+    if name == "topic_messages" and "dossier_branch" in args:
+        _identifier(args["dossier_branch"], "dossier_branch")
+        if "dossier_id" not in args or args["dossier_branch"] == args["dossier_id"] or set(args) & {"exchanges", "exchange_layout"}:
+            raise Refusal("INVALID_ARGUMENT", "A branch read names a member below the dossier's opening")
     if name == "topic_messages" and "dossier_id" in args:
         _identifier(args["dossier_id"], "dossier_id")
-        if set(args) - {"topic_id", "dossier_id", "cursor", "limit", "position_format", "exchanges", "exchange_layout", "read_marks"}:
+        if set(args) - {"topic_id", "dossier_id", "dossier_branch", "cursor", "limit", "position_format", "exchanges", "exchange_layout", "read_marks", "window_snapshot"}:
             raise Refusal("INVALID_ARGUMENT", "A dossier landing has its own page")
     if (name == "editor_state" and args.get("topic_id") is None
             and isinstance(args.get("source_ref"), dict) and args["source_ref"].get("kind") not in ("new_topic", "topic")):

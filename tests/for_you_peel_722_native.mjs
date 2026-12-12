@@ -440,7 +440,7 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
     assert.deepEqual(after, before, JSON.stringify({ heldState, refreshed }));
     assert.equal(refreshed.label, 'For you · ' + after.length);
 
-    // 5. Other-topic fallback before 680: both ⧉ and header drag-out open that topic at the waiting message.
+    // Both ⧉ and header drag-out open the other topic's dossier as a window.
     const checkOtherTopicOpen = async via => {
       const distantRow = row(distant.root);
       await distantRow.waitFor();
@@ -455,15 +455,12 @@ for (const { label, scheme } of cases.filter(item => item.label.includes(filter)
         await page.locator('.for-you-drag-ghost[data-out]').waitFor();
         await page.mouse.up();
       }
-      const landedCard = page.locator(`#messages [data-id="${distant.source}"]`).first();
-      await landedCard.waitFor();
-      assert.equal(await page.locator('#reader[open]').count(), 0, `${via}: lands on the message in the feed without opening modal Reader`);
-      const visibleInFeed = await landedCard.evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return r.height > 0 && r.top < innerHeight && r.bottom > 0;
-      });
-      assert.equal(visibleInFeed, true, `${via}: waiting reply card ${distant.source} is visible on screen`);
-      if (via === 'button') await page.screenshot({ path: join(output, `${label}-other-topic-landed.png`) });
+      const window = page.locator(`[data-cross-topic-window][data-window-dossier="${distant.root}"]`);
+      await window.locator(`[data-id="${distant.source}"]`).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
+      assert.equal(await page.locator('#reader[open]').count(), 0, `${via}: opens the dossier window from the feed`);
+      await window.getByRole('link', { name: 'Go to topic ›', exact: true }).waitFor();
+      if (via === 'button') await page.screenshot({ path: join(output, `${label}-other-topic-window.png`) });
     };
 
     await checkOtherTopicOpen('button');
