@@ -65,3 +65,25 @@ test('a short list can keep its held card when an arrival leaves it shorter than
   assert.equal(y(), 70);
   assert.equal(port.style.getPropertyValue('padding-bottom'), '70px');
 });
+
+test('a later scroll releases reserved space while the compensating scroll keeps it', () => {
+  const { port, card, hold } = scrollPort({ contentHeight: 800, top: 600, offset: 700 });
+  const restore = hold();
+  card.offset += 80;
+  restore();
+  port.dispatchEvent(new Event('scroll'));
+  assert.equal(port.style.getPropertyValue('padding-bottom'), '80px');
+  port.scrollTop -= 1;
+  port.dispatchEvent(new Event('scroll'));
+  assert.equal(port.style.getPropertyValue('padding-bottom'), '');
+});
+
+test('falling back to normal reading releases reserved space', () => {
+  const { port, card, hold } = scrollPort({ contentHeight: 800, top: 600, offset: 700 });
+  const restore = hold();
+  card.offset += 80;
+  restore();
+  assert.equal(port.style.getPropertyValue('padding-bottom'), '80px');
+  assert.equal(holdInteraction(port, null), null);
+  assert.equal(port.style.getPropertyValue('padding-bottom'), '');
+});

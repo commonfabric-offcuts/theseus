@@ -125,26 +125,36 @@ function makeScrollRoom(port, side, amount, wantedEnd = null) {
     }
     port.removeEventListener('wheel', release);
     port.removeEventListener('touchmove', release);
+    port.removeEventListener('scroll', releaseIfMoved);
     scrollRoom.delete(port);
   };
-  scrollRoom.set(port, release);
+  const room = { release, top: port.scrollTop };
+  const releaseIfMoved = () => { if (port.scrollTop !== room.top) release(); };
+  scrollRoom.set(port, room);
   port.addEventListener('wheel', release, { passive: true });
   port.addEventListener('touchmove', release, { passive: true });
+  port.addEventListener('scroll', releaseIfMoved, { passive: true });
+  return room;
 }
 
 export function holdInteraction(port, target = interactionTarget(port)) {
   const place = captureInteraction(target);
-  if (!place) return null;
+  if (!place) {
+    scrollRoom.get(port)?.release();
+    return null;
+  }
   return () => {
+    scrollRoom.get(port)?.release();
     if (!port.contains(place.node) || !place.node.getClientRects().length) return false;
-    scrollRoom.get(port)?.();
     const delta = place.position() - place.top;
     if (Math.abs(delta) < 0.5) return true;
     const wanted = port.scrollTop + delta;
     const end = Math.max(0, port.scrollHeight - port.clientHeight);
-    if (wanted < 0) makeScrollRoom(port, 'padding-top', -wanted);
-    else if (wanted > end) makeScrollRoom(port, 'padding-bottom', wanted - end, wanted);
+    let room;
+    if (wanted < 0) room = makeScrollRoom(port, 'padding-top', -wanted);
+    else if (wanted > end) room = makeScrollRoom(port, 'padding-bottom', wanted - end, wanted);
     port.scrollTop += place.position() - place.top;
+    if (room) room.top = port.scrollTop;
     return true;
   };
 }
