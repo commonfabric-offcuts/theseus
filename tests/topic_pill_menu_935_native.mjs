@@ -270,6 +270,35 @@ async function check(device) {
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
       ['Ask Relay…', 'Whisper Relay…', 'Open its page', 'Add to topic']);
     await whisperDraft('Relay', 'A private note to the visiting agent.', 'relay', true);
+    const rosterView = /\/api\/view(?:\?|$)/;
+    let releaseRoster;
+    const heldRoster = new Promise(resolve => { releaseRoster = resolve; });
+    const requestedRoster = page.waitForRequest(request =>
+      rosterView.test(request.url()) && request.postDataJSON()?.name === 'workspace_members');
+    const holdRoster = async route => {
+      if (route.request().postDataJSON()?.name === 'workspace_members') await heldRoster;
+      if (!route.request().failure()) await route.fallback();
+    };
+    await page.route(rosterView, holdRoster);
+    try {
+      await page.reload();
+      await page.locator('body[data-ready=true]').waitFor();
+      await requestedRoster;
+      await page.locator('#new-message').click();
+      await writing.waitFor();
+      assert.equal(await writing.inputValue(), 'A private note to the visiting agent.');
+      await who.filter({ hasText: /^Whisper to .* · only you two/ }).waitFor();
+      assert.equal(await sheet.locator('#inline-send').isDisabled(), true, 'Whisper waits for its saved recipient');
+      await who.click();
+      await sheet.getByRole('button', { name: 'Tell', exact: true }).waitFor();
+      assert.equal(await sheet.getByRole('button', { name: 'Tell', exact: true }).isEnabled(), true);
+      await page.screenshot({ path: join(output, 'desktop-whisper-awaiting-recipient.png') });
+      await sheet.locator('#inline-who-done').click();
+    } finally {
+      releaseRoster();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+    await sheet.locator('#inline-send:enabled').waitFor();
     await sendWhisper('relay', 'A private note to the visiting agent.');
     await page.reload();
     await page.locator('body[data-ready=true]').waitFor();

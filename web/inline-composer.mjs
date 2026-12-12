@@ -3,7 +3,7 @@ import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
-import { replyChoiceContext, paintChoice, chosen, choiceOf, unnamed, sending, naming, list } from './whisper-choice.mjs';
+import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, list } from './whisper-choice.mjs';
 import { addressedTo, leadingNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
@@ -889,7 +889,10 @@ export class InlineComposer {
     if (!this.callbacks.reach) return null;
     const named = names ?? addressedTo(editor.draft.body, this.members(editor),
       editor.draft.addressees.filter(id => !editor.offered?.includes(id)));
-    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, named, {
+    const whisper = editor.draft.whisper === true ||
+      (this.firstOfferEditor === editor && editor.addressingOffer?.intent === 'whisper');
+    // Core can deliver a private message to a visitor who already has access.
+    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, whisper && named.length === 1 ? [] : named, {
       reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
     });
   }
@@ -931,7 +934,8 @@ export class InlineComposer {
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
   }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
-  paintChoice(readOnly = this.state().readOnly) {
+  paintChoice(status = this.state()) {
+    const { readOnly, sendDisabled } = status;
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
       this.designPicker?.update(null);
@@ -948,12 +952,13 @@ export class InlineComposer {
     const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
-    paintChoice(this.$('intent-row'), { draft,
+    const choice = paintChoice(this.$('intent-row'), { draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
+    this.$('send').disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true;
     if (day) this.paintAgentDayTo(names);
     if (this.designPicker) this.paintDesign(names, readOnly, draft);
   }
@@ -1038,7 +1043,7 @@ export class InlineComposer {
       !(retryRecovery || this.presentation.availabilityUnconfirmed || editor.unavailable));
     this.$('send').disabled = state.sendDisabled || editor.peopleSignedOut === true;
     this.$('recipient-input').disabled = state.readOnly;
-    this.paintChoice(state.readOnly);
+    this.paintChoice(state);
     this.$('choose-image').hidden = Boolean(editor.imageReservation); this.$('choose-image').disabled = state.addDisabled;
     this.$('add-image').hidden = this.$('choose-image').hidden || !this.pasteReady; this.$('add-image').disabled = state.addDisabled;
     this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
@@ -1225,6 +1230,7 @@ export class InlineComposer {
       }
       const design = this.designPicker?.value(editor, this.designRecipients(names));
       const choice = sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId));
+      if (choice.whisper && !canWhisper(names, this.kindOf)) return;
       editor.edit(choice);
       const draft = editor.draft;
       const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null);

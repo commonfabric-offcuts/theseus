@@ -57,6 +57,7 @@ const WORDS = Object.fromEntries(CHOICES);
 const WHISPER_NEEDS_ONE = 'Name one person to whisper to them.';
 const WHISPER_ONE = 'A whisper goes to one person.';
 const WHISPER_TO_ONE = WHISPER_ONE + ' With more than one name, choose Tell or Ask.';
+export const CHECKING_WHISPER_RECIPIENT = 'Checking the recipient before sending.';
 const ASK_NEEDS_SOMEONE = 'Name someone to ask them.';
 
 // "a", "a and b", "a, b and c".
@@ -64,7 +65,7 @@ export function list(names) {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-const canWhisper = (names, kindOf) => names.length === 1 && ['human', 'agent'].includes(kindOf(names[0]));
+export const canWhisper = (names, kindOf) => names.length === 1 && ['human', 'agent'].includes(kindOf(names[0]));
 
 // What a message starts as when the person has not chosen: Ask when someone
 // is named, wherever it is written; nobody named stays Send. Nothing goes
@@ -88,6 +89,7 @@ export function choiceOf(draft, names, kindOf, options = {}) {
   if (draft.intent === 'ask') return { choice: 'ask', switched: false };
   if (draft.whisper === true) {
     if (canWhisper(names, kindOf)) return { choice: 'whisper', switched: false };
+    if (names.length === 1) return { choice: 'whisper', switched: false, waitingForRecipient: true };
     return { choice: 'tell', switched: names.length > 1 };
   }
   if (draft.whisper === false || draft.intent === 'tell') return { choice: 'tell', switched: false };
@@ -117,8 +119,9 @@ export function sending(draft, names, kindOf, options = {}) {
 // place: where the writing is posted when that is not the topic being read
 // ("the conversation"), or null; its readers are that place's, so this
 // topic's people are not named as them.
-export function audienceWords({ choice, switched }, names, everyone, { answeringWhisper = false, place = null } = {}) {
+export function audienceWords({ choice, switched, waitingForRecipient }, names, everyone, { answeringWhisper = false, place = null } = {}) {
   if (choice === 'whisper') {
+    if (waitingForRecipient) return [`Only you and ${names[0]}`, ' will see this.', ' ' + CHECKING_WHISPER_RECIPIENT];
     return [`Only you and ${names[0]}`, ' will see this.', ` No other agent gets it; ${names[0]} acts on it as on a Tell.`];
   }
   const readers = place ? `Everyone in ${place}` : 'Everyone in this topic';
@@ -210,7 +213,8 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
   const asker = names.includes(answeringAsk) ? nameOf(answeringAsk) : null;
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
-    const why = value === 'whisper' && !canWhisper(names, kindOf) ? (names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)
+    const why = value === 'whisper' && !canWhisper(names, kindOf) ? (state.waitingForRecipient ? CHECKING_WHISPER_RECIPIENT
+      : names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)
       : value === 'ask' && !names.length ? ASK_NEEDS_SOMEONE : '';
     chip.setAttribute('aria-pressed', value === state.choice ? 'true' : 'false');
     chip.disabled = readOnly || Boolean(why);

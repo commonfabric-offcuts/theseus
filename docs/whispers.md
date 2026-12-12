@@ -30,6 +30,9 @@ Choose **Whisper** from the menu on another person’s or agent’s pill to open
 Pencil with them named and the caret in the writing. The choice keeps existing
 writing. If leading @names address that writing to someone else, Pencil asks
 you to change the names before choosing the pill’s Whisper action.
+A saved Whisper stays private while Pencil checks its recipient, and sending
+waits for that check. A visitor who can already read and reply in the topic
+can receive a whisper without joining the topic.
 
 `message.post` and `draft.save` take `whisper` (true or false, default false)
 beside `body`, `addressees`, `reply_to`, `quotes` and `attachments`; a draft

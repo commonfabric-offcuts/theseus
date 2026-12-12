@@ -112,6 +112,18 @@ test('named writing starts as Ask and a reply to a whisper starts private for on
   assert.deepEqual(sending({ whisper: true }, [], kindOf), { whisper: false, intent: null });
 });
 
+test('a saved Whisper stays private while its recipient is being confirmed', t => {
+  const f = painted(t), names = ['relay'];
+  const privateDraft = { ...chosen('whisper'), addressees: names };
+  f.paint(privateDraft, names);
+  assert.equal(f.radios().whisper.checked, true);
+  assert.equal(f.radios().whisper.disabled, true);
+  assert.equal(f.radios().tell.disabled, false);
+  assert.match(f.line().text, /^Only you and relay will see this\. Checking the recipient before sending\.$/);
+  assert.deepEqual(sending(privateDraft, names, kindOf), { whisper: true, intent: null });
+  assert.deepEqual(sending(chosen('tell'), names, kindOf), { whisper: false, intent: 'tell' });
+});
+
 test('Whisper greys out unless exactly one known recipient is named, and Ask while nobody is, each saying why', t => {
   const f = painted(t);
   f.paint({}, []);
