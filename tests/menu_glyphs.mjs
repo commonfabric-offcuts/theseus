@@ -79,6 +79,7 @@ export const APPROVED = Object.freeze({
   unwatched: shippedUnwatched,
   // Item 738's approved cover refresh drawing, frozen independently of its implementation.
   refresh: { d: 'M20 10a8 8 0 1 0-1.8 7 M20 4v6h-6' },
+  'still-needed': { d: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0Z M9 9a3 3 0 1 1 5.2 2c-1.2 1.3-2.2 1.4-2.2 3 M12 17.5h.01' },
   // Item 840's cover sheet with a plus, shared by its title button and menu.
   coverplus: { d: 'M13 4H4v16h15V11 M7 9h4 M7 13h8 M7 17h6 M18 2v6 M15 5h6' },
   archive: { vb: '0 0 20 20', sw: '1.6', d: 'M2.5 3.5h15V7h-15zM3.75 7v9.5h12.5V7M8 10.5h4' },

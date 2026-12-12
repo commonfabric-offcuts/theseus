@@ -6,6 +6,7 @@ import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
+import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
@@ -1543,7 +1544,8 @@ export class ForYouWindow {
     };
     let checkControl = null;
     if (checkTier === 'fresh') {
-      const corner = node(doc, 'button', 'for-you-check-corner', '✕');
+      const corner = node(doc, 'button', 'for-you-check-corner');
+      corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
       corner.title = 'Still needed?';
       corner.onclick = runCheck(corner);

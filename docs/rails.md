@@ -419,7 +419,7 @@ the rail first where it is open over the page.
 
 Archiving a dossier from the feed uses a short flight into its replica in
 the visible right rail. A swipe starts that flight from the released tab.
-A closed dossier with a star flies into its Dock row. If the destination
+A closed dossier flies into its Dock row. If the destination
 is outside the rail’s visible area, the flight ends in the window corner.
 Without the rail beside the feed, an archived dossier slides out. The green
 pull band fades on release and disappears within 120 ms. Reduced motion
