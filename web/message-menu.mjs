@@ -93,10 +93,14 @@ function pressOf(doc) {
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
+function scrollsUnderControls(card) {
+  return card.classList.contains('scroll-in-place') && !Object.hasOwn(card.dataset, 'dossierEnd');
+}
+
 // Put the fade on the scrolling contents, so the row and its gaps stay clear.
 function readingFade(host, card) {
   const cutoffs = new Map();
-  if (!host.contains(card) || !card.matches('.scroll-in-place:not([data-dossier-end])') ||
+  if (!host.contains(card) || !scrollsUnderControls(card) ||
       card.scrollTop + card.clientHeight >= card.scrollHeight - 1) return cutoffs;
   const row = card.querySelector(':scope > .message-reactions:has(>.message-card-tools)');
   const controls = row?.getBoundingClientRect();
@@ -292,7 +296,7 @@ export class MessageMenu {
     const fading = new WeakMap(), fadeCards = new Set();
     let fadeFrame = null;
     this.refreshReadingFade = card => {
-      if (!fading.has(card) && !card.matches('.scroll-in-place:not([data-dossier-end])')) return;
+      if (!fading.has(card) && !scrollsUnderControls(card)) return;
       fadeCards.add(card);
       fadeFrame ??= doc.defaultView.requestAnimationFrame(() => {
         fadeFrame = null;
