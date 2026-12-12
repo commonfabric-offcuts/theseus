@@ -94,7 +94,8 @@ class AskCover:
                              (_json(dict(question, choice=choice)), ask_id, actor)).rowcount
         if changed != 1:
             raise Refusal("QUESTION_NOT_WAITING", "The reply could not settle this question")
-        return {"message_id": ask_id, "topic_id": topic_id, "choice": choice}, affected
+        return {"message_id": ask_id, "topic_id": topic_id, "choice": choice,
+                "reply_commit_seq": self._commit_seq(db) + 1}, affected
 
     def _command_message_reopen_stale(self, db, actor, envelope):
         if set(envelope["args"]) != {"reply_id"}:

@@ -154,7 +154,7 @@ try {
       await press(day.getByRole('button', { name: '‹ Agents', exact: true }));
       await day.waitFor({ state: 'detached' });
       assert.equal(await agent.isVisible(), true);
-      await press(page.locator('.topic-agents-list .team-back'));
+      await press(page.getByRole('tab', { name: 'Feed', exact: true }));
       await page.locator('#messages').waitFor();
       assert.deepEqual(errors, []);
       report.push({ id, layout, reads });

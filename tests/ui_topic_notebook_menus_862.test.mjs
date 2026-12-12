@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { visibleWaitTotal } from '../web/dossier-waits.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { OutlineMenus } from '../web/outline-menus.mjs';
 import { OutlineRail } from '../web/outline-rail.mjs';
@@ -345,7 +346,7 @@ const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 function appFunction(start,end,env,name) { const text=app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));return new Function(...Object.keys(env),text+';return '+name)(...Object.values(env)); }
 test('862 actual topic title click uses the rail owner and refuses stale or unavailable routes', () => {
   const f=fixture('topic'), title=f.doc.createElement('button'), opened=[], shell={handles:{route:{kind:'topic',id:'t'}}};
-  const env={$:()=>title,views:null,forYouWindow:null,bootstrap:f.handles.bootstrap,topicState:{says:true},paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
+  const env={$:()=>title,views:null,forYouWindow:null,bootstrap:f.handles.bootstrap,topicState:{says:true},visibleWaitTotal,paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
   const paint=extra=>appFunction('function askRevision(id)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
   paint()(f.record.topic);title.onclick();assert.equal(opened.length,1);assert.equal(opened[0],title);assert.equal(title.hidden,false);assert.equal(title.dataset.topicId,'t');
   shell.handles.route.id='other';title.onclick();assert.equal(opened.length,1);

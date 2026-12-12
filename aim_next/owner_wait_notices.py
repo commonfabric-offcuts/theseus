@@ -41,7 +41,7 @@ def _cover_since(db, root, wait, payload):
 
 
 def _old_waits(store, db, owner, workspace_id, cutoff):
-    for row, authors, _ in store._waiting_dossiers(db, owner, workspace_id=workspace_id):
+    for row, authors, _ in store._counted_waiting_dossiers(db, owner, workspace_id=workspace_id):
         root = row["message_id"]
         older = []
         for sources in authors.values():

@@ -164,7 +164,7 @@ try {
     assert.equal(await to.locator('button[data-name="' + secondAgent + '"]').textContent(), labels[1]);
     await duplicates.screenshot({ path: join(output, 'duplicate-to-1280.png') });
     await duplicates.locator('#inline-who-done').click();
-    await participants.getByRole('button', { name: '+ Add', exact: true }).click();
+    await participants.getByRole('button', { name: 'Add to this topic', exact: true }).click();
     const removed = duplicates.waitForRequest(request => request.postDataJSON()?.kind === 'participation.set');
     await participants.getByRole('button', { name: 'Remove Coder 2 · violet', exact: true }).click();
     const changed = (await removed).postDataJSON();

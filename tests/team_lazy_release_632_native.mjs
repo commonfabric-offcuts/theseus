@@ -160,12 +160,12 @@ async function check(engine, width, theme, action, failure) {
       const retry = notice.getByRole('button', { name: 'Try again', exact: true });
       await retry.waitFor();
       assert.equal(await notice.getByRole('button', { name: 'Reload', exact: true }).count(), 0);
-      const feed = notice.getByRole('button', { name: '‹ Feed', exact: true });
-      await feed.waitFor();
-      for (const button of [feed, retry]) {
-        assert.ok(await button.evaluate(node => node.classList.contains('choice-chip')));
-        if (phone) assert.ok((await button.boundingBox()).height >= 44);
+      if (!directTeam && action !== 'Day') {
+        await notice.getByRole('button', { name: '‹ Feed', exact: true }).waitFor({ state: 'hidden' });
+        await page.getByRole('tab', { name: 'Feed', exact: true }).waitFor();
       }
+      assert.ok(await retry.evaluate(node => node.classList.contains('choice-chip')));
+      if (phone) assert.ok((await retry.boundingBox()).height >= 44);
       await page.screenshot({ path: join(output, name + '.png') });
       await press(retry);
       await shown();
