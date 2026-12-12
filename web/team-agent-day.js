@@ -554,17 +554,39 @@ export class TeamAgentDay {
     }
   }
 
-  removeJoinedTopic(topicId) {
-    const group = this.topicGroups.find(group => group.name === 'joined');
-    // A read started before the removal must not put its old membership back.
+  invalidateJoinedTopics(group) {
+    // A read started before the write must not put its old membership back.
     this.revision = (this.revision ?? 0) + 1;
     group.request++;
     group.loading = group.refresh = false;
     group.snapshot = null;
     group.notice.textContent = '';
-    if (group.extra.some(item => item.topic_id === topicId)) group.more = Math.max(0, group.more - 1);
-    group.first = group.first.filter(item => item.topic_id !== topicId);
-    group.extra = group.extra.filter(item => item.topic_id !== topicId);
+  }
+
+  removeJoinedTopic(topicId) {
+    const group = this.topicGroups.find(group => group.name === 'joined');
+    const first = group.first.findIndex(item => item.topic_id === topicId);
+    const extra = group.extra.findIndex(item => item.topic_id === topicId);
+    this.invalidateJoinedTopics(group);
+    const item = first >= 0 ? group.first.splice(first, 1)[0] : group.extra[extra];
+    if (extra >= 0) {
+      group.extra.splice(extra, 1);
+      group.more = Math.max(0, group.more - 1);
+    }
+    this.paintTopicGroup(group);
+    return item && { item, index: first >= 0 ? first : extra, extra: first < 0 };
+  }
+
+  restoreJoinedTopic(joined) {
+    if (!joined) return;
+    const { item, index, extra } = joined;
+    const group = this.topicGroups.find(group => group.name === 'joined');
+    if ([...group.first, ...group.extra].some(entry => entry.topic_id === item.topic_id)) return;
+    this.invalidateJoinedTopics(group);
+    if (extra) {
+      group.more++;
+      if (group.open) group.extra.splice(index, 0, item);
+    } else group.first.splice(index, 0, item);
     this.paintTopicGroup(group);
   }
 
