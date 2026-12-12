@@ -55,7 +55,15 @@ try {
     const row = dossier => rail.locator(`button[data-open-dossier="${dossier.message_id}"]`);
     const notice = rail.locator('.dossier-set-notice');
     const railUndo = () => row(marker).press('Meta+z');
-    const archive = () => after('stack.batch', () => row(trail).press('Meta+ArrowRight'));
+    const archive = async () => {
+      if (await row(trail).getAttribute('data-kept') === null) {
+        const closed = await after('stack.aside', () => row(trail).press('Meta+ArrowRight'));
+        assert.equal(closed.receipt.status, 'committed');
+        assert.equal(closed.request.args.keep, true);
+        await row(trail).and(rail.locator('[data-kept]')).waitFor();
+      }
+      return after('stack.batch', () => row(trail).press('Meta+ArrowRight'));
+    };
     const trash = () => after('stack.batch', () => row(creek).press('Meta+Backspace'));
 
     const filed = await archive();
@@ -75,8 +83,8 @@ try {
     const undoArchive = await after('stack.batch_undo', railUndo);
     assert.equal(undoArchive.receipt.status, 'committed');
     assert.equal(undoArchive.request.target.operation_id, filed.request.operation_id);
-    await notice.getByText('Brought back “North trail”', { exact: true }).waitFor();
-    await row(trail).waitFor();
+    await row(trail).and(rail.locator('[data-kept]')).waitFor();
+    await notice.getByText('Brought back “North trail”', { exact: true }).waitFor({ state: 'hidden' });
     await rail.getByText('Loading archives…', { exact: true }).waitFor({ state: 'hidden' });
     await page.screenshot({ path: join(out, `${width}-${colorScheme}-archive-undo.png`) });
 

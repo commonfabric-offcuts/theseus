@@ -14,11 +14,13 @@ let browser;
 try {
   const { origin, actor, agent } = await control({ method: 'ready' });
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
-  for (const [width, colorScheme] of [[1280, 'light'], [390, 'dark']]) {
-    const phone = width === 390, topic_id = `rail-shortcuts-${width}`, label = `${width}-${colorScheme}`;
+  for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) for (const look of ['', 'paper', 'black']) {
+    const phone = width === 390, label = `${width}-${colorScheme}-${look || 'bookends'}`;
+    const topic_id = `rail-shortcuts-${label}`;
     const page = await browser.newPage({ viewport: { width, height: 860 }, colorScheme,
       hasTouch: phone, isMobile: phone, reducedMotion: phone ? 'reduce' : 'no-preference' });
     page.setDefaultTimeout(12000);
+    await page.addInitScript(value => localStorage.setItem('theseus-look', value), look);
     await control({ method: 'navigation_topics', topics: [{ id: topic_id, title: 'Survey desk' }] });
     let serial = 0;
     const commit = async request => {
@@ -58,6 +60,13 @@ try {
     };
     await page.goto(`${origin}/?topic=${topic_id}`);
     await page.locator('body[data-ready=true]').waitFor();
+    assert.equal(await page.locator('html').getAttribute('data-look'), look || null);
+    const markerCard = page.locator(`#messages .message-card[data-id="${marker.message_id}"]`);
+    const feedClose = await after(() => markerCard.press('Meta+ArrowRight'), 'stack.aside');
+    assert.equal(feedClose.receipt.status, 'committed');
+    assert.equal(feedClose.envelope.target.message_id, marker.message_id);
+    assert.equal(feedClose.envelope.args.keep, true);
+    await markerCard.waitFor({ state: 'hidden' });
     if (phone) await page.locator('#things-open').tap();
     const rail = page.locator('#things');
     const section = rail.locator('.things-sec[data-key=dossiers]');
@@ -79,25 +88,46 @@ try {
     assert.equal(await section.evaluate(node => node.open), false);
     await header.press('Meta+ArrowRight');
     assert.equal(await section.evaluate(node => node.open), true);
+    await row(marker).and(section.locator('button[data-kept]')).waitFor();
     await row(creek).press('Meta+ArrowLeft');
     assert.equal(await section.evaluate(node => node.open), true);
     assert.equal(writes.filter(request => request.kind === 'stack.batch').length, beforeHeader);
 
+    const closed = await after(() => row(trail).press('Meta+ArrowRight'), 'stack.aside');
+    assert.equal(closed.receipt.status, 'committed');
+    assert.equal(closed.envelope.args.keep, true);
+    await row(trail).and(section.locator('button[data-kept]')).waitFor();
+    assert.match(await row(trail).getAttribute('aria-label'), /closed$/);
+    await capture('closed');
+    const rowList = section.locator('.open-dossiers-rows');
+    const hasFollowingRow = await row(trail).evaluate(button => {
+      const next = button.closest('li').nextElementSibling;
+      return Boolean(next?.getClientRects().length && next.getBoundingClientRect().top < innerHeight);
+    });
+    await rowList.evaluate(list => {
+      const motion = window.shortcutRailMotion = { seen: false, sampling: true };
+      const sample = () => {
+        if (!motion.sampling) return;
+        motion.seen ||= list.getAnimations({ subtree: true }).length > 0;
+        requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
     const archived = await after(() => row(trail).press('Meta+ArrowRight'));
     assert.equal(archived.receipt.status, 'committed');
     assert.equal(archived.envelope.args.act, 'stack.aside');
     assert.equal(archived.envelope.args.clear_new, true);
     assert.deepEqual(archived.envelope.args.targets.map(target => target.message_id), [trail.message_id]);
     await row(trail).waitFor({ state: 'detached' });
-    const rowList = section.locator('.open-dossiers-rows');
-    if (phone) {
-      assert.equal(await rowList.evaluate(list => list.getAnimations({ subtree: true }).length), 0);
-    } else {
-      await page.waitForFunction(() => Array.from(document.querySelectorAll('#things .open-dossiers-rows > li'))
-        .some(row => row.getAnimations().length > 0));
-    }
+    const animated = await rowList.evaluate(async list => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const motion = window.shortcutRailMotion;
+      motion.sampling = false;
+      return motion.seen || list.getAnimations({ subtree: true }).length > 0;
+    });
+    assert.equal(animated, !phone && hasFollowingRow, 'archiving animates visible rows that move into the Dock gap');
     await undo(() => press(notice.getByRole('button', { name: 'Undo', exact: true })), null);
-    await row(trail).waitFor();
+    await row(trail).and(section.locator('button[data-kept]')).waitFor();
 
     const trashed = await after(() => row(creek).press('Meta+Backspace'));
     assert.equal(trashed.receipt.status, 'committed');

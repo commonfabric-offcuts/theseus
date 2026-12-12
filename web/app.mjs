@@ -3877,7 +3877,7 @@ function feedOf() {
       };
       return run(() => cardScroll.showFull(card, item, current));
     },
-    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic',
+    archiveTopic: topic?.id, keepArchivedStarred: topic?.kind === 'topic', dockShortcuts: topic?.kind === 'topic',
     tagArchived: bootstrap.actor_kind === 'human' ? railDossierTagChoice : null,
     tagSwitches: bootstrap.actor_kind === 'human' && topic?.id
       ? { choose: chooseRailTag, picked: () => railTag, learnCount: learnRailTagCount } : null,

@@ -194,14 +194,14 @@ try {
     await page.keyboard.press('Meta+z');
     await section(d).waitFor();
 
-    const archiveReceipt = changed(b, args => args.clear_new === true && args.keep !== true);
+    const closeReceipt = changed(b, args => args.clear_new === true && args.keep === true);
     await section(b).locator('.message-card:visible').first().press('Meta+ArrowRight');
-    assert.equal((await (await archiveReceipt).json()).status, 'committed');
+    assert.equal((await (await closeReceipt).json()).status, 'committed');
     await section(b).waitFor({ state: 'hidden' });
     await page.keyboard.press('Meta+z');
     await section(b).waitFor();
     assert.deepEqual(errors, []);
-    console.log(`${engine} ${label}: Close controls, Back to feed, Undo, and the Archive shortcut passed.`);
+    console.log(`${engine} ${label}: Close controls, return to feed, Undo, and the Close shortcut passed.`);
     if (scope === 'keep-controls' || closeMatrix) { await page.close(); continue; }
 
     // Keep the original projections in place until both loaded star transitions are checked.

@@ -193,7 +193,7 @@ export class StackFeed {
     newest = () => {}, refreshPositions = async () => {}, acted = () => {}, moreChanged = () => {}, arranged = () => {}, hold = paint => paint(), navigate = () => {}, press, thumb = null, redrawn = () => {}, home = null, reply = () => {}, menu = () => {},
     earlierReplies = null, readCoverRevisions = null, readCoverRevision = null, archiveCount = null, pageEnd = null, colorOf = () => null, landReply = () => {}, readNamed = null, archiveTopic = null, landArchive = () => {}, tagArchived = null,
     captureArchive = () => null, captureEmptyReply = null, closeReplyToFold = null, clock = () => Date.now(), thumbPending = () => null,
-    keepArchivedStarred = false, unsent = () => false, dossierNotice = null,
+    keepArchivedStarred = false, dockShortcuts = false, unsent = () => false, dossierNotice = null,
     focusOpenHeading = null, keptDossierRow = null, keptSwipeArrival = null, currentDossier = null, tagSwitches = null, exchangeHref = null, continueExchange = null, exchangeEntry = null, pendingEdit = null, showPendingCard = null,
     openCover = null, canOpenLoadedDossier = null, openLoadedDossier = null, coverSlot = null, floatingEntry = null,
     writingSource = null, heldReply = null, landStar = () => {}, starReadCurrent = () => () => true, doc = document }) {
@@ -201,6 +201,7 @@ export class StackFeed {
     this.actorName = actorName;
     this.floatingEntry = floatingEntry;
     this.keepArchivedStarred = keepArchivedStarred;
+    this.dockShortcuts = dockShortcuts;
     this.unsent = unsent;
     this.dossierNotice = dossierNotice;
     this.pendingEdit = pendingEdit;
@@ -1751,13 +1752,13 @@ export class StackFeed {
     return { stack, below: position.below, count: dossier.reduce((count, each) => count + 1 + each.replies.length, 0) };
   }
   canKeepDossier(stack) {
-    const position = !this.gone && this.keepArchivedStarred && stack && positionOf(stack);
+    const position = !this.gone && (this.keepArchivedStarred || this.dockShortcuts) && stack && positionOf(stack);
     return Boolean(position && !position.below && !position.trashed &&
       !this.pending.get(position.root_id)?.some(mark => 'aside' in mark));
   }
-  keepDossier(stack) {
+  keepDossier(stack, { keyboard } = {}) {
     if (!this.canKeepDossier(stack)) return false;
-    return this.cardAct(stack.id, () => this.setAside(stack, true, { keep: true }));
+    return this.cardAct(stack.id, () => this.setAside(stack, true, { keep: true, keyboard }));
   }
   // A hidden structural question still belongs to its surviving dossier.
   // Resolve it from the existing projection, without another record or cache.
@@ -1964,7 +1965,7 @@ export class StackFeed {
     const found = this.rootOf(stack);
     if (!found) return false;
     const { item, position } = found, root = item.id;
-    const kept = below && this.keepArchivedStarred && (keep || this.state.starred.has(root));
+    const kept = below && (keep || this.keepArchivedStarred && this.state.starred.has(root));
     const dock = kept && !position.below && restoreThrough === undefined && !phoneSwipe;
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
@@ -2261,12 +2262,12 @@ export class StackFeed {
     if (action === 'fold-message') return this.foldKey(event, entry, title);
     event.preventDefault();
     if (action === 'undo') return this.undo();
-    // The shared map's Command-Right opens other panes; in the feed it
-    // archives this dossier, including when its child message has the keys.
+    // A child message's shortcut acts on its containing dossier.
     if (action === 'open') {
       if (event.repeat) return;
       const found = stackOf(this.list, entry);
       if (!found) return false;
+      if (this.dockShortcuts) return this.keepDossier(found.stack, { keyboard: true });
       return this.setAside(found.stack, true, { keyboard: true });
     }
     if (action === 'move-up' || action === 'move-down') return this.move(entry, action.slice(5));
@@ -2304,7 +2305,8 @@ export class StackFeed {
     const folded = acts.folded && (acts.starred || !this.hasOpenCardReply(item.id));
     return stackMenuItems({ starred: dossierStarred || Boolean(acts.starred), folded, foldFeedback: Boolean(acts.starred),
       trash: Boolean(found?.head && position && !position.trashed),
-      keepDossier: !reader && this.keepArchivedStarred && this.canKeepDossier(stack),
+      keepDossier: !reader && this.canKeepDossier(stack),
+      dockShortcuts: this.dockShortcuts,
       keepOnArchive: reader && this.keepArchivedStarred && Boolean(stack && this.state.starred.has(dossierOf(stack))),
       head: found?.head, hasReplies: Boolean(stack?.replies.length), position, below: position?.below,
       hasRecord: Boolean(stack && hasDossierRecord(this.state, stack)),

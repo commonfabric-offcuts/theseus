@@ -448,8 +448,8 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   new dossiers enter first and reawakened dossiers return last above More (731).
   On a message (its card holding the keys), ⌘↑ and ⌘↓ move its reply stack
   up and down in the reader's own order, as the moves in ⋯ do.
-  ⌘→ archives the selected dossier; a selected message archives its
-  containing dossier. This uses Return's pointer, keyboard or last-touch
+  ⌘→ closes the selected dossier into the Dock. A selected message closes
+  its containing dossier. This uses Return's pointer, keyboard or last-touch
   selection. With nothing selected it does nothing. → and ←
   switch it between its two states (latest plus unread, and all messages), x
   folds the message to its row for the reader alone (x again unfolds it), ⇧⌘↑ and
@@ -457,9 +457,10 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   last of these back (docs/reply-stacks.md). After a reorder the keys stay
   on its message. ⌘⌫ moves the picked dossier to Trash. A screen reader
   hears what happened.
-- **Open dossiers.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up
-  or down, as in the feed. ⌘→ archives and ⌘⌫ moves to Trash, acting on the
-  focused row or its selected set. Hold ⇧ and move over rows to select from
+- **Dock.** On a focused rail row, ⌘↑ and ⌘↓ move the dossier up or down, as
+  in the feed. ⌘→ closes an open row and archives a closed row. For a
+  selection, it first closes any open rows, then archives the closed set.
+  ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
   Trash or a move. After clicking or tapping a row in the right

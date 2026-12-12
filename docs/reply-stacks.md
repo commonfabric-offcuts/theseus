@@ -923,7 +923,7 @@ On a message (its card focused, never in writing), these keys work:
 | --- | --- |
 | ⌘↑ | move its stack up, for you alone |
 | ⌘↓ | move its stack down, for you alone |
-| ⌘→ | archive the selected dossier; a selected message archives its containing dossier, with the current selection |
+| ⌘→ | close the selected dossier into the Dock, then archive it from its closed Dock row |
 | ⌘⌫ | move the picked feed dossier to Trash, including from a focused reply. ⌘Z brings it back after the move is saved |
 | → | show every message in the stack, then go to the visible right rail |
 | ← | focus the current topic in the visible left rail and keep the dossier open. With the rail hidden, show latest and unread |
@@ -1002,7 +1002,7 @@ folder, and the paper past its corner holds one glyph, not three (three 44px
 glyphs and the corner need 146px of it, a 970px folder; three of a pointer's
 28px, 106px, a 704px folder). ⋯ keeps its name, its
 tooltip and its 44px, and its menu offers Reply to the latest message and Close.
-Archive is in ⋯ at every width and ⌘→ still archives.
+Archive is in ⋯ at every width. ⌘→ closes from the feed.
 Close uses the ✕ glyph on both the dossier tools and the card hover bar.
  It leaves a starred or unstarred dossier in the Dock as the feed closes
 the gap. Press a kept row or swipe it left to return it to the feed. Close is
