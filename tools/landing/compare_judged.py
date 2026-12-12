@@ -345,6 +345,17 @@ class GitHubClient:
     def download_artifact_zip(self, artifact_id: int) -> bytes:
         return _gh_bytes(["gh", "api", f"repos/{self.repo}/actions/artifacts/{int(artifact_id)}/zip"])
 
+    def branch_head_sha(self, branch: str) -> str:
+        br_q = urllib.parse.quote(branch, safe="/")
+        payload = self.get_json(f"repos/{self.repo}/git/ref/heads/{br_q}")
+        if payload.get("ref") != f"refs/heads/{branch}":
+            raise Refused(f"GitHub ref heads/{branch} returned unexpected ref {payload.get('ref')!r}")
+        obj = payload.get("object") or {}
+        sha = obj.get("sha")
+        if obj.get("type") not in (None, "commit") or not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
+            raise Refused(f"GitHub ref heads/{branch} returned no valid commit SHA")
+        return sha
+
     def tree_for_commit(self, sha: str | None) -> str | None:
         if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
             return None
@@ -2249,8 +2260,16 @@ def format_summary(receipt: dict) -> str:
     br = receipt["browser"]
     py = receipt["python_units"]
     nd = receipt["node_units"]
+    scope = receipt.get("comparison_scope") or "live"
+    if scope == "historical_base":
+        scope_line = "Scope:     HISTORICAL BASE (not current Live; explicit --historical-base)"
+    elif scope == "offline_directories":
+        scope_line = "Scope:     OFFLINE DIRECTORIES (no live branch verification)"
+    else:
+        scope_line = "Scope:     LIVE (verified against release branch tip)"
     lines = [
         f"Status: {receipt['status']} (advisory; authenticated Checks + protected Verdict stay authoritative)",
+        scope_line,
         f"Candidate: run={cand.get('run_id')} commit={str(cand.get('merge_sha') or '')[:12]} "
         f"tree={str(cand.get('merge_tree') or '')[:12]}",
         f"Control:   run={ctrl.get('run_id')} reused={ctrl.get('reused')} "
@@ -2347,9 +2366,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--control", type=int, help="Explicit GitHub Actions Checks run ID for the Live control")
     parser.add_argument("--candidate-dir", type=Path, help="Offline directory holding candidate check-* artifacts")
     parser.add_argument("--control-dir", type=Path, help="Offline directory holding control check-* artifacts")
-    parser.add_argument("--base", help="Live base commit SHA (40 hex) for automatic control selection")
-    parser.add_argument("--base-tree", help="Explicit Live base Git tree SHA (40 hex)")
-    parser.add_argument("--before", help="Only consider control runs completed on/before this ISO-8601 timestamp")
+    parser.add_argument("--base", help="Verified Live commit SHA (40 hex), or historical base SHA with --historical-base")
+    parser.add_argument("--base-tree", help="Explicit verified Live Git tree SHA (40 hex)")
+    parser.add_argument("--live-repo", type=Path, help="Clean Live checkout path used to read verified Live HEAD and tree")
+    parser.add_argument(
+        "--historical-base",
+        action="store_true",
+        help="Explicitly allow comparing against a historical base behind the current release branch tip",
+    )
+    parser.add_argument("--before", help="Only consider control runs completed on/before this ISO-8601 timestamp (requires --historical-base)")
     parser.add_argument("--repo", help="GitHub owner/name (defaults from git remote origin)")
     parser.add_argument("--release-branch", default=DEFAULT_RELEASE_BRANCH)
     parser.add_argument("--workflow", default=DEFAULT_WORKFLOW)
@@ -2419,23 +2444,97 @@ def _resolve_candidate_base_tree(
     return None
 
 
-def _resolve_live_tree(client: GitHubClient, live_sha: str | None, live_tree: str | None) -> str | None:
-    if live_sha and not SHA_RE.fullmatch(live_sha):
-        raise Refused(f"invalid --base SHA: {live_sha!r}")
-    if live_tree and not SHA_RE.fullmatch(live_tree):
-        raise Refused(f"invalid --base-tree SHA: {live_tree!r}")
-    resolved = client.tree_for_commit(live_sha) if live_sha else None
-    if live_sha and live_tree:
-        if resolved is None:
-            raise Refused(f"cannot verify tree for --base {live_sha} against --base-tree {live_tree}")
-        if resolved != live_tree:
-            raise Refused(f"--base {live_sha} has tree {resolved}, not --base-tree {live_tree}")
-        return live_tree
-    if live_sha:
-        if resolved is None:
-            raise Refused(f"cannot resolve Git tree for --base {live_sha}")
-        return resolved
-    return live_tree
+def _read_live_repo_identity(live_repo: Path) -> tuple[str, str]:
+    status = _git_output(live_repo, "status", "--porcelain", "--untracked-files=no")
+    if status is None:
+        raise Refused(f"--live-repo is not a readable git checkout: {live_repo}")
+    if status:
+        raise Refused(f"--live-repo has modified tracked files: {live_repo}")
+    sha = _git_output(live_repo, "rev-parse", "--verify", "HEAD^{commit}")
+    tree = _git_output(live_repo, "rev-parse", "--verify", "HEAD^{tree}")
+    if not (isinstance(sha, str) and SHA_RE.fullmatch(sha) and isinstance(tree, str) and SHA_RE.fullmatch(tree)):
+        raise Refused(f"cannot read HEAD commit and tree from --live-repo {live_repo}")
+    return sha, tree
+
+
+def _resolve_verified_base(
+    *,
+    client: GitHubClient | None,
+    git_dir: Path | None,
+    live_repo: Path | None,
+    base_sha: str | None,
+    base_tree: str | None,
+    release_branch: str,
+    historical_base: bool,
+    require_explicit: bool,
+) -> tuple[str | None, str | None, dict]:
+    """Resolve an independently verified Live (or explicitly marked historical) commit/tree.
+
+    Never infers Live from the candidate PR's own metadata.
+    """
+    if base_sha and not SHA_RE.fullmatch(base_sha):
+        raise Refused(f"invalid --base SHA: {base_sha!r}")
+    if base_tree and not SHA_RE.fullmatch(base_tree):
+        raise Refused(f"invalid --base-tree SHA: {base_tree!r}")
+
+    repo_sha, repo_tree = _read_live_repo_identity(live_repo) if live_repo is not None else (None, None)
+    if repo_sha and base_sha and repo_sha != base_sha:
+        raise Refused(f"--live-repo HEAD {repo_sha} disagrees with --base {base_sha}")
+    if repo_tree and base_tree and repo_tree != base_tree:
+        raise Refused(f"--live-repo tree {repo_tree} disagrees with --base-tree {base_tree}")
+
+    eff_sha = base_sha or repo_sha
+    eff_tree = base_tree or repo_tree
+
+    if require_explicit and not eff_sha and not eff_tree:
+        raise Refused(
+            "pass an independently verified Live identity via --base LIVE_SHA, --base-tree LIVE_TREE, "
+            "or --live-repo PATH (never inferred from the candidate PR's own metadata)"
+        )
+
+    if eff_sha:
+        if repo_tree is not None and eff_sha == repo_sha:
+            resolved = repo_tree
+        elif client is not None:
+            resolved = client.tree_for_commit(eff_sha)
+        elif git_dir is not None:
+            local = _git_output(git_dir, "rev-parse", "--verify", f"{eff_sha}^{{tree}}")
+            resolved = local if (isinstance(local, str) and SHA_RE.fullmatch(local)) else None
+        else:
+            resolved = None
+        if eff_tree and resolved is None:
+            raise Refused(f"cannot verify tree for --base {eff_sha} against --base-tree {eff_tree}")
+        if eff_tree and resolved != eff_tree:
+            raise Refused(f"--base {eff_sha} has tree {resolved}, not --base-tree {eff_tree}")
+        if not eff_tree:
+            if resolved is None:
+                raise Refused(f"cannot resolve Git tree for --base {eff_sha}")
+            eff_tree = resolved
+
+    meta: dict = {
+        "historical_base": bool(historical_base),
+        "live_repo": str(live_repo.resolve()) if live_repo is not None else None,
+        "supplied_base_sha": eff_sha,
+        "verified_base_tree": eff_tree,
+        "current_release_branch_head": None,
+        "current_release_branch_tree": None,
+    }
+
+    if client is not None and eff_tree is not None:
+        branch_sha = client.branch_head_sha(release_branch)
+        branch_tree = client.tree_for_commit(branch_sha)
+        if not branch_tree:
+            raise Refused(f"cannot resolve Git tree for current {release_branch} tip {branch_sha}")
+        meta["current_release_branch_head"] = branch_sha
+        meta["current_release_branch_tree"] = branch_tree
+        if not historical_base and eff_tree != branch_tree:
+            raise Refused(
+                f"supplied base tree {eff_tree[:12]} does not match current {release_branch} tip "
+                f"{branch_sha[:12]} (tree {branch_tree[:12]}); pass --historical-base explicitly "
+                f"for a historical-base comparison"
+            )
+
+    return eff_sha, eff_tree, meta
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -2447,6 +2546,8 @@ def main(argv: list[str] | None = None) -> int:
             raise Refused(f"--poll-interval must be positive, not {args.poll_interval!r}")
         if args.poll_timeout <= 0:
             raise Refused(f"--poll-timeout must be positive, not {args.poll_timeout!r}")
+        if args.before and not args.historical_base:
+            raise Refused("--before is only permitted with --historical-base")
 
         offline_mode = bool(args.candidate_dir or args.control_dir)
         repo_slug = None if offline_mode else (args.repo or detect_repo_slug(args.git_dir))
@@ -2456,8 +2557,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.select_control_only:
             if client is None:
                 raise Refused("pass --repo OWNER/NAME or run inside a checkout with a GitHub origin")
-            live_sha = args.base
-            live_tree = _resolve_live_tree(client, live_sha, args.base_tree)
+            live_sha, live_tree, base_meta = _resolve_verified_base(
+                client=client,
+                git_dir=args.git_dir,
+                live_repo=args.live_repo,
+                base_sha=args.base,
+                base_tree=args.base_tree,
+                release_branch=args.release_branch,
+                historical_base=args.historical_base,
+                require_explicit=True,
+            )
             runs = client.list_push_runs(workflow=args.workflow, branch=args.release_branch)
             chosen, skipped = select_control_run(
                 runs,
@@ -2470,8 +2579,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             payload = {
                 "reused": chosen is not None,
+                "comparison_scope": "historical_base" if args.historical_base else "live",
+                "historical_base": bool(args.historical_base),
                 "live_sha": live_sha,
                 "live_tree": live_tree,
+                "base_verification": base_meta,
                 "selected": chosen,
                 "skipped_recent": skipped[:10],
             }
@@ -2496,21 +2608,41 @@ def main(argv: list[str] | None = None) -> int:
 
         control_reused = False
         control_selection_meta: dict | None = None
+        base_meta: dict = {"historical_base": bool(args.historical_base)}
+        comparison_scope = "historical_base" if args.historical_base else "live"
         replays: list[dict] = []
         candidate_run_problems: list[str] = []
         ephemeral_cache: tempfile.TemporaryDirectory | None = None
 
         try:
             # Offline directory mode
-            if args.candidate_dir or args.control_dir:
+            if offline_mode:
                 if not (args.candidate_dir and args.control_dir):
                     raise Refused("offline mode requires both --candidate-dir and --control-dir")
                 if args.candidate or args.control or args.poll:
                     raise Refused("cannot combine --candidate-dir/--control-dir with --candidate, --control, or --poll")
                 if args.candidate_dir.resolve() == args.control_dir.resolve():
                     raise Refused("--candidate-dir and --control-dir must be distinct directories")
+                live_sha, live_tree, base_meta = _resolve_verified_base(
+                    client=None,
+                    git_dir=args.git_dir,
+                    live_repo=args.live_repo,
+                    base_sha=args.base,
+                    base_tree=args.base_tree,
+                    release_branch=args.release_branch,
+                    historical_base=args.historical_base,
+                    require_explicit=False,
+                )
+                if args.historical_base:
+                    comparison_scope = "historical_base"
+                else:
+                    comparison_scope = "offline_directories"
                 control = load_run_directory(
-                    args.control_dir, label="control", expected_attempt="1", expected_event="push"
+                    args.control_dir,
+                    label="control",
+                    expected_attempt="1",
+                    expected_event="push",
+                    expected_tree=live_tree,
                 )
                 candidate = load_run_directory(args.candidate_dir, label="candidate", expected_attempt="1")
                 control_reused = True
@@ -2535,6 +2667,18 @@ def main(argv: list[str] | None = None) -> int:
                 if client is None:
                     raise Refused("pass --repo OWNER/NAME or run inside a checkout with a GitHub origin")
 
+                live_sha, live_tree, base_meta = _resolve_verified_base(
+                    client=client,
+                    git_dir=args.git_dir,
+                    live_repo=args.live_repo,
+                    base_sha=args.base,
+                    base_tree=args.base_tree,
+                    release_branch=args.release_branch,
+                    historical_base=args.historical_base,
+                    require_explicit=True,
+                )
+                comparison_scope = "historical_base" if args.historical_base else "live"
+
                 if args.cache_dir is not None:
                     cache_dir = args.cache_dir
                 elif args.out is not None and args.out.suffix != ".json":
@@ -2543,15 +2687,7 @@ def main(argv: list[str] | None = None) -> int:
                     ephemeral_cache = tempfile.TemporaryDirectory(prefix="compare-judged-")
                     cache_dir = Path(ephemeral_cache.name)
 
-                live_sha = args.base
-                cand_run_meta = client.get_run(args.candidate)
-                if not live_sha:
-                    prs = cand_run_meta.get("pull_requests") or []
-                    if len(prs) == 1 and isinstance(prs[0].get("base"), dict):
-                        live_sha = prs[0]["base"].get("sha")
-                live_tree = _resolve_live_tree(client, live_sha, args.base_tree)
-
-                # Select or validate explicit control run
+                # Select or validate explicit control run against the independently verified Live/historical tree
                 control = None
                 if args.control:
                     ctrl_meta = client.get_run(args.control)
@@ -2561,13 +2697,10 @@ def main(argv: list[str] | None = None) -> int:
                     if bad is not None:
                         raise Refused(f"explicit --control {args.control} is not an eligible control run ({bad})")
                     ctrl_tree = client.tree_for_commit(ctrl_meta.get("head_sha"))
-                    if live_tree and ctrl_tree != live_tree:
+                    if ctrl_tree != live_tree:
                         raise Refused(
-                            f"explicit --control {args.control} tree {ctrl_tree} != expected Live tree {live_tree}"
+                            f"explicit --control {args.control} tree {ctrl_tree} != verified base tree {live_tree}"
                         )
-                    expected_tree = live_tree or ctrl_tree
-                    if not expected_tree:
-                        raise Refused(f"cannot verify tree for explicit --control {args.control}")
                     control = download_completed_run(
                         client,
                         args.control,
@@ -2575,18 +2708,16 @@ def main(argv: list[str] | None = None) -> int:
                         label="control",
                         expected_attempt="1",
                         expected_event="push",
-                        expected_tree=expected_tree,
+                        expected_tree=live_tree,
                     )
                     control_reused = True
                     control_selection_meta = {
                         "mode": "explicit",
                         "run_id": args.control,
                         "head_sha": ctrl_meta.get("head_sha"),
-                        "tree": expected_tree,
+                        "tree": live_tree,
                     }
                 else:
-                    if not live_sha and not live_tree:
-                        raise Refused("pass --base LIVE_SHA (or --control RUN_ID) to select a Live control run")
                     runs = client.list_push_runs(workflow=args.workflow, branch=args.release_branch)
                     eligible, skipped = select_control_runs(
                         runs,
@@ -2676,6 +2807,9 @@ def main(argv: list[str] | None = None) -> int:
             candidate_run_problems=candidate_run_problems,
             candidate_base_tree=candidate_base_tree,
         )
+        receipt["comparison_scope"] = comparison_scope
+        receipt["historical_base"] = comparison_scope == "historical_base"
+        receipt["base_verification"] = base_meta
         receipt["candidate"] = {
             "run_id": candidate.run_id,
             "attempt": candidate.attempt,

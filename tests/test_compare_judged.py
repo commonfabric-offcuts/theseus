@@ -13,6 +13,8 @@ import tempfile
 import unittest
 import zipfile
 
+from unittest import mock
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -968,6 +970,170 @@ class LocalReplayerSafetyTest(unittest.TestCase):
             (repo / "a.txt").write_text("dirty\n", encoding="utf-8")
             with self.assertRaises(compare_judged.Refused):
                 compare_judged._verify_replay_checkout(repo, (sha,), tree, "candidate")
+
+
+class LiveBaseVerificationTest(unittest.TestCase):
+    def _make_run_zips(self, base_dir: Path, *, run_id: str, event: str, merge_sha: str, merge_tree: str,
+                       merge_first_parent: str | None = None, base_sha: str | None = None) -> tuple[list[dict], dict[int, bytes]]:
+        run_dir = base_dir / f"src-{run_id}"
+        helper = MultiShardComparisonAndPollingTest()
+        helper._build_synthetic_run(
+            run_dir,
+            run_id=run_id,
+            event=event,
+            merge_sha=merge_sha,
+            merge_tree=merge_tree,
+            merge_first_parent=merge_first_parent,
+            base_sha=base_sha,
+        )
+        artifacts = []
+        zips = {}
+        for idx in range(5):
+            art_id = int(run_id) * 10 + idx
+            artifacts.append({"id": art_id, "name": f"check-{idx}", "expired": False})
+            zips[art_id] = _zip_folder(run_dir / f"check-{idx}")
+        return artifacts, zips
+
+    def test_cli_requires_independently_verified_live_base_and_labels_historical_comparisons(self):
+        old_sha, old_tree = _sha("a"), _sha("1")
+        live_sha, live_tree = _sha("b"), _sha("2")
+        cand_sha, cand_tree = _sha("c"), _sha("3")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old_arts, old_zips = self._make_run_zips(base, run_id="100", event="push", merge_sha=old_sha, merge_tree=old_tree)
+            live_arts, live_zips = self._make_run_zips(base, run_id="200", event="push", merge_sha=live_sha, merge_tree=live_tree)
+            cand_arts, cand_zips = self._make_run_zips(
+                base, run_id="300", event="pull_request", merge_sha=cand_sha, merge_tree=cand_tree,
+                merge_first_parent=old_sha, base_sha=old_sha,
+            )
+            all_zips = {**old_zips, **live_zips, **cand_zips}
+            trees = {old_sha: old_tree, live_sha: live_tree, cand_sha: cand_tree}
+
+            class FakeGitHubClient:
+                def __init__(self, repo, git_dir=None):
+                    self.repo = repo
+
+                def branch_head_sha(self, _branch):
+                    return live_sha
+
+                def tree_for_commit(self, sha):
+                    return trees.get(sha)
+
+                def list_push_runs(self, **_kw):
+                    return [
+                        {
+                            "id": 200, "event": "push", "head_branch": "release/first-01", "path": ".github/workflows/checks.yml",
+                            "status": "completed", "conclusion": "failure", "run_attempt": 1,
+                            "head_sha": live_sha, "updated_at": "2026-12-11T19:00:00Z", "head_commit": {"tree_id": live_tree},
+                        },
+                        {
+                            "id": 100, "event": "push", "head_branch": "release/first-01", "path": ".github/workflows/checks.yml",
+                            "status": "completed", "conclusion": "failure", "run_attempt": 1,
+                            "head_sha": old_sha, "updated_at": "2026-12-11T17:00:00Z", "head_commit": {"tree_id": old_tree},
+                        },
+                    ]
+
+                def get_run(self, run_id):
+                    if run_id == 300:
+                        return {
+                            "id": 300, "event": "pull_request", "status": "completed", "conclusion": "failure", "run_attempt": 1,
+                            "head_sha": cand_sha, "pull_requests": [{"base": {"sha": old_sha}}],
+                        }
+                    return {"id": run_id, "event": "push", "head_branch": "release/first-01", "status": "completed", "conclusion": "failure", "run_attempt": 1, "head_sha": old_sha if run_id == 100 else live_sha}
+
+                def list_artifacts(self, run_id):
+                    return {100: old_arts, 200: live_arts, 300: cand_arts}[run_id]
+
+                def download_artifact_zip(self, art_id):
+                    return all_zips[art_id]
+
+            with mock.patch.object(compare_judged, "GitHubClient", FakeGitHubClient):
+                # 1. No --base/--base-tree/--live-repo: MUST refuse (including explicit --control & --select-control-only)
+                rc_no_base = compare_judged.main(["--repo", "o/r", "--candidate", "300", "--cache-dir", str(base / "c1")])
+                self.assertEqual(rc_no_base, 2)
+                rc_ctrl_no_base = compare_judged.main(["--repo", "o/r", "--candidate", "300", "--control", "100", "--cache-dir", str(base / "c1b")])
+                self.assertEqual(rc_ctrl_no_base, 2)
+
+                # 2. Old --base behind release/first-01 tip WITHOUT --historical-base: MUST refuse across all modes
+                rc_old_unmarked = compare_judged.main([
+                    "--repo", "o/r", "--candidate", "300", "--base", old_sha, "--cache-dir", str(base / "c2"),
+                ])
+                self.assertEqual(rc_old_unmarked, 2)
+                rc_ctrl_old = compare_judged.main([
+                    "--repo", "o/r", "--candidate", "300", "--control", "100", "--base", old_sha, "--cache-dir", str(base / "c2b"),
+                ])
+                self.assertEqual(rc_ctrl_old, 2)
+                rc_sel_old = compare_judged.main([
+                    "--repo", "o/r", "--select-control-only", "--base", old_sha,
+                ])
+                self.assertEqual(rc_sel_old, 2)
+
+                # 2b. Offline mode with --base-tree never claims scope "live"
+                offline_out = base / "offline-receipt.json"
+                rc_offline = compare_judged.main([
+                    "--candidate-dir", str(base / "src-300"), "--control-dir", str(base / "src-100"),
+                    "--base-tree", old_tree, "--out", str(offline_out),
+                ])
+                self.assertEqual(rc_offline, 0)
+                offline_rec = compare_judged._read_json(offline_out)
+                self.assertEqual(offline_rec["comparison_scope"], "offline_directories")
+                self.assertIn("OFFLINE DIRECTORIES", compare_judged.format_summary(offline_rec))
+
+                # 3. --before without --historical-base: MUST refuse
+                rc_before_unmarked = compare_judged.main([
+                    "--repo", "o/r", "--candidate", "300", "--base", live_sha,
+                    "--before", "2026-12-11T19:30:00Z", "--cache-dir", str(base / "c3"),
+                ])
+                self.assertEqual(rc_before_unmarked, 2)
+
+                # 4. Current Live --base: selects current Live control 200 and flags stale PR base (exit 1, regression)
+                live_out = base / "live-receipt.json"
+                rc_live = compare_judged.main([
+                    "--repo", "o/r", "--candidate", "300", "--base", live_sha,
+                    "--cache-dir", str(base / "c4"), "--out", str(live_out),
+                ])
+                self.assertEqual(rc_live, 1)
+                live_rec = compare_judged._read_json(live_out)
+                self.assertEqual(live_rec["comparison_scope"], "live")
+                self.assertFalse(live_rec["historical_base"])
+                self.assertEqual(live_rec["control"]["run_id"], "200")
+                self.assertEqual(live_rec["status"], "regression")
+                self.assertTrue(any("stale PR base" in p for p in live_rec["hard_problems"]))
+
+                # 5. Old --base WITH explicit --historical-base: selects historical control 100 and labels receipt explicitly
+                hist_out = base / "hist-receipt.json"
+                rc_hist = compare_judged.main([
+                    "--repo", "o/r", "--candidate", "300", "--base", old_sha, "--historical-base",
+                    "--cache-dir", str(base / "c5"), "--out", str(hist_out),
+                ])
+                self.assertEqual(rc_hist, 0)
+                hist_rec = compare_judged._read_json(hist_out)
+                self.assertEqual(hist_rec["comparison_scope"], "historical_base")
+                self.assertTrue(hist_rec["historical_base"])
+                self.assertEqual(hist_rec["control"]["run_id"], "100")
+                self.assertEqual(hist_rec["base_verification"]["current_release_branch_head"], live_sha)
+                self.assertIn("HISTORICAL BASE", compare_judged.format_summary(hist_rec))
+
+    def test_live_repo_flag_reads_verified_head_and_rejects_dirty_checkout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "live"
+            repo.mkdir()
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.invalid"], check=True)
+            (repo / "f.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "f.txt"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+            sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+            tree = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD^{tree}"], text=True).strip()
+
+            got_sha, got_tree = compare_judged._read_live_repo_identity(repo)
+            self.assertEqual((got_sha, got_tree), (sha, tree))
+
+            (repo / "f.txt").write_text("modified\n", encoding="utf-8")
+            with self.assertRaises(compare_judged.Refused):
+                compare_judged._read_live_repo_identity(repo)
 
 
 if __name__ == "__main__":
