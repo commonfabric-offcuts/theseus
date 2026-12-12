@@ -4763,12 +4763,19 @@ function openTopicPillMenu(name) {
       act: go(() => openDestination({ kind: 'people', person: id }, 'People settings', opener), { closeMore: true }) });
   }
   const canOpenAgentSettings = () => agent &&
-    outcomeMembers?.some(member => member.actor_id === id && member.can_edit_roles === true);
+    outcomeMembers?.some(member => member.actor_id === id && member.can_edit_setup === true);
   if (canOpenAgentSettings()) {
     items.push({ label: 'Agent settings', glyph: 'settings',
-      act: go(() => canOpenAgentSettings()
-        ? showTopicAgents({ member: id, opener, setup: true, returnToAgents: Boolean(topicAgents) })
-        : status('Agent settings are no longer available.'), { closeMore: true }) });
+      act: go(async () => {
+        if (!canOpenAgentSettings()) return status('Agent settings are no longer available.');
+        const workspace_id = topic.workspace_id;
+        const gesture = readingGesture;
+        const setup = await pipelineView('workspace_team_agent_setup', { workspace_id, actor_id: id, limit: 1 });
+        if (!current() || gesture !== readingGesture) return;
+        if (setup.workspace_id !== workspace_id || setup.actor_id !== id || setup.can_edit_setup !== true)
+          return status('Agent settings are no longer available.');
+        return showTopicAgents({ member: id, opener, setup: true, returnToAgents: Boolean(topicAgents) });
+      }, { closeMore: true }) });
   }
   if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
     act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });

@@ -204,6 +204,10 @@ def main():
                 version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
                 case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
                                             workspace, {"workspace_revision": version}))
+                if "--topic-pill-settings-handoff" in sys.argv:
+                    version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                    case.committed(case.command("workspace.owner_set", {"owner_id": "visitor-person"},
+                                                workspace, {"workspace_revision": version}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",

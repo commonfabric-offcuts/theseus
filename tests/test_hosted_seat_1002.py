@@ -53,11 +53,11 @@ class HostedSeatCore(unittest.TestCase):
             rows = self.store.view(viewer, 'workspace_members', workspace)['items']
             member = next(row for row in rows if row['actor_id'] == agent_id)
             setup = self.store.view(viewer, 'workspace_team_agent_setup', dict(workspace, actor_id=agent_id))
-            self.assertEqual(member['can_edit_roles'], setup['can_edit_roles'])
-            return member['can_edit_roles']
+            self.assertEqual(member['can_edit_setup'], setup['can_edit_setup'])
+            return member['can_edit_setup']
 
         self.assertTrue(permission('owner'))
-        self.assertFalse(permission('agent-a'))
+        self.assertFalse(permission('agent-b'))
         self.sql("UPDATE hosted_seats SET end_state='ending' WHERE agent_id=?", (agent_id,))
         self.assertFalse(permission('owner'))
 

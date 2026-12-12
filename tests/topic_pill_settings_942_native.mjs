@@ -9,9 +9,10 @@ assert.ok(out && process.env.AIM_CHROME && process.env.AIM_PLAYWRIGHT_CORE);
 await mkdir(out, { recursive: true });
 const { chromium } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 
-async function check(browser, operator) {
+async function check(browser, operator, handoff = false) {
   const server = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py',
-    '--topic-pill-menu', '--topic-pill-settings', ...(operator ? [] : ['--topic-pill-menu-reader'])]);
+    '--topic-pill-menu', '--topic-pill-settings', ...(operator ? [] : ['--topic-pill-menu-reader']),
+    ...(handoff ? ['--topic-pill-settings-handoff'] : [])]);
   const fixture = fixtureControl(server);
   const context = await browser.newContext({ viewport: { width: 1280, height: 650 }, reducedMotion: 'reduce' });
   try {
@@ -55,7 +56,29 @@ async function check(browser, operator) {
     await page.locator('body[data-ready=true]').waitFor();
     await open('agent-a', operator);
     assert.equal(await row('People settings').count(), 0);
-    assert.equal(await row('Agent settings').count(), Number(operator));
+    assert.equal(await row('Agent settings').count(), Number(operator || handoff));
+    if (handoff) {
+      const setupRead = page.waitForResponse(response => {
+        if (!response.url().endsWith('/api/view')) return false;
+        const request = response.request().postDataJSON();
+        return request?.name === 'workspace_team_agent_setup' && request.args.limit === 12;
+      });
+      await row('Agent settings').click();
+      const day = page.locator('.team-agent-day[data-agent-view="agent-a"]');
+      await day.locator('.agent-setup-tag').waitFor();
+      const setup = await (await setupRead).json();
+      assert.equal(setup.actor_id, 'agent-a');
+      assert.equal(setup.can_edit_roles, false);
+      assert.equal(setup.can_edit_setup, true);
+      assert.equal(setup.items.find(item => item.workspace_id === 'w1').may_edit, true);
+      const outcome = day.getByRole('button', { name: /Release work/ });
+      await outcome.waitFor();
+      assert.equal(await outcome.isEnabled(), true);
+      assert.deepEqual(errors, []);
+      await page.screenshot({ path: join(out, 'agent-setup-handoff.png') });
+      console.log('PASS outcome owner handoff enables Outcomes in Agent settings while roles stay read-only');
+      return;
+    }
     if (operator) {
       const actions = await order();
       const show = actions.indexOf('Show in Agents');
@@ -92,7 +115,7 @@ async function check(browser, operator) {
       await open(seat.agent_id);
       const rosterRead = page.waitForResponse(async response => response.url().endsWith('/api/view') &&
         response.request().postDataJSON()?.name === 'workspace_members' &&
-        (await response.json()).items?.some(member => member.actor_id === seat.agent_id && member.can_edit_roles === false));
+        (await response.json()).items?.some(member => member.actor_id === seat.agent_id && member.can_edit_setup === false));
       const priorPill = await roster.locator(`button[data-topic-team="${seat.agent_id}"]:not(.topic-header-measure *)`).elementHandle();
       await fixture.control({ method: 'topic-pill-settings-end', seat: seat.id, version: seat.version });
       await rosterRead;
@@ -151,6 +174,7 @@ const browser = await chromium.launch({ executablePath: process.env.AIM_CHROME }
 try {
   await check(browser, true);
   await check(browser, false);
+  await check(browser, false, true);
 } finally {
   await browser.close();
 }
