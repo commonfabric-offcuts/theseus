@@ -26,14 +26,14 @@ import { gather, rowsOf, shown } from '../web/stack-order.mjs';
 const message=(seq,reply_to=null,extra={})=>({id:'m'+seq,seq,topic_id:'t',author_id:'human',body:'Message '+seq,reply_to,acts:{},...extra});
 const sample=()=>[message(1),message(2,'m1'),message(3,'m2'),message(4,'m1'),message(5,'m1')];
 const visible=rows=>rows.filter(r=>r.kind==='reply').map(r=>[r.item.id,r.folded]);
-function fixture(items=sample(), unreadIds=['m3'], on={}) {
+function fixture(items=sample(), unreadIds=['m3'], on={}, options={}) {
  const doc=miniDocument();withReaderArchive(doc);
  const list=doc.createElement('div');list.root=true;
  const messages=new Map(items.map(x=>[x.id,x])),cards=new Map();let unread=new Set(unreadIds),acts=0;
  for(const item of items){const card=doc.createElement('button');card.className='message-card';card.dataset.id=item.id;card.dataset.seq=String(item.seq);
  const author=doc.createElement('span');author.className='message-author';author.textContent=item.author_id;
  const body=doc.createElement('span');body.className='message-preview';body.textContent=item.body;card.append(author,body);list.append(card);cards.set(item.id,card);}
- const draw=()=>arrangeStacks(list,messages,{doc,viewer:'reader',unread:x=>unread.has(x.id),on:{unfold:()=>{acts++;},...on}});
+ const draw=()=>arrangeStacks(list,messages,{doc,viewer:'reader',unread:x=>unread.has(x.id),...options,on:{unfold:()=>{acts++;},...on}});
  const state=stackState(list);state.again=draw;
  return {doc,list,messages,cards,state,draw,read:()=>unread.clear(),acts:()=>acts};
 }
@@ -67,7 +67,7 @@ test('857 join parent wins; root and already-visible parent add no extra fold; n
  kept=x=>x.id==='m5';assert.deepEqual(visible(rowsOf(stack,{kept,unread:kept})),[['m5',false]]);
 });
 test('857 actual context row survives reading, peeks without Core, and follows the current parent',()=>{
- const f=fixture();f.state.levels.set('m1','folded');f.draw();f.state.sections.get('m1').querySelector('.stack-unread-disclosure').onclick();
+ const f=fixture();f.state.levels.set('m1','folded');f.draw();
  assert.equal(f.cards.get('m2').hidden,false);assert.equal(f.cards.get('m2').dataset.folded,'true');assert.equal(drawn(f.list,'m2'),true);
  f.read();f.draw();assert.equal(f.cards.get('m2').hidden,false,'reading the child keeps its context');
  assert.equal(foldedClick(f.list,f.cards.get('m2'),{target:f.cards.get('m2')}),true);
@@ -116,7 +116,7 @@ test('857 the actual menu and seven-message window agree with default open',asyn
 test('857 absent parents do not invent context and peeks leave saved folds unchanged',()=>{
  const [missing]=gather([message(1),message(2,'missing',{stack_position:{root_id:'m1'}}),message(3,'m1')]);
  assert.deepEqual(visible(rowsOf(missing,{kept:()=>true,unread:()=>true})),[['m2',false],['m3',false]]);
- const items=sample();items[1].acts={folded:true};const f=fixture(items);f.state.levels.set('m1','folded');f.draw();f.state.sections.get('m1').querySelector('.stack-unread-disclosure').onclick();
+ const items=sample();items[1].acts={folded:true};const f=fixture(items);f.state.levels.set('m1','folded');f.draw();
  foldedClick(f.list,f.cards.get('m2'),{target:f.cards.get('m2')});assert.deepEqual(f.messages.get('m2').acts,{folded:true});assert.equal(f.acts(),0);
 });
 
@@ -129,8 +129,7 @@ test('857 ordinary saved folds and already-visible parents retain their existing
 
 test('857 explicit recollapse hides the context of the read latest reply',()=>{
  const items=sample();items[4].reply_to='m2';
- const f=fixture(items,['m5']);f.state.levels.set('m1','folded');f.draw();assert.equal(f.cards.get('m2').hidden,true);
- f.state.sections.get('m1').querySelector('.stack-unread-disclosure').onclick();
+ const f=fixture(items,['m5']);f.state.levels.set('m1','folded');f.draw();
  assert.equal(f.cards.get('m2').hidden,false);
  f.read();f.draw();assert.equal(f.cards.get('m2').hidden,false);
  setLevel(f.state,f.state.stacks[0],'folded');f.draw();assert.equal(f.cards.get('m5').hidden,false);assert.equal(f.cards.get('m2').hidden,true);assert.equal(f.state.contextRows.has('m2'),false);
@@ -145,11 +144,33 @@ test('a closed dossier keeps its starred reply, active writing and saved latest 
   f.cards.get('m4').setAttribute('data-card-reply', 'true');
   f.draw();
   assert.equal(f.cards.get('m2').hidden, false);
-  assert.equal(f.cards.get('m3').hidden, true);
+  assert.equal(f.cards.get('m3').hidden, false);
+  assert.notEqual(f.cards.get('m3').dataset.folded, 'true');
   assert.equal(f.cards.get('m4').hidden, false);
   assert.equal(f.cards.get('m5').hidden, false);
   assert.equal(f.cards.get('m5').dataset.folded, 'true');
-  assert.equal(f.state.sections.get('m1').querySelector('.stack-unread-disclosure').textContent, '1 new');
+  assert.match(f.state.sections.get('m1').querySelector('.stack-new-action').textContent, /1 new/);
+});
+
+test('974 a quiet header draws its new and latest replies without opening the chevron', () => {
+  const f = fixture(sample(), ['m3'], {}, { quiet: () => true });
+  f.state.showCoordination = true;
+  f.draw();
+  const section = f.state.sections.get('m1');
+  assert.equal(section.querySelector('.stack-toggle').dataset.state, 'head');
+  assert.match(section.querySelector('.stack-new-action').textContent, /1 new/);
+  for (const id of ['m3', 'm5']) {
+    assert.equal(f.cards.get(id).hidden, false);
+    assert.equal(drawn(f.list, id), true);
+  }
+  f.read();
+  f.draw();
+  assert.equal(section.querySelector('.stack-new-action'), null);
+  assert.equal(f.cards.get('m3').hidden, false);
+  setLevel(f.state, f.state.stacks[0], 'head');
+  f.draw();
+  assert.equal(f.cards.get('m3').hidden, true);
+  assert.equal(f.cards.get('m5').hidden, true);
 });
 
 test('429 the closed cover leads to a chronologically folded record that peeks without a saved fold', () => {
@@ -254,7 +275,7 @@ test('429 audit a first cover holds the older unread reply in view with the newe
  f.state.levels.set('m1', 'folded');
  f.draw();
  const section = f.state.sections.get('m1');
- section.querySelector('.stack-unread-disclosure').onclick();
+
  assert.equal(reading.hidden, false);
  assert.notEqual(reading.dataset.folded, 'true');
  f.messages.set('m1', { ...f.messages.get('m1'), acts: { cover: { stands: 'Ready for review.' } } });
@@ -284,7 +305,7 @@ test('429 a first-cover repaint anchors a surviving reply when the old one is wi
  reading.getBoundingClientRect = () => ({ top: 220, bottom: 340, height: 120 });
  f.state.levels.set('m1', 'folded');
  f.draw();
- f.state.sections.get('m1').querySelector('.stack-unread-disclosure').onclick();
+
  assert.equal(withdrawn.hidden, false);
  assert.equal(reading.hidden, false);
  const projected = () => f.messages;
