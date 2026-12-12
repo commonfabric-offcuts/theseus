@@ -102,8 +102,8 @@ export function revealCardReply(field, win = globalThis.window) {
   const composer = field.closest('.card-reply-composer');
   const body = composer?.closest('.message-window-body');
   if (body) {
-    const behavior = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
-    revealSelection(composer, { scroller: body, viewport: win.visualViewport, margin: 0, bottomGap: 12, behavior });
+    const scrollerBehavior = win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    revealSelection(composer, { scroller: body, viewport: win.visualViewport, margin: 0, bottomGap: 12, scrollerBehavior });
     return;
   }
   // A window's fixed footer is already outside its scrolling body.

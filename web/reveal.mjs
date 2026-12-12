@@ -62,7 +62,7 @@ export function scrollPadding(style, side) {
 // Scrolls el's nearest scrolling box by revealBy. The area is what of that
 // box shows in the window, less its scroll-padding.
 export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffscreen = false,
-  scroller, bottomGap = 0, behavior = 'instant' } = {}) {
+  scroller, bottomGap = 0, scrollerBehavior = 'instant' } = {}) {
   if (!el?.getBoundingClientRect || !el.isConnected) return;
   const doc = el.ownerDocument, view = doc.defaultView, box = scroller ?? scrollerOf(el);
   const shown = box ? box.getBoundingClientRect() : { top: 0, bottom: view.innerHeight };
@@ -87,7 +87,8 @@ export function revealSelection(el, { margin = MARGIN, viewport = null, onlyOffs
   }
   const by = Math.round(revealBy(selection, area, margin));
   if (!by) return;
-  (box ?? view).scrollBy({ top: by, behavior });
+  if (box) box.scrollBy({ top: by, behavior: scrollerBehavior });
+  else view.scrollBy({ top: by, behavior: 'instant' });
 }
 
 export function flashAttention(element, id, duration) {
