@@ -35,10 +35,13 @@ try {
   const card = (page, id) => page.locator(`#messages .message-card[data-id="${id}"]`);
   const sheet = writer.locator('#new-message-sheet');
   const design = sheet.locator('#inline-design');
+  const field = sheet.locator('#inline-writing-body');
   const prepare = async body => {
     await writer.locator('#new-message').click();
-    await sheet.locator('#inline-writing-body').fill(body);
+    await field.fill(body);
     await design.waitFor();
+    assert.equal(await design.getAttribute('aria-pressed'), 'false', 'fresh pencil writing and mentions leave Design off');
+    await design.click();
     assert.equal(await design.getAttribute('aria-pressed'), 'true');
     return sheet.locator('#inline-design-preview .designed-card');
   };
@@ -60,6 +63,10 @@ try {
   const token = '@cynthia';
   const body = token + ' KAPUT.';
   const preview = await prepare(body);
+  await field.fill('KAPUT.');
+  assert.equal(await design.getAttribute('aria-pressed'), 'true', 'removing a mention leaves Design on');
+  await field.fill(body);
+  assert.equal(await design.getAttribute('aria-pressed'), 'true', 'adding a mention leaves Design on');
   await preview.getByText('KAPUT.', { exact: true }).first().waitFor();
   assert.ok(!(await preview.textContent()).includes(token));
   await sheet.screenshot({ animations: 'disabled', path: join(output, 'design-preview.png') });

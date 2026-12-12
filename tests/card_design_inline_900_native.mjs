@@ -71,6 +71,16 @@ try {
       };
       const designPressed = () => button.getAttribute('aria-pressed');
       const emptyField = () => page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+      await openSheet();
+      assert.equal(await designPressed(), 'false', 'a fresh sheet starts with Design off');
+      await sheet.screenshot({ path: join(output, `sheet-off-${width}.png`) });
+      await press(button);
+      assert.equal(await designPressed(), 'true');
+      await putBack();
+      await button.and(page.locator('[aria-pressed=false]')).waitFor();
+      await openSheet();
+      assert.equal(await designPressed(), 'false', 'opening an empty sheet again starts fresh');
+      await putBack();
       const plainBody = 'This was written inline as a plain draft.';
       await field.fill(plainBody);
       assert.equal(await designPressed(), 'false');
@@ -150,9 +160,11 @@ try {
 
       await openSheet();
       await field.fill('A new draft begun in the sheet.');
-      assert.equal(await designPressed(), 'true', `${width}: writing begun in the sheet keeps its usual Design default`);
+      assert.equal(await designPressed(), 'false', `${width}: the remembered choice leaves a fresh sheet off`);
+      await press(button);
       await sheetPreview.waitFor();
       const sheetDefault = await sheetPreview.evaluate(card => card.parentElement.design);
+      assert.deepEqual(sheetDefault, selectedDesign, 'turning Design on preselects the remembered design');
       await putBack();
       assert.equal(await designPressed(), 'true');
       await preview.waitFor();
@@ -190,21 +202,21 @@ try {
         await changeRecipient();
         const savedBody = 'Keep these words when the page reloads.';
         await field.fill(savedBody);
-        assert.equal(await designPressed(), 'false', 'the named recipient has Design off');
+        assert.equal(await designPressed(), 'false', 'Design starts off with a named recipient');
         await composer.locator('#inline-save-state[data-save="saved"]').waitFor();
         await putBack();
         await page.reload();
         await page.locator('body[data-ready=true]').waitFor();
         await page.waitForFunction(words => document.querySelector('#inline-writing-body').value === words, savedBody);
         await openSheet();
-        assert.equal(await designPressed(), 'false', 'the restored draft still uses its named preference');
+        assert.equal(await designPressed(), 'false', 'the restored draft keeps its Design switch off');
         await changeRecipient();
         const designAfterRemovingRecipient = Boolean((await sendDraft()).design);
         assert.deepEqual({ designAfterClearing, designAfterRemovingRecipient },
-          { designAfterClearing: true, designAfterRemovingRecipient: true });
-        console.log('PASS 1280: the restored plain sheet draft follows the default after removing its recipient');
+          { designAfterClearing: false, designAfterRemovingRecipient: false });
+        console.log('PASS 1280: the restored plain sheet draft stays off after removing its recipient');
       } else {
-        assert.ok(designAfterClearing, 'starting in the sheet after clearing the feed uses its sheet default');
+        assert.equal(designAfterClearing, false, 'a fresh sheet starts off after clearing the feed');
       }
       assert.deepEqual(faults, []);
       console.log(`PASS ${width}: drafts keep their Design state when moved and can start fresh after clearing`);

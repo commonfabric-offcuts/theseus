@@ -73,6 +73,8 @@ try {
       assert.equal(await design.isVisible(), false);
       await chooseRecipient(recipient);
       await design.waitFor();
+      assert.equal(await design.getAttribute('aria-pressed'), 'false');
+      await design.click();
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
       assert.equal(await design.textContent(), '✦ Design: on');
       const options = sheet.locator('.design-picker-option');
@@ -215,7 +217,7 @@ try {
         await open.click();
         await field.fill('A plain follow-up draft.');
         await chooseRecipient(recipient);
-        await design.click();
+        assert.equal(await design.getAttribute('aria-pressed'), 'false');
         const plain = await submit();
         assert.equal(plain.record, undefined);
         await plain.card.waitFor();
