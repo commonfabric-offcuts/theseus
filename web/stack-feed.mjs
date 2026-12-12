@@ -362,8 +362,9 @@ export class StackFeed {
     this.arrangeMessages = this.messages();
     try {
       const paint = () => this.paintArrangement(reading, firstEntries, arrivals);
-      const motion = this.quietDossierChanges();
-      return quietMotion || motion ? quietDossierMotion(this.list, paint, quietMotion ?? motion) : paint();
+      const detected = this.quietDossierChanges();
+      const motion = quietMotion ?? detected;
+      return motion ? quietDossierMotion(this.list, paint, motion) : paint();
     } finally { this.arrangeMessages = before; }
   }
 
@@ -1964,6 +1965,7 @@ export class StackFeed {
     if (!found) return false;
     const { item, position } = found, root = item.id;
     const kept = below && this.keepArchivedStarred && (keep || this.state.starred.has(root));
+    const dock = kept && !position.below && restoreThrough === undefined && !phoneSwipe;
     const active = focus ? this.doc?.activeElement : null;
     const activeDossier = active?.closest?.('.reply-stack')?.dataset.dossier;
     const keepFocus = undoRevision !== undefined && this.currentDossier && activeDossier && activeDossier !== root;
@@ -1984,7 +1986,9 @@ export class StackFeed {
     }
     for (const each of messages.values()) if (each.stack_position?.root_id === root) { this.state.peeked.delete(each.id); this.state.here.delete(each.id); }
     // Capture the dossier at release, before the optimistic redraw moves it.
-    const flight = below && !keep && (!kept || railRow) ? this.archiveShelf()?.departing(this.state.sections?.get(stack.id)) ?? null : null;
+    const section = this.state.sections?.get(stack.id);
+    const dockFlight = dock ? this.archiveShelf()?.departing(section, { dock: true }) : null;
+    const flight = below && !keep && (!kept || railRow) ? this.archiveShelf()?.departing(section) ?? null : null;
     const swipeFlight = phoneSwipe?.release(flight);
     const finishSwipe = () => {
       this.swipeFlights?.get(root)?.();
@@ -2064,10 +2068,11 @@ export class StackFeed {
         committed?.(result);
       };
     }
-    if (undo || moveFocus || landInRail) callbacks.refused = () => {
+    if (undo || moveFocus || landInRail || dock) callbacks.refused = () => {
       undo?.discard();
       const restoreFocus = !landInRail || railArrival?.refused();
       if (phoneSwipe) finishSwipe();
+      if (dock) this.shelf?.land(stack.id);
       if (!restoreFocus || this.gone || !focused) return;
       const displacedToBody = landInRail && this.doc.activeElement === this.doc.body && displaced === focused;
       if (this.doc.activeElement !== displaced && !displacedToBody) return;
@@ -2078,7 +2083,19 @@ export class StackFeed {
       } else if (landInRail && activeDossier === root) this.focusOn(stack.id);
     };
     this.act('stack.aside', item, args, [], callbacks);
-    if (below && keep) this.arrange(undefined, { leaving: [root] });
+    if (dock) {
+      closeUp(this.list, () => this.arrange(undefined, false));
+      if (this.shelf) queueMicrotask(() => {
+        // The containing card action restores the feed's anchor before
+        // choosing a visible target, especially the non-sticky phone button.
+        const closed = () => !this.gone && this.list.isConnected && !this.list.hidden &&
+          ![...this.state.sections.values()].some(section =>
+            section.dataset.dossier === root && section.getClientRects().length);
+        if (!closed()) return;
+        const target = this.keptDossierRow?.(root) ?? this.doc?.getElementById('things-open');
+        this.shelf.fly(dockFlight, stack.id, target, null, { dock: closed });
+      });
+    } else if (below && keep) this.arrange(undefined, { leaving: [root] });
     else if (kept) this.arrange();
     else closeUp(this.list, () => this.arrange(), swipeFlight?.duration ? { holdFor: swipeFlight.duration } : undefined);
     if (swipeFlight) finishSwipe();

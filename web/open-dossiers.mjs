@@ -6,11 +6,11 @@ import { showLine } from './lines.mjs';
 import { landsOnUnread, UNREAD_TIP } from './topic-navigation.mjs';
 import { finishRailWheel, touchSwipe, wheelSwipe } from './message-fold-swipe.mjs';
 import { closeUp } from './fold-motion.mjs';
-import { dossierRailRow } from './dossier-selection.mjs';
+import { dossierRailRow, flashKeptRow } from './dossier-selection.mjs';
 import { dossierSwipeBand, foldDossierRow } from './dossier-swipe-band.mjs';
 import { dossierUndoNotice, DOSSIER_UNDO_MS } from './dossier-undo-notice.mjs';
 import { noTagMatches } from './dossier-tag-panel.mjs';
-import { flashAttention, revealSelection } from './reveal.mjs';
+import { revealSelection } from './reveal.mjs';
 import { glyph } from './glyphs.mjs';
 import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 
@@ -20,7 +20,6 @@ const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread], button[data-open-
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
-const flashKeptRow = row => flashAttention(row, 'kept-row', 1100);
 const noun = count => count === 1 ? 'open dossier' : 'open dossiers';
 
 function element(doc, tag, className) {

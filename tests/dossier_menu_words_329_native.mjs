@@ -179,8 +179,10 @@ try {
       }
     });
     const motion = await page.evaluate(() => window.keepMotion);
-    assert.ok(motion.some(entry => entry.ghost && entry.duration === 140 &&
-      entry.frames[0].opacity === 1 && entry.frames.at(-1).opacity === 0), 'Keep fades out the departing dossier');
+    const departures = motion.filter(entry => entry.ghost);
+    if (!phone) assert.equal(departures.length, 1, 'the desktop Close flies to its rail row');
+    assert.ok(departures.every(entry => entry.duration === 440 &&
+      entry.frames[0].opacity === 1 && entry.frames.at(-1).opacity === .35), 'Close uses the archive flight when its destination is visible');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await backToFeed();
 
