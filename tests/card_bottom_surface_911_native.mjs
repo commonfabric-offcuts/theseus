@@ -68,6 +68,30 @@ async function settledRow(card) {
   return inspectRow(card);
 }
 
+async function checkFocusAboveFade(page, scroller) {
+  const links = scroller.locator('.message-preview a');
+  const from = links.nth(3), to = links.nth(4);
+  await from.focus();
+  const position = () => to.evaluate(link => {
+    const card = link.closest('.message-card');
+    const row = card.querySelector(':scope > .message-reactions');
+    return { scroll: card.scrollTop, row: row.getBoundingClientRect().top,
+      top: link.getBoundingClientRect().top, bottom: link.getBoundingClientRect().bottom,
+      focused: link === document.activeElement };
+  });
+  const before = await position();
+  await scroller.evaluate((node, offset) => { node.scrollTop += offset; }, before.top - before.row + 5);
+  await settledRow(scroller);
+  const hidden = await position();
+  assert.ok(hidden.top > hidden.row - 8 && hidden.top < hidden.row, JSON.stringify(hidden));
+  await page.keyboard.press('Tab');
+  await settledRow(scroller);
+  const visible = await position();
+  assert.equal(visible.focused, true, JSON.stringify(visible));
+  assert.ok(visible.bottom <= visible.row - 24 && visible.scroll > hidden.scroll,
+    'Tab reveals the link above the fade: ' + JSON.stringify({ hidden, visible }));
+}
+
 async function checkPendingThumb(page, scroller, row, variant) {
   const thumb = row.locator('[data-thumb-chip]');
   const status = row.locator('.reaction-pending');
@@ -127,7 +151,10 @@ try {
     const root = await send('root', 'A reading exercise.', { join: true, whole_topic: true,
       post_args: { divergence_reason: 'A separate dossier for the long-card surface fixture.' } });
     const reply = { reply_to: root, reply_without_quote: 'The whole fixture dossier is relevant.' };
-    const middle = await send('long', long, reply);
+    const keyboard = variant === '1280-light-paper';
+    const words = keyboard ? long.replace(/Paragraph (\d+)\./g, (_, n) =>
+      `Paragraph ${n}. [Workshop agenda ${n}](https://example.org/agenda-${n}).`) : long;
+    const middle = await send('long', words, reply);
     await send('end', 'The exercise is complete.', reply);
     const page = await browser.newPage({ viewport: { width, height: 850 }, colorScheme, hasTouch: phone,
       isMobile: phone, reducedMotion: 'reduce' });
@@ -173,6 +200,7 @@ try {
       const row = scroller.locator(':scope > .message-reactions');
       await scroller.screenshot({ path: join(output, variant + '-sticky.png') });
       if (phone && look === 'paper' && colorScheme === 'light') await checkPendingThumb(page, scroller, row, variant);
+      if (keyboard) await checkFocusAboveFade(page, scroller);
 
       let windowSurface = null;
       if (!phone) {

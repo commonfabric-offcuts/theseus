@@ -93,6 +93,9 @@ function pressOf(doc) {
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
+const READING_ACTION_ROW = ':scope > .message-reactions:has(>.message-card-tools)';
+const READING_GAP = 8, READING_FADE = 16;
+
 function scrollsUnderControls(card) {
   return card.classList.contains('scroll-in-place') && !Object.hasOwn(card.dataset, 'dossierEnd');
 }
@@ -102,15 +105,15 @@ function readingFade(host, card) {
   const cutoffs = new Map();
   if (!host.contains(card) || !scrollsUnderControls(card) ||
       card.scrollTop + card.clientHeight >= card.scrollHeight - 1) return cutoffs;
-  const row = card.querySelector(':scope > .message-reactions:has(>.message-card-tools)');
+  const row = card.querySelector(READING_ACTION_ROW);
   const controls = row?.getBoundingClientRect();
   if (!controls?.height) return cutoffs;
 
-  const cutoff = controls.top - 8;
+  const cutoff = controls.top - READING_GAP;
   for (const child of card.children) {
     if (child === row) break;
     const box = child.getBoundingClientRect();
-    if (box.height && box.bottom > cutoff - 16) cutoffs.set(child, Math.max(0, cutoff - box.top));
+    if (box.height && box.bottom > cutoff - READING_FADE) cutoffs.set(child, Math.max(0, cutoff - box.top));
   }
   return cutoffs;
 }
@@ -320,6 +323,22 @@ export class MessageMenu {
     host.addEventListener('scroll', event => {
       if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
     }, { passive: true, capture: true });
+    host.addEventListener('focusin', event => {
+      const focused = event.target;
+      if (!focused.closest?.('[data-reading-fade]')) return;
+      const card = focused.closest('.message-card');
+      if (!card || !scrollsUnderControls(card)) return;
+      doc.defaultView.requestAnimationFrame(() => {
+        if (doc.activeElement !== focused || !host.contains(card) || !scrollsUnderControls(card)) return;
+        const row = card.querySelector(READING_ACTION_ROW)?.getBoundingClientRect();
+        if (!row?.height) return;
+        // Native focus scrolling knows the card's edge, not the mask. Leave
+        // space for the focus outline as well as the fully painted words.
+        const visibleBottom = row.top - READING_GAP - READING_FADE - 4;
+        const hidden = focused.getBoundingClientRect().bottom - visibleBottom;
+        if (hidden > 0) card.scrollTop += Math.ceil(hidden);
+      });
+    }, true);
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
     const refreshTools = entry => {
@@ -711,7 +730,7 @@ export class MessageMenu {
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {
-    this.refreshReadingFade(card);
+    this.refreshReadingFade?.(card);
     let line = card.querySelector(':scope > .message-reactions');
     let tools = line?.querySelector(':scope > .message-card-tools');
     const active = this.doc.activeElement;

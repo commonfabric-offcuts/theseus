@@ -147,7 +147,9 @@ selects1. The rail menu uses the same choice writer.
   takes the latest place without moving the reader's place on the page.
   While the bottom action row is stuck on a scrolling card, the words fade
   over 16 pixels and stop 8 pixels above the row. The controls have
-  transparent fills. The row sits below the last line at the end of the card.
+  transparent fills. Keyboard focus scrolls a link or control above the fade
+  so its outline stays visible. The row sits below the last line at the end of
+  the card.
   In a topic or Conversation feed, a capped card's ⋯ also offers **Show full
   message**: the one card grows to the whole message, without opening the
   Reader, and the words the reader had scrolled to inside the card stay where
