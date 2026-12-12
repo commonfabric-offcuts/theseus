@@ -4729,7 +4729,7 @@ function openTopicPillMenu(name) {
   const items = [];
   if (id !== bootstrap.actor && person.enabled !== false && !person.seat_ended) {
     items.push({ label: `Ask ${label}…`, glyph: 'waits', act: address('ask') },
-      { label: `Tell ${label}…`, glyph: 'draft', act: address('tell') });
+      { label: `Whisper ${label}…`, glyph: 'lock', act: address('whisper') });
   }
   if (agent && !person.seat_ended) {
     if (!visiting && name.dataset.agentWaiting) {
@@ -4985,7 +4985,9 @@ function paintCardAuthor(author, item) {
 // topic's participants and the outcome's team, by kind, never the reader.
 function whisperPeople() {
   const kinds = new Map();
-  for (const person of [...outcomeMembers ?? [], ...views?.participants ?? []]) if (person.kind) kinds.set(person.actor_id, person.kind);
+  for (const person of [...outcomeMembers ?? [], ...views?.participants ?? []]) {
+    if (person.kind && person.actor_id !== bootstrap.actor) kinds.set(person.actor_id, person.kind);
+  }
   const everyone = (views?.participants ?? []).map(person => person.actor_id).filter(id => id !== bootstrap.actor).sort();
   // Who a leading @name can name (at-names.mjs), as Core reads them (aim_next/addressing.py):
   // the topic's participants and the outcome's team, switched on, never the reader. Writing
@@ -8857,8 +8859,8 @@ async function initialize() {
     edit: (editor, p) => run(() => { if (registry.isCurrent(p, editor)) return registry.edited(editor); }),
     status: editor => registry.status(editor), sign: editor => registry.saveSign(editor).state, savedAt: editor => registry.savedTime(editor), needsReview, reviewState,
     paintReplyTarget: paintComposerTarget, checkReplyTarget,
-    send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee) => registry.send(editor, {
-      presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, timing: beginTiming('send'),
+    send: (editor, p, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee) => registry.send(editor, {
+      presentation: p, stay: true, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee, timing: beginTiming('send'),
     }),
     pending: (_p, _editor, item) => {
       if (!pendingSendCard(item.id)?.getClientRects().length) return false;
@@ -11497,7 +11499,7 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
       actorLabel: id => roster.get(id)?.name || actorLabel(id),
       seatEnded: id => roster.get(id)?.seat_ended === true,
       people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
-        kindOf: id => roster.get(id)?.kind }),
+        kindOf: id => id === bootstrap.actor ? undefined : roster.get(id)?.kind }),
       reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
     };
   }

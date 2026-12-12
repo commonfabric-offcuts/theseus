@@ -5262,6 +5262,23 @@ function closeSheet673(sheet) {
   };
 }
 
+test('a queued pencil close keeps a newer opening’s pill Whisper notice', () => {
+  const f = fixture('https://fixture/?topic=t1', { window: {
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => 'none' }),
+  } });
+  const sheet = f.get('new-message-sheet');
+  const notices = [];
+  f.inline.notice = text => { f.inline.noticeVersion = notices.push(text); };
+  sheet.open = true;
+  f.inline.warnPillWhisperAddress('agent-a', ['@carbon']);
+  sheet.handlers.close();
+  assert.equal(notices.length, 1, 'the delayed close leaves the newer notice visible');
+  sheet.open = false;
+  sheet.handlers.close();
+  assert.equal(notices.at(-1), '');
+});
+
 for (const ending of ['confirmed', 'refused', 'unknown', 'new writing', 'new opening', 'closed']) test(`item 673: inline send closes only its confirmed unchanged opening: ${ending}`, async () => {
   const f = fixture('https://fixture/?topic=t1', { window: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => 'none' }) } });

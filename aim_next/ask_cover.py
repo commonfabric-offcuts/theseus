@@ -148,13 +148,18 @@ class AskCover:
             raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
         checked = []
         for question in questions:
-            if not isinstance(question, dict) or set(question) != {'actor_id', 'text', 'options', 'default', 'reason'}:
+            if not isinstance(question, dict) or set(question) - {'closes'} != {'actor_id', 'text', 'options', 'default', 'reason'}:
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
             options, default, reason = question['options'], question['default'], question['reason']
             if not isinstance(options, list) or len(options) > 4:
                 raise Refusal('ASK_WAIT_REQUIRED', CORRECTION, recorded=False)
             for option in options:
                 literal(option, 200, 'Each option')
+            if 'closes' in question:
+                closes = question['closes']
+                if (type(closes) is not int or not 0 <= closes < len(options)
+                        or 'mark done' not in options[closes].casefold() or snapshot.get('go_ahead')):
+                    raise Refusal('ASK_WAIT_REQUIRED', 'The option that closes the dossier says Mark done', recorded=False)
             if default is not None:
                 literal(default, 200, 'The default')
             if not options or default is None or reason is not None:
