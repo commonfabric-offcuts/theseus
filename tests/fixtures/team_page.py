@@ -224,6 +224,19 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "setup-topics-undo-title":
+                    title = ("A long title about workshop scheduling and the evidence for release. " * 18).strip()
+                    case.sql("UPDATE topics SET title=? WHERE id='build-topic'", (title,))
+                    answer = title
+                elif request["method"] == "setup-topics-fill":
+                    from aim_next.contract import LIMITS
+                    target = {"topic_id": "t1"}
+                    count = len(case.store.view("owner", "topic", target)["participants"])
+                    for index in range(count, LIMITS["topic_participants"]):
+                        actor = f"setup-undo-filler-{index}"
+                        case.store.register_actor(actor, "human", f"Participant {index}")
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True}, target))
+                    answer = len(case.store.view("owner", "topic", target)["participants"])
                 elif request["method"] == "setup-topics-concurrent-update":
                     current = case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]
                     case.post("The checklist had another update.", ms=int(time.time() * 1000), topic="build-topic")

@@ -222,7 +222,8 @@ export class InlineComposer {
       if (this.images.key(event) || this.input.writingKey(event) ||
           (!this.cardReply && pencilWritingKey(event, this))) return;
       if (event.key === 'Enter' && (event.metaKey || this.agentDay && event.ctrlKey) && !event.isComposing && event.keyCode !== 229) {
-        event.preventDefault(); if (!event.repeat) this.send();
+        event.preventDefault();
+        if (!event.repeat) this.send();
       }
     });
     if (!cardReply) {
@@ -862,7 +863,7 @@ export class InlineComposer {
   }
   designRecipients(names) {
     const { editor } = this;
-    if (!this.designPicker || !this.admits() || !this.sheet?.open || !this.popped || this.agentDay ||
+    if (!this.designPicker || !this.admits() || this.agentDay ||
         (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' || editor.draft.reply_to ||
         choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return null;
     return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
@@ -874,13 +875,19 @@ export class InlineComposer {
       return;
     }
     const { editor } = this;
+    const toggle = this.$('design');
+    const send = this.$('send');
+    const actions = send.parentElement;
+    if (this.popped && toggle.parentElement !== actions) actions.insertBefore(toggle, send);
+    if (!this.popped && toggle.parentElement === actions) actions.after(toggle);
     const attachments = currentImages(editor).filter(image => image.attempts[image.choice]?.role !== 'explicit-download').map(image => ({
       id: image.selection_id,
       name: image.file?.name ?? image.ready_descriptor?.name,
       content_type: image.ready_descriptor?.content_type ?? image.file?.type,
     })).filter(isPictureAttachment);
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
-    this.designPicker.update({ editor, recipients, readOnly, item,
+    this.designPicker.update({ editor, recipients, readOnly, item, inline: !this.popped,
+      hasWriting: holdsWriting(editor.draft) || attachments.length > 0,
       context: { title: messagePreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
         mentionPeople: this.callbacks.designMentionPeople?.(editor.context.topicId) ?? this.members(editor),
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });

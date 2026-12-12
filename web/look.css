@@ -206,7 +206,7 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   .message-card:not(.own-message, .agent-card, .person-card):hover {
     --muted: var(--stack-read-ink);
     --accent: #ececec;
-    background: var(--read-hover);
+    --message-card-surface: var(--read-hover);
   }
   .reading-pane:not(.agent-pane, .person-pane) { background: var(--panel); }
   .reading-pane .reader-end .end-step { color: var(--muted); }
@@ -565,7 +565,8 @@ dialog.composer-home{--mark:color-mix(in srgb,#e5ae34 46%,var(--panel))}
   border-radius: 4px !important;
   border-inline-start: 1px solid var(--line) !important;
   padding-inline-start: 10px !important;
-  background: transparent !important;
+  --message-card-surface: transparent !important;
+  background: var(--message-card-surface) !important;
 }
 
 :root[data-type=terminal] .message-card:has(> .stack-record-row):not(.lit, :focus-visible) {

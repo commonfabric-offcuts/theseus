@@ -157,6 +157,14 @@ words and quote positions.
 The pencil sheet remembers its design setting for named recipients, or for
 the topic's other human participants when nobody is named. A topic with no
 such participants has its own preference.
+In the topic feed, the Design control opens the preview and card grid below
+the writing. A draft begun in the feed starts with Design closed. A draft
+begun in the pencil sheet starts with the usual recipient preference. The
+draft keeps its Design setting and selection when it moves between the feed
+and sheet. Reloading keeps the saved draft’s starting placement. Clearing
+the writing lets the next draft start from either place. Use Send or ⌘↩ in
+the writing to publish from either place. A wide sheet displays the preview
+beside the writing.
 Replies, private messages and delegated writers cannot set a design.
 
 A direct `message.post` or the `submission.prepare` for a durable send can take

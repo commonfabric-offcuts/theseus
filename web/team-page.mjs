@@ -272,9 +272,9 @@ export class TeamPage {
 
   constructor({ host, workspace, member, read, reload, add, send, cards, current = () => true, doc = host.ownerDocument,
     backHost = host, color = defaultColor, agentColors = null, topicAgents = null, undoCurrent = current, createAgent = null,
-    shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null, removeAgentTopic = null }) {
+    shell = null, reloadAfterUpdate = null, personChoice = actorChoice, openAgentDay = null, changeAgentTopic = null }) {
     Object.assign(this, { host, workspace, member, read, reload, send, cards, current, doc, color, agentColors,
-      topicAgents, createAgent, shell, reloadAfterUpdate, personChoice, openAgentDay, removeAgentTopic });
+      topicAgents, createAgent, shell, reloadAfterUpdate, personChoice, openAgentDay, changeAgentTopic });
     this.back = topicAgents ? el(doc, 'button', 'team-back', topicAgents.backLabel ?? '‹ Feed') : el(doc, 'a', 'team-back', '← Outcome');
     if (topicAgents) {
       this.back.type = 'button';

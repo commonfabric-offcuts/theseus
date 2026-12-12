@@ -83,7 +83,7 @@ export class TeamInlineSetup {
         await this.editor.load();
         if (this.current() && this.editor.advanced) this.editor.advanced.append(this.connections());
       } else this.editorHost.append(this.readOnlyEditor(setup));
-      if (this.current() && this.page.removeAgentTopic) {
+      if (this.current() && this.page.changeAgentTopic) {
         const topics = this.button('Topics…', event => {
           if (this.current() && !this.writing && !this.editor?.saving)
             void this.page.cards.openTopics(this.actor, this.name, event.currentTarget, this.page);
