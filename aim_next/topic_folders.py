@@ -194,6 +194,21 @@ class TopicFolders:
         revision = int(db.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()[0])
         return self._folder_change(db, workspace, "placements", revision)
 
+    def _inherit_folder_home(self, db, actor, workspace, topic, source):
+        # The source has already passed message access checks. A new topic
+        # can only take a home in its own outcome.
+        home = db.execute(
+            "SELECT home.folder_id FROM messages m "
+            "JOIN topics parent ON parent.id=m.topic_id AND parent.workspace_id=? "
+            "JOIN folder_entries home ON home.topic_id=parent.id AND home.alias=0 "
+            "WHERE m.id=? AND EXISTS (SELECT 1 FROM actors WHERE id=? AND kind='agent')",
+            (workspace, source, actor)).fetchone()
+        if home is None:
+            return []
+        dest = home["folder_id"]
+        return self._write_folder_placements(db, workspace, dest, [
+            {"topic_id": topic, "before": {"home": None, "alias": False}, "after": {"home": dest, "alias": False}}])
+
     def _command_folder_place(self, db, actor, envelope):
         target, args = envelope["target"], envelope["args"]
         if (set(target) != {"workspace_id"} or set(args) != {"topic_ids", "dest", "mode"}
