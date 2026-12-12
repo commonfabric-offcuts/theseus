@@ -27,7 +27,7 @@ try {
 
   for (const [name, width, reducedMotion] of [
     ['cover-rest', 1280, 'reduce'], ['cover-ask', 1280, 'no-preference'],
-    ['cover-ask-phone', 390, 'reduce'], ['cover-keyboard', 1280, 'reduce'], ['inline', 1280, 'reduce'],
+    ['cover-ask-phone', 390, 'reduce'], ['cover-keyboard', 1280, 'reduce'], ['cover-selection', 1280, 'reduce'], ['inline', 1280, 'reduce'],
     ['inline-refresh', 1280, 'reduce'],
     ['reply', 1280, 'reduce'], ['window', 1280, 'reduce'], ['window-arrival', 1280, 'reduce'],
     ['for-you', 1280, 'reduce'], ['for-you-phone', 390, 'reduce'],
@@ -91,7 +91,8 @@ try {
     const sorted = await page.evaluate(ids => [...document.querySelectorAll('#messages > .reply-stack')]
       .map(node => node.dataset.stack).filter(id => ids.includes(id)), ids);
     const [above, target] = sorted;
-    const keyboard = name === 'cover-keyboard', rest = keyboard || name === 'cover-rest';
+    const keyboard = name === 'cover-keyboard', passage = name === 'cover-selection';
+    const rest = keyboard || passage || name === 'cover-rest';
     let field = area(target).locator(rest ? ':scope > .dossier-cover' : ':scope > .dossier-cover .cover-ask-field:enabled');
     let parent = above;
 
@@ -136,6 +137,13 @@ try {
         await page.mouse.move(point.x + 80, point.y + 80);
         await page.waitForTimeout(620);
       }
+      if (passage) await field.locator('.cover-stands').evaluate(words => {
+        const range = document.createRange();
+        range.selectNodeContents(words);
+        document.getSelection().removeAllRanges();
+        document.getSelection().addRange(range);
+        window.arrivalPassageTop = () => range.getBoundingClientRect().top;
+      });
     } else {
       const draft = 'I am still writing the question.\nThe next line stays here.';
       await field.fill(draft);
@@ -169,7 +177,7 @@ try {
 
     const measure = () => field.evaluate((node, selector) => {
       const bounds = node.getBoundingClientRect(), port = selector && node.closest(selector);
-      return { top: bounds.top, bottom: bounds.bottom, page: window.scrollY, port: port?.scrollTop ?? null,
+      return { top: window.arrivalPassageTop?.() ?? bounds.top, bottom: bounds.bottom, page: window.scrollY, port: port?.scrollTop ?? null,
         focus: document.activeElement === node, selection: [node.selectionStart, node.selectionEnd],
         fieldScroll: node.scrollTop, text: node.value ?? null, pill: document.querySelector('.new-above:not([hidden])')?.textContent ?? null };
     }, portSelector);
@@ -186,7 +194,8 @@ try {
       const frames = [], read = () => {
         // Sample the painted frame after ResizeObserver has delivered layout.
         window.arrivalAnchorSample = setTimeout(() => {
-          frames.push({ top: node.getBoundingClientRect().top, page: window.scrollY, fieldScroll: node.scrollTop });
+          frames.push({ top: window.arrivalPassageTop?.() ?? node.getBoundingClientRect().top,
+            page: window.scrollY, fieldScroll: node.scrollTop });
         }, 0);
         window.arrivalAnchorFrame = requestAnimationFrame(read);
       };
@@ -208,6 +217,11 @@ try {
       : floating ? panel.locator(`[data-floating-entry][data-id="${arrival}"]`)
         : page.locator(`#messages [data-id="${arrival}"]`);
     await entry.first().waitFor({ state: 'visible' });
+    if (passage) await field.locator('.cover-stands').evaluate(words => {
+      const space = document.createElement('div');
+      space.style.height = '70px';
+      words.before(space);
+    });
     if (caret) {
       run.arrivalMaxMove = await page.evaluate(before => {
         cancelAnimationFrame(window.arrivalAnchorFrame);

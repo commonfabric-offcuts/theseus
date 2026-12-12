@@ -95,7 +95,15 @@ export function captureInteraction(target) {
       const range = doc.createRange();
       range.setStart(selection.focusNode, selection.focusOffset);
       range.collapse(true);
-      return range.getClientRects()[0]?.top ?? bounds.top;
+      const caret = range.getClientRects()[0];
+      if (caret) return caret.top;
+      // A selection can end between elements, where a collapsed range has
+      // no rectangle. Use the visible selection at that end of the passage.
+      if (!selection.isCollapsed && selection.rangeCount) {
+        const passage = selection.getRangeAt(0), rects = passage.getClientRects();
+        const atStart = selection.focusNode === passage.startContainer && selection.focusOffset === passage.startOffset;
+        return rects[atStart ? 0 : rects.length - 1]?.top ?? bounds.top;
+      }
     }
     return bounds.top;
   };

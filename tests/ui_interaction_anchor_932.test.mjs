@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { holdInteraction, trackInteractionLayout } from '../web/interaction-anchor.mjs';
+import { captureInteraction, holdInteraction, trackInteractionLayout } from '../web/interaction-anchor.mjs';
 
 function scrollPort({ contentHeight, top, offset }) {
   const padding = new Map();
@@ -138,4 +138,18 @@ test('an edit and height change in the same layout still keep the focused field'
   assert.equal(card.value, 'Drafts');
   assert.equal(card.selectionEnd, 6);
   layout.stop();
+});
+
+test('a selection ending between elements holds its last visible fragment', () => {
+  const { port, card } = resizePort();
+  const words = {};
+  const selection = { anchorNode: words, anchorOffset: 0, focusNode: words, focusOffset: 2, rangeCount: 1,
+    getRangeAt: () => ({
+      startContainer: words, startOffset: 0, getClientRects: () => [{ top: 115 }, { top: 140 }],
+    }) };
+  port.ownerDocument.createRange = () => ({ setStart() {}, collapse() {}, getClientRects: () => [] });
+  card.contains = node => node === words;
+  assert.equal(captureInteraction({ node: card, selection }).top, 140);
+  [selection.anchorOffset, selection.focusOffset] = [2, 0];
+  assert.equal(captureInteraction({ node: card, selection }).top, 115);
 });
