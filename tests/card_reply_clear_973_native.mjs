@@ -180,6 +180,15 @@ try {
         divergence_reason: 'Separate source for the message window.' });
       const windowId = incoming.result.message_id;
       await page.reload();
+      const folded = page.locator('.for-you-window[data-folded="true"]');
+      const title = folded.locator('.floating-window-title');
+      await title.waitFor();
+      const { x, y, width, height } = await title.boundingBox();
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await page.mouse.down();
+      await page.mouse.move(x + width / 2, 14, { steps: 8 });
+      await page.mouse.up();
+      assert.ok((await folded.boundingBox()).y < 50, 'the For you window was moved to the top');
       const windowCard = page.locator(`#messages .message-card[data-id="${windowId}"]`);
       await windowCard.locator('.message-author').hover();
       await windowCard.getByRole('button', { name: 'Pop out message', exact: true }).click();
@@ -189,7 +198,11 @@ try {
       await windowField.fill('Writing in a message window.');
       await panel.getByRole('button', { name: 'Close and clear the reply' }).click();
       await windowField.waitFor({ state: 'hidden' });
-      await press(page.getByRole('button', { name: 'Undo', exact: true }));
+      const undoInWindow = page.getByRole('button', { name: 'Undo', exact: true });
+      await undoInWindow.waitFor();
+      const undoBox = await undoInWindow.boundingBox();
+      assert.ok(undoBox.y >= 0 && undoBox.y + undoBox.height <= 900, 'Undo remains on screen when For you moves');
+      await press(undoInWindow);
       await windowField.waitFor();
       assert.equal(await windowField.inputValue(), 'Writing in a message window.');
       await page.screenshot({ path: path.join(evidence, 'reply-restored-window.png') });

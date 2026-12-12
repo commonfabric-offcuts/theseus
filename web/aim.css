@@ -2177,7 +2177,8 @@ html[data-things-open] body>.message-menu-list{z-index:26}
   body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
   @supports (bottom:anchor(--for-you-folded top)) {
     body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray {
-      bottom:max(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem));
+      /* A folded window can be dragged to the top. Keep Undo in reach. */
+      bottom:clamp(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem), 25dvh);
     }
   }
 }
