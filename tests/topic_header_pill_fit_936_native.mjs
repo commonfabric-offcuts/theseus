@@ -14,7 +14,7 @@ const fixture = fixtureControl(child);
 const results = [];
 const widths = [1000, 1280, 1440, 1900];
 
-async function measure(page, count) {
+async function capture(page, count, path) {
   const bar = page.locator('.topic-header-bar:not([data-phone])');
   await page.waitForFunction(count => {
     const bar = document.querySelector('.topic-header-bar:not([data-phone])');
@@ -22,31 +22,48 @@ async function measure(page, count) {
     const hidden = bar?.querySelectorAll('.topic-header-folded-pills > .person-pill').length;
     return visible + hidden === count;
   }, count);
-  return bar.evaluate(async bar => {
+  await bar.evaluate(async bar => {
     await document.fonts.ready;
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const tabs = bar.querySelector('.topic-header-tabs').getBoundingClientRect();
-    const tray = bar.querySelector('.topic-header-roster').getBoundingClientRect();
+    const label = bar.querySelector('.topic-header-tabs > :last-child > span');
+    const tabs = bar.querySelector('.topic-header-tabs');
+    const tray = bar.querySelector('.topic-header-roster');
     const chips = bar.querySelector('#participants > .chips');
-    const row = [...chips.children];
-    const summary = chips.querySelector('.topic-header-more');
-    const folded = bar.querySelector('.topic-header-folded-pills');
-    const pillNames = nodes => [...nodes].map(pill => pill.querySelector('.pill-name')?.textContent.trim());
-    return {
-      width: innerWidth, type: document.documentElement.dataset.type ?? 'system',
-      visible: pillNames(chips.querySelectorAll(':scope > .person-pill')),
-      folded: pillNames(folded?.children ?? []),
-      more: summary ? Number(summary.textContent.match(/\+(\d+)/)?.[1]) : 0,
-      addLast: row.at(-1)?.matches('.add-chip'),
-      tabsRight: tabs.right,
-      trayLeft: tray.left,
-      firstLeft: row[0]?.getBoundingClientRect().left,
-      count: row.length,
-      lastMargins: row.map(node => getComputedStyle(node).marginInlineStart),
-      gap: getComputedStyle(chips).columnGap,
-      pageWidth: document.documentElement.scrollWidth,
+    const firstPill = chips.querySelector(':scope > .person-pill');
+    const frames = [];
+    let frame;
+    const record = () => {
+      frames.push({
+        labelRight: label.getBoundingClientRect().right,
+        tabsRight: tabs.getBoundingClientRect().right,
+        trayLeft: tray.getBoundingClientRect().left,
+        pillLeft: firstPill.getBoundingClientRect().left,
+      });
+      frame = requestAnimationFrame(record);
+    };
+    record();
+    window.finishTopicHeaderCapture = () => {
+      record();
+      cancelAnimationFrame(frame);
+      delete window.finishTopicHeaderCapture;
+      const row = [...chips.children];
+      const summary = chips.querySelector('.topic-header-more');
+      const folded = bar.querySelector('.topic-header-folded-pills');
+      const pillNames = nodes => [...nodes].map(pill => pill.querySelector('.pill-name')?.textContent.trim());
+      return {
+        width: innerWidth, type: document.documentElement.dataset.type ?? 'system',
+        visible: pillNames(chips.querySelectorAll(':scope > .person-pill')),
+        folded: pillNames(folded?.children ?? []),
+        more: summary ? Number(summary.textContent.match(/\+(\d+)/)?.[1]) : 0,
+        addLast: row.at(-1)?.matches('.add-chip'),
+        frames,
+        lastMargins: row.map(node => getComputedStyle(node).marginInlineStart),
+        pageWidth: document.documentElement.scrollWidth,
+      };
     };
   });
+  await page.screenshot({ path });
+  return page.evaluate(() => window.finishTopicHeaderCapture());
 }
 
 try {
@@ -63,10 +80,10 @@ try {
         await page.getByRole('button', { name: type, exact: true }).click();
         for (const width of widths) {
           await page.setViewportSize({ width, height: 860 });
-          const result = await measure(page, count);
+          const path = join(output, `fixed-${count}-${type.toLowerCase()}-${width}.png`);
+          const result = await capture(page, count, path);
           assert.equal(result.type, type.toLowerCase());
           results.push({ people: count, ...result });
-          await page.screenshot({ path: join(output, `${count}-${type.toLowerCase()}-${width}.png`) });
         }
       }
       const more = page.locator('.topic-header-bar .topic-header-more');
@@ -97,9 +114,15 @@ try {
 
 assert.equal(results.length, 4 * widths.length);
 for (const result of results) {
-  const { visible, folded, more, people, width, type, firstLeft, tabsRight } = result;
+  const { visible, folded, more, people, width, type, frames } = result;
   const label = `${people} people at ${width}px in ${type}`;
-  assert.ok(firstLeft - tabsRight >= 16, `${label}: first control is ${firstLeft - tabsRight}px past Agents`);
+  assert.ok(frames.length >= 3, `${label}: captured the rendered frames`);
+  for (const frame of frames) {
+    const { pillLeft, labelRight, tabsRight, trayLeft } = frame;
+    assert.ok(pillLeft - labelRight >= 16, `${label}: first pill is ${pillLeft - labelRight}px past the Agents label`);
+    assert.ok(pillLeft - tabsRight >= 16, `${label}: first pill is ${pillLeft - tabsRight}px past the tabs`);
+    assert.ok(pillLeft >= trayLeft, `${label}: first pill starts inside its tray`);
+  }
   assert.equal(visible.length + more, people, label);
   assert.equal(more, folded.length, label);
   assert.equal(new Set([...visible, ...folded]).size, people, label);
