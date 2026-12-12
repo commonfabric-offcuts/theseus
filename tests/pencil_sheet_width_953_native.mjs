@@ -31,13 +31,15 @@ try {
   assert.equal(member.status, 'committed');
   const coordinator = await command('workspace.coordinator_set', member.result.version, { actor_id: agent });
   assert.equal(coordinator.status, 'committed');
+  const { item_ids: [notebookPage] } = await control({ method: 'seed', memory_items: 1 });
 
-  for (const [engine, launcher, width] of [
+  for (const [engine, launcher, width, docked] of [
     ['chromium', chromium, 1280], ['chromium', chromium, 2000],
     ['webkit', webkit, 1280], ['webkit', webkit, 2000], ['webkit', webkit, 390],
+    ['chromium', chromium, 1280, true], ['webkit', webkit, 2000, true],
   ]) {
-    const key = `${engine}-${width}`;
-    if (only && !key.includes(only)) continue;
+    const key = `${engine}-${width}${docked ? '-dock' : ''}`;
+    if (only && key !== only) continue;
     const topic = 'pencil-width-' + key, phone = width === 390;
     await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Width workshop' }] });
     const browser = await launcher.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
@@ -67,11 +69,39 @@ try {
       });
     };
     try {
-      await page.goto(origin + '/?' + new URLSearchParams({ topic }));
+      const params = new URLSearchParams({ topic });
+      if (docked) params.set('page', notebookPage);
+      await page.goto(origin + '/?' + params);
       await page.locator('body[data-ready=true]').waitFor();
+      if (docked) await page.locator('body.notebook-docked #notebook-sheet-dialog[open]').waitFor();
       await press(open);
       const initial = await size();
       assert.equal(await design.getAttribute('aria-pressed'), 'false');
+      if (docked) {
+        const notebook = await page.locator('#notebook-sheet-dialog').boundingBox();
+        const rail = await page.locator('#rail').boundingBox();
+        assert.ok(initial.sheet.left >= rail.x + rail.width && initial.sheet.right <= notebook.x);
+        for (let toggle = 0; toggle < 2; toggle++) {
+          await press(design);
+          await panel.waitFor();
+          const designed = await size();
+          if (toggle === 0) await sheet.screenshot({ path: join(output, key + '-design.png') });
+          await press(design);
+          await panel.waitFor({ state: 'hidden' });
+          const plain = await size();
+          closeEnough(designed.sheet.width, plain.sheet.width, key + ' turning off Design');
+          closeEnough(initial.sheet.left, designed.sheet.left, key + ' Design keeps the feed-column position');
+          closeEnough(initial.sheet.right, designed.sheet.right, key + ' Design stays within the feed column');
+          closeEnough(initial.sheet.left, plain.sheet.left, key + ' restoring plain keeps the feed-column position');
+        }
+        await sheet.screenshot({ path: join(output, key + '-plain.png') });
+        await press(design);
+        await sheet.locator('#inline-design-mobile').waitFor();
+        await preview.waitFor({ state: 'hidden' });
+        assert.deepEqual(pageErrors, []);
+        console.log(key + ': Design stays inside the feed column through repeated toggles');
+        continue;
+      }
       let previous = initial;
       for (const mode of ['Note', 'Search', 'Conversation', 'Dossier']) {
         await press(tab(mode));

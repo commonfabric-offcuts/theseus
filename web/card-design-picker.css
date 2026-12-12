@@ -219,7 +219,7 @@
     gap: .8rem;
   }
 
-  #new-message-sheet[open]:has(> #inline-composer #inline-design[aria-pressed=true]:not([hidden])) {
+  #new-message-sheet[open][data-width-edges]:has(> .design-picker-beside:not([hidden])) {
     display: grid;
     grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
     align-items: start;

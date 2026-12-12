@@ -149,6 +149,7 @@ export class InlineComposer {
     if (callbacks.designAuthor) this.designPicker = new CardDesignPicker({
       toggle: this.$('design'), panel: this.$('design-options'), mobile: this.$('design-mobile'),
       preview: document.querySelector('#inline-design-preview'),
+      sheet: this.sheet,
     });
     this.useLayout(callbacks.instanceId);
     this.syncWidthPlacement = this.sheet ? composerWidth(this.sheet, () => this.layout) : null;
