@@ -731,7 +731,8 @@ def current_legacy_rows(path):
                   "attachment_removals", "attachment_sources", "resource_tags", "agent_prompt_versions", "retirements",
                   "agent_role_versions", "delegation_grants", "person_passkeys",
                   "person_setup_links", "person_sessions", "person_challenges", "message_exchanges",
-                  "health_post_answers", "message_emoji_reactions", "message_designs"):
+                  "health_post_answers", "message_emoji_reactions", "message_designs",
+                  "topic_folders", "folder_entries"):
         assert rows.pop(table) == [], "no post-48 act in this fixture: " + table
     assert rows.pop("message_links") == [], "the old messages in these fixtures share no indexed links"
     with sqlite3.connect(str(path)) as db:
@@ -789,11 +790,14 @@ def tools_taken(upgraded):
     return upgraded
 
 
-def fresh_schema(directory):
+def fresh_schema(directory, *, version=None):
     fresh = Path(directory) / "fresh"
     fresh.mkdir(exist_ok=True)
-    fixtures.initialize(fresh / "fresh.sqlite3", "fresh", [{"id": "owner"}], authority_path=fresh.resolve() / "control" / "a.json")
-    return schema(fresh / "fresh.sqlite3")
+    path = fresh / "fresh.sqlite3"
+    result = fixtures.initialize(path, "fresh", [{"id": "owner"}], authority_path=fresh.resolve() / "control" / "a.json")
+    if version is not None:
+        migrate(path, "fresh", result["binding"], version)
+    return schema(path)
 
 
 # Release 19 stores schema 17; release 20 takes it to SCHEMA_VERSION through
