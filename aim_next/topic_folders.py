@@ -44,6 +44,80 @@ class TopicFolders:
             raise Refusal("FOLDER_NOT_FOUND", "No such folder in this outcome")
         return row
 
+    def _folder_tree(self, db, workspace_id, available):
+        # Take one level at a time so the cap never leaves a child without its parent.
+        folders = []
+        room = min(available, LIMITS["summary_utf8_bytes"]) - 2  # JSON array brackets.
+        limit = LIMITS["folder_tree_rows"]
+        query = ("SELECT id,parent_id,name,position,revision FROM topic_folders WHERE workspace_id=? "
+                 "AND parent_id %s ORDER BY parent_id,position,id LIMIT ?")
+        rows = db.execute(query % "IS NULL", (workspace_id, limit + 1)).fetchall()
+        while rows:
+            parents = []
+            for row in rows:
+                folder = dict(row)
+                room -= len(_json(folder).encode("utf-8")) + bool(folders)
+                if len(folders) == limit or room < 0:
+                    return {"folders": folders, "folders_truncated": True}
+                parents.append(folder["id"])
+                folders.append(folder)
+            rows = db.execute(query % "IN (SELECT value FROM json_each(?))",
+                              (workspace_id, _json(parents), limit - len(folders) + 1)).fetchall()
+        return {"folders": folders, "folders_truncated": False}
+
+    def _add_topic_placements(self, db, workspace_id, items):
+        placements = {item["id"]: {"home": None, "aliases": []} for item in items}
+        if not placements:
+            return
+        for entry in db.execute(
+                "SELECT e.topic_id,e.folder_id,e.alias FROM folder_entries e "
+                "JOIN topic_folders f ON f.id=e.folder_id AND f.workspace_id=? "
+                "WHERE e.topic_id IN (SELECT value FROM json_each(?)) ORDER BY e.topic_id,e.folder_id",
+                (workspace_id, _json(list(placements)))):
+            placement = placements[entry["topic_id"]]
+            if entry["alias"]:
+                placement["aliases"].append(entry["folder_id"])
+            else:
+                placement["home"] = entry["folder_id"]
+        for item in items:
+            item.update(placements[item["id"]])
+
+    def _folder_counts(self, db, workspace_id, unread, waits):
+        # Membership was checked for the whole requested page. Match the
+        # outline's tree row limit before looking up any placements.
+        limit = LIMITS["folder_tree_rows"]
+        parents = dict(db.execute("SELECT id,parent_id FROM topic_folders WHERE workspace_id=? LIMIT ?",
+                                  (workspace_id, limit + 1)))
+        if len(parents) > limit:
+            return None
+        result = {}
+        if not parents or not (unread or waits):
+            return result
+        reached = {}
+        for topic, folder in db.execute(
+                "SELECT t.id,e.folder_id FROM json_each(?) counted "
+                "CROSS JOIN topics t ON t.id=counted.value "
+                "CROSS JOIN folder_entries e ON e.topic_id=t.id "
+                "WHERE t.workspace_id=? AND t.kind='topic' AND t.archived=0 AND t.state<>'done'",
+                (_json(list(unread.keys() | waits.keys())), workspace_id)):
+            folders = reached.setdefault(topic, set())
+            while folder in parents and folder not in folders:
+                folders.add(folder)
+                folder = parents[folder]
+        for topic, folders in reached.items():
+            new, addressed = unread.get(topic, (0, 0))
+            wait = waits.get(topic)
+            for folder in folders:
+                total = result.setdefault(folder, {
+                    "unread": 0, "addressed": 0, "wait_counts": {"questions": 0, "to_accept": 0},
+                })
+                total["unread"] += new
+                total["addressed"] += addressed
+                if wait:
+                    total["wait_counts"]["questions"] += wait["questions"]
+                    total["wait_counts"]["to_accept"] += wait["to_accept"]
+        return result
+
     def _folder_depth(self, db, workspace_id, folder_id):
         seen = set()
         while folder_id is not None:

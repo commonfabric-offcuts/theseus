@@ -11,7 +11,7 @@ import uuid
 from typing import Any
 
 
-from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -105,7 +105,8 @@ from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
-SCHEMA_VERSION = "100"
+from .knowledge import KNOWLEDGE_UP
+SCHEMA_VERSION = "101"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -205,7 +206,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
-                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA):
+                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -925,8 +926,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
-    def _workspace_wait_counts(self, db, actor, workspace_id):
-        by_topic = self._reader_wait_counts(db, actor, workspace_id=workspace_id)
+    @staticmethod
+    def _sum_wait_counts(by_topic):
         return {kind: sum(counts[kind] for counts in by_topic.values()) for kind in ("questions", "to_accept")}
 
     def _view_workspaces(self, db, actor, args):
@@ -976,7 +977,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
+                    "wait_counts": self._sum_wait_counts(self._reader_wait_counts(db, actor, workspace_id=row["id"])),
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -986,6 +987,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
     def _view_workspace_counts(self, db, actor, args):
         """Count/light refresh for already loaded outline rows; no list traversal."""
         ids = args.get("workspace_ids")
+        include_folders = args.get("folder_counts", False)
+        if not isinstance(include_folders, bool):
+            raise Refusal("INVALID_ARGUMENT", "Folder counts is true or false")
         if not isinstance(ids, list) or not 1 <= len(ids) <= LIMITS["page_max"]:
             raise Refusal("INVALID_ARGUMENT", "Name one bounded page of outcome IDs")
         for ident in ids:
@@ -1006,18 +1010,45 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             total = totals.setdefault(workspace_id, [0, 0])
             total[0] += unread
             total[1] += addressed
+        topic_counts = {}
+        if include_folders:
+            for topic, (unread, addressed, workspace) in counts.items():
+                topic_counts.setdefault(workspace, {})[topic] = (unread, addressed)
+        topic_waits = {}
         items = []
         for row in rows:
-            unread, addressed = totals.get(row["id"], (0, 0))
-            items.append({"id": row["id"], "unread": unread, "addressed": addressed,
-                          "build": self._build_counts(counts, self._open_build_topics(db, row["id"])),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                          "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
+            workspace = row["id"]
+            unread, addressed = totals.get(workspace, (0, 0))
+            waits = self._reader_wait_counts(db, actor, workspace_id=workspace)
+            if include_folders:
+                topic_waits[workspace] = waits
+            items.append({"id": workspace, "unread": unread, "addressed": addressed,
+                          "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
+                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
+                          "wait_counts": self._sum_wait_counts(waits),
                           "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])})
         answer = {"instance_id": self.instance_id, "items": items}
-        if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
+        if room < 0:
             raise Refusal("VIEW_TOO_LARGE", "The named counts cannot fit in one bounded response")
+        # The added field shares the response's braces and adds one comma.
+        room -= len(',"folder_counts":{}')
+        if include_folders and room >= 0:
+            folder_counts = {}
+            answer["folder_counts"] = folder_counts
+            for workspace in ids:
+                rollup = self._folder_counts(db, workspace, topic_counts.get(workspace, {}), topic_waits[workspace])
+                if rollup is None:
+                    continue
+                # Count this key's UTF-8 bytes and the comma after a previous key.
+                encoded_size = len(_json({workspace: rollup}).encode("utf-8")) - 2 + bool(folder_counts)
+                if encoded_size > room:
+                    # Preserve complete maps for the leading outcomes and all
+                    # ordinary counts. A smaller batch can read the rest.
+                    break
+                folder_counts[workspace] = rollup
+                room -= encoded_size
         return answer
 
     def _view_actors(self, db, actor, args):
@@ -1188,12 +1219,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         # respects the usual byte bound when previews are unusually large.
         return _bounded_page({"instance_id": self.instance_id}, topics, len(topics), first_pages, "topic_id")
 
-    def _view_workspace_topics(self, db, actor, args):
+    def _view_workspace_topics(self, db, actor, args, *, move_context=None):
         """One page of an outcome's topics, newest stable position first (docs/topic-list.md).
 
-        Three lists, each from one index: the topics that are neither done nor
-        archived (the default), the done ones (done: true), and the archived ones
-        (archived: true), done or not, the done ones after the rest."""
+        Flat, root and folder scopes each have open, done and archived lists.
+        The archived list carries both states, the done ones after the rest."""
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         limit = args.get("limit", LIMITS["page_default"])
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= LIMITS["page_max"]:
@@ -1205,8 +1235,28 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             raise Refusal("INVALID_ARGUMENT", "Archived topics are listed together, done or not; ask for archived alone")
         if build is not None and (archived or done):
             raise Refusal("INVALID_ARGUMENT", "Build topics are listed apart only among the open topics; a done or archived one is in its own list")
+        workspace_id = workspace["id"]
+        root = args.get("scope") == "root"
+        in_folder = "folder_id" in args
+        if ("scope" in args and not root) or (root and in_folder):
+            raise Refusal("INVALID_ARGUMENT", 'Use scope "root" or a folder_id to scope the list')
+        if build and (root or in_folder):
+            raise Refusal("INVALID_ARGUMENT", "The Build list uses the flat scope")
+        source = "topics t INDEXED BY workspace_topic_order"
+        place = "t.workspace_id=?"
+        scope_values = (workspace_id,)
+        homes = ""
+        if in_folder:
+            folder_id = self._folder(db, workspace_id, args["folder_id"])["id"]
+            # Start from this folder's entries, even when the outcome has many topics.
+            source = "folder_entries e CROSS JOIN topics t ON t.id=e.topic_id"
+            place += " AND e.folder_id=?"
+            scope_values += (folder_id,)
+            homes = " AND e.alias=0"
+        elif root:
+            place += " AND NOT EXISTS (SELECT 1 FROM folder_entries h WHERE h.topic_id=t.id AND h.alias=0)"
         # The outcome's Build topics (item 297): build true lists only them among the open topics, build false the rest.
-        builds = self._build_topics(db, workspace["id"])
+        builds = self._build_topics(db, workspace_id)
         apart = "" if build is None else " AND t.id %sIN (SELECT value FROM json_each(?))" % ("" if build else "NOT ")
         # An empty cursor, as for the other lists, is the start.
         after = order_position(args["cursor"]) if args.get("cursor", "") != "" else None
@@ -1215,18 +1265,25 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             if after is not None and flag < after[0]:
                 continue
             keyset = after is not None and flag == after[0]
-            # latest_seq is the sequence of the topic's newest message, read through its one-row summary.
-            rows += db.execute("SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t INDEXED BY workspace_topic_order " + _TOPIC_SUMMARY +
-                               "WHERE t.workspace_id=? AND t.archived=? AND (t.state='done')=?" + (
-                                   # The open list leaves out the conversation, which has its own row; it is
-                                   # never Done or archived unless its outcome is reached, and then it is listed there.
-                                   " AND t.kind='topic'" if not archived and not flag else "") + apart + (" AND (t.list_position,t.id)<(?,?)" if keyset else "") +
-                               " ORDER BY t.list_position DESC,t.id DESC LIMIT ?",
-                               (workspace["id"], int(archived), flag) + ((json.dumps(sorted(builds)),) if apart else ()) + (after[1:] if keyset else ())
-                               + (limit + 1 - len(rows),)).fetchall()
+            where = " WHERE " + place + " AND t.archived=? AND (t.state='done')=?"
+            # The open list leaves out the Conversation, which has its own row.
+            where += " AND t.kind='topic'" if not archived and not flag else homes
+            where += apart + (" AND (t.list_position,t.id)<(?,?)" if keyset else "")
+            order = " ORDER BY t.list_position DESC,t.id DESC"
+            values = (scope_values + (int(archived), flag) + ((json.dumps(sorted(builds)),) if apart else ()) +
+                      (after[1:] if keyset else ()) + (limit + 1 - len(rows),))
+            select = "SELECT t.*,s.message_count,m.seq AS latest_seq FROM "
+            if in_folder:
+                # Order and cap the folder's topic keys before reading their summary rows.
+                page = "(SELECT t.id FROM " + source + where + order + " LIMIT ?) page"
+                query = select + page + " CROSS JOIN topics t ON t.id=page.id " + _TOPIC_SUMMARY + order
+            else:
+                query = (select + source + " " + _TOPIC_SUMMARY + where +
+                         " ORDER BY t.list_position DESC,t.id DESC LIMIT ?")
+            rows += db.execute(query, values).fetchall()
             if len(rows) > limit:
                 break
-        first_ordinary = build is False and after is None
+        first_ordinary = build is False and after is None and not in_folder
         conversation = db.execute(
             "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
             "WHERE t.workspace_id=? AND t.kind='conversation'", (workspace["id"],)).fetchone() if first_ordinary else None
@@ -1236,11 +1293,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         items = self._topic_items(db, actor, page_rows, builds)
         conversation_item = items.pop() if conversation is not None else None
         last = items[-1] if items else None
-        # How many topics the folded lists hold, each counted in its own stretch of the index.
-        groups = {"done": db.execute("SELECT count(*) FROM topics INDEXED BY workspace_topic_order WHERE workspace_id=? AND archived=0 AND (state='done')=1",
-                                     (workspace["id"],)).fetchone()[0],
-                  "archived": db.execute("SELECT count(*) FROM topics INDEXED BY workspace_topic_order WHERE workspace_id=? AND archived=1",
-                                         (workspace["id"],)).fetchone()[0]}
+        if in_folder:
+            # Count both groups on one pass through the folder's home entries.
+            groups = dict(db.execute(
+                "SELECT count(*) FILTER (WHERE t.archived=0 AND t.state='done') AS done,"
+                " count(*) FILTER (WHERE t.archived=1) AS archived FROM " + source +
+                " WHERE " + place + homes, scope_values).fetchone())
+        else:
+            count = "SELECT count(*) FROM " + source + " WHERE " + place
+            groups = {"done": db.execute(count + " AND t.archived=0 AND (t.state='done')=1", scope_values).fetchone()[0],
+                      "archived": db.execute(count + " AND t.archived=1", scope_values).fetchone()[0]}
         answer = {"instance_id": self.instance_id, "items": items, "groups": groups,
                   "next_cursor": order_cursor(last["state"] == "done", last["list_position"], last["id"]) if len(rows) > limit else None,
                   # The person's own order of this outcome's topics, on every page (outline_order.py).
@@ -1258,7 +1320,51 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "SELECT t.*,s.message_count,m.seq AS latest_seq FROM topics t " + _TOPIC_SUMMARY +
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
+        self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
+        if move_context is not None:
+            answer.update(move_context)
+        first_root = root and after is None
+        # Leave space for the root tree envelope even if no folder rows fit.
+        room = HOSTED_JSON_FRAME_BYTES - len('{"result":}') - (64 if first_root else 0)
+        available = self._fit_topic_page(answer, room)
+        if first_root:
+            answer.update(self._folder_tree(db, workspace_id, available))
         return answer
+
+    def _fit_topic_page(self, answer, room):
+        """Keep the title and ordering readable when new placement metadata fills a broker frame."""
+        available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
+        if available >= 0:
+            return available
+        original_items, original_cursor = answer["items"], answer["next_cursor"]
+        items = answer["items"] = list(original_items)
+        while available < 0 and len(items) > 1:
+            available += len(_json(message_edit.plain(items.pop())).encode("utf-8")) + 1  # The row and its comma.
+            last = items[-1]
+            cursor = order_cursor(last["state"] == "done", last["list_position"], last["id"])
+            available += len(_json(answer["next_cursor"]).encode("utf-8")) - len(_json(cursor).encode("utf-8"))
+            answer["next_cursor"] = cursor
+        if available < 0 and items:
+            item = items[0] = dict(items[0])
+            if item["aliases"]:
+                aliases = item["aliases"] = list(item["aliases"])
+                item["aliases_truncated"] = True
+                available -= len(',"aliases_truncated":true')
+                while available < 0 and aliases:
+                    available += len(_json(aliases.pop()).encode("utf-8")) + bool(aliases)
+            if available < 0:
+                for field in ("home", "aliases", "aliases_truncated"):
+                    item.pop(field, None)
+                available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
+        if available < 0:
+            # A new cursor can be longer than the row it displaced. In that
+            # case preserve the original page and cursor without placements.
+            answer.update(items=original_items, next_cursor=original_cursor)
+            for item in original_items + answer.get("building", []):
+                item.pop("home")
+                item.pop("aliases")
+            available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
+        return available
 
     def _topic_items(self, db, actor, rows, builds):
         """A topic list's items as every list gives them: each with the reader's unread count, where it stands, its work

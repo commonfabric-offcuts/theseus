@@ -134,7 +134,7 @@ said, and for a reader outside a person's whisper that reopened the topic
 
 ## `workspace_topics`
 
-- `args`: `{workspace_id, cursor, limit, archived, done, build}`. `archived`
+- `args`: `{workspace_id, cursor, limit, archived, done, build, scope, folder_id}`. `archived`
   and `done` are optional booleans, default false, and may not both be true.
 - With neither, it lists the outcome's topics that are neither done nor
   archived. With `done: true`, the done ones that are not archived. With
@@ -179,22 +179,71 @@ said, and for a reader outside a person's whisper that reopened the topic
   started in it. Each such change moves the topic's version, with a change in
   its own feed, so a page reading the topic reads it again and the outline and
   the right rail move it at once.
+- The default is the flat outcome list, including filed topics. Use
+  `scope: "root"` for topics with no home folder, or `folder_id` for one
+  folder in the outcome. These two arguments are mutually exclusive.
+  `build: true` is for the flat Build rail. The first open root page with
+  `build: false` can carry the Conversation row, just like the flat page.
+  A folder page has no Conversation row.
+- The first page of a root read also carries `folders`, up to 500 rows
+  with `id`, `parent_id`, `name`, `position`, and `revision`. Parents come
+  before their children, and siblings are ordered by position and ID.
+  JSON escaping counts toward the tree’s Core summary byte limit and the
+  space left in the hosted response envelope.
+  When either cap leaves folders out, `folders_truncated` is true. A client
+  opening an incomplete tree can still show all topics through the flat
+  list. An unknown folder ID and a folder in another outcome both return
+  `FOLDER_NOT_FOUND` after checking outcome access.
+- Each topic item carries `home`, its folder ID or null, and `aliases`,
+  the other folder IDs where the topic is placed, ordered by ID. A folder's
+  open list includes homes and aliases. Done and Archived list and count its
+  home topics only. The root's Done and Archived counts include unfiled
+  topics only. Closing, archiving or reopening a topic leaves its
+  placements in place. The existing personal outline order accompanies
+  every scope.
 - Each list is ordered by immutable `list_position`, newest first, and then by topic id,
   descending, so topics with the same position keep one order.
 - `next_cursor` is the position of the page's last topic, written
   `DONE:LIST_POSITION:ID` (`DONE` is 1 for a done topic); pass it back as
   `cursor` for the next page; an empty cursor is the start. Any other cursor
   is refused (`INVALID_ARGUMENT`).
+  A page can be shorter than its requested limit when its complete topic
+  rows, placements included, approach the hosted response byte budget.
+  Use its cursor to continue from the last returned topic. If one row's
+  aliases alone keep it from fitting, the row keeps its title and home,
+  carries a prefix of the aliases in ID order, and sets
+  `aliases_truncated: true`. If even that metadata cannot fit, the row
+  omits the placement fields together. Missing fields mean the placements
+  were unavailable on this page. An empty alias list without a truncation
+  flag means no aliases. The topic still appears in each alias folder.
   Activity changes between pages never move a topic across the cursor.
   A new topic appears before the cursor and is read on the next reload.
 - Every page carries `groups: {done, archived}`, how many topics the done list
   and the archived list hold, so a client can say "Done (3)" without reading
   them.
-- Each page is read from one index on (outcome, archived, done, list
-  position, id), so its cost follows the page, not the outcome's history. Each
-  count is read from its own stretch of that index, index entries only and no
-  topic rows, so it costs one entry per done or archived topic: it grows with
-  how many topics the outcome has done or archived, and every page carries it.
+- The flat list uses the index on (outcome, archived, done, list position,
+  id), including its two group counts. The root list filters that index
+  through the unique home index. A folder list reads that folder's entries
+  and orders them by the same topic key. Placement metadata is looked up in
+  one batch for the returned topics. Opening a topic adds no folder reads.
+
+### Folder counts in the rail
+
+`workspace_counts` accepts `folder_counts: true` alongside the existing
+`workspace_ids`. The same response also carries a `folder_counts` map keyed
+by outcome ID. Each value maps folder IDs to
+`{unread, addressed, wait_counts: {questions, to_accept}}`. Absent folder
+IDs within a map have zero counts. Outcomes above the folder tree row limit
+are absent. Complete maps are admitted in request order until the summary byte
+budget is full. Callers can request absent maps again in a smaller batch.
+Every outcome keeps its ordinary counts, including when the response has
+too little space for the added field.
+
+Each folder totals its subtree's open topics, including homes and aliases.
+A topic counts once per folder even when it appears several times in the
+subtree. Done and archived topics keep their placement and contribute to
+their own lists through `workspace_topics`. The rollup uses the existing
+per-topic counts and looks up current placements in the same read.
 
 ## In the web app
 

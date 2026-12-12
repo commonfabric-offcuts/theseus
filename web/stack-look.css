@@ -564,7 +564,7 @@
 .stack-edit-marker:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 @media(width <= 520px){.stack-edit-marker .stack-edit-marker-sent{display:none}}
 @media(hover:hover){.stack-edit-marker:hover{border-color:var(--muted)}}
-:is(.stack-unread-disclosure,.stack-record-toggle,.stack-cover-changes)[aria-expanded=true]::before{transform:rotate(45deg)}
+:is(.stack-record-toggle,.stack-cover-changes)[aria-expanded=true]::before{transform:rotate(45deg)}
 .stack-record-toggle{width:100%;height:2.75rem;margin-bottom:0}
 .stack-record-label:not([hidden]){flex:none}
 .stack-record-label:not([hidden])+.stack-record-preview{margin-inline-start:.6rem}

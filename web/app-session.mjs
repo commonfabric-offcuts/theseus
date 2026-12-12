@@ -1,6 +1,6 @@
 import { isBusy, repeatBusyRead, unconfirmed } from './api.mjs';
 import { timingCall } from './action-timing.mjs';
-import { Editor, editorKey, restoreEditor, holdsWriting, noWriting } from './editor.mjs';
+import { Editor, editorKey, restoreEditor, holdsWriting, noWriting, WRITING_FIELDS } from './editor.mjs';
 import { dossierImage, dossierOccupied, dossierWriting } from './dossier-writing.mjs';
 import { EditorSession, RuntimeAuthority } from './session.mjs';
 import { RecoveryCleanup, eligible, foregroundRead } from './cleanup.mjs';
@@ -171,6 +171,129 @@ export class EditorRegistry {
       p.hidden = true; return true;
     } catch (error) { throw this.closeRefusal(error); }
     finally { p.closing = false; this.activity(); }
+  }
+
+  async clearCardReply(p, { current = () => true } = {}) {
+    const editor = p?.editors.reply;
+    if (p?.surface !== 'card' || !this.isCurrent(p, editor) || !current()) return null;
+    const session = this.sessionFor(editor), uploads = session.uploads;
+    const hasUnsettledSend = () => session.sends.size || editor.submissions.some(item => !item.detached && item.status === 'preparing') ||
+      this.doubt(editor).label;
+    const canSave = () => !editor.conflict && !editor.authorityRecovery && !editor.unavailable && !this.peopleSignedOut;
+    const cycle = editor.clientCycleId;
+    const valid = () => session.registered() && editor.clientCycleId === cycle;
+    const canClear = () => current() && valid() && !this.current && !this.pendingOpen && !hasUnsettledSend();
+    const checkSavedDraft = () => {
+      if (!canSave() || editor.adopting || editor.uploadOpaque)
+        throw Error('Reply not cleared. Review the saved draft before trying again.');
+    };
+    if (!canClear()) return null;
+    checkSavedDraft();
+    p.closing = true; this.activity();
+    const clear = () => {
+      if (!canClear()) return null;
+      checkSavedDraft();
+      return this.clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend });
+    };
+    try { return await (uploads ? uploads.settleForReplyClear(clear) : clear()); }
+    finally { p.closing = false; this.activity(); }
+  }
+
+  async clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend }) {
+    const { editor, uploads } = session;
+    const replyFields = ['reply_to', 'exchange_id'];
+    let images = [], original, replyEdit, clearedVersion;
+    let available = true;
+    const write = async (writing, selected, stillCurrent = valid) => {
+      let applied = false;
+      const apply = () => {
+        if (!stillCurrent()) return;
+        if (!selected) {
+          // Earlier attachment actions can be queued in the same journal.
+          // Capture the draft they left in the transaction that parks it.
+          images = currentImages(editor);
+          if (!holdsWriting(editor.draft) && editor.draft.intent == null && editor.draft.whisper == null && !images.length) return;
+          original = copy(Object.fromEntries([...WRITING_FIELDS, ...replyFields]
+            .filter(field => Object.hasOwn(editor.draft, field)).map(field => [field, editor.draft[field]])));
+          replyEdit = editor.replyEdit;
+          if (images.length) session.replyClearUndo = (session.replyClearUndo ?? 0) + 1;
+        }
+        for (const image of images) {
+          image.selected = selected;
+          if (selected) delete image.discarded; else image.discarded = true;
+          image.version++;
+        }
+        // Apply the source-author offer on the next new reply, after this
+        // explicit replacement of the draft.
+        const offered = editor.offered;
+        editor.offered = [];
+        for (const field of replyFields) {
+          delete editor.draft[field];
+          if (Object.hasOwn(writing, field)) editor.draft[field] = writing[field];
+        }
+        editor.edit(writing);
+        editor.offered = offered;
+        editor.replyEdit = selected ? replyEdit : null;
+        if (selected) editor.restoredVersion = editor.localVersion;
+        else clearedVersion = editor.localVersion;
+        applied = true;
+      };
+      if (selected ? images.length : editor.uploadState) await uploads.transition(apply);
+      else {
+        apply();
+        if (applied) await this.persistLocal(editor);
+      }
+      return applied;
+    };
+    const expire = async () => {
+      if (!available) return;
+      available = false;
+      if (!images.length) return;
+      session.replyClearUndo--;
+      if (!session.registered()) return;
+      for (const image of images) {
+        if (image.selected) continue;
+        await uploads.running.get(image.selection_id);
+        if (image.selected || !session.registered()) continue;
+        uploads.memory.delete(image.selection_id);
+        await uploads.discard(image.selection_id);
+      }
+      this.cleanup.request(session);
+    };
+    const applyClear = async () => {
+      try {
+        if (!await write(noWriting(), false, canClear)) return false;
+        await this.flush(editor);
+        if (!valid() || editor.ackVersion < clearedVersion) throw Error('The cleared reply could not be saved.');
+      } catch (error) {
+        // A refused or uncertain clear leaves the writing available. A
+        // later edit or a new draft slot still owns its own writing.
+        try {
+          if (clearedVersion !== undefined) await write(original, true, () => valid() && editor.localVersion === clearedVersion);
+        } finally { await expire(); }
+        throw Error('Reply not cleared. Your writing is kept.', { cause: error });
+      }
+      return true;
+    };
+    const restore = async () => {
+      const unchanged = () => available && valid() && editor.localVersion === clearedVersion && !hasUnsettledSend() && canSave();
+      if (p.closing || editor.imageReservation || editor.imageBusy || editor.adopting || editor.uploadOpaque ||
+          uploads?.running.size || uploads?.adding.size || !unchanged()) return false;
+      p.closing = true; this.activity();
+      try {
+        const end = original.body.length;
+        if (!await write({ ...original, caret: { start: end, end } }, true, unchanged)) return false;
+        // A verified save lets a subsequent reload reopen the restored reply.
+        // On interruption the local copy and the save's normal status remain.
+        await this.flush(editor).catch(error => { editor.journalError = error.message; });
+        if (editor.dirty && canSave()) this.schedule(editor);
+        return true;
+      } finally { p.closing = false; this.activity(); await expire(); }
+    };
+
+    if (await applyClear()) return { restore, expire };
+    await expire();
+    return null;
   }
 
   async refreshCard(p, read, current = () => true) {

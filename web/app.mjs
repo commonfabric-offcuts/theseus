@@ -4731,6 +4731,17 @@ function openTopicPillMenu(name) {
     items.push({ label: `Ask ${label}…`, glyph: 'waits', act: address('ask') },
       { label: `Whisper ${label}…`, glyph: 'lock', act: address('whisper') });
   }
+  if (id !== bootstrap.actor) {
+    const own = defaultColor(id, person.kind);
+    items.push({ swatches: {
+      palette: () => colors.loaded ? colors.palette : null,
+      chosen: () => colors.chosen(id),
+      own, resetLabel: own === null ? 'No color' : `Default (${own})`,
+      load: () => colors.load('foreground'),
+      choose: color => current() && colors.choose(id, color),
+      listen: paint => colors.listen(paint),
+    } });
+  }
   if (agent && !person.seat_ended) {
     if (!visiting && name.dataset.agentWaiting) {
       items.push({ label: `Go to its question for you (${name.dataset.agentWaiting})`, glyph: 'waits',

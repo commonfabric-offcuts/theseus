@@ -4086,7 +4086,7 @@ test('B3 More keeps one cover sheet per dossier with no duplicate pills through 
 const unreadDisclosureOf = stack => stack.children.find(node => node.classList.contains('stack-replies'))
   ?.children.find(node => node.classList.contains('stack-unread-disclosure'));
 
-test('folded, a stack gathered under a first message not loaded shows its head\'s words, unread or read; a first message heading its stack folds to its tab and unread replies wait for disclosure', async () => {
+test('folded, a stack gathered under a first message not loaded shows its head\'s words, unread or read; a first message heading its stack folds to its tab and unread replies show in place', async () => {
   const { f } = await readingPage();
   const views = new TopicViews({ instanceId: 'fixture', topicId: 't1', paint: kind => f.paintViews(kind), invalidate() {} });
   f.inject({ api: f.api, bootstrap: f.bootstrap, registry: f.registry, reader: f.reader, inline: f.owners().inline, topic: f.topic, views, freshness: f.fresh });
@@ -4104,12 +4104,8 @@ test('folded, a stack gathered under a first message not loaded shows its head\'
   assert.deepEqual([look('m2'), look('m20'), look('m40')], [['m2', 'folded', 'true'], ['m20', 'folded', 'true'], ['m40', 'folded', 'false']],
     'folded, each gathered stack shows its head\'s card whole, unread or read; the stack headed by its own first message shows its tab alone');
   const gatheredReplies = () => [2, 3, 4, 5].map(seq => entryIn(f, 'm' + seq).hidden);
-  assert.deepEqual(gatheredReplies(), [false, true, true, false], 'the loaded head and latest reply show');
-  const newReplies = unreadDisclosureOf(section('m2'));
-  assert.equal(newReplies.textContent, '3 new');
-  newReplies.onclick();
-  await settle();
-  assert.deepEqual(gatheredReplies(), [false, false, false, false], 'the disclosure adds the other unread replies');
+  assert.deepEqual(gatheredReplies(), [false, false, false, false], 'the loaded head and each unread reply show');
+  assert.equal(unreadDisclosureOf(section('m2')), undefined);
   // A press on the head's words does what it does on any card (opens the Reader), as it did on that reply's own card
   // before 550; a press on its tab opens the dossier. The negative: a head folded to its tab opens the dossier wherever
   // it is pressed.
@@ -5225,15 +5221,12 @@ test('on the conversation page More messages brings a stack\'s first message: th
   assert.equal(current.painted.about.get('m1').item.id, 'm1');
 });
 
-test('on the conversation page a folded context reply is never reported read after disclosure', async () => {
+test('on the conversation page a folded context reply is never reported read while its child shows', async () => {
   const list = conversationMessages();
   list.find(message => message.id === 'm5').unread = true;
   const { f, stackOf } = await conversationPage(list, { waits: ASKED, folded: ['m1'] });
-  assert.equal(entryIn(f, 'm2').hidden, true);
-  const disclosure = unreadDisclosureOf(stackOf('m1'));
-  assert.equal(disclosure.textContent, '1 new');
-  disclosure.onclick();
-  await settle();
+  assert.equal(unreadDisclosureOf(stackOf('m1')), undefined);
+  assert.equal(entryIn(f, 'm5').hidden, false);
   const ranges = () => f.calls.filter(c => c.kind === 'topic.read_through').map(c => [c.envelope.args.from_seq, c.envelope.args.seq]);
   // On screen, as a browser sees it: every entry shown, and none folded away.
   const [observer] = f.observers;
