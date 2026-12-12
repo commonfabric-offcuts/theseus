@@ -154,8 +154,10 @@ It leaves the words, attachments, links and recipients in their own records.
 The author can design a public opening with or without addressees. Designed
 text and headings hide resolved @names while the message keeps the submitted
 words and quote positions.
-Fresh drafts start with Design off in the feed and the pencil sheet. Press
-✦ Design to turn it on or off. Changes to mentions leave that switch as chosen.
+Fresh drafts start with Design off in the feed and the pencil sheet. In the
+feed, the ✦ button is beside Send on desktop and beside + on a phone. Its
+accessible name is “Design this message.” The pencil sheet shows the labelled
+✦ Design switch. Changes to mentions leave the switch as chosen.
 The draft keeps its Design switch and selected design between the feed and
 sheet and when saved writing is reopened. Clearing the writing and images
 resets Design to off. When Design is on, the feed shows the preview and grid
