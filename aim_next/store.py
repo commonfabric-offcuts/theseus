@@ -1247,7 +1247,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 page = "(SELECT t.id FROM " + source + where + order + " LIMIT ?) page"
                 query = select + page + " CROSS JOIN topics t ON t.id=page.id " + _TOPIC_SUMMARY + order
             else:
-                query = select + source + " " + _TOPIC_SUMMARY + where + order + " LIMIT ?"
+                query = (select + source + " " + _TOPIC_SUMMARY + where +
+                         " ORDER BY t.list_position DESC,t.id DESC LIMIT ?")
             rows += db.execute(query, values).fetchall()
             if len(rows) > limit:
                 break
