@@ -68,7 +68,8 @@ try {
             return { max: getComputedStyle(node).maxHeight, previewMax: getComputedStyle(preview).maxHeight,
               height: node.clientHeight, overflow: node.scrollHeight - node.clientHeight, endpoint: node.dataset.dossierEnd ?? null };
           });
-          const retryEnd = async message => {
+          const showAll = message => card(message).getByRole('button', { name: 'Show all', exact: true });
+          const retryEnd = async (message, fromMenu) => {
             const sourceOfEnd = request => request.url().endsWith('/api/view') &&
               request.postDataJSON()?.args?.source_ref?.id === message;
             const failedRead = page.waitForEvent('requestfailed', sourceOfEnd);
@@ -76,11 +77,12 @@ try {
             await failedRead;
             await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
             assert.equal(await card(message).getAttribute('data-whole'), null, `${id}: the end still shows its excerpt`);
-            assert.equal(await card(message).getByRole('button', { name: 'Show all', exact: true }).count(), 0, id);
-            await menu(message);
+            await showAll(message).waitFor();
+            if (fromMenu) await menu(message);
             const foregroundRead = page.waitForRequest(request =>
               sourceOfEnd(request) && request.headers()['x-aim-read-class'] === 'foreground');
-            await option.click();
+            const action = fromMenu ? option : showAll(message);
+            await (phone ? action.tap() : action.click());
             await foregroundRead;
           };
           await header(first).waitFor();
@@ -89,9 +91,10 @@ try {
           const pending = await geometry(first);
           assert.equal(pending.endpoint, 'true', id);
           assert.equal(pending.previewMax, 'none', `${id}: the end has no excerpt height cap`);
-          assert.equal(await option.count(), 0, `${id}: the end offers no expansion while its source loads`);
+          await option.waitFor();
+          await showAll(first).waitFor();
           await page.keyboard.press('Escape');
-          await retryEnd(first);
+          await retryEnd(first, true);
 
           // A foreground reply can dock while the last card's background source waits.
           const lastWords = words(last), atStart = { position: { x: 18, y: 8 } };
@@ -112,14 +115,14 @@ try {
             const full = await geometry(message);
             assert.deepEqual([full.endpoint, full.max, full.previewMax], ['true', 'none', 'none'], id);
             assert.ok(full.overflow <= 1, `${id}: the ${label.toLowerCase()} card has no internal scroll`);
+            await showAll(message).waitFor({ state: 'hidden' });
           }
           assert.equal((await geometry(last)).previewMax, 'none', `${id}: composing keeps the end whole`);
           await reply.press('Escape');
           await reply.waitFor({ state: 'hidden' });
 
           assert.equal((await geometry(middle)).endpoint, null);
-          const showAll = card(middle).getByRole('button', { name: 'Show all', exact: true });
-          await (phone ? showAll.tap() : showAll.click());
+          await (phone ? showAll(middle).tap() : showAll(middle).click());
           await words(middle).getByText('Middle paragraph 74 for the workshop.', { exact: true }).waitFor();
           assert.ok((await geometry(middle)).overflow <= 1, id);
 

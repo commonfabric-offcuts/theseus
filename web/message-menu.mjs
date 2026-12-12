@@ -655,10 +655,7 @@ export class MessageMenu {
     if (reply !== line.lastElementChild) line.append(reply);
   }
   cardToolState(card, item) {
-    const dossier = card.closest('.reply-stack');
-    const end = card.dataset.dossierEnd === 'true' ||
-      (dossier && (dossier.dataset.dossier === item.id || dossier.dataset.seq === card.dataset.seq));
-    const full = !end && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
+    const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {

@@ -116,19 +116,25 @@ test('dossier ends load whole words and return the previous end to its kept cap'
   assert.equal(held.length, 2);
 });
 
-test('a dossier end has no expansion choice while it waits for its source', async () => {
-  const end = fixture(), middle = fixture();
+test('Show all on a pending dossier end joins its source read and keeps its cap', async () => {
+  const end = fixture(), reads = [];
   let finish;
-  const scroll = new CardScroll({ read: () => new Promise(resolve => { finish = resolve; }) });
+  const scroll = new CardScroll({ read: (id, lane) => {
+    reads.push([id, lane]);
+    return new Promise(resolve => { finish = resolve; });
+  } });
   scroll.dossierEnds(new Map([[end.card, end.item]]));
   await new Promise(setImmediate);
   assert.equal(end.card.dataset.whole, undefined);
-  assert.equal(scroll.clipped(end.card, end.item), false);
-  assert.equal(scroll.clipped(middle.card, middle.item), true);
-  scroll.dossierEnds(new Map());
   assert.equal(scroll.clipped(end.card, end.item), true);
+
+  const shown = scroll.showFull(end.card, end.item);
   finish(source);
-  await new Promise(setImmediate);
+  assert.equal(await shown, true);
+  assert.deepEqual(reads, [['m', 'background']]);
+  assert.equal(scroll.clipped(end.card, end.item), false);
+  assert.equal(end.card.dataset.full, undefined);
+  assert.equal(end.card.style.maxHeight, '150px');
 });
 
 test('a visible dossier end offers a foreground retry after a failed source read and redraw', async () => {
@@ -141,7 +147,7 @@ test('a visible dossier end offers a foreground retry after a failed source read
   } });
   scroll.dossierEnds(new Map([[card, item]]));
   await new Promise(setImmediate);
-  assert.equal(scroll.clipped(card, item), false, 'the pending read owns the excerpt');
+  assert.equal(scroll.clipped(card, item), true, 'the pending read leaves Show all available');
   unavailable(busy());
   await new Promise(setImmediate);
   const redrawn = { ...item };

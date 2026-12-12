@@ -2683,10 +2683,10 @@ function paintStack(section, stack, byId, context) {
   Object.assign(section.dataset, { seq: String(stack.newest), fold: level, headOpen: String(whole || record === true), placed: String(stack.placed !== null),
     single: String(single), dossier: stack.dossier, empty: String(Boolean(state.only && ![stack.head, ...stack.replies].some(state.only))),
     renaming: String(state.renaming === stack.id), covered: String(Boolean(p.cover)) });
-  const endpoint = single || drawnOpen || record === true;
-  const first = endpoint && headVisible && stack.id === rootId ? stack.id : '';
-  const newestReply = endpoint && (stack.head.seq === stack.newest && stack.id !== rootId && headVisible
-    ? stack.head : stack.replies.find(item => item.seq === stack.newest));
+  const first = (single || drawnOpen || record === true) && headVisible && stack.id === rootId ? stack.id : '';
+  // The newest reply can stay visible when the rest of the dossier is folded.
+  const newestReply = stack.head.seq === stack.newest && stack.id !== rootId && headVisible
+    ? stack.head : stack.replies.find(item => item.seq === stack.newest);
   const latest = newestReply?.id ?? '';
   section.dataset.fullFirst = first;
   section.dataset.fullLatest = latest;

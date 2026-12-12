@@ -204,16 +204,19 @@ export class CardScroll {
   clipped(card, item) {
     const preview = card?.querySelector(':scope > .message-preview');
     if (card?.dataset.dossierEnd === 'true') {
-      return Boolean(this.ends.get(card)?.retry && item?.preview &&
-        preview?.getBoundingClientRect().height && card.dataset.whole !== 'shown');
+      return Boolean(item?.preview && preview?.getBoundingClientRect().height && card.dataset.whole !== 'shown');
     }
     return Boolean(preview?.getBoundingClientRect().height && card.dataset.full !== 'shown' &&
       ((item?.preview && card.dataset.whole !== 'shown') || clipsVertically(card) || clipsVertically(preview)));
   }
   async showFull(card, item, current = () => true) {
     if (!card || !item) return false;
-    // Retrying an end card fills its source while keeping the cap it needs as a middle card.
-    if (item.preview && this.ends.get(card)?.retry) return this.inWindow(card, item, current);
+    // An end card can read whole without losing the cap it needs as a middle card.
+    if (item.preview && this.ends.has(card) && card.dataset.whole !== 'shown') {
+      if (await this.inWindow(card, item, current)) return true;
+      // Its automatic read may have finished while the explicit action waited.
+      return card.isConnected && current() && card.dataset.whole === 'shown' && this.revisions.get(item.id) === revisionOf(item);
+    }
     // Keep the excerpt and the action available if the source cannot load.
     const body = item.preview ? await this.whole(item.id, 'foreground') : item.body;
     if (!card.isConnected || !current()) return false;

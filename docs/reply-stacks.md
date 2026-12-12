@@ -1030,14 +1030,13 @@ that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
 no reading height cap. A long end card reads its full source when it comes
-into view. A middle card still offers Show full message when its words are
-cut short. If the source read fails, Show full message in ⋯ retries in place.
-If a new reply takes the latest slot, the former latest card
+into view. This includes the newest reply if it stays visible in a folded
+dossier. When a new reply takes the latest slot, the former latest card
 returns to its usual reading height.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,
-with the first and last messages of a dossier exempt. Show all opens the
+including an end card while it still shows an excerpt. Show all opens the
 whole message in place, as ⋯'s Show full message does. On desktop, Pop out
 shares the pill with Show all when both are available. The pill comes before
 the round Reply button in the tab order. Use Fold or Unfold in ⋯, the
