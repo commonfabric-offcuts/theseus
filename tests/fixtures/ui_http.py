@@ -634,7 +634,7 @@ def main():
                         "reader-tab-boundary": (b"if (target.closest?.('#reader-cover')) {", b"if (false) {"),
                         "reader-source-entry": (b"if (event.shiftKey && target === this.sourceBody) {", b"if (false) {"),
                         "lost-pending": (b"const pending = refresh?.state === 'pending';", b"const pending = false;"),
-                        "visible-text": (b"status.textContent = local.error;", b"status.textContent = local.error || (pending ? 'Awaiting new cover' : 'Requesting update');"),
+                        "visible-text": (b"const statusText = inWindow && error ? `Couldn't ask for an update: ${error}` : error;", b"const statusText = error || (pending ? 'Awaiting new cover' : 'Requesting update');"),
                         "keyboard-target": (b"control.className = 'cover-refresh-glyph';", b"control.tabIndex=-1; control.className = 'cover-refresh-glyph';"),
                         "small-target": (b"control.className = 'cover-refresh-glyph';", b"control.style.cssText='width:1px;min-height:1px;height:1px;padding:0'; control.className = 'cover-refresh-glyph';"),
                     }

@@ -2,6 +2,7 @@ import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
+import { holdInteraction, watchReadingIntent } from './interaction-anchor.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -55,6 +56,7 @@ export class MessageWindows {
       more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
+    watchReadingIntent(this.doc);
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(DESKTOP);
     this.windows = new Map();
@@ -324,7 +326,6 @@ export class MessageWindows {
     this.readSizes?.disconnect();
     for (const index of this.windows.values()) {
       if (index.remote) this.cross?.closed(index);
-      this.win.clearTimeout(index.updateTimer);
       index.record?.finish?.();
       this.clearHeader(index);
       index.panel.remove();
@@ -421,8 +422,7 @@ export class MessageWindows {
       this.coverTearouts.set(id, dossier);
     }
     const { actions, footer } = index;
-    index.update = element(this.doc, 'button', 'message-window-update');
-    actions.prepend(index.update, this.moreButton(id, index));
+    actions.prepend(this.moreButton(id, index));
     const history = element(this.doc, 'button', 'message-window-history', 'Earlier replies');
     const { footerActions, thumbs } = this.replyActions(id);
     footer.append(history, footerActions);
@@ -555,14 +555,16 @@ export class MessageWindows {
       header.append(legacy);
     }
     header.append(controls);
+    const updateStatus = element(doc, 'div', 'message-window-update-status');
+    updateStatus.setAttribute('role', 'status');
     const body = element(doc, 'div', 'message-window-body');
     body.id = 'message-window-' + key;
     const footer = element(doc, 'footer', 'message-window-footer');
     const resize = element(doc, 'div', 'message-window-resize');
     resize.setAttribute('aria-hidden', 'true');
-    panel.append(header, body, footer, resize);
+    panel.append(header, updateStatus, body, footer, resize);
     title.setAttribute('aria-controls', body.id);
-    const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, body, footer, foldCue, foldPill,
+    const index = { id, key, dossier, cover, panel, header, legacyWriter, controls, title, byline, preview, fresh, actions, updateStatus, body, footer, foldCue, foldPill,
       width: saved?.width ?? 400, minWidth: this.minimumWidth(),
       height: Number.isFinite(saved?.height) && saved.height > 0 ? Math.max(MIN_RESIZE_HEIGHT, saved.height) : null,
       seen: Date.now(), folded: Boolean(saved?.folded),
@@ -821,9 +823,12 @@ export class MessageWindows {
     this.paintDossierNewest(index, latest);
     const refreshKey = JSON.stringify([cover.root_id, cover.revision, cover.refresh_revision]);
     if (index.refreshKey !== refreshKey) {
-      index.refresh?.remove();
-      index.refresh = this.coverUpdate(cover);
-      if (index.refresh) index.actions.prepend(index.refresh);
+      const previous = index.refresh;
+      index.refresh = this.coverUpdate(cover, previous, index.updateStatus);
+      if (index.refresh !== previous) {
+        previous?.remove();
+        if (index.refresh) index.actions.prepend(index.refresh);
+      }
       index.refreshKey = refreshKey;
     }
     if (index.refresh) index.refresh.hidden = index.folded;
@@ -1049,7 +1054,6 @@ export class MessageWindows {
     this.windows.delete(id);
     if (index.remote) this.cross?.closed(index);
     index.record?.finish?.();
-    this.win.clearTimeout(index.updateTimer);
     this.closeAgentCard?.(index.panel);
     this.clearStarredFold?.(index.panel);
     this.clearHeader(index);
@@ -1125,6 +1129,16 @@ export class MessageWindows {
     if (!target?.isConnected || !target.getClientRects().length) return null;
     revealSelection(target, { scroller: index.body, margin: 0 });
     return target;
+  }
+
+  holdReadingPlace() {
+    const held = [];
+    for (const index of this.windows.values()) {
+      if (index.folded) continue;
+      const restore = holdInteraction(index.body);
+      if (restore) held.push(restore);
+    }
+    return held.length ? () => held.forEach(restore => restore()) : null;
   }
 
   sync(arrivals = null) {
@@ -1442,20 +1456,15 @@ export class MessageWindows {
   }
 
   paintUpdate(index, item) {
-    const update = this.update(item);
-    if (index.updateUntil !== update?.until) {
-      this.win.clearTimeout(index.updateTimer);
-      index.updateUntil = update?.until;
-      if (update?.until > Date.now()) index.updateTimer = this.win.setTimeout(() => this.paintUpdates(), update.until - Date.now() + 1);
+    const previous = index.update;
+    const update = this.update(item, previous, index.updateStatus);
+    if (previous !== update) {
+      previous?.remove();
+      if (update) index.actions.prepend(update);
+      else index.updateStatus.textContent = '';
+      index.update = update;
     }
-    index.update.hidden = !update || index.folded;
-    if (update) {
-      index.update.textContent = update.words || '↻';
-      index.update.title = update.label;
-      index.update.setAttribute('aria-label', update.label);
-      index.update.disabled = Boolean(update.disabled);
-      index.update.onclick = () => update.act?.();
-    }
+    if (update) update.hidden = index.folded;
   }
 
   minimumWidth() {

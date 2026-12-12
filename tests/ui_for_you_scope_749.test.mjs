@@ -110,7 +110,7 @@ test('the phone sheet keeps its retained reply visible when its outcome has no w
     loaded: true,
     cursor: null,
     doc: { activeElement: null },
-    list: { children: [element] },
+    list: { children: [element], firstElementChild: element },
     showsRow: () => true,
     onDesktopOutcome: () => false,
     isPoppedOut: () => false,
