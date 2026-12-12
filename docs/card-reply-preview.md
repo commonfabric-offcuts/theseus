@@ -10,8 +10,10 @@ The card remains in its dossier and the page keeps its reading position.
 The reply's title names its dossier or topic. × clears the card reply's
 saved text, images, quotes, and addressing before returning to the card.
 The Undo button remains available for six seconds. It restores the exact
-writing to the same editor and puts the caret at the end. A later edit keeps
-its place. Escape and outside close keep writing. A send still pending or in
+writing to the same editor and puts the caret at the end. Closing during an
+upload interrupts the attempt and keeps its device copy available to Undo.
+If the upload's result is unknown, the restored image offers Check confirmation.
+A later edit keeps its place. Escape and outside close keep writing. A send still pending or in
 doubt keeps its writing and notice even when × closes the editor.
 Sending uses the existing submission path. The full
 Reader remains available through a card click, quoted passage, dossier Reply,

@@ -131,6 +131,34 @@ test('capture owns one byte row; typing and caret persistence carry no Blob byte
   assert.equal([...f.rows.values()].filter(r => r.kind === 'upload-bytes-v1').length, 1);
 });
 
+test('973 cancelling a queued reply image keeps its bytes and leaves the other upload slot alone', { timeout: 5000 }, async t => {
+  const f = await fixture(t), earlier = deferred();
+  f.registry.uploadTail = earlier.promise;
+  const id = await f.u.add(f.image, { start: false });
+  const upload = f.u.retry(id);
+  let deadline;
+  try {
+    for (let turn = 0; turn < 100 && f.registry.uploadTail === earlier.promise; turn++)
+      await new Promise(resolve => setTimeout(resolve, 10));
+    const queue = f.registry.uploadTail;
+    assert.notEqual(queue, earlier.promise, 'the reply image reached the publication queue');
+    await Promise.race([
+      f.u.settleForReplyClear(),
+      new Promise((_, reject) => { deadline = setTimeout(() => reject(Error('Clear waited for a different reply upload')), 1000); }),
+    ]);
+    await upload;
+    assert.equal(f.registry.uploadTail, queue, 'cancelling a queued image keeps the existing transport order');
+    assert.deepEqual(await (await f.u.preview(id)).arrayBuffer(), await f.image.arrayBuffer());
+    earlier.resolve();
+    await queue;
+    assert.equal(f.calls.filter(call => call.url === '/api/media/upload').length, 0);
+  } finally {
+    clearTimeout(deadline);
+    earlier.resolve();
+    await upload;
+  }
+});
+
 test('every-put instrument rejects bytes hidden in metadata, independent of sibling count', () => {
   const row = { snapshot: { nested: { memory: new Blob(['wrong place']) } } };
   assert.equal(countBlobs(row), 11);

@@ -179,21 +179,33 @@ export class EditorRegistry {
     const session = this.sessionFor(editor), uploads = session.uploads;
     const hasUnsettledSend = () => session.sends.size || editor.submissions.some(item => !item.detached && item.status === 'preparing') ||
       this.doubt(editor).label;
-    const imagesBusy = () => editor.imageReservation || editor.imageBusy || editor.adopting || editor.uploadOpaque ||
-      uploads?.running.size || uploads?.adding.size;
     const canSave = () => !editor.conflict && !editor.authorityRecovery && !editor.unavailable && !this.peopleSignedOut;
-    if (hasUnsettledSend()) return null;
-    if (imagesBusy()) throw Error('Finish checking or removing the image before clearing this reply.');
-    if (!canSave()) throw Error('Reply not cleared. Review the saved draft before trying again.');
+    const cycle = editor.clientCycleId;
+    const valid = () => session.registered() && editor.clientCycleId === cycle;
+    const canClear = () => current() && valid() && !this.current && !this.pendingOpen && !hasUnsettledSend();
+    const checkSavedDraft = () => {
+      if (!canSave() || editor.adopting || editor.uploadOpaque)
+        throw Error('Reply not cleared. Review the saved draft before trying again.');
+    };
+    if (!canClear()) return null;
+    checkSavedDraft();
+    p.closing = true; this.activity();
+    try {
+      await uploads?.settleForReplyClear();
+      if (!canClear()) return null;
+      checkSavedDraft();
+      return await this.clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend });
+    } finally { p.closing = false; this.activity(); }
+  }
 
+  async clearReplyWriting(p, session, { canClear, valid, canSave, hasUnsettledSend }) {
+    const { editor, uploads } = session;
     const images = currentImages(editor);
     if (!holdsWriting(editor.draft) && editor.draft.intent == null && editor.draft.whisper == null && !images.length) return null;
     const replyFields = ['reply_to', 'exchange_id'];
     const original = copy(Object.fromEntries([...WRITING_FIELDS, ...replyFields]
       .filter(field => Object.hasOwn(editor.draft, field)).map(field => [field, editor.draft[field]])));
     const replyEdit = editor.replyEdit;
-    const cycle = editor.clientCycleId;
-    const valid = () => session.registered() && editor.clientCycleId === cycle;
     let clearedVersion;
     let available = true;
     const write = async (writing, selected, stillCurrent = valid) => {
@@ -244,7 +256,7 @@ export class EditorRegistry {
     };
     const applyClear = async () => {
       try {
-        if (!await write(noWriting(), false, () => current() && valid() && !this.current && !this.pendingOpen)) return false;
+        if (!await write(noWriting(), false, canClear)) return false;
         await this.flush(editor);
         if (!valid() || editor.ackVersion < clearedVersion) throw Error('The cleared reply could not be saved.');
       } catch (error) {
@@ -259,7 +271,8 @@ export class EditorRegistry {
     };
     const restore = async () => {
       const unchanged = () => available && valid() && editor.localVersion === clearedVersion && !hasUnsettledSend() && canSave();
-      if (p.closing || imagesBusy() || !unchanged()) return false;
+      if (p.closing || editor.imageReservation || editor.imageBusy || editor.adopting || editor.uploadOpaque ||
+          uploads?.running.size || uploads?.adding.size || !unchanged()) return false;
       p.closing = true; this.activity();
       try {
         const end = original.body.length;
@@ -272,13 +285,10 @@ export class EditorRegistry {
       } finally { p.closing = false; this.activity(); await expire(); }
     };
 
-    p.closing = true; this.activity();
     if (images.length) session.replyClearUndo = (session.replyClearUndo ?? 0) + 1;
-    try {
-      if (await applyClear()) return { restore, expire };
-      await expire();
-      return null;
-    } finally { p.closing = false; this.activity(); }
+    if (await applyClear()) return { restore, expire };
+    await expire();
+    return null;
   }
 
   async refreshCard(p, read, current = () => true) {

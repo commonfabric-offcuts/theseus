@@ -137,6 +137,42 @@ try {
     await replyAt(page, id);
     await field.waitFor();
     assert.equal(await field.inputValue(), exact);
+    const pendingName = `973-pending-${width}.png`;
+    let holdUpload;
+    const paused = new Promise(resolve => { holdUpload = resolve; });
+    await page.route('**/api/media/upload', route => { holdUpload(route); }, { times: 1 });
+    await press(page.locator(`[id="reply-${id}-plus-button"]`));
+    const pickPending = page.waitForEvent('filechooser');
+    await press(page.locator(`[id="reply-${id}-choose-image"]`));
+    await (await pickPending).setFiles({ name: pendingName, mimeType: 'image/png', buffer: png });
+    const uploadRoute = await paused;
+    const originalUpload = JSON.parse(uploadRoute.request().headers()['x-aim-command']);
+    const pendingImage = root.locator('.image-choice').filter({ hasText: pendingName });
+    await pendingImage.waitFor();
+    try {
+      await press(close);
+      await undo.waitFor();
+      assert.equal(await field.isVisible(), false, '× closes during an active attachment upload');
+      assert.deepEqual((await read()).attachments, []);
+    } finally { await uploadRoute.abort().catch(() => {}); }
+    await press(undo);
+    await field.waitFor();
+    assert.equal(await field.inputValue(), exact);
+    await pendingImage.waitFor();
+    const imageOptions = pendingImage.locator('.image-open');
+    if (width < 760) await imageOptions.tap({ position: { x: 22, y: 33 } });
+    else await imageOptions.click();
+    await press(pendingImage.getByRole('button', { name: 'Check confirmation', exact: true }));
+    const [retryRequest] = await Promise.all([
+      page.waitForRequest(req => req.url().endsWith('/api/media/upload')),
+      press(pendingImage.getByRole('button', { name: /^(Continue|Retry) upload$/ })),
+    ]);
+    const retriedUpload = JSON.parse(retryRequest.headers()['x-aim-command']);
+    assert.deepEqual(retriedUpload, originalUpload, 'Undo keeps the exact image operation and its bytes');
+    await pendingImage.filter({ hasText: 'Ready' }).waitFor();
+    for (let n = 0; n < 100 && (await read()).attachments.length !== 2; n++)
+      await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal((await read()).attachments.length, 2, 'the resumed selection reaches the restored draft');
     await press(close);
     await undo.waitFor();
     assert.deepEqual((await read()).attachments, []);
@@ -218,7 +254,7 @@ try {
       await page.screenshot({ path: path.join(evidence, 'reply-restored-window.png') });
     }
     assert.deepEqual(errors, []);
-    results.push({ width, quoteRestored: true, imageRestored: true, reopenStaysEmpty: true, doubtRetained: true });
+    results.push({ width, quoteRestored: true, imageRestored: true, interruptedUploadRestored: true, reopenStaysEmpty: true, doubtRetained: true });
     await context.close();
   }
 } catch (error) {
