@@ -1773,7 +1773,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-body :is(.message-card>.message-author.message-window-header,
   .dossier-cover>.cover-header:has(.message-window-header)){
   position:fixed;inset:0 0 auto;z-index:2;block-size:var(--message-window-band-height);
-  padding:.45rem .65rem;background:inherit;box-sizing:border-box
+  padding:.45rem .65rem;background-color:inherit;box-sizing:border-box
 }
 .message-window-body>.dossier-cover>.cover-header:has(.message-window-header){border-block-end:0}
 .message-window[data-window-scrolled]>.message-window-body
@@ -1852,6 +1852,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   --message-window-gap:.45rem;
   display:flex;flex-direction:column;gap:var(--message-window-gap);overflow-wrap:anywhere;background:#080909
 }
+/* Keep the reply's reveal gap available even at the end of the scroll. */
+.message-window-body:has(.card-reply-composer:not([hidden])){padding-block-end:12px}
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
 .message-window-origin{
   padding:.45rem .65rem;color:#afbdba;font-size:.82rem;overflow-wrap:anywhere

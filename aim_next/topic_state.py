@@ -180,8 +180,10 @@ class TopicState:
                 "state": topic["state"], "note": topic["state_note"], "waiting_on": old_waiting})
         args = envelope.get("args", {})
         self._conversation_update_refused(topic, args)
-        if not args or not set(args) <= {"title", "archived", "state", "note", "waiting_on", "keep_note"}:
+        if not args or not set(args) <= {"title", "archived", "state", "note", "waiting_on", "keep_note", "no_tldr"}:
             raise Refusal("INVALID_ARGUMENT", "A topic update changes its title, whether it is archived, its state, note or who it waits on")
+        if "no_tldr" in args and not args.keys() & {"state", "note", "waiting_on"}:
+            raise Refusal("INVALID_ARGUMENT", "A TL;DR exception accompanies the words or state of a topic wait")
         keep = "keep_note" in args
         if keep and (args["keep_note"] is not True or "note" in args or "state" not in args):
             raise Refusal("INVALID_ARGUMENT", "keep_note is true, with a state and without a note")
@@ -201,6 +203,7 @@ class TopicState:
         topic_id = topic["id"]
         old_waiting = [row[0] for row in db.execute("SELECT actor_id FROM topic_waiting WHERE topic_id=? AND said=1 ORDER BY actor_id", (topic_id,))]
         affected, resolved = [], []
+        warnings, exception = [], None
         version = None
         keep = "keep_note" in args
         if "title" in args:
@@ -252,7 +255,10 @@ class TopicState:
                     if question is not None:
                         owner_signal.bind_wait_source(db, topic_id, recipient, question, generated=False, by=actor)
                     else:
-                        sent, changes = self._publish_wait_question(db, topic_id, actor, recipient, operation_id, note)
+                        sent, changes = self._publish_wait_question(
+                            db, topic_id, actor, recipient, operation_id, note, no_tldr=args.get("no_tldr"))
+                        warnings.extend(sent.get("warnings", ()))
+                        exception = sent.get("no_tldr", exception)
                         version = sent["topic"]["version"]
                         affected.extend(changes)
         else:
@@ -276,13 +282,19 @@ class TopicState:
             wait_source = next(iter(wait_sources.values()))
         if wait_source:
             result["wait_message_id"] = wait_source["message_id"]
+        if warnings:
+            result["warnings"] = warnings
+        if exception is not None:
+            result["no_tldr"] = exception
         return result, [{"kind": "topic", "id": topic["id"], "version": version}] + [
             change for change in affected if change["kind"] != "topic"]
 
-    def _publish_wait_question(self, db, topic_id, actor, recipient, operation_id, note):
+    def _publish_wait_question(self, db, topic_id, actor, recipient, operation_id, note, *, no_tldr=None):
         """Give a new explicit wait its own answerable source in the same commit."""
         body = note.strip() or "Please reply with what this topic needs to move forward."
         snapshot = {"body": body, "attachments": [], "quotes": [], "intent": "ask", "addressees": [recipient]}
+        if no_tldr is not None:
+            snapshot["no_tldr"] = no_tldr
         if self._actor_kind(db, actor) == "agent":
             snapshot["ask_wait"] = {"root_id": None, "cover_revision": 0,
                                     "questions": [{"actor_id": recipient, "text": body[:300],

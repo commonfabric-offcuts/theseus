@@ -554,6 +554,20 @@ export class TeamAgentDay {
     }
   }
 
+  removeJoinedTopic(topicId) {
+    const group = this.topicGroups.find(group => group.name === 'joined');
+    // A read started before the removal must not put its old membership back.
+    this.revision = (this.revision ?? 0) + 1;
+    group.request++;
+    group.loading = group.refresh = false;
+    group.snapshot = null;
+    group.notice.textContent = '';
+    if (group.extra.some(item => item.topic_id === topicId)) group.more = Math.max(0, group.more - 1);
+    group.first = group.first.filter(item => item.topic_id !== topicId);
+    group.extra = group.extra.filter(item => item.topic_id !== topicId);
+    this.paintTopicGroup(group);
+  }
+
   paintOutgoing(waits) {
     const rows = waits.map(wait => {
       const row = element(this.doc, 'li');
