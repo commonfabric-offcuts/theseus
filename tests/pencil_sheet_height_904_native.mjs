@@ -148,6 +148,15 @@ try {
   await open();
   near((await box()).height, 600, 'reopening after reload restores the device height');
   await taller.waitFor({ state: 'hidden' });
+  const panel = await box(sheet.locator('#inline-composer'));
+  const grip = await box(edge);
+  near(grip.x + grip.width / 2, panel.x + panel.width / 2, 'the grip centers on the Dossier writing panel');
+  near(grip.width, panel.width, 'the resize target spans the writing panel');
+  const beside = await box(sheet.locator('#inline-design-preview'));
+  const hover = { x: beside.x + beside.width / 2, y: beside.y + 4 };
+  await page.mouse.move(hover.x, hover.y);
+  const cursor = await page.evaluate(({ x, y }) => getComputedStyle(document.elementFromPoint(x, y)).cursor, hover);
+  assert.notEqual(cursor, 'ns-resize', 'the top edge of the preview does not offer height resize');
   await edge.hover();
   await page.screenshot({ path: out + '/height-grip.png' });
   await edge.dblclick();
