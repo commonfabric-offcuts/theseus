@@ -105,10 +105,11 @@ export class CardScroll {
     win.addEventListener('wheel', rest, { passive: true });
     doc.addEventListener('scroll', rest, { passive: true, capture: true });
     doc.addEventListener('focusin', event => {
-      if (!event.target.matches(':focus-visible')) return;
+      const cover = coverOf(event.target);
+      if ((!cover && !pointerCover && !box) || !event.target?.matches?.(':focus-visible')) return;
       pointerCover = null;
       cancelRest();
-      activate(coverOf(event.target));
+      activate(cover);
     });
     doc.addEventListener('focusout', event => {
       if (box && box === coverOf(event.target) && !box.contains(event.relatedTarget)) activate(null);
