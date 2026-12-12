@@ -142,7 +142,10 @@ test('871 CSS confines New message to the docked feed column and gives Notebook 
   const css=readFileSync(new URL('../web/aim.css',import.meta.url),'utf8');
   assert.ok(/dialog\.notebook-sheet-dialog\.notebook-docked\[open\]/.test(css),'dedicated Notebook dock CSS');
   const rule=css.match(/body\.notebook-docked #new-message-sheet\[open\]\[data-width-edges\]\{([^}]+)\}/)?.[1];assert.ok(rule,'late width rule owns feed-column message placement');
-  assert.match(rule,/inset:auto auto 1\.5rem 19rem/);assert.match(rule,/width:min\(var\(--composer-width/);assert.match(rule,/max-width:calc\(\(100vw - 18rem\)\/2 - 2rem\)/);
+  assert.match(rule,/inset:auto auto 1\.5rem 19rem/);
+  assert.match(rule,/width:min\(var\(--composer-preferred-width\),calc\(\(100vw - 18rem\)\/2 - 2rem\)\)/);
+  assert.match(css,/--composer-preferred-width:max\(var\(--composer-width,var\(--widest\)\),var\(--pencil-held-width,0px\)\)/);
+  assert.match(rule,/max-width:calc\(\(100vw - 18rem\)\/2 - 2rem\)/);
 });
 
 

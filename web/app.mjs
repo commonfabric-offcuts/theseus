@@ -9231,6 +9231,7 @@ async function initialize() {
   cardScroll = new CardScroll({ read: async (id, readClass) => checkedView(await api.view('source', { source_ref: { kind: 'message', id } }, { readClass }), bootstrap.instance_id), press: pressHold, displayRules, changes: messageChanges, changed: (card, item) => {
       paintCardAuthor(card.querySelector(':scope > .message-author'), item);
       if (card.dataset?.designed) paintFeedDesign(card, item);
+      if (card.dataset.dossierEnd === 'true' && menu) menu.paintCardTools(card, menu.cardToolState(card, item));
     },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
   cardScroll.watchCovers(document);
@@ -11531,6 +11532,7 @@ function paintPhoneForYou() {
   const name = count ? `For you · ${count}` : 'For you';
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
+  forYouWindow?.paintChipArrival(tally, count);
 }
 
 async function openPhoneForYou(opener) {
@@ -11720,6 +11722,7 @@ async function openForYouWindow() {
   });
   stopForYouActivation?.();
   stopForYouActivation = null;
+  if (topic) forYouWindow.setTopic(topic.id, topic.title, phoneTopicWaits);
   forYouWindow.setCurrent(openDossiers?.current);
   forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });

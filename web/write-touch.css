@@ -10,14 +10,19 @@
   :is(dialog#reader[open]:not([data-card-reply]) #reader-composer, .card-reply-composer) .compose-actions>.compose-send>[aria-hidden=true]{display:none}
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer>:is(.plus-button, .sheet-close),
   dialog.composer-home:not([open]):not(.notebook-mode) #inline-composer>:is(.plus-button, .sheet-close){width:2.5rem;min-width:2.5rem;height:2.5rem}
-  dialog.composer-home[open]:not(.notebook-mode) #inline-composer .compose-actions>.compose-send,
-  dialog.composer-home:not([open]):not(.notebook-mode) #inline-composer .compose-actions>.compose-send{height:2.5rem;padding:0 1.1rem;font-size:.9rem}
+  dialog.composer-home:not(.notebook-mode){
+    --pencil-action-height:2.5rem;
+    --pencil-action-padding:0 1.1rem;
+    --pencil-action-font-size:.9rem
+  }
   dialog.composer-home[open]:not(.notebook-mode) #inline-composer .compose-actions>.compose-send>[aria-hidden=true],
   dialog.composer-home:not([open]):not(.notebook-mode) #inline-composer .compose-actions>.compose-send>[aria-hidden=true]{display:none}
   dialog.composer-home:not(.notebook-mode) #inline-composer{--plus-width:2.5rem}
   dialog.composer-home:not(.notebook-mode) #inline-composer .taller-field{width:2.75rem;height:2.75rem}
 }
 @media (max-width:760px){
+  /* Match the pencil's minimum touch target on a narrow screen. */
+  dialog.composer-home:not(.notebook-mode){--pencil-action-height:2.75rem}
   #reader[data-layout=stacked] #reader-composer[data-choice-quote][data-compose=writing]:not([data-tall]) textarea{
     max-height:min(calc(var(--vv-height,100dvh) * .4),calc(7 * 1.55em + .6rem))
   }

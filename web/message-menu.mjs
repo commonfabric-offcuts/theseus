@@ -92,6 +92,31 @@ function pressOf(doc) {
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
 
+const READING_ACTION_ROW = ':scope > .message-reactions:has(>.message-card-tools)';
+const READING_GAP = 8, READING_FADE = 16;
+
+function scrollsUnderControls(card) {
+  return card.classList.contains('scroll-in-place') && !Object.hasOwn(card.dataset, 'dossierEnd');
+}
+
+// Put the fade on the scrolling contents, so the row and its gaps stay clear.
+function readingFade(host, card) {
+  const cutoffs = new Map();
+  if (!host.contains(card) || !scrollsUnderControls(card) ||
+      card.scrollTop + card.clientHeight >= card.scrollHeight - 1) return cutoffs;
+  const row = card.querySelector(READING_ACTION_ROW);
+  const controls = row?.getBoundingClientRect();
+  if (!controls?.height) return cutoffs;
+
+  const cutoff = controls.top - READING_GAP;
+  for (const child of card.children) {
+    if (child === row) break;
+    const box = child.getBoundingClientRect();
+    if (box.height && box.bottom > cutoff - READING_FADE) cutoffs.set(child, Math.max(0, cutoff - box.top));
+  }
+  return cutoffs;
+}
+
 export class MessageMenu {
   // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
   // who reads. reply(id, card): the Reader on it, the cursor in the reply.
@@ -270,6 +295,50 @@ export class MessageMenu {
     doc.addEventListener('copy', event => this.copySelection(event));
     doc.defaultView.addEventListener('scroll', () => this.place(), { passive: true });
     cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
+    const fading = new WeakMap(), fadeCards = new Set();
+    let fadeFrame = null;
+    this.refreshReadingFade = card => {
+      if (!fading.has(card) && !scrollsUnderControls(card)) return;
+      fadeCards.add(card);
+      fadeFrame ??= doc.defaultView.requestAnimationFrame(() => {
+        fadeFrame = null;
+        const fades = [...fadeCards].map(card => [card, readingFade(host, card)]);
+        fadeCards.clear();
+        for (const [card, cutoffs] of fades) {
+          const previous = fading.get(card);
+          for (const child of previous?.keys() ?? []) if (!cutoffs.has(child)) {
+            delete child.dataset.readingFade;
+            child.style.removeProperty('--reading-edge');
+          }
+          for (const [child, edge] of cutoffs) if (previous?.get(child) !== edge) {
+            child.dataset.readingFade = '';
+            child.style.setProperty('--reading-edge', edge + 'px');
+          }
+          if (cutoffs.size) fading.set(card, cutoffs);
+          else fading.delete(card);
+        }
+      });
+    };
+    host.addEventListener('scroll', event => {
+      if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
+    }, { passive: true, capture: true });
+    host.addEventListener('focusin', event => {
+      const focused = event.target, press = pressOf(doc);
+      // A pointer press needs the target to stay under it until release.
+      if (!press.keyboard || !focused.closest?.('[data-reading-fade]')) return;
+      const card = focused.closest('.message-card');
+      if (!card || !scrollsUnderControls(card)) return;
+      doc.defaultView.requestAnimationFrame(() => {
+        if (!press.keyboard || doc.activeElement !== focused || !host.contains(card) || !scrollsUnderControls(card)) return;
+        const row = card.querySelector(READING_ACTION_ROW)?.getBoundingClientRect();
+        if (!row?.height) return;
+        // Native focus scrolling knows the card's edge, not the mask. Leave
+        // space for the focus outline as well as the fully painted words.
+        const visibleBottom = row.top - READING_GAP - READING_FADE - 4;
+        const hidden = focused.getBoundingClientRect().bottom - visibleBottom;
+        if (hidden > 0) card.scrollTop += Math.ceil(hidden);
+      });
+    }, true);
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
     const refreshTools = entry => {
@@ -654,13 +723,11 @@ export class MessageMenu {
     if (reply !== line.lastElementChild) line.append(reply);
   }
   cardToolState(card, item) {
-    const dossier = card.closest('.reply-stack');
-    const end = card.dataset.dossierEnd === 'true' ||
-      (dossier && (dossier.dataset.dossier === item.id || dossier.dataset.seq === card.dataset.seq));
-    const full = !end && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
+    const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {
+    this.refreshReadingFade?.(card);
     let line = card.querySelector(':scope > .message-reactions');
     let tools = line?.querySelector(':scope > .message-card-tools');
     const active = this.doc.activeElement;
