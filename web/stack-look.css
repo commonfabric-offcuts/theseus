@@ -1955,15 +1955,19 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card-tools>button:hover{background:var(--row-hover);color:var(--ink)}
 .message-card-tools>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;z-index:1}
 .message-card-tools+.message-card-reply{margin-inline-start:0}
-.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools){
+.message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools){
   position:sticky;inset-block-end:0;background:transparent
 }
-/* The card and the chips share the current surface, including read and hover tints. */
-.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
+#messages .message-card.scroll-in-place:not([data-dossier-end])>[data-reading-fade]{
+  mask-image:linear-gradient(to bottom,#000 calc(var(--reading-edge) - 16px),transparent var(--reading-edge));
+  clip-path:inset(0 0 max(0px,calc(100% - var(--reading-edge))) 0)
+}
+.message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools)
   >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
        .message-card-tools,.message-card-reply),
-.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)>.message-emoji>:is(.emoji-chip,.emoji-add){
-  background-color:var(--message-card-surface)
+.message-card.scroll-in-place:not([data-dossier-end])>.message-reactions:has(>.message-card-tools)>.message-emoji>:is(.emoji-chip,.emoji-add),
+.message-card.scroll-in-place:not([data-dossier-end])>.message-reactions>.message-card-tools>button{
+  background-color:transparent
 }
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
   >:is(.reaction-first:not([aria-disabled=true],:disabled),[data-thumb-chip][aria-busy=true]){opacity:1}
