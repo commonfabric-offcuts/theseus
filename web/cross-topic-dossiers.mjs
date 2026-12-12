@@ -101,7 +101,7 @@ export class CrossTopicDossiers {
     };
     location.append(remote.origin, go);
     const cover = remote.cover = doc.createElement('div');
-    cover.className = 'cover-window-messages';
+    cover.className = 'cover-window-messages cross-topic-cover-card';
     const host = doc.createElement('div');
     index.body.append(location, cover, host);
     const day = {
@@ -153,16 +153,36 @@ export class CrossTopicDossiers {
           cursor === null && !page.items.some(item => item.id === remote.rootId)) {
         throw Error('The dossier could not be confirmed.');
       }
-      this.admit(state, page);
-      // An actor change can finish while this page is in flight and before its
-      // message IDs are known. Resolve those changes before publishing the page.
-      while (pending.length && remote.current()) await this.applyEvents(state, pending.splice(0));
+      if (pending.length) await this.reconcileWindowPage(state, remote, page, pending);
+      else this.admit(state, page);
       if (!remote.current()) throw new DOMException('The window closed.', 'AbortError');
       const items = page.items.map(item => state.items.get(item.id)?.item)
         .filter(item => item && rootOf(item) === remote.rootId);
       return { ...page, items };
     } finally {
       remote.reads.delete(pending);
+    }
+  }
+
+  async reconcileWindowPage(state, remote, page, pending) {
+    // The actor scope can receive changes before this page reveals its IDs.
+    // Reconcile with those changes before the window can paint the new rows.
+    const previous = new Map(page.items.map(({ id }) => [id, state.items.get(id)]));
+    remote.reconciling = true;
+    this.admit(state, page);
+    const staged = new Map([...previous.keys()].map(id => [id, state.items.get(id)]));
+    try {
+      while (pending.length && remote.current()) await this.applyEvents(state, pending.splice(0));
+    } catch (error) {
+      if (remote.current()) for (const [id, row] of staged) {
+        if (state.items.get(id) !== row) continue;
+        if (previous.get(id)) state.items.set(id, previous.get(id));
+        else state.items.delete(id);
+      }
+      throw error;
+    } finally {
+      remote.reconciling = false;
+      if (remote.current() && remote.loaded) this.paint(state);
     }
   }
 
@@ -236,7 +256,7 @@ export class CrossTopicDossiers {
   paint(state) {
     for (const [rootId, index] of state.windows) {
       const remote = index.remote;
-      if (!remote.current() || !remote.loaded) continue;
+      if (!remote.current() || !remote.loaded || remote.reconciling) continue;
       const root = state.items.get(rootId)?.item;
       if (!root || rootOf(root) !== rootId || root.withheld || root.withdrawal || root.removal || root.acts?.trashed) {
         this.close(index.key);
@@ -253,13 +273,15 @@ export class CrossTopicDossiers {
         if (cover) {
           const doc = index.panel.ownerDocument;
           const card = remote.cover.firstElementChild ?? doc.createElement('article');
-          card.className = 'message-card';
           const sheet = coverSheet(doc, cover, {
             viewer: this.bootstrap.actor, topicId: state.topic, rootId, nameOf: this.nameOf,
             readOnly: true, current: remote.current,
           }, card.firstElementChild);
           if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
-          if (!card.parentNode) remote.cover.append(card);
+          if (!card.parentNode) {
+            card.className = 'message-card';
+            remote.cover.append(card);
+          }
         } else if (remote.cover.firstElementChild) remote.cover.replaceChildren();
         pane.includeOpening = !cover;
         const items = [];

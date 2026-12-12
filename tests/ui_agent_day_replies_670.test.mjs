@@ -89,9 +89,15 @@ test('an actor change that reaches a cross-topic window before its page changes 
     requests.push(args.versions[0]);
     return { topic_id: state.topic, items: [{ kind: 'name', message_id: root.id }] };
   };
-  let respond;
+  let respond, startedExact, releaseExact;
+  const exactStarted = new Promise(resolve => { startedExact = resolve; });
+  const exactRelease = new Promise(resolve => { releaseExact = resolve; });
   follow.messages = async (_state, args) => {
     if (args.message_ids) {
+      if (args.message_ids.includes(earlier.id)) {
+        startedExact();
+        await exactRelease;
+      }
       return { commit_seq: 3, items: args.message_ids.filter(id => id === root.id).map(() => ({ ...root, body: 'New name' })) };
     }
     return new Promise(resolve => { respond = resolve; });
@@ -104,11 +110,24 @@ test('an actor change that reaches a cross-topic window before its page changes 
   assert.deepEqual((await opening).items.map(item => item.body), ['New name']);
   assert.deepEqual(requests, [2, 2]);
 
+  const paints = [];
+  follow.hold = (_index, paint) => paint();
+  follow.nameOf = () => 'Author';
+  Object.assign(index, { panel: { setAttribute() {}, toggleAttribute() {} }, byline: {}, preview: {} });
+  Object.assign(index.remote, {
+    loaded: true, origin: {}, shown: new Set(), cover: { firstElementChild: null },
+    replies: { paint: items => paints.push(items.map(item => item.id)) },
+  });
   const older = follow.readWindow(state, index, 10);
   follow.changed([{ resource_kind: 'dossier_move', resource_id: state.topic, version: 3 }]);
   await follow.applyEvents(state, state.events.splice(0));
   respond({ commit_seq: 2, items: [earlier] });
+  await exactStarted;
+  follow.paint(state);
+  assert.deepEqual(paints, []);
+  releaseExact();
   assert.deepEqual((await older).items, []);
+  assert.deepEqual(paints, [['root']]);
   assert.equal(state.items.has(earlier.id), false);
   assert.equal(index.remote.reads.size, 0);
 });
