@@ -68,6 +68,7 @@ class SeatEnd(base.HostedSeatCore):
             pin = json.loads(self.sql("SELECT value FROM metadata WHERE key LIKE 'route_pin.v1:%'")[0][0])
             ending = self.ended_intent(ready)
             self.assertIsNone(self.store.hosted_seat_route(guard, token, 0)['seat'])
+            self.assertEqual(self.store.runner_schedule([])['hosted_seats']['ready_seq'], 0)
             claim = self.store.claim_wakes(guard, token, ['release-scribe'])
             self.assertFalse(claim.get('claims'), claim)
             retired = self.retire(guard, token, ending)
