@@ -1502,8 +1502,8 @@ dialog.composer-home[open]:not(.notebook-mode){height:auto;overflow:hidden}
 dialog.composer-home:not(.notebook-mode)::backdrop{background:transparent;backdrop-filter:none}
 dialog.composer-home[open] .inline-composer{height:auto;max-height:calc(var(--vv-height,100dvh) - 3rem);grid-template-rows:repeat(6,minmax(min-content,auto)) minmax(2.5rem,auto);align-content:start;overflow-y:auto;scroll-padding-bottom:calc(.55rem + env(safe-area-inset-bottom))}
 dialog.composer-home[open] .inline-composer textarea{--fit:auto;height:auto;max-height:min(40dvh,calc(12 * 1.5em + 1.1rem));padding-right:.9rem}
-dialog.composer-home[open] .inline-composer:not([data-tall]) textarea{max-height:min(40dvh,calc(4 * 1.5em + 1.1rem))}
-@media(max-width:760px){dialog.composer-home[open] .inline-composer:not([data-tall]) textarea{max-height:min(40dvh,calc(3 * 1.5em + 1.1rem))}}
+dialog.composer-home[open] .inline-composer:is(:not([data-tall]),[data-kind=conversation]) textarea{max-height:min(40dvh,calc(4 * 1.5em + 1.1rem))}
+@media(max-width:760px){dialog.composer-home[open] .inline-composer:is(:not([data-tall]),[data-kind=conversation]) textarea{max-height:min(40dvh,calc(3 * 1.5em + 1.1rem))}}
 dialog.composer-home[open] .inline-composer .taller-field{display:none}
 dialog.composer-home[open] .inline-composer[data-compose=writing][data-full-field] .taller-field{display:inline-grid}
 dialog.composer-home[open] .inline-composer textarea:placeholder-shown{white-space:nowrap}
@@ -2235,6 +2235,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 }
 #version-review.reply-draft-history{height:fit-content;max-height:min(46rem,calc(100dvh - 2rem));margin:auto;grid-template-rows:auto minmax(0,1fr)}
 #version-review.reply-draft-history>footer{display:none}
+#version-review.reply-draft-history #review-title:focus{outline:none}
 #version-review.reply-draft-history #review-content section:last-of-type{border-bottom:0}
 
 .message-emoji{display:flex;flex-wrap:wrap;gap:.35rem .45rem;align-items:center;margin-top:.4rem;font-size:.8rem}

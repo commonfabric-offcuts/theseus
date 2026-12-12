@@ -962,6 +962,42 @@ class Team(TeamOutputs):
                     cards[member["id"]]["working_in"] = self._team_card_where(db, thread, turn["turn_id"])
         return {"instance_id": self.instance_id, "items": list(cards.values())}
 
+    def _view_workspace_team_agent_topics(self, db, actor, args):
+        workspace = _identifier(args.get("workspace_id"), "workspace_id")
+        member = _identifier(args.get("actor_id"), "agent ID")
+        limit = _page_size(args)
+        params = {"workspace": workspace, "actor": actor, "member": member, "limit": limit + 1}
+        before = ""
+        if "cursor" in args:
+            params["before_ms"], params["before_id"] = args["cursor"]
+            before = " AND (t.activity_ms,t.id)<(:before_ms,:before_id)"
+        rows = []
+        # The outcome index puts Done and open topics in separate ranges.
+        # Read at most a page from each, then combine them by activity alone.
+        for done in (0, 1):
+            rows.extend(db.execute(
+                "SELECT t.id,t.activity_ms,t.version,t.creator_id,w.owner_id,w.coordinator_id,"
+                "substr(CAST(t.title AS BLOB),1,1025) AS title_prefix"
+                " FROM topics t INDEXED BY workspace_topic_order"
+                " JOIN workspaces w ON w.id=t.workspace_id"
+                " WHERE t.workspace_id=:workspace AND t.archived=0 AND (t.state='done')=:done"
+                " AND t.kind='topic' AND " + READABLE +
+                " AND EXISTS (SELECT 1 FROM topic_participants member"
+                " JOIN actors a ON a.id=member.actor_id AND a.kind='agent'"
+                " WHERE member.topic_id=t.id AND member.actor_id=:member AND member.active=1)" +
+                before + " ORDER BY t.activity_ms DESC,t.id DESC LIMIT :limit",
+                dict(params, done=done)))
+        rows.sort(key=lambda row: (row["activity_ms"], row["id"]), reverse=True)
+
+        def item(row):
+            title, truncated = _prefix(row["title_prefix"])
+            return {"topic_id": row["id"], "title": title, "title_truncated": truncated,
+                    "activity_ms": row["activity_ms"], "topic_revision": row["version"],
+                    "may_remove": row["creator_id"] == actor or organises(row, actor)}
+
+        return _bounded_page({"instance_id": self.instance_id}, rows, limit, item,
+                             lambda row: [row["activity_ms"], row["topic_id"]])
+
     def _view_workspace_team_card_topics(self, db, actor, args):
         identity = _identifier(args.get("actor_id"), "agent ID")
         workspace_id = args.get("workspace_id")
