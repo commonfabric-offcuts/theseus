@@ -840,6 +840,12 @@ def main():
                     for (message_id,) in case.sql("SELECT id FROM messages WHERE author_id='owner' AND body=?", (request["body"],)):
                         source = case.store.view("owner", "source", {"kind": "message", "id": message_id})
                         answer.append({key: source[key] for key in ("body", "topic_id", "reply_to", "addressees", "intent", "attachments", "quotes")})
+                elif request["method"] == "agent-day-openings":
+                    now = int(time.time() * 1000)
+                    answer = [case.post(f"Earlier opening {number}", ms=now + number, addressees=["agent-a"], intent="tell")
+                              for number in range(1, 4)]
+                elif request["method"] == "agent-day-refresh":
+                    answer = case.post("Refresh the agent page", ms=int(time.time() * 1000), actor="agent-a")
                 elif request["method"] == "inline-setup":
                     version = case.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]["version"]
                     seat = case.committed(case.command("workspace.hosted_seat_add",

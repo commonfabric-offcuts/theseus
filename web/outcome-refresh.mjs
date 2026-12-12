@@ -1,6 +1,6 @@
 // Read-only invalidation for the outcome page. Existing page/outline owners do
 // the repaint; these cursors confer no authority and persist nowhere.
-import { scopedChangesPage, supportsAdmission, readFailure } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors']);
 export function outcomeInvalidation(workspace, actor) {
@@ -35,11 +35,11 @@ export function outcomeInvalidation(workspace, actor) {
 }
 
 export class OutcomeChanges {
-  constructor({ api, bootstrap, workspaceId, current = () => true, outcomesKey = null }) {
-    Object.assign(this, { api, bootstrap, current });
+  constructor({ api, bootstrap, workspaceId, current = () => true, outcomesKey = null, onMemoryStars = null }) {
+    Object.assign(this, { api, bootstrap, current, onMemoryStars });
     this.scopes = [{ kind: 'workspace', id: workspaceId }, { kind: 'actor', id: bootstrap.actor }];
     this.cursors = null; this.listeners = new Set();
-    this.outlineReturn = false;
+    this.outlineReturn = false; this.initialized = false;
     this.enabled = supportsAdmission(bootstrap);
     this.outcomesKey = outcomesKey; this.readOutcomesKey = outcomesKey;
   }
@@ -56,13 +56,19 @@ export class OutcomeChanges {
     const pages = await Promise.all(this.scopes.map(scope => this.read(scope)));
     if (!this.current()) return false;
     this.cursors = pages.map(page => structuredClone(page.checkpoint));
+    this.initialized = true;
     return true;
   }
   // A completed window is accepted only after every affected view succeeded.
   // Failure keeps the prior checkpoints, so retry cannot skip a dirty list.
   async next() {
     if (!this.enabled) return { dirty: outcomeReads(), accept() {} };
-    if (!this.cursors) { await this.baseline(); return { dirty: outcomeReads(), accept() {} }; }
+    if (!this.cursors) {
+      const reconnecting = this.initialized;
+      await this.baseline();
+      if (reconnecting) void this.onMemoryStars?.(null);
+      return { dirty: outcomeReads(), accept() {} };
+    }
     const cursors = [], items = [], outcomesKey = this.outcomesKey;
     try {
       for (const [index, scope] of this.scopes.entries()) {
@@ -78,6 +84,9 @@ export class OutcomeChanges {
       if (readFailure(error).kind === 'resync') this.cursors = null;
       throw error;
     }
+    const workspaceItems = (items[0] ?? []).filter(i => i?.resource_kind === 'workspace');
+    const memoryStars = memoryStarVersions([...(items[1] ?? []), ...workspaceItems]);
+    if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
     const dirty = outcomeInvalidation(...items);
     if (outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => { if (this.current()) { this.cursors = cursors; this.readOutcomesKey = outcomesKey; } } };
