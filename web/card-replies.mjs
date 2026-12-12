@@ -12,7 +12,7 @@ export function holdReplyImages(field, delta, win = window) {
   if (!delta || !field.getClientRects().length) return;
   const rect = field.closest('.field-box').getBoundingClientRect(), vv = win.visualViewport;
   const body = field.closest('.message-window-body');
-  if (!body && field.closest('.message-window')) return;
+  if (!body && field.closest('.message-window-footer')) return;
   const visible = body?.getBoundingClientRect();
   const viewportTop = vv?.offsetTop ?? 0;
   const top = Math.max(viewportTop, visible?.top ?? -Infinity);

@@ -51,7 +51,7 @@ test('893 opening a floating reply reveals the whole composer in its own body', 
 });
 test('893 a reply in a fixed window footer does not reveal anything in the page', () => {
   const f = viewport(900, 1000), closest = f.field.closest;
-  const composer = { closest: selector => selector === '.message-window' ? {} : null };
+  const composer = { closest: selector => selector === '.message-window-footer' ? {} : null };
   f.field.closest = selector => selector === '.card-reply-composer' ? composer : closest(selector);
   revealCardReply(f.field, f.win);
   assert.deepEqual(f.moves, []);

@@ -70,7 +70,7 @@ test('893 attachment layout inside a floating reply scrolls only its body', () =
   assert.deepEqual(bodyMoves, [{ top: 80, behavior: 'instant' }]);
   assert.deepEqual(f.moves, []);
 
-  f.field.closest = selector => selector === '.message-window' ? {} : closest(selector);
+  f.field.closest = selector => selector === '.message-window-footer' ? {} : closest(selector);
   holdReplyImages(f.field, 80, f.win);
   assert.deepEqual(f.moves, []);
 });

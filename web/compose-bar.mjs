@@ -107,7 +107,7 @@ export function revealCardReply(field, win = globalThis.window) {
     return;
   }
   // A window's fixed footer is already outside its scrolling body.
-  if (composer?.closest('.message-window')) return;
+  if (composer?.closest('.message-window-footer')) return;
   const rect = box.getBoundingClientRect(), vv = win.visualViewport;
   const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? win.innerHeight);
   if (rect.top < top || rect.bottom > bottom) win.scrollBy({ top: rect.bottom - bottom, behavior: 'instant' });
