@@ -215,6 +215,24 @@ said, and for a reader outside a person's whisper that reopened the topic
   and orders them by the same topic key. Placement metadata is looked up in
   one batch for the returned topics. Opening a topic adds no folder reads.
 
+### Folder counts in the rail
+
+`workspace_counts` accepts `folder_counts: true` alongside the existing
+`workspace_ids`. The same response also carries a `folder_counts` map keyed
+by outcome ID. Each value maps folder IDs to
+`{unread, addressed, wait_counts: {questions, to_accept}}`. Absent folder
+IDs within a map have zero counts. Outcomes above the folder tree row limit
+are absent. Complete maps are admitted in request order until the summary byte
+budget is full. Callers can request absent maps again in a smaller batch.
+Every outcome keeps its ordinary counts, including when the response has
+too little space for the added field.
+
+Each folder totals its subtree's open topics, including homes and aliases.
+A topic counts once per folder even when it appears several times in the
+subtree. Done and archived topics keep their placement and contribute to
+their own lists through `workspace_topics`. The rollup uses the existing
+per-topic counts and looks up current placements in the same read.
+
 ## In the web app
 
 Each returned topic also carries `latest_message`: null without a public
