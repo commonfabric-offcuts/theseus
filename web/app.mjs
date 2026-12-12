@@ -11532,6 +11532,7 @@ function paintPhoneForYou() {
   const name = count ? `For you · ${count}` : 'For you';
   if (tally.textContent !== number) tally.textContent = number;
   if (chip.getAttribute('aria-label') !== name) chip.setAttribute('aria-label', name);
+  forYouWindow?.paintChipArrival(tally, count);
 }
 
 async function openPhoneForYou(opener) {
@@ -11721,6 +11722,7 @@ async function openForYouWindow() {
   });
   stopForYouActivation?.();
   stopForYouActivation = null;
+  if (topic) forYouWindow.setTopic(topic.id, topic.title, phoneTopicWaits);
   forYouWindow.setCurrent(openDossiers?.current);
   forYouWindow.refresh(0);
   window.addEventListener('pagehide', () => forYouWindow?.dispose(), { once: true });
