@@ -17,10 +17,11 @@ from .choice_context import choice_context
 from .contract import ACTOR_SEAT_ENDED, LIMITS, READABLE, Refusal, _bounded_page, _identifier, _json, _page_size, _prefix, organises
 from .covers import dossier_question_ids
 from .delivery import _now_ms
-from .dossier_feed import dossier_title, public_open_roots
-from .for_you_releases import acknowledge_release, release_notices
+from .dossier_feed import addressed_open_roots, dossier_title, public_open_roots
+from .for_you_checks import check_confirmations, checking_key, checking_records, wait_order
+from .for_you_releases import acknowledge_release, release_notice_words, release_notices
 from .hosted_seats import ACTIVE_LIMIT, SEAT_MODELS
-from .message_edit import mark, plain, revision, withheld, words
+from .message_edit import edited, mark, plain, revision, withheld, words
 from .outcome_end import ENDED
 from .removal import ACTIVE, VISIBLE
 from .route_pins import RoutePinError
@@ -517,7 +518,7 @@ class Team(TeamOutputs):
     def _team_agent_titles(self, db, actor, roots):
         return {row["id"]: row for row in db.execute(
             "SELECT m.id,r.kind AS removal," + revision("m") + " AS revision,"
-            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
+            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS + 1, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
             "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value "
@@ -530,23 +531,54 @@ class Team(TeamOutputs):
         opening_text, _ = card_first_line(source["body"], limit=AGENT_DOSSIER_OPENING_CHARS)
         return mark(source["id"], source["revision"], opening_text)
 
-    def _team_agent_cover_page(self, db, actor, topics, rows, cursor):
+    def _team_agent_with_you(self, db, actor, workspace, member, cursor):
+        topics = db.execute(
+            "SELECT t.id,t.kind,substr(CAST(t.title AS BLOB),1,1025) AS title"
+            " FROM topics t INDEXED BY workspace_topics JOIN workspaces w ON w.id=t.workspace_id"
+            " WHERE t.workspace_id=:workspace AND t.archived=0 AND " + READABLE +
+            " AND EXISTS (SELECT 1 FROM message_addressees a WHERE a.topic_id=t.id AND a.actor_id=:member)",
+            {"actor": actor, "workspace": workspace, "member": member})
+        rows, titles = [], {}
+        for topic in topics:
+            roots = addressed_open_roots(db, actor, topic, member)
+            if not roots:
+                continue
+            topic_id = topic["id"]
+            titles[topic_id] = _prefix(topic["title"])[0]
+            rows.extend({"root_id": root["id"], "topic_id": topic_id, "position": (0, -root["seq"])}
+                        for root in roots if not withheld(root["id"]))
+        rows.sort(key=lambda row: row["position"])
+        page = self._team_agent_cover_page(db, actor, titles, rows, cursor, limit=3, own_openings=True)
+        page["through_seq"] = db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
+        return page
+
+    def _team_agent_cover_page(self, db, actor, topics, rows, cursor, *, limit=6, own_openings=False):
         count = len(rows)
-        candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
-        roots = [row["root_id"] for row in candidates[:6]]
+        candidates = [row for row in rows if cursor is None or row["position"] > cursor][:limit + 1]
+        roots = [row["root_id"] for row in candidates[:limit]]
         acts = current_acts(db, actor, roots)
         sources = self._team_agent_titles(db, actor, roots)
         budget = LIMITS["summary_utf8_bytes"] // 3
         items = []
-        for row in candidates[:6]:
+        for row in candidates[:limit]:
             root, topic_id = row["root_id"], row["topic_id"]
             value = acts.get(root, {})
+            source = sources[root]
+            retracted = own_openings and source["removal"] == "retracted"
             item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
-                    "title": self._team_agent_title(sources[root]),
+                    "title": (source["name"] or "Message retracted") if retracted else self._team_agent_title(source),
                     "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
                                                          "answered_choices", "answered_choices_at_ms") if key in value}}
             if row.get("reply_to"):
                 item["reply_to"] = row["reply_to"]
+            if own_openings:
+                body = source["body"] or ""
+                item["seq"] = -row["position"][1]
+                if retracted:
+                    item["opening"] = {"body": "Message retracted.", "truncated": False}
+                else:
+                    item["opening"] = {"body": mark(root, source["revision"], body[:AGENT_DOSSIER_OPENING_CHARS]),
+                                       "truncated": len(body) > AGENT_DOSSIER_OPENING_CHARS}
             size = len(_json(plain(item)).encode("utf-8"))
             if size + 1 > budget and items:
                 break
@@ -559,7 +591,7 @@ class Team(TeamOutputs):
         return {"items": items, "count": count, "next_cursor": list(candidates[len(items) - 1]["position"])
                 if items and len(items) < len(candidates) else None}
 
-    def _team_agent_wait_page(self, db, actor, rows, cursor, describe=None):
+    def _team_agent_wait_page(self, db, actor, rows, cursor, describe=None, *, for_you=False):
         candidates = [row for row in rows if cursor is None or row["position"] > cursor][:7]
         roots = self._team_agent_titles(db, actor, list(dict.fromkeys(row["root_id"] for row in candidates[:6])))
         budget = LIMITS["summary_utf8_bytes"] // 3
@@ -569,12 +601,13 @@ class Team(TeamOutputs):
             if notice:
                 source = notice
                 wait = {"kind": "release", "message_id": notice["source_id"],
-                        "text": "%d is live in Release %d" % (notice["item"], notice["release"])}
+                        "text": release_notice_words(notice)}
             else:
                 source, prompt, preview = row["source"]
-                wait = self._team_wait_row(db, actor, source, prompt, preview)
+                wait = self._team_wait_row(db, actor, source, prompt, preview, for_you=for_you)
                 if wait.get("ask_id"):
-                    wait["text"] = prompt.get("text") or wait["text"]
+                    if "edited_ms" not in wait:
+                        wait["text"] = prompt.get("text") or wait["text"]
                     context = choice_context(db, actor, source["id"], ask=True)
                     if context:
                         wait["ask_context"] = context
@@ -595,6 +628,23 @@ class Team(TeamOutputs):
                 "next_cursor": list(candidates[len(items) - 1]["position"])
                 if items and len(items) < len(candidates) else None}
 
+    def _for_you_checking_page(self, db, actor, rows, cursor):
+        count = len(rows)
+        if cursor is not None:
+            rows = [row for row in rows if row["position"] < cursor]
+        rows = nsmallest(7, rows, key=lambda row: tuple(-value for value in row["position"]))
+        page = rows[:6]
+        titles = self._team_agent_titles(db, actor, list({row["root_id"] for row in page})) if page else {}
+        items = []
+        for row in page:
+            source, prompt, preview = row["source"]
+            text = prompt.get("text") or self._team_wait_row(db, actor, source, prompt, preview)["text"]
+            items.append(dict(row["check"], root_id=row["root_id"], topic_id=row["topic_id"],
+                              ask_id=prompt["ask_id"], text=text, sent_ms=source["sent_ms"],
+                              title=self._team_agent_title(titles[row["root_id"]])))
+        return {"checking": items, "checking_count": count,
+                "checking_next_cursor": list(page[-1]["position"]) if len(rows) > len(page) else None}
+
     def _view_for_you(self, db, actor, args):
         window = args.get("window", False)
         if type(window) is not bool:
@@ -602,34 +652,69 @@ class Team(TeamOutputs):
         releases = args.get("releases", False)
         if type(releases) is not bool or (releases and not window):
             raise Refusal("INVALID_ARGUMENT", "Release notices belong to the For you window")
+        release_only = args.get("release_only", False)
+        if type(release_only) is not bool or (release_only and not releases):
+            raise Refusal("INVALID_ARGUMENT", "Release-only reads need release notices")
         excluded = _identifier(args["exclude_root"], "exclude_root") if "exclude_root" in args else None
+        excluded_workspace = (_identifier(args["exclude_workspace_id"], "exclude_workspace_id")
+                              if "exclude_workspace_id" in args else None)
         dismissed = args.get("dismissed", {})
         if not isinstance(dismissed, dict) or any(type(rev) is not int or rev < 0 for rev in dismissed.values()):
             raise Refusal("INVALID_ARGUMENT", "Dismissed dossiers need their cover revisions")
         for root in dismissed:
             _identifier(root, "dismissed root")
         workspace = args.get("workspace_id")
+        if workspace is not None and excluded_workspace is not None:
+            raise Refusal("INVALID_ARGUMENT", "Choose an outcome to include or exclude")
+        check_cursor = args.get("checking_cursor")
+        if "checking_cursor" in args:
+            if (not isinstance(check_cursor, list) or len(check_cursor) != 2
+                    or any(type(value) is not int or not 0 <= value < 2**63 for value in check_cursor)):
+                raise Refusal("INVALID_ARGUMENT", "Pass the cursor from Checking")
+            check_cursor = tuple(check_cursor)
         elsewhere = 0
-        rows = []
-        for dossier, authors, _ in self._waiting_dossiers(db, actor):
-            root = dossier["message_id"]
-            if root == excluded or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
+        rows, checking = [], []
+        dossiers = () if release_only else self._waiting_dossiers(db, actor)
+        groups = [(dossier, [entry for waits in authors.values() for entry in waits.values()])
+                  for dossier, authors, _ in dossiers if dossier["workspace_id"] != excluded_workspace]
+        checked = checking_records(db, actor, {entry[1]["ask_id"] for _, entries in groups for entry in entries
+                                               if entry[1].get("ask_id")})
+        confirmed = check_confirmations(db, checked)
+        for dossier, entries in groups:
+            root, topic_id = dossier["message_id"], dossier["topic_id"]
+            in_scope = workspace is None or dossier["workspace_id"] == workspace
+            active = []
+            for entry in entries:
+                ask_id = entry[1].get("ask_id")
+                check = checked.get(ask_id)
+                if check is None or ask_id in confirmed:
+                    active.append(entry)
+                elif in_scope:
+                    checking.append({"root_id": root, "topic_id": topic_id, "source": entry, "check": check,
+                                     "position": (check["checked_ms"], entry[0]["seq"])})
+            if not active or (root in dismissed and self._act_revision(db, root, "cover", "") == dismissed[root]):
                 continue
-            if workspace is not None and dossier["workspace_id"] != workspace:
-                elsewhere += 1
+            if not in_scope:
+                if root != excluded:
+                    elsewhere += 1
                 continue
-            source = max((entry for waits in authors.values() for entry in waits.values()),
-                         key=lambda entry: (entry[0]["seq"], bool(entry[1].get("ask_id")), entry[2] is not None))
-            position = (-source[0]["sent_ms"], 0, -source[0]["seq"]) if releases else (-source[0]["seq"],)
-            rows.append({"root_id": root, "topic_id": dossier["topic_id"],
-                         "source": source, "position": position})
+            source = max(active, key=lambda entry: wait_order(entry, confirmed))
+            confirmation = confirmed.get(source[1].get("ask_id"))
+            # A confirmation can put its dossier under the reader while returning the Ask to For you.
+            if root == excluded and confirmation is None:
+                continue
+            when, seq = confirmation or (source[0]["sent_ms"], source[0]["seq"])
+            position = (-when, 0, -seq) if releases else (-seq,)
+            rows.append({"root_id": root, "topic_id": topic_id, "source": source, "position": position,
+                         "confirmed_ms": confirmation[0] if confirmation else None})
         wait_count = len(rows)
         elsewhere_releases = 0
         if releases:
             for notice in release_notices(db, actor):
-                if notice["root_id"] == excluded:
+                scope = notice["shipping_workspace_id"] or notice["workspace_id"]
+                if notice["root_id"] == excluded or scope == excluded_workspace:
                     continue
-                if workspace is not None and notice["workspace_id"] != workspace:
+                if workspace is not None and scope != workspace:
                     elsewhere_releases += 1
                     continue
                 rows.append({"root_id": notice["root_id"], "topic_id": notice["topic_id"], "notice": notice,
@@ -640,6 +725,11 @@ class Team(TeamOutputs):
             cursor = tuple(cursor) if releases else (-cursor,)
 
         def describe(item, row, source):
+            wait = item["wait"]
+            if row.get("confirmed_ms") is not None:
+                wait["confirmed_ms"] = row["confirmed_ms"]
+            if not window:
+                return
             topic = db.execute("SELECT workspace_id,substr(CAST(title AS BLOB),1,1025) FROM topics WHERE id=?",
                                (row["topic_id"],)).fetchone()
             item.update(cover_revision=self._act_revision(db, row["root_id"], "cover", ""),
@@ -648,10 +738,15 @@ class Team(TeamOutputs):
             item["wait"].update(author_id=source["author_id"], sent_ms=source["sent_ms"])
             if row.get("notice"):
                 item["release"] = {"item": source["item"], "number": source["release"]}
+                if len(source["shipments"]) > 1:
+                    item["release"]["items"] = sorted(source["shipments"])
+                    item["release"]["group"] = source["group"]
+                elif source["item_title"]:
+                    item["release"]["title"] = source["item_title"]
             elif row["source"][2] is not None:
                 item["wait"]["payload_kind"] = row["source"][2].get("kind")
 
-        page = self._team_agent_wait_page(db, actor, rows, cursor, describe if window else None)
+        page = self._team_agent_wait_page(db, actor, rows, cursor, describe, for_you=True)
         if releases:
             page["count"] = wait_count
         elif page["next_cursor"] is not None:
@@ -660,10 +755,72 @@ class Team(TeamOutputs):
             page["elsewhere"] = elsewhere
             if releases:
                 page["elsewhere_releases"] = elsewhere_releases
+        page.update(self._for_you_checking_page(db, actor, checking, check_cursor))
         return dict(page, instance_id=self.instance_id)
 
     def _command_for_you_release_ack(self, db, actor, envelope):
         return acknowledge_release(self, db, actor, envelope)
+
+    def _for_you_check_target(self, db, actor, envelope):
+        if set(envelope["target"]) != {"ask_id"} or envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Name one Ask in For you")
+        if self._actor_kind(db, actor) != "human":
+            raise Refusal("FORBIDDEN", "Checking belongs to the person who received the Ask")
+        return _identifier(envelope["target"]["ask_id"], "ask_id")
+
+    def _command_for_you_check(self, db, actor, envelope):
+        ask_id = self._for_you_check_target(db, actor, envelope)
+        ask = self._message_access(db, actor, ask_id)
+        if ask["private_to"] is not None:
+            raise Refusal("ASK_NOT_WAITING", "Checking is for public Asks in For you", recorded=False)
+        for _, authors, _ in self._waiting_dossiers(db, actor, topic_id=ask["topic_id"]):
+            entries = [entry for waits in authors.values() for entry in waits.values()]
+            asks = {entry[1]["ask_id"] for entry in entries if entry[1].get("ask_id")}
+            if ask_id not in asks:
+                continue
+            checked = checking_records(db, actor, asks)
+            prior = checked.get(ask_id)
+            confirmed = check_confirmations(db, checked)
+            if prior is not None and ask_id not in confirmed:
+                return dict(prior, ask_id=ask_id, changed=False), []
+            active = max((entry for entry in entries
+                          if entry[1].get("ask_id") not in checked or entry[1]["ask_id"] in confirmed),
+                         key=lambda entry: wait_order(entry, confirmed))
+            if active[1].get("ask_id") == ask_id:
+                break
+        else:
+            raise Refusal("ASK_NOT_WAITING", "This Ask is not the current wait in For you", recorded=False)
+        name = self._actor(db, actor)["name"]
+        body = f"Is this still needed? Reply to keep it in {name}'s For you, or withdraw the Ask if it isn't."
+        snapshot = self._writing({"body": body, "reply_to": ask_id, "intent": "ask",
+                                  "addressees": [ask["author_id"]],
+                                  "reply_without_quote": "The reader requested a check on the whole Ask."})
+        posted, affected = self._publish(db, actor, envelope["operation_id"], ask["topic_id"], snapshot,
+                                         supersede_questions=False)
+        marker = {"question_id": posted["message_id"], "checked_ms": _now_ms()}
+        db.execute("INSERT INTO metadata(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                   (checking_key(actor, ask_id), _json(marker)))
+        return dict(marker, ask_id=ask_id, changed=True), affected
+
+    def _command_for_you_uncheck(self, db, actor, envelope):
+        ask_id = self._for_you_check_target(db, actor, envelope)
+        expected = envelope["expected"].get("checking_question_id")
+        if expected is not None:
+            # The command's write transaction keeps this check and its deletion together.
+            checked = checking_records(db, actor, {ask_id})
+            marker = checked.get(ask_id)
+            if marker is None or marker["question_id"] != expected or check_confirmations(db, checked):
+                return {"ask_id": ask_id, "changed": False}, []
+        changed = db.execute("DELETE FROM metadata WHERE key=?", (checking_key(actor, ask_id),)).rowcount != 0
+        if changed:
+            # Pull back can restore a count without publishing a message.
+            topic = db.execute("SELECT t.id,t.version FROM messages m JOIN topics t ON t.id=m.topic_id "
+                               "JOIN workspaces w ON w.id=t.workspace_id "
+                               "WHERE m.id=:ask AND m.private_to IS NULL AND " + READABLE,
+                               {"ask": ask_id, "actor": actor}).fetchone()
+            if topic is not None:
+                self._change(db, "actor", actor, "waiting", topic["id"], topic["version"])
+        return {"ask_id": ask_id, "changed": changed}, []
 
     def _view_workspace_team_agent_dossiers(self, db, actor, args):
         workspace = _identifier(args.get("workspace_id"), "workspace_id")
@@ -681,10 +838,17 @@ class Team(TeamOutputs):
                     or not (cursor["snapshot"] is None or isinstance(cursor["snapshot"], str)
                             and re.fullmatch(r"[0-9a-f]{64}", cursor["snapshot"]))):
                 raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected topic group")
-        elif section not in (None, "waiting", "working") or (cursor is not None and section is None):
+        elif section not in (None, "waiting", "working", "with_you") or (cursor is not None and section is None):
             raise Refusal("INVALID_ARGUMENT", "Pass the cursor from the selected agent view section")
         elif cursor is not None:
             cursor = tuple(cursor)
+
+        answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
+                  "actor_id": member}
+        if section in (None, "with_you"):
+            answer["with_you"] = self._team_agent_with_you(db, actor, workspace, member, cursor)
+            if section == "with_you":
+                return answer
 
         activity = self._team_agent_topics(db, actor, workspace, member)
         titles = {topic_id: _prefix(row["title"])[0] for topic_id, row in activity.items()}
@@ -699,7 +863,8 @@ class Team(TeamOutputs):
         waiting = []
         wait_counts = {"questions": 0, "to_accept": 0}
         wait_cards = args.get("wait_cards", False)
-        for row, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=not wait_cards):
+        for row, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
+                                                               public_only=not wait_cards):
             sources = authors.get(member)
             if not sources or withheld(row["message_id"]):
                 continue
@@ -729,8 +894,6 @@ class Team(TeamOutputs):
         waiting_roots = {row["root_id"] for row in waiting}
         working = [row for row in working if row["root_id"] not in waiting_roots]
         working.sort(key=lambda row: row["position"])
-        answer = {"instance_id": self.instance_id, "workspace_id": workspace, "topic_id": here["id"],
-                  "actor_id": member}
         if section in (None, "written_topics"):
             written = [topic for topic in activity if topic not in covered_topics]
             if topic_group:
@@ -1010,7 +1173,7 @@ class Team(TeamOutputs):
                 or self._actor_kind(db, actor) != "human"):
             return {}
         waiting = {}
-        for dossier, authors, kind in self._waiting_dossiers(db, actor, topic_id=topic["id"]):
+        for dossier, authors, kind in self._counted_waiting_dossiers(db, actor, topic_id=topic["id"]):
             count_here = sum(len(sources) for sources in authors.values())
             questions = dossier_question_ids(authors)
             only_question = next(questions, None)
@@ -1039,13 +1202,14 @@ class Team(TeamOutputs):
                 first["dossier_title"] = titles.get(first["root_id"], "")
         return waiting
 
-    def _team_wait_row(self, db, actor, source, wait, preview):
+    def _team_wait_row(self, db, actor, source, wait, preview, *, for_you=False):
         if preview is not None:
             return {"kind": "preview", "message_id": source["id"],
                     "text": preview["text"][:280] or "Preview ready for your OK"}
         row = {"kind": "message", "message_id": source["id"], "author_id": source["author_id"],
                "sent_ms": source["sent_ms"], "can_thumb": source["author_id"] != actor}
-        result = db.execute("SELECT " + ASK_COLUMNS + "," + words("m", chars=280, plain=True) + " AS prompt "
+        edit_time = "," + edited() + " AS edited_ms" if for_you and wait.get("ask_id") else ""
+        result = db.execute("SELECT " + ASK_COLUMNS + edit_time + "," + words("m", chars=280, plain=True) + " AS prompt "
                             "FROM messages m WHERE m.id=?", (source["id"],)).fetchone()
         prompt = " ".join((result["prompt"] or "").split())
         row["text"] = wait.get("text") or prompt or "Open the message"
@@ -1059,7 +1223,9 @@ class Team(TeamOutputs):
                                       "AND kind='answer'", (source["id"], actor)).fetchone()
                 row.update(go_ahead=True, revision=1, go_ahead_changed=source["revision"] != 1,
                            answer_revision=reaction[0] if reaction else 0)
-            if not row.get("options") and not row.get("go_ahead"):
+            if edit_time and result["edited_ms"] is not None:
+                row.update(edited_ms=result["edited_ms"], text=prompt or row["text"])
+            elif not row.get("options") and not row.get("go_ahead"):
                 row["text"] = prompt or row["text"]
         else:
             row["text"] = prompt or row["text"]
@@ -1069,7 +1235,8 @@ class Team(TeamOutputs):
         if not members or self._closed(db, workspace) is not None or self._actor_kind(db, actor) != "human":
             return {}
         waits = {}
-        for dossier, authors, kind in self._waiting_dossiers(db, actor, workspace_id=workspace, public_only=True):
+        for dossier, authors, kind in self._counted_waiting_dossiers(db, actor, workspace_id=workspace,
+                                                                   public_only=True):
             if withheld(dossier["message_id"]):
                 continue
             order = [dossier["seq"], 0]

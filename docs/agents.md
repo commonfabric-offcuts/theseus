@@ -433,6 +433,13 @@ and roster together. Adding or removing an agent offers Undo for five
 seconds using the same action. New agent… opens the existing creation
 card and adds the created agent to the outcome team and this topic.
 
+Once an empty topic has agents who work here, **Write the first message…**
+opens the regular pencil sheet with those agents named. The sheet uses the
+topic’s saved new-message draft, including writing and recipient choices from
+the previous inline field. Closing the sheet keeps the draft on Agents.
+A confirmed send opens Feed with the new dossier in view and current in
+Open dossiers, including when the topic has already refreshed.
+
 The outcome Team page keeps This team and All agents. Full cards in a topic
 use its existing Team read for the outcome’s members. A participant from
 outside that team gets a short card and may have a link to their oldest
@@ -660,8 +667,12 @@ column when there is less than 760px of room. The Outputs panel uses one
 column below 310px, two from 310px, and three from 480px, measured within
 that panel. Each output preview starts on its own line.
 The message box sends a new dossier in the current topic with the selected
-agent addressed. A confirmed send names the agent and topic and says the
-reply comes back in that dossier.
+agent addressed. Leading @names can add recipients while keeping the
+agent. To chips show the recipients the send will keep. Message… beside
+Agent view opens the same page with focus in its composer. A confirmed send
+adds the writer's new dossier at the top of With you using the send receipt,
+leaves the composer ready, and names the agent and topic. The reply comes
+back in that dossier.
 Open goes to the sent message. Command-click and Option-click can open the
 same destination separately. The notice clears when the reader writes again
 or leaves. It fades after ten seconds (instantly with reduced motion),
@@ -698,6 +709,22 @@ the waits in that dossier first if they are still open for this reader and
 agent. The working group shows live covers. Both groups report their count
 and a bounded page with the topic and the dossier’s saved name or opening
 prose. Pass the returned cursor with the section name to read more.
+The “With you” group appears above “Waiting on you”. The `with_you` group
+lists the viewer’s open dossier roots addressed to the selected agent, newest
+first. It returns up to three rows with a total and a cursor. Each carries
+its message sequence and a bounded opening message preview. A page’s
+`through_seq` is the newest message sequence visible to that read snapshot,
+so an earlier read cannot replace a send whose receipt is newer. The page
+shows each opening in the writer’s card with a link to its topic. The group
+applies the same topic access, root and archive rules as the working group.
+The viewer can see their own whisper to that agent here.
+Replies appear below their opening as Inside cards. The agent page follows
+message commits and reads the visible dossiers with `topic_messages` and
+`dossier_id`. It passes `read_marks: true` to include each visible message’s
+personal `mark_revision` (zero when it has no mark). Earlier replies use
+the dossier’s returned cursor. A new reply keeps its highlight until it is read, and stays where it was when
+the highlight clears. The other writer’s card offers a thumbs-up and an
+inline Reply. The viewer edits their own reply from its words.
 Other topics show recent public activity without one of
 the selected agent’s open dossiers. The side column lists current public
 cover waits from this agent on other participants. Replies keep their
@@ -721,13 +748,57 @@ The standalone `for_you` view reads the signed-in reader's current questions
 and payloads to accept across readable topics in open outcomes. It returns
 `count` for the whole list and up to six question-card `items` using the same
 `root_id`, `topic_id`, `title` and `wait` fields as the agent view. Each
-dossier appears once, ordered by its newest outstanding message. Archived
+dossier appears once, ordered by its newest outstanding message or confirmation. Archived
 and replaced topics stay out. The caller can pass `next_cursor` as `cursor`
 to continue; both the wait and its visibility are checked on every page.
 The window can pass `exclude_root` for the dossier already open in the feed,
 and a `dismissed` object mapping dismissed roots to their cover revisions.
 These are display choices for this read. They change the count and page together
 without settling any wait. A revised cover appears again.
+`for_you.check` takes target `{ask_id}` and empty arguments. A person can
+check the public Ask shown for a dossier in their For you. One transaction
+posts a question back to the asker and records a marker for the reader and
+the original Ask. A repeat of the same operation keeps its receipt. Another press while the
+check is unanswered reuses the marker and question ID.
+The original Ask continues waiting on that reader. An ordinary reply that
+asks a question back creates no marker. Status checks and ordinary
+questions can each wait on their own replies in the same dossier.
+
+A marked open Ask appears in `checking`, with `root_id`, `topic_id`,
+`ask_id`, `question_id`, `title`, `text` and `checked_ms`. The other
+open waits in its dossier remain eligible for For you. A Checking row also
+carries the original Ask's `sent_ms`. `checking_count`
+gives the total for the selected outcome scope, and
+`checking_next_cursor` is the `[checked_ms, source_seq]` value to pass as
+`checking_cursor` for the next page. Current-dossier and dismissed-cover
+exclusions apply to the main list. A confirmed Ask stays eligible while its
+dossier is current. Release-only reads have an empty Checking list.
+
+`for_you.uncheck` takes the same target and clears the reader’s marker.
+For you sends its displayed `question_id` as `expected.checking_question_id`.
+With that identity, Pull back clears only the matching unanswered check.
+The page reloads the list after the command so a newer check or confirmation
+appears in its current place. A cleared check in a readable topic also
+refreshes that reader's wait counts.
+The original Ask can appear in For you again. Both receipts give the
+original `ask_id` and whether the operation `changed` Checking. A check
+receipt also gives the `question_id` and `checked_ms`. When the original asker answers the check in a direct public reply, the
+original Ask returns to the main list at the reply's position. Its `wait`
+carries `confirmed_ms` from the first answer. The age controls use that time
+for the four-hour and one-day thresholds. Further replies leave that
+position and time alone. A fresh check of the confirmed Ask, when it is
+the current For you row, posts a new question and replaces the marker in
+the same transaction. Silence keeps the original Ask in Checking; a
+withdrawn or closed Ask leaves both lists when its wait ends. A private
+reply, a question back, or a partial answer leaves the original Ask in
+Checking.
+
+Each Ask in the main list carries `wait.sent_ms` and, once edited,
+`wait.edited_ms` from the most recent revision. The edited row shows the
+current Ask words. Use the edit time for age when present and the send
+time otherwise. The confirmation time orders its return independently of
+the Ask's age.
+
 An optional `workspace_id` limits the page to dossiers whose topics are in that
 outcome. The read keeps the same topic visibility rules. `count` counts
 the reader's waits in the selected outcome, and `elsewhere` counts their waits
@@ -737,29 +808,75 @@ formats stay the same.
 With `window: true`, rows include `cover_revision`, `topic_title`, `workspace_id`, and the reader's
 `outcome_color`. The wait supplies its author and time even for a payload.
 The window reads separately after topic opening and refreshes on live changes.
+On desktop it opens on the current outcome from a topic or outcome page.
+The topic header still opens the topic's waits. The line below the list
+widens the topic to its outcome, then offers Everywhere when other outcomes
+have waits or release notices. In Everywhere, it switches back to the current
+outcome. A scope change starts at the first page. The choice lasts for the
+visit, and the Outcomes home and left-rail waiting total stay global.
 
-With `window: true, releases: true`, For you also returns one row per item
+Web links in the window and phone sheet appear as pills with the authored
+label or a shortened address. A pill opens its full destination in a new
+tab and keeps the For you row open. Repeated question or title text is left
+out of the context so the additional words and links stand on their own.
+For a bare address at the end of a clipped message preview, the window
+confirms the destination with its message source after the row appears.
+An address whose source is unavailable stays as text.
+
+On a phone, the top-row For you chip shows the current topic's wait count
+and appears only while something waits in that topic. Press it to open
+the sheet on this topic or, when the sheet is unavailable, jump to the
+oldest wait here. The sheet's footer widens to the rest of the outcome and
+to other outcomes. Release notices are available in the sheet and the
+desktop window. The outline's waiting light and outcome counts still show
+work elsewhere.
+
+For other clients, `exclude_workspace_id` filters out an outcome before
+paging and `release_only: true` narrows a release-aware read to notices.
+An `outcome_light` read with `oldest_wait: true` still returns the outcome's
+oldest visible wait source, including cover waits.
+
+With `window: true, releases: true`, For you also returns notices for items
 that went live with a verified deployment. Each person who wrote a filed
-message source gets their own row. When all filed message sources are by
+message source can get their own notice. When all filed message sources are by
 agents, the row goes to the person who opened each source dossier. The
-reader must be able to open the source dossier. The notice only exposes
-release and item numbers, and its link opens the source dossier. Archived
+reader must be able to open the source dossier. The notice exposes the
+release and item numbers, and includes the item title for readers of the
+shipping pipeline. Its link opens the source dossier. Archived
 dossiers still qualify. Links filed after deployment and backfilled
 releases do not count. A deployment queues only its own release notices.
 
 The row uses the first eligible source in filing order. Its `release` object
-has `item` and `number`, and its `root_id` names the source
-dossier. An Ask and a release can appear for the same dossier. The count
-includes only waits, as does `elsewhere`. A scoped release row follows its
-selected source topic's outcome. Scoped reads with releases enabled report
-`elsewhere_releases` for visible notices from other outcomes, honoring
-`exclude_root`. Release rows share the same paged list. With release rows
+has `item`, `number`, and an optional `title`. Its `root_id`, `topic_id`,
+`workspace_id`, and outcome color describe the source dossier and topic.
+An Ask and a release can appear for the same dossier. The count includes
+only waits, as does `elsewhere`. Scoped reads, including
+`exclude_workspace_id` and `elsewhere_releases`, place release notices in
+the outcome whose pipeline shipped them when the reader can read it. For
+other readers, the notice stays in the source topic's outcome. These reads
+honor `exclude_root` for the source dossier. The window and sheet show the
+release number in a neutral pill. The heading starts with “Live” and shows
+the work title and item number, or just the item number when the title is
+unavailable. Release rows share the same paged list. With release rows
 enabled, pass the returned three-number cursor back as-is. Other reads keep
 their wait rows and integer cursors.
 
-OK sends `for_you.release_ack` with target `{item, release}` and
-empty args. Core moves the notice from the reader’s pending rows to their
-acknowledgments. Its dismissal survives refresh and reload. Retrying the same
+Items with a filed message source the reader can open in common share one
+notice within the shipping pipeline. A notice waits while a sibling remains in Now or
+Next, including work under way. Parked, dropped, closed and already shipped
+siblings do not hold it. Grouping uses current records and applies to queued
+notices. Only pending notices with a source the reader can open contribute to
+the group. A grouped row adds the sorted item numbers in `release.items` and
+carries the last shipment's item, release, and source dossier.
+Its heading uses the first part's title and number of other parts when that
+title is visible, or just the item numbers when it is unavailable.
+
+OK sends `for_you.release_ack` with target `{item, release}` and empty
+args. A grouped notice also passes its returned `release.group` as `group`
+in the target. Core checks that the grouped shipments still match and asks
+the reader to reopen a changed notice. It then moves the notice from pending to
+acknowledgments, one receipt per part when the row groups several shipments.
+Its dismissal survives refresh and reload. Retrying the same
 OK is safe. The action does not mark the dossier read or settle its Ask or
 payload.
 

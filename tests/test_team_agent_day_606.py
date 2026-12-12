@@ -122,6 +122,72 @@ class TeamAgentDayCase(ReaderCase):
         self.assertIsNone(next_page["next_cursor"])
         self.assertNotIn(other, json.dumps(initial))
 
+    def test_with_you_pages_own_addressed_open_roots_across_topics(self):
+        def addressed(body, topic="t1", **args):
+            return self.post(body, actor="owner", topic=topic, addressees=["agent-a"], **args)
+
+        self.open_topic("other-topic")
+        self.open_topic("archived-topic")
+        roots = [addressed("My project %d" % n, topic="other-topic" if n % 2 else "t1")
+                 for n in range(4)]
+        private = addressed("My private opening", whisper=True)
+        self.post("Another writer's project", actor="agent-b", addressees=["agent-a"], intent="tell")
+        self.post("My project for someone else", actor="owner", addressees=["agent-b"])
+        addressed("My addressed reply", reply_to=roots[0])
+        addressed("Archived topic project", topic="archived-topic")
+        self.committed(self.command("topic.update", {"archived": True}, {"topic_id": "archived-topic"},
+                                    {"topic_revision": self.sql("SELECT version FROM topics WHERE id='archived-topic'")[0][0]}))
+        closed = addressed("Closed project")
+        through = self.sql("SELECT seq FROM messages WHERE id=?", (closed,))[0][0]
+        self.committed(self.command("stack.aside", {"through": through}, {"message_id": closed}, {"aside_revision": 0}))
+        trashed = addressed("Trashed project")
+        self.committed(self.command("stack.trash", {"trashed": True}, {"message_id": trashed}, {"trash_revision": 0}))
+        joined = addressed("Joined project")
+        self.committed(self.command("stack.join", {"into": roots[0]}, {"message_id": joined}, {"join_revision": 0}))
+
+        first = self.view()["with_you"]
+        more = self.view(section="with_you", cursor=first["next_cursor"])
+        self.assertEqual(set(more), {"instance_id", "workspace_id", "topic_id", "actor_id", "with_you"})
+        second = more["with_you"]
+        self.assertEqual(first["count"], 5)
+        self.assertEqual(second["count"], 5)
+        self.assertEqual([row["root_id"] for row in first["items"]], [private, roots[3], roots[2]])
+        self.assertEqual([row["root_id"] for row in second["items"]], [roots[1], roots[0]])
+        self.assertEqual(first["items"][0]["opening"], {"body": "My private opening", "truncated": False})
+        self.assertGreaterEqual(first["through_seq"], first["items"][0]["seq"])
+        self.assertIsNone(second["next_cursor"])
+        workspace = self.store.view("owner", "workspace", {"workspace_id": "w1"})["workspace"]
+        self.committed(self.command("workspace.member_set", {"actor_id": "other-reader", "present": True},
+                                    {"workspace_id": "w1"}, {"workspace_revision": workspace["version"]}))
+        self.assertEqual(self.view("other-reader")["with_you"],
+                         {"count": 0, "items": [], "next_cursor": None, "through_seq": first["through_seq"]})
+
+    def test_with_you_labels_a_retracted_opening_in_the_compact_card(self):
+        root = self.post("A retracted opening.", actor="owner", addressees=["agent-a"])
+        self.committed(self.command("message.retract", target={"message_id": root}, actor="owner"))
+        item, = self.view()["with_you"]["items"]
+        self.assertEqual(item["root_id"], root)
+        self.assertEqual(item["title"], "Message retracted")
+        self.assertEqual(item["opening"], {"body": "Message retracted.", "truncated": False})
+
+    def test_dossier_read_marks_belong_to_the_reader_and_the_visible_page(self):
+        self.open_topic("reply-topic")
+        root = self.post("My opening", actor="owner", topic="reply-topic", addressees=["agent-a"])
+        reply = self.post("A public reply", topic="reply-topic", reply_to=root)
+        private = self.post("A separate whisper", actor="owner", topic="reply-topic", addressees=["agent-b"], whisper=True)
+        self.committed(self.command("message.mark", {"marked": True}, target={"message_id": reply},
+                                    expected={"mark_revision": 0}))
+        args = {"topic_id": "reply-topic", "dossier_id": root, "limit": 3}
+        ordinary = self.store.view("owner", "topic_messages", args)["items"]
+        self.assertTrue(all("mark_revision" not in item for item in ordinary))
+        marked = self.store.view("owner", "topic_messages", dict(args, read_marks=True))["items"]
+        self.assertEqual({item["id"]: item["mark_revision"] for item in marked}, {root: 0, reply: 1})
+        self.assertNotIn(private, json.dumps(marked))
+        self.committed(self.command("message.mark", {"marked": False}, target={"message_id": reply},
+                                    expected={"mark_revision": 1}))
+        cleared = self.store.view("owner", "topic_messages", dict(args, read_marks=True))["items"]
+        self.assertEqual({item["id"]: item["mark_revision"] for item in cleared}, {root: 0, reply: 2})
+
     def test_dossier_title_keeps_long_opening_prose_and_prefers_a_saved_name(self):
         title = ("Release notes and comparison evidence " * 8)[:299] + "."
         root = self.post(title + "\nKeep the supporting details here.")

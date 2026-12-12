@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from unittest.mock import patch
 
 from aim_next.store import Store
@@ -703,3 +704,155 @@ class LandingPathCase(PipelineCase):
         self.assertIsNone(self.observation()["approval"])
         self.assertTrue(self.shown()["needs_checking_again"])
         self.rejected(self.record(approved), "REVISION_CONFLICT")
+
+    def _add_optimistic_piece(self, index, *, carry_commit=None, with_carry=True):
+        topic = f"batch-topic-{index}"
+        self.build_topic(topic)
+        number = self.add(f"Batch fix {index}", section="now", size="small")
+        piece_id = self.committed(self.command("pipeline.piece_start",
+                                               {"numbers": [number], "topic_id": topic, "stage_id": "build"},
+                                               {"workspace_id": "w1"}))["piece_id"]
+        saved_piece, saved_number = self.piece, self.number
+        head = carry_commit or f"{index + 10:040x}"
+        try:
+            self.piece, self.number = piece_id, number
+            self.approve(head=head)
+            if with_carry:
+                self.committed(self.record(carry_commit=head, candidate_commit=head))
+            else:
+                self.committed(self.record(candidate_commit=head))
+            self.post(f"(codex) ship item {number}, round 1 at {head}", actor="agent-b", topic=topic)
+        finally:
+            self.piece, self.number = saved_piece, saved_number
+        return piece_id, number, head, topic
+
+    def test_optimistic_four_item_ordinary_merge_train_lifecycle_and_invalidation(self):
+        self.offer_fixture()
+        # Start with base release 251 = 'a' * 40 and leave the initial piece without compare() too.
+        self.committed(self.record(carry_commit="b" * 40))
+        self.verdict("ship")
+        # Create 3 more approved, carried ordinary pieces with NO individual compare() runs!
+        members = [(self.piece, self.number, "b" * 40, "landing-piece")]
+        for idx in (1, 2, 3):
+            members.append(self._add_optimistic_piece(idx))
+
+        # Every member has no single-item offer, yet exposes an optimistic release_group_source.
+        sources = []
+        for piece_id, _, _, _ in members:
+            view = self.store.view("owner", "pipeline_landing_path", {"piece_id": piece_id})
+            self.assertIsNone(view["offer"])
+            snap = view["release_group_source"]
+            self.assertIsNotNone(snap)
+            self.assertIsNone(snap["comparison_expires_ms"])
+            self.assertIsNone(snap["node_comparison_sha256"])
+            sources.append(snap)
+
+        preview = self.release_plan_options()
+        self.assertIsNone(preview["single"])
+        self.assertEqual([item["number"] for item in preview["group"]["items"]], [m[1] for m in members])
+        self.assertEqual(preview["group"]["deploys_saved"], 3)
+        self.assertEqual(preview["group"]["blocker"], "combined_evidence")
+
+        # Refusal checks: >8 pieces, duplicates, and fallback beyond 72h window.
+        target = {"workspace_id": "w1"}
+        now_ms = int(self.store.view("owner", "pipeline_landing_path", {"piece_id": members[0][0]})["landing_path"]["at_ms"])
+        too_far = now_ms + 4 * 24 * 60 * 60 * 1000
+        base_group = {"piece_ids": [m[0] for m in members], "sources": sources,
+                      "base_commit": "a" * 40, "candidate_commit": "d" * 40,
+                      "comparison_sha256": "f" * 64, "fallback_at_ms": now_ms + 600000}
+        self.rejected(self.command("pipeline.release_group_record", dict(base_group, fallback_at_ms=too_far),
+                                   target, {"release_plan_revision": 0}, actor="agent-a"), "INVALID_ARGUMENT")
+        self.rejected(self.command("pipeline.release_group_record",
+                                   dict(base_group, piece_ids=[members[0][0], members[0][0]], sources=[sources[0], sources[0]]),
+                                   target, {"release_plan_revision": 0}, actor="agent-a"), "INVALID_ARGUMENT")
+        self.rejected(self.command("pipeline.release_group_record",
+                                   dict(base_group, piece_ids=[f"p-fake-{i}" for i in range(9)]),
+                                   target, {"release_plan_revision": 0}, actor="agent-a"), "INVALID_ARGUMENT")
+
+        # Bisect subset test: skip item 0 and record [1, 2, 3], then overwrite with full 4-item group.
+        bisect_group = dict(base_group, piece_ids=[m[0] for m in members[1:]], sources=sources[1:])
+        self.committed(self.command("pipeline.release_group_record", bisect_group,
+                                    target, {"release_plan_revision": 0}, actor="agent-a"))
+        bisect_opts = self.release_plan_options()
+        self.assertEqual([item["number"] for item in bisect_opts["group"]["items"]], [m[1] for m in members[1:]])
+        self.assertEqual(bisect_opts["group"]["deploys_saved"], 2)
+        self.assertIsNotNone(bisect_opts["group"].get("token"))
+
+        # Record full 4-item optimistic batch, choose, offer, admit merge gate, combine, and ship.
+        self.committed(self.command("pipeline.release_group_record", base_group,
+                                    target, {"release_plan_revision": 1}, actor="agent-a"))
+        # Running an individual comparison on item 0 afterward does not invalidate the optimistic batch.
+        self.committed(self.compare(self.shown()))
+        options = self.release_plan_options()
+        self.assertEqual(options["group_status"], "ready")
+        self.assertEqual(options["group"]["deploys_saved"], 3)
+        self.committed(self.command("pipeline.release_plan_choose",
+                                    {"option": "group", "token": options["group"]["token"]},
+                                    target, {"release_plan_revision": 2}))
+        items = [m[1] for m in members]
+        folder = "-".join(map(str, items)) + "-land"
+        argv = ["/usr/bin/python3", "-I", "/fixture/tools/landing/land_detached.py", f"/fixture/work/{folder}"]
+        offer = self.committed(self.command("pipeline.release_group_offer",
+                                            {"topic_id": "landing-piece", "argv": argv},
+                                            target, {"release_plan_revision": 3}, actor="agent-a"))
+        offer_msg = self.sql("SELECT body FROM messages WHERE id=?", (offer["message_id"],))[0][0]
+        self.assertIn(f"Items {items[0]}, {items[1]}, {items[2]}, and {items[3]} are ready to land.", offer_msg)
+
+        gate_args = {"action": "admit", "message_id": offer["message_id"]}
+        self.committed(self.command("pipeline.release_group_merge_gate", gate_args,
+                                    target, {"release_plan_revision": 3}, actor="agent-a"))
+        merge = "e" * 40
+        proof = {"offer_message_id": offer["message_id"], "parents": ["a" * 40, "d" * 40],
+                 "merge_commit": merge, "plan_revision": 3}
+        self.build_topic("group-release-4")
+        result = self.committed(self.command("pipeline.combine", {
+            "release_number": 252, "piece_ids": base_group["piece_ids"],
+            "topic_id": "group-release-4", "commit_sha": merge, "ordinary_group": proof,
+        }, target, actor="agent-a"))
+        self.assertEqual(result["numbers"], items)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "checks", "left_outcome": "approved"},
+                                    {"piece_id": result["piece_id"]}, actor="agent-a"))
+        fresh = Store(self.path, "test-instance", expected_binding=self.binding)
+        checked = fresh.view("agent-a", "pipeline", target)["release_piece"]
+        self.assertEqual(checked["items"], items)
+        self.assertEqual(checked["landing_offer"]["message_id"], offer["message_id"])
+
+        # An Audit hold on the 4th item immediately invalidates the combined offer!
+        self.post(f"(codex) hold item {items[3]}, round 1 at {members[3][2]}", actor="agent-b", topic=members[3][3])
+        self.assertNotIn("landing_offer", fresh.view("agent-a", "pipeline", target)["release_piece"])
+
+        # Recording the shipped release marks the selected 4-item plan as shipped and
+        # exposes all 4 train items in order on the release record and release notes view.
+        self.store.record_release({"release": 252, "commit": merge, "items": items, "source": "backfill",
+                                   "deployed_at": "2026-11-12T09:00:00-08:00"})
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("INSERT INTO release_notes(release_label, position, text) VALUES (?, ?, ?)",
+                         ("252", 0, "Four ordinary fixes shipped together"))
+        self.assertEqual(self.release_plan_options(actor="agent-a", store=fresh)["selected"]["status"], "shipped")
+        latest_rel = fresh.view("agent-a", "releases", {"limit": 5})["items"][0]
+        self.assertEqual((latest_rel["release"], latest_rel["commit"], latest_rel["items"]), (252, merge, items))
+        shipped_group = fresh.view("agent-a", "pipeline", {"workspace_id": "w1", "section": "shipped"})["groups"][0]
+        self.assertEqual((shipped_group["label"], shipped_group["record"]), ("Release 252", 252))
+        self.assertEqual([row["number"] for row in shipped_group["items"]], items)
+        self.assertEqual(shipped_group["notes"], ["Four ordinary fixes shipped together"])
+
+    def test_optimistic_batch_rejects_piece_without_carry_commit(self):
+        self.offer_fixture()
+        piece_id, _, _, _ = self._add_optimistic_piece(1, with_carry=False)
+        view = self.store.view("owner", "pipeline_landing_path", {"piece_id": piece_id})
+        self.assertIsNone(view["offer"])
+        self.assertIsNone(view["release_group_source"])
+
+    def test_audit_hold_on_optimistic_piece_surfaces_in_forecast_and_blocks_group_proposal(self):
+        self.offer_fixture()
+        self.committed(self.record(carry_commit="b" * 40))
+        self.verdict("hold")
+        p2, n2, h2, t2 = self._add_optimistic_piece(1)
+        self.post(f"(codex) hold item {n2}, round 1 at {h2}", actor="agent-b", topic=t2)
+        view1 = self.store.view("owner", "pipeline_landing_path", {"piece_id": self.piece})
+        self.assertEqual(view1["offer"], {"status": "held", "reason": "an Audit hold"})
+        self.assertIsNone(view1["release_group_source"])
+        item_view = self.item(self.number)["piece"]
+        self.assertEqual(item_view["landing_offer"], {"status": "held", "reason": "an Audit hold"})
+        self.assertEqual(item_view["forecast"], {"path": "ordinary", "waiting_on": "auditor"})
+        self.assertIsNone(self.release_plan_options())

@@ -1,9 +1,36 @@
+export function pendingPayload(payload) {
+  return Boolean(payload && payload.kind !== 'release' && !payload.done && !payload.shipment);
+}
+
+export function payloadShipment(payload) {
+  return payload?.shipment ?? (payload?.done?.how === 'release' ? payload.done : null);
+}
+
+export function releasePayloadStage(payload) {
+  const shipment = payloadShipment(payload);
+  return shipment ? `Live · Release ${shipment.release}` : 'Release';
+}
+
 export function validWaitCounts(counts) {
   return Boolean(counts && [counts.questions, counts.to_accept].every(n => Number.isSafeInteger(n) && n >= 0));
 }
 
 export function waitTotal(counts) {
   return validWaitCounts(counts) ? counts.questions + counts.to_accept : 0;
+}
+
+export function visibleWaitTotal(counts, roots, dismissed) {
+  const total = waitTotal(counts);
+  if (!dismissed.size || !Array.isArray(roots)) return total;
+  const hidden = roots.filter(root =>
+    Number.isSafeInteger(root?.cover_revision) && dismissed.get(root.root_id) === root.cover_revision).length;
+  return Math.max(0, total - hidden);
+}
+
+export function retainWaitingRoots(previous, incoming, sameCommit) {
+  if (sameCommit && !Array.isArray(incoming.waiting_roots) && Array.isArray(previous?.waiting_roots))
+    return { ...incoming, waiting_roots: previous.waiting_roots };
+  return incoming;
 }
 
 export function waitWords(counts) {

@@ -139,7 +139,7 @@ try {
         }
         await day.getByRole('button', { name: '‹ Agents', exact: true }).click();
         await day.waitFor({ state: 'detached' });
-        await page.locator('.topic-agents-list .team-back').click();
+        await page.getByRole('tab', { name: 'Feed', exact: true }).click();
         await page.locator('#messages').waitFor();
         if (width === 1180) await paneButton.click();
         await files.getByRole('button', { name: 'Open Files' }).waitFor();

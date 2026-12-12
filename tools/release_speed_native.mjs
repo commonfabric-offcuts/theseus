@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { sample } from './release_speed_probe.mjs';
+import { sample, sampleWindowSpeed } from './release_speed_probe.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./release_speed_fixture.py', import.meta.url));
 const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slice(2);
@@ -18,21 +18,30 @@ async function fixture(checkout, name) {
   const stopped = once(child, 'close');
   child.stderr.pipe(process.stderr, { end: false });
   const lines = createInterface({ input: child.stdout });
-  try {
+  const read = async () => {
     const [line] = await Promise.race([
       once(lines, 'line'),
-      stopped.then(([code]) => { throw Error(`The ${name} fixture ended before opening (exit ${code}).`); }),
+      stopped.then(([code]) => { throw Error(`The ${name} fixture ended before answering (exit ${code}).`); }),
     ]);
-    return { ...JSON.parse(line), async close() {
-      child.stdin.end();
-      assert.deepEqual(await stopped, [0, null], `The ${name} fixture must close cleanly.`);
-    } };
+    return JSON.parse(line);
+  };
+  try {
+    return {
+      ...await read(),
+      async commitWindowEdit() {
+        const answer = read();
+        child.stdin.write('window commit\n');
+        return answer;
+      },
+      async close() {
+        child.stdin.end();
+        assert.deepEqual(await stopped, [0, null], `The ${name} fixture must close cleanly.`);
+      },
+    };
   } catch (error) {
     child.stdin.end();
     await stopped;
     throw error;
-  } finally {
-    lines.close();
   }
 }
 
@@ -55,6 +64,13 @@ try {
       const ordinary = await sample(browser, servers[side]);
       const delayed = await sample(browser, servers[side], true);
       report[side].push({ ...ordinary, delayed });
+    }
+  }
+  // The live updates edit fixture messages. Finish the existing samples first
+  // so those eleven observations continue to use the pristine history.
+  for (let round = 0; round < repetitions; round++) {
+    for (const side of round % 2 ? ['candidate', 'base'] : ['base', 'candidate']) {
+      report[side][round].windowSpeed = await sampleWindowSpeed(browser, servers[side]);
     }
   }
 } finally {

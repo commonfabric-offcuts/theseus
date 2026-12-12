@@ -64,6 +64,7 @@ import { OutlineReturn } from './outline-return.mjs';
 import { SidebarChanges, mergeSidebarDirty } from './sidebar-refresh.mjs';
 import { reportScriptFault } from './page-notices.mjs';
 import { clearOutlineSnapshot, outlineSnapshotKey, readOutlineSnapshot, snapshotPage, writeOutlineSnapshot } from './outline-snapshot.mjs';
+import { waitingFavicon } from './waiting-favicon.mjs';
 
 const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
 // The questions waiting on the reader in one outcome, as its light counts them.
@@ -188,6 +189,7 @@ export class OutlineRail {
     let pending = new Set(), full = false, result = true;
     const reload = reloader(async () => { const dirty = full ? null : pending; full = false; pending = new Set(); result = await this.load(dirty); });
     this.reload = (dirty = null) => { if (dirty) mergeSidebarDirty(pending, dirty); else full = true; return reload().then(() => result); };
+    this.paintWaitingFavicon = waitingFavicon(doc);
     this.build();
     this.phoneMedia = doc.defaultView.matchMedia('(max-width: 760px)');
     this.listen = listen;
@@ -271,6 +273,7 @@ export class OutlineRail {
     this.dossiers.begin();
     this.notebookStars.begin();
     this.run += 1; this.handles = null;
+    this.sidebarChanges = null;
     this.resumeOutline = null;
     this.warmOutlineScopes = null;
     this.unlisten?.(); this.unlisten = null;
@@ -311,7 +314,7 @@ export class OutlineRail {
     const run = this.run, current = () => this.handles === handles && this.run === run;
     this.sidebarChanges = new SidebarChanges({ bootstrap, current,
       read: (name, args, readClass) => handles.view(name, args, readClass), context: () => this.changeContext(),
-      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint });
+      outcomesKey: this.outcomesKey, actorCheckpoint: handles.outlineActorCheckpoint, onMemoryStars: handles.onMemoryStars });
     const returns = this.sidebarChanges.enabled && handles.live && 'seq' in handles.live
       ? new OutlineReturn(handles.live, this.doc.visibilityState === 'visible') : null;
     let full = true;
@@ -457,6 +460,7 @@ export class OutlineRail {
   }
   clearSnapshot() {
     clearOutlineSnapshot(this.tabStorage);
+    this.paintWaitingFavicon?.(false);
     this.snapshotKey = null;
     this.savedProjection = null;
     this.savedTopicPages = null;
@@ -695,7 +699,7 @@ export class OutlineRail {
     // Attached before its lists are made, so every listener they add is the outline's (in-place-navigation.mjs).
     this.list.append(li);
     const part = (tag, props) => element(doc, tag, props);
-    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', textContent: 'More topics', hidden: true });
+    const host = part('div', { className: 'topic-list ol-topic-list' }), more = part('button', { type: 'button', className: 'ol-core-more', textContent: 'More topics', hidden: true });
     const retry = part('button', { type: 'button', textContent: 'Retry topics', hidden: true }), message = part('div', { className: 'notice', hidden: true });
     message.setAttribute('role', 'status');
     const group = name => {
@@ -707,13 +711,17 @@ export class OutlineRail {
     };
     const done = group('done'), archived = group('archived');
     const own = part('div', { className: 'ol-own' });
+    const foldButton = part('button', { type: 'button', className: 'ol-topic-more', hidden: true });
+    foldButton.dataset.foldToggle = 'true';
     const footer = part('div', { className: 'ol-topic-foot' });
     footer.append(more, retry, done.details, archived.details);
-    own.append(message, host, footer);
+    own.append(message, host, foldButton, footer);
     topics.append(own);
     outcome = { id, item, li, row, disclosure, name, title, standing, waiting: null, topics, own, newTopic, conversation: null, conversationRead: false, rail: null,
-      parts: { host, more, retry, message, done, archived } };
-    outcome.fold = new RailTopicFold({ area: own, host, footer, doc, listen: this.listen });
+      parts: { host, foldButton, more, retry, message, done, archived } };
+    outcome.fold = new RailTopicFold({ area: own, host, footer, button: foldButton, workspaceId: id,
+      scope: () => this.bootstrap ? JSON.stringify([this.bootstrap.instance_id, this.bootstrap.actor]) : null,
+      storage: this.storage, doc, listen: this.listen });
     disclosure.onclick = event => {
       if (!plainClick(event)) return;
       event.preventDefault(); event.stopPropagation();
@@ -860,7 +868,7 @@ export class OutlineRail {
         if (group && el !== summary && !group.open) continue;
         const deep = Boolean(group) && el !== summary;
         if(el.hidden||el.closest('[inert]')||!el.getClientRects().length)continue;
-        const said = el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
+        const said = el.dataset.foldToggle ? 'topic-fold' : el.dataset.pageId ? 'page:'+el.dataset.pageId : el.dataset.topicId ? 'topic:' + el.dataset.topicId : el.getAttribute('href') ?? el.textContent.replace(/\(\d+\)/g, '').trim();
         const dossiers = el.closest('.ol-dossiers');
         const parent = dossiers ? [...outcome.topics.querySelectorAll('a[data-topic-id]')].find(a => a.dataset.topicId === dossiers.dataset.parentTopicId) : null;
         rows.push({ el, level: dossiers ? (deep ? 4 : 3) : deep ? 3 : 2, set: dossiers ?? (deep ? group : li), key: `${id}|${dossiers ? (el.dataset.pageId?'page:':'dossier:') + (el.dataset.pageId ?? el.dataset.dossierId ?? el.textContent) : said}`, parent: parent ?? (deep ? summary : outcome.name),
@@ -908,6 +916,9 @@ export class OutlineRail {
       visible = new Set(placeable.filter(li => !li.hidden).map(li => li.dataset.workspaceId));
       title = row.outcome.item.title;
     } else if (row.el.dataset.topicId) {
+      if (row.outcome.fold && !row.outcome.fold.expanded && row.outcome.fold.button && !row.outcome.fold.button.hidden) {
+        row.outcome.fold.setExpanded(true);
+      }
       scope = scopeOf(row.outcome.id);
       // The list the row is drawn in: the page's own under the outcome being read, else the outline's.
       const box = row.outcome.own;
@@ -1190,6 +1201,7 @@ export class OutlineRail {
     // Restore rows before revealing the host. Cold workspace arrival still
     // gives the current topic list its foreground reads before any stars.
     if (this.host.hidden) this.host.hidden = false;
+    for (const outcome of this.outcomes.values()) outcome.fold.syncInitial?.();
     if (!this.starting || this.restored) { this.dossiers.sync(); this.notebookStars.sync(); }
     if (this.pages?.started || this.failed) this.handles.outcomeList?.(this.pages.items, this.failed || null, () => this.reload());
     this.publishTopics();
@@ -1217,6 +1229,7 @@ export class OutlineRail {
 
   paintWaitingCount() {
     const items = this.pages?.items ?? [], waiting = this.waitingCountFor(items);
+    this.paintWaitingFavicon?.(waiting > 0 && !this.sessionFenced());
     const split = { questions: 0, to_accept: 0 };
     for (const item of items) {
       if (!validWaitCounts(item.wait_counts)) continue;
@@ -1231,16 +1244,16 @@ export class OutlineRail {
     const control = this.doc.getElementById('rail-open'), lamp = control?.querySelector('.outcome-light');
     if (!lamp) return;
     lamp.hidden = !waiting;
+    if (lamp.dataset.count !== words) lamp.dataset.count = words;
     const { fresh } = totals(items);
     const phone = control.parentElement?.classList.contains('phone-header-controls');
     const label = phone ? 'Outcomes and topics' : 'Outcomes';
-    const wait = waiting ? phone ? 'waiting on you' : `${waiting} waiting on you` : '';
+    const wait = waiting ? `${waiting} waiting on you` : '';
     control.setAttribute('aria-label', [label, fresh ? `${fresh} new` : '', wait].filter(Boolean).join(', '));
   }
 
-  // On a phone: "☰ Outcomes" carries the total and the lit light, and a line
-  // under the header says how much is new in the other outcomes. Both are the
-  // page's (a move puts them back fresh), so they are found each time.
+  // The phone button shows one mark. The line below the header keeps the
+  // separate counts from other outcomes. Navigation can replace either node.
   paintHeader() {
     const doc = this.doc, items = this.pages?.items ?? [], sum = totals(items);
     const control = doc.getElementById('rail-open');

@@ -47,7 +47,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     if (phone) {
       let replyReveal = null;
       const chip = page.locator('.phone-header-controls .for-you-chip');
-      await page.getByRole('button', { name: 'For you · 5', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'For you · 4', exact: true }).waitFor();
       await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
       assert.equal(await panel.count(), 0, 'touch uses the sheet even above 760 pixels');
       const chipBox = await chip.boundingBox();
@@ -76,27 +76,36 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       if (width === 360) {
         const fitsWithBadges = await chip.evaluate(button => {
           const row = button.closest('.phone-header-controls');
-          const badges = Array.from(row.querySelectorAll(':is(#rail-open, #things-open) .unread-count'));
+          const badges = Array.from(row.querySelectorAll('#rail-open .outcome-light, #things-open .unread-count'));
           const saved = badges.map(badge => [badge.hidden, badge.textContent]);
+          const waiting = badges[0];
+          const previousWaiting = waiting?.getAttribute('data-count');
           for (const badge of badges) {
             badge.hidden = false;
-            badge.textContent = '120';
+            if (badge === waiting) badge.dataset.count = '120';
+            else badge.textContent = '120';
           }
           const fits = Array.from(row.querySelectorAll('#rail-open, .for-you-chip, #things-open')).every(control => {
             const bounds = control.getBoundingClientRect();
-            const badge = control.querySelector('.unread-count:not([hidden])')?.getBoundingClientRect();
+            const badge = badges.find(mark => control.contains(mark))?.getBoundingClientRect();
             return bounds.right <= innerWidth && (!badge || badge.right <= innerWidth);
           });
           badges.forEach((badge, index) => {
             [badge.hidden, badge.textContent] = saved[index];
           });
+          if (waiting && previousWaiting === null) waiting.removeAttribute('data-count');
+          else if (waiting) waiting.setAttribute('data-count', previousWaiting);
           return badges.length === 2 && fits;
         });
-        assert.ok(fitsWithBadges, 'the top bar fits within the viewport with wide unread badges');
+        assert.ok(fitsWithBadges, 'the top bar fits within the viewport with wide waiting and unread badges');
       }
 
-      await chip.tap();
       const sheet = page.locator('#for-you-sheet');
+      const openOutcomeSheet = async () => {
+        await page.locator('.for-you-chip[aria-haspopup=dialog]').tap();
+        await sheet.getByRole('button', { name: /more in this outcome|Show this outcome/ }).tap();
+      };
+      await openOutcomeSheet();
       await sheet.getByRole('heading', { name: 'For you · 5', exact: true }).waitFor();
       assert.equal(await chip.getAttribute('aria-expanded'), 'true');
       const sheetBox = await sheet.boundingBox();
@@ -159,7 +168,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         const destination = await context.newPage();
         try {
           await destination.goto(origin + '/?topic=t1');
-          await destination.locator('.for-you-chip').tap();
+          await destination.locator('.for-you-chip[aria-haspopup=dialog]').tap();
           const modal = destination.locator('#for-you-sheet');
           await modal.locator(`[data-dossier="${go}"] a.for-you-dossier`).tap();
           await modal.waitFor({ state: 'hidden' });
@@ -170,7 +179,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         }
         await page.bringToFront();
       }
-      await chip.tap();
+      await openOutcomeSheet();
 
       const row = root => sheet.locator(`[data-dossier="${root}"]`);
       const answer = async (root, name, count) => {
@@ -181,14 +190,14 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
       const payload = await sheet.locator('.agent-card-wait-source').filter({ hasText: 'Review the revised mock' })
         .evaluate(node => node.closest('[data-dossier]').dataset.dossier);
       await answer(go, /Go ahead/, 'For you · 4');
-      assert.equal(await chip.getAttribute('aria-label'), 'For you · 4');
+      await page.getByRole('button', { name: 'For you · 3', exact: true }).waitFor();
       await page.screenshot({ path: join(output, label + '-four.png') });
       await answer(first, /Tonight/, 'For you · 3');
       await answer(payload, /Accept/, 'For you · 2');
       await answer(distant.root, /Accept/, 'For you · 1');
-      await answer(other, /Hide this dossier/, 'For you');
-      await chip.waitFor({ state: 'hidden' });
+      await answer(other, /Ask if still needed|Still needed\?/, 'For you');
       await sheet.getByText('Nothing needs you', { exact: true }).waitFor();
+      await chip.and(page.getByRole('button', { name: 'For you', exact: true })).waitFor();
       await sheet.getByRole('button', { name: 'Close For you' }).tap();
       await sheet.waitFor({ state: 'hidden' });
       assert.ok(reads.length && reads.every(value => value === 'true'), JSON.stringify(reads));
@@ -206,7 +215,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
         await desktop.getByRole('button', { name: 'Close For you' }).click();
         await desktop.waitFor({ state: 'hidden' });
         await resize.setViewportSize({ width: 390, height: 880 });
-        await resize.locator('.for-you-chip').click();
+        await resize.locator('.for-you-chip[aria-haspopup=dialog]').click();
         await resize.locator('#for-you-sheet').getByRole('button', { name: 'Reply…', exact: true }).first().click();
         const phoneField = resize.locator('#for-you-sheet').getByRole('textbox', { name: 'Reply', exact: true });
         await phoneField.fill('Keep this draft through resize');
@@ -344,7 +353,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     await page.screenshot({ path: join(output, label + '-opened.png') });
     const choice = row(first);
     assert.equal(await choice.getByRole('button', { name: 'Close as stale', exact: true }).count(), 0);
-    await choice.getByRole('button', { name: 'Hide this dossier until its cover changes' }).waitFor();
+    await choice.getByRole('button', { name: 'Ask if still needed' }).waitFor();
     if (label === 'bookends-light') await choice.screenshot({ path: join(output, 'choice-row.png') });
 
     const handle = await title.boundingBox();
@@ -465,7 +474,7 @@ for (const { label, launcher, width, scheme } of cases.filter(item => item.label
     const fresh = await fixture.control({ method: 'agent-card-waits' });
     await count(4);
     await title.click();
-    await row(fresh.go).getByRole('button', { name: 'Hide this dossier until its cover changes' }).click();
+    await row(fresh.go).getByRole('button', { name: 'Ask if still needed' }).click();
     await row(fresh.go).waitFor({ state: 'detached' });
     await count(3);
     await fixture.control({ method: 'agent-card-preview-with-question', first: fresh.go });

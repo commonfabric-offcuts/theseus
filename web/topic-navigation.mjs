@@ -4,7 +4,7 @@ import { validCardId } from './card-details.mjs';
 import { currentImages, imageBarrier, uploadWork } from './upload-state.mjs';
 import { holdsWriting } from './editor.mjs';
 import { equalWritingValue, writingValue } from './writing-comparison.mjs';
-import { paintState, paintWork, stateTitle, waitingQuestion, waitsOn } from './topic-state.mjs';
+import { activeAskFor, paintState, paintWork, stateTitle, waitingQuestion, waitsOn } from './topic-state.mjs';
 import { book, scopeOf, arrangeItems, orderOf } from './outline-order.mjs';
 import { menuRouteHash, menuRouteRead, menuRouteValid } from './menu-route.mjs';
 import { oldestFirst, presses } from './waiting-questions.mjs';
@@ -560,8 +560,14 @@ export class TopicRail {
     const shows = JSON.stringify([item.title, item.unread, item.addressed, item.state, item.waiting_on, item.asks, item.state_note, item.work, item.wait_counts, standing, worker]);
     if (drawn.get(link) !== shows) {
       drawn.set(link, shows);
-      link.textContent = item.title;
-      paintMarks(link, item, this.reader, this.nameOf);
+      const showWaitBadge = hasReaderWait(item, this.reader);
+      if (showWaitBadge) {
+        const title = document.createElement('span');
+        title.className = 'topic-rail-title';
+        title.textContent = item.title;
+        link.replaceChildren(title);
+      } else link.textContent = item.title;
+      paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
@@ -814,11 +820,12 @@ const drawn = new WeakMap();
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 // The message the reader is being asked, for a topic-row landing in its feed.
 const questionsOf = (item, reader) => (Array.isArray(item?.asks) ? item.asks : [])
-  .filter(ask => ask?.actor_id === reader && !ask.withheld && typeof ask.message_id === 'string')
+  .filter(ask => activeAskFor(ask, reader))
   .map(ask => ({ topic_id: item.id, message_id: ask.message_id, ms: ask.since_ms }));
 // Painting is passive; only an actual press advances the reader's questions.
 // Keep Conversation inspection's existing fallback when none waits on this reader.
-export const questionOf = (item, reader) => oldestFirst(questionsOf(item, reader))[0]?.message_id ?? waitingQuestion(item, reader);
+export const firstActiveQuestionOf = (item, reader) => oldestFirst(questionsOf(item, reader))[0]?.message_id ?? null;
+export const questionOf = (item, reader) => firstActiveQuestionOf(item, reader) ?? waitingQuestion(item, reader);
 export const nextQuestionOf = (item, reader) => presses.next('topic:' + item.id, questionsOf(item, reader))?.message_id ?? waitingQuestion(item, reader);
 // What a topic's row carries after its title, in the outline and in the right
 // rail alike (item 297): its unread count (marked when part of it was sent to
@@ -837,14 +844,14 @@ export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
 export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
-export function paintMarks(host, item, reader, nameOf) {
+export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {
   const count = paintUnread(host, item);
   if (count) {
     count.dataset.lands = 'unread'; count.title = UNREAD_TIP;
     const keys = document.createElement('span'); keys.className = 'sr-only';
     keys.textContent = '. Return shows the oldest unread message'; host.append(keys);
   }
-  paintState(host, item, reader, nameOf);
+  paintState(host, item, reader, nameOf, showWaitBadge);
   paintWork(host, item, reader, nameOf);
 }
 // The count, or null when nothing waits unread.

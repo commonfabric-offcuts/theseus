@@ -372,6 +372,8 @@ export class RecoveryCleanup {
       const prepareEnvelope = { v: 1, instance_id: context.instanceId, operation_id: item.prepareOperationId, kind: 'submission.prepare',
         target: { topic_id: context.topicId }, expected,
         args: { draft_id: item.snapshot.id, submission_id: item.id, send_operation_id: item.sendOperationId } };
+      if (item.design) prepareEnvelope.args.design = item.design;
+      if (item.agentPageAddressee) prepareEnvelope.args.agent_page_addressee = item.agentPageAddressee;
       if (visibleItem) {
         expected.reply_through = item.snapshot.reply_through;
         if (Number.isSafeInteger(item.replyEditCommit)) expected.reply_edit_commit = item.replyEditCommit;
@@ -393,6 +395,7 @@ export class RecoveryCleanup {
           typeof preparation.next_draft.generation !== 'string' || item.receipt.result?.submission_id !== item.id) return false;
       const detail = await exact('submission', item.id);
       const expectedDetail = { ...writing(item.snapshot), source_ref: item.sourceRef, id: item.id, topic_id: item.topicId,
+        ...(item.design ? { design: item.design } : {}),
         draft_id: preparation.draft_id, draft_revision: preparation.draft_revision,
         draft_generation: visibleItem ? preparation.draft_generation : item.snapshot.generation,
         prepare_operation_id: item.prepareOperationId, send_operation_id: item.sendOperationId, authority,

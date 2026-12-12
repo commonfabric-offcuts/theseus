@@ -18,13 +18,16 @@ const LABELS = { active: 'Active', waiting: 'Waiting', review: 'Ready for review
 
 const named = (id, reader, nameOf = nameForId) => id === reader ? 'you' : nameOf(id);
 
-// The open asks a topic carries: each waits on the person asked until they write in it.
-const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string') : [];
-// A Conversation's wait can be inspected by anyone who reads it. Prefer the
-// reader's own question; ordinary topics retain their personal destination.
+// Checking asks are still open, but the reader is waiting for the asker.
+const asksOf = item => Array.isArray(item?.asks) ? item.asks.filter(ask => typeof ask?.actor_id === 'string' && !ask.checking) : [];
+export const activeAskFor = (ask, reader) => ask?.actor_id === reader && !ask.checking &&
+  !ask.withheld && typeof ask.message_id === 'string';
+// A reader with no personal wait can inspect another person's Conversation question.
 export const waitingQuestion = (item, reader) => {
   const asks = asksOf(item).filter(ask => typeof ask.message_id === 'string');
-  return (asks.find(ask => ask.actor_id === reader) ?? (item?.kind === 'conversation' ? asks[0] : null))?.message_id ?? null;
+  const own = asks.find(ask => ask.actor_id === reader);
+  const inspect = item?.kind === 'conversation' && !waitTotal(item.wait_counts);
+  return (own ?? (inspect ? asks[0] : null))?.message_id ?? null;
 };
 
 // Who a topic waits on: those its waiting state names, then those asked and not yet answered.
@@ -108,16 +111,22 @@ const pillMarked = item => STATES.includes(item?.state) && !(item.state === 'act
 
 // A row in a topic list says where its topic stands unless it is simply active
 // and waits on nobody. The caller has just set the row's text, so the row holds no earlier mark.
-export function paintState(host, item, reader, nameOf) {
+export function paintState(host, item, reader, nameOf, showWaitBadge = false) {
   if (!pillMarked(item)) return;
   const mark = document.createElement('span');
-  const mine = waitTotal(item.wait_counts) > 0;
+  const count = waitTotal(item.wait_counts);
+  const mine = count > 0;
   mark.className = 'topic-state'; mark.dataset.state = mine || waitsOn(item).length ? 'waiting' : item.state;
   if (mine || waitsOn(item).includes(reader)) {
     mark.classList.add('mine');
     mark.dataset.lands = 'waiting';
   }
-  mark.textContent = stateLabel(item, reader, nameOf);
+  const label = stateLabel(item, reader, nameOf);
+  if (showWaitBadge && mark.dataset.lands === 'waiting') {
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', count ? `${label} · ${waitWords(item.wait_counts)}` : label);
+    if (count) mark.textContent = String(count);
+  } else mark.textContent = label;
   // A long state ends in an ellipsis; its title holds the whole of it, and how long each ask has waited.
   mark.title = stateTitle(item, reader, nameOf);
   host.append(mark);

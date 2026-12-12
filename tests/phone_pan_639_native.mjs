@@ -94,7 +94,11 @@ async function checkLocalScroll(locator) {
 async function checkTodayControls(page, dossier) {
   return page.evaluate(({ width, dossier }) => {
     const phoneHeader = document.querySelector('.topic-header-bar[data-phone]');
-    const waitingSelector = phoneHeader ? '.topic-header-bar[data-phone] .topic-header-wait' : '#topic-description .topic-state';
+    const phoneChip = '.phone-header-controls:not([hidden]) #phone-for-you:not([hidden])';
+    let waitingSelector = '#topic-description .topic-state';
+    if (phoneHeader) {
+      waitingSelector = document.querySelector(phoneChip) ? phoneChip : '.topic-header-bar[data-phone] .topic-header-wait';
+    }
     const controls = ['#rail-open', '#things-open', '#topic-title', waitingSelector,
       '#page-notices .notice:not([hidden])', `#messages [data-stack="${dossier}"] .dossier-cover`];
     const results = controls.map(selector => {

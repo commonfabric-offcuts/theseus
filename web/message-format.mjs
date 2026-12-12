@@ -657,7 +657,8 @@ function readInlineSpans(m, { partial = false, meter, coverFragments = false, co
   return spans;
 }
 
-function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false, coverFragmentControls } = {}) {
+function readLine(m, { doc = globalThis.document, partial = false, meter, spans = null, linkLabelRanges = false,
+  coverFragmentControls, renderLink = linkNode } = {}) {
   const text = m.text, n = text.length;
   spans ??= readInlineSpans(m, { partial, meter, coverFragmentControls });
   const element = (tag, className, start, end) => { const node = doc.createElement(tag); if (className) node.className = className; return placed(node, { start: m.at(start), end: m.at(end) }); };
@@ -696,11 +697,11 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
     // A bare address or id shows its own words.
-    if (!inner) return linkNode(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true }));
+    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true }));
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
     const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true });
-    const a = link.fragment === undefined ? linkNode(doc, text.slice(...inner), link, placeLink)
+    const a = link.fragment === undefined ? renderLink(doc, text.slice(...inner), link, placeLink)
       : placeLink(coverFragmentControls.get(m.at(start)));
     a.textContent = '';
     for (const child of words(inner)) a.append(linkLabelRanges ? child : unplaced(child));
@@ -1028,6 +1029,50 @@ export function formatNodes(text, { doc = globalThis.document, partial = false, 
   if (!blocks.length) return wordNodes(String(text ?? ''), { doc, partial });
   const nodes = blocks.map((block, n) => blockNode(block, doc, partial && n === blocks.length - 1, meter, copyFences, html ? { source: String(text ?? '') } : false, linkLabelRanges));
   return basis ? [basisMark(basis, doc), ...nodes] : nodes;
+}
+
+// Only a standalone top-level link in authored prose moves into a designed card's
+// link slot. Slice the original mapping so words on either side keep their
+// source positions. A quoted or fenced URL stays in its original block.
+export function formatDesignedWords(text, { doc, partial = false }) {
+  const blocks = parseBlocks(text, { partial });
+  const prose = [], links = [];
+  for (const [index, block] of blocks.entries()) {
+    const cut = partial && index === blocks.length - 1;
+    if (block.kind !== 'paragraph') {
+      prose.push(blockNode(block, doc, cut));
+      continue;
+    }
+    const { words } = block;
+    let spans, at = 0;
+    let from = 0;
+    const show = (to, excerpt = false) => {
+      if (to <= from) return;
+      const part = words.slice(from, to);
+      prose.push(blockNode({ ...block, words: part, start: part.left, end: part.end() }, doc, excerpt));
+    };
+    for (const { text, s, e } of linesOf(words)) {
+      const trimmed = text.trimStart();
+      if (!/^(?:https?:\/\/|\[)/i.test(trimmed)) continue;
+      const start = e - trimmed.length;
+      const end = start + trimmed.trimEnd().length;
+      spans ??= readInlineSpans(words, { partial: cut });
+      // Skip whole spans so a line nested in code or emphasis stays in prose.
+      while (at < start) at = spans[at]?.end ?? at + 1;
+      const span = spans[start];
+      if (at !== start || span?.kind !== 'link' || span.end !== end || !/^https?:\/\//i.test(span.link.href)) continue;
+      const line = words.slice(start, end);
+      const title = span.inner ? inlineNodes(words.slice(...span.inner), { doc })
+        .map(node => node.textContent).join('').trim() : '';
+      const render = label => linkNode(doc, label, span.link,
+        node => placed(node, { start: line.left, end: line.end(), link: true, atomic: true }));
+      links.push({ href: span.link.href, title, render });
+      show(s - 1);
+      from = e + 1;
+    }
+    show(words.text.length, cut);
+  }
+  return { prose, links };
 }
 
 // A Notebook revision opened in place shows its source verbatim, with links.

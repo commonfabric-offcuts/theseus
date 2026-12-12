@@ -186,6 +186,39 @@ const appFunctions = (start, end, env, ports) => {
   env.$ ??= () => ({ querySelectorAll: () => [] });
   return new Function(...Object.keys(env), readTracking + app.slice(app.indexOf(start), app.indexOf(end)) + '\nreturn ' + ports)(...Object.values(env));
 };
+test('818 a dossier window keeps its cursor when the next page would crowd out a live batch', async () => {
+  const windowTargets = new Set(), held = new Set(['m1', 'm8', 'm9', 'm10']);
+  const views = new TopicViews({ instanceId: 'i', topicId: 't',
+    window: () => ({ budget: 37, pins: [...held, ...windowTargets] }) });
+  const initial = page(8, 10), earlier = page(4, 7, 4);
+  initial.items.unshift(item(1));
+  for (const row of [...initial.items, ...earlier.items])
+    row.stack_position = { root_id: 'm1', at: { acts: 0, messages: 10 } };
+  assert.equal(views.messagesPage(initial, { initial: true }), true);
+  views.dossierPaging = { topicId: 't', replies: new Map([['m1', 8]]) };
+  const load = appFunctions('async function loadDossierMembers(', 'async function dossierRootForMessage(', {
+    views, windowTargets, listAccessEpoch: 0, bootstrap: { instance_id: 'i' }, openDossierPage: () => true,
+    api: { view: async () => structuredClone(earlier) }, pressHold: { over: async () => {} },
+    checkedView: answer => answer, paintViews: () => {},
+  }, 'loadDossierMembers');
+  const loadEarlier = () => load('m1', 8, null, () => true, { background: true, keepPage: true });
+  assert.equal(await loadEarlier(), false);
+  assert.equal(views.dossierPaging.replies.get('m1'), 8);
+  assert.deepEqual([...views.messages.keys()], ['m1', 'm8', 'm9', 'm10']);
+  assert.equal(windowTargets.size, 0);
+
+  held.delete('m10');
+  assert.equal(await loadEarlier(), true);
+  assert.equal(views.dossierPaging.replies.get('m1'), 4);
+  for (const row of earlier.items) {
+    assert.ok(views.messages.has(row.id));
+    held.add(row.id);
+  }
+  const arrivals = page(11, 40);
+  assert.equal(views.messagesPage(arrivals, { live: true, cursor: 10 }), true);
+  assert.ok(arrivals.items.every(row => views.messages.has(row.id)));
+});
+
 test('1247 actual app retirement releases DOM, observers, stack/body owners but preserves original writing and operations', () => {
   const gone = { dataset: { id: 'm1', seq: '1' }, isConnected: true, remove() { this.isConnected = false; } };
   const kept = { dataset: { id: 'm2', seq: '2' }, isConnected: true };

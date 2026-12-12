@@ -412,7 +412,9 @@ class ReleaseSpeedChecksCase(TargetCase):
 
     def measured(self, now, was, at, commit=SHA_NEW):
         def step(values):
-            return {"name": speed_checks.STEP, "passed": True, "series": {self.check["source"]: values}}
+            series = {source: [0, 0, 0] for source in speed_checks.HARD_SOURCES}
+            series[self.check["source"]] = values
+            return {"name": speed_checks.STEP, "passed": True, "series": series}
         tools = {"speed-chrome": "test", "release-speed": "paired harness"}
         return deploy_checks.run_from_summary(
             {"commit": commit, "started_at": at, "finished_at": at, "tools": tools, "steps": [step(now)],

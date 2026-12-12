@@ -284,8 +284,11 @@ def jobs(root, weights):
                        'unmeasured_files': {p:reason for p,reason in (config.get('python_unmeasured') or {}).items() if p in bucket['files']},
                        'timeout': max(30, math.ceil(measured * 2))})
     for name in ('node-units', 'deploy-refusals'):
-        result.append({'name': name, 'steps': name,
-                       'timeout': math.ceil((config['minutes'][name] + config['setup_minutes']) * 1.5)})
+        timeout = math.ceil((config['minutes'][name] + config['setup_minutes']) * 1.5)
+        if name == 'deploy-refusals':
+            # Give slow deploy-refusals runs at least ten minutes on the runner.
+            timeout = max(10, timeout)
+        result.append({'name': name, 'steps': name, 'timeout': timeout})
     return result
 
 

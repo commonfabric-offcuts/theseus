@@ -176,7 +176,9 @@ class Questions:
             return [], []
         recipients = set(json.loads(message['addressees'])) - {actor}
         candidates = db.execute(MEMBERS + " SELECT m.id,m.seq,m.topic_id,m.author_id,m.addressees,m.private_to,m.intent,m.sent_ms "
-            "FROM members p JOIN messages m ON m.id=p.id WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL",
+            "FROM members p JOIN messages m ON m.id=p.id WHERE m.id<>:new AND m.author_id=:actor AND m.intent='ask' AND m.private_to IS NULL "
+            "AND NOT EXISTS (SELECT 1 FROM operations o WHERE o.actor_id=m.author_id AND o.id=m.operation_id "
+            "AND o.kind='for_you.check')",
             {'root': root, 'actor': actor, 'new': message_id}).fetchall()
         affected, closed = [], []
         for older in candidates:

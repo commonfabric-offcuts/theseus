@@ -29,9 +29,10 @@ async function fixture(t, ask, {plain=false}={}) {
   set('matchMedia',()=>({matches:true,addEventListener(){}}));
   const source={instance_id:'fixture-instance',source_ref:{kind:'memory',id:'page',revision:1},owner_scope:{kind:'topic',id:'fixture-topic'},
     title:'Notebook',body:card(),attachments:[],references:[],reader_may_write:true,reader_may_delete:true};
+  let notebookVersion=1;
   const read=async(name,args)=>{
     reads.push({name,args});
-    if(name==='memory_items')return {relevant_versions:{notebook:1}};
+    if(name==='memory_items')return {relevant_versions:{notebook:notebookVersion}};
     assert.ok(['memory_current','memory_status'].includes(name),name);
     return structuredClone(source);
   };
@@ -65,7 +66,7 @@ async function fixture(t, ask, {plain=false}={}) {
     assert.equal(page.list.querySelector('.deck-ask'),null,'927 standalone glyph stays absent');
     return disabled;
   };
-  return {page,source,reads,asks,chat,commit:()=>sheet.followed(page),sheet};
+  return {page,source,reads,asks,chat,commit:()=>sheet.followed(page),sheet,bumpNotebook:()=>{notebookVersion++;}};
 }
 
 for(const trigger of ['full page','sheet'])test(`912 failed first read heals on the next ${trigger} commit`,async t=>{
@@ -77,15 +78,18 @@ for(const trigger of ['full page','sheet'])test(`912 failed first read heals on 
   assert.equal(f.page.writing.value.body,words);assert.equal(f.page.writing.error,null);assert.equal(f.asks.length,2);
 });
 
-test('912 an agent joining an empty topic heals on a followed commit',async t=>{
+test('912 an agent joining an empty topic stays quiet on commits and heals on header refresh',async t=>{
   const f=await fixture(t,n=>Promise.resolve(n===1?empty:available));
-  await f.page.load();assert.equal(f.chat(),true);await f.commit();assert.equal(f.chat(),false);assert.equal(f.asks.length,2);
+  await f.page.load();assert.equal(f.chat(),true);assert.equal(f.asks.length,1);
+  await f.commit();assert.equal(f.asks.length,1,'unrelated commits do not re-read a confirmed agentless room');
+  f.bumpNotebook();await f.commit();assert.equal(f.asks.length,1,'Notebook edits do not re-read a confirmed agentless room');
+  await f.page.paintHeader();assert.equal(f.chat(),false);assert.equal(f.asks.length,2);
 });
 
-test('912 an empty room stays disabled and each followed commit may check again quietly',async t=>{
+test('912 an empty room is confirmed once and does not re-read topic on unrelated commits',async t=>{
   const f=await fixture(t,()=>Promise.resolve(empty));
   await f.page.load();const before=f.page.status.textContent;
-  await f.commit();await f.commit();assert.equal(f.chat(),true);assert.equal(f.asks.length,3);
+  await f.commit();await f.commit();assert.equal(f.chat(),true);assert.equal(f.asks.length,1);
   assert.equal(f.page.status.textContent,before);assert.equal(f.page.writing.error,null);
 });
 

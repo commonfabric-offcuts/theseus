@@ -56,7 +56,8 @@ export class WritingInput {
     const editor = this.currentEditor(), choice = this.mentionChoice;
     if (problem?.kind === 'ambiguous' && !problem.leading && editor && choice?.editor === editor &&
         choice.token === problem.token.toLowerCase() && problem.matches.includes(choice.name)) {
-      const named = editor.draft.addressees.filter(name => problem.matches.includes(name));
+      const named = editor.draft.addressees.filter(name => problem.matches.includes(name) &&
+        (name !== choice.kept || name === choice.name));
       if (named.length === 1 && named[0] === choice.name) problem = null;
     }
     let status = this.mentionStatus;
@@ -83,14 +84,13 @@ export class WritingInput {
     };
     status.hidden = !words;
   }
-  chooseMention(name) {
+  chooseMention(name, kept) {
     const problem = this.mentionProblem;
     if (problem?.kind !== 'ambiguous' || problem.leading || !problem.matches.includes(name) || this.readOnly()) return false;
     const editor = this.currentEditor();
-    // A leading mention names the whole audience, including in a reply.
     editor.offerAddressees([]);
-    editor.edit({ addressees: [name] });
-    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name };
+    editor.edit({ addressees: kept && kept !== name ? [kept, name] : [name] });
+    this.mentionChoice = { editor, token: problem.token.toLowerCase(), name, kept };
     return true;
   }
   caret() { return {start:this.field.selectionStart,end:this.field.selectionEnd}; }
