@@ -248,6 +248,50 @@ try {
         assert.equal(await list.isVisible(), true);
         console.log(`OK ${width}px, ten list entries stay folded below the lead`);
 
+        const plainLead = 'Build is ready';
+        const detail = 'Further detail belongs in the body. '.repeat(8).trimEnd();
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-unpunctuated-lead',
+          sender: agent, message_id: root, args: { stands: plainLead + '\n\n' + detail },
+        });
+        await page.reload();
+        assert.equal(await title.innerText(), plainLead);
+        assert.equal(await title.getAttribute('title'), null);
+        assert.equal((await remainder.textContent()).trim(), detail);
+        await feed.screenshot({ path: join(output, width + '-unpunctuated-lead.png') });
+        console.log(`OK ${width}px, an unpunctuated opening keeps later detail out of the headline`);
+
+        const listLead = 'Build is ready.';
+        const listDetail = 'This is more detail.';
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-standalone-list',
+          sender: agent, message_id: root,
+          args: { stands: `- ${listLead} ${listDetail}\n` +
+            Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n') },
+        });
+        await page.reload();
+        const fallback = feed.locator('.cover-lead-fallback');
+        assert.equal(await fallback.innerText(), listLead);
+        assert.equal(await list.isVisible(), false);
+        await feed.screenshot({ path: join(output, width + '-standalone-list.png') });
+        await more.click();
+        assert.equal(await fallback.isVisible(), false);
+        assert.equal(await list.locator('.md-item').count(), 11);
+        assert.equal(await list.locator('.md-item').first().locator('.md-item-words').innerText(), listLead + ' ' + listDetail);
+        await list.locator('.md-item-words').first().evaluate((words, excerpt) => {
+          document.activeElement?.blur();
+          const text = words.firstChild;
+          const start = text.data.indexOf(excerpt);
+          const range = document.createRange();
+          range.setStart(text, start);
+          range.setEnd(text, start + excerpt.length);
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+        }, listDetail);
+        await page.keyboard.press('Enter');
+        assert.ok((await composer.inputValue()).includes('> ' + listDetail));
+        console.log(`OK ${width}px, the standalone list folds and quotes its authored words when opened`);
+
         await committed({
           method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-quoted-lead',
           sender: agent, message_id: root, args: { stands: '> ' + linkWords },

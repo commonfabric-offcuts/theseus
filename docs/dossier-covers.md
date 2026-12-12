@@ -108,7 +108,9 @@ Opening the fold hides the time. Optional Settled appears after Where and
 before Log. The plain CLI
 shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
 to read the full Markdown. The cover and its preview lead with the first
-sentence of Where it stands.
+sentence of Where it stands. An opening paragraph without sentence punctuation
+is the lead on its own. When the lead comes from a standalone list, More
+opens the original list with its quote ranges.
 Covers with a Settled section can use its summary when Where it stands is
 empty. The cover labels the lead TL;DR, or Finding for research. A first
 sentence longer than 160 characters ends in an ellipsis with its full text on

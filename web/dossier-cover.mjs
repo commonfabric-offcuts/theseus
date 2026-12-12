@@ -506,7 +506,7 @@ function linkedItems(doc, items, context, previous) {
 function plainStands(doc, words, text, first, readerWait, quote, literal) {
   const opening = text.slice(0, first?.end ?? text.length);
   const splitAtWait = readerWait && opening.length < text.length;
-  const boundary = firstSentenceEnd(opening) ?? (splitAtWait ? opening.length : text.length);
+  const boundary = firstSentenceEnd(opening) ?? opening.length;
   if (boundary === text.length && leadCut(text) === null) {
     if (quote) words.append(literal(doc, text, 0));
     else words.textContent = text;
@@ -586,19 +586,23 @@ function capStandsTitle(doc, heading) {
 
 function addStandsFold(doc, row, words, fallback) {
   const parts = coverFoldParts.get(words) ?? [];
-  const clippedFallback = fallback && leadCut(fallback) !== null && !words.querySelector('.dev-release-charts');
-  if (!parts.length && !clippedFallback) return;
-  const clipped = clippedFallback || capStandsTitle(doc, parts[0]);
-  const view = doc.defaultView;
-  if (!clipped && (!view?.ResizeObserver || !view.requestAnimationFrame)) return;
-  row.toggleAttribute('data-cover-long-lead', clipped);
-  row.toggleAttribute('data-cover-fallback-lead', clippedFallback || false);
+  const longFallback = Boolean(fallback && leadCut(fallback) !== null);
+  const foldFallback = Boolean(fallback && (longFallback || words.children[0]?.classList.contains('md-list')) &&
+    !words.querySelector('.dev-release-charts'));
+  if (!parts.length && !foldFallback) return;
+  const clipped = foldFallback ? longFallback : capStandsTitle(doc, parts[0]);
   const structured = parts.some(part => part?.dataset?.coverStructuredTail !== undefined);
+  const hasDetails = clipped || foldFallback || structured;
+  const view = doc.defaultView;
+  if (!hasDetails && (!view?.ResizeObserver || !view.requestAnimationFrame)) return;
+  if (foldFallback) coverWaitPositions.delete(words);
+  row.toggleAttribute('data-cover-long-lead', clipped);
+  row.toggleAttribute('data-cover-fallback-lead', foldFallback);
   row.toggleAttribute('data-cover-structured-tail', structured);
   row.dataset.coverFold = '';
   const button = element(doc, 'button', 'cover-stands-more', 'more ›');
   words.id = `cover-stands-${++coverFoldSerial}`;
-  button.hidden = !clipped && !structured;
+  button.hidden = !hasDetails;
   button.type = 'button';
   button.setAttribute('aria-controls', words.id);
   button.setAttribute('aria-expanded', 'false');
@@ -611,7 +615,7 @@ function addStandsFold(doc, row, words, fallback) {
       tail.style.setProperty('--cover-lines', String(tailRoom || 1));
       tail.toggleAttribute('data-cover-tail-hidden', !tailRoom);
     }
-    button.hidden = !clipped && !structured && bodyLines <= 3 &&
+    button.hidden = !hasDetails && bodyLines <= 3 &&
       (!tail || (tailRoom > 0 && linesIn(tail) <= tailRoom));
   };
   button.onclick = event => {
@@ -622,7 +626,7 @@ function addStandsFold(doc, row, words, fallback) {
   };
   button.onkeydown = event => event.stopPropagation();
   row.append(button);
-  if (view?.ResizeObserver && view.requestAnimationFrame) observeCoverFold(doc, words, row, update);
+  if (!foldFallback && view?.ResizeObserver && view.requestAnimationFrame) observeCoverFold(doc, words, row, update);
 }
 
 function observeCoverFold(doc, target, row, update) {
