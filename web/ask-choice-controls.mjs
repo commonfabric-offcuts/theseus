@@ -2,7 +2,7 @@ import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
 import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
-  answerRefusal, paintAnswerMark, paintAnswerStatus } from './answer-feedback.mjs';
+  answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount } from './answer-feedback.mjs';
 
 const keyOf = row => JSON.stringify([row.ask_id, row.actor_id]);
 const exactOperation = (receipt, request) => receipt?.instance_id === request.instance_id &&
@@ -119,6 +119,7 @@ export class AskChoices {
     }
     const reply = savedChoice(receipt, request, row);
     const accepted = reply && !this.removed(reply);
+    if (accepted) recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
     const afterPaint = accepted && answered ? () => {
       if (this.current() && !this.removed(reply)) return answered(receipt);
     } : null;
@@ -298,6 +299,7 @@ export class AskChoices {
       receipt.recorded === true && Boolean(receipt.error?.code);
     const reply = exact && savedChoice(receipt, request, row);
     if (reply && !this.removed(reply)) {
+      recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
       this.states.set(key, { reply, ordinal: request.args.ordinal, changed, anchor, feedback: pending.feedback });
       finishAnswerFeedback(pending.feedback, 'saved', reply);
     }

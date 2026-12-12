@@ -31,8 +31,8 @@ function turnWords(row, now) {
 }
 
 export class TeamAgentDay {
-  constructor({ host, actor, current, read, navigate, back, backLabel, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
-    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead });
+  constructor({ host, actor, current, read, navigate, back, backLabel, feedBack, backFocus, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead }) {
+    Object.assign(this, { actor, current, read, navigate, composer, reply, cover, viewer, nameOf, colorOf, side, onFirstRead, backFocus });
     this.doc = host.ownerDocument;
     this.host = element(this.doc, 'article', 'team-agent-day');
     this.host.dataset.agentView = actor;
@@ -43,6 +43,7 @@ export class TeamAgentDay {
       return button;
     };
     this.back = this.control(backLabel, back);
+    if (feedBack) this.back.dataset.topicFeedBack = '';
     this.pill = element(this.doc, 'h2', 'person-pill agent-pill agent-day-pill');
     this.turn = element(this.doc, 'p', 'agent-day-turn');
     this.location = element(this.doc, 'p', 'agent-day-location');
@@ -85,8 +86,12 @@ export class TeamAgentDay {
     columns.append(main, this.activity, this.setupPanel);
     this.host.append(this.nav, this.message, columns);
     host.append(this.host);
-    this.back.focus({ preventScroll: true });
+    this.backTarget().focus({ preventScroll: true });
     this.tick = this.doc.defaultView.setInterval(() => this.paintTurn(), 60_000);
+  }
+
+  backTarget() {
+    return this.backFocus?.() ?? this.back;
   }
 
   paintComposer() {
@@ -182,7 +187,7 @@ export class TeamAgentDay {
       this.inlineSetup = null;
       this.retirementPending = false;
       this.gear.setAttribute('aria-expanded', 'false');
-      if (!this.row) { this.unavailable(); this.back.focus({ preventScroll: true }); return; }
+      if (!this.row) { this.unavailable(); this.backTarget().focus({ preventScroll: true }); return; }
       this.activity.hidden = false;
       this.setupPanel.hidden = true;
       host.remove();
@@ -361,7 +366,7 @@ export class TeamAgentDay {
     group.button.textContent = group.open ? 'Show fewer' : `+${group.more} more`;
     if (hadFocus) {
       const available = !group.line.hidden && group.items.contains(focused) && !focused.hidden;
-      const target = available ? focused : !group.button.hidden ? group.button : links.values().next().value?.anchor ?? this.back;
+      const target = available ? focused : !group.button.hidden ? group.button : links.values().next().value?.anchor ?? this.backTarget();
       if (this.doc.activeElement !== target) target.focus({ preventScroll: true });
     }
   }

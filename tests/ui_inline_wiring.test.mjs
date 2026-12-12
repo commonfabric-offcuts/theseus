@@ -2503,7 +2503,7 @@ const add = async (host, id) => {
   await drain();
 };
 const addToTopic = async (host, id) => {
-  const opener = walk(host).find(node => node.className === 'choice-chip add-chip');
+  const opener = walk(host).find(node => node.classList?.contains('topic-empty-seat'));
   if (opener['aria-expanded'] !== 'true') opener.onclick();
   const chip = walk(host).find(node => node.dataset?.id === id);
   assert.ok(chip, `the team offers ${id}`);
@@ -2559,17 +2559,22 @@ test('a topic\'s creator who does not own the outcome manages its participants; 
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
-  const opener = walk(creator.get('participants')).find(node => node.className === 'choice-chip add-chip');
-  assert.ok(opener, 'its manager is offered "+ Add"');
+  const opener = walk(creator.get('participants')).find(node => node['aria-label'] === 'Add to this topic');
+  assert.ok(opener, 'its manager is offered Add to this topic');
+  assert.equal(opener.title, 'Add to this topic');
   assert.equal(removeButton(creator.get('participants'), 'fable'), undefined);
   opener.onclick();
+  assert.equal(opener['aria-label'], 'Done');
+  assert.equal(opener.title, 'Done');
   assert.ok(removeButton(creator.get('participants'), 'fable'));
+  opener.onclick();
+  assert.equal(opener['aria-label'], 'Add to this topic');
 
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.textContent === '+ Add')], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, false]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });
