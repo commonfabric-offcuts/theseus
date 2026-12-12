@@ -339,16 +339,12 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 .open-dossier-mark[data-state=starred]{color:var(--stack-star,var(--warn))}
 .open-dossier-folder{display:flex;color:var(--muted)}
 .open-dossier-folder .glyph{width:14px;height:14px}
-.open-dossier-folder[data-state=new]{color:var(--highlight-text)}
-.open-dossier-folder[data-state=waiting]{color:var(--highlight-text)}
-.open-dossier-folder[data-state=new] path{fill:color-mix(in srgb,currentColor 26%,transparent)}
-.open-dossier-folder[data-state=waiting] path{fill:color-mix(in srgb,currentColor 30%,transparent)}
+.open-dossier-folder:is([data-state=new],[data-state=waiting]){color:var(--highlight-text)}
 @media(forced-colors:active){
   .open-dossier-folder{forced-color-adjust:none;color:CanvasText}
   .open-dossier-folder[data-state=new]{color:CanvasText}
-  .open-dossier-folder[data-state=new] path{fill:CanvasText}
   .open-dossier-folder[data-state=waiting]{color:Highlight}
-  .open-dossier-folder[data-state=waiting] path{fill:Highlight;stroke:HighlightText;stroke-dasharray:3 1}
+  .open-dossier-folder[data-state=waiting] path{stroke-dasharray:3 1}
 }
 .open-dossier-unread{display:none;margin:0}
 .open-dossier-unread[data-signal=waiting]{display:inline-block;min-width:1.4rem;padding:0 .4rem;border-radius:1rem;

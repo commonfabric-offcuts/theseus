@@ -140,7 +140,7 @@ try {
       const framesBefore = await page.evaluate(() => quietFrames.length);
       await press(row(shown));
       await row(shown).and(roster.locator('[data-kept]')).waitFor();
-      assert.match(await row(shown).getAttribute('aria-label'), /not in the feed$/);
+      assert.match(await row(shown).getAttribute('aria-label'), /, closed$/);
       await section(shown).waitFor({ state: 'hidden' });
       const after = await anchor.evaluate(node => {
         const { top, bottom } = node.getBoundingClientRect();

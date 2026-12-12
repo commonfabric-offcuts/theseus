@@ -697,7 +697,9 @@ It returns `items`, `next_cursor`,
 title, reader's unread count, waits-on-you and star flags, and a cover
 kind and stage when present. A waiting row carries its own `wait_counts`. A kept row also carries `kept: true`.
 
-A kept row says “not in the feed” in its detail and accessible label.
+A row in the feed shows an outline open folder. A kept row shows a solid
+folder and starts its detail with “closed”. The accessible name ends with
+“in the feed” or “closed” after any wait details.
 Archive gestures flash the row. Its menu gives Back to the feed, Unstar,
 Tags…, Copy link and Move to Trash. The last Unstar on a kept archive
 moves the dossier to Archived and adds one Undo for the stars removed by
