@@ -920,6 +920,45 @@ db.rollback();db.close()
             self.assertEqual(receipt.call_count, 6)
             self.assertAlmostEqual(self.clock.elapsed, 2.5)
 
+    def test_foreground_records_deferred_stop_after_host_closes_under_the_guard(self):
+        api = self.api()
+        observed = []
+
+        def read(runner, hint):
+            child_id = runner._core('record_hosted_child', str(self.root), 4242, 'first')['child_id']
+            release = self.blocker('reader')
+
+            def close_host():
+                runner.guard.verify()
+                release()
+                state = self.sql('SELECT state FROM runner_state')
+                receipt = runner._core('end_hosted_child', child_id, 0, 'confirmed')
+                observed.append((state, receipt['status']))
+                return receipt['status'] == 'recorded'
+
+            runner.host = SimpleNamespace(close=close_host)
+            record_child = runner.store.record_hosted_child
+
+            def stop_after_rollback(*args):
+                try:
+                    return record_child(*args)
+                except RunnerError as error:
+                    self.assertEqual(error.code, 'DATABASE_BUSY')
+                    runner.watch.stopped = True
+                    raise
+
+            with mock.patch.object(runner.store, 'record_hosted_child', side_effect=stop_after_rollback):
+                runner._core('record_hosted_child', str(self.root), 4243, 'rolled-back')
+
+        with mock.patch.object(api.EffectsLoop, '_read', read):
+            result = self.foreground()
+        self.assertEqual(observed, [([('running',)], 'recorded')])
+        self.assertEqual(result['status'], 'stopped', result)
+        self.assertTrue(result['stop_recorded'])
+        self.assertTrue(result['cleanup_confirmed'])
+        self.assertEqual(self.sql('SELECT state FROM runner_state'), [('stopped',)])
+        self.assertEqual(self.sql('SELECT pid,cleanup FROM hosted_children'), [(4242, 'confirmed')])
+
     def test_native_lock_contender_refuses_held_lock_and_accepts_after_release(self):
         self.api()
         db=sqlite3.connect(str(self.path),isolation_level=None)

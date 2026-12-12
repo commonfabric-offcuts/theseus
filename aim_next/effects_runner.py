@@ -128,6 +128,7 @@ class EffectsLoop:
         self.cleanup_uncertain = False
         self.storage_clock, self.storage_sleep = self.clock.monotonic, self.clock.sleep
         self.running = False
+        self.stop_after_host_close = False
         # Hosted routes share this process: their children's output and exits
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
@@ -840,6 +841,7 @@ class EffectsLoop:
                 if self.host is not None:
                     # The foreground entry still owns and reaps the host.
                     # Keep the Core lease in place for those exit receipts.
+                    self.stop_after_host_close = True
                     return self._result('stopped', stop_recorded=False)
                 return self._stopped()
             return self._fault(error.reason,error.child,error.detail,safe_fault(error))
@@ -944,6 +946,8 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
             try:
                 if not loop.host.close():
                     result = dict(result,cleanup_confirmed=False)
+                elif loop.stop_after_host_close and not loop.cleanup_uncertain:
+                    result = loop._stopped()
             except BaseException as error:
                 result = _cleanup_result(result, 'children_unconfirmed', error)
         if host_log is not None:

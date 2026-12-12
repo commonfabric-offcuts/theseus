@@ -65,6 +65,8 @@ A hosted callback or wake settlement with a confirmed busy result retries
 the same storage call, leaving the callback and any external effect in place.
 Those calls may continue to retry with backoff while the lease remains valid.
 Lease expiry exits through idle lease loss, and a stop signal ends the retry.
+When a stop interrupts a hosted retry, the foreground runner reaps its host
+and records the stop after successful cleanup while still holding the guard.
 Quota samples use the bounded budget and may drop a sample after contention.
 Ambiguous commits and uncertain cleanup still follow the storage-fault path.
 Lost idle ownership exits and requires a fresh process with bounded supervisor
