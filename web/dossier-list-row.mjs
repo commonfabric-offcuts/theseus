@@ -22,14 +22,14 @@ export function makeDossierListRow(doc, tag, { folder = false } = {}) {
   return { button, mark, title, detail, unread, folder };
 }
 
-export function paintDossierListRow(controls, row, current = false, { starInTitle = false } = {}) {
+export function paintDossierListRow(controls, row, current = false, { starInTitle = false, inWindow = false } = {}) {
   const { button, mark, title, detail, unread, folder } = controls;
   const kind = row.stage?.startsWith('Live · Release ') ? null : dossierKind(row.kind);
   const closed = row.kept === true;
   const coverWords = [kind, row.stage].filter(Boolean).join(' · ');
-  const feedState = closed ? 'closed' : 'in the feed';
+  const feedState = inWindow ? 'in a window' : closed ? 'closed' : 'in the feed';
   const words = folder
-    ? [closed && feedState, coverWords].filter(Boolean).join(' · ')
+    ? [(inWindow || closed) && feedState, coverWords].filter(Boolean).join(' · ')
     : [coverWords, closed && 'not in the feed'].filter(Boolean).join(' · ');
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`,
     row.starred && 'starred', folder ? coverWords : words, waitWords(row.wait_counts), folder && feedState].filter(Boolean).join(', ');
@@ -46,7 +46,8 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const visibleCount = signal === 'waiting' ? count : '';
   if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
-    const icon = closed ? 'dossier-closed' : 'dossier-open';
+    button.toggleAttribute('data-in-window', inWindow);
+    const icon = closed && !inWindow ? 'dossier-closed' : 'dossier-open';
     if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
     if (mark.dataset.state !== state) mark.dataset.state = state;

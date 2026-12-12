@@ -8300,6 +8300,7 @@ async function initialize() {
     openDossiers = new OpenDossiers({ title: $('topic-title'), read: readOpenDossiers, readCurrent: canReadOpenDossiers, projectWait: projectOpenDossierWait,
       jump: jumpOpenDossier, jumpUnread: jumpOpenDossierUnread, restore: landKeptDossier, menu: menuOpenDossier,
       tearLayer: $('message-windows'), openWindow: openDockDossierWindow,
+      inWindow: root => messageWindows?.topicId === topicId && messageWindows.hasDossierWindow(root),
       currentChanged: root => forYouWindow?.setCurrent(root),
       headerVisible: dossierHeaderVisible, quietDossier: placeOpenDossier,
       trash: trashOpenDossier,
@@ -8880,6 +8881,7 @@ async function initialize() {
       },
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
+      dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierWindow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
       coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
       paintAuthor: (card, item) => {
