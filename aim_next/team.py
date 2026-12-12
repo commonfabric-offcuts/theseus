@@ -518,7 +518,7 @@ class Team(TeamOutputs):
     def _team_agent_titles(self, db, actor, roots):
         return {row["id"]: row for row in db.execute(
             "SELECT m.id,r.kind AS removal," + revision("m") + " AS revision,"
-            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS, plain=True) + " AS body,"
+            + words("m", chars=AGENT_DOSSIER_OPENING_CHARS + 1, plain=True) + " AS body,"
             "(SELECT json_extract(a.value,'$.name') FROM message_acts a "
             "WHERE a.message_id=m.id AND a.kind='name' AND a.owner='' ORDER BY a.revision DESC LIMIT 1) AS name "
             "FROM json_each(:roots) requested CROSS JOIN messages m ON m.id=requested.value "
@@ -548,9 +548,11 @@ class Team(TeamOutputs):
             rows.extend({"root_id": root["id"], "topic_id": topic_id, "position": (0, -root["seq"])}
                         for root in roots if not withheld(root["id"]))
         rows.sort(key=lambda row: row["position"])
-        return self._team_agent_cover_page(db, actor, titles, rows, cursor, limit=3)
+        page = self._team_agent_cover_page(db, actor, titles, rows, cursor, limit=3, own_openings=True)
+        page["through_seq"] = db.execute("SELECT coalesce(max(seq),0) FROM messages").fetchone()[0]
+        return page
 
-    def _team_agent_cover_page(self, db, actor, topics, rows, cursor, *, limit=6):
+    def _team_agent_cover_page(self, db, actor, topics, rows, cursor, *, limit=6, own_openings=False):
         count = len(rows)
         candidates = [row for row in rows if cursor is None or row["position"] > cursor][:limit + 1]
         roots = [row["root_id"] for row in candidates[:limit]]
@@ -561,12 +563,22 @@ class Team(TeamOutputs):
         for row in candidates[:limit]:
             root, topic_id = row["root_id"], row["topic_id"]
             value = acts.get(root, {})
+            source = sources[root]
+            retracted = own_openings and source["removal"] == "retracted"
             item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
-                    "title": self._team_agent_title(sources[root]),
+                    "title": (source["name"] or "Message retracted") if retracted else self._team_agent_title(source),
                     "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
                                                          "answered_choices", "answered_choices_at_ms") if key in value}}
             if row.get("reply_to"):
                 item["reply_to"] = row["reply_to"]
+            if own_openings:
+                body = source["body"] or ""
+                item["seq"] = -row["position"][1]
+                if retracted:
+                    item["opening"] = {"body": "Message retracted.", "truncated": False}
+                else:
+                    item["opening"] = {"body": mark(root, source["revision"], body[:AGENT_DOSSIER_OPENING_CHARS]),
+                                       "truncated": len(body) > AGENT_DOSSIER_OPENING_CHARS}
             size = len(_json(plain(item)).encode("utf-8"))
             if size + 1 > budget and items:
                 break

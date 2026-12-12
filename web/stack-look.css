@@ -2068,7 +2068,7 @@ a.cover-wait-source:hover{text-decoration:underline}
   display:flex;align-items:baseline;gap:.24rem;min-width:0;min-height:1.3rem;margin:0;
   font-size:.82rem;line-height:1.3rem;color:var(--muted);max-width:none;text-align:start;white-space:nowrap
 }
-.window-agent-card>.window-agent-action{display:flex;justify-content:flex-start}
+.window-agent-card>.window-agent-action{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:.35rem}
 .window-agent-card:has(>.agent-card-waits:not([hidden]) .agent-card-waits-head>button)>.window-agent-action{display:none}
 .window-agent-card[data-window-agent-capped]>.window-agent-action{
   position:sticky;inset-block-end:0;z-index:1;background:var(--panel);box-shadow:0 .8rem 0 var(--panel)
