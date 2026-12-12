@@ -20,6 +20,12 @@
   flex: none;
 }
 
+#new-message-sheet:not([open]) #inline-design[aria-pressed=true] {
+  color: var(--accent);
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
 @media (max-width: 760px) {
   #new-message-sheet:not([open]) #inline-composer:has(> #inline-design:not([hidden])) {
     grid-template-columns: calc(max(var(--plus-width, 1.75rem), 2.75rem) + 28px + .3rem)
