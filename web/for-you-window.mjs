@@ -1,3 +1,4 @@
+import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 import { answerFeedback, watchAnswerFeedback } from './answer-feedback.mjs';
 import { choiceControls } from './ask-choice-controls.mjs';
 import { AGENT_PALETTE } from './author-colors.mjs';
@@ -5,6 +6,7 @@ import { coverAnswers } from './cover-answers.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
+import { glyph } from './glyphs.mjs';
 import { readFailure } from './freshness.mjs';
 import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, reloader } from './live.mjs';
@@ -1557,7 +1559,8 @@ export class ForYouWindow {
     };
     let checkControl = null;
     if (checkTier === 'fresh') {
-      const corner = node(doc, 'button', 'for-you-check-corner', '✕');
+      const corner = node(doc, 'button', 'for-you-check-corner');
+      corner.append(glyph('still-needed', doc, 14));
       corner.setAttribute('aria-label', 'Ask if still needed');
       corner.title = 'Still needed?';
       corner.onclick = runCheck(corner);
@@ -1748,14 +1751,10 @@ export class ForYouWindow {
         } catch {}
       }
     }
-    const panelBox = this.frame.panel.getBoundingClientRect();
-    tear.out = event.clientX < panelBox.left - 6 || event.clientX > panelBox.right + 6 ||
-      event.clientY < panelBox.top - 6 || event.clientY > panelBox.bottom + 6;
+    const point = tearPoint(event, tear);
+    tear.out = outsideTearBounds(this.frame.panel.getBoundingClientRect(), point, 6);
     tear.ghost.toggleAttribute('data-out', tear.out);
-    const layerBox = this.layer.getBoundingClientRect();
-    const x = Math.round(event.clientX - tear.grabX - layerBox.left);
-    const y = Math.round(event.clientY - tear.grabY - layerBox.top);
-    tear.ghost.style.transform = `translate3d(${x}px,${y}px,0)`;
+    moveTearGhost(this.layer, tear.ghost, point);
     event.preventDefault();
   }
 
@@ -1773,14 +1772,14 @@ export class ForYouWindow {
   endTear(event) {
     const tear = this.tear;
     if (!tear || tear.pointerId !== event.pointerId) return;
-    const { active, out, entry, grabX, grabY } = tear;
+    const { active, out, entry } = tear;
     this.cancelTear();
     if (!active) return;
     this.suppressTearClick = true;
     this.win.setTimeout(() => { this.suppressTearClick = false; }, 0);
     if (out && event.type === 'pointerup') {
       Promise.resolve(this.peel(entry, {
-        point: { x: event.clientX, y: event.clientY, grabX, grabY },
+        point: tearPoint(event, tear),
       })).catch(error => {
         if (entry.status && entry.element.isConnected) entry.status.textContent = error.message;
         else this.notice?.(error);

@@ -79,7 +79,7 @@ class ArchiveNewCase(StackCase):
 
     def test_newer_other_author_reply_survives_the_observed_boundary_and_revives(self):
         root = self.post(); through = self.latest()
-        later = self.post('Arrived after the user acted', reply_to=root)
+        later = self.post('For the reader after they acted', reply_to=root, addressees=['owner'], intent='tell')
         self.mark(later)
         result = self.committed(self.archive(root, through=through))
         self.assertEqual(result['cleared_new'], {'through': through, 'deliveries': 1, 'marks': 0})

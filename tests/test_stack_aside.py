@@ -40,7 +40,7 @@ class AsideCase(StackCase):
     def test_racing_reply_after_observed_sequence_brings_back_without_losing_choice(self):
         root = self.post()
         observed = self.latest()
-        self.post('Arrived while gesture was in flight', reply_to=root)
+        self.post('A reply for the reader during the gesture', reply_to=root, addressees=['owner'], intent='tell')
         self.committed(self.aside(root, observed))
         self.assertFalse(self.position(root)['below'])
         self.assertEqual(self.position(root)['through'], observed)
@@ -67,7 +67,7 @@ class AsideCase(StackCase):
         self.rejected(self.aside(second, self.latest(), 1), 'STACK_CHANGED')
         self.committed(self.aside(first, self.latest()))
         self.assertTrue(self.position(child)['below'])
-        new = self.post('Someone answers the joined child', reply_to=child)
+        new = self.post('A reply for the reader on the joined child', reply_to=child, addressees=['owner'], intent='tell')
         self.assertFalse(self.position(first)['below'])
         self.committed(self.join(second, None, revision=1))
         self.assertEqual(self.position(new)['root_id'], second)
@@ -295,7 +295,7 @@ class StarHoldCase(StackCase):
         self.committed(self.star(later))
         self.committed(self.aside(root, self.latest()))
         self.assertTrue(self.position(root)['below'])
-        self.post('New visible reply', actor='agent-a', reply_to=root)
+        self.post('New reply for the reader', actor='agent-a', reply_to=root, addressees=['owner'], intent='tell')
         self.assertFalse(self.position(root)['below'])
         self.assertEqual(self.position(root)['starred'], [later])
 

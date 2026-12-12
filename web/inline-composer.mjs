@@ -20,7 +20,7 @@ import { pencilKey, pencilModeTab, pencilWritingKey, PencilInput } from './penci
 import { PencilSearch } from './pencil-search.mjs';
 import { PencilConversation } from './pencil-conversation.mjs';
 import { SheetDossier } from './sheet-dossier.mjs';
-import { holdsWriting, WRITING_FIELDS } from './editor.mjs';
+import { holdsWriting, written, WRITING_FIELDS } from './editor.mjs';
 import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { CardDesignPicker } from './card-design-picker.mjs';
 import { isPictureAttachment } from './api.mjs';
@@ -675,12 +675,7 @@ export class InlineComposer {
       }
     };
     this.sheetResize ??= new ResizeObserver(() => {
-      if (!this.designPicker || this.designPicker.panel.hidden) {
-        keep();
-        return;
-      }
-      // The design picker observes the layout changed by the sheet animation.
-      // Grow the sheet outside the current ResizeObserver delivery.
+      // Growing the sheet changes the dimensions that this callback observes.
       if (this.sheetHeightFrame != null) return;
       this.sheetHeightFrame = view.requestAnimationFrame(() => {
         this.sheetHeightFrame = null;
@@ -890,7 +885,7 @@ export class InlineComposer {
     })).filter(isPictureAttachment);
     const item = { id: 'writing-preview', body: editor.draft.body, attachments };
     this.designPicker.update({ editor, recipients, readOnly, item, inline: !this.popped,
-      hasWriting: holdsWriting(editor.draft) || attachments.length > 0,
+      hasWriting: written(editor.draft) || attachments.length > 0,
       context: { title: messagePreview(item) || 'Dossier', titleFromWords: true, author: this.callbacks.designAuthor,
         mentionPeople: this.callbacks.designMentionPeople?.(editor.context.topicId) ?? this.members(editor),
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });

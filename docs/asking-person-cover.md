@@ -130,7 +130,7 @@ sending. Thumbs-up that answers Yes and its Undo retain their normal behavior.
 
 A choice or a go-ahead pressed on the page shows its chosen look on the
 first paint. The local selection also marks that person's wait as met while
-Core settles the command. The topic title, Reader header, Open dossiers row
+Core settles the command. The topic title, Reader header, Dock row
 and outline count reflect the wait on that paint. The control shows Saving…
 after one second.
 A matching recorded receipt settles the selection immediately. Background

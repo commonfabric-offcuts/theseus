@@ -69,6 +69,8 @@ async function check(device) {
       await menu.waitFor({ state: 'detached' });
       await sheet.locator('#inline-who-chip').filter({ hasText: new RegExp(`^${intent} ${label} ·`) }).waitFor();
       await sheet.locator('#inline-writing-body:focus').waitFor();
+      assert.equal(await sheet.locator('#inline-design').getAttribute('aria-pressed'), 'false');
+      assert.equal(await sheet.locator('#inline-design-options').isVisible(), false);
       await escape(sheet);
     };
     const change = async (control, id, present) => {
@@ -130,6 +132,14 @@ async function check(device) {
     await addressed('Tell', 'carbon');
     const lin = people.getByRole('button', { name: 'Lin', exact: true });
     const who = sheet.locator('#inline-who-chip'), writing = sheet.locator('#inline-writing-body');
+    await reveal(carbon);
+    await carbon.click();
+    await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
+    assert.equal(await sheet.locator('#inline-design').getAttribute('aria-pressed'), 'false');
+    assert.equal(await sheet.locator('#inline-design-options').isVisible(), false);
+    await escape(sheet);
+    await open(lin);
+    await addressed('Tell', 'Lin');
     const body = 'Keep these words when changing who gets the draft.';
     await open(carbon);
     await row('Ask carbon…').click();
