@@ -173,7 +173,7 @@ export class InlineComposer {
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
       this.sheetHeight.close();
-      this.resetSheetHeight();
+      this.resetSheetSize();
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
@@ -283,7 +283,7 @@ export class InlineComposer {
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
     this.clearAgentSendReceipt?.();
-    this.resetSheetHeight();
+    this.resetSheetSize();
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
@@ -642,6 +642,10 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
+  resetSheetSize() {
+    this.resetSheetHeight();
+    this.sheet?.style.removeProperty('--pencil-held-width');
+  }
   resetSheetHeight() {
     if (!this.sheet) return;
     this.sheetResize?.disconnect();
@@ -690,7 +694,7 @@ export class InlineComposer {
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
     if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
-    this.resetSheetHeight();
+    this.resetSheetSize();
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
