@@ -67,6 +67,8 @@ for (const phone of [false, true]) {
         assert.equal(await row('Topic').locator('time').count(), 1);
         await page.screenshot({ path: join(output, label + '.png') });
         if (manager) {
+          const joinedTopic = page.locator('[id$="-joined-topics"] a[href^="?topic=t1"]');
+          await joinedTopic.waitFor({ state: 'attached' });
           let refuse = true, releaseTopic;
           const topicGate = new Promise(resolve => { releaseTopic = resolve; });
           let holdTopic = false;
@@ -79,7 +81,8 @@ for (const phone of [false, true]) {
           });
           await page.route('**/api/view', async route => {
             const req = route.request().postDataJSON();
-            if (holdTopic && req?.name === 'topic' && req.args?.topic_id === 't1') await topicGate;
+            if (holdTopic && (req?.name === 'workspace_team_agent_dossiers' ||
+                req?.name === 'topic' && req.args?.topic_id === 't1')) await topicGate;
             return route.continue();
           });
           try {
@@ -94,6 +97,12 @@ for (const phone of [false, true]) {
             await activePill.waitFor({ state: 'detached' });
             await page.locator('.topic-agent-roster button[aria-label="Add Builder"]').waitFor({ state: 'attached' });
             assert.equal(await dialog.isVisible(), true, 'removing from the open topic keeps the sheet open');
+            await press(dialog.getByRole('button', { name: 'Close', exact: true }));
+            await dialog.waitFor({ state: 'detached' });
+            assert.equal(await joinedTopic.count(), 0, 'the agent page forgets the membership before its next read');
+            await page.screenshot({ path: join(output, label + '-after-close.png') });
+            await press(topics);
+            await row('Prepare the next build').waitFor();
           } finally {
             holdTopic = false;
             releaseTopic();
