@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 HARNESS = Path(__file__).resolve().parents[1]
 STARS = (890, 2752)
 MEDIUM_TOPIC = "t-00000000000000000000000000000280"
+UNREAD_TOPIC = "speed-unread-window"
 DAY_MS = 86_400_000
 # ID, display name, topics, command volume, percentage of message posts, hosted turns.
 AGENTS = (
@@ -128,6 +129,7 @@ def main():
 def run_fixture(checkout, root, args):
     from aim_next import Store, store as core
     from aim_next.server import create_server
+    from aim_next.validation import VIEWS
     from fixtures.scale_1250 import Seed, copy_seed, open_seed
     from fixtures.scale_history import History, Shape, notes
 
@@ -158,6 +160,18 @@ def run_fixture(checkout, root, args):
             for n in range(pages):
                 self.command("memory.star", {"starred": True}, {"item_id": "scale-page-%d" % n},
                              {"star_revision": 0}, actor="reader")
+            if args.routine:
+                source = {"topic_id": self.target_topic}
+                self.command("participation.set", {"actor_id": "worker", "present": True}, source,
+                             {"topic_revision": self.view("topic", source)["topic"]["version"]})
+                self.topic(UNREAD_TOPIC)
+                self.unread_root = self.post(UNREAD_TOPIC, "Unread window comparison dossier",
+                                             addressees=["worker"], actor="reader")
+                self.unread_reply = self.post(UNREAD_TOPIC, "Unread window comparison reply", self.unread_root,
+                                              ["reader"], actor="worker",
+                                              reply_without_quote="This follows the whole fixture dossier.")
+                self.command("topic.read_through", {"seq": self.ledger[-1]["seq"]},
+                             {"topic_id": UNREAD_TOPIC}, actor="reader")
             self.dossiers = sum(row["reply_to"] is None for row in self.ledger)
 
         def summary(self):
@@ -167,7 +181,9 @@ def run_fixture(checkout, root, args):
                     "topics": len({row["topic_id"] for row in self.ledger}), "stars": stars,
                     "notebook_stars": pages,
                     "large_messages": sum(row["topic_id"] == self.target_topic for row in self.ledger),
-                    "medium_messages": sum(row["topic_id"] == MEDIUM_TOPIC for row in self.ledger)}
+                    "medium_messages": sum(row["topic_id"] == MEDIUM_TOPIC for row in self.ledger),
+                    **({"unread_topic": UNREAD_TOPIC, "unread_root": self.unread_root,
+                        "unread_reply": self.unread_reply} if args.routine else {})}
 
         def save(self):
             Seed.save(self, speed=self.summary(), quick=args.quick)
@@ -383,6 +399,7 @@ def run_fixture(checkout, root, args):
         return
 
     instance, binding = ledger["instance_id"], ledger["binding"]
+    authority = {key: binding[key] for key in ("authority_id", "authority_epoch")}
     factory = lambda: Store(store.path, instance, expected_binding=binding, tools=root / "empty-tools")
     roots = [row["id"] for row in ledger["messages"]
              if row["topic_id"] == fixture["target_topic"] and row["reply_to"] is None]
@@ -392,17 +409,30 @@ def run_fixture(checkout, root, args):
     thread.start()
     try:
         print(json.dumps({"origin": server.origin, "actor": "reader", "instance": instance,
-                          "window_roots": window_roots, **fixture}), flush=True)
+                          "window_roots": window_roots,
+                          "unread_window_gesture": "window_target" in VIEWS["topic_unread"], **fixture}), flush=True)
         message_revision = 1
         for index, request in enumerate(sys.stdin, 1):
+            if args.routine and request.strip() == "mark unread":
+                reply_id = fixture["unread_reply"]
+                marks = factory().view("reader", "marks", {"topic_id": fixture["unread_topic"]})
+                current = next((mark["mark_revision"] for mark in marks["items"] if mark["message_id"] == reply_id), 0)
+                receipt = factory().command("reader", {
+                    "v": 1, "instance_id": instance, "operation_id": "speed-unread-" + uuid4().hex,
+                    "kind": "message.mark", "target": {"message_id": reply_id},
+                    "expected": {"authority": authority, "mark_revision": current}, "args": {"marked": True},
+                })
+                if receipt["status"] != "committed":
+                    raise ValueError("The fixture could not mark the probe reply unread: %s" % receipt.get("error"))
+                print(json.dumps({"message_id": reply_id}), flush=True)
+                continue
             if not args.routine or request.strip() != "window commit":
                 raise ValueError("Unknown release speed fixture request")
             body = "Speed fixture live window update %d" % index
             receipt = factory().command("owner", {
                 "v": 1, "instance_id": instance, "operation_id": "speed-window-" + uuid4().hex,
                 "kind": "message.edit", "target": {"message_id": window_roots[0]},
-                "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")},
-                             "message_revision": message_revision},
+                "expected": {"authority": authority, "message_revision": message_revision},
                 "args": {"body": body},
             })
             if receipt["status"] != "committed":

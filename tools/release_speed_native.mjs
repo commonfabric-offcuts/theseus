@@ -5,10 +5,12 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { sample, sampleWindowSpeed } from './release_speed_probe.mjs';
+import { sample, sampleUnreadWindow, sampleWindowSpeed } from './release_speed_probe.mjs';
 
 const fixtureScript = fileURLToPath(new URL('./release_speed_fixture.py', import.meta.url));
-const [chrome, playwright, evidence, base, candidate, quick] = process.argv.slice(2);
+const [chrome, playwright, evidence, base, candidate, ...options] = process.argv.slice(2);
+const quick = options.includes('--quick');
+const unreadOnly = options.includes('--unread-window-only');
 const repetitions = quick ? 1 : 3;
 async function fixture(checkout, name) {
   const tempLease = process.env.AIM_SPEED_TEMP_LEASE;
@@ -31,6 +33,11 @@ async function fixture(checkout, name) {
       async commitWindowEdit() {
         const answer = read();
         child.stdin.write('window commit\n');
+        return answer;
+      },
+      async markUnread() {
+        const answer = read();
+        child.stdin.write('mark unread\n');
         return answer;
       },
       async close() {
@@ -61,8 +68,8 @@ try {
   report.version = browser.version();
   for (let round = 0; round < repetitions; round++) {
     for (const side of round % 2 ? ['candidate', 'base'] : ['base', 'candidate']) {
-      const ordinary = await sample(browser, servers[side]);
-      const delayed = await sample(browser, servers[side], true);
+      const ordinary = unreadOnly ? {} : await sample(browser, servers[side]);
+      const delayed = unreadOnly ? null : await sample(browser, servers[side], true);
       report[side].push({ ...ordinary, delayed });
     }
   }
@@ -70,7 +77,8 @@ try {
   // so those eleven observations continue to use the pristine history.
   for (let round = 0; round < repetitions; round++) {
     for (const side of round % 2 ? ['candidate', 'base'] : ['base', 'candidate']) {
-      report[side][round].windowSpeed = await sampleWindowSpeed(browser, servers[side]);
+      if (!unreadOnly) report[side][round].windowSpeed = await sampleWindowSpeed(browser, servers[side]);
+      report[side][round].unreadWindow = await sampleUnreadWindow(browser, servers[side]);
     }
   }
 } finally {

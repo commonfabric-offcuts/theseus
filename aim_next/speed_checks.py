@@ -34,12 +34,16 @@ HARD_METRICS = (
     ("window-ready", "Writing ready after reads with three restored pop-out windows", "ms", 195, 43),
     ("outcome-card", "Cold outcome open to first card", "ms", 198.5, 39),
     ("window-commit-reads", "View reads per live commit with three pop-out windows", "reads", 5, 0),
+    # Item 891: 18 native samples on 4799c08f (three paired runs, 31,461 messages).
+    # Tony-hands kept the 232.65 ms cap with the measured 30.6 ms margin in #18960.
+    ("unread-window-card", "Unread window gesture to first visible card", "ms", 202.05, 30.6),
 )
 HARD_SOURCES = frozenset(PREFIX + name for name, _, _, _, _ in HARD_METRICS)
 HARD_TIMINGS = frozenset(PREFIX + name for name, _, unit, _, _ in HARD_METRICS if unit == "ms")
 SOURCES = tuple(PREFIX + name for name, *_ in METRICS + HARD_METRICS)
 TIMINGS = frozenset(PREFIX + name for name, _, unit, _ in METRICS if unit == "ms")
 WINDOW_COMMIT_READS = PREFIX + "window-commit-reads"
+UNREAD_WINDOW = PREFIX + "unread-window-card"
 MATCHING_TREES = "matching-trees"
 CONFIRM_TIMINGS = "confirm-timings"
 
