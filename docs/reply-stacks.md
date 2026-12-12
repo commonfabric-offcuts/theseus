@@ -166,8 +166,8 @@ dossiers. In one transaction, Core checks that the roots are visible
 and available. For each dossier in the feed it records a reader-owned
 aside with `keep: true` through that dossier's newest visible message.
 Already hidden or archived dossiers keep their existing aside. Hiding
-keeps the stars, unread state and waits. A newer eligible message by
-someone else puts the dossier back in the feed.
+keeps the stars, unread state and waits. A newer message that names the
+reader or replies to one of their messages puts the dossier back in the feed.
 
 A hidden row's root `stack_position` carries `aside_keep: true` while the
 latest aside retains its hide boundary. Back to the feed still sends
@@ -1004,8 +1004,9 @@ glyphs and the corner need 146px of it, a 970px folder; three of a pointer's
 tooltip and its 44px, and its menu offers Reply to the latest message and Close.
 Archive is in ⋯ at every width and ⌘→ still archives.
 Close uses the ✕ glyph on both the dossier tools and the card hover bar.
-It leaves a starred or unstarred dossier in Open dossiers as the feed closes
-the gap. Back to feed restores a kept row. Close is available in topics.
+ It leaves a starred or unstarred dossier in the Dock as the feed closes
+the gap. Press a kept row or swipe it left to return it to the feed. Close is
+available in topics.
 Each menu choice does what its glyph does, by touch and by
 the keys (Tab reaches ⋯ alone, Return opens its menu on Reply). The tab is
 never narrower at rest than once selected: the two glyphs folded into ⋯
@@ -1458,8 +1459,10 @@ many messages move with it, those of every stack drawn from the dossier
 (item 378, docs/reader.md);
 Command-Z undoes a move. The page's New message composer at rest sits just
 above More, under the last dossier shown above it (item 465). Existing unread messages and your own replies leave
-it there. A newer visible message from someone else brings it back for a person when it names them, names
-nobody, or replies to one of their messages. A cover change or a message between others leaves it put aside.
+it there. A newer visible message from someone else brings it back for a person when it names them
+or replies to one of their messages. Undirected messages leave it put aside
+and can mark its row as new under the usual New rules. A message for others
+or a cover change also leaves it put aside.
 For an agent, a newer visible reply from someone else still brings it back. In a topic,
 archiving a dossier with one of your stars keeps its row in Open dossiers
 and removes it from the feed. Removing its last star moves that kept row to

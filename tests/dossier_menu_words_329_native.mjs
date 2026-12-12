@@ -133,32 +133,21 @@ try {
       assert.equal(await page.locator('#stack-said').textContent(), 'Closed');
     };
     const backToFeed = async () => {
-      const id = d.message_id, selector = `[data-open-dossier-back="${id}"]`;
-      const railBack = page.locator(`#things ${selector}`);
-      const popupBack = page.locator(`#open-dossiers-popup ${selector}`);
-      if (!await railBack.isVisible() && !await popupBack.isVisible())
+      const id = d.message_id, selector = `[data-open-dossier="${id}"][data-kept]`;
+      const railRow = page.locator(`#things ${selector}`);
+      const popupRow = page.locator(`#open-dossiers-popup ${selector}`);
+      if (!await railRow.isVisible() && !await popupRow.isVisible())
         await press(page.locator('#open-dossiers-count'));
-      const back = await railBack.isVisible() ? railBack : popupBack;
-      await back.waitFor();
-      assert.equal(await back.textContent(), 'Back to feed');
-      const keptRow = back.locator('..');
-      assert.equal(await keptRow.locator(`button[data-open-dossier="${id}"]`).getAttribute('data-kept'), '');
-      const chip = await back.evaluate(button => {
-        const style = getComputedStyle(button);
-        return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, height: button.getBoundingClientRect().height };
-      });
-      assert.equal(chip.border, '1px');
-      assert.equal(chip.radius, '999px');
-      if (phone) {
-        assert.ok(chip.height >= 44);
-        await keptRow.screenshot({ path: join(out, `${label}-back-to-feed-chip.png`) });
-      }
+      const keptRow = await railRow.isVisible() ? railRow : popupRow;
+      await keptRow.waitFor();
+      assert.equal(await keptRow.locator('..').locator('[data-open-dossier-back]').count(), 0);
+      if (phone) assert.ok((await keptRow.boundingBox()).height >= 44);
       await snap('kept-row');
       const response = changed(d, args => args.through === null);
-      await press(back);
+      await press(keptRow);
       assert.equal((await (await response).json()).status, 'committed');
       await section(d).waitFor();
-      await back.waitFor({ state: 'hidden' });
+      await keptRow.waitFor({ state: 'hidden' });
     };
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await page.evaluate(() => {

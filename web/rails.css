@@ -357,7 +357,7 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 @media(forced-colors:active){
   .open-dossier-unread[data-signal=new]::before{background:CanvasText}
 }
-.open-dossiers-rows>li:not([hidden]):has(>:is(.open-dossier-unread-action,.open-dossier-back):not([hidden])){
+.open-dossiers-rows>li:not([hidden]):has(>.open-dossier-unread-action:not([hidden])){
   display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:column;grid-auto-columns:auto}
 .open-dossiers-rows>li:has(>.open-dossier-unread-action:not([hidden]))>.open-dossier-row{
   grid-template-columns:.8rem minmax(0,1fr)}
@@ -368,18 +368,15 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
   .open-dossier-unread-action:hover>.open-dossier-unread{outline:1px solid var(--highlight-text);outline-offset:-1px}
 }
 .open-dossier-unread-action:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.open-dossier-back{padding:0 .45rem;border:1px solid var(--line);border-radius:999px;background:transparent;
-  color:var(--muted);font-size:.75rem;white-space:nowrap;touch-action:pan-y pinch-zoom}
-.open-dossier-back:hover{background:var(--row-hover)}
-.open-dossier-back:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
-.open-dossiers-rows>li[data-swipe-band]>:is(.open-dossier-unread-action,.open-dossier-back){visibility:hidden}
+.open-dossiers-rows>li[data-swipe-band]>.open-dossier-unread-action{visibility:hidden}
 .open-dossiers-status,.open-dossiers-more{margin:.25rem .35rem;color:var(--muted);font-size:.78rem}
 .open-dossiers-more{min-height:2rem}
 @media(max-width:760px){
   .open-dossiers-popup{inset:auto 0 0;width:100%;max-width:100%;border-radius:.9rem .9rem 0 0;padding:.8rem .9rem max(.8rem,env(safe-area-inset-bottom))}
 }
 @media(max-width:760px),(pointer:coarse){
-  .open-dossier-row,.open-dossier-more,.open-dossiers-below,.open-dossier-back{min-height:44px}
+  .open-dossiers-count,.open-dossier-row,.open-dossier-more,.open-dossiers-below{min-height:44px}
+  .open-dossiers-count{min-width:44px;justify-content:center}
 }
 
 /* ---- The things rail, in the outcome page's grammar (designer, Redesign right siderail) ----

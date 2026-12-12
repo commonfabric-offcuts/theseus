@@ -16,7 +16,7 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
-const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread], button[data-open-dossier-back]`;
+const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
@@ -1089,9 +1089,6 @@ export class OpenDossiers {
       const controls = rows.get(id);
       controls.item.hidden = this.archiveFolds.has(id);
       controls.button.toggleAttribute('data-kept', row.kept === true);
-      controls.back.hidden = row.kept !== true;
-      controls.back.disabled = this.placements.get(id)?.pending === true;
-      if (controls.back === focused && controls.back.hidden) restoreFocus = controls.button;
       const paint = () => this.paintRow(controls, row);
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
@@ -1161,16 +1158,6 @@ export class OpenDossiers {
       const unread = !controls.unreadAction && rail && landsOnUnread(event.target, event);
       this.land(controls.button, unread).catch(this.failed);
     };
-    const back = controls.back = element(this.doc, 'button', 'open-dossier-back');
-    back.type = 'button';
-    back.textContent = 'Back to feed';
-    back.hidden = true;
-    back.dataset.openDossierBack = id;
-    back.onclick = () => {
-      const row = this.rowProjection(controls.button);
-      if (row?.kept === true) this.land(controls.button).catch(this.failed);
-    };
-    item.append(back);
     return { item, ...controls };
   }
 
@@ -1187,7 +1174,7 @@ export class OpenDossiers {
 
   markRailFocus() {
     const active = this.doc.activeElement?.dataset;
-    const id = active?.openDossier ?? active?.openDossierUnread ?? active?.openDossierBack;
+    const id = active?.openDossier ?? active?.openDossierUnread;
     if (!this.keptSwipe?.pending && (id || !this.railPage.items.size)) this.setCurrent(id ?? null);
     this.ringRailDossier(id);
   }
