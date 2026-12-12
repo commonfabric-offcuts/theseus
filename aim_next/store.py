@@ -1290,10 +1290,16 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
         self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
+        # Leave room for the hosted framing. Cut whole rows from the end so every
+        # kept topic has all of its placements and the normal keyset can continue.
+        available = LIMITS["http_envelope_bytes"] - len(_json(answer).encode("utf-8"))
+        while available < 0 and len(items) > 1:
+            available += len(_json(items.pop()).encode("utf-8")) + 1  # The row and its comma.
+            last = items[-1]
+            cursor = order_cursor(last["state"] == "done", last["list_position"], last["id"])
+            available += len(_json(answer["next_cursor"]).encode("utf-8")) - len(_json(cursor).encode("utf-8"))
+            answer["next_cursor"] = cursor
         if root and after is None:
-            # Hosted views share an envelope. Leave room for the tree's field
-            # names and transport framing, even when a page has very long titles.
-            available = LIMITS["http_envelope_bytes"] - len(_json(answer).encode("utf-8"))
             answer.update(self._folder_tree(db, workspace_id, available))
         return answer
 

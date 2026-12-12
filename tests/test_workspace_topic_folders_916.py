@@ -1,11 +1,19 @@
 from __future__ import annotations
 
+import io
+import json
 import sqlite3
+from types import SimpleNamespace
+import uuid
 
+from aim_next import cli
 from aim_next.contract import LIMITS, _json
-from aim_next.hosted_cli import HEADER_LIMIT
+from aim_next.hosted_cli import HEADER_LIMIT, HostedCLI
+from aim_next.profile import load_profile
+from aim_next.route_pins import HOSTED_KIND
 
 from reader_fixture import ReaderCase
+import test_agent_cli
 import test_outline_order
 
 
@@ -177,3 +185,57 @@ class WorkspaceTopicFoldersCase(ReaderCase):
         self.assertTrue(root["folders_truncated"])
         self.assertGreater(len(root["folders"]), 0)
         self.assertLessEqual(len(_json({"result": root}).encode("utf-8")), HEADER_LIMIT)
+
+
+class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
+    def test_topic_pages_fit_long_titles_and_aliases_through_the_broker(self):
+        test_outline_order.OutlineOrderCase.topic(self, "t2")
+        home = self.path.parent / "seat"
+        home.mkdir(mode=0o700)
+        destination = {"kind": HOSTED_KIND, "protocol_version": 1,
+                       "codex_home": str(home.resolve()), "thread_id": str(uuid.uuid4())}
+        with self.store.runner_guard("folder-list-broker-fixture") as guard:
+            self.store.provision_route_pin(guard, "agent-a", destination, owner_id="owner")
+        profile_path = self.profiles["agent-a"]
+        broker = HostedCLI(SimpleNamespace(profile=load_profile(profile_path), profile_path=str(profile_path),
+                                           destination=destination))
+        self.addCleanup(broker.close)
+        title = "é" * 524125 + "x" * 200
+        for identity in ("t1", "t2"):
+            version = self.store.view("owner", "topic", {"topic_id": identity})["topic"]["version"]
+            self.committed(self.command("topic.update", {"title": title}, {"topic_id": identity},
+                                        {"topic_revision": version}))
+        aliases = [f"f-{index:032x}" for index in range(120)]
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',NULL,'Alias',?,1,'owner',0)",
+                           [(identity, index) for index, identity in enumerate(aliases)])
+            db.executemany("INSERT INTO folder_entries VALUES (?,?,1)",
+                           [(folder, topic) for folder in aliases for topic in ("t1", "t2")])
+            db.execute("UPDATE topics SET list_position=8 WHERE id IN ('t1','t2')")
+
+        def run(*argv, payload=b""):
+            out, err = io.StringIO(), io.StringIO()
+            code = cli.main(["--broker", broker.path, *argv],
+                            stdin=io.BytesIO(payload), stdout=out, stderr=err)
+            self.assertEqual((code, err.getvalue()), (0, ""), out.getvalue()[:300])
+            return out.getvalue()
+
+        def view(**args):
+            request = self.request("view", {"name": "workspace_topics", "args": dict(args, workspace_id="w1")})
+            page = json.loads(run("view", "-", payload=_json(request).encode("utf-8")))
+            self.assertLessEqual(len(_json({"result": page}).encode("utf-8")), HEADER_LIMIT)
+            return page
+
+        first = view(limit=2)
+        self.assertEqual(first["next_cursor"], "0:8:t2")
+        second = view(limit=2, cursor=first["next_cursor"])
+        self.assertIsNone(second["next_cursor"])
+        for page, identity in ((first, "t2"), (second, "t1")):
+            item, = page["items"]
+            self.assertEqual(item["id"], identity)
+            self.assertEqual(item["title"], title)
+            self.assertEqual(item["aliases"], aliases)
+        self.assertEqual(first["groups"], second["groups"])
+        out = run("topics", "w1")
+        self.assertEqual([line.split()[0] for line in out.splitlines() if line.startswith(("t1 ", "t2 "))],
+                         ["t2", "t1"])

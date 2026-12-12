@@ -168,6 +168,9 @@ said, and for a reader outside a person's whisper that reopened the topic
   `DONE:LIST_POSITION:ID` (`DONE` is 1 for a done topic); pass it back as
   `cursor` for the next page; an empty cursor is the start. Any other cursor
   is refused (`INVALID_ARGUMENT`).
+  A page can be shorter than its requested limit when its complete topic
+  rows, placements included, approach the hosted response byte budget.
+  Use its cursor to continue from the last returned topic.
   Activity changes between pages never move a topic across the cursor.
   A new topic appears before the cursor and is read on the next reload.
 - Every page carries `groups: {done, archived}`, how many topics the done list
