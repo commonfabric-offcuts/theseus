@@ -1492,6 +1492,10 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const who = piece('who', () => element(doc, 'span', 'stack-who'));
   if (original && stack.head.writer_id) paintByline(who, stack.head, state.actorName);
   else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');
+  // Keep the full author hint on the compact phone head row.
+  if (doc.defaultView?.matchMedia?.('(max-width: 760px)').matches) {
+    who.title = who.textContent;
+  } else if (who.hasAttribute('title')) who.removeAttribute('title');
   const carried = headCarries(row, original ? carriesOf(stack.head) : null, doc);
   const star = piece('star', () => {
     const node = element(doc, 'span', 'stack-act stack-star'); node.setAttribute('role', 'button'); node.tabIndex = 0; node.dataset.stackAct = 'star';

@@ -317,7 +317,7 @@ try {
         assert.equal(await feed.locator('.cover-heading .cover-label').textContent(), 'TL;DR');
         assert.equal(await feed.locator('.cover-refresh-glyph').count(), 1);
         await feed.screenshot({ path: join(output, width + '-tldr-empty.png') });
-        console.log(`OK ${width}px, capped TL;DR with full hover text and the empty state`);
+        console.log(`OK ${width}px, capped TL;DR with full text when opened and the empty state`);
       }
     } finally {
       await context.close();
