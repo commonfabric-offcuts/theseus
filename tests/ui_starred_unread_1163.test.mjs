@@ -44,10 +44,13 @@ test('1163 equal names retain distinct dossier counts and duplicate stars retain
 test('1163 modified pointers keep the ordinary root href and invoke no outline navigation', t => {
   const f = outline1163(t); f.paint([star1163('root')]);
   const link = f.state.links.get('root'), badge = link.querySelector('.unread-count');
-  for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+  // Option alone is the starred dossier gesture from item 869.
+  for (const extra of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true, shiftKey: true }, { button: 1 }]) {
     assert.equal(press1163(link, badge, extra).defaultPrevented, false);
   }
   assert.deepEqual(f.calls, []); assert.equal(link.href, '?topic=topic&message=root&land=dossier');
+  assert.equal(press1163(link, badge, { altKey: true }).defaultPrevented, true);
+  assert.deepEqual(f.calls.at(-1).target, { kind: 'topic', id: 'topic', message: 'oldest', land: true });
 });
 
 test('1163 a newly arrived count replaces its oldest target and never adds a second badge', t => {
