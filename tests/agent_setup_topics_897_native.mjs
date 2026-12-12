@@ -73,12 +73,18 @@ for (const phone of [false, true]) {
       if (req?.name === 'workspace_team_agent_dossiers' || req?.name === 'topic' && req.args.topic_id === 't1') await gate;
       return route.continue();
     });
-    let conflicts = 2;
+    let conflicts = 2, secondStarted, releaseSecond;
+    const secondRequest = new Promise(resolve => { secondStarted = resolve; });
+    const secondGate = new Promise(resolve => { releaseSecond = resolve; });
     await page.route('**/api/command', async route => {
       const req = route.request().postDataJSON();
       if (!conflicts || req?.kind !== 'participation.set' ||
           req.target.topic_id !== 'build-topic' || req.args.present) return route.continue();
       conflicts--;
+      if (!phone && conflicts === 1) {
+        secondStarted();
+        await secondGate;
+      }
       return route.fulfill({ status: 200, json: { operation_id: req.operation_id, instance_id: req.instance_id,
         kind: req.kind, status: 'rejected', recorded: true, error: {
           code: 'REVISION_CONFLICT', message: 'The topic changed.',
@@ -95,11 +101,22 @@ for (const phone of [false, true]) {
       await addition.waitFor({ state: 'attached' });
       await page.screenshot({ path: join(output, `undo-${width}.png`) });
       await press(remove(long));
+      if (!phone) {
+        await secondRequest;
+        await press(undo);
+        await status('Undoing…').waitFor();
+        await new Promise(resolve => setTimeout(resolve, 6100));
+        assert.deepEqual(requests.filter(req => req.target.topic_id === 't1').map(req => req.args.present), [false],
+          'Undo waits for the pending removal instead of sending concurrently');
+        releaseSecond();
+      }
       await long.getByRole('status').filter({ hasText: 'Someone else changed this at the same moment.' }).waitFor();
-      assert.equal(await undo.isVisible(), true);
-      await status('Removed from Topic').waitFor();
-      await page.screenshot({ path: join(output, `row-refusal-${width}.png`) });
-      await press(undo);
+      if (phone) {
+        assert.equal(await undo.isVisible(), true);
+        await status('Removed from Topic').waitFor();
+        await page.screenshot({ path: join(output, `row-refusal-${width}.png`) });
+        await press(undo);
+      }
       await status('Added back to Topic').waitFor();
       await row.waitFor();
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
@@ -110,6 +127,7 @@ for (const phone of [false, true]) {
       await dialog.waitFor({ state: 'detached' });
       await joinedTopic.waitFor({ state: 'attached' });
     } finally {
+      releaseSecond();
       releaseView();
     }
     await press(topics);

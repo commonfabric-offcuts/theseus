@@ -588,9 +588,16 @@ export class TeamCardViews {
     });
     dialog.showModal();
     let cursor;
-    let changing = false;
+    let pending = null;
     let removal = null, timer;
     const current = () => dialog.open && (!membership || membership.current());
+    const enqueue = action => {
+      const task = Promise.resolve(pending).then(action).finally(() => {
+        if (pending === task) pending = null;
+      });
+      pending = task;
+      return task;
+    };
     const clearUndo = (words = '', focus = list.querySelector('a') ?? close) => {
       this.win.clearTimeout(timer);
       removal = null;
@@ -606,28 +613,33 @@ export class TeamCardViews {
         throw Object.assign(Error(receipt?.error?.message ?? 'The topic could not be updated.'), { code: receipt?.error?.code });
       return receipt;
     };
-    undo.onclick = async () => {
-      if (changing || !removal || !current()) return;
-      const { item, removed, index, deadline } = removal;
-      if (Date.now() >= deadline) { clearUndo(); return; }
-      changing = true;
+    undo.onclick = () => {
+      const accepted = removal;
+      if (!accepted || accepted.requested || !current()) return;
+      if (Date.now() >= accepted.deadline) { clearUndo(); return; }
+      accepted.requested = true;
       this.win.clearTimeout(timer);
       undo.setAttribute('aria-disabled', 'true');
       notice.textContent = 'Undoing…';
+      return enqueue(() => undoRemoval(accepted));
+    };
+    const undoRemoval = async accepted => {
+      const { item, removed, index } = accepted;
+      if (!membership.current()) return;
       try {
         const receipt = await change(item, true, removed);
         if (!current()) return;
         const row = [...list.children].find(row => row.dataset.topicId === item.topic_id) ??
           list.insertBefore(memberRow({ ...item, topic_revision: receipt.result?.version ?? item.topic_revision }), list.children[index] ?? null);
         if (status.textContent === 'Not in any topics') status.textContent = '';
-        clearUndo(`Added back to ${item.title}`, row.querySelector('a'));
+        if (!removal || removal === accepted) clearUndo(`Added back to ${item.title}`, row.querySelector('a'));
       } catch (error) {
-        if (current()) clearUndo(error.code === 'TOO_MANY_PARTICIPANTS'
+        if (!current()) return;
+        const words = error.code === 'TOO_MANY_PARTICIPANTS'
           ? `${item.title} is full, so ${name} wasn't added back.`
-          : `Couldn't add ${name} back: ${error.message}`);
-      } finally {
-        changing = false;
-        undo.removeAttribute('aria-disabled');
+          : `Couldn't add ${name} back: ${error.message}`;
+        if (!removal || removal === accepted) clearUndo(words);
+        else status.textContent = words;
       }
     };
     const memberRow = item => {
@@ -662,10 +674,9 @@ export class TeamCardViews {
       rowRefusal.setAttribute('role', 'status');
       remove.type = 'button';
       remove.setAttribute('aria-label', `Remove ${name} from ${item.title}`);
-      remove.onclick = async () => {
-        if (changing || !current()) return;
+      const removeTopic = async () => {
+        if (!current()) return;
         const hadUndo = Boolean(removal);
-        changing = true;
         remove.disabled = true;
         status.textContent = '';
         rowRefusal.textContent = '';
@@ -681,6 +692,7 @@ export class TeamCardViews {
             removed: { ...receipt, person: receipt.person ?? { actor_id: actor, name, kind: 'agent' } },
             index, deadline: Date.now() + TOPIC_UNDO_MS };
           notice.textContent = `Removed from ${item.title}`;
+          undo.removeAttribute('aria-disabled');
           undo.hidden = false;
           timer = this.win.setTimeout(() => clearUndo(), TOPIC_UNDO_MS);
           if (!list.childElementCount) {
@@ -693,10 +705,10 @@ export class TeamCardViews {
             else clearUndo(error.message);
           }
         } finally {
-          changing = false;
           remove.disabled = false;
         }
       };
+      remove.onclick = () => { if (!pending && current()) return enqueue(removeTopic); };
       row.append(remove, rowRefusal);
       return row;
     };
