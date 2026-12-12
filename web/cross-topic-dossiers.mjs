@@ -132,7 +132,7 @@ export class CrossTopicDossiers {
     void this.load(index, state);
   }
 
-  async readWindow(state, index, cursor = null) {
+  async readWindow(state, index, cursor = null, baseline = null) {
     const remote = index.remote;
     const pending = [];
     remote.reads.add(pending);
@@ -153,8 +153,9 @@ export class CrossTopicDossiers {
           cursor === null && !page.items.some(item => item.id === remote.rootId)) {
         throw Error('The dossier could not be confirmed.');
       }
-      if (pending.length) await this.reconcileWindowPage(state, remote, page, pending);
-      else this.admit(state, page);
+      const pages = baseline ? await this.openingPages(state, remote, page, baseline) : [page];
+      if (pending.length) await this.reconcileWindowPages(state, remote, pages, pending);
+      else for (const source of pages) this.admit(state, source);
       if (!remote.current()) throw new DOMException('The window closed.', 'AbortError');
       const items = page.items.map(item => state.items.get(item.id)?.item)
         .filter(item => item && rootOf(item) === remote.rootId);
@@ -164,12 +165,36 @@ export class CrossTopicDossiers {
     }
   }
 
-  async reconcileWindowPage(state, remote, page, pending) {
-    // The actor scope can receive changes before this page reveals its IDs.
+  async openingPages(state, remote, page, baseline) {
+    const pages = [page];
+    if (state.sequence === undefined) {
+      state.cursor = baseline.checkpoint;
+      state.sequence = page.newest_seq;
+      state.version = page.relevant_versions.topic;
+      state.handled = page.commit_seq;
+      return pages;
+    }
+    // Another window can advance the topic while this opening snapshot is in
+    // flight. Read that gap for this dossier without moving the shared cursor.
+    const through = state.sequence;
+    let cursor = page.newest_seq;
+    while (cursor < through) {
+      const next = await this.messages(state, { direction: 'after', cursor, limit: 24 }, remote);
+      const items = next.items.filter(item => rootOf(item) === remote.rootId && item.seq <= through);
+      pages.push({ ...next, items });
+      if (next.next_cursor === null) break;
+      if (next.next_cursor <= cursor) throw Error('The window’s message cursor did not advance.');
+      cursor = next.next_cursor;
+    }
+    return pages;
+  }
+
+  async reconcileWindowPages(state, remote, pages, pending) {
+    // The actor scope can receive changes before these pages reveal their IDs.
     // Reconcile with those changes before the window can paint the new rows.
-    const previous = new Map(page.items.map(({ id }) => [id, state.items.get(id)]));
+    const previous = new Map(pages.flatMap(page => page.items.map(({ id }) => [id, state.items.get(id)])));
     remote.reconciling = true;
-    this.admit(state, page);
+    for (const page of pages) this.admit(state, page);
     const staged = new Map([...previous.keys()].map(id => [id, state.items.get(id)]));
     try {
       while (pending.length && remote.current()) await this.applyEvents(state, pending.splice(0));
@@ -191,17 +216,11 @@ export class CrossTopicDossiers {
     try {
       const baseline = await this.baseline(state);
       if (!remote.current()) return;
-      const page = await this.readWindow(state, index);
+      const page = await this.readWindow(state, index, null, baseline);
       if (!remote.current()) return;
       if (!page.items.some(item => item.id === remote.rootId)) {
         this.close(index.key);
         return;
-      }
-      if (state.sequence === undefined) {
-        state.cursor = baseline.checkpoint;
-        state.sequence = page.newest_seq;
-        state.version = page.relevant_versions.topic;
-        state.handled = page.commit_seq;
       }
       remote.openedThrough = page.newest_seq;
       const pane = remote.replies;
@@ -231,7 +250,10 @@ export class CrossTopicDossiers {
   }
 
   admit(state, page) {
-    if (page.topic_title) state.title = page.topic_title;
+    if (page.topic_title && (state.titleCommit ?? 0) <= page.commit_seq) {
+      state.title = page.topic_title;
+      state.titleCommit = page.commit_seq;
+    }
     for (const item of page.items) {
       const old = state.items.get(item.id);
       if (old && old.commit > page.commit_seq) continue;

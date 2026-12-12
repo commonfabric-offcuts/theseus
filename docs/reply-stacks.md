@@ -299,6 +299,9 @@ The first read uses `topic_messages` for the dossier with
 and newest visible message sequence from the same snapshot. Each source
 topic has one bounded `changes` cursor shared by its open windows. An
 advanced topic version reads forward from the last message sequence.
+If another window advances the topic while an opening snapshot is in flight,
+the late window reads forward from its own snapshot through that position
+before it paints, without advancing the shared cursor.
 Visible act keys from the reader's existing change stream identify joined
 messages and changed cards for named reads. A read with `dossier_branch`
 pages just that branch of `dossier_id`; Core confirms it is still a visible

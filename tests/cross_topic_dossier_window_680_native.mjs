@@ -46,11 +46,53 @@ try {
       const windowFor = id => page.locator(`[data-cross-topic-window][data-window-dossier="${id}"]`);
       const opener = id => day.locator(`[data-dossier="${id}"]`).getByRole('link', { name: 'Open in topic ›', exact: true });
       const windows = page.locator('[data-cross-topic-window]');
-      for (const root of roots) {
-        await opener(root).click({ modifiers: ['Alt'] });
-        await windowFor(root).getByRole('link', { name: 'Go to topic ›', exact: true }).waitFor();
-        await windowFor(root).getByText(/From Window source/).waitFor();
+      // Hold the older snapshot after Core has taken it. A second window from
+      // that topic finishes first and includes the intervening reply in its watermark.
+      step = 'opening-overlap';
+      const ready = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const olderOpening = request => {
+        if (request.method() !== 'POST' || !request.url().endsWith('/api/view')) return false;
+        const { name, args } = request.postDataJSON();
+        return name === 'topic_messages' && args.dossier_id === roots[0];
+      };
+      const hold = async route => {
+        if (!olderOpening(route.request())) return route.fallback();
+        try {
+          const response = await route.fetch();
+          ready.resolve(await response.json());
+          await release.promise;
+          await route.fulfill({ response });
+        } catch (error) {
+          ready.reject(error);
+          throw error;
+        }
+      };
+      await page.route('**/api/view', hold);
+      try {
+        const [older] = await Promise.all([
+          ready.promise, page.waitForRequest(olderOpening), opener(roots[0]).click({ modifiers: ['Alt'] }),
+        ]);
+        const body = 'Reply between overlapping opening snapshots';
+        const reply = await fixture.control({ method: 'cross-window-post', topic: topics[0], root: roots[0], body });
+        assert.ok(older.items.every(item => item.id !== reply));
+        await opener(roots[1]).click({ modifiers: ['Alt'] });
+        await windowFor(roots[1]).getByText('Window opening 2', { exact: true }).waitFor();
+        assert.equal(await windows.getByText(body, { exact: true }).count(), 0);
+        release.resolve();
+        await windowFor(roots[0]).getByText(body, { exact: true }).waitFor();
+        assert.equal(await windows.getByText(body, { exact: true }).count(), 1);
+        const catchUp = result.reads.filter(read => read.step === 'opening-overlap' &&
+          read.name === 'topic_messages' && read.args.direction === 'after' && read.args.topic_id === topics[0]);
+        assert.deepEqual(catchUp.map(read => read.args.cursor), [older.newest_seq]);
+      } finally {
+        release.resolve();
+        await page.unroute('**/api/view', hold);
       }
+
+      step = 'open';
+      await opener(roots[2]).click({ modifiers: ['Alt'] });
+      await windowFor(roots[2]).getByText(/From Window source/).waitFor();
       assert.equal(await windows.count(), 3);
       assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
       const coverCard = windowFor(roots[0]).locator('.message-card > .dossier-cover');
