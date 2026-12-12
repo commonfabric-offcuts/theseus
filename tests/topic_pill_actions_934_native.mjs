@@ -124,8 +124,22 @@ for (const phone of [false, true]) {
     await feed.and(page.locator('[aria-selected=true]')).waitFor();
     await shot('oldest-question');
     assert.equal(await sheet.count(), 0);
+
+    const { last } = await fixture.control({ method: 'desktop-topic-header' });
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await press(agents);
+    const foldedAgent = popup.locator(`button[data-topic-agent="${last}"]`);
+    await foldedAgent.waitFor({ state: 'attached' });
+    await press(more);
+    await press(foldedAgent);
+    const foldedDay = page.locator(`[data-agent-view="${last}"]`);
+    await foldedDay.waitFor();
+    await popup.waitFor({ state: 'hidden' });
+    await press(foldedDay.getByRole('button', { name: '‹ Agents', exact: true }));
+    await more.and(page.locator(':focus')).waitFor();
+
     assert.deepEqual(errors, []);
-    console.log(`PASS ${device}: addressed Ask and Tell, closed More, focus restored (Tell from ${foldedHuman ? 'More' : 'row'}), agent page and oldest question`);
+    console.log(`PASS ${device}: Ask after erasing Tell, Escape and oldest question, More closes for Tell and agent page and regains focus`);
   } catch (error) {
     await page?.screenshot({ path: join(output, device + '-failure.png') }).catch(() => {});
     throw error;
