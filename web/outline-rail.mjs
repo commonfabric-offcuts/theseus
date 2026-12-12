@@ -1125,7 +1125,7 @@ export class OutlineRail {
         const view = async (name, query) => {
           if (run !== this.run) throw new Superseded();
           if (this.handles?.topicRail === outcome.rail && this.handles.topicReadAllowed?.() === false) throw Error('The runtime changed. Review saved writing before reloading.');
-          const background = openingTrigger === 'folder-refresh';
+          const background = openingTrigger === 'folder-sync';
           const answer = await this.read(name, query, background ? 'background' : 'foreground',
             () => run === this.run, background ? undefined : openingTrigger);
           if (run !== this.run) throw new Superseded();

@@ -123,7 +123,7 @@ export class OutlineFolders {
       if (root && !root.box.contains(row.box)) continue;
       if (row.box.closest('[hidden]') || row.body.hidden || this.rows.get(row.folder.id) !== row) continue;
       row.rail ??= this.makeRail(row);
-      if (!await row.rail.load(false, false, root ? 'initial' : 'folder-refresh')) okay = false;
+      if (!await row.rail.load(false, false, root ? 'initial' : 'folder-sync')) okay = false;
     }
     return okay;
   }
