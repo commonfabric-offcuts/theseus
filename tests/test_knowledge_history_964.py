@@ -32,7 +32,7 @@ class KnowledgeHistoryCase(ReaderCase):
         return knowledge.record_knowledge_change(self.db, **dict(fields, **changes))
 
     def test_fresh_and_upgraded_history_layouts_match(self):
-        self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE tbl_name='knowledge_history'"),
+        self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE type='table' AND name='knowledge_history'"),
                          [("knowledge_history",)])
         fresh = schema(self.path)
         for _ in range(2):
