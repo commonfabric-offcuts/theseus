@@ -138,7 +138,7 @@ export class CardDesignPicker {
   value(editor, recipients) {
     const offeredTo = this.current?.recipients;
     if (this.panel.hidden || editor !== this.editor || editor.clientCycleId !== this.cycle ||
-        !offeredTo || !recipients.length || recipients.length !== offeredTo.length ||
+        !offeredTo || !recipients || recipients.length !== offeredTo.length ||
         recipients.some(id => !offeredTo.includes(id))) return undefined;
     return this.selected;
   }
@@ -148,8 +148,13 @@ export class CardDesignPicker {
     this.readOnly = current?.readOnly ?? true;
     if (!current) { this.show(); return; }
     const { editor, recipients, item, context } = current;
-    current.preferenceKeys = editor ? recipients.map(id => 'theseus-design-preference:' +
-      JSON.stringify([editor.context.instanceId, editor.context.actor, id])) : [];
+    current.preferenceKeys = [];
+    if (editor) {
+      const { instanceId, actor, topicId } = editor.context;
+      current.preferenceKeys = recipients.length
+        ? recipients.map(id => 'theseus-design-preference:' + JSON.stringify([instanceId, actor, id]))
+        : ['theseus-design-topic-preference:' + JSON.stringify([instanceId, actor, topicId])];
+    }
     this.item = item;
     if (!this.state || this.editor !== editor || this.cycle !== editor?.clientCycleId) {
       this.editor = editor;
