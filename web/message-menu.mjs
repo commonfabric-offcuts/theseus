@@ -49,6 +49,7 @@ import { KEEP_DOSSIER } from './stack-menu-items.mjs';
 const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
 const BAR_OPTIONAL_ACTIONS = ['update', 'keep'];
+const WINDOW_BAR_INSET = 12;
 
 export function barMoreMenuItems(choices, { fromBar = false, overflow = [], keepShown = false } = {}) {
   const activeOverflow = fromBar ? overflow : [];
@@ -156,7 +157,8 @@ export class MessageMenu {
       if (this.host.contains(event.target)) this.hover(event);
       else if (this.cardLayer?.contains(event.target)) this.hover(event);
       // Then the passage under it lights, where Return would quote it (FeedPassages).
-      if (entry && entry === this.lit && !header) this.passages.point(event, entry);
+      if (header) return;
+      if (entry && entry === this.lit) this.passages.point(event, entry);
     });
     // What was lit when the press began: the press itself focuses the card,
     // which lights it, before its click arrives.
@@ -531,13 +533,14 @@ export class MessageMenu {
     const view = this.doc.documentElement.clientWidth;
     const window = body?.closest('.message-window');
     const panel = window?.getBoundingClientRect();
-    const width = this.fitBar(view, panel ? panel.width - 24 : undefined), height = this.bar.offsetHeight;
+    const limit = panel ? panel.width - 2 * WINDOW_BAR_INSET : undefined;
+    const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
     if (panel) {
       const above = panel.top - height >= 4;
       const row = above ? null : window.querySelector('.message-window-header:not([hidden])');
       const header = row?.closest('.cover-header') ?? row;
       const top = above ? panel.top - height : (header?.getBoundingClientRect().bottom ?? clip.top) + 4;
-      this.bar.style.left = `${panel.right - width - (above ? 0 : 12)}px`;
+      this.bar.style.left = `${panel.right - width - (above ? 0 : WINDOW_BAR_INSET)}px`;
       this.bar.style.top = `${top}px`;
       return;
     }
