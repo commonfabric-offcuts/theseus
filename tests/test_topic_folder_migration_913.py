@@ -28,6 +28,8 @@ class TopicFolderMigrationCase(ReaderCase):
                    " VALUES (?,?,?,?,1,1,'owner',42)", (identity, workspace, parent, identity))
 
     def test_fresh_schema_and_explicit_upgrade_match_and_empty_rollback_preserves_rows(self):
+        # The fixture starts at the current schema. Compare both paths at the Folders step.
+        self.assertEqual(self.move_schema(self.after)["schema_version"], self.after)
         fresh = schema(self.path)
         tables = {"topic_folders", "folder_entries"}
         self.assertEqual({name for name, in self.sql("SELECT name FROM sqlite_schema WHERE type='table'")} & tables, tables)
