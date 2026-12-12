@@ -66,6 +66,18 @@ never silently rebinds it. Storage refusal sends nothing. Cross-tab races are
 coalesced by Core in its write transaction. Their checks are named below; pass evidence belongs to an exact tested commit.
 
 
+
+In floating windows, the header replaces the update glyph with the existing
+waiting dots when the request starts. A message window's hover bar shows the
+same state without a second live announcement. Both controls keep their
+space, and the dots stop moving under reduced motion. The writer's update
+restores the glyph with an Updated tooltip for six seconds. A failure restores
+the control and gives the reason in a row between the header and message
+body. The window fits the extra row when space allows. The status clears
+on retry or when the window closes. A reopened window can still retry an
+unconfirmed request with its saved operation. Legacy request links still
+open their request message.
+
 ## Checks (item 738)
 
 `tests/test_cover_refresh.py` uses real temporary Core records for recipient

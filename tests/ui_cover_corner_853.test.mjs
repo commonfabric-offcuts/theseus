@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { miniDocument } from './fixtures/mini_dom.mjs';
 import { coverSheet, coverPills, copyOfCover, waitWords } from '../web/dossier-cover.mjs';
-import { configureCoverRefresh } from '../web/cover-refresh.mjs';
+import { configureCoverRefresh, messageWindowUpdate } from '../web/cover-refresh.mjs';
 import { configureCoverAnswers } from '../web/cover-answers.mjs';
 
-function fixture(t) {
+function fixture(t, execute = async () => { throw Error('synthetic interrupted transport'); }) {
   const doc = miniDocument(), create = doc.createElement, storage = new Map();
   doc.createElement = tag => {
     const node = create(tag); node.style = {};
@@ -23,7 +23,7 @@ function fixture(t) {
   doc.defaultView = { addEventListener() {}, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) } };
   const sent = [], instance = 'cover853-' + crypto.randomUUID();
   configureCoverRefresh(() => ({ bootstrap: { instance_id: instance, actor: 'owner', authority: { authority_id: 'a', authority_epoch: 1 } },
-    api: { command: async command => { sent.push(command); throw Error('synthetic interrupted transport'); } }, changed() {} }));
+    api: { command: async command => { sent.push(command); return execute(command); } }, changed() {} }));
   t.after(() => configureCoverRefresh(null));
   const context = { viewer: 'owner', nameOf: id => id, topicId: 'topic', rootId: 'root' };
   const cover = { stands: null, payload: null, waiting: [], owner: 'owner', root_id: 'root', revision: 4, refresh_revision: 0, refresh: null };
@@ -188,4 +188,57 @@ test('869 an idle refresh still waits for hover or focus on a fine pointer', t =
   const { hover } = activityRule();
   assert.match(hover, /\.cover-footer-meta>\.cover-refresh\{opacity:0;pointer-events:none\}/);
   assert.match(hover, /\.dossier-cover:is\(:hover,:focus-within\) \.cover-footer-meta>\.cover-refresh\{opacity:1;pointer-events:auto\}/);
+});
+
+
+test('894 a refused update removes the window dots and announces the refusal', async t => {
+  let giveReceipt;
+  const f = fixture(t, request => new Promise(resolve => { giveReceipt = error => resolve({
+    instance_id: request.instance_id, operation_id: request.operation_id, kind: request.kind,
+    status: 'rejected', recorded: true, error: { code: 'REFRESH_UNAVAILABLE', message: error },
+  }); }));
+  f.doc.defaultView.clearTimeout = () => {};
+  const message = { id: 'message', author_id: 'writer', author_kind: 'agent', revision: 1 };
+  const open = () => {
+    const windowStatus = f.doc.createElement('div');
+    const control = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus });
+    f.root.replaceChildren(control, windowStatus);
+    return { control, windowStatus, ask: () => control.querySelector('.message-window-update').onclick({ stopPropagation() {} }) };
+  };
+  const refusal = 'The writer is unavailable.';
+  const first = open();
+  const send = first.ask();
+  const waiting = first.control.querySelector('.item-waiting');
+  assert.equal(waiting.getAttribute('role'), 'status');
+  assert.equal(waiting.getAttribute('aria-label'), 'Asked writer to update this message');
+  giveReceipt(refusal);
+  await send;
+  assert.equal(first.control.querySelector('.item-waiting'), null);
+  assert.equal(first.control.querySelector('.message-window-update').getAttribute('aria-disabled'), 'false');
+  assert.equal(first.windowStatus.textContent, `Couldn't ask for an update: ${refusal}`);
+  assert.equal(f.storage.size, 0);
+
+  f.root.replaceChildren();
+  const reopened = open();
+  assert.equal(reopened.windowStatus.textContent, '', 'reopening does not announce the earlier refusal');
+  const retry = reopened.ask();
+  giveReceipt(refusal);
+  await retry;
+  assert.equal(reopened.windowStatus.textContent, `Couldn't ask for an update: ${refusal}`, 'a fresh refusal is announced');
+  assert.notEqual(f.sent[0].operation_id, f.sent[1].operation_id);
+});
+
+test('894 a legacy pending update keeps its link in the window header', t => {
+  const f = fixture(t);
+  f.doc.defaultView.clearTimeout = () => {};
+  const message = { id: 'message', author_id: 'writer', author_kind: 'agent', revision: 1, acts: {
+    message_refresh_revision: 1,
+    message_refresh: { state: 'pending', recipient: 'writer', observed_revision: 1, request_message_id: 'request' },
+  } };
+  const host = messageWindowUpdate(f.doc, message, { ...f.context, windowStatus: f.doc.createElement('div') });
+  const link = host.querySelector('.message-window-update');
+  assert.equal(link.tagName, 'A');
+  assert.equal(link.href, '?topic=topic&message=request');
+  assert.equal(link.title, 'Asked writer to update this message. Open the request');
+  assert.equal(link.querySelector('.item-waiting').getAttribute('role'), 'status');
 });
