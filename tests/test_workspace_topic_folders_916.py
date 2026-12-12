@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 
 from aim_next.contract import LIMITS, _json
+from aim_next.hosted_cli import HEADER_LIMIT
 
 from reader_fixture import ReaderCase
 import test_outline_order
@@ -163,3 +164,16 @@ class WorkspaceTopicFoldersCase(ReaderCase):
         self.assertLess(len(root["folders"]), 500)
         self.assertLessEqual(len(_json(root["folders"]).encode("utf-8")), LIMITS["summary_utf8_bytes"])
         self.assertEqual(self.ids(), ["t1"], "the fallback flat list is complete")
+
+    def test_tree_leaves_room_for_large_topic_rows_in_the_hosted_envelope(self):
+        self.open_topic("t2")
+        for topic in ("t1", "t2"):
+            self.update(topic, title="x" * 1020000)
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topic_folders VALUES (?,'w1',NULL,?, ?,1,'owner',0)",
+                           [(f"f-{n:03}", '"' * LIMITS["folder_name_utf8_bytes"], n) for n in range(40)])
+        root = self.topics(scope="root", limit=2)
+        self.assertEqual([item["id"] for item in root["items"]], ["t2", "t1"])
+        self.assertTrue(root["folders_truncated"])
+        self.assertGreater(len(root["folders"]), 0)
+        self.assertLessEqual(len(_json({"result": root}).encode("utf-8")), HEADER_LIMIT)

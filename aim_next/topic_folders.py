@@ -41,10 +41,10 @@ class TopicFolders:
             raise Refusal("FOLDER_NOT_FOUND", "No such folder in this outcome")
         return row
 
-    def _folder_tree(self, db, workspace_id):
+    def _folder_tree(self, db, workspace_id, available):
         # Take one level at a time so the cap never leaves a child without its parent.
         folders = []
-        room = LIMITS["summary_utf8_bytes"] - 2  # JSON array brackets.
+        room = min(available, LIMITS["summary_utf8_bytes"]) - 2  # JSON array brackets.
         limit = LIMITS["folder_tree_rows"]
         query = ("SELECT id,parent_id,name,position,revision FROM topic_folders WHERE workspace_id=? "
                  "AND parent_id %s ORDER BY parent_id,position,id LIMIT ?")

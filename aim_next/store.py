@@ -1279,8 +1279,6 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                   "relevant_versions": {"workspace": workspace["version"]}}
         if first_ordinary:
             answer["conversation_topic"] = conversation_item
-        if root and after is None:
-            answer.update(self._folder_tree(db, workspace_id))
         if build:
             # What all the open Build topics hold for the reader, not only this page's, for the count the right rail's Pipeline shows.
             open_builds = self._open_build_topics(db, workspace["id"])
@@ -1292,6 +1290,11 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
         self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
+        if root and after is None:
+            # Hosted views share an envelope. Leave room for the tree's field
+            # names and transport framing, even when a page has very long titles.
+            available = LIMITS["http_envelope_bytes"] - len(_json(answer).encode("utf-8"))
+            answer.update(self._folder_tree(db, workspace_id, available))
         return answer
 
     def _topic_items(self, db, actor, rows, builds):
