@@ -830,12 +830,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         db.executemany("INSERT INTO message_first_exposures VALUES (?,?,?)", [(identity, actor, now) for identity in first])
         # Every commit keeps what is red with it (health.py), at the clock this run read.
         self._health_commit(db, now, content_unchanged=True)
-        try:
-            db.commit()
-        except sqlite3.Error as error:
-            if not db.in_transaction:
-                raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage exposure commit could not be confirmed") from error
-            raise
+        db.commit()
         hold.released()
         hold.publish(self.path, 'read_exposure')
         return answer

@@ -904,6 +904,22 @@ db.rollback();db.close()
         self.assertEqual(write.call_count, 1)
         self.assertEqual(self.sql('SELECT count(*) FROM hosted_children'), [(0,)])
 
+    def test_busy_child_exit_receipt_after_loop_exits_uses_bounded_retry(self):
+        api = self.api()
+        with self.store.runner_guard('cleanup-fixture') as guard:
+            runner = api.EffectsLoop(self.profile, self.store, guard, self.wait, {},
+                                     selected_executable=str(self.broker), clock=self.clock)
+            record = self.store.acquire_runner(guard, lease_ms=120_000)
+            runner.token = record['runner_token']
+            runner.lease = record['lease_until_ms']
+            busy = RunnerError('DATABASE_BUSY', 'fixture', retryable=True)
+            with mock.patch.object(self.store, 'end_hosted_child', side_effect=busy) as receipt:
+                with self.assertRaises(api.LoopFault) as error:
+                    runner._core('end_hosted_child', 'child-fixture', 0, 'confirmed')
+            self.assertEqual(error.exception.reason, 'storage_failure')
+            self.assertEqual(receipt.call_count, 6)
+            self.assertAlmostEqual(self.clock.elapsed, 2.5)
+
     def test_native_lock_contender_refuses_held_lock_and_accepts_after_release(self):
         self.api()
         db=sqlite3.connect(str(self.path),isolation_level=None)

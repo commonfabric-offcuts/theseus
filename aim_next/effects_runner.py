@@ -127,6 +127,7 @@ class EffectsLoop:
         # exit instead of pretending it can establish connection-close order.
         self.cleanup_uncertain = False
         self.storage_clock, self.storage_sleep = self.clock.monotonic, self.clock.sleep
+        self.running = False
         # Hosted routes share this process: their children's output and exits
         # arrive through the same watch, and their claims settle from responses.
         self.hosted = frozenset(hosted)
@@ -225,7 +226,7 @@ class EffectsLoop:
         try:
             return self._response(self._storage(
                 lambda: getattr(self.store, name)(self.guard, self.token, *args),
-                retry_while_leased=name != 'record_hosted_quota'))
+                retry_while_leased=self.running and name != 'record_hosted_quota'))
         except LoopFault:
             raise
         except Exception as error:
@@ -766,6 +767,7 @@ class EffectsLoop:
         return True
 
     def run(self):
+        self.running = True
         try:
             while True:
                 self._wait(0)
@@ -848,6 +850,10 @@ class EffectsLoop:
         except (Exception,KeyboardInterrupt) as error:
             self.cleanup_uncertain = True
             return self._fault('storage_failure',fault=safe_fault(error))
+        finally:
+            # Host.close still calls Core after this loop exits. Those cleanup
+            # receipts use the bounded retry and cannot keep a stopped host alive.
+            self.running = False
 
 
 def _fault_code(cause):
