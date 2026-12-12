@@ -524,6 +524,7 @@ dialog.agent-calendar-dialog {
   min-inline-size: 0;
   min-block-size: 0;
   object-fit: cover;
+  object-position: var(--image-crop-position);
   border-radius: .22rem;
 }
 .agent-output-photo:has(> .agent-output-image[src]) :is(.file-kind, .file-date) { display: none; }
