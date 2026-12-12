@@ -110,8 +110,10 @@ process entry, not an embeddable recovery mechanism.
 Output consists of fixed JSON events for ownership, contention entry/recovery,
 settlements, pause failure and exit. It excludes message bodies, route paths,
 tokens and raw exception text. A `startup_failed` status carries `reason`, the
-refusing error's own fixed code (such as `invalid_executable`), or `null`. Exit 0 means a graceful stop; 75 means idle
-lease loss; 2 means a refusal or pause requiring inspection. A stored pause
+refusing error's own fixed code (such as `invalid_executable`), or `null`.
+Exit 0 means a graceful stop. Exit 75 means idle lease loss. Exit 3 means
+startup failed with retryable `DATABASE_BUSY` and confirmed cleanup. Exit 2
+means a refusal or pause requiring inspection. A stored pause
 survives restart. Explicit `--resume-version INTEGER` uses the observed pause
 version with a fresh guard. `--resume-reason cleanup_confirmed` (only with a
 version, and only for a cleanup_failed pause) records why the resume is safe
@@ -278,13 +280,24 @@ Proof: `tests/test_runner_exit.py`, and for the loop's own stop
 ARGS`, in its own process group with no signal blocked), waits on the
 kernel's exit event for it, and reports the exit with `record_runner_exit`.
 TERM or INT is passed to the runner, the one process it started, and nothing
-more is started. Otherwise it starts the runner again only when Core recorded
-the exit (the runner still held the role, so no other runner took over and
-nothing paused it), the runner neither stopped cleanly (0) nor refused or
-paused (2), and fewer than three runs in a row ended within 30 seconds of
-starting. An exit Core could not record is reported as `unrecorded`, not as
-no role, and is not restarted. Before a restart it waits until no process
-holds the runner guard, since the ended runner's broker children inherit it.
+more is started. A normal restart requires a Core exit record from a runner
+that held the role when it ended. Clean stops, refusals, and pauses end the
+supervisor, apart from the cleanup pause described below. Three runs in a
+row ending within 30 seconds stop the restarts.
+
+The supervisor can also restart after an idle lease-loss exit (75) when Core
+could not record it because of retryable `DATABASE_BUSY`, or after confirmed
+retryable database contention during startup (3). The startup exit can retry
+if Core was busy, recorded the exit, or verified that the process held no
+runner role. Other unrecorded exits stop the supervisor. A failure to
+confirm SQLite cleanup or the result of recording an exit stays a storage
+fault even when the SQLite error says the database is locked. Each busy
+retry waits 1, 2, 4 seconds and so on up to 60 seconds, subject to the same
+three-fast-exit limit. An exit for a different reason resets the backoff.
+Before any restart, the supervisor waits for the bound runner guard to be
+free because a broker child of the ended runner may still hold it. The
+guard check verifies the authority and lock without opening SQLite, and
+starting a fresh runner still performs normal profile and role validation.
 
 One pause it resumes on its own: `cleanup_failed`, saved by the runner process
 it started (Core's `runner_pid`), which names the broker child whose group the
@@ -327,12 +340,11 @@ exit as proof the original group has gone would close it. A member that left
 the group (setsid) is the broker-contract breach the adapter cannot see
 either; the inherited runner guard still fences it.
 The runner's own output passes through, so its last stdout line is still its
-result; the supervisor's events (`runner_started`, `runner_exited`,
-`restarting`, `awaiting_child_group`, `resuming`, `not_restarting` with why,
-`stopped` with what it was waiting for: `starting`, `waiting_for_child_group`
-or `waiting_for_guard`) go to stderr. It keeps no timer and never polls; the
-one timed wake is the doubling pause above, only while a member it cannot
-watch is still listed live. `tools/deploy.py` starts the runner this way and stops
+result. Supervisor events go to stderr, including `retrying_database_busy`
+with `delay_s`, `not_restarting` with the reason, and `stopped` with the wait
+a stop interrupted. The running supervisor waits on kernel events. It uses
+timed waits for database-busy backoff and for the process observation pause
+described above. `tools/deploy.py` starts the runner this way and stops
 it by stopping the supervisor; it finds the supervised runner as the
 supervisor's child, by parent rather than by command line, since the
 supervisor starts it by its own interpreter and resolved checkout path. Proof: `tests/test_supervisor.py`.

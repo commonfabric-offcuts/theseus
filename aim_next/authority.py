@@ -156,15 +156,19 @@ class Authority:
         return RunnerGuard(self, runner_id)
 
     def wait_for_runner_guard(self):
-        """Block until no process holds the runner guard, then let it go at once.
-
-        A runner's broker children inherit its guard, so it is held until the
-        last of them exits even after the runner itself has gone."""
-        fd = _open_private(Path(str(self.path) + ".runner.lock"), os.O_RDWR)
+        """Wait for the runner guard without opening SQLite or holding the authority fence while waiting."""
+        fd = None
         try:
+            with self.shared() as fence:
+                fd = _open_private(Path(str(self.path) + ".runner.lock"), os.O_RDWR)
+                self._verify_lock(fd, ".runner.lock", "runner_lock", fence.record)
+            # The runner's broker children inherit this lock until they exit.
             fcntl.flock(fd, fcntl.LOCK_EX)
+            with self.shared() as fence:
+                self._verify_lock(fd, ".runner.lock", "runner_lock", fence.record)
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
 
     def facts(self, validated_record):
         # These are display facts, never permission to replay an old-epoch act.

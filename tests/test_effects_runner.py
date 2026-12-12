@@ -1333,8 +1333,8 @@ finally:db.close()
             if mode=='busy':
                 self.assertEqual(observed,[dict(type='ProfileError',code='DATABASE_BUSY',cause='StoreOpenError')])
             if mode=='view-chained-busy':
-                self.assertEqual(observed,[dict(type='ProfileError',code='DATABASE_BUSY',cause=None)],
-                                 'actual Core view loses chained-close provenance; runner stays conservative')
+                self.assertEqual(observed,[dict(type='ProfileError',code='STORE_OPEN_UNCONFIRMED',cause='StoreOpenError')],
+                                 'Core retains the failed cleanup and the runner stays conservative')
             if mode=='view-os':
                 self.assertEqual(observed,[dict(type='ProfileError',code='STORE_OPEN_UNCONFIRMED',cause='OSError')])
             self.assertFalse(result['cleanup_confirmed'],'uncertain SQL cleanup cannot be reported clean')

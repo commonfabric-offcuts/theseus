@@ -12,7 +12,7 @@ from . import broker_routes, codex_host, hosted_notice, machine_health, owner_si
 from .contract import Refusal, StoreError
 from .authority import AuthorityError, GuardBusy
 from .route_pins import RoutePinError
-from .runner import RunnerError
+from .runner import LEASE_LOST_EXIT, STARTUP_DATABASE_BUSY_EXIT, RunnerError
 from .store import StoreOpenError
 from .effects_watch import NativeWatch
 from .profile import ProfileError, load_profile
@@ -175,10 +175,9 @@ class EffectsLoop:
         if isinstance(error,wake_adapter.RouteUnavailable):
             return True
         if type(error) is ProfileError:
-            # Coded wrappers may come from a Store.view result that flattened
-            # failed setup cleanup into busy. Keep all of them conservative.
-            # Storage-stage OSError/ValueError now has its own uncertainty code;
-            # ordinary file/parse failures remain uncoded.
+            # A profile can fail at several steps. Keep coded failures
+            # conservative here, especially during an owned turn. Ordinary
+            # file/parse failures before opening SQLite remain uncoded.
             return error.code is None and not isinstance(error.__cause__,StoreError)
         return False
 
@@ -895,7 +894,7 @@ def run_foreground(profile_path, runner_id, routes_path, *, resume_version=None,
         result = dict(status='startup_failed',code='DATABASE_BUSY' if busy else 'STARTUP_REFUSED',reason=reason,
                       retryable=busy and getattr(error,'retryable',False) is True,pause_saved=False,
                       fault=safe_fault(error),
-                      cleanup_confirmed=not (loop is not None and loop.cleanup_uncertain))
+                      cleanup_confirmed=reason != 'STORE_OPEN_UNCONFIRMED' and not (loop is not None and loop.cleanup_uncertain))
     finally:
         if loop is not None and loop.host is not None:
             # Every child is reaped before the guard and watch close.
@@ -952,4 +951,11 @@ def main(argv=None):
                             emit=report,host_dir=args.host_dir,seat_template=args.seat_template,
                             **({'selected_executable': args.broker_executable} if args.broker_executable else {}))
     report(result)
-    return 0 if result['status']=='stopped' else (75 if result['status']=='idle_lease_lost' else 2)
+    if result['status'] == 'stopped':
+        return 0
+    if result['status'] == 'idle_lease_lost':
+        return LEASE_LOST_EXIT
+    if (result['status'] == 'startup_failed' and result.get('code') == 'DATABASE_BUSY'
+            and result.get('retryable') is True and result.get('cleanup_confirmed') is True):
+        return STARTUP_DATABASE_BUSY_EXIT
+    return 2
