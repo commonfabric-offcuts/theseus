@@ -53,7 +53,8 @@ try {
       }
       assert.equal(await windows.count(), 3);
       assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
-      await windowFor(roots[0]).getByText('Follow the open window', { exact: true }).waitFor();
+      const coverCard = windowFor(roots[0]).locator('.message-card > .dossier-cover');
+      await coverCard.getByText('Follow the open window', { exact: true }).waitFor();
       await windowFor(roots[1]).locator(`[data-id="${roots[1]}"]`).getByText('Window opening 2', { exact: true }).waitFor();
       const opened = result.reads.filter(read => read.name === 'topic_messages' && read.args.dossier_id);
       assert.deepEqual(opened.map(read => read.args.dossier_id), roots);

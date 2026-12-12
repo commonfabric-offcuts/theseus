@@ -11,6 +11,7 @@ const batches = function* (values, size) {
 };
 const namedChanges = new Set(['reaction', 'edit', 'removal', 'withdrawal', 'mark', 'message_design']);
 const unavailable = error => ['forbidden', 'authority', 'resync'].includes(readFailure(error).kind);
+const dossierUnavailable = error => ['FORBIDDEN', 'NOT_FOUND', 'INVALID_ARGUMENT'].includes(readFailure(error).code);
 
 // The scope owns its change cursor and forward position. Each window owns
 // only its selected dossier and its earlier-message cursor.
@@ -83,6 +84,7 @@ export class CrossTopicDossiers {
     const state = this.scope(topicId);
     state.windows.set(rootId, index);
     remote.abort = new AbortController();
+    remote.reads = new Set();
     remote.current = () => state.owner() && state.windows.get(rootId) === index && index.panel.isConnected;
     const { ownerDocument: doc } = index.panel;
     const location = doc.createElement('div');
@@ -99,6 +101,7 @@ export class CrossTopicDossiers {
     };
     location.append(remote.origin, go);
     const cover = remote.cover = doc.createElement('div');
+    cover.className = 'cover-window-messages';
     const host = doc.createElement('div');
     index.body.append(location, cover, host);
     const day = {
@@ -117,13 +120,9 @@ export class CrossTopicDossiers {
         ...this.inside,
         thumb: (item, current, paint) => this.inside.thumb(item, current, paint, () => this.changed([{ resource_kind: 'reaction', resource_id: item.id }])),
         read: async (_opening, cursor) => {
-          const page = await this.messages(state, { dossier_id: rootId, cursor, limit: 12 }, remote);
-          const items = page.items.filter(item => rootOf(item) === rootId);
-          if (remote.current()) {
-            for (const item of items) remote.shown.add(item.id);
-            this.admit(state, { ...page, items });
-          }
-          return { ...page, items };
+          const page = await this.readWindow(state, index, cursor);
+          for (const item of page.items) remote.shown.add(item.id);
+          return page;
         },
       },
     };
@@ -133,16 +132,51 @@ export class CrossTopicDossiers {
     void this.load(index, state);
   }
 
+  async readWindow(state, index, cursor = null) {
+    const remote = index.remote;
+    const pending = [];
+    remote.reads.add(pending);
+    try {
+      let page;
+      try {
+        page = await this.messages(state, {
+          dossier_id: remote.rootId, limit: 12, ...(cursor !== null && { cursor }),
+        }, remote);
+      } catch (error) {
+        if (remote.current()) {
+          if (dossierUnavailable(error)) this.close(index.key);
+          else if (unavailable(error)) this.drop(state);
+        }
+        throw error;
+      }
+      if (page.items.some(item => rootOf(item) !== remote.rootId) ||
+          cursor === null && !page.items.some(item => item.id === remote.rootId)) {
+        throw Error('The dossier could not be confirmed.');
+      }
+      this.admit(state, page);
+      // An actor change can finish while this page is in flight and before its
+      // message IDs are known. Resolve those changes before publishing the page.
+      while (pending.length && remote.current()) await this.applyEvents(state, pending.splice(0));
+      if (!remote.current()) throw new DOMException('The window closed.', 'AbortError');
+      const items = page.items.map(item => state.items.get(item.id)?.item)
+        .filter(item => item && rootOf(item) === remote.rootId);
+      return { ...page, items };
+    } finally {
+      remote.reads.delete(pending);
+    }
+  }
+
   async load(index, state) {
     const remote = index.remote;
-    remote.pending = [];
     try {
       const baseline = await this.baseline(state);
       if (!remote.current()) return;
-      const page = await this.messages(state, { dossier_id: remote.rootId, limit: 12 }, remote);
+      const page = await this.readWindow(state, index);
       if (!remote.current()) return;
-      const root = page.items.find(item => item.id === remote.rootId && rootOf(item) === remote.rootId);
-      if (!root || page.items.some(item => rootOf(item) !== remote.rootId)) throw Error('The dossier could not be confirmed.');
+      if (!page.items.some(item => item.id === remote.rootId)) {
+        this.close(index.key);
+        return;
+      }
       if (state.sequence === undefined) {
         state.cursor = baseline.checkpoint;
         state.sequence = page.newest_seq;
@@ -150,12 +184,6 @@ export class CrossTopicDossiers {
         state.handled = page.commit_seq;
       }
       remote.openedThrough = page.newest_seq;
-      this.admit(state, page);
-      while (remote.pending.length) {
-        const events = remote.pending.splice(0);
-        await this.applyEvents(state, events);
-        if (!remote.current()) return;
-      }
       const pane = remote.replies;
       pane.cursor = page.next_cursor;
       pane.more.hidden = pane.cursor === null;
@@ -179,8 +207,6 @@ export class CrossTopicDossiers {
           try { await this.load(index, state); } finally { pane.more.disabled = false; }
         };
       }
-    } finally {
-      remote.pending = null;
     }
   }
 
@@ -225,11 +251,15 @@ export class CrossTopicDossiers {
       index.panel.toggleAttribute('data-cross-topic-cover', Boolean(cover));
       this.hold(index, () => {
         if (cover) {
-          const sheet = coverSheet(index.panel.ownerDocument, cover, {
+          const doc = index.panel.ownerDocument;
+          const card = remote.cover.firstElementChild ?? doc.createElement('article');
+          card.className = 'message-card';
+          const sheet = coverSheet(doc, cover, {
             viewer: this.bootstrap.actor, topicId: state.topic, rootId, nameOf: this.nameOf,
             readOnly: true, current: remote.current,
-          }, remote.cover.firstElementChild);
-          if (sheet !== remote.cover.firstElementChild) remote.cover.replaceChildren(sheet);
+          }, card.firstElementChild);
+          if (sheet !== card.firstElementChild) card.replaceChildren(sheet);
+          if (!card.parentNode) remote.cover.append(card);
         } else if (remote.cover.firstElementChild) remote.cover.replaceChildren();
         pane.includeOpening = !cover;
         const items = [];
@@ -248,11 +278,12 @@ export class CrossTopicDossiers {
   changed(items) {
     for (const state of this.scopes.values()) {
       for (const item of items) {
-        if (namedChanges.has(item.resource_kind)) {
-          for (const index of state.windows.values()) index.remote.pending?.push(item);
+        const named = namedChanges.has(item.resource_kind);
+        const scoped = item.resource_id === state.topic && ['acts', 'dossier_move', 'whisper'].includes(item.resource_kind);
+        if (named || scoped) {
+          for (const index of state.windows.values()) for (const pending of index.remote.reads) pending.push(item);
         }
-        if (['acts', 'dossier_move', 'whisper'].includes(item.resource_kind) && item.resource_id === state.topic ||
-            namedChanges.has(item.resource_kind) && state.items.has(item.resource_id)) state.events.push(item);
+        if (scoped || named && state.items.has(item.resource_id)) state.events.push(item);
       }
       this.drain(state);
     }
@@ -282,7 +313,7 @@ export class CrossTopicDossiers {
         this.admit(state, page);
       }
     } catch (error) {
-      if (!['NOT_FOUND', 'INVALID_ARGUMENT', 'FORBIDDEN'].includes(readFailure(error).code)) throw error;
+      if (!dossierUnavailable(error)) throw error;
       if (batch.length === 1) state.items.delete(batch[0]);
       else {
         const middle = Math.ceil(batch.length / 2);
@@ -325,7 +356,7 @@ export class CrossTopicDossiers {
       try {
         page = await this.messages(state, { dossier_id: rootId, dossier_branch: branch, limit: 24, ...(cursor !== null && { cursor }) }, remote);
       } catch (error) {
-        if (!remote.current() || ['NOT_FOUND', 'INVALID_ARGUMENT', 'FORBIDDEN'].includes(readFailure(error).code)) return;
+        if (!remote.current() || dossierUnavailable(error)) return;
         throw error;
       }
       if (!remote.current()) return;

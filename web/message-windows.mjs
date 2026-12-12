@@ -491,10 +491,10 @@ export class MessageWindows {
     });
     void this.crossOpening.then(cross => {
       if (!this.disposed && this.windows.get(index.key) === index) cross.open(index);
-    }, () => {
+    }, error => {
       if (!this.disposed && this.windows.get(index.key) === index) {
         this.close(index.key, true);
-        this.notice('The dossier window could not be opened.');
+        this.notice(Error('The dossier window could not be opened.', { cause: error }));
       }
     });
     this.paint(index);
