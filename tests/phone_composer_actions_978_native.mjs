@@ -142,6 +142,7 @@ try {
           const card = page.locator(`#messages .message-card[data-id="${opening.result.message_id}"]`);
           await card.waitFor();
           await card.scrollIntoViewIfNeeded();
+          await card.focus();
           if (!touch) await card.locator('.message-preview').hover();
           const replyButton = card.locator(':scope > .message-reactions .message-card-reply');
           await press(replyButton);
@@ -150,7 +151,7 @@ try {
           await reply.locator('[data-save=saved]').waitFor({ state: 'attached' });
           const replyRow = await row(reply, { touch, card: true });
           assert.match(replyRow.chipText, /Alexandria/);
-          if (touch) assert.ok(replyRow.chip.width >= 96, 'the reply chip still shows a useful part of a long name');
+          if (touch) assert.ok(replyRow.chip.width >= 96, `the reply chip has room for a long name: ${replyRow.chip.width}px`);
           await reply.screenshot({ path: join(output, variant + '-card-reply.png') });
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'the page has no horizontal scroll');
           assert.deepEqual(faults, []);
