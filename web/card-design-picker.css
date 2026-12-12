@@ -11,15 +11,39 @@
   justify-self: end;
 }
 
-#inline-composer > .compose-head > #inline-design {
-  grid-area: auto;
-  grid-row: 8;
-  grid-column: 1 / -1;
-  justify-self: end;
+#new-message-sheet:not([open]) #inline-design {
+  inline-size: 28px;
+  block-size: 28px;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  flex: none;
 }
 
-#new-message-sheet:not([open]) #inline-design-mobile { grid-row: 9; }
-#new-message-sheet:not([open]) #inline-design-options { grid-row: 10; }
+#new-message-sheet:not([open]) #inline-design[aria-pressed=true] {
+  color: var(--accent);
+  border: 2px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+
+@media (max-width: 760px) {
+  #new-message-sheet:not([open]) #inline-composer:has(> #inline-design:not([hidden])) {
+    grid-template-columns: calc(max(var(--plus-width, 1.75rem), 2.75rem) + 28px + .3rem)
+      minmax(5rem, 1fr) minmax(0, max-content) auto auto auto;
+  }
+
+  #new-message-sheet:not([open]) #inline-composer > #inline-design {
+    grid-area: plus;
+    justify-self: end;
+    align-self: end;
+    margin-block-end: calc((2.75rem - 28px) / 2);
+    min-width: 28px !important;
+    min-height: 28px !important;
+  }
+}
+
+#new-message-sheet:not([open]) #inline-design-mobile { grid-row: 8; }
+#new-message-sheet:not([open]) #inline-design-options { grid-row: 9; }
 
 .design-picker {
   grid-area: auto;

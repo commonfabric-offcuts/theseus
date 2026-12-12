@@ -193,8 +193,16 @@ export class CardDesignPicker {
       this.toggle.hidden = !active;
       this.toggle.disabled = this.readOnly;
       this.toggle.setAttribute('aria-pressed', String(enabled));
-      const label = enabled ? '✦ Design: on' : '✦ Design: off';
-      if (this.toggle.textContent !== label) this.toggle.textContent = label;
+      const inline = this.current?.inline === true;
+      const words = inline ? '✦' : (enabled ? '✦ Design: on' : '✦ Design: off');
+      if (this.toggle.textContent !== words) this.toggle.textContent = words;
+      if (inline) {
+        this.toggle.title = 'Design this message';
+        this.toggle.setAttribute('aria-label', this.toggle.title);
+      } else {
+        this.toggle.removeAttribute('title');
+        this.toggle.removeAttribute('aria-label');
+      }
     }
     this.panel.hidden = !enabled;
     this.large.hidden = !enabled;
