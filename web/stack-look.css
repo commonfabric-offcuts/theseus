@@ -1528,7 +1528,8 @@ span.ask-choice-chip[aria-disabled=true]:not([data-result]) {
 button.ask-choice-chip:not(:disabled):hover { background:var(--row-hover); }
 button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
 .ask-choice-label { white-space:pre-wrap; overflow-wrap:anywhere; }
-.ask-choice-suffix { color:var(--muted); white-space:nowrap; }
+.ask-choice-suffix,.ask-choice-done { color:var(--muted); white-space:nowrap; }
+.ask-choice-chip[data-result=chosen] .ask-choice-done { color:color-mix(in srgb,var(--panel) 78%,var(--ink)); }
 .ask-choice-chip[data-result=chosen] { background:var(--ink); color:var(--panel); border-color:var(--ink); }
 .ask-choice-chip[data-result=other] { border-color:transparent; color:var(--muted); }
 .ask-choice-detail,.ask-choice-status { flex-basis:100%; color:var(--muted); font-size:.8rem; }

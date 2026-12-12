@@ -48,7 +48,7 @@ export function laterActs(known, answer) {
     if (!(revision in answer) || answer[revision] < known[revision]) { acts[field] = known[field]; acts[revision] = known[revision]; }
   }
   const aside = (answer.aside_revision ?? -1) >= (known?.aside_revision ?? 0) ? answer : known;
-  for (const field of ['archived_by', 'aside_keep']) {
+  for (const field of ['archived_by', 'aside_keep', 'aside_done']) {
     if (aside?.[field] === undefined) delete acts[field];
     else acts[field] = aside[field];
   }

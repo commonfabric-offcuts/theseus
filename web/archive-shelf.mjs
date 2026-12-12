@@ -31,7 +31,7 @@ const copyOf = node => { const copy = node.cloneNode(true); copy.removeAttribute
 function archivedRow(item, topicId) {
   const id = item.message_id;
   const position = { root_id: id, through: item.through, aside_revision: item.aside_revision, below: true,
-    order_key: item.order_key, order_tie: item.order_tie, order_entry_key: item.order_entry_key,
+    order_key: item.order_key, order_tie: item.order_tie, order_entry_key: item.order_entry_key, aside_done: item.aside_done,
     at: { messages: item.latest, acts: 0 } };
   const head = { id, topic_id: topicId, seq: item.seq, author_id: item.author_id, author_kind: item.author_kind,
     body: item.excerpt, stack_position: position };
@@ -438,7 +438,11 @@ export class ArchiveShelf {
     const label = element(doc, 'span', 'shelf-label');
     const attribution = element(doc, 'span', 'shelf-attribution');
     attribution.hidden = true;
-    label.append(element(doc, 'span', 'shelf-title'), attribution);
+    const caption = element(doc, 'span', 'shelf-caption');
+    const done = element(doc, 'span', 'shelf-done', '✓ Done');
+    done.hidden = true;
+    caption.append(done, element(doc, 'span', 'shelf-title'));
+    label.append(caption, attribution);
     replica.append(folder, label, element(doc, 'span', 'shelf-new'), element(doc, 'span', 'shelf-size'));
     // One dossier per press: the second click of a double-click lands where the next replica has closed up, and
     // brings nothing back.
@@ -457,15 +461,17 @@ export class ArchiveShelf {
     const style = (node, name) => node && view ? view.getComputedStyle(node).getPropertyValue(name).trim() : '';
     const position = positionOf(stack);
     const acts = stack.head.acts;
-    const by = (projected ?? ((position?.aside_revision ?? -1) >= (acts?.aside_revision ?? -1) ? position : acts))?.archived_by;
+    const placed = projected ?? ((position?.aside_revision ?? -1) >= (acts?.aside_revision ?? -1) ? position : acts);
+    const by = placed?.archived_by;
     const attribution = by ? `Archived by ${this.nameOf(by) || by}` : '';
-    return { title, starred, attribution, count: projected?.count ?? 1 + stack.replies.length,
+    return { title, starred, attribution, done: Boolean(placed?.aside_done), count: projected?.count ?? 1 + stack.replies.length,
       fresh: projected?.unread ?? [stack.head, ...stack.replies].filter(this.unread).length,
       colours: [['--replica-card', style(card, 'background-color')], ['--replica-edge', style(card, 'border-top-color')],
         ['--replica-folder', style(section, '--stack-folder')], ['--stack-star', style(section, '--stack-star')]] };
   }
-  dress(replica, { title, starred, attribution, count, fresh, colours }) {
+  dress(replica, { title, starred, attribution, done, count, fresh, colours }) {
     replica.querySelector('.shelf-title').textContent = title;
+    replica.querySelector('.shelf-done').hidden = !done;
     const by = replica.querySelector('.shelf-attribution');
     by.hidden = !attribution;
     by.textContent = attribution;
@@ -482,7 +488,7 @@ export class ArchiveShelf {
     const mark = replica.querySelector('.shelf-new'); mark.hidden = !fresh; mark.textContent = fresh ? `${fresh} new` : '';
     const words = `${replyWords}${fresh ? `, ${fresh} new` : ''}${attribution ? `, ${attribution}` : ''}`;
     replica.title = `${title}: ${words}. Click to bring it back.`;
-    replica.setAttribute('aria-label', `${title}${starred ? ', starred' : ''}, ${words}`);
+    replica.setAttribute('aria-label', `${done ? 'Done, ' : ''}${title}${starred ? ', starred' : ''}, ${words}`);
     replica.dataset.archiveStarred = String(Boolean(starred));
     replica.dataset.sheets = String(Math.min(count, SHEETS));
     replica.dataset.folder = String(count > 1);

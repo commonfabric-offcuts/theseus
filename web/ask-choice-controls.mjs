@@ -1,6 +1,7 @@
 import { attemptOf, notTaken, NOT_TAKEN } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
+import { prepareDetachedDone } from './mark-done.mjs';
 import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
   answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount } from './answer-feedback.mjs';
 
@@ -28,8 +29,9 @@ const choiceSurface = group => group.closest(choiceSurfaces.join(', '));
 // One press and one saved operation belong to the Ask and addressed person,
 // whether they press in a cover or in the Reader.
 export class AskChoices {
-  constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {}, other = () => {} }) {
-    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other });
+  constructor({ api, instanceId, authority, current = () => true, removed = () => false, refresh = () => {},
+    other = () => {}, prepareArchive = () => null }) {
+    Object.assign(this, { api, instanceId, authority, current, removed, refresh, other, prepareArchive });
     this.states = new Map();
     this.staleStates = new Map();
   }
@@ -103,15 +105,24 @@ export class AskChoices {
     const anchor = group ? new WeakRef(group) : previous?.anchor;
     const focus = doc?.activeElement;
     const pressed = group?.contains?.(focus) ? focus : null;
-    const pending = { request, busy: true, notice: uncertain ? ANSWER_UNCONFIRMED : '', anchor };
+    const current = () => this.current() && samePin(request.expected.authority, this.authority());
+    const closing = ordinal === row.closes;
+    const archive = closing ? previous?.archive ?? shared?.archive ?? this.prepareArchive(row, group, current) : null;
+    const pending = { request, archive, busy: true, notice: uncertain ? ANSWER_UNCONFIRMED : '', anchor };
     this.states.set(key, pending);
     pending.feedback = startAnswerFeedback(doc, row.ask_id, row.actor_id, row.revision, ordinal, changed, group);
     if (pending.feedback) pending.feedback.request = request;
     changed();
     let receipt, failure;
-    try { receipt = await this.api.command(request); }
-    catch (error) { failure = error; receipt = attemptOf(error)?.details; }
-    const current = () => this.current() && samePin(request.expected.authority, this.authority());
+    if (closing && !archive && !uncertain) {
+      pending.archive = await prepareDetachedDone({ api: this.api, instanceId: this.instanceId, authority: this.authority,
+        current, refresh: this.refresh, row, group });
+    }
+    if (pending.feedback && pending.archive) pending.feedback.archive = pending.archive;
+    if (current()) {
+      try { receipt = await this.api.command(request); }
+      catch (error) { failure = error; receipt = attemptOf(error)?.details; }
+    }
     if (!current()) {
       if (this.state(row) === pending) this.states.delete(key);
       finishAnswerFeedback(pending.feedback, 'clear');
@@ -120,6 +131,10 @@ export class AskChoices {
     const reply = savedChoice(receipt, request, row);
     const accepted = reply && !this.removed(reply);
     if (accepted) recordAnswerForWaitCount(pending.feedback, reply, receipt.result.reply_commit_seq);
+    const confirmChoice = () => {
+      committed?.(receipt);
+      if (receipt.result.archived) pending.archive?.(receipt.result);
+    };
     const afterPaint = accepted && answered ? () => {
       if (this.current() && !this.removed(reply)) return answered(receipt);
     } : null;
@@ -131,7 +146,7 @@ export class AskChoices {
         changed();
         await pending.feedback?.shown;
         if (accepted && current() && !this.removed(reply)) {
-          committed?.(receipt);
+          confirmChoice();
           return afterPaint?.();
         }
         return;
@@ -175,7 +190,7 @@ export class AskChoices {
     } else {
       // An unrecorded reply describes this attempt alone. An earlier attempt
       // may already have committed, so keep its exact command for the retry.
-      this.states.set(key, { request, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback });
+      this.states.set(key, { request, archive: pending.archive, notice: ANSWER_UNCONFIRMED, anchor, feedback: pending.feedback });
       finishAnswerFeedback(pending.feedback, 'uncertain');
     }
     if (accepted) {
@@ -190,7 +205,7 @@ export class AskChoices {
         this.states.delete(key);
         finishAnswerFeedback(pending.feedback, 'clear');
       }
-      if (accepted && !this.removed(reply)) committed?.(receipt);
+      if (accepted && !this.removed(reply)) confirmChoice();
       changed();
       if (this.state(row)?.refused !== undefined && pressed?.isConnected &&
           (doc.activeElement === doc.body || doc.activeElement === pressed)) pressed.focus({ preventScroll: true });
@@ -263,7 +278,7 @@ export class AskChoices {
     const reader = oldSurface?.closest('#reader') ?? null;
     const surfaceKind = choiceSurfaces.find(selector => oldSurface?.matches(selector));
     const groups = [...doc.querySelectorAll(`[data-choice-key="${CSS.escape(key)}"]`)].filter(candidate =>
-      candidate.dataset.waitingChoice === 'true' && candidate.getClientRects().length &&
+      paintRow.has(candidate) && candidate.dataset.waitingChoice === 'true' && candidate.getClientRects().length &&
       candidate.closest('#reader') === reader);
     const replacement = groups.find(candidate => choiceSurface(candidate) === oldSurface) ??
       groups.find(candidate => surfaceKind && choiceSurface(candidate)?.matches(surfaceKind));
@@ -282,7 +297,7 @@ export class AskChoices {
     if (!this.current() || row.can_reply_after_edit !== true || !request || previous.busy ||
         request.expected.message_revision !== row.revision) return;
     const key = keyOf(row), anchor = group ? new WeakRef(group) : previous.anchor;
-    const pending = { request, busy: true, anchor, feedback: previous.feedback };
+    const pending = { request, archive: previous.archive, busy: true, anchor, feedback: previous.feedback };
     this.states.set(key, pending);
     changed();
     let receipt;
@@ -307,10 +322,14 @@ export class AskChoices {
       // Core has already fenced this choice revision with the newer Ask edit.
       this.states.delete(key);
       finishAnswerFeedback(pending.feedback, 'clear');
-    } else this.states.set(key, { request, checkFailed: true, anchor, feedback: pending.feedback });
+    } else this.states.set(key, { request, archive: pending.archive, checkFailed: true, anchor, feedback: pending.feedback });
     if (this.current()) {
       changed();
-      if (reply) this.refresh(row.ask_id);
+      if (reply && receipt.result.archived) {
+        await pending.feedback?.shown;
+        if (this.current() && pinned() && !this.removed(reply)) pending.archive?.(receipt.result);
+      }
+      if (reply && this.current()) this.refresh(row.ask_id);
     }
   }
 }
@@ -354,7 +373,8 @@ function watchChoiceShape(group, chips) {
 }
 
 function showUpdate(doc, key) {
-  const groups = [...doc.querySelectorAll(`[data-choice-key="${CSS.escape(key)}"]`)];
+  // The archive flight briefly clones cards with the same choice key.
+  const groups = [...doc.querySelectorAll(`[data-choice-key="${CSS.escape(key)}"]`)].filter(group => paintRow.has(group));
   const notices = groups.filter(group => paintRow.get(group).words());
   let keys = noticeKeys.get(doc);
   if (!keys) noticeKeys.set(doc, keys = new Set());
@@ -432,7 +452,14 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
     chip.className = 'ask-choice-chip';
-    const label = text(doc, answer?.ordinal === ordinal ? '✓ ' + option : option, 'ask-choice-label');
+    const words = answer?.ordinal === ordinal ? '✓ ' + option : option;
+    const label = text(doc, words, 'ask-choice-label');
+    const done = ordinal === row.closes && /·[\s\u00a0]*Mark done$/iu.exec(option);
+    if (done) {
+      // Keep the literal option intact for the accessible name and the receipt.
+      label.textContent = words.slice(0, -done[0].length);
+      label.append(text(doc, done[0], 'ask-choice-done'));
+    }
     const suffix = text(doc, !answer && ordinal === defaultOrdinal ? defaultWords : '', 'ask-choice-suffix');
     chip.title = option;
     if (answer) chip.dataset.result = answer.ordinal === ordinal ? 'chosen' : 'other';
@@ -446,7 +473,7 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       };
     } else chip.setAttribute('aria-disabled', 'true');
     lines.append(chip);
-    return { chip, label, suffix };
+    return { chip, suffix };
   });
   if (otherActionable) {
     other = doc.createElement('button');
@@ -526,7 +553,10 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const state = owner.state(row);
       const visible = feedback();
       if (visible?.phase === 'sending' && visible.slow) return 'Saving…';
-      if (visible?.showingSaved) return 'Answer saved.';
+      if (visible?.showingSaved) {
+        return visible.selection === row.closes && visible.replyId
+          ? `You · ${row.options[visible.selection]}` : 'Answer saved.';
+      }
       const staleAct = owner.staleState(row);
       if (staleAct?.notice) return staleAct.notice;
       if (!edited || !state?.request) return state?.notice ?? '';
@@ -542,12 +572,10 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const saved = local?.phase === 'saved' || state?.reply;
       const unresolved = local?.phase === 'uncertain' || state?.request;
       const mark = busy ? 'sending' : saved ? 'saved' : null;
-      for (const [index, { chip, label, suffix }] of (actionable ? buttons.entries() : [])) {
+      for (const [index, { chip, suffix }] of (actionable ? buttons.entries() : [])) {
         if (chosen) chip.dataset.result = index === selected ? 'chosen' : 'other';
         else delete chip.dataset.result;
         chip.disabled = Boolean(stalePending || busy || saved || unresolved && index !== selected);
-        const title = row.options[index];
-        if (label.textContent !== title) label.textContent = title;
         paintAnswerMark(chip, chosen && index === selected ? mark : null);
         const tail = !chosen && index === defaultOrdinal ? defaultWords : '';
         if (suffix.textContent !== tail) suffix.textContent = tail;

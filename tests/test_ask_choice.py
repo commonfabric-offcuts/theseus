@@ -88,6 +88,12 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertEqual(answered, self.choose(ask, 0, op="choose-and-close"))
         self.assertEqual(self.archive_roots(), [root])
         self.assertEqual(self.archive_roots("other-reader"), [])
+        done = {"ask_id": ask, "reply_id": reply}
+        archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        self.assertEqual(archive["items"][0]["aside_done"], done)
+        for actor, expected in (("owner", done), ("other-reader", None)):
+            positions = self.store.view(actor, "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+            self.assertEqual(positions["items"][0]["stack_position"].get("aside_done"), expected)
         feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
         self.assertNotIn(root, [item["root_id"] for item in feed["dossiers"]])
         self.assertFalse(self.sql("SELECT 1 FROM deliveries WHERE message_id=? "
@@ -106,6 +112,8 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.committed(self.command("stack.aside", {"through": None, "key": order_key},
                                     {"message_id": root}, {"aside_revision": 1}))
         self.assertEqual(self.archive_roots(), [])
+        positions = self.store.view("owner", "stack_positions", {"topic_id": "t1", "message_ids": [root]})
+        self.assertNotIn("aside_done", positions["items"][0]["stack_position"])
         active, link = self.link(ask)
         self.assertEqual((active, link["choice"]), (0, receipt["choice"]))
 
@@ -134,15 +142,17 @@ class AskChoiceCase(fixtures.ReaderCase):
         self.assertEqual(self.link(closing)[0], 0)
         self.assertEqual(self.link(unrelated)[0], 1)
 
-    def test_mark_done_keeps_a_starred_dossier_in_the_dock(self):
+    def test_mark_done_shelves_a_starred_dossier(self):
         ask = self.ask(options=("Looks right · Mark done", "Keep open"), closes=0)
         self.committed(self.command("message.star", {"starred": True}, {"message_id": ask}, {"star_revision": 0}))
         receipt = self.committed(self.choose(ask, 0))
         self.assertEqual(receipt.get("archived", {}).get("root_id"), ask)
-        self.assertEqual(self.archive_roots(), [])
+        self.assertEqual(self.archive_roots(), [ask])
         dock = self.store.view("owner", "topic_open_dossiers", {"topic_id": "t1"})
-        row = next(item for item in dock["items"] if item["root_id"] == ask)
-        self.assertTrue(row["kept"])
+        self.assertNotIn(ask, [item["root_id"] for item in dock["items"]])
+        archive = self.store.view("owner", "dossier_archive", {"topic_id": "t1"})
+        self.assertTrue(archive["items"][0]["starred"])
+        self.assertEqual(archive["items"][0]["aside_done"]["ask_id"], ask)
         feed = self.store.view("owner", "topic_dossiers", {"topic_id": "t1"})
         self.assertNotIn(ask, [item["root_id"] for item in feed["dossiers"]])
 

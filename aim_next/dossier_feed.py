@@ -185,7 +185,8 @@ def _topic_root_rows(db, actor, topic, tag=None, member=None, *, recipient=None)
         params["recipient"] = recipient
     return db.execute(
         "SELECT m.id,m.seq,m.sent_ms,coalesce(o.key,m.seq) AS rank,coalesce(o.tie,m.seq) AS tie,"
-        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true') FROM message_acts a"
+        " (SELECT json_array(json_extract(a.value,'$.through'),json_type(a.value,'$.keep')='true',"
+        " json_type(a.value,'$.done')='object') FROM message_acts a"
         "  WHERE a.message_id=m.id AND a.kind='aside' AND a.owner=:actor ORDER BY a.revision DESC LIMIT 1) AS aside"
         " FROM " + source +
         " LEFT JOIN dossier_order o ON o.actor_id=:actor AND o.topic_id=:topic AND o.root_id=m.id"
@@ -240,13 +241,13 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
     stars = None if topic["kind"] == "topic" else {}
     gaps, anchor, gap = [], None, None
     for row in rows:
-        boundary, keep = json.loads(row["aside"]) if row["aside"] is not None else (None, False)
+        boundary, keep, done = json.loads(row["aside"]) if row["aside"] is not None else (None, False, False)
         in_feed = not _archived(db, actor, topic["id"], row["id"], boundary, context)
         if in_feed:
             open_count += 1
         else:
             kept = topic["kind"] == "topic" and bool(keep)
-            if not kept:
+            if not done and not kept:
                 if tag is not None and topic["kind"] == "topic":
                     kept = db.execute("SELECT " + dossier_starred("SELECT :root"),
                                       {"actor": actor, "topic": topic["id"], "root": row["id"]}).fetchone()[0]
@@ -254,7 +255,7 @@ def page_roots(db, actor, topic, limit=0, before=None, through=None, window=None
                     if stars is None:
                         stars = topic_stars(db, actor, topic["id"], context)
                     kept = row["id"] in stars
-            if not kept:
+            if done or not kept:
                 archived += 1
                 continue
             kept_count += 1
@@ -475,7 +476,8 @@ def open_list_items(db, actor, topic, rows, wait_kinds, *, include_archive_state
             item["wait_counts"] = {"questions": int(wait_kind == "questions"), "to_accept": int(wait_kind == "to_accept")}
         if include_archive_state:
             below = through is not None and newest_other <= through
-            kept = below and topic["kind"] == "topic" and (starred or current.get("aside_keep", False))
+            kept = (below and topic["kind"] == "topic" and not current.get("aside_done")
+                    and (starred or current.get("aside_keep", False)))
             item["archived"] = below and not kept
             if item["archived"]:
                 item["stage"] = "Archived"
