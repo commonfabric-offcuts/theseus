@@ -241,7 +241,9 @@ def now():
 
 def record(evidence, name, data):
     (evidence / (name + ".json")).write_text(json.dumps(data, indent=1, default=str) + "\n")
-    print(name, json.dumps(data, default=str)[:400])
+    payload = json.dumps(data, default=str)[:400]
+    # Keep the phase and payload together when the test runner is also writing.
+    sys.stdout.write(f"{name} {payload}\n")
 
 
 def run(argv, **kw):

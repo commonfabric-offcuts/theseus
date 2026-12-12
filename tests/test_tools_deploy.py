@@ -34,6 +34,18 @@ from deploy_test_fixtures import (CASE, HEAD, NATIVE_CHECK, POLICY, SHA, SHIPPED
 REAL_KILL = os.kill
 
 
+class DeployDiagnostics(unittest.TestCase):
+    def test_record_writes_the_label_payload_and_newline_together(self):
+        record = {"live": "a" * 40, "candidate": "b" * 40, "detail": "x" * 600}
+        console = mock.Mock()
+        with tempfile.TemporaryDirectory() as scratch, redirect_stdout(console):
+            evidence = Path(scratch)
+            deploy.record(evidence, "02-speed", record)
+
+            self.assertEqual(json.loads((evidence / "02-speed.json").read_text()), record)
+            console.write.assert_called_once_with(f"02-speed {json.dumps(record)[:400]}\n")
+
+
 class DeployCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
