@@ -82,7 +82,7 @@ try {
   await redesign.screenshot({ animations: 'disabled', path: join(output, 'design-redesign.png') });
   await redesign.getByRole('button', { name: 'Cancel', exact: true }).click();
 
-  const boldBody = '**@cynthia KAPUT**';
+  const boldBody = '**@cynthia: KAPUT**';
   const bold = await control({ method: 'agent_message', sender: 'person', operation_id: '899-bold',
     topic_id: shared, whole_topic: true, body: boldBody, post_args: {
       addressees: [recipient], intent: 'tell',
@@ -97,6 +97,10 @@ try {
     await drawn.waitFor();
     await drawn.hover();
     assert.ok(!(await received.locator('.designed-card').textContent()).includes(token));
+    if (source === boldBody) {
+      assert.equal(await drawn.locator('strong').textContent(), 'KAPUT');
+      await received.locator('.designed-card').screenshot({ animations: 'disabled', path: join(output, 'design-bold.png') });
+    }
     const offsets = await drawn.evaluate(async host => {
       const { drawnText, sourcePosition } = await import('/message-format.mjs');
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);

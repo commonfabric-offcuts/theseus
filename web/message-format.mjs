@@ -1097,14 +1097,67 @@ function designWords(doc, ranges) {
   return { trim, edge, overlaps };
 }
 
+// Formatting marks are not words. Find punctuation stranded at the start of
+// the rendered line after a name was concealed, using the remaining source map.
+function designLeadingPunctuation(nodes, source, concealed) {
+  const ranges = [];
+  let line = -1, lineEnd = -1, leading = true, removed = false;
+  const beginLine = position => {
+    if (line >= 0 && position <= lineEnd) return;
+    line = position > 0 ? source.lastIndexOf('\n', position - 1) + 1 : 0;
+    const next = source.indexOf('\n', position);
+    lineEnd = next === -1 ? source.length : next;
+    leading = true;
+    removed = false;
+  };
+  const keepOut = position => {
+    const last = ranges.at(-1);
+    if (last?.[1] === position) last[1]++;
+    else ranges.push([position, position + 1]);
+  };
+  for (const host of nodes) {
+    const texts = host.nodeType === 3 ? [host] : textsIn(host);
+    for (const text of texts) {
+      const span = SOURCE.get(text), words = span?.words;
+      if (!words) {
+        // Unmapped link labels still count as visible words before a name.
+        const position = !span && text.data.trim() ? sourcePosition(text, 0, false, false) : null;
+        if (position !== null) {
+          beginLine(position);
+          leading = false;
+        }
+        continue;
+      }
+      for (let i = 0; i < words.text.length; i++) {
+        const position = words.pos(i), char = words.text[i];
+        beginLine(position);
+        if (!leading || char === '\n' || char === '\r') continue;
+        if (/\s/u.test(char)) {
+          if (removed) keepOut(position);
+        } else if ((char === ',' || char === ':') && concealed(line, position)) {
+          keepOut(position);
+          removed = true;
+        } else leading = false;
+      }
+    }
+  }
+  return ranges;
+}
+
 // Only a standalone top-level link in authored prose moves into a designed card's
 // link slot. Slice the original mapping so words on either side keep their
 // source positions. A quoted or fenced URL stays in its original block.
 export function formatDesignedWords(text, { doc, partial = false, concealed = [] }) {
-  const source = Mapped.of(String(text ?? ''));
+  const raw = String(text ?? ''), source = Mapped.of(raw);
   const blocks = blocksOf(source, partial, 0);
   const hidden = designWords(doc, concealed.map(([start, end]) => [source.pos(start), source.at(end)]));
-  const draw = (block, cut) => hidden.trim(blockNode(block, doc, cut, undefined, false, false, hidden.overlaps));
+  const clean = nodes => {
+    if (!concealed.length) return nodes;
+    const visible = nodes.flatMap(hidden.trim);
+    const punctuation = designLeadingPunctuation(visible, raw, hidden.overlaps);
+    return punctuation.length ? visible.flatMap(designWords(doc, punctuation).trim) : visible;
+  };
+  const draw = (block, cut) => clean([blockNode(block, doc, cut, undefined, false, false, hidden.overlaps)]);
   const prose = [], links = [];
   for (const [index, block] of blocks.entries()) {
     const cut = partial && index === blocks.length - 1;
@@ -1131,7 +1184,7 @@ export function formatDesignedWords(text, { doc, partial = false, concealed = []
       const span = spans[start];
       if (at !== start || span?.kind !== 'link' || span.end !== end || !/^https?:\/\//i.test(span.link.href)) continue;
       const line = words.slice(start, end);
-      const titleWords = span.inner ? inlineNodes(words.slice(...span.inner), { doc }).flatMap(hidden.trim) : [];
+      const titleWords = span.inner ? clean(inlineNodes(words.slice(...span.inner), { doc })) : [];
       const title = titleWords.map(node => node.textContent).join('').trim();
       let titleStart = line.left, titleEnd = line.end();
       if (span.inner && hidden.overlaps(words.pos(span.inner[0]), words.at(span.inner[1]))) {

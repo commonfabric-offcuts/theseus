@@ -114,6 +114,24 @@ test('designed words retain authored Markdown and quote a formatted word without
   assert.equal(prose.textContent, '# Heading');
 });
 
+test('designed words omit punctuation stranded by formatted leading names', () => {
+  const names = [{ id: 'cynthia' }];
+  const draw = body => format.formatDesignedWords(body, { doc, concealed: designMentionRanges(body, names) }).prose;
+  for (const punctuation of [',', ':']) {
+    const source = `**@cynthia${punctuation} KAPUT**`;
+    const bold = byTag(draw(source)[0], 'strong')[0];
+    assert.equal(bold.textContent, 'KAPUT');
+    const words = bold.childNodes[0];
+    const start = format.sourcePosition(words, 0);
+    const end = format.sourcePosition(words, words.data.length, true);
+    assert.equal(start, source.indexOf('KAPUT'));
+    assert.equal(source.slice(start, end), 'KAPUT');
+  }
+  const source = 'Before **@cynthia: keep this**\n> **@cynthia**, **KAPUT**\n> : Still written.';
+  const visible = draw(source).map(block => block.textContent).join('\n');
+  assert.equal(visible, 'Before : keep this\nKAPUT\n: Still written.');
+});
+
 test('78 table Light keeps exact Markdown row spans and copies rendered cells', () => {
   const header = '| Area | Owner |', first = '| **North** | A \\| B |', second = '| South | |', third = '| East | Mei |';
   const source = ['🌱 Prior words.', '', header, '| --- | --- |', first, second, third, '', 'After.'].join('\n');
