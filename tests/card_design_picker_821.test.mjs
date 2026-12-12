@@ -46,6 +46,18 @@ test('the design picker restores an explicit choice for the same saved draft', (
     { ...editor, draft: { id: 'draft', generation: 'successor' } }), null);
 });
 
+test('a topic with no recipients has its own preference and can submit a design', () => {
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {}, panel: { hidden: false } });
+  const editor = { clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 't1' } };
+  const design = { family: 'broadsheet' };
+  picker.update({ editor, recipients: [], item: { attachments: [] }, context: {} });
+  picker.state.choices = [design];
+  assert.deepEqual(picker.current.preferenceKeys, ['theseus-design-topic-preference:["instance","writer","t1"]']);
+  assert.equal(picker.value(editor, []), design);
+  assert.equal(picker.value(editor, null), undefined);
+  assert.equal(picker.value(editor, ['reader']), undefined);
+});
+
 test('failed picker image reads can be retried in the same draft', async () => {
   const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {} });
   const editor = { clientCycleId: 'same', context: { instanceId: 'instance', actor: 'writer' } };

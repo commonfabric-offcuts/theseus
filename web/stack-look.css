@@ -155,7 +155,7 @@
 .reply-stack[data-single=false]:not(.only-new *)>[data-id],
 .reply-stack[data-single=false]:not(.only-new *) .stack-head-card{scroll-margin-top:calc(var(--stack-pad) + var(--stack-tab-h) + 4px)}
 .reply-stack[data-head-open=false]:not(.only-new *) .message-card.stack-head-card{
-  min-height:0;height:0;padding:0;border:0;background:none;box-shadow:none;outline:none;overflow:visible}
+  min-height:0;height:0;padding:0;border:0;--message-card-surface:transparent;box-shadow:none;outline:none;overflow:visible}
 .reply-stack[data-head-open=false]:not(.only-new *) .stack-head-card>:not(.stack-head){display:none}
 .reply-stack[data-head-open=true]:not(.only-new *) .stack-head-card{margin-bottom:0}
 .reply-stack[data-single=false]>.message-fold>.fold-line{display:none}
@@ -709,10 +709,10 @@
    the reader's own or anyone's, and a fold outside a dossier (a placed
    single message too) keep the feed's read state. The reader's own cards
    keep their black. */
-.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card){--muted:var(--stack-read-ink);background:var(--read-card)}
-.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]{background:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
-.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card):hover{background:var(--read-hover)}
-.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]:hover{background:var(--agent-hover)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card){--muted:var(--stack-read-ink);--message-card-surface:var(--read-card)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]{--message-card-surface:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
+.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card):hover{--message-card-surface:var(--read-hover)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]:hover{--message-card-surface:var(--agent-hover)}
 
 /* A narrow column (a phone): a shorter tab, a little less folder round the sheets. */
 @media(max-width:760px){
@@ -761,6 +761,8 @@
 /* Small source links keep full-strength ink on the folder too. */
 .reply-stack>.dossier-cover .cover-src{opacity:1}
 .dossier-cover{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.38rem .4rem;font-size:.9rem;line-height:1.4;color:var(--ink);text-align:left;white-space:normal;max-height:100vh;max-height:100dvh;overflow-y:auto}
+/* A clipped feed cover keeps its reading position when it releases the wheel. */
+:where(#messages .reply-stack, #team-page .agent-day-cover)>.dossier-cover{overflow:hidden;scrollbar-gutter:stable}
 .cover-line{display:block;grid-column:1;min-width:0}
 .cover-line>.row-pill,.cover-line>.topic-state{margin:0 .4rem 0 0}
 .cover-stands{font-size:.95rem;font-weight:550;white-space:pre-line}
@@ -809,7 +811,14 @@
 .cover-section-heading:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:.2rem}
 .cover-section-body{min-width:0}
 .cover-section-body>.md-block:first-child{margin-top:.45rem}
-.cover-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:.4rem}
+.cover-heading{display:block;min-width:0}
+.cover-heading>.cover-label{display:block;font-variant-caps:all-small-caps;letter-spacing:.06em}
+.cover-lead-empty{color:var(--muted)}
+.cover-lead-fallback{display:block;font-weight:650;overflow-wrap:anywhere}
+.cover-heading:not([data-cover-expanded]) .cover-title-continuation,
+.cover-heading[data-cover-expanded] .cover-title-ellipsis,
+.cover-heading[data-cover-fallback-lead]:not([data-cover-expanded]) > .cover-stands,
+.cover-heading[data-cover-fallback-lead][data-cover-expanded] > .cover-lead-fallback{display:none}
 .cover-refresh{display:inline-flex;align-items:center;gap:.25rem;min-width:0;flex-wrap:wrap;color:var(--muted);font-size:.78rem;font-weight:400}
 .cover-refresh-status:empty{display:none}
 .cover-refresh-glyph{display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;
@@ -994,8 +1003,6 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
 .row-pill.cover-acceptance[data-state=done]{border-style:solid;background:var(--ink);color:var(--panel);border-color:var(--ink)}
 .row-pill.cover-acceptance[data-state=done] svg{color:inherit}
 .cover-acceptance .pill-words{min-width:0;overflow-wrap:anywhere}
-.dossier-cover[data-cover-layout]>.cover-heading{display:block}
-.dossier-cover[data-cover-layout] .cover-heading>.cover-label{margin-inline-end:.4rem}
 .dossier-cover[data-cover-layout=question] .cover-stands{font-size:1.08rem;font-weight:620}
 .dossier-cover[data-cover-layout=tracking] .cover-stands{font-size:1.3rem;font-weight:620}
 .dossier-cover[data-cover-layout=other] .cover-stands{font-weight:400}
@@ -1118,7 +1125,7 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   .dossier-cover:not(:has(.dev-release-charts)) .cover-stands:not(.formatted) { font-size: 16px; }
 }
 .cover-heading[data-cover-fold] .cover-stands { display: block; }
-[data-cover-stands-title], .cover-stands-body { display: block; }
+[data-cover-stands-title], .cover-stands-body { display: block; overflow-wrap: anywhere; }
 [data-cover-stands-title] {
   font-size: 17px;
   font-weight: 650;
@@ -1133,18 +1140,16 @@ a.cover-payload-accepted .cover-answer-option{text-decoration:underline}
   font-weight: 400;
   line-height: 1.45;
 }
-.dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded]) :is([data-cover-stands-title], .cover-stands-body),
-.dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded]) .cover-stands:not(:has([data-cover-stands-title])) {
+.dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded], [data-cover-long-lead]) .cover-stands-body:not([data-cover-structured-tail]) {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-.dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded]) .cover-stands-body {
   -webkit-line-clamp: var(--cover-lines, 3);
 }
+.cover-heading[data-cover-long-lead]:not([data-cover-expanded]) :is(.cover-stands-body, .cover-stands > .cover-section),
+.cover-heading:not([data-cover-expanded]) .cover-stands-body[data-cover-structured-tail],
 .dossier-cover:not([data-cover-choice-card]) > .cover-heading[data-cover-fold]:not([data-cover-expanded]) [data-cover-tail-hidden],
-.dossier-cover[data-cover-choice-card] > .cover-heading > .cover-stands-more { display: none; }
+.dossier-cover[data-cover-choice-card] > .cover-heading:not([data-cover-long-lead], [data-cover-structured-tail], [data-cover-fallback-lead]) > .cover-stands-more { display: none; }
 .cover-stands-more {
   border: 0;
   padding: 0;
@@ -1558,7 +1563,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .row-pills>.cover-item{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
 .cover-item .cover-words{overflow-wrap:anywhere}
 
-@media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{background:#353f41}}
+@media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{--message-card-surface:#353f41}}
 
 /* Edit echoes sit below the messages and use the reply echo's face. */
 .edit-echo{min-width:0;margin-top:var(--stack-sheet-gap)}
@@ -1617,7 +1622,8 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 
 .reply-stack > .dossier-cover:has(.dev-release-charts) {
   max-height: none;
-  overflow-y: visible;
+  overflow: visible;
+  scrollbar-gutter: auto;
 }
 .cover-reader-waits{
   display:grid;gap:.3rem;min-width:0;margin-block:.35rem;
@@ -1792,7 +1798,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-cover-credit>.cover-keeper{
   margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--window-cover-muted)
 }
-.message-window-legacy-open+.message-window-body>.dossier-cover{padding-block-start:.38rem}
+.message-window-legacy-open~.message-window-body>.dossier-cover{padding-block-start:.38rem}
 .message-window-header button,.message-window-footer>button,.cover-window-record>.message-window-history{
   min-height:28px;padding:0 .38rem;border-radius:.35rem;
   border:1px solid transparent;background:transparent;color:inherit;font:inherit
@@ -1826,11 +1832,12 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-window-header :is(.message-window-close,.message-window-more,.message-window-star,.message-window-update,.cover-refresh-glyph){
   min-inline-size:28px;padding:0;font-size:1rem;flex:none
 }
-.message-window-header :is(.message-window-close,.message-window-more,.message-window-star){inline-size:28px}
+.message-window-header :is(.message-window-close,.message-window-more,.message-window-star,.message-window-update,.cover-refresh-glyph){inline-size:28px}
 .dossier-window-first .card-star{display:none}
-.message-window-header :is(.message-window-update,.cover-refresh-glyph)[title="Asked just now"]{
-  padding-inline:.25rem;font-size:.72rem
-}
+.message-window-actions .message-window-update{display:inline-grid;place-items:center;box-sizing:border-box;height:28px;white-space:nowrap}
+:is(.message-window-actions,.message-bar[data-window-controls]) .item-waiting{padding-inline:0}
+.message-bar[data-window-controls] [data-act=update]:not([hidden]){display:inline-grid;place-items:center;inline-size:2.15rem;padding-inline:0}
+.message-window[data-window-message] .message-update > :is(.message-update-activity,.cover-refresh-status){display:none}
 .message-window-fold .message-window-controls{display:grid;grid-template-columns:minmax(0,1fr) auto}
 .message-window-fold .message-window-controls:has(>.message-window-fold-agent:not([hidden])){
   grid-template-columns:auto minmax(0,auto) minmax(0,1fr) auto
@@ -1849,6 +1856,8 @@ a.cover-wait-source:hover{text-decoration:underline}
   --message-window-gap:.45rem;
   display:flex;flex-direction:column;gap:var(--message-window-gap);overflow-wrap:anywhere;background:#080909
 }
+/* Keep the reply's reveal gap available even at the end of the scroll. */
+.message-window-body:has(.card-reply-composer:not([hidden])){padding-block-end:12px}
 .message-window-body[hidden],.message-window-footer[hidden],.message-window-update[hidden]{display:none}
 .message-window-origin{
   padding:.45rem .65rem;color:#afbdba;font-size:.82rem;overflow-wrap:anywhere
@@ -1857,7 +1866,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 [data-cross-topic-window]>.message-window-header{color:#e0e8e5;background:#111819}
 [data-cross-topic-window] .cover-window-messages{padding-inline:.4rem}
 [data-cross-topic-cover] .cross-topic-cover-card>.message-card,
-[data-cross-topic-cover] .cross-topic-cover-card>.message-card:hover{background:#090b0b;border-color:#565b5c}
+[data-cross-topic-cover] .cross-topic-cover-card>.message-card:hover{--message-card-surface:#090b0b;border-color:#565b5c}
 .cross-topic-cover-card>.message-card>.dossier-cover{border:0}
 [data-cross-topic-window] .agent-day-feedback:empty{display:none}
 :is(#messages,.message-window-body)[style*="--sent-room-start"]::before{
@@ -1942,8 +1951,17 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card-tools>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;z-index:1}
 .message-card-tools+.message-card-reply{margin-inline-start:0}
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools){
-  position:sticky;inset-block-end:0;background:inherit
+  position:sticky;inset-block-end:0;background:transparent
 }
+/* The card and the chips share the current surface, including read and hover tints. */
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
+  >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
+       .message-card-tools,.message-card-reply),
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)>.message-emoji>:is(.emoji-chip,.emoji-add){
+  background-color:var(--message-card-surface)
+}
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
+  >:is(.reaction-first:not([aria-disabled=true],:disabled),[data-thumb-chip][aria-busy=true]){opacity:1}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
 [data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
@@ -2044,13 +2062,22 @@ a.cover-wait-source:hover{text-decoration:underline}
 /* The preview uses any spare space without affecting when the footer wraps. */
 .cover-window-excerpt{flex:1 1 0;contain:inline-size}
 .cover-window-open{flex:none;margin-inline-start:auto;white-space:nowrap}
-.message-window-actions>.cover-refresh[hidden]{display:none}
+.message-window-actions>:is(.cover-refresh,.message-window-update-control)[hidden]{display:none}
 .message-window-actions .cover-refresh-glyph{
-  display:inline-grid;place-items:center;box-sizing:border-box;width:auto;height:28px;min-height:28px;white-space:nowrap
+  display:inline-grid;place-items:center;box-sizing:border-box;width:28px;height:28px;min-height:28px;white-space:nowrap
 }
-.message-window-actions .cover-refresh-status:not(:empty){
-  position:absolute;inset:100% 0 auto auto;max-inline-size:100%;white-space:normal;
-  padding:.25rem;background:var(--stack-sheet);z-index:1
+.message-window-update-status{
+  grid-row:2;padding:.25rem .65rem;background:var(--stack-sheet);color:var(--ink);
+  font-size:.8rem;overflow-wrap:anywhere
+}
+.message-window-update-status:empty{
+  position:absolute;inline-size:1px;block-size:1px;padding:0;overflow:hidden;clip-path:inset(50%)
+}
+.message-window[data-folded=true]>.message-window-update-status{display:none}
+.message-window:not([data-folded=true]):has(>.message-window-update-status:not(:empty)){
+  grid-template-rows:var(--message-window-band-height,auto) auto minmax(0,1fr) auto;
+  >.message-window-body{grid-row:3}
+  >.message-window-footer{grid-row:4}
 }
 
 .message-window [data-floating-entry] :is(.author-name,.delegated-for):not([data-window-agent-trigger]){

@@ -1,6 +1,7 @@
 import { AgentDayReplies } from './agent-day-replies.mjs';
 import { changesPage, checkedView, readFailure } from './freshness.mjs';
 import { coverOf, coverSheet } from './dossier-cover.mjs';
+import { holdInteraction } from './interaction-anchor.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
 import { routeHref, topicTarget } from './topic-navigation.mjs';
 
@@ -266,13 +267,15 @@ export class CrossTopicDossiers {
 
   hold(index, paint) {
     const { body } = index, before = body.scrollTop;
+    const restore = holdInteraction(body);
     const box = body.getBoundingClientRect();
-    const anchor = before && [...body.querySelectorAll('[data-cover-window-entry]')]
+    const anchor = !restore && before && [...body.querySelectorAll('[data-cover-window-entry]')]
       .find(node => node.getBoundingClientRect().bottom > box.top);
     const top = anchor && anchor.getBoundingClientRect().top;
     paint();
     if (anchor?.isConnected) body.scrollTop += anchor.getBoundingClientRect().top - top;
     this.resize(index);
+    restore?.();
   }
 
   paint(state) {

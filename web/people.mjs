@@ -631,7 +631,7 @@ export class PeoplePanel {
 
   // Both topic add surfaces submit through this action. A receipt bridges
   // the gap before the next topic read, and that read resumes ownership.
-  async changeTopic(person, present, { settled = () => {}, undo = true, dialog = null } = {}) {
+  async changeTopic(person, present, { settled = () => {}, undo = true, dialog = null, refused = null } = {}) {
     const id = person && actorId(person);
     if (!id || !this.topicAdd || !this.manage || this.busy || this.topicAdd.current?.() === false) return false;
     if (this.presentPeople().some(person => person.actor_id === id) === present) return false;
@@ -647,7 +647,7 @@ export class PeoplePanel {
       if (present) this.topicArrivals.add(id);
       if (undo) this.showTopicUndo(changing, present, dialog);
       this.topicAdd.arrived?.(id, present);
-    }, settled);
+    }, settled, refused);
     this.topicAdd.changed?.();
     await action;
     if (this.topicAdd.current?.() !== false) this.topicAdd.changed?.();
@@ -720,14 +720,18 @@ export class PeoplePanel {
       : 'The change was not confirmed, and reading who is here again failed too.';
   }
 
-  async submit(action, committed = () => {}, settled = () => {}) {
+  async submit(action, committed = () => {}, settled = () => {}, refused = null) {
     if (this.busy) return;
     this.busy = true; this.error = ''; this.paint();
     try {
       let receipt;
       try { receipt = await action(); } catch (error) { receipt = { error: { message: error.message } }; }
       if (receipt?.status === 'committed') committed(receipt);
-      else if (this.topicAdd?.current?.() !== false) this.error = await this.readAgain(receipt?.error?.message ?? null);
+      else if (this.topicAdd?.current?.() !== false) {
+        const message = await this.readAgain(receipt?.error?.message ?? null);
+        if (refused) refused({ ...receipt?.error, message });
+        else this.error = message;
+      }
     } finally {
       this.busy = false;
       if (this.topicAdd?.current?.() !== false) { this.paint(); settled(); }

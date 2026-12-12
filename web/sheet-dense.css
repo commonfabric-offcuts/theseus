@@ -186,6 +186,98 @@ dialog.composer-home[open]:not(.notebook-mode){
   .compose-head .compose-send>[aria-hidden=true]{font-size:.72rem;font-weight:500;opacity:.7}
 }
 }
+
+/* Only the main row takes the room held from a taller mode. Keep the other rows
+   at least their content height so tall panels scroll inside the composer. */
+#new-message-sheet[open]:not(.notebook-mode) > #inline-composer {
+  --pencil-height-limit: calc(var(--vv-height, 100dvh) - 3rem);
+  min-height: min(var(--pencil-held-height, 0px), var(--pencil-height-limit));
+  grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(min-content, 1fr);
+}
+@media (max-width: 760px) {
+  #new-message-sheet[open]:not(.notebook-mode) > #inline-composer {
+    --pencil-height-limit: calc(var(--vv-height, 100dvh) - .75rem);
+    --pencil-field-floor: 2.75rem;
+    grid-template-rows: repeat(6, minmax(min-content, auto)) minmax(min-content, 1fr);
+  }
+}
+/* Below the side-by-side preview, the added Design rows also need their content height. */
+#new-message-sheet[open]:not(.notebook-mode) > #inline-composer:has(#inline-design-mobile:not([hidden])) {
+  grid-auto-rows: minmax(min-content, auto);
+}
+#new-message-sheet[open]:not(.notebook-mode) :is(#inline-mode-panel, #inline-search-panel:not([hidden])) {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+}
+#new-message-sheet[open]:not(.notebook-mode) #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
+  min-height: max(var(--pencil-field-floor, 3.4rem), 100%) !important;
+}
+#new-message-sheet[open]:not(.notebook-mode) :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+  flex-grow: 1;
+}
+#new-message-sheet[open]:not(.notebook-mode) #inline-sheet-dossier:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+#new-message-sheet[open]:not(.notebook-mode) #inline-composer[data-kind=conversation] #inline-taller-field {
+  display: none;
+}
+.pencil-height-edge { display: none; }
+@media (min-width: 761px) and (pointer: fine) {
+  #new-message-sheet[open]:not(.notebook-mode) > .pencil-height-edge {
+    display: block;
+    position: absolute;
+    grid-column: 1 / 2;
+    grid-row: 1 / 2;
+    z-index: 7;
+    inset: 0 0 auto;
+    height: 8px;
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .pencil-height-edge:is(:hover, :focus)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 32px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--muted);
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode) {
+    --pencil-drag-limit: calc(var(--vv-height, 100dvh) - 2.5rem);
+    max-height: var(--pencil-drag-limit);
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode) > #inline-composer {
+    --pencil-height-limit: calc(var(--pencil-drag-limit) - var(--pencil-sheet-frame, 0px));
+    min-height: min(max(var(--pencil-held-height, 0px), var(--pencil-resized-height, 0px)), var(--pencil-height-limit));
+    max-height: var(--pencil-height-limit);
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode) #inline-taller-field {
+    display: none;
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
+    #inline-composer:is([data-kind=message], [data-kind=note-card]) #inline-writing-body {
+    flex: 1 0 3.4rem;
+    height: auto !important;
+    min-height: 3.4rem !important;
+    max-height: none;
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
+    :is(#inline-search-results, #inline-sheet-dossier, #inline-sheet-dossier > [data-dossier-scroll]) {
+    flex-basis: 0;
+    min-height: 0;
+    max-height: none;
+  }
+  #new-message-sheet[open][data-pencil-height]:not(.notebook-mode)
+    :is(#inline-search-results:not(:empty), #inline-sheet-dossier > [data-dossier-scroll]:has(article)) {
+    min-height: 2.75rem;
+  }
+}
 @keyframes sheet-say-saving{to{max-width:30rem}}
 @keyframes sheet-pulse{50%{opacity:.35}}
 

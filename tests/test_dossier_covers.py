@@ -17,6 +17,9 @@ from unittest import mock
 from test_agent_verbs import AgentVerbCase
 
 
+MISSING_LEAD = "TLDR_MISSING: add --stands: one sentence the reader needs first\n"
+
+
 class CoverCase(AgentVerbCase):
     def setUp(self):
         super().setUp()
@@ -569,7 +572,7 @@ class VerbCase(CoverCase):
         seq = self.sql("SELECT seq FROM messages WHERE id=?", (answer,))[0][0]
         code, out, err = self.run_cli("cover", answer, "--nature", "Question", "--payload", "Book the second weekend", "--from", answer,
                                       "--link", "https://example.test/cabin", "--kind", "decision")
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, MISSING_LEAD), out)
         payload = self.shown(root)["payload"]
         self.assertEqual((payload["text"], payload["message_id"], payload["link"], payload["kind"]),
                          ("Book the second weekend", answer, "https://example.test/cabin", "decision"))
@@ -578,7 +581,7 @@ class VerbCase(CoverCase):
         self.assertIn("  payload (decision): Book the second weekend  [%s #%s]  https://example.test/cabin" % (answer, seq), out.splitlines())
         # A payload written again with neither option carries neither.
         code, out, err = self.run_cli("cover", root, "--payload", "Book the second weekend", "--from", answer)
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, MISSING_LEAD), out)
         payload = self.shown(root)["payload"]
         self.assertEqual((payload["link"], payload["kind"]), (None, None))
         self.assertIn("  payload: Book the second weekend  [%s #%s]" % (answer, seq), out.splitlines())
@@ -594,7 +597,7 @@ class VerbCase(CoverCase):
         self.assertEqual(code, 2, "--done-by belongs to a payload")
         self.assertEqual(self.rows(), [])
         code, out, err = self.run_cli("cover", root, "--nature", "Question", "--payload", "The second weekend", "--from", answer, "--done-by", word)
-        self.assertEqual((code, err), (0, ""), out)
+        self.assertEqual((code, err), (0, MISSING_LEAD), out)
         self.assertTrue(any(line.startswith("    done: owner's word (%s) at " % word) for line in out.splitlines()), out)
 
 

@@ -39,7 +39,7 @@ import { noteAt } from './press-note.mjs';
 import { configureCoverAnswers } from './cover-answers.mjs';
 import { clearAnswerFeedbackReply, hasLocalWaitCountFeedback, topicWaitFeedback, waitingAnswered } from './answer-feedback.mjs';
 import { AskChoices, configureAskChoices, paintChoiceRows, removeChoiceReply, repaintChoiceNotices } from './ask-choice-controls.mjs';
-import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, windowUpdateState } from './cover-refresh.mjs';
+import { configureCoverRefresh, coverUpdateMenuItem, firstCoverMenuItem, refreshControl, updateMenuItem, messageUpdateActivity, messageUpdateHost, messageWindowUpdate } from './cover-refresh.mjs';
 import { mountFeedFences } from './feed-fence-copy.mjs';
 import { keepLineRoom } from './line-room.mjs';
 import { foregroundRead } from './cleanup.mjs';
@@ -53,6 +53,7 @@ import { OutcomePencil } from './outcome-pencil.mjs';
 import { PRIOR_PUBLICATION_NOTICE } from './session.mjs';
 import { currentImages, readableUploads, samePin, uploadWork, refusedCopyAtDraft, refusedAtDraft } from './upload-state.mjs';
 import { typingField } from './writing-input.mjs';
+import { captureInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { Freshness, initialViews, actorBaseline, readFailure, checkedView, bindingOf } from './freshness.mjs';
 import { OutcomeChanges, outcomeReads } from './outcome-refresh.mjs';
 import { OutlineReturn } from './outline-return.mjs';
@@ -179,7 +180,7 @@ import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
-import { TextDisplayPreferences } from './text-display-rules.mjs';
+import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
@@ -309,6 +310,8 @@ review.addEventListener('close', () => noteRead());
 function beginReview(title, opener) {
   comparison = null; const serial = ++reviewSerial;
   review.classList.remove('reply-draft-history');
+  $('review-clear-history').hidden = $('review-clear-history').disabled = true;
+  $('review-clear-history').onclick = null;
   reviewOpener = opener ?? document.activeElement;
   $('review-title').textContent = title; $('review-content').replaceChildren(); reviewStatus('');
   $('review-save').hidden = true; $('review-save').disabled = true;
@@ -384,6 +387,16 @@ async function showCoverAskRecovery({ opener, field, current: coverCurrent, curr
   await draw(null);
 }
 
+const replyDraftHistoryWrites = new Map();
+
+function paintHistoryAttachments(section, attachments) {
+  const pictures = attachments.filter(isPictureAttachment).length;
+  if (pictures) section.append(node('p', pictures === 1 ? '1 image' : `${pictures} images`, 'muted'));
+  for (const file of attachments) {
+    if (!isPictureAttachment(file)) section.append(node('p', file?.name ?? 'Attachment', 'muted'));
+  }
+}
+
 async function showReplyDraftHistory(item, presentation, opener) {
   const source_ref = presentation?.surface === 'inline' ? presentation.editors.reply.context.sourceRef : { kind: 'message', id: item.id };
   const dossier = source_ref.kind === 'topic';
@@ -391,15 +404,134 @@ async function showReplyDraftHistory(item, presentation, opener) {
   review.classList.add('reply-draft-history');
   $('review-keep').hidden = true;
   const owner = registry;
-  const current = () => registry === owner && !owner.disposed && serial === reviewSerial && review.open;
   const topic_id = presentation?.editors.reply?.context.topicId ?? item.topic_id;
+  const scope = { source_ref, topic_id };
+  const { authority_id, authority_epoch } = owner.runtime.current;
+  const authority = { authority_id, authority_epoch };
+  const sameAuthority = () => registry === owner && !owner.disposed && samePin(authority, owner.runtime.current);
+  const current = () => sameAuthority() && serial === reviewSerial && review.open;
+  const writeKey = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority, scope]);
   const host = $('review-content');
-  async function draw(cursor) {
-    const page = validate(await foregroundRead(owner.cleanup,
-      options => api.view('reply_draft_history', { source_ref, topic_id, cursor, limit: 10 }, options), current));
+  const clear = $('review-clear-history'), status = $('review-status');
+  let generation = 0;
+
+  function setHistoryVisible(visible) {
+    if (!sameAuthority()) return;
+    if (item) {
+      for (const record of new Set([item, views.messages.get(item.id)])) {
+        if (!record?.yours) continue;
+        const topics = new Set(record.yours.discarded_reply_topics ?? []);
+        if (topics.has(topic_id) === visible) continue;
+        if (visible) topics.add(topic_id);
+        else topics.delete(topic_id);
+        record.yours.discarded_reply_topics = [...topics];
+      }
+    }
+    for (const p of new Set([presentation, owner.current, owner.inline, owner.cards.get(source_ref.id)])) {
+      const editor = p?.editors.reply, ref = editor?.context.sourceRef;
+      if (ref?.kind !== source_ref.kind || ref.id !== source_ref.id || editor.context.topicId !== topic_id) continue;
+      if (p.replyDraftHistory === visible) continue;
+      p.replyDraftHistory = visible;
+      owner.changed(editor);
+    }
+  }
+
+  async function sendHistoryChange(envelope) {
+    const receipt = await api.command(envelope);
+    const recorded = receipt?.recorded === true && receipt.operation_id === envelope.operation_id;
+    if (recorded && replyDraftHistoryWrites.get(writeKey) === envelope) replyDraftHistoryWrites.delete(writeKey);
+    const result = receipt?.result;
+    if (!recorded || receipt.status !== 'committed' || result?.topic_id !== topic_id ||
+        result.source_ref?.kind !== source_ref.kind || result.source_ref.id !== source_ref.id)
+      throw Error(receipt?.error?.message ?? 'Draft history could not be updated. Try again.');
+  }
+
+  async function changeHistory(action, args) {
+    const envelope = { v: 1, instance_id: bootstrap.instance_id, operation_id: crypto.randomUUID(),
+      kind: 'reply_draft_history.' + action, target: {}, expected: { authority }, args };
+    replyDraftHistoryWrites.set(writeKey, envelope);
+    await sendHistoryChange(envelope);
+    if (current()) setHistoryVisible(action === 'restore');
+    return envelope.operation_id;
+  }
+
+  async function reconcileHistory() {
+    const pending = replyDraftHistoryWrites.get(writeKey);
+    if (!pending) return false;
+    // A replay confirms an earlier act. Its cutoff does not describe any
+    // writing that arrived while this dialog was closed or the reply was lost.
+    let failure;
+    try { await sendHistoryChange(pending); }
+    catch (error) { failure = error.message; }
+    if (current()) {
+      ++generation;
+      host.replaceChildren();
+      await draw(0);
+      if (current() && failure) reviewStatus(failure);
+    }
+    return true;
+  }
+
+  clear.onclick = () => run(async () => {
+    clear.disabled = true;
+    ++generation;
+    let operation;
+    try {
+      if (await reconcileHistory()) return;
+      if (!current()) return;
+      operation = await changeHistory('clear', scope);
+    } catch (error) {
+      if (current()) { clear.disabled = false; reviewStatus(error.message); }
+      return;
+    }
     if (!current()) return;
+    host.replaceChildren();
+    clear.hidden = true;
+    const expires = Date.now() + 6000;
+    const expire = () => {
+      if (!current() || !undo.isConnected || undo.disabled) return;
+      if (document.activeElement === undo) $('review-close').focus();
+      reviewStatus('No saved drafts');
+    };
+    const undo = button('Undo', async () => {
+      if (Date.now() >= expires) { expire(); return; }
+      undo.disabled = true;
+      try {
+        if (await reconcileHistory()) return;
+        if (!current()) return;
+        await changeHistory('restore', { ...scope, clear_operation_id: operation });
+      } catch (error) {
+        if (current()) {
+          undo.disabled = false;
+          reviewStatus(error.message);
+          if (Date.now() < expires) { status.append(' ', undo); undo.focus(); }
+        }
+        return;
+      }
+      if (!current()) return;
+      reviewStatus('');
+      await draw(0);
+      if (current() && !clear.hidden) clear.focus();
+    });
+    reviewStatus('Draft history cleared');
+    status.append(' ', undo);
+    undo.focus();
+    setTimeout(expire, 6000);
+  });
+
+  async function draw(cursor) {
+    const drawing = generation;
+    const page = validate(await foregroundRead(owner.cleanup,
+      options => api.view('reply_draft_history', { ...scope, cursor, limit: 10 }, options), current));
+    if (!current() || drawing !== generation) return;
     if (page.source_ref?.kind !== source_ref.kind || page.source_ref?.id !== source_ref.id || page.topic_id !== topic_id || !Array.isArray(page.items))
       throw Error('This history belongs to a different draft.');
+    if (!cursor) {
+      const hasHistory = page.items.length > 0;
+      clear.hidden = clear.disabled = !hasHistory;
+      reviewStatus(hasHistory ? '' : 'No saved drafts');
+      setHistoryVisible(hasHistory);
+    }
     for (const { versions, replaced_by: sent } of page.items) {
       for (const draft of versions) {
         const section = node('section');
@@ -409,9 +541,7 @@ async function showReplyDraftHistory(item, presentation, opener) {
         link.addEventListener('click', closeReview);
         context.append(' · replaced by ', link, ' at ', timeNode(sent.sent_ms, document));
         section.append(context, node('pre', draft.body));
-        for (const attachment of draft.attachments) {
-          section.append(node('p', attachment.name ?? attachment.id, 'muted'));
-        }
+        paintHistoryAttachments(section, draft.attachments ?? []);
         host.append(section);
       }
     }
@@ -424,7 +554,7 @@ async function showReplyDraftHistory(item, presentation, opener) {
       host.append(more);
     }
   }
-  await draw(0);
+  if (!await reconcileHistory()) await draw(0);
 }
 function imageSummary(editor, refs = editor.draft.attachments) {
   const names = refs.map(r => r.name ?? editor.uploadState?.entries.find(e => e.ready_descriptor?.media_id === r.id)?.file?.name ?? r.id);
@@ -1995,18 +2125,6 @@ document.addEventListener('mousedown', event => {
   pending.point.gesture = readingGesture;
 }, true);
 document.addEventListener('click', event => {
-  const teamLink = event.target.closest?.('[data-topic-agent], [data-topic-team]');
-  if (teamLink && topic && !retired && !event.defaultPrevented && event.button === 0 &&
-      !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
-    const member = teamLink.dataset.topicAgent ?? teamLink.dataset.topicTeam;
-    event.preventDefault();
-    if (member && Object.hasOwn(teamLink.dataset, 'topicAgent')) {
-      run(() => showTopicAgents({ gridMember: member, opener: teamLink }));
-      return;
-    }
-    run(() => openDestination({ kind: 'team', id: topic.workspace_id, ...(member ? { member } : {}) }, teamLink.textContent));
-    return;
-  }
   const desktop = desktopTextClick(event);
   const words = desktop && cardEditWords(event.target);
   if (desktop && editOwnWords(event, words)) return;
@@ -2102,7 +2220,7 @@ async function openSource(ref, opener, act = null, mode = 'reply', replyCard = n
 // More keeps its existing landing rule. A card no longer drawn hands the hold
 // to the next card below it. roomy gives back the room holdRoom kept.
 let roomy = null, anchorDepth = 0, anchorWatch = null, anchorActing = false, listActAnchor = null, anchorHold = null;
-let savedDossierHold = null, listEndHold = null, readingGesture = 0;
+let savedDossierHold = null, listEndHold = null, readingGesture = 0, heldReadingCard = null;
 const newAbove = new Set();
 let newAboveButton = null;
 // A later gesture owns its own place (including More and keyboard navigation).
@@ -2122,19 +2240,31 @@ function actedListCard(mark) {
     .find(node => node.getClientRects().length) : card.getClientRects().length ? card : entry;
   return node?.getClientRects().length && node.getBoundingClientRect().height > 0 ? { entry, node, mark } : null;
 }
-function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null } = {}) {
+function feedOwnsField(node) {
+  // Floating surfaces can be mounted in main. Their scroll ports own their
+  // writing, even though their nodes are descendants of the feed's main pane.
+  return $('main').contains(node) &&
+    !node.closest?.('.message-window, .for-you-window, .for-you-sheet, .notebook-window');
+}
+
+function feedInteraction(list) {
+  return interactionTarget(list, { writesHere: feedOwnsField, port: document.scrollingElement,
+    lit: menu?.lit && cardIn(menu.lit) });
+}
+
+function captureListAnchor({ closingWriting = false, reading = null, coverChange = false, recordReading = null, interaction = null } = {}) {
   const at = document.activeElement, list = $('messages');
   const writing = !closingWriting && inline?.root.contains(at) && registry.isCurrent(registry.inline) && inView(inline.field);
-  const field = !closingWriting && !writing && $('main').contains(at) && typingField(at) && inView(at);
-  const acted = !writing && !field ? actedListCard(listActAnchor) : null;
-  const first = writing || field || acted ? null : reading ?? firstInView();
+  const field = !closingWriting && !writing && typingField(at) && feedOwnsField(at) && inView(at);
+  const acted = !interaction && !writing && !field ? actedListCard(listActAnchor) : null;
+  const first = interaction || writing || field || acted ? null : reading ?? firstInView();
   const loading = first?.dataset.line === 'older';
   const coverReply = coverChange && first && firstCoverReading(list, first, feedMessages);
   const recordReply = recordReading && first && recordHistoryReading(list, recordReading, first);
-  const anchor = writing ? inline.field : field ? at : acted ? acted.node : loading ? list : recordReply || coverReply || first;
+  const anchor = interaction?.node ?? (writing ? inline.field : field ? at : acted ? acted.node : loading ? list : recordReply || coverReply || first);
   const control = anchor === list && (first?.dataset.line === 'older') ? first : null;
   const cards = entries(list).filter(entry => drawn(list, entry.dataset.id));
-  const cardHold = !writing && !field && !acted && anchor !== list && list.contains(anchor);
+  const cardHold = !interaction && !writing && !field && !acted && anchor !== list && list.contains(anchor);
   const cardSet = new Set(cards);
   const following = anchor ? cards.filter(card => card !== anchor && anchor.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) : [];
   const preceding = anchor ? cards.filter(card => card !== anchor && card.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING).reverse() : [];
@@ -2158,7 +2288,7 @@ function captureListAnchor({ closingWriting = false, reading = null, coverChange
   const edge = control?.getBoundingClientRect().top, last = cards.at(-1), present = control ? new Set(entries(list)) : null;
   return { list, anchor, cards, cardSet, held, backward, tops, point, control, edge, last, present, y: window.scrollY,
     topicViews: views,
-    acted, baseline: Boolean(writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
+    acted, interaction: interaction ? captureInteraction(interaction) : null, baseline: Boolean(interaction || writing || field || acted || control || coverReply || recordReply || anchor !== cards[0] || tops.get(anchor) < 0),
     height: document.documentElement.scrollHeight,
     newest: entries(list).reduce((seq, card) => Math.max(seq, Number(card.dataset.seq) || 0), 0) };
 }
@@ -2194,6 +2324,7 @@ function releaseRetiredAnchorReferences(saved) {
     saved[key] = new Map([...saved[key]].filter(([node]) => connected(node)));
   for (const key of ['last', 'control']) if (!connected(saved[key])) saved[key] = null;
   if (saved.point && !connected(saved.point.text)) saved.point = null;
+  if (saved.interaction && !connected(saved.interaction.node)) saved.interaction = null;
   if (saved.acted && (!connected(saved.acted.entry) || !connected(saved.acted.node))) saved.acted = null;
 }
 function retainArrivalAnchor(saved, anchor = saved.anchor) {
@@ -2216,7 +2347,8 @@ function currentArrival(entry, item) {
 // A size notification is evidence only when the recorded arrivals' own height
 // explains every displaced card and the list. No residual page layout is held.
 function arrivalLayoutChanged(saved) {
-  if (saved.topicViews !== views || saved.y !== window.scrollY || topicUnavailable || authorityReviewPending()) return null;
+  if (saved.topicViews !== views || saved.y !== window.scrollY || topicUnavailable || authorityReviewPending() ||
+      saved.interaction && !saved.interaction.current()) return null;
   const before = saved.arrivalLayout, after = arrivalLayout(saved), growth = new Map();
   if (!before || before.size !== after.size) return null;
   for (const [entry, item] of saved.arrivalOwners) {
@@ -2254,12 +2386,13 @@ function restoreListAnchor(saved, { painted = false } = {}) {
   const afterAct = acted && actedListCard(acted.mark);
   if (acted && !afterAct && listActAnchor === acted.mark) listActAnchor = null;
   const hold = section || (afterAct?.node ?? held.find(node => node?.isConnected && (cardSet.has(node) ? drawn(list, node.dataset.id) && (!acted || node.getBoundingClientRect().height > 0) : node.getClientRects().length)));
+  const interaction = hold === anchor ? saved.interaction : null;
   const line = hold === anchor && point?.text.isConnected && point.text.data === point.words && point.range.getClientRects().length ? point : null;
   if (hold && (section || saved.baseline || saved.arrivals?.size || hold !== anchor)) {
-    const position = section ? undefined : line ? () => line.range.getBoundingClientRect().top
-      : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined;
-    const top = section ? landing.offset : line ? line.top : tops.get(anchor);
-    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct), Boolean(section));
+    const position = section ? undefined : interaction?.position ?? (line ? () => line.range.getBoundingClientRect().top
+      : !afterAct && backward.has(hold) ? () => hold.getBoundingClientRect().bottom : undefined);
+    const top = section ? landing.offset : interaction?.top ?? (line ? line.top : tops.get(anchor));
+    const delta = holdRoom(list, hold, top, position, Boolean(section || afterAct || interaction), Boolean(section || interaction));
     if (Math.abs(delta) > (section ? 1 : 0)) {
       const y = window.scrollY, wanted = y + delta;
       // A whole-pixel scroll port can truncate fractional deltas. Round to
@@ -2281,7 +2414,8 @@ function restoreListAnchor(saved, { painted = false } = {}) {
     if (saved.arrivals?.has(entry) && Number(entry.dataset.seq) > saved.newest && drawn(list, entry.dataset.id) &&
         views.messages.get(entry.dataset.id)?.author_id !== bootstrap.actor &&
         (bootstrap.actor_kind !== 'human' || visitNew?.has(entry.dataset.id)) &&
-        entry.getBoundingClientRect().top < 0) newAbove.add(entry.dataset.id);
+        (entry.getBoundingClientRect().top < 0 ||
+          interaction && entry.compareDocumentPosition(anchor) & Node.DOCUMENT_POSITION_FOLLOWING)) newAbove.add(entry.dataset.id);
   }
 }
 function rememberListAnchor(landing = false) {
@@ -2295,7 +2429,7 @@ function rememberListAnchor(landing = false) {
 // while also keeping the card below it still. New above stands for that card
 // until it can enter above the window or the reader chooses another view.
 function holdTopArrivals(saved) {
-  if (!saved || saved.y !== 0 || saved.topicViews !== views ||
+  if (!saved || saved.interaction || saved.y !== 0 || saved.topicViews !== views ||
       retired || topicUnavailable || authorityReviewPending() || saved.list.hidden ||
       !saved.list.isConnected || !saved.newest || anchorActing) return;
   const incoming = entries(saved.list).filter(entry => Number(entry.dataset.seq) > saved.newest &&
@@ -2337,6 +2471,9 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
   if (!anchorDepth) writingPlaceScrolled();
   const preserveReading = incoming || recordReading !== null;
   const list = $('messages'), sourceViews = views, access = listAccessEpoch;
+  const mayHold = !act && !closingWriting && !anchorDepth && (!anchorActing || preserveReading);
+  const interaction = mayHold ? feedInteraction(list) : null;
+  const restoreWindows = mayHold ? messageWindows?.holdReadingPlace?.() : null;
   const paintHeld = () => {
     if (act) {
       anchorHold = null;
@@ -2363,26 +2500,29 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
     const olderAnchor = previous?.anchor;
     const reading = olderAnchor?.isConnected && previous.cardSet.has(olderAnchor) &&
       drawn(list, olderAnchor.dataset.id) && inView(olderAnchor) ? olderAnchor : null;
-    const saved = captureListAnchor({ closingWriting, reading, coverChange, recordReading });
+    const saved = captureListAnchor({ closingWriting, reading, coverChange, recordReading, interaction });
     if ((preserveReading || closingWriting) && saved.y > 0) saved.baseline = true;
     const end = listEndHold;
     listEndHold = null;
     saved.retryEnd = incoming;
-    if (!act && end && end.anchor === saved.anchor && end.views === views && end.y === saved.y && end.gesture === readingGesture) {
+    if (!act && !interaction && end && end.anchor === saved.anchor && end.views === views && end.y === saved.y && end.gesture === readingGesture) {
       saved.tops.set(end.anchor, end.top);
       saved.point = end.point;
       saved.baseline = true;
       saved.retryEnd = true;
     }
-    const landing = act ? null : savedDossierHold;
+    const landing = act || interaction ? null : savedDossierHold;
     if (landing) {
       if (landing.serial === landingSerial && Math.abs(landing.y - window.scrollY) <= 1 && dossierSection(landing.root))
         saved.dossierLanding = landing;
       else savedDossierHold = null;
     }
+    const priorReadingCard = heldReadingCard;
+    if (interaction && !interaction.writing) heldReadingCard = interaction.node;
     anchorDepth++;
     try { return paint(); }
     finally {
+      heldReadingCard = priorReadingCard;
       recordListArrivals(saved, revised);
       if (saved.arrivals?.size) holdTopArrivals(saved);
       for (const [entry, item] of previous?.arrivalOwners ?? []) {
@@ -2392,12 +2532,13 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
         }
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
+      restoreWindows?.();
       rememberListAnchor();
     }
   };
   // A local submission may be the visible reading owner while it is absent
   // from canonical selectors. Nested paints and deliberate acts keep theirs.
-  const result = !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
+  const result = !interaction && !act && !anchorDepth && (!anchorActing || preserveReading) ? keepPendingSendPlace(list, paintHeld, {
     current: () => Boolean(registry && views && !registry.disposed && !retired && !topicUnavailable &&
       !authorityReviewPending() && views === sourceViews && listAccessEpoch === access),
     restore: restorePendingSendPlace, keepPageAnchor: true,
@@ -2815,7 +2956,7 @@ function followRecordArrival(entry, { current, interrupted, offerBelow }) {
   requestAnimationFrame(follow);
 }
 
-function beforeRecordArrival(ids) {
+function beforeRecordArrival(ids, interaction = null) {
   recordFoldEnd?.();
   recordFoldEnd = null;
   const list = $('messages'), state = stackState(list), source = views, gesture = readingGesture, roots = new Set();
@@ -2823,12 +2964,14 @@ function beforeRecordArrival(ids) {
     const item = views.messages.get(id);
     if (item?.stack_position?.root_id) roots.add(item.stack_position.root_id);
   }
-  const cards = entries(list);
-  const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
-    .filter(node => !node.closest('[hidden], .record-fold-space') &&
-      (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
-  const before = captureRecordFolds(list, cards, candidates, roots);
-  return { ids, before, roots, source, gesture, nearBottom: feedDistance() <= 120,
+  let before = null;
+  if (!interaction) {
+    const candidates = [...list.querySelectorAll('[data-id][data-seq], .dossier-cover, .stack-earlier')]
+      .filter(node => !node.closest('[hidden], .record-fold-space') &&
+        (node.dataset.id === undefined || messageEntries.get(node.dataset.id) === node));
+    before = captureRecordFolds(list, entries(list), candidates, roots);
+  }
+  return { ids, before, roots, source, gesture, nearBottom: !interaction && feedDistance() <= 120,
     prior: new Set([...roots].flatMap(id => [...state.arrivalFolds.get(id)?.ids ?? []])) };
 }
 
@@ -2894,8 +3037,14 @@ function afterRecordArrival(saved) {
 function watchListAnchor() {
   anchorWatch?.stop();
   const list = $('messages'), main = $('main'), observed = new Set();
+  let observedFrame = 0;
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    // A deliberate action or a visible Feed can already have settled this layout.
+    if (observedFrame) {
+      cancelAnimationFrame(observedFrame);
+      observedFrame = 0;
+    }
     writingPlaceScrolled();
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
@@ -2906,7 +3055,16 @@ function watchListAnchor() {
     settleWritingPlace();
     paintNewBelow();
   };
-  const sizes = new ResizeObserver(settle);
+  const observedLayout = () => {
+    if (!topicAgents) return settle();
+    // While Feed is hidden, roster and rail paints can produce several
+    // observer rounds together. Give the arrival controls one pass per frame.
+    if (!observedFrame) observedFrame = requestAnimationFrame(() => {
+      observedFrame = 0;
+      settle();
+    });
+  };
+  const sizes = new ResizeObserver(observedLayout);
   const observe = () => {
     const wanted = new Set(anchorHold?.arrivalOwners?.keys() ?? []);
     for (const node of observed) if (!wanted.has(node)) { sizes.unobserve(node); observed.delete(node); }
@@ -2914,7 +3072,7 @@ function watchListAnchor() {
   };
   // A mutation alone says nothing about position. Focus styling and the
   // arrival paint itself can produce records without changing geometry.
-  const mutations = new MutationObserver(settle);
+  const mutations = new MutationObserver(observedLayout);
   mutations.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   const scrolled = event => {
     if (anchorDepth) return;
@@ -2962,6 +3120,7 @@ function watchListAnchor() {
     roomy?.(); roomy = null;
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
+    if (observedFrame) cancelAnimationFrame(observedFrame);
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -3008,7 +3167,7 @@ function holdRoom(list, hold, top, position = () => hold.getBoundingClientRect()
       const padding = parseFloat(getComputedStyle(list).getPropertyValue(side)) || 0;
       keep(list, side, `${padding + extra}px`);
     }
-    return hold.getBoundingClientRect().top - top;
+    return position() - top;
   }
   const home = $('new-message-sheet'), resting = home.parentElement === list && !home.open && home.contains(hold);
   if (!(short > 0) || !resting && !list.contains(hold) && !(list.compareDocumentPosition(hold) & Node.DOCUMENT_POSITION_FOLLOWING)) return moved;
@@ -3171,6 +3330,7 @@ function paintFeedDesign(card, item) {
     title: name || messagePreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
+    mentionPeople: designMentionPeople(item.topic_id),
     loadImage: cardImageBytes(item.id),
     loadPlain: () => run(() => {
       const latest = feedMessages().get(item.id);
@@ -3214,6 +3374,7 @@ function paintReaderDesign(host, source) {
     title: name || messagePreview(source) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(source.author) ?? '',
+    mentionPeople: designMentionPeople(source.topic_id),
     loadImage: cardImageBytes(id),
   });
 }
@@ -3431,7 +3592,8 @@ function paintViews(kind, reactionId = null) {
   }
   }, null, { incoming: kind === 'messages', coverChange: kind === 'messages' });
   const recordArrival = kind === 'messages' && arrivalsForFeed?.size && topic?.kind === 'topic' &&
-    document.scrollingElement && !$('messages').hidden ? beforeRecordArrival(arrivalsForFeed) : null;
+    document.scrollingElement && !$('messages').hidden
+    ? beforeRecordArrival(arrivalsForFeed, feedInteraction($('messages'))) : null;
   paint();
   if (recordArrival) afterRecordArrival(recordArrival);
   if (kind === 'messages') noteRead();
@@ -3849,7 +4011,8 @@ function feedOf() {
     floatingEntry: id => messageWindows?.entryOf(id) ?? null,
     heldReply: () => {
       const place = activeWritingPlace();
-      return place?.body ? null : writtenMessageId(place);
+      const writing = place?.body ? null : writtenMessageId(place);
+      return writing ?? heldReadingCard?.closest('.message-card')?.dataset.id;
     },
     writingSource: id => reader?.dialog.open &&
       [reader.source?.source_ref, reader.mode === 'reply' ? reader.editor?.sourceRef : null]
@@ -4442,9 +4605,11 @@ function topicTeamName(person, label, visiting) {
   // Topic participants can belong to another outcome. Use the members the
   // page already reads for addressing before offering a Team destination.
   if (!outcomeMembers) return null;
-  const id = person.actor_id;
+  const id = person.actor_id, agent = person.kind === 'agent';
   const onTeam = outcomeMembers.some(member => member.actor_id === id);
-  if (!onTeam && person.kind !== 'agent') return participantName(person, label);
+  const onHeader = desktopTopicBar?.active;
+  const mayAddress = onHeader && id !== bootstrap.actor && person.enabled !== false;
+  if (!onTeam && !agent && !mayAddress) return participantName(person, label);
   let name = topicTeamNames.get(id);
   if (!name) {
     name = node('button', label, 'pill-name');
@@ -4454,8 +4619,38 @@ function topicTeamName(person, label, visiting) {
   if (onTeam) name.dataset.topicTeam = id;
   else delete name.dataset.topicTeam;
   if (name.textContent !== label) name.textContent = label;
-  name.title = person.seat_ended ? 'seat ended' : '';
-  if (person.kind === 'agent') {
+  const addresses = () => mayAddress && !topicAgents;
+  const agentsHeader = () => onHeader && topicAgents && !person.seat_ended;
+  const opensAgent = () => agentsHeader() && (topicAgents.page?.answer
+    ? topicAgents.page.answer.items.some(member => member.actor_id === id) : onTeam);
+  name.actionTip = () => {
+    if (addresses()) return `${agent ? 'Ask' : 'Tell'} ${label}`;
+    if (agent) return opensAgent() ? `Open ${label}'s page` : `Open ${label} in Agents`;
+    return onTeam ? '' : `Change ${label}'s color`;
+  };
+  name.refreshAction = () => {
+    name.title = person.seat_ended ? 'seat ended' : name.actionTip();
+    if (agent && onTeam) paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
+    else if (!agent && !onTeam && !addresses()) name.setAttribute('aria-haspopup', 'dialog');
+    else name.removeAttribute('aria-haspopup');
+  };
+  name.onclick = event => {
+    if (!topic || retired || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const fromMore = desktopTopicBar?.popup?.contains(name);
+    const opener = fromMore ? desktopTopicBar.more : name;
+    if (addresses()) {
+      if (inline?.popAddressed(id, agent ? 'ask' : 'tell', opener) && fromMore) desktopTopicBar.closeMore(false);
+      return;
+    }
+    if (!agent && !onTeam) return run(() => pickColor(id, name, name, person.kind));
+    if (fromMore) desktopTopicBar.closeMore(false);
+    if (agent) return run(() => agentsHeader()
+      ? showTopicAgents({ member: id, opener, returnToAgents: true })
+      : showTopicAgents({ gridMember: id, opener }));
+    if (onTeam) return run(() => openDestination({ kind: 'team', id: topic.workspace_id, member: id }, label));
+  };
+  if (agent) {
     name.dataset.topicAgent = id;
     name.toggleAttribute('data-visiting', visiting);
     name.oncontextmenu = event => {
@@ -4467,10 +4662,7 @@ function topicTeamName(person, label, visiting) {
       name.removeAttribute('data-agent-unread');
       name.removeAttribute('aria-label');
       delete name.dataset.agentWaiting;
-      if (!person.seat_ended) name.title = `Open ${label} in Agents`;
-      return name;
-    }
-    if (!topicTeamBadges.has(id)) {
+    } else if (!topicTeamBadges.has(id)) {
       const badge = node('button', '', 'pill-wait-count');
       badge.type = 'button';
       badge.onclick = () => run(() => {
@@ -4480,9 +4672,13 @@ function topicTeamName(person, label, visiting) {
       });
       topicTeamBadges.set(id, badge);
     }
-    paintTopicAgentAttention(name, views?.dossierPaging?.agentAttention);
   }
+  name.refreshAction();
   return name;
+}
+function refreshTopicPillActions() {
+  // Switching tabs changes the buttons' actions while keeping the fitted row.
+  for (const name of topicTeamNames.values()) name.refreshAction();
 }
 function paintTopicAgentAttention(name, counts) {
   const id = name.dataset.topicTeam;
@@ -4513,7 +4709,7 @@ function paintTopicAgentAttention(name, counts) {
   }
   const visiting = name.hasAttribute('data-visiting') && wait?.count > 0;
   const visitorTip = visiting ? `${name.textContent} isn't in this topic · ${wait.count} waiting on you here` : '';
-  if (name.title !== 'seat ended') name.title = visitorTip || [`Open ${name.textContent} in Agents`, ...words].join(' · ');
+  if (name.title !== 'seat ended') name.title = [name.actionTip(), ...(visitorTip ? [visitorTip] : words)].join(' · ');
   if (visitorTip) name.setAttribute('aria-label', visitorTip);
   else if (words.length) name.setAttribute('aria-label', [name.textContent, ...words].join(', '));
   else name.removeAttribute('aria-label');
@@ -5707,6 +5903,7 @@ function cardDesignChoices(item, anchor) {
       const name = shown.acts?.name?.text;
       // Feed freshness can advance its design revision while this picker is open.
       openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
+        mentionPeople: designMentionPeople(shown.topic_id),
         title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
         design => changeCardDesign(copy, design));
     }) },
@@ -7865,7 +8062,7 @@ async function resumeSession(result) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
 }
-let textDisplayPreferences = null, messageChanges = null;
+let textDisplayPreferences = null, messageChanges = null, newPersonMarker = null;
 const displayRules = () => textDisplayPreferences?.enabled ?? [];
 
 function toggleMessageChanges(id, revision) {
@@ -8014,6 +8211,8 @@ async function initialize() {
     open: openDestination, current: () => !retired && shell.page === thisRun });
   let displayStorage;
   try { displayStorage = window.localStorage; } catch { /* device preferences stay in memory */ }
+  newPersonMarker = bootstrap.actor_kind === 'human'
+    ? finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage) : null;
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();
@@ -8047,7 +8246,8 @@ async function initialize() {
     else run(() => openImageWindow(ref, opener));
   });
   configureCoverRefresh(() => ({ api, bootstrap: { ...bootstrap, authority: registry?.runtime.current ?? bootstrap.authority },
-    changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); } }));
+    changed: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); },
+    paintWindowUpdate: () => { if (menu?.lit?.closest('.message-window')) menu.paintBar(); } }));
   shareLinksFrom(bootstrap.links?.origin);
   if (liveOffered(bootstrap) && !live) {
     live = new Live({ token, initialSeq: bootstrap.transport.live.seq });
@@ -8526,6 +8726,7 @@ async function initialize() {
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
     designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
+    designMentionPeople,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -8816,6 +9017,7 @@ async function initialize() {
     recorded: () => { forYouWindow?.syncPoppedOut(); forYouWindow?.refresh(0); attention?.refresh(); if (commitReload) run(commitReload); } });
   mountFeedFences($('messages'));
   keepLineRoom($('main'), $('messages'));
+  watchReadingIntent(document);
   watchListAnchor();
   const layer = $('message-windows');
   if (layer && topic.kind === 'topic') {
@@ -8836,11 +9038,8 @@ async function initialize() {
       }), nameOf: displayActor, unread: dossierForYou,
       writing: id => Boolean(cardReplies.shown(id) || messageEdit?.id === id || stackState($('messages')).on?.writingSource?.(id)),
       more: (id, button, floating) => { const item = feedMessages().get(id); if (current() && item) openMessageMore(item, button, floating); },
-      update: item => {
-        if (!current() || topic.archived || outcomeReached) return null;
-        const choice = updateMenuItem(document, item, updateContext(item.topic_id));
-        return choice && { ...choice, ...windowUpdateState(choice.state()) };
-      },
+      update: (item, existing, windowStatus) => current() && !topic.archived && !outcomeReached
+        ? messageWindowUpdate(document, item, { ...updateContext(item.topic_id), windowStatus }, existing) : null,
       reply: (id, card) => { if (current()) run(() => replyInCard(id, card)); },
       expand: (card, item, current, height) => cardScroll.inWindow(card, item, current, height),
       paintThumb: (host, item) => {
@@ -8868,7 +9067,8 @@ async function initialize() {
       notice: status,
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
-      coverUpdate: cover => refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowHeader: true }),
+      coverUpdate: (cover, existing, windowStatus) =>
+        refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowStatus }, existing),
       paintAuthor: (card, item) => {
         placeDesignedCard(card);
         paintCardAuthor(card.querySelector(':scope > .message-author'), item);
@@ -8948,6 +9148,7 @@ async function initialize() {
       if (card.dataset?.designed) paintFeedDesign(card, item);
     },
     hold: paint => keepListAnchor(paint, null, { incoming: true }) });
+  cardScroll.watchCovers(document);
   const act = work => run(async () => { try { await work; } finally { paintViews('reactions'); } });
   // ⌘C on a lit message: its words as written, the words the Reader's ⇧⌘C
   // copies; a cut-off card's whole message, read from its source (lighting it
@@ -9506,7 +9707,7 @@ function runTopicMenuAction(current, key, opener) {
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -9554,6 +9755,11 @@ function addressPeople() {
   return (participantsPanel?.presentPeople() ?? views?.participants ?? [])
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
 }
+function designMentionPeople(topicId) {
+  return [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
+    .filter(person => person.enabled !== false)
+    .map(person => ({ id: person.actor_id, name: person.name ?? directoryNames.get(person.actor_id) }));
+}
 function actorSeatEnded(id) {
   return [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople]
     .some(person => (person.actor_id ?? person.id) === id && person.seat_ended);
@@ -9584,6 +9790,10 @@ async function setParticipation(id, present, at = 0) {
   const receipt = await setPresence('participation.set', { topic_id: topic.id }, 'topic_revision', revision, { actor_id: id, present });
   freshness?.request();
   return receipt;
+}
+function setAgentTopicPresence(actor, entry, present) {
+  return setPresence('participation.set', { topic_id: entry.topic_id }, 'topic_revision', entry.topic_revision,
+    { actor_id: actor, present });
 }
 // participation.set and workspace.member_set check the topic's or outcome's
 // revision, which any message there advances. Each states its result outright
@@ -9668,6 +9878,7 @@ async function refreshDirectory(fresh = false) {
       if (item) {
         paintCardAuthor(card.querySelector('.message-author'), item);
         if (item.reply_to) paintReplyContext(card, item);
+        if (item.design) paintFeedDesign(card, item);
         if (item.about) paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
         if (item.reactions) menu?.paintMessage(item.id, entry);
       }
@@ -10512,6 +10723,7 @@ async function initializeTeamPage(route, resume = takeAgentsReload(routeKey(rout
     read: async (name, args) => checkedView(await api.view(name, args, {readClass: 'background'}), bootstrap.instance_id) });
   colors ??= new AgentColors({ api, instanceId: bootstrap.instance_id, authority: () => bootstrap.authority });
   const page = new TeamPage({ personChoice, host, workspace: route.id, member: route.member, cards, current, backHost: $('workspace-name'), color: colorShown, agentColors: colors, createAgent: { api, bootstrap },
+    changeAgentTopic: setAgentTopicPresence,
     shell, reloadAfterUpdate: () => reloadAgents(routeKey(route), { creation: true, outside: page.outside }),
     openAgentDay: (row, { waiting, opener }) => {
       if (!cards.prepareToLeave()) return;
@@ -10558,6 +10770,7 @@ function closeTopicAgents(restore = true, force = false) {
   toggle.setAttribute('aria-expanded', 'false');
   desktopTopicBar?.setAgents(false);
   if (!force) {
+    refreshTopicPillActions();
     paintNewAbove();
     paintNewBelow();
   }
@@ -10752,13 +10965,29 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   if (topicAgents) {
     if (!gridMember) {
       if (member) {
-        const row = topicAgents.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
-        if (row) await topicAgents.openAgent(row, { setup, focusComposer });
-        else topicAgents.page?.focusAgent(member, setup, sourceName);
+        const showing = topicAgents;
+        const request = showing.memberRequest = Symbol();
+        const current = () => topicAgents === showing && showing.memberRequest === request;
+        const memberRow = () => showing.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
+        if (!showing.page?.answer) await showing.loading;
+        if (!current()) return;
+        let row = memberRow();
+        if (!row && returnToAgents && showing.refresh) {
+          // A new pill can arrive before the Team read includes its agent.
+          await showing.refresh.afterAction();
+          if (!current()) return;
+          row = memberRow();
+        }
+        if (row) await showing.openAgent(row, { setup, focusComposer, opener: returnToAgents ? opener : null });
+        else if (returnToAgents && showing.focusGridMember) {
+          showing.gridMember = member;
+          showing.focusGridMember();
+        } else showing.page?.focusAgent(member, setup, sourceName);
       }
       return;
     }
     if (!topicAgents.day && !topicAgents.directMember) {
+      topicAgents.memberRequest = null;
       topicAgents.action = null;
       Object.assign(topicAgents, { gridMember, opener });
       topicAgents.focusGridMember?.();
@@ -10778,11 +11007,13 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
   toggle.setAttribute('aria-expanded', 'true');
   document.body.dataset.topicAgents = '';
   desktopTopicBar?.setAgents(true);
+  refreshTopicPillActions();
   window.scrollTo({ top: 0, behavior: 'instant' });
   paintNewAbove();
   paintNewBelow();
   const options = { member, setup, sourceName, outside, creation, returnToAgents, returnToTeam, waiting, focusComposer };
-  return loadTopicAgents(showing, options, current, undoCurrent);
+  showing.loading = loadTopicAgents(showing, options, current, undoCurrent);
+  return showing.loading;
 }
 
 async function loadTopicAgents(showing, options, current, undoCurrent) {
@@ -10822,12 +11053,32 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
   const startAction = () => {
+    showing.memberRequest = null;
     showing.dayFailure?.remove();
     showing.dayFailure = null;
     const action = showing.action = Symbol();
     return () => current() && showing.action === action;
   };
   const page = showing.page = new TeamPage({ personChoice, host: list, workspace, member, cards, current, undoCurrent, color: colorShown, agentColors: colors,
+    changeAgentTopic: async (actor, entry, present, removed) => {
+      const panel = entry.topic_id === topicId ? participantsPanel : null;
+      const existing = panel?.presentPeople().find(person => person.actor_id === actor);
+      const person = present ? removed?.person : existing;
+      let receipt;
+      if (panel && person && Boolean(existing) !== present) {
+        let error;
+        const changed = await page.topicAgents.roster.change(person, present, {
+          undo: false, refused: refusal => { error = refusal; },
+        });
+        receipt = changed ? { status: 'committed', person } : { error: error ?? { message: 'The topic could not be updated.' } };
+      } else receipt = await setAgentTopicPresence(actor, entry, present);
+      if (receipt?.status === 'committed' && current() && showing.day?.actor === actor) {
+        if (present) showing.day.restoreJoinedTopic(removed?.joinedTopic);
+        else receipt = { ...receipt, joinedTopic: showing.day.removeJoinedTopic(entry.topic_id) };
+        void showing.refresh.afterAction().catch(failed);
+      }
+      return receipt;
+    },
     createAgent: topic.kind === 'conversation' ? null : { api, bootstrap },
     shell, reloadAfterUpdate: () => reloadAgents(topic.id, { outside: page.outside, creation: true }),
     read: pipelineView, reload: () => showing.refresh.afterAction(), send: pipelineSend,
@@ -10853,7 +11104,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         directory: () => directoryPeople,
         readDirectory: () => refreshDirectory(true),
         color: participantPill,
-        change: (person, present) => current() && participantsPanel?.changeTopic(person, present),
+        change: (person, present, options) => current() && participantsPanel?.changeTopic(person, present, options),
         openWait: wait => {
           const message = wait?.first_message_id;
           const target = message ?? wait?.first;
@@ -10944,7 +11195,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
       list.hidden = false;
       delete document.body.dataset.agentDay;
       page.topicRoster?.paintFirst();
-      const focus = fromList.isConnected ? fromList : page.backTarget();
+      const focus = fromList.isConnected && fromList.getClientRects().length ? fromList : page.backTarget();
       focus.focus({ preventScroll: true });
     };
     const openDayDossier = (targetTopic, message, anchor, land = 'dossier') => run(() => {
@@ -11087,6 +11338,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const loaded = await page.load();
     if (loaded) {
       showing.directMember = null;
+      refreshTopicPillActions();
       page.topicRoster?.paintFirst();
       if (document.activeElement === page.backTarget()) showing.focusGridMember();
       else showing.gridMember = null;
@@ -11105,8 +11357,11 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
 }
 async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
   const owns = () => current() && host.isConnected;
+  const read = async (name, args) => checkedView(await api.view(name, args, {
+    readClass: 'foreground', whileBusy: owns,
+  }), bootstrap.instance_id);
   const elsewhere = topicId !== topic.id;
-  const opened = elsewhere ? await read('topic', { topic_id: topicId }, undefined, true, owns) : null;
+  const opened = elsewhere ? await read('topic', { topic_id: topicId }) : null;
   const destination = elsewhere ? opened.topic : topic;
   if (!owns()) return;
   if (destination?.id !== topicId || destination.workspace_id !== workspaceId ||
@@ -11114,7 +11369,7 @@ async function openScopedCardReply(id, topicId, workspaceId, host, opener, curre
   let recipientScope = null;
   if (elsewhere) {
     const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
-      await readMembers({ view: (name, args) => read(name, args, undefined, true, owns) }, bootstrap.instance_id,
+      await readMembers({ view: read }, bootstrap.instance_id,
         destination.workspace_id).catch(error => {
         if (readFailure(error).kind === 'forbidden') return [];
         throw error;

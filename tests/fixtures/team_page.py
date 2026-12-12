@@ -181,6 +181,11 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
+            if "--topic-pill-actions" in sys.argv:
+                case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
+                case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
+                case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
+                                            {"topic_id": "t1"}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
@@ -201,6 +206,12 @@ def main():
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
         reader = "owner"
+        if "--setup-topics-reader" in sys.argv:
+            reader = "visitor-person"
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                        workspace, {"workspace_revision": version}))
         if "--topic-add-reader" in sys.argv:
             reader = "visitor-person"
             case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
@@ -213,6 +224,24 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "setup-topics-undo-title":
+                    title = ("A long title about workshop scheduling and the evidence for release. " * 18).strip()
+                    case.sql("UPDATE topics SET title=? WHERE id='build-topic'", (title,))
+                    answer = title
+                elif request["method"] == "setup-topics-fill":
+                    from aim_next.contract import LIMITS
+                    target = {"topic_id": "t1"}
+                    count = len(case.store.view("owner", "topic", target)["participants"])
+                    for index in range(count, LIMITS["topic_participants"]):
+                        actor = f"setup-undo-filler-{index}"
+                        case.store.register_actor(actor, "human", f"Participant {index}")
+                        case.committed(case.command("participation.set", {"actor_id": actor, "present": True}, target))
+                    answer = len(case.store.view("owner", "topic", target)["participants"])
+                elif request["method"] == "setup-topics-concurrent-update":
+                    current = case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]
+                    case.post("The checklist had another update.", ms=int(time.time() * 1000), topic="build-topic")
+                    answer = {"previous": current["version"],
+                              "current": case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]["version"]}
                 elif request["method"] == "message-update-hover":
                     case.topic("t-update-hover", "Message update controls")
                     now = int(time.time() * 1000)
@@ -268,7 +297,7 @@ def main():
                     helpers = [f"roster-helper-{index:02d}" for index in range(10)]
                     for index, actor in enumerate(helpers):
                         case.member(actor, f"Workshop coordination helper {index:02d}")
-                    for count in (1, 4, 12):
+                    for count in request.get("counts", (1, 4, 12)):
                         topic = f"add-crowd-{count}"
                         case.topic(topic, f"Add to the workshop with {count} people", actor="owner")
                         if count == 1:
@@ -285,6 +314,7 @@ def main():
                     actor = request["actor"]
                     words = request["words"]
                     answer = case.post(words, ms=int(time.time() * 1000), actor=actor, intent="ask",
+                                       topic=request.get("topic", "t1"),
                                        addressees=["owner"], divergence_reason="A separate desktop header fixture question.",
                                        ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
                                            "actor_id": "owner", "text": words, "options": ["Yes", "Later"],
@@ -912,6 +942,9 @@ def main():
                 elif request["method"] == "topic-visitor-sent":
                     body, names, topic = case.sql("SELECT body,addressees,topic_id FROM messages WHERE id=?", (request["message_id"],))[0]
                     answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
+                elif request["method"] == "topic-pill-prepared":
+                    snapshot = case.store.view("owner", "submission", {"submission_id": request["submission_id"]})
+                    answer = {field: snapshot.get(field) for field in ("addressees", "intent")}
                 elif request["method"] == "topic-visitor-membership":
                     revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
                     answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},

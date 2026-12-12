@@ -41,11 +41,11 @@ test('Core and the page list the same kinds and render only approved labels', ()
 test('the shared cover puts payload first, folds ordered authored fields, and keeps the words and the delivery link', () => {
   const cover = { ...base, owner_name: 'Tony', sections: fields, payload: proposal };
   const view = sheet(cover, { ...context, viewer: 'reader' });
-  assert.match(view.children[1].className, /cover-payload/);
-  assert.match(view.children[2].className, /cover-heading/);
+  assert.match(view.children[1].className, /cover-heading/);
+  assert.match(view.children[2].className, /cover-payload/);
   assert.equal(find(view, 'cover-payload-acceptance')[0].text, 'Waiting for Tony');
   assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
-  assert.equal(coverSummary(cover, miniDocument()), 'Cover preview');
+  assert.equal(coverSummary(cover, miniDocument()), 'How do we ship?');
   assert.deepEqual(find(view, 'cover-section-label').map(node => node.text), ['Why', 'What', 'Log']);
   assert.equal(find(view, 'cover-section-peek')[0].text, 'For readers');
   assert.equal(find(view, 'cover-section-peek')[1].text, 'Item, State · 1 row');
@@ -125,4 +125,46 @@ test('a shipped preview keeps a separate answer link beside the release', () => 
   assert.match(find(view, 'cover-shipped-answer')[0]?.text ?? '', /^·\s*done · your answer/);
   assert.equal(find(view, 'cover-payload-acceptance')[0].text.match(/Live in Release 9\s*·\s*done/g)?.length, 1);
   assert.equal(find(view, 'cover-src')[0].href, '?topic=t&message=m-delivery');
+});
+
+test('908 designed cover leads and closed previews share the first sentence', () => {
+  const cover = { ...base, stands: 'The **map** is ready. The crew gets it next.' };
+  const rendered = sheet(cover);
+  const heading = rendered.querySelector('.cover-heading');
+  assert.equal(heading.querySelector('.cover-label').textContent, 'TL;DR');
+  assert.equal(heading.querySelector('[data-cover-stands-title]').text, 'The map is ready.');
+  assert.equal(heading.querySelector('.cover-stands-body').text.trim(), 'The crew gets it next.');
+  const doc = miniDocument();
+  const create = doc.createElement;
+  doc.createElement = tag => {
+    const node = create(tag);
+    let words = '';
+    Object.defineProperty(node, 'textContent', {
+      get: () => words + node.children.map(child => typeof child === 'string' ? child : child.textContent).join(''),
+      set: value => { words = value; },
+    });
+    return node;
+  };
+  assert.equal(coverPreview(doc, cover, context).querySelector('.stack-cover-lead').textContent, 'The map is ready.');
+  assert.equal(coverSummary(cover, doc), 'The map is ready.');
+  assert.equal(sheet({ ...cover, birth: { nature: 'Research' } }).querySelector('.cover-heading').querySelector('.cover-label').textContent, 'Finding');
+});
+
+test('908 a long first sentence has a bounded preview and its full text on hover', () => {
+  const lead = 'Map ' + '🌲'.repeat(310) + '.';
+  const cover = { ...base, stands: lead + ' The crew is ready.' };
+  const doc = miniDocument();
+  const preview = coverPreview(doc, cover, context).querySelector('.stack-cover-lead');
+  assert.equal(preview.title, lead);
+  assert.equal([...preview.textContent].length, 160);
+  assert.ok(preview.textContent.endsWith('🌲…'));
+
+});
+
+test('908 a settled cover supplies a lead and an unwritten cover shows the empty state', () => {
+  const empty = { ...base, stands: null };
+  const settled = { ...empty, sections: [{ key: 'settled', text: 'The team chose the north route. The map is final.' }] };
+  assert.equal(sheet(empty).querySelector('.cover-lead-empty').textContent, 'not written yet');
+  assert.equal(sheet(settled).querySelector('.cover-lead-fallback').textContent, 'The team chose the north route.');
+  assert.equal(coverSummary(settled, miniDocument()), 'The team chose the north route.');
 });

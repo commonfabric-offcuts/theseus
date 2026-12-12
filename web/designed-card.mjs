@@ -2,6 +2,7 @@
 // The canonical message body and attachment controls stay on the original card.
 import { cardImages, paintCardImages, dropCardImages } from './card-images.mjs';
 import { composeFormattedWords, formatDesignedWords } from './message-format.mjs';
+import { designMentionRanges } from './at-names.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { designedCardFamilies } from './designed-card-families.mjs';
 import { additionalCardFamilies } from './designed-card-layouts-826.mjs';
@@ -75,11 +76,18 @@ function siteName(href) {
   return /^https?:\/\//i.test(href) && URL.canParse(href) ? new URL(href).hostname.replace(/^www\./i, '') : '';
 }
 
-function designedText(doc, item) {
-  const { prose, links } = formatDesignedWords(item.body, { doc, partial: item.preview === true });
+function designedText(doc, item, concealed, people) {
+  const { prose, links } = formatDesignedWords(item.body, { doc, partial: item.preview === true, concealed });
   return {
     title(fallback) {
-      return links.length ? (prose[0]?.textContent.trim().split('\n', 1)[0] ?? '').slice(0, 160) : fallback;
+      if (links.length) return (prose[0]?.textContent.trim().split('\n', 1)[0] ?? '').slice(0, 160);
+      const ranges = designMentionRanges(fallback ?? '', people);
+      let title = '', from = 0;
+      for (const [start, end] of ranges) {
+        title += fallback.slice(from, start);
+        from = end;
+      }
+      return ranges.length ? (title + fallback.slice(from)).trim() || 'Dossier' : fallback;
     },
     words(className) {
       if (!prose.length) return [];
@@ -189,8 +197,10 @@ export function paintDesignedCard(card, item, context) {
     state = null;
   }
   const revision = revisionOf(item);
+  const people = context.mentionPeople ?? [];
+  const concealed = designMentionRanges((item.body ?? '').replace(/\r\n/g, '\n'), people);
   const key = JSON.stringify([record, item.body, item.preview === true, revision, item.sent_ms, item.attachments,
-    context.title, context.titleFromWords, context.author]);
+    context.title, context.titleFromWords, context.author, concealed]);
   if (state?.key === key) return false;
   if (!state) {
     const words = context.reader ? null : card.querySelector(':scope > .message-preview');
@@ -232,7 +242,7 @@ export function paintDesignedCard(card, item, context) {
   state.loadPlain = item.preview ? context.loadPlain : null;
   dropCardImages(frame);
   const doc = frame.ownerDocument;
-  const copy = designedText(doc, item);
+  const copy = designedText(doc, item, concealed, people);
   const title = context.titleFromWords ? copy.title(context.title) : context.title;
   const layout = family.draw(doc, item, { ...context, title, copy });
   frame.replaceChildren(layout);

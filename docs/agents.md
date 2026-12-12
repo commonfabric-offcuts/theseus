@@ -740,6 +740,14 @@ of both groups. `other_topics_more_by_group` counts topics beyond each cap.
 Each “more” button reads the rest of its own group in bounded pages. Its
 continuation cursor identifies the ordered topic list from that read.
 
+In Agent Setup, **Topics…** lists the agent's current topic memberships.
+After Remove, the sheet offers Undo for six seconds. A press within that
+window waits for any topic change already in progress. Undo adds the agent
+to the topic again and reports any refusal in the sheet. This starts a new
+subscription and leaves previously settled waits settled. Long titles wrap
+to two lines with an ellipsis. Hover shows the full title, and focusing the
+link also loads its full accessible name when needed.
+
 An actual addition records its position with the existing participation
 change. Earlier memberships use the retained participation change, or the
 topic’s first change for a membership from its opening.

@@ -11,11 +11,17 @@ const keepsReply = editor => holdsWriting(editor.draft) || uploadWork(editor) ||
 export function holdReplyImages(field, delta, win = window) {
   if (!delta || !field.getClientRects().length) return;
   const rect = field.closest('.field-box').getBoundingClientRect(), vv = win.visualViewport;
-  const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? win.innerHeight);
+  const body = field.closest('.message-window-body');
+  if (!body && field.closest('.message-window-footer')) return;
+  const visible = body?.getBoundingClientRect();
+  const viewportTop = vv?.offsetTop ?? 0;
+  const top = Math.max(viewportTop, visible?.top ?? -Infinity);
+  const bottom = Math.min(viewportTop + (vv?.height ?? win.innerHeight), visible?.bottom ?? Infinity);
+  if (top >= bottom) return;
   const before = { top: rect.top - delta, bottom: rect.bottom - delta };
   if (before.bottom <= top || before.top >= bottom) return;
   const wanted = Math.max(top + Math.min(rect.height, bottom - top), Math.min(bottom, before.bottom));
-  win.scrollBy({ top: rect.bottom - wanted, behavior: 'instant' });
+  (body ?? win).scrollBy({ top: rect.bottom - wanted, behavior: 'instant' });
 }
 
 export function replyNeedsWide(field, draft, win = window) {

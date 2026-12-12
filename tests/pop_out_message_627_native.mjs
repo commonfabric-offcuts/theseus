@@ -190,13 +190,13 @@ try {
         await arrivals.or(agentCard.filter({ visible: true })).first().waitFor();
         if (await arrivals.isVisible()) await arrivals.click();
         await agentCard.hover();
-        await pop.click();
+        await agentCard.getByRole('button', { name: 'Pop out message', exact: true }).click();
         const reportWindow = page.locator(`.message-window[data-window-message="${reportId}"]`);
         const request = page.waitForResponse(response => response.request().method() === 'POST' &&
           response.request().postDataJSON()?.kind === 'message.refresh');
         await reportWindow.locator('.message-window-update[title="Ask for update"]').click();
         assert.equal((await (await request).json()).status, 'committed');
-        await reportWindow.locator('.message-window-update[title="Asked just now"]').waitFor();
+        await reportWindow.locator('.message-window-update .item-waiting[role="status"]').waitFor();
         const revision = await control({ method: 'agent_edit', sender: agent, message_id: reportId,
           operation_id: topic + '-updated', revision: 1, body: 'Registration opens at noon.' });
         assert.equal(revision.status, 'committed', JSON.stringify(revision));

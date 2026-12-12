@@ -3598,7 +3598,7 @@ test('the topic participants’ names target their Team cards and retain their p
     'person-pill', 'person-pill agent-pill agent-green', 'person-pill own-pill',
   ], 'only the agent pill can opt out of its agent color');
   assert.equal(names[0]['aria-haspopup'], 'dialog');
-  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
+  assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && typeof name.onclick === 'function'));
   assert.deepEqual(opened, []);
   f.paintViews('topic');
   const repainted = f.get('participants').children[0].children.slice(0, -1).map(chip => chip.children[0]);
@@ -5112,7 +5112,8 @@ test('a covered dossier keeps its first sheet above every message through an edi
     const [cover, head, toggle, tools, replies] = parts();
     assert.equal(head.dataset.id, 'm1');
     assert.equal(cover.className, 'dossier-cover');
-    assert.equal(cover.children[0].children[0].textContent, stands);
+    const standingWords = cover.querySelector(':scope > .cover-heading > .cover-stands');
+    assert.equal(standingWords.textContent || standingWords.children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
     assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'keep', 'menu']);

@@ -53,7 +53,7 @@ try {
       const design = sheet.locator('#inline-design');
       await open.click();
       await field.fill(words);
-      assert.equal(await design.isVisible(), false);
+      assert.equal(await design.isVisible(), true);
       const chooseRecipient = async id => {
         await sheet.locator('#inline-who-chip').click();
         const naming = sheet.locator('#inline-recipient-open');
@@ -65,11 +65,12 @@ try {
         if (await done.isVisible()) await done.click();
       };
       await chooseRecipient(facts.agent);
-      assert.equal(await design.isVisible(), false);
+      assert.equal(await design.isVisible(), true);
       await sheet.locator('#inline-who-chip').click();
       await sheet.locator('#inline-intent-row').getByRole('button', { name: 'Whisper', exact: true }).click();
       const whoDone = sheet.locator('#inline-who-done');
       if (await whoDone.isVisible()) await whoDone.click();
+      assert.equal(await design.isVisible(), false);
       await chooseRecipient(recipient);
       await design.waitFor();
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
