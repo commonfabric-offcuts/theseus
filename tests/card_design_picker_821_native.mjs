@@ -73,6 +73,8 @@ try {
       assert.equal(await design.isVisible(), false);
       await chooseRecipient(recipient);
       await design.waitFor();
+      assert.equal(await design.getAttribute('aria-pressed'), 'false');
+      await design.click();
       assert.equal(await design.getAttribute('aria-pressed'), 'true');
       assert.equal(await design.textContent(), '✦ Design: on');
       const options = sheet.locator('.design-picker-option');
@@ -150,12 +152,10 @@ try {
       await design.click();
       assert.equal(await options.first().isVisible(), false);
       assert.equal(await design.textContent(), '✦ Design: off');
-      const plainPreview = sheet.locator('.design-picker-plain');
-      assert.equal(await plainPreview.isVisible(), true);
-      assert.equal(await plainPreview.locator('.message-preview').evaluate(async node =>
-        (await import('/message-format.mjs')).drawnText(node)), words);
-      assert.equal(await plainPreview.locator(`a[href="${standaloneUrl}"]`).textContent(), standaloneUrl);
-      await plainPreview.locator('img.image-thumb:not([hidden])').waitFor();
+      assert.equal(await sheet.locator('#inline-design-preview').isVisible(), false);
+      assert.equal(await sheet.locator('#inline-design-mobile').isVisible(), false);
+      assert.equal(await field.inputValue(), words);
+      assert.equal(await sheet.locator('.image-strip img').count(), 1, 'turning Design off keeps the draft image');
       await page.screenshot({ path: join(output, 'design-off-' + width + '.png') });
       await chooseRecipient(recipient);
       await chooseRecipient(recipient);
@@ -215,7 +215,7 @@ try {
         await open.click();
         await field.fill('A plain follow-up draft.');
         await chooseRecipient(recipient);
-        await design.click();
+        assert.equal(await design.getAttribute('aria-pressed'), 'false');
         const plain = await submit();
         assert.equal(plain.record, undefined);
         await plain.card.waitFor();
