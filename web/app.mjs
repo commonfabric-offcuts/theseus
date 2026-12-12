@@ -202,7 +202,7 @@ let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUp
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); messageWindows?.dispose(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -8914,32 +8914,10 @@ async function initialize() {
       paintAgentPill: wireWindowAgentPill,
       closeAgentCard: closeWindowAgentCard,
     });
-    const windows = messageWindows;
-    windows.createCross = () => import('./cross-topic-dossiers.mjs').then(({ CrossTopicDossiers }) => new CrossTopicDossiers({
-      api, bootstrap, live: () => live, current, nameOf: displayActor, colorOf: colorShown,
-      navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
-      close: key => windows.close(key), resize: index => windows.size(index),
-      scheduleReading: () => windows.scheduleReading(),
-      inside: {
-        displayRules,
-        marked: item => Number(item.mark_revision ?? 0) % 2 === 1,
-        onScreen,
-        canRead: () => current() && !readingStopped && !registry.current && !reader.dialog.open &&
-          document.visibilityState === 'visible' && document.hasFocus() && !document.querySelector('dialog:modal'),
-        seen: item => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision: revisionOf(item) }),
-        paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
-          reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
-        thumb: (item, still, paint, refresh) => run(async () => {
-          if (!still() || reactions.busy.has(item.id)) return;
-          try {
-            const pending = thumbMessage(item, !thumbed(item, bootstrap.actor));
-            paint();
-            if ((await pending)?.status === 'committed' && still()) refresh();
-          } finally { if (still()) paint(); }
-        }),
-        retire() {},
-      },
-    }));
+    connectCrossTopicWindows(messageWindows, current, {
+      canRead: () => !readingStopped && !registry.current && !reader.dialog.open,
+      sightings: () => readThrough, reactionState: reactions, thumb: thumbMessage,
+    });
     layer.addEventListener('contextmenu', messageContextMenu);
     window.addEventListener('pagehide', () => { closeWindowAgentCard(); messageWindows?.dispose(); }, { once: true });
   }
@@ -9143,7 +9121,7 @@ async function initialize() {
       if (registry.disposed || authorityReviewPending()) throw Error('The runtime changed. Reload after reviewing saved writing.');
       return answer;
     },
-    open: (id, title, message, at) => openDestination(topicTarget(id, message, at), title),
+    open: (id, title, message, at) => openDestination(topicTarget(id, message, at), title), openUnreadWindow,
     // The standalone list reports its initial read just as before.
     updated: () => { $('topic-navigation').dataset.listed = ''; },
   });
@@ -9505,13 +9483,86 @@ function runTopicMenuAction(current, key, opener) {
 }
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
+function connectCrossTopicWindows(windows, current, { canRead, sightings, reactionState, thumb }) {
+  windows.createCross = () => import('./cross-topic-dossiers.mjs').then(({ CrossTopicDossiers }) => new CrossTopicDossiers({
+    api, bootstrap, live: () => live, current, nameOf: displayActor, colorOf: colorShown,
+    navigate: (target, title, opener) => run(() => openDestination(target, title, opener)),
+    close: key => windows.close(key), resize: index => windows.size(index),
+    scheduleReading: () => windows.scheduleReading(),
+    inside: {
+      displayRules,
+      marked: item => Number(item.mark_revision ?? 0) % 2 === 1,
+      onScreen,
+      canRead: () => current() && canRead() && document.visibilityState === 'visible' &&
+        document.hasFocus() && !document.querySelector('dialog:modal'),
+      seen: item => sightings().seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision: revisionOf(item) }),
+      paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+        reactionState.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
+      thumb: (item, still, paint, refresh) => run(async () => {
+        if (!still() || reactionState.busy.has(item.id)) return;
+        try {
+          const pending = thumb(item, !thumbed(item, bootstrap.actor));
+          paint();
+          if ((await pending)?.status === 'committed' && still()) refresh();
+        } finally { if (still()) paint(); }
+      }),
+      retire() {},
+    },
+  }));
+}
+
+function unreadMessageWindows() {
+  if (messageWindows) return messageWindows;
+  const page = shell.page, layer = $('message-windows'), list = $('messages');
+  const current = () => !retired && shell.page === page && !shell.peopleFenced &&
+    document.body.dataset.ready === 'true' && (!registry || !registry.disposed && !authorityReviewPending());
+  if (!layer || !list || !current()) return null;
+  const empty = new Map();
+  const windows = messageWindows = new MessageWindows({
+    layer, list, instanceId: bootstrap.instance_id, viewer: bootstrap.actor, current,
+    messages: () => empty, layout: () => {}, read: () => {}, shown: () => null, notice: status,
+  });
+  const sightings = new ReadThrough({ send: (id, from, through, versions) =>
+    pipelineSend('topic.read_through', { topic_id: id }, sightingArgs(from, through, versions)) });
+  const reactionState = new Reactions({ api, instanceId: bootstrap.instance_id, viewer: bootstrap.actor,
+    doc: document, authority: () => bootstrap.authority, current });
+  connectCrossTopicWindows(windows, current, {
+    canRead: () => !reader?.dialog.open, sightings: () => sightings, reactionState,
+    thumb: (item, on) => reactionState.thumb(item, on),
+  });
+  window.addEventListener('pagehide', () => windows.dispose(), { once: true });
+  return windows;
+}
+
+function openUnreadWindow(id, _title, opener, ordinary, expectedUnread = null, still = () => true) {
+  const windows = unreadMessageWindows(), serial = landingSerial;
+  const current = () => windows?.current() && serial === landingSerial && opener?.isConnected && still();
+  if (!windows?.desktop.matches || !current()) return false;
+  void run(async () => {
+    const answer = checkedView(await api.view('topic_unread', { topic_id: id, window_target: true },
+      { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+    if (!current()) return;
+    if (answer.topic_id !== id) throw Error('The unread topic could not be confirmed.');
+    const dossier = answer.unread_dossier, sourceId = answer.oldest_unread?.id;
+    if (!sourceId || !dossier?.root_id || expectedUnread !== null && dossier.unread !== expectedUnread)
+      return ordinary();
+    if (id === windows.topicId) {
+      const cover = windows.findCover(dossier.root_id);
+      if (cover && windows.openCover(cover, { opener })) return;
+      if (windows.openLoadedDossier(dossier.root_id, { opener })) return;
+    }
+    if (!windows.openRemote(id, dossier.root_id, { opener, sourceId, allowLocal: true })) return ordinary();
+  });
+  return true;
+}
+
 function readyRails(workspaceId, handles = {}, options = {}) {
   shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
     view: async (name, args, readClass = 'background', openingTrigger) => checkedView(await api.view(name, args, { readClass, openingTrigger }), bootstrap.instance_id),
-    open: (target, title, from) => openDestination(target, title, from), notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
+    open: (target, title, from) => openDestination(target, title, from), openUnreadWindow, notebookCreate: notebookCreator, tagRailResource, tagRailDossier,
     dossierMenu: railDossierMenu, dossierMenuChoice: runDossierMenuChoice, topicMenuAction: runTopicMenuAction,
     closeTopic: (current, envelope) => topicClosing.send(current, envelope),
     floatStarredPage,
@@ -10056,7 +10107,7 @@ function initializeOutcomeNavigation(current=null,painted=()=>{},homeRows=false)
   const peek=new LightPeek({host:$('light-tip'),read:async id=>checkedView(await api.view('outcome_light',{workspace_id:id},{readClass:'foreground'}),bootstrap.instance_id)});
   outcomeRail=new OutcomeRail({instanceId:bootstrap.instance_id,current,host:$('workspaces'),more:$('more-workspaces'),
     retry:$('retry-workspaces'),message:$('outcomes-status'),empty:$('outcomes-empty'),read,open:openDestination,
-    denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),peek,painted,
+    denied:error=>readFailure(error).kind==='forbidden',pageMax:pageMax(),peek,painted,openUnreadWindow:homeRows?openUnreadWindow:null,
     navigationCurrent:()=>{const serial=landingSerial;return()=>!retired&&landingSerial===serial;},
     readUnread:homeRows?async (item,current)=>{
       const view=(name,args)=>api.view(name,args,{readClass:'foreground',whileBusy:current})

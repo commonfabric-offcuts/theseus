@@ -294,6 +294,13 @@ desktop window layer. Each shows its source topic and Go to topic. It draws
 the cover when the dossier has one, or the opening card otherwise. The
 Inside cards can be read and given a thumbs-up in their source topic.
 
+On desktop, Option-click an unread bubble in the left rail or on the outcome
+page, or press Option+Return with its row focused. When the unread messages
+share one dossier, the window opens that dossier. An ordinary click opens
+the topic at its oldest unread message, as does the shortcut when a window
+is unavailable or the unread messages span several dossiers. Command-click
+keeps the link's new-tab behavior.
+
 The first read uses `topic_messages` for the dossier with
 `window_snapshot: true`. That flag supplies the source topic's ID, title
 and newest visible message sequence from the same snapshot. Each source

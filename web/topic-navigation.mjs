@@ -438,8 +438,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, done = null, archived = null, storage = null, area = host, key = null }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key });
+  constructor({ pages, host, more, retry, message, read, open, openUnreadWindow, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, done = null, archived = null, storage = null, area = host, key = null }) {
+    Object.assign(this, { pages, host, more, retry, message, read, open, openUnreadWindow, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key });
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
     this.denied = false; this.loading = null; this.queued = null; this.queuedAsked = false; this.failedMore = false; this.serial = 0;
@@ -551,6 +551,7 @@ export class TopicRail {
       // The row and its unread count share the oldest-unread destination (1174).
       // Without unread, a topic waiting on the reader lands on its question in the feed.
       link.onclick = event => this.activate(item.id, event);
+      if (this.openUnreadWindow) link.onkeydown = link.onclick;
       this.links.set(item.id, link);
     }
     // A row drawn again with what it already shows is left alone, so the
@@ -568,6 +569,7 @@ export class TopicRail {
         link.replaceChildren(title);
       } else link.textContent = item.title;
       paintMarks(link, item, this.reader, this.nameOf, showWaitBadge);
+      if (this.openUnreadWindow) unreadWindowTip(link);
       // On hover, the whole title (a one-line row may cut it short), then what was seen there, if anything.
       const seen = link.title;
       link.title = seen ? `${item.title} · ${seen}` : item.title;
@@ -592,6 +594,14 @@ export class TopicRail {
   }
 
   activate(id, event) {
+    if (event.defaultPrevented) return;
+    if (this.openUnreadWindow && unreadWindowGesture(event)) {
+      event.preventDefault();
+      const title = this.title(id);
+      const ordinary = () => this.open(id, title, null, 'unread');
+      return this.openUnreadWindow(id, title, event.currentTarget, ordinary) || ordinary();
+    }
+    if (event.type === 'keydown') return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     const item = this.rowItems.get(this.links.get(id));
@@ -631,6 +641,7 @@ export class TopicRail {
   presentation() {
     return {
       reader: this.reader, started: this.pages.started, busy: Boolean(this.loading),
+      unreadWindows: Boolean(this.openUnreadWindow),
       message: this.message.hidden ? '' : this.message.textContent,
       retry: this.retry.hidden ? null : () => this.load(this.failedMore, true),
       groups: this.denied ? [] : this.lists.filter(list => !list.details?.hidden).map(list => ({
@@ -842,6 +853,24 @@ export const UNREAD_TIP = 'Show the oldest unread message';
 // the row's ordinary destination and chooses unread by pressing its count.
 export const landsOnUnread = (target, event = null) => Boolean(target?.closest?.('.unread-count[data-lands]') ||
   event?.detail === 0 && target?.querySelector?.('.unread-count[data-lands]'));
+const UNREAD_BUBBLE = '.unread-count[data-lands]';
+const finePointer = row => row?.ownerDocument?.defaultView?.matchMedia?.('(any-pointer: fine)').matches;
+export function unreadWindowGesture(event) {
+  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || event.isComposing ||
+      !finePointer(event.currentTarget)) return false;
+  if (event.type === 'keydown') return event.key === 'Enter' && !event.repeat &&
+    event.target === event.currentTarget && Boolean(event.currentTarget.querySelector(UNREAD_BUBBLE));
+  return event.button === 0 && Boolean(event.target?.closest?.(UNREAD_BUBBLE));
+}
+export function unreadWindowTip(row) {
+  const badge = row.querySelector(UNREAD_BUBBLE);
+  if (!badge || !finePointer(row)) return;
+  badge.title = `${UNREAD_TIP} · ⌥-click: open in a window`;
+  const keys = row.ownerDocument.createElement('span');
+  keys.className = 'sr-only';
+  keys.textContent = '. Option+Return opens it in a window';
+  row.append(keys);
+}
 export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);
 export function paintMarks(host, item, reader, nameOf, showWaitBadge = false) {

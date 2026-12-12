@@ -1,4 +1,4 @@
-import { arrange, paintMarks } from './topic-navigation.mjs';
+import { arrange, paintMarks, unreadWindowTip } from './topic-navigation.mjs';
 import { timeNode } from './times.mjs';
 import { revealSelection } from './reveal.mjs';
 import { waitsOn, stateLabel } from './topic-state.mjs';
@@ -79,16 +79,18 @@ export class OutcomeTopicCards {
         let card = this.cards.get(item.id);
         if (!card) { card = this.node('a', 'outcome-topic-card'); card.dataset.topicId = item.id; this.cards.set(item.id, card); }
         card.href = href; card.onclick = activate;
+        card.onkeydown = presentation.unreadWindows ? activate : null;
         card.onfocus = () => { this.lastTopicId = item.id; };
         const latest = item.latest_message;
         const color = latest ? messageColor(latest, presentation.reader, this.color) : null;
         const writerName = latest?.writer_id ? this.named(latest.writer_id) : null;
         const waiting = waitsOn(item);
         const stateWords = item.state && item.state !== 'active' || waiting.length ? stateLabel(item, presentation.reader, this.named) : '';
-        const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null, writerName, stateWords]);
+        const signature = JSON.stringify([item, href, color, latest ? this.named(latest.author_id) : null, writerName, stateWords, presentation.unreadWindows]);
         if (card.drawn !== signature) {
           const title = this.node('span', 'outcome-topic-title', item.title);
           paintMarks(title, item, presentation.reader);
+          if (presentation.unreadWindows) unreadWindowTip(title);
           const meta = this.node('span', 'outcome-topic-meta');
           const n = Number.isSafeInteger(item.message_count) ? item.message_count : 0;
           card.dataset.sheets = String(n >= 10 ? 2 : n >= 2 ? 1 : 0);

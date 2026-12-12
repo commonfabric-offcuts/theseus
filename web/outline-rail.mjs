@@ -44,7 +44,7 @@ import { OutlineMenus } from './outline-menus.mjs';
 // it come from the run of the page that is up, and from nothing before it.
 // Each run's reads and drawing are its own: what a run read lands only while
 // it is still the page, and a run that has gone draws nothing.
-import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, findOutcomeUnread, UNREAD_LOOKUP_ERROR, arrange, PAGE } from './topic-navigation.mjs';
+import { readTopicList, revealTopicGroup, TopicRail, TopicPages, WorkspacePages, reread, routeHref, topicTarget, paintUnread, landsOnUnread, unreadWindowGesture, unreadWindowTip, findOutcomeUnread, UNREAD_LOOKUP_ERROR, arrange, PAGE } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { OneLine, OutcomeStart, TopicStart, lineFromButton } from './quick-create.mjs';
 import { Superseded } from './in-place-navigation.mjs';
@@ -738,9 +738,10 @@ export class OutlineRail {
     // The unread count uses the same rail as the disclosure, loading it
     // first when needed without changing the person's disclosure choice.
     name.onclick = event => {
-      if (!plainClick(event)) return;
+      const opener = this.handles?.openUnreadWindow && unreadWindowGesture(event) ? name : null;
+      if (!opener && (event.type === 'keydown' || !plainClick(event))) return;
       event.preventDefault();
-      const choice = ++this.badgeChoice, unread = landsOnUnread(event.target, event);
+      const choice = ++this.badgeChoice, unread = opener || landsOnUnread(event.target, event);
       if (!unread && event.detail !== 0 && this.phone) {
         if (!this.isOpen(outcome.id)) {
           // This link expanded in place: the drawer's bubbling link listener
@@ -754,24 +755,29 @@ export class OutlineRail {
         const rail = this.handles ? this.ownRail(outcome) : outcome.rail;
         if (rail?.pages.started && !rail.denied) {
           const { topic, more } = rail.unreadDestination();
-          if (!more) return this.openOutcomeUnread(outcome, topic);
+          if (!more) return this.openOutcomeUnread(outcome, topic, opener);
         }
         // The shell closes the phone drawer when the actual move begins.
         event.stopPropagation();
-        if (this.handles) return this.readOutcomeUnread(outcome, rail, choice);
+        if (this.handles) return this.readOutcomeUnread(outcome, rail, choice, opener);
         return;
       }
       return this.open(this.nameTarget(outcome), outcome.item.title);
     };
+    name.onkeydown = name.onclick;
     this.topicLine(outcome);
     this.outcomes.set(id, outcome);
     return outcome;
   }
-  openOutcomeUnread(outcome, topic) {
-    if (topic) return this.open(topicTarget(topic.id, null, 'unread'), topic.title);
+  openOutcomeUnread(outcome, topic, opener = null, current = () => true) {
+    if (topic) {
+      const ordinary = () => this.open(topicTarget(topic.id, null, 'unread'), topic.title);
+      return opener && this.handles?.openUnreadWindow?.(topic.id, topic.title, opener, ordinary,
+        outcome.item.unread, current) || ordinary();
+    }
     return this.open(this.nameTarget(outcome), outcome.item.title);
   }
-  async readOutcomeUnread(outcome, rail, choice) {
+  async readOutcomeUnread(outcome, rail, choice, opener) {
     const run = this.run, navigationCurrent = this.handles.navigationCurrent?.();
     const current = () => run === this.run && choice === this.badgeChoice && (navigationCurrent?.() ?? true);
     try {
@@ -780,7 +786,7 @@ export class OutlineRail {
       return await findOutcomeUnread(() => {
         if (!rail.pages.started || rail.denied) throw Error(UNREAD_LOOKUP_ERROR);
         return rail.unreadDestination();
-      }, more => rail.load(more), current, topic => this.openOutcomeUnread(outcome, topic));
+      }, more => rail.load(more), current, topic => this.openOutcomeUnread(outcome, topic, opener, current));
     } catch (error) {
       if (current()) this.tree.say(UNREAD_LOOKUP_ERROR);
       return;
@@ -1022,7 +1028,9 @@ export class OutlineRail {
         if (run !== this.run) throw new Superseded();
         if (conversation !== undefined) { outcome.conversation = conversation; outcome.conversationRead = true; }
         return answer;
-      }, open: (topicId, topicTitle, message, at) => this.open(topicTarget(topicId, message, at), topicTitle) });
+      },
+      openUnreadWindow: (...args) => this.handles?.openUnreadWindow?.(...args),
+      open: (topicId, topicTitle, message, at) => this.open(topicTarget(topicId, message, at), topicTitle) });
     const saved = this.savedTopicPages?.get(outcome.id);
     if (saved) {
       this.savedTopicPages.delete(outcome.id);
@@ -1164,6 +1172,7 @@ export class OutlineRail {
         if (badge) {
           badge.dataset.lands = 'unread';
           outcome.title.append(element(this.doc, 'span', { className: 'sr-only', textContent: '. Return opens the first unread topic when available' }));
+          if (this.handles?.openUnreadWindow) unreadWindowTip(outcome.title);
         }
         if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
         // The light leads the name; its words stay on the line under it.

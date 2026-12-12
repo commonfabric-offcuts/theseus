@@ -1,4 +1,4 @@
-import { WorkspacePages, routeHref, paintUnread, reread, PAGE, landsOnUnread, topicTarget, UNREAD_TIP, UNREAD_LOOKUP_ERROR } from './topic-navigation.mjs';
+import { WorkspacePages, routeHref, paintUnread, reread, PAGE, landsOnUnread, unreadWindowGesture, unreadWindowTip, topicTarget, UNREAD_TIP, UNREAD_LOOKUP_ERROR } from './topic-navigation.mjs';
 import { paintRowLight } from './outcome-light.mjs';
 import { BRING_BACK, BRING_BACK_BUSY, BRING_BACK_TITLE, bringBackName, endedRowWords, wordButton } from './outcome-end.mjs';
 
@@ -8,8 +8,8 @@ export class OutcomeRail {
   // agrees, and null when they could not be read, so it shows no stale rows.
   // reader and bringBack(item): on the Outcomes home, the owner of an archived or completed outcome brings it back from
   // its row under "Archived (N)" (item 404); bringBack resolves once Core has taken it, or throws its words.
-  constructor({instanceId,current,host,more,retry,message,empty,read,open,denied,pageMax=PAGE,peek=null,painted=()=>{},reader=null,bringBack=null,readUnread=null,navigationCurrent=()=>()=>true}) {
-    Object.assign(this,{current,host,more,retry,message,empty,open,isDenied:denied,pageMax,peek,painted,reader,bringBack,readUnread,navigationCurrent});
+  constructor({instanceId,current,host,more,retry,message,empty,read,open,denied,pageMax=PAGE,peek=null,painted=()=>{},reader=null,bringBack=null,readUnread=null,openUnreadWindow=null,navigationCurrent=()=>()=>true}) {
+    Object.assign(this,{current,host,more,retry,message,empty,open,isDenied:denied,pageMax,peek,painted,reader,bringBack,readUnread,openUnreadWindow,navigationCurrent});
     this.unreadChoice=0;
     // Reached outcomes fold into one "Reached (N)" line at the end of the list, which opens them (D42); archived and
     // completed ones into one "Archived (N)" line directly above it (item 404).
@@ -96,13 +96,15 @@ export class OutcomeRail {
       if(!link){
         link=document.createElement('a');link.className='nav-item';link.dataset.workspaceId=item.id;
         link.onclick=event=>{
-          if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+          const opener=this.openUnreadWindow&&unreadWindowGesture(event)?link:null;
+          if(!opener&&(event.type==='keydown'||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey))return;
           event.preventDefault();
           const loaded=this.pages.loaded.get(item.id)??item;
           const choice=++this.unreadChoice;
-          if(this.readUnread&&landsOnUnread(event.target,event))return this.openUnread(loaded,choice);
+          if(this.readUnread&&(opener||landsOnUnread(event.target,event)))return this.openUnread(loaded,choice,opener);
           return this.open(this.target(loaded),loaded.title||item.id);
         };
+        if(this.openUnreadWindow)link.onkeydown=link.onclick;
         link.append(document.createElement('span'),document.createElement('small'));
       }
       link.href=routeHref(this.target(item));
@@ -116,6 +118,7 @@ export class OutcomeRail {
         badge.dataset.lands='unread';badge.title=UNREAD_TIP;
         const keys=document.createElement('span');keys.className='sr-only';
         keys.textContent='. Return opens the oldest unread message';link.children[0].append(keys);
+        if(this.openUnreadWindow)unreadWindowTip(link.children[0]);
       }
       if(item.id===this.current)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
       if(this.host.children[index]!==link)this.host.insertBefore(link,this.host.children[index]??null);
@@ -128,7 +131,7 @@ export class OutcomeRail {
     this.empty.hidden=this.denied||!this.pages.started||items.length>0;
     this.peek?.refresh();
   }
-  async openUnread(item,choice) {
+  async openUnread(item,choice,opener=null) {
     const navigationCurrent=this.navigationCurrent();
     const current=()=>choice===this.unreadChoice&&navigationCurrent();
     if(this.message.textContent===UNREAD_LOOKUP_ERROR)this.message.hidden=true;
@@ -139,7 +142,10 @@ export class OutcomeRail {
       return;
     }
     if(!current())return;
-    if(topic)return this.open(topicTarget(topic.id,null,'unread'),topic.title);
+    if(topic){
+      const ordinary=()=>this.open(topicTarget(topic.id,null,'unread'),topic.title);
+      return opener&&this.openUnreadWindow(topic.id,topic.title,opener,ordinary,item.unread,current)||ordinary();
+    }
     return this.open(this.target(item),item.title||item.id);
   }
   // As TopicRail.load: a More shares a running read, a reload runs once more

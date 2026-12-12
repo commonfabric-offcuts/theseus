@@ -147,7 +147,7 @@ export class MessageWindows {
   }
 
   save() {
-    if (this.disposed || this.restoring) return;
+    if (!this.topicId || this.disposed || this.restoring) return;
     const all = this.stored(), recent = Date.now() - LIFETIME;
     const saved = Object.fromEntries(Object.entries(all).filter(([, records]) =>
       Array.isArray(records) && records.some(record => record?.seen > recent))
@@ -168,6 +168,7 @@ export class MessageWindows {
   }
 
   savedWindows() {
+    if (!this.topicId) return [];
     const saved = this.stored()[this.topicId], recent = Date.now() - LIFETIME;
     return Array.isArray(saved) ? saved.slice(0, LIMIT).filter(record =>
       record && typeof record.id === 'string' && record.seen > recent &&
@@ -466,8 +467,9 @@ export class MessageWindows {
     return true;
   }
 
-  openRemote(topicId, rootId, { opener = null, rect = null, fromPanel = null, point = null, sourceId = null } = {}) {
-    if (!this.createCross || !this.current() || !this.desktop.matches || topicId === this.topicId || !rootId) return false;
+  openRemote(topicId, rootId, { opener = null, rect = null, fromPanel = null, point = null, sourceId = null, allowLocal = false } = {}) {
+    if (!this.createCross || !this.current() || !this.desktop.matches || !rootId ||
+        topicId === this.topicId && !allowLocal) return false;
     if (this.raiseRemote(topicId, rootId)) return true;
     if (!this.canOpen()) return true;
     const occupied = new Set([...this.windows.values()].map(index => index.remote?.slot));
@@ -482,6 +484,7 @@ export class MessageWindows {
     delete index.panel.dataset.windowMessage;
     index.panel.dataset.crossTopicWindow = topicId;
     index.panel.dataset.windowDossier = rootId;
+    index.panel.toggleAttribute('data-standalone-message-window', !this.topicId);
     index.byline.textContent = 'Dossier';
     index.preview.textContent = '· Opening…';
     this.add(index);
