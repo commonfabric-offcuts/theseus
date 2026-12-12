@@ -113,9 +113,9 @@ html:has(#messages:not([hidden])){overflow-anchor:none}
   left:var(--arrival-above-left)!important;transform:translateX(-50%);z-index:61
 }
 #main[data-arrivals-merged]>.new-above{display:none}
-#main[style*="--arrival-tail"]::after{content:"";display:block;height:var(--arrival-tail)}
+#main[style*="--arrival-tail"]::after{height:calc(var(--line-room,0px) + var(--arrival-tail))}
 #main[style*="--arrival-room"]:not(:has(.composer-home:not([open]) #inline-composer:not([hidden])))::after{
-  content:"";display:block;height:calc(var(--arrival-room) + var(--arrival-tail,0px))
+  height:calc(var(--line-room,0px) + var(--arrival-room) + var(--arrival-tail,0px))
 }
 
 @media(pointer:coarse){.new-below{min-height:44px}}

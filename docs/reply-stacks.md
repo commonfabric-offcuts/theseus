@@ -326,11 +326,12 @@ card, that card stays unread until it is uncovered.
 
 Positions, sizes and folds are local to this device, reader and topic. A
 topic keeps up to six windows, restored after the opening and composer are
-ready. Each pop or restore can fetch one bounded dossier page at background
-priority. Earlier replies continues that history on request. If the initial
-feed lacks a saved window's original reply, its restore reads that card by
-name, and Earlier replies can load the thread. Open windows pin the records
-they show in the topic cache. Windows untouched for 30 days expire.
+ready. Independent dossier reads start together at background priority,
+and windows open in their saved order. Windows from the same dossier share
+the history read or one named batch for cards outside the opening. Earlier
+replies continues that history on request. Restoring and open windows pin
+the records they need in the topic cache. Windows untouched for 30 days
+expire.
 
 ## Exchanges within a dossier
 

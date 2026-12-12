@@ -95,9 +95,10 @@ export function paintTopicHeader({ title, subtitle, pencil }, topic, reader, { s
   watchAnswerFeedback(subtitle, () => {
     const projected = topicWaitFeedback(doc, topic, reader, revisionOfAsk, dossierForAsk);
     const asks = projected.asks ?? [];
-    if (shown && shown.length === asks.length && shown.every((ask, index) => ask === asks[index])) return;
-    shown = asks;
-    paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
+    if (!shown || shown.length !== asks.length || !shown.every((ask, index) => ask === asks[index])) {
+      shown = asks;
+      paintSubtitle(subtitle, projected, reader, doc, settings ? done : null, question, nameOf);
+    }
     paintBar?.(projected, Boolean(settings && done));
   });
   if (pencil) pencil.hidden = !renamable || title.hidden;

@@ -498,7 +498,8 @@ class Reactions:
             "body": body, "attachments": [], "quotes": [], "addressees": [message["author_id"]],
             "reply_to": message["id"], "intent": "tell"}, decision_reply=True)
         self._record_answer_receipt(db, actor, message, 'answer', current + 1, answer, said['message_id'])
-        return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"], changed=True), affected + [
+        return self._read_by(dict(result, answer_revision=current + 1, reaction_version=version, reply_id=said["message_id"],
+                                  reply_commit_seq=self._commit_seq(db) + 1, changed=True), affected + [
             {"kind": "reaction", "id": message["id"], "version": version}], message, cleared)
 
     def _reactions_of(self, db, actor, ids):

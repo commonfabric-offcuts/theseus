@@ -2,6 +2,7 @@ import { closeOnOutsidePress } from './dismiss.mjs';
 import { waitTotal, waitWords } from './dossier-waits.mjs';
 import { glyph } from './glyphs.mjs';
 import { arrange } from './topic-navigation.mjs';
+import { activeAskFor } from './topic-state.mjs';
 
 const GAP = 6;
 const count = (waiting, id) => waiting[id]?.count ?? 0;
@@ -125,7 +126,6 @@ export class TopicHeaderBar {
     this.feedTab.prepend(glyph('feed', this.doc, 16));
     this.feedTab.setAttribute('role', 'tab');
     this.feedTab.setAttribute('aria-controls', 'messages');
-    this.agentCount = this.make('span', 'topic-header-agent-count');
     this.tabs.append(this.feedTab);
 
     this.actions = this.make('div', 'topic-header-actions');
@@ -289,7 +289,6 @@ export class TopicHeaderBar {
         this.people.append(this.probe);
         this.tabs.append(this.team);
         this.team.classList.add('topic-header-tab');
-        this.team.append(this.agentCount);
       }
       this.team.setAttribute('role', 'tab');
       this.setAgents(this.selected);
@@ -304,7 +303,6 @@ export class TopicHeaderBar {
       if (this.tray.parentNode !== this.bar) this.bar.append(this.tray);
       this.team.classList.remove('topic-header-tab');
       this.people.append(this.team);
-      this.agentCount.remove();
       this.team.removeAttribute('role');
       this.team.removeAttribute('aria-selected');
       this.team.removeAttribute('tabindex');
@@ -392,7 +390,7 @@ export class TopicHeaderBar {
     return this.jump(target);
   }
 
-  paintTopic(topic, canDone, attention) {
+  paintTopic(topic, canDone, attention, waiting = waitTotal(topic.wait_counts)) {
     this.topic = topic;
     if (!this.active) return;
     if (this.title.title !== topic.title) this.title.title = topic.title;
@@ -404,14 +402,13 @@ export class TopicHeaderBar {
     if (attention?.first_ask_id !== undefined) {
       this.askTarget = attention.first_ask_id;
     } else if (topic.asks?.length) {
-      const ownAsks = topic.asks.filter(ask => ask.actor_id === this.reader && ask.message_id && !ask.withheld);
+      const ownAsks = topic.asks.filter(ask => activeAskFor(ask, this.reader));
       this.askTarget = ownAsks.sort((a, b) => a.since_ms - b.since_ms)[0]?.message_id;
     } else {
       this.askTarget = undefined;
     }
     const waitingByAuthor = attention?.waiting_by_author;
     this.coverWaits = waitingByAuthor ? Object.values(waitingByAuthor).map(wait => wait.first_message_id).filter(Boolean) : [];
-    const waiting = waitTotal(topic.wait_counts);
     const waitHidden = !waiting;
     const waitingText = String(waiting);
     const waitWordsText = `${waitingText} for you`;
@@ -424,7 +421,7 @@ export class TopicHeaderBar {
     if (!waitHidden) {
       if (this.waitCount.textContent !== waitingText) this.waitCount.textContent = waitingText;
       if (this.wait.getAttribute('aria-label') !== waitWordsText) this.wait.setAttribute('aria-label', waitWordsText);
-      const waitTitle = waitWords(topic.wait_counts);
+      const waitTitle = waiting === waitTotal(topic.wait_counts) ? waitWords(topic.wait_counts) : waitWordsText;
       if (this.wait.title !== waitTitle) this.wait.title = waitTitle;
     }
     if (this.review.hidden !== reviewHidden) this.review.hidden = reviewHidden;
@@ -501,12 +498,6 @@ export class TopicHeaderBar {
       }
     }
     this.attention = attention;
-    let agents = 0;
-    for (let index = 0; index < people.length; index++) {
-      if (people[index].kind === 'agent') agents++;
-    }
-    const nextCount = String(agents);
-    if (this.agentCount.textContent !== nextCount) this.agentCount.textContent = nextCount;
     const pinned = !this.phone && this.bar.hasAttribute('data-pinned');
     if (!this.hasLaidOut && this.observedWidth === null && !this.bar.hidden && !pinned) {
       this.needsLayout = true;
