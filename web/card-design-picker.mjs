@@ -163,11 +163,17 @@ export class CardDesignPicker {
       this.editor = editor;
       this.cycle = editor?.clientCycleId;
       this.imageReads.clear();
-      this.state = (editor && this.recoveredDesign(editor)) ?? { index: 0, loudness: item.design?.loudness ?? 1,
-        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now() };
+      this.state = { index: 0, loudness: item.design?.loudness ?? 1,
+        steer: null, lockFamily: false, lockPalette: false, choices: null, writtenAt: item.sent_ms ?? Date.now(),
+        ...(editor && this.recoveredDesign(editor)) };
     }
     // The empty inline composer is present before someone starts writing in the sheet.
-    if (current.hasWriting) this.state.startedInline ??= current.inline;
+    if (current.hasWriting) {
+      this.state.startedInline ??= current.inline;
+    } else if (this.state.startedInline !== undefined) {
+      delete this.state.startedInline;
+      this.rememberDesign();
+    }
     const subject = [isNewsDraft(item.body), item.attachments.length > 0].join(':');
     if (!this.state.customized && this.state.subject !== subject) this.state.choices = null;
     this.state.subject = subject;
@@ -233,6 +239,7 @@ export class CardDesignPicker {
         dropCardImages(this.plain);
         this.plain.replaceChildren();
       }
+      if (this.current?.hasWriting) this.rememberDesign();
       return;
     }
     dropCardImages(this.plain);
@@ -293,13 +300,13 @@ export class CardDesignPicker {
       const saved = JSON.parse(this.local?.getItem('theseus-design-draft:' + editor.key) ?? 'null');
       if (saved?.id !== editor.draft.id || saved?.generation !== editor.draft.generation) return null;
       const { choices, index, loudness, steer, lockFamily, lockPalette, subject, customized, toggled, startedInline } = saved.state;
+      const placement = { startedInline: typeof startedInline === 'boolean' ? startedInline : undefined };
       if (!Array.isArray(choices) || !choices.length || choices.length > 6 ||
           !choices.every(isCardDesign) || !Number.isInteger(index) || !choices[index] ||
-          ![0, 1, 2].includes(loudness)) return null;
+          ![0, 1, 2].includes(loudness)) return placement;
       return { choices, index, loudness, steer: DESIGN_STEERS.some(option => option.id === steer) ? steer : null,
         lockFamily: lockFamily === true, lockPalette: lockPalette === true, writtenAt: Date.now(),
-        subject, customized: customized === true, toggled: toggled === true,
-        startedInline: typeof startedInline === 'boolean' ? startedInline : undefined };
+        subject, customized: customized === true, toggled: toggled === true, ...placement };
     } catch { return null; }
   }
 

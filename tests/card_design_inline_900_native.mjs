@@ -23,7 +23,7 @@ const kind = (request, command) => request.method() === 'POST' && request.url().
   request.postDataJSON()?.kind === command;
 
 try {
-  const { origin } = await control({ method: 'ready' });
+  const { origin, agent } = await control({ method: 'ready' });
   for (const [width, engine] of [[1280, chromium], [390, webkit]]) {
     const phone = width === 390;
     const topic = 'inline-design-' + width;
@@ -70,6 +70,7 @@ try {
         return { design: prepared.postDataJSON().args.design, messageId: receipt.result.message_id };
       };
       const designPressed = () => button.getAttribute('aria-pressed');
+      const emptyField = () => page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
       const plainBody = 'This was written inline as a plain draft.';
       await field.fill(plainBody);
       assert.equal(await designPressed(), 'false');
@@ -81,7 +82,7 @@ try {
       await openSheet();
       assert.equal((await sendDraft()).design ?? null, null, `${width}: the sheet sends the moved draft without a design`);
       await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
-      await page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+      await emptyField();
 
       const cardAbove = page.locator(`#messages .message-card[data-id="${previous.result.message_id}"]`);
       const body = 'The delegates agreed on a new schedule.\n\nThe next session is on Friday.';
@@ -141,11 +142,11 @@ try {
       const sent = page.locator(`#messages .message-card[data-id="${designed.messageId}"] .designed-card`);
       await sent.waitFor();
       assert.deepEqual(await appearance(sent), selected);
-      await page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+      await emptyField();
       await field.fill('A new plain inline draft.');
       assert.equal(await designPressed(), 'false');
       assert.equal((await sendDraft()).design ?? null, null);
-      await page.waitForFunction(() => document.querySelector('#inline-writing-body').value === '');
+      await emptyField();
 
       await openSheet();
       await field.fill('A new draft begun in the sheet.');
@@ -156,8 +157,57 @@ try {
       assert.equal(await designPressed(), 'true');
       await preview.waitFor();
       assert.deepEqual((await sendDraft()).design, sheetDefault);
+      await emptyField();
+
+      await field.fill('An abandoned inline opening.');
+      await field.fill('');
+      await openSheet();
+      await field.fill('These new words started in the sheet.');
+      const designAfterClearing = Boolean((await sendDraft()).design);
+      await page.locator('#new-message-sheet[open]').waitFor({ state: 'hidden' });
+
+      if (!phone) {
+        const recovery = topic + '-recovery';
+        await control({ method: 'navigation_topics', topics: [{ id: recovery, title: 'Resume a plain sheet draft' }] });
+        const opening = await control({ method: 'agent_message', topic_id: recovery, operation_id: recovery + '-opening',
+          sender: agent, join: true, member: true, source: 'topic', whole_topic: true,
+          body: 'Here is a separate topic for draft recovery.',
+          post_args: { divergence_reason: 'Start an isolated recovery fixture.' } });
+        assert.equal(opening.status, 'committed', JSON.stringify(opening));
+        await page.goto(origin + '/?topic=' + recovery);
+        await page.locator('body[data-ready=true]').waitFor();
+        await page.evaluate(agent => {
+          const key = 'theseus-design-preference:' + JSON.stringify(['ux-http-fixture', 'fixture-person', agent]);
+          localStorage.setItem(key, 'false');
+        }, agent);
+        const changeRecipient = async () => {
+          await composer.locator('#inline-who-chip').click();
+          await composer.locator(`#inline-recipient-chips button[data-name="${agent}"]`).click();
+          const done = composer.locator('#inline-who-done');
+          if (await done.isVisible()) await done.click();
+        };
+        await openSheet();
+        await changeRecipient();
+        const savedBody = 'Keep these words when the page reloads.';
+        await field.fill(savedBody);
+        assert.equal(await designPressed(), 'false', 'the named recipient has Design off');
+        await composer.locator('#inline-save-state[data-save="saved"]').waitFor();
+        await putBack();
+        await page.reload();
+        await page.locator('body[data-ready=true]').waitFor();
+        await page.waitForFunction(words => document.querySelector('#inline-writing-body').value === words, savedBody);
+        await openSheet();
+        assert.equal(await designPressed(), 'false', 'the restored draft still uses its named preference');
+        await changeRecipient();
+        const designAfterRemovingRecipient = Boolean((await sendDraft()).design);
+        assert.deepEqual({ designAfterClearing, designAfterRemovingRecipient },
+          { designAfterClearing: true, designAfterRemovingRecipient: true });
+        console.log('PASS 1280: the restored plain sheet draft follows the default after removing its recipient');
+      } else {
+        assert.ok(designAfterClearing, 'starting in the sheet after clearing the feed uses its sheet default');
+      }
       assert.deepEqual(faults, []);
-      console.log(`PASS ${width}: plain and designed drafts keep their state and send across both placements`);
+      console.log(`PASS ${width}: drafts keep their Design state when moved and can start fresh after clearing`);
     } finally {
       await browser.close();
     }
