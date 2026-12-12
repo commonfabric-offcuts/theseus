@@ -728,6 +728,51 @@ class Carry(Seat):
 
     def setUp(self):
         super().setUp()
+        self.gh_dir = self.root / 'gh-bin'
+        self.gh_dir.mkdir()
+        self.gh_state = self.root / 'gh-runs.json'
+        self.gh_state.write_text(json.dumps({'runs': [], 'calls': [], 'fail_cancel': {}}))
+        gh = self.gh_dir / 'gh'
+        gh.write_text(
+            f"#!{sys.executable} -I\n"
+            "import json, re, sys, urllib.parse\n"
+            "from pathlib import Path\n"
+            f"state_path = Path({str(self.gh_state)!r})\n"
+            "state = json.loads(state_path.read_text())\n"
+            "args = sys.argv[1:]\n"
+            "if len(args) != 4 or args[0] != 'api' or args[1] != '-X':\n"
+            "    sys.exit(91)\n"
+            "method, target = args[2], args[3]\n"
+            "state['calls'].append([method, target])\n"
+            "parsed = urllib.parse.urlsplit(target)\n"
+            "if method == 'GET' and parsed.path == 'repos/o/r/actions/workflows/checks.yml/runs':\n"
+            "    query = urllib.parse.parse_qs(parsed.query)\n"
+            "    sha = (query.get('head_sha') or [None])[0]\n"
+            "    event = (query.get('event') or [None])[0]\n"
+            "    runs = [r for r in state['runs']\n"
+            "            if (not sha or r.get('head_sha') == sha) and (not event or r.get('event') == event)]\n"
+            "    state_path.write_text(json.dumps(state))\n"
+            "    print(json.dumps({'total_count': len(runs), 'workflow_runs': runs}))\n"
+            "    sys.exit(0)\n"
+            "match = re.fullmatch(r'repos/o/r/actions/runs/([1-9][0-9]*)/cancel', parsed.path)\n"
+            "if method == 'POST' and match:\n"
+            "    run_id = match.group(1)\n"
+            "    failure = (state.get('fail_cancel') or {}).get(run_id)\n"
+            "    if failure:\n"
+            "        state_path.write_text(json.dumps(state))\n"
+            "        sys.stderr.write(failure.get('stderr', 'cancel failed\\n'))\n"
+            "        sys.exit(int(failure.get('code', 1)))\n"
+            "    for row in state['runs']:\n"
+            "        if str(row.get('id')) == run_id:\n"
+            "            row['status'] = 'completed'\n"
+            "            row['conclusion'] = 'cancelled'\n"
+            "    state_path.write_text(json.dumps(state))\n"
+            "    print('{}')\n"
+            "    sys.exit(0)\n"
+            "state_path.write_text(json.dumps(state))\n"
+            "sys.exit(92)\n"
+        )
+        gh.chmod(0o700)
         remote, work = self.root / 'remote.git', self.root / 'work'
         subprocess.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
         subprocess.run(['git', 'init', '-q', str(work)], check=True)
@@ -750,6 +795,11 @@ class Carry(Seat):
         spec.update({'piece': 'p', 'topic': 't', 'release': 9, 'title': 'x', 'review': 'r',
                      'approved_head': self.head, 'review_head': self.head})
         (self.landing / 'SPEC.json').write_text(json.dumps(spec))
+
+    def write_config(self):
+        super().write_config()
+        if hasattr(self, 'gh_dir'):
+            self.env['PATH'] = str(self.gh_dir) + os.pathsep + self.env['PATH']
 
     def test_a_refused_preflight_after_the_carry_is_the_carrys_exit(self):
         out = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
@@ -1026,6 +1076,348 @@ class Carry(Seat):
             evidence.write_text(json.dumps(packet))
             with self.assertRaisesRegex(Refused, 'saved group comparison no longer matches'):
                 check_approved_tree(repo, folder, group, rows, group['source'], None, None)
+
+    def stub_ordinary_preflight(self):
+        (self.kit / 'land.py').write_text("print('PREFLIGHT OK')\n")
+        (self.kit / 'compare_ordinary.py').write_text("print('no new node failure')\n")
+
+    def test_ordinary_carries_mark_skip_ci_across_clean_archive_and_resolved_paths_and_preserve_reused_shas(self):
+        self.stub_ordinary_preflight()
+        path = self.landing / 'SPEC.json'
+        self.env.update(GIT_AUTHOR_DATE='2026-12-01T12:00:00Z', GIT_COMMITTER_DATE='2026-12-01T12:00:00Z')
+        clean = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        saved_clean = json.loads(path.read_text())
+        wt = Path(saved_clean['wt'])
+        self.assertIn('[skip ci]', git(wt, 'log', '-1', '--format=%B', saved_clean['source']))
+
+        self.env.update(GIT_AUTHOR_DATE='2026-12-01T13:00:00Z', GIT_COMMITTER_DATE='2026-12-01T13:00:00Z')
+        reused = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'piece-carry')
+        self.assertEqual(reused.returncode, 0, reused.stdout + reused.stderr)
+        self.assertIn('Reusing carry ' + saved_clean['source'], reused.stdout)
+        self.assertEqual(json.loads(path.read_text())['source'], saved_clean['source'])
+
+        # A previously reviewed carry commit without [skip ci] keeps its exact reviewed SHA on reuse.
+        git(wt, 'checkout', '-q', '--detach', self.head)
+        git(wt, 'merge', '-q', '--no-edit', '-m', 'Reviewed carry without skip marker', self.live)
+        reviewed_carry = git(wt, 'rev-parse', 'HEAD')
+        reviewed_tree = git(wt, 'rev-parse', 'HEAD^{tree}')
+        self.assertNotIn('[skip ci]', git(wt, 'log', '-1', '--format=%B', reviewed_carry))
+        spec = json.loads(path.read_text())
+        spec.update(source=reviewed_carry, carry=reviewed_carry, tree=reviewed_tree, base=self.live)
+        path.write_text(json.dumps(spec))
+        kept = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'reviewed-carry')
+        self.assertEqual(kept.returncode, 0, kept.stdout + kept.stderr)
+        self.assertIn('Reusing carry ' + reviewed_carry, kept.stdout)
+        self.assertEqual(json.loads(path.read_text())['source'], reviewed_carry)
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/reviewed-carry'), reviewed_carry)
+
+        # An approved head already descending from live keeps its exact reviewed SHA untouched.
+        work = self.root / 'work'
+        git(work, 'checkout', '-q', '-b', 'fast-piece', self.live)
+        (work / 'fast.txt').write_text('already on live\n')
+        git(work, 'add', 'fast.txt')
+        git(work, 'commit', '-q', '-m', 'Reviewed head already on live')
+        fast_head = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'fast-piece')
+        spec = json.loads(path.read_text())
+        for field in ('source', 'carry', 'tree', 'base'):
+            spec.pop(field, None)
+        spec.update(approved_head=fast_head, review_head=fast_head)
+        path.write_text(json.dumps(spec))
+        fast = self.run_kit('carry_ordinary.sh', '1300', fast_head, self.live, 'fast-carry')
+        self.assertEqual(fast.returncode, 0, fast.stdout + fast.stderr)
+        self.assertEqual(json.loads(path.read_text())['source'], fast_head)
+        self.assertEqual(git(self.root / 'remote.git', 'rev-parse', 'refs/heads/fast-carry'), fast_head)
+
+        # Startup-archive regeneration path includes [skip ci] and preserves its SHA on reuse.
+        path = self.archive_conflict()
+        archive_run = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        self.assertEqual(archive_run.returncode, 0, archive_run.stdout + archive_run.stderr)
+        archive_spec = json.loads(path.read_text())
+        self.assertIn('[skip ci]', git(Path(archive_spec['wt']), 'log', '-1', '--format=%B', archive_spec['source']))
+        archive_reused = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'archive-carry')
+        self.assertEqual(archive_reused.returncode, 0, archive_reused.stdout + archive_reused.stderr)
+        self.assertEqual(json.loads(path.read_text())['source'], archive_spec['source'])
+
+    def test_ordinary_conflict_resolution_carry_marks_skip_ci(self):
+        path = self.archive_conflict(source_conflict=True)
+        resolver = self.root / 'resolve_conflict.py'
+        resolver.write_text(
+            "import subprocess, sys\nfrom pathlib import Path\n"
+            "target = Path(sys.argv[1])\n"
+            "if target.as_posix() == 'web/app.mjs':\n"
+            "    target.write_text('resolved source\\n')\n"
+            "else:\n"
+            "    subprocess.run(['node', 'bundle.mjs'], cwd='tools/web-bundle', check=True)\n"
+        )
+        self.env['RESOLVER'] = str(resolver)
+        resolved = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'resolved-carry')
+        del self.env['RESOLVER']
+        self.assertEqual(resolved.returncode, 0, resolved.stdout + resolved.stderr)
+        resolved_spec = json.loads(path.read_text())
+        self.assertIn('[skip ci]', git(Path(resolved_spec['wt']), 'log', '-1', '--format=%B', resolved_spec['source']))
+
+    def test_judged_carry_and_release_branch_keep_full_checks(self):
+        workflow = (ROOT / '.github' / 'workflows' / 'checks.yml').read_text()
+        self.assertIn('\n  pull_request:\n', workflow)
+        self.assertIn("- 'release/**'", workflow)
+        self.stub_ordinary_preflight()
+        path = self.landing / 'SPEC.json'
+        spec = json.loads(path.read_text())
+        spec['kind'] = 'judged-first'
+        path.write_text(json.dumps(spec))
+        clean = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'judged-carry', '--prepare-only')
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        judged_clean = json.loads(path.read_text())['source']
+        wt = Path(json.loads(path.read_text())['wt'])
+        self.assertNotIn('[skip ci]', git(wt, 'log', '-1', '--format=%B', judged_clean))
+
+        path = self.archive_conflict(source_conflict=True)
+        spec = json.loads(path.read_text())
+        spec['kind'] = 'judged-first'
+        for field in ('source', 'carry', 'tree', 'base'):
+            spec.pop(field, None)
+        path.write_text(json.dumps(spec))
+        resolver = self.root / 'resolve_judged.py'
+        resolver.write_text(
+            "import subprocess, sys\nfrom pathlib import Path\n"
+            "target = Path(sys.argv[1])\n"
+            "if target.as_posix() == 'web/app.mjs':\n"
+            "    target.write_text('resolved judged\\n')\n"
+            "else:\n"
+            "    subprocess.run(['node', 'bundle.mjs'], cwd='tools/web-bundle', check=True)\n"
+        )
+        self.env['RESOLVER'] = str(resolver)
+        resolved = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'judged-resolved', '--prepare-only')
+        del self.env['RESOLVER']
+        self.assertEqual(resolved.returncode, 0, resolved.stdout + resolved.stderr)
+        judged_resolved = json.loads(path.read_text())['source']
+        self.assertNotIn('[skip ci]', git(Path(json.loads(path.read_text())['wt']), 'log', '-1', '--format=%B', judged_resolved))
+
+    def test_replacing_an_ordinary_carry_cancels_only_unconsumed_pull_request_checks_runs(self):
+        self.stub_ordinary_preflight()
+        path = self.landing / 'SPEC.json'
+        first = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'carry-after-1')
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        carry_1 = json.loads(path.read_text())['source']
+        self.assertEqual(json.loads(self.gh_state.read_text())['calls'], [])
+
+        # Sibling judged landing consuming run 106 prevents run 106 from being cancelled.
+        sibling = self.folder('1301')
+        sibling_spec = json.loads((sibling / 'SPEC.json').read_text())
+        sibling_spec.update(kind='judged-first', judgment={'producer_runs': [106], 'verdict_checks': [206], 'audit': 'm-a'})
+        (sibling / 'SPEC.json').write_text(json.dumps(sibling_spec))
+
+        self.gh_state.write_text(json.dumps({
+            'calls': [],
+            'fail_cancel': {'107': {'code': 1, 'stderr': 'gh: Cannot cancel a workflow run that is completed. (HTTP 409)\n'}},
+            'runs': [
+                {'id': 101, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 102, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'queued', 'conclusion': None},
+                {'id': 103, 'head_sha': carry_1, 'event': 'push', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 104, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'completed', 'conclusion': 'failure'},
+                {'id': 105, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/verdict.yml',
+                 'name': 'Verdict', 'status': 'in_progress', 'conclusion': None},
+                {'id': 106, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 107, 'head_sha': carry_1, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+            ],
+        }))
+
+        work = self.root / 'work'
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-2.txt').write_text('second live release\n')
+        git(work, 'add', 'live-2.txt')
+        git(work, 'commit', '-q', '-m', 'live 2')
+        live_2 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+
+        second = self.run_kit('carry_ordinary.sh', '1300', self.head, live_2, 'carry-after-2')
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        carry_2 = json.loads(path.read_text())['source']
+        self.assertNotEqual(carry_2, carry_1)
+        calls = json.loads(self.gh_state.read_text())['calls']
+        cancelled = [call[1] for call in calls if call[0] == 'POST']
+        self.assertEqual(cancelled, [
+            'repos/o/r/actions/runs/101/cancel',
+            'repos/o/r/actions/runs/102/cancel',
+            'repos/o/r/actions/runs/107/cancel',
+        ])
+
+        # If another landing folder still names carry_2, replacing carry_2 does not cancel its run.
+        shared = self.folder('1302')
+        shared_spec = json.loads((shared / 'SPEC.json').read_text())
+        shared_spec.update(source=carry_2, carry=carry_2, base=live_2)
+        (shared / 'SPEC.json').write_text(json.dumps(shared_spec))
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [{'id': 201, 'head_sha': carry_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                      'name': 'Checks', 'status': 'in_progress', 'conclusion': None}],
+        }))
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-3.txt').write_text('third live release\n')
+        git(work, 'add', 'live-3.txt')
+        git(work, 'commit', '-q', '-m', 'live 3')
+        live_3 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+        third = self.run_kit('carry_ordinary.sh', '1300', self.head, live_3, 'carry-after-3')
+        self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+        self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+
+        # Removing the sibling reference, a 2-parent carry commit that touched a guarded path is still never cancelled.
+        shutil.rmtree(shared)
+        git(work, 'checkout', '-q', '-b', 'guarded-piece', live_2)
+        (work / 'tools').mkdir(exist_ok=True)
+        (work / 'tools' / 'deploy.py').write_text('# guarded deploy tool\n')
+        git(work, 'add', 'tools/deploy.py')
+        git(work, 'commit', '-q', '-m', 'guarded change')
+        guarded_head = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'guarded-piece')
+        spec = json.loads(path.read_text())
+        for field in ('source', 'carry', 'tree', 'base'):
+            spec.pop(field, None)
+        spec.update(approved_head=guarded_head, review_head=guarded_head)
+        path.write_text(json.dumps(spec))
+        fourth = self.run_kit('carry_ordinary.sh', '1300', guarded_head, live_3, 'guarded-after-3')
+        self.assertEqual(fourth.returncode, 0, fourth.stdout + fourth.stderr)
+        guarded_carry_3 = json.loads(path.read_text())['source']
+        self.assertNotEqual(guarded_carry_3, guarded_head)
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [{'id': 301, 'head_sha': guarded_carry_3, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                      'name': 'Checks', 'status': 'in_progress', 'conclusion': None}],
+        }))
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-4.txt').write_text('fourth live release\n')
+        git(work, 'add', 'live-4.txt')
+        git(work, 'commit', '-q', '-m', 'live 4')
+        live_4 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+        fifth = self.run_kit('carry_ordinary.sh', '1300', guarded_head, live_4, 'guarded-after-4')
+        self.assertEqual(fifth.returncode, 0, fifth.stdout + fifth.stderr)
+        self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+
+    def test_red_team_edge_cases_preserve_approved_head_remote_reviewed_carry_and_failed_merge_body(self):
+        self.stub_ordinary_preflight()
+        path = self.landing / 'SPEC.json'
+        work = self.root / 'work'
+        clone = Path(self.settings['clone'])
+
+        # 1. Remote-only reviewed carry (not yet fetched into gitclone) is fetched and reused with its exact SHA.
+        git(work, 'checkout', '-q', '--detach', self.head)
+        git(work, 'merge', '-q', '--no-edit', '-m', 'Remote reviewed carry without skip marker', self.live)
+        remote_reviewed = git(work, 'rev-parse', 'HEAD')
+        remote_tree = git(work, 'rev-parse', 'HEAD^{tree}')
+        git(work, 'push', '-q', self.settings['remote'], f'{remote_reviewed}:refs/heads/remote-reviewed-br')
+        self.assertNotEqual(
+            subprocess.run(['git', '-C', str(clone), 'cat-file', '-e', f'{remote_reviewed}^{{commit}}'],
+                           capture_output=True).returncode, 0)
+        spec = json.loads(path.read_text())
+        spec.update(source=remote_reviewed, carry=remote_reviewed, tree=remote_tree, base=self.live)
+        path.write_text(json.dumps(spec))
+        reused_remote = self.run_kit('carry_ordinary.sh', '1300', self.head, self.live, 'remote-reviewed-br')
+        self.assertEqual(reused_remote.returncode, 0, reused_remote.stdout + reused_remote.stderr)
+        self.assertIn('Reusing carry ' + remote_reviewed, reused_remote.stdout)
+        self.assertEqual(json.loads(path.read_text())['source'], remote_reviewed)
+
+        # 2. Replacing an already-current ordinary approved_head never cancels an active run on approved_head itself.
+        git(work, 'checkout', '-q', '-b', 'ordinary-current', self.live)
+        (work / 'ordinary-current.txt').write_text('ordinary change\n')
+        git(work, 'add', 'ordinary-current.txt')
+        git(work, 'commit', '-q', '-m', 'Ordinary frozen head with deliberate run')
+        ordinary_head = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'ordinary-current')
+        spec = json.loads(path.read_text())
+        for field in ('source', 'carry', 'tree', 'base'):
+            spec.pop(field, None)
+        spec.update(approved_head=ordinary_head, review_head=ordinary_head)
+        path.write_text(json.dumps(spec))
+        on_live_1 = self.run_kit('carry_ordinary.sh', '1300', ordinary_head, self.live, 'ordinary-br-1')
+        self.assertEqual(on_live_1.returncode, 0, on_live_1.stdout + on_live_1.stderr)
+        self.assertEqual(json.loads(path.read_text())['source'], ordinary_head)
+
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-next.txt').write_text('next live\n')
+        git(work, 'add', 'live-next.txt')
+        git(work, 'commit', '-q', '-m', 'live next')
+        live_2 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [{'id': 401, 'head_sha': ordinary_head, 'event': 'pull_request',
+                      'path': '.github/workflows/checks.yml', 'name': 'Checks', 'status': 'in_progress',
+                      'conclusion': None}],
+        }))
+        on_live_2 = self.run_kit('carry_ordinary.sh', '1300', ordinary_head, live_2, 'ordinary-br-2')
+        self.assertEqual(on_live_2.returncode, 0, on_live_2.stdout + on_live_2.stderr)
+        carry_on_2 = json.loads(path.read_text())['source']
+        self.assertNotEqual(carry_on_2, ordinary_head)
+        self.assertEqual([c for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST'], [])
+
+        # 3. A refused MERGE-BODY.txt preserves SAVED in SPEC.json so rerunning after fixing cancels carry_on_2's run;
+        #    also verifies PENDING_OLD_CARRY alongside SAVED, malformed sibling JSON shielding, non-*-land folders,
+        #    and runs targeting a different base branch.
+        (self.landing / 'MERGE-BODY.txt').write_text('Wrong trailer\n\nPipeline: 9999\n')
+        git(work, 'checkout', '-q', 'live')
+        (work / 'live-third.txt').write_text('third live\n')
+        git(work, 'add', 'live-third.txt')
+        git(work, 'commit', '-q', '-m', 'live third')
+        live_3 = git(work, 'rev-parse', 'HEAD')
+        git(work, 'push', '-q', self.settings['remote'], 'live')
+        refused_body = self.run_kit('carry_ordinary.sh', '1300', ordinary_head, live_3, 'ordinary-br-3')
+        self.assertEqual(refused_body.returncode, 3, refused_body.stdout + refused_body.stderr)
+        self.assertEqual(json.loads(path.read_text())['carry'], carry_on_2)
+
+        # Stage an extra superseded carry on ordinary_head + self.live in STARTUP-ARCHIVE-PENDING.json while SAVED is carry_on_2.
+        wt = Path(json.loads(path.read_text())['wt'])
+        staged_old_carry = git(wt, 'commit-tree', f'{ordinary_head}^{{tree}}', '-p', ordinary_head, '-p', self.live,
+                               '-m', 'Staged carry')
+        pending_file = self.landing / 'STARTUP-ARCHIVE-PENDING.json'
+        pending_file.write_text(json.dumps({'branch': 'staged-br', 'receipt': {
+            'carry': staged_old_carry, 'base': self.live, 'approved_head': ordinary_head,
+        }}))
+
+        # Non-*-land folder with stringified run ID + malformed sibling JSON shielding run 405.
+        custom_dir = Path(self.settings['work']) / 'custom-judged-folder'
+        custom_dir.mkdir()
+        (custom_dir / 'JUDGED-PREFLIGHT.json').write_text(json.dumps({
+            'judgment': {'producer_runs': [{'id': '404'}]},
+        }))
+        corrupt_dir = Path(self.settings['work']) / '1399-land'
+        corrupt_dir.mkdir()
+        (corrupt_dir / 'SPEC.json').write_text('{bad json referencing run 405')
+
+        self.gh_state.write_text(json.dumps({
+            'calls': [], 'fail_cancel': {},
+            'runs': [
+                {'id': 402, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 403, 'head_sha': staged_old_carry, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'queued', 'conclusion': None},
+                {'id': 404, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 405, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None},
+                {'id': 406, 'head_sha': carry_on_2, 'event': 'pull_request', 'path': '.github/workflows/checks.yml',
+                 'name': 'Checks', 'status': 'in_progress', 'conclusion': None,
+                 'pull_requests': [{'base': {'ref': 'another-release-branch'}}]},
+            ],
+        }))
+        (self.landing / 'MERGE-BODY.txt').write_text('Fixed trailer\n\nPipeline: 1300\n')
+        recovered = self.run_kit('carry_ordinary.sh', '1300', ordinary_head, live_3, 'ordinary-br-3')
+        self.assertEqual(recovered.returncode, 0, recovered.stdout + recovered.stderr)
+        self.assertFalse(pending_file.exists())
+        cancelled = [c[1] for c in json.loads(self.gh_state.read_text())['calls'] if c[0] == 'POST']
+        self.assertEqual(cancelled, [
+            'repos/o/r/actions/runs/402/cancel',
+            'repos/o/r/actions/runs/403/cancel',
+        ])
 
 
 class Execution(Seat):

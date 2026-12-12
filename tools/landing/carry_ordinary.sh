@@ -35,22 +35,38 @@ cd "$CLONE" || exit 2
 github_fetch "$HEAD" || { echo "STOP: cannot fetch approved head $HEAD"; exit 2; }
 github_fetch "$RB" || { echo "STOP: cannot fetch release branch $RB"; exit 2; }
 [ "$(git rev-parse FETCH_HEAD)" = "$LIVE" ] || { echo "STOP: $RB is $(git rev-parse FETCH_HEAD | cut -c1-8), not $LIVE"; exit 2; }
+KIND=$(spec "$F" kind)
+CARRY_MESSAGE="Carry $ITEM onto live"
+[ "$KIND" = ordinary ] && CARRY_MESSAGE="$CARRY_MESSAGE [skip ci]"
 SAVED=$(spec "$F" carry 2>/dev/null)
+SAVED_BASE=$(spec "$F" base 2>/dev/null)
 SAVED_TREE=$(spec "$F" tree 2>/dev/null)
 REUSED=no
 STARTUP_RECEIPT=
 PENDING="$F/STARTUP-ARCHIVE-PENDING.json"
+PENDING_OLD_CARRY=
+PENDING_OLD_BASE=
+if [ -f "$PENDING" ]; then
+  PENDING_OLD_CARRY=$(/usr/bin/python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])).get("receipt") or {}; print(r.get("carry") or "")' "$PENDING" 2>/dev/null)
+  PENDING_OLD_BASE=$(/usr/bin/python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])).get("receipt") or {}; print(r.get("base") or "")' "$PENDING" 2>/dev/null)
+fi
+if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "${SAVED}^{commit}" 2>/dev/null; then
+  github_fetch "$SAVED" 2>/dev/null || github_fetch "$BR" 2>/dev/null || true
+fi
+if [[ "$PENDING_OLD_CARRY" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "${PENDING_OLD_CARRY}^{commit}" 2>/dev/null; then
+  github_fetch "$PENDING_OLD_CARRY" 2>/dev/null || true
+fi
 restore_carry() {
   [ -d "$W" ] || git worktree add -q --detach "$W" "$1"
   cd "$W" && [ -z "$(git status --porcelain)" ] && git checkout -q --detach "$1" ||
     { echo "STOP: cannot restore the verified carry $1 in $W"; exit 2; }
 }
 resume_archive() {
-  [ -f "$PENDING" ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ] || return 1
+  [ -f "$PENDING" ] && [ -z "${RESOLVER:-}" ] && [ "$KIND" = ordinary ] || return 1
   STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" resume "$HEAD" "$LIVE" "$PENDING" "$BR") || exit 3
   [ -n "$STARTUP_RECEIPT" ]
 }
-if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$(spec "$F" base 2>/dev/null)" = "$LIVE" ] &&
+if [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$SAVED_BASE" = "$LIVE" ] &&
    [ "$(spec "$F" source 2>/dev/null)" = "$SAVED" ] &&
    [ -n "$SAVED_TREE" ] && [ "$(git rev-parse --verify "${SAVED}^{tree}" 2>/dev/null)" = "$SAVED_TREE" ] &&
    { { [ "$SAVED" = "$HEAD" ] && git merge-base --is-ancestor "$LIVE" "$SAVED"; } ||
@@ -65,21 +81,21 @@ elif resume_archive; then
 else
   [ -d "$W" ] || git worktree add -q --detach "$W" "$HEAD"
   cd "$W" && git checkout -q --detach "$HEAD" && git reset -q --hard "$HEAD" || { echo "STOP: cannot check out $HEAD in $W"; exit 2; }
-  git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "Carry $ITEM onto live" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
+  git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" merge -q --no-edit -m "$CARRY_MESSAGE" "$LIVE" > "$F/carry-merge.out" 2>&1; MERGE=$?
   C=$(git diff --name-only --diff-filter=U --)
   [ "$MERGE" = 0 ] || [ -n "$C" ] || { echo "STOP: merging live into $HEAD failed with no conflict (git exit $MERGE); see $F/carry-merge.out"; exit 3; }
   if [ -n "$C" ]; then
-    if [ "$C" = web/startup-modules.json.gz ] && [ -z "${RESOLVER:-}" ] && [ "$(spec "$F" kind)" = ordinary ]; then
+    if [ "$C" = web/startup-modules.json.gz ] && [ -z "${RESOLVER:-}" ] && [ "$KIND" = ordinary ]; then
       STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" prepare "$HEAD" "$LIVE") ||
         { git merge --abort; exit 3; }
-      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" ||
+      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "$CARRY_MESSAGE" ||
         { echo "STOP: commit after archive regeneration failed"; git merge --abort; exit 3; }
       STARTUP_RECEIPT=$(/usr/bin/python3 -I "$K/startup_archive_carry.py" seal "$HEAD" "$LIVE" "$(git rev-parse HEAD)" "$STARTUP_RECEIPT" "$PENDING" "$BR") ||
         exit 3
       echo "Regenerated and checked the startup archive on $LIVE"
     elif [ -n "${RESOLVER:-}" ]; then
       for f in $C; do /usr/bin/python3 -I "$RESOLVER" "$f" || { echo "UNRESOLVED $f"; git merge --abort; exit 3; }; git add "$f"; done
-      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "Carry $ITEM onto live" || { echo "STOP: commit after resolution failed"; git merge --abort; exit 3; }
+      git -c user.name="$SEAT" -c user.email="$SEAT@theseus.local" commit -q -m "$CARRY_MESSAGE" || { echo "STOP: commit after resolution failed"; git merge --abort; exit 3; }
       echo "resolved: $(echo $C | tr '\n' ' ') with $RESOLVER"
     else
       echo "CONFLICT: $(echo $C | tr '\n' ' '); resolve with RESOLVER=<script> or by hand, then rerun"; git merge --abort; exit 3
@@ -87,6 +103,17 @@ else
   fi
 fi
 NEW=$(git rev-parse HEAD); echo "carry $NEW parents $(git log -1 --format=%p)"; git diff --stat "$LIVE" HEAD | tail -1
+# Check MERGE-BODY.txt before pushing so a refused trailer neither strands an unrecorded remote head nor overwrites SPEC.json.
+/usr/bin/python3 -I - "$F/SPEC.json" <<'PY' || { echo "NOT CARRIED: $ITEM's merge body refused above; SPEC.json and $BR are unchanged"; exit 3; }
+import json, os, subprocess, sys
+p = sys.argv[1]; d = json.load(open(p))
+body = os.path.join(os.path.dirname(p), 'MERGE-BODY.txt')
+want = 'Pipeline: ' + ', '.join(str(i) for i in d['items'])
+if os.path.exists(body):
+    parsed = subprocess.run(['git', 'interpret-trailers', '--parse', body], capture_output=True, text=True, check=True).stdout.strip()
+    if parsed.startswith('Pipeline:') and parsed != want:
+        print('STOP: MERGE-BODY.txt ends with', repr(parsed), 'but this landing is', want, '- correct the body before landing'); sys.exit(3)
+PY
 git push -q "$REMOTE" "${NEW}:refs/heads/$BR" > "$F/carry-push.out" 2>&1; PUSH=$?
 [ "$PUSH" = 0 ] || { /usr/bin/grep -vE "^remote:|^$" "$F/carry-push.out" | head -3; echo "STOP: the push of $NEW to $BR was refused (git exit $PUSH); SPEC.json is unchanged"; exit 4; }
 # land.py refuses unless SPEC files equals the number of paths the carry changes against live.
@@ -94,6 +121,20 @@ git push -q "$REMOTE" "${NEW}:refs/heads/$BR" > "$F/carry-push.out" 2>&1; PUSH=$
 import json, os, re, subprocess, sys
 from tempfile import NamedTemporaryFile
 p, src, tree, base, pr, files = sys.argv[1:7]; d = json.load(open(p))
+body = os.path.join(os.path.dirname(p), 'MERGE-BODY.txt')
+want = 'Pipeline: ' + ', '.join(str(i) for i in d['items'])
+body_notice = None
+body_text = None
+if not os.path.exists(body):
+    body_text = re.sub(r'^(@[a-z0-9-]+ )+', '', (d.get('review') or d['title']).strip()) + '\n\n' + want + '\n'
+    body_notice = ('MERGE-BODY.txt written from the review',)
+else:
+    parsed = subprocess.run(['git', 'interpret-trailers', '--parse', body], capture_output=True, text=True, check=True).stdout.strip()
+    if parsed.startswith('Pipeline:') and parsed != want:
+        print('STOP: MERGE-BODY.txt ends with', repr(parsed), 'but this landing is', want, '- correct the body before landing'); sys.exit(3)
+    elif parsed != want:
+        body_text = open(body).read().rstrip('\n') + '\n\n' + want + '\n'
+        body_notice = ('MERGE-BODY.txt: trailer set to', want)
 d.update({'source': src, 'tree': tree, 'base': base, 'carry': src, 'files': int(files)})
 reused, startup = sys.argv[7:9]
 if startup:
@@ -110,22 +151,23 @@ with NamedTemporaryFile(mode='w', dir=os.path.dirname(p), prefix='carry-spec-', 
     finally:
         if os.path.exists(draft.name):
             os.unlink(draft.name)
-print('SPEC:', 'source', src[:8], 'base', base[:8], 'release', d['release'], 'pr', d['pr'], 'piece', d['piece'])
-body = os.path.join(os.path.dirname(p), 'MERGE-BODY.txt')
-want = 'Pipeline: ' + ', '.join(str(i) for i in d['items'])
-if not os.path.exists(body):
-    open(body, 'w').write(re.sub(r'^(@[a-z0-9-]+ )+', '', (d.get('review') or d['title']).strip()) + '\n\n' + want + '\n')
-    print('MERGE-BODY.txt written from the review')
-else:
-    # land.py refuses a merge body whose last paragraph is not the Pipeline trailer for exactly these items.
-    parsed = subprocess.run(['git', 'interpret-trailers', '--parse', body], capture_output=True, text=True, check=True).stdout.strip()
-    if parsed.startswith('Pipeline:') and parsed != want:
-        print('STOP: MERGE-BODY.txt ends with', repr(parsed), 'but this landing is', want, '- correct the body before landing'); sys.exit(3)
-    elif parsed != want:
-        open(body, 'w').write(open(body).read().rstrip('\n') + '\n\n' + want + '\n'); print('MERGE-BODY.txt: trailer set to', want)
+print('SPEC:', 'source', src[:8], 'base', base[:8], 'release', d['release'], 'pr', d.get('pr'), 'piece', d['piece'])
+if body_text is not None:
+    open(body, 'w').write(body_text)
+    print(*body_notice)
 PY
 [ $? -eq 0 ] || { echo "NOT CARRIED: $ITEM's SPEC or merge body refused above; the carry $NEW is pushed to $BR"; exit 3; }
-[ -z "$STARTUP_RECEIPT" ] || rm -f "$PENDING"
+if [ -n "$STARTUP_RECEIPT" ] || { [ -f "$PENDING" ] && [ "$PENDING_OLD_BASE" != "$LIVE" ]; }; then
+  rm -f "$PENDING"
+fi
+if [ "$REUSED" != yes ] && [ "$KIND" = ordinary ]; then
+  REPLACED_CARRIES=()
+  [[ "$SAVED" =~ ^[0-9a-f]{40}$ ]] && [ "$SAVED" != "$NEW" ] && REPLACED_CARRIES+=("$SAVED:$SAVED_BASE")
+  [[ "$PENDING_OLD_CARRY" =~ ^[0-9a-f]{40}$ ]] && [ "$PENDING_OLD_CARRY" != "$NEW" ] &&
+    REPLACED_CARRIES+=("$PENDING_OLD_CARRY:$PENDING_OLD_BASE")
+  [ "${#REPLACED_CARRIES[@]}" -eq 0 ] ||
+    /usr/bin/python3 -I "$K/github_commands.py" --cancel-replaced-carry "$F" "$NEW" "$LIVE" "${REPLACED_CARRIES[@]}"
+fi
 echo "CARRIED $ITEM $(date '+%-I:%M %p'): $NEW on $BR"
 /usr/bin/python3 -I "$K/land.py" "$F" --preflight --record-landing-path > "$F/carry-preflight.out" 2>&1; PRE=$?
 /usr/bin/grep -E "^(PREFLIGHT OK|STOP|AssertionError|RUNNER POLICY)" "$F/carry-preflight.out" | head -3
