@@ -141,7 +141,9 @@ export class Editor {
   offerAddressees(names) { this.offered = [...names]; reoffer(this.draft, this.offered); }
   offerAddressing(names, intent) {
     this.offerAddressees(names);
-    this.offeredAddressing = { names: this.offered, intent };
+    const applied = holdsWriting(this.draft);
+    if (applied) this.edit({ addressees: names, intent, whisper: false });
+    this.offeredAddressing = { names: this.offered, intent, applied };
   }
   get addressingOffer() { return this.offeredAddressing?.names === this.offered ? this.offeredAddressing : null; }
   declineAddressee(name) { if (this.offered) this.offered = this.offered.filter(item => item !== name); }

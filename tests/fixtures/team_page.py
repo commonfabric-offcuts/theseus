@@ -918,6 +918,9 @@ def main():
                 elif request["method"] == "topic-visitor-sent":
                     body, names, topic = case.sql("SELECT body,addressees,topic_id FROM messages WHERE id=?", (request["message_id"],))[0]
                     answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
+                elif request["method"] == "topic-pill-prepared":
+                    snapshot = case.store.view("owner", "submission", {"submission_id": request["submission_id"]})
+                    answer = {field: snapshot.get(field) for field in ("addressees", "intent")}
                 elif request["method"] == "topic-visitor-membership":
                     revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
                     answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},

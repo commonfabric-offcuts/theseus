@@ -669,16 +669,14 @@ export class InlineComposer {
     // Preserve that choice and any other saved addressing in the shared draft.
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
         draft.intent != null || draft.whisper != null || this.names(editor).length) return true;
-    if (holdsWriting(draft)) {
-      editor.edit({ addressees, ...(intent && chosen(intent)) });
-      this.callbacks.edit(editor, this.presentation);
-    } else {
-      // Opening and closing an untouched sheet leaves no draft behind.
-      // The editor takes its offered names with the first writing.
-      if (intent) editor.offerAddressing(addressees, intent);
-      else editor.offerAddressees(addressees);
-      this.firstOfferEditor = editor;
-    }
+    const hasWriting = holdsWriting(draft);
+    // An untouched opening leaves no draft behind. The editor applies pill
+    // addressing to existing writing or takes it with the first words.
+    if (intent) editor.offerAddressing(addressees, intent);
+    else if (hasWriting) editor.edit({ addressees });
+    else editor.offerAddressees(addressees);
+    if (intent || !hasWriting) this.firstOfferEditor = editor;
+    if (hasWriting) this.callbacks.edit(editor, this.presentation);
     this.paintRecipients(); this.paintStatus(); this.paintChoice();
     return true;
   }

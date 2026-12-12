@@ -138,8 +138,49 @@ for (const phone of [false, true]) {
     await press(foldedDay.getByRole('button', { name: '‹ Agents', exact: true }));
     await more.and(page.locator(':focus')).waitFor();
 
+    await press(feed);
+    const inlineField = page.locator('#new-message-sheet:not([open]) #inline-writing-body');
+    await inlineField.fill('Some unaddressed writing');
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+    await reveal(human);
+    await press(human);
+    await who.filter({ hasText: /^Tell Lin ·/ }).waitFor();
+    assert.equal(await field.inputValue(), 'Some unaddressed writing');
+    await field.fill('');
+    await escape();
+    await reveal(pill);
+    await press(pill);
+    await field.fill('Could you check the notes?');
+    const prepares = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'submission.prepare');
+    const publishes = page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === 'message.send');
+    const [prepared] = await Promise.all([prepares, press(sheet.locator('#inline-send'))]);
+    const receipt = await prepared.json();
+    assert.equal(receipt.status, 'committed');
+    const snapshot = await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id });
+    assert.deepEqual(snapshot, { addressees: ['agent-a'], intent: 'ask' }, 'erasing earlier writing clears the pill’s automatic Tell');
+
+    const sent = await (await publishes).json();
+    assert.equal(sent.status, 'committed');
+    await page.locator(`#messages .message-card[data-id="${sent.result.message_id}"]`).waitFor();
+    await sheet.waitFor({ state: 'detached' });
+    await inlineField.fill('Writing with a deliberate choice');
+    await press(feed);
+    await reveal(human);
+    await press(human);
+    await press(who);
+    await press(choose('ask'));
+    await press(sheet.locator('#inline-who-done'));
+    await field.fill('');
+    await escape();
+    await reveal(pill);
+    await press(pill);
+    await who.filter({ hasText: /^Ask Lin ·/ }).waitFor();
+    await escape();
+
     assert.deepEqual(errors, []);
-    console.log(`PASS ${device}: Ask after erasing Tell, Escape and oldest question, More closes for Tell and agent page and regains focus`);
+    console.log(`PASS ${device}: prepared Ask to carbon, preserved a deliberate Ask to Lin, More and waiting badge`);
   } catch (error) {
     await page?.screenshot({ path: join(output, device + '-failure.png') }).catch(() => {});
     throw error;
