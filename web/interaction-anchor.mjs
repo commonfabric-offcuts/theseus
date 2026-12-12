@@ -4,6 +4,7 @@ import { typingField } from './writing-input.mjs';
 const CARD = '.message-card, .dossier-cover, .for-you-list-row';
 const REST_MS = 500;
 const reading = new WeakMap();
+const scrollRoom = new WeakMap();
 
 // Pointer events synthesized when the page scrolls keep their coordinates.
 // Only a real move restarts the clock or takes the keyboard's selection.
@@ -101,13 +102,49 @@ export function captureInteraction(target) {
   return { node, top: position(), position, current };
 }
 
+// A refresh can grow the list above the anchor and remove room below it.
+// Keep just enough padding to hold the anchor until the next refresh or scroll.
+function makeScrollRoom(port, side, amount, wantedEnd = null) {
+  const before = port.style.getPropertyValue(side), priority = port.style.getPropertyPriority(side);
+  const style = port.ownerDocument.defaultView.getComputedStyle(port);
+  const padding = parseFloat(style.getPropertyValue(side)) || 0;
+  const set = extra => port.style.setProperty(side, `${padding + Math.ceil(extra)}px`, priority);
+  set(amount);
+  if (wantedEnd !== null && port.scrollHeight - port.clientHeight < Math.floor(wantedEnd)) {
+    // scrollHeight is at least clientHeight, even when the rows fill only
+    // part of the port. Measure with enough room to expose the actual end.
+    const probe = amount + port.clientHeight;
+    set(probe);
+    set(probe + wantedEnd - (port.scrollHeight - port.clientHeight));
+  }
+  const value = port.style.getPropertyValue(side);
+  const release = () => {
+    if (port.style.getPropertyValue(side) === value) {
+      if (before) port.style.setProperty(side, before, priority);
+      else port.style.removeProperty(side);
+    }
+    port.removeEventListener('wheel', release);
+    port.removeEventListener('touchmove', release);
+    scrollRoom.delete(port);
+  };
+  scrollRoom.set(port, release);
+  port.addEventListener('wheel', release, { passive: true });
+  port.addEventListener('touchmove', release, { passive: true });
+}
+
 export function holdInteraction(port, target = interactionTarget(port)) {
   const place = captureInteraction(target);
   if (!place) return null;
   return () => {
     if (!port.contains(place.node) || !place.node.getClientRects().length) return false;
+    scrollRoom.get(port)?.();
     const delta = place.position() - place.top;
-    if (Math.abs(delta) >= 0.5) port.scrollTop += delta;
+    if (Math.abs(delta) < 0.5) return true;
+    const wanted = port.scrollTop + delta;
+    const end = Math.max(0, port.scrollHeight - port.clientHeight);
+    if (wanted < 0) makeScrollRoom(port, 'padding-top', -wanted);
+    else if (wanted > end) makeScrollRoom(port, 'padding-bottom', wanted - end, wanted);
+    port.scrollTop += place.position() - place.top;
     return true;
   };
 }
