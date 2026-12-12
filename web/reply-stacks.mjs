@@ -2165,6 +2165,8 @@ function arrivalRecord(stack, byId, level, { state, doc, arrivals }) {
   const ranges = selection && !selection.isCollapsed
     ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
   const held = item => {
+    // A folded visit keeps its new replies whole after reading and through later arrivals.
+    if (level === 'folded' && state.unreadKept.has(item.id)) return true;
     const entry = byId.get(item.id);
     return item.id === state.heldReply || state.writing.has(item.id) || state.on?.writingSource?.(item.id) || entry?.dataset.windowReference !== undefined ||
       item.yours?.note === true || item.acts?.starred === true;
@@ -2369,14 +2371,15 @@ function paintStack(section, stack, byId, context) {
     state.recordRows.add(stack.id);
     state.folded.add(stack.id);
   }
-  if (!state.only && record === null && level !== 'open') {
+  const retainNew = !state.only && !coverRecord && level !== 'open';
+  if (retainNew) {
     for (const item of stack.replies) {
       if (newInDossier(item)) state.unreadKept.add(item.id);
     }
   }
   const repliesLevel = replyLevel(state, stack, level, record);
   const newReply = item => state.unreadKept.has(item.id);
-  const wholeNew = item => record === null && !state.only && repliesLevel === 'folded' && newReply(item);
+  const wholeNew = item => retainNew && repliesLevel === 'folded' && newReply(item);
   p.toggle.dataset.state = level;
   Object.assign(section.dataset, { coordination: coordination ? 'agents' : '', compact: String(record === null && !separate && !whole && coordination && repliesLevel === 'head' && state.renaming !== stack.id && !stack.replies.some(item => item.yours?.note === true || state.writing.has(item.id))) });
   p.toggle.setAttribute('aria-expanded', String(record === null && drawnOpen));

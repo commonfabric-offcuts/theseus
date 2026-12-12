@@ -37,7 +37,7 @@ try {
       assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     }
 
-    const star = await control({ method: 'stack_act', sender: actor, kind: 'message.star', message_id: ids[10],
+    const star = await control({ method: 'stack_act', sender: actor, kind: 'message.star', message_id: ids[11],
       args: { starred: true }, operation_id: `${topic}-star` });
     assert.equal(star.status, 'committed', JSON.stringify(star));
 
@@ -79,7 +79,7 @@ try {
       assert.equal(await toggle.getAttribute('data-state'), 'open');
       await toggle.click();
       assert.equal(await toggle.getAttribute('data-state'), 'folded');
-      const previous = [3, 5, 7, 9, 10, 11].map(n => ids[n]);
+      const previous = [3, 5, 7, 9, 11].map(n => ids[n]);
       try { await matchRows(previous); } catch (error) {
         console.error({ width, expected: previous.map(id => ids.indexOf(id)), actual: (await rows()).map(id => ids.indexOf(id)) });
         throw error;
@@ -87,12 +87,13 @@ try {
       assert.equal(await disclosure.count(), 0);
       await section.locator('.stack-new-action').filter({ hasText: /4 (new|for you)/ }).waitFor();
       await page.screenshot({ path: `${evidence}/${width}-new.png` });
-      const read = new Map([...unread].map(n => [n, page.waitForResponse(response => {
+      const readingReceipt = id => page.waitForResponse(response => {
         const request = response.request();
         if (!request.url().endsWith('/api/command')) return false;
         const command = request.postDataJSON();
-        return command?.kind === 'topic.read_through' && command.args.seen_revisions?.[ids[n]] === 1;
-      })]));
+        return command?.kind === 'topic.read_through' && command.args.seen_revisions?.[id] === 1;
+      });
+      const read = new Map([...unread].map(n => [n, readingReceipt(ids[n])]));
       allowReads();
       await page.bringToFront();
       for (const n of unread) {
@@ -103,9 +104,18 @@ try {
       }
       await section.locator('.stack-new-action').waitFor({ state: 'detached' });
       await matchRows(previous);
+      const arrival = await message(12, agent, ids[0]);
+      await section.locator(`.message-card[data-id="${arrival}"]`).waitFor();
+      const shown = await rows();
+      for (const n of unread) {
+        assert.ok(shown.includes(ids[n]), 'another arrival leaves every reply read during this visit visible');
+        const card = section.locator(`.message-card[data-id="${ids[n]}"]`);
+        assert.notEqual(await card.getAttribute('data-folded'), 'true', 'retained replies stay whole during another arrival');
+      }
+      assert.equal(await toggle.getAttribute('data-state'), 'folded');
       await page.reload();
       await page.locator('body[data-ready=true]').waitFor();
-      await matchRows([ids[10], ids[11]]);
+      await matchRows([ids[11], arrival]);
       assert.deepEqual(errors, []);
       console.log(JSON.stringify({ width, shownWhileNew: previous.length, afterReload: (await rows()).length }));
       await page.screenshot({ path: `${evidence}/${width}.png` });
