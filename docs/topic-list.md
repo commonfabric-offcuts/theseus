@@ -21,9 +21,10 @@ holds records.
 ## Folder commands
 
 The outcome's owner and members, including agents, can manage its shared
-folders. The outcome must allow writes. All three commands use the normal
-operation receipt and emit one workspace-scoped `folder` change naming the
-folder and its new revision. The command and its change are committed together.
+folders. The outcome must allow writes. Commands use the normal operation
+receipt and commit any change signal in the same transaction. Tree changes
+emit one workspace-scoped `folder` change naming the folder and its revision.
+Placement batches emit one such change for the outcome's `placements` record.
 Current topic, sidebar, and outcome projections skip that change until they
 display folders.
 
@@ -32,6 +33,8 @@ display folders.
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
 | `folder.rename` | `{workspace_id, folder_id}` | `{name}` | `folder_revision` |
 | `folder.delete` | `{workspace_id, folder_id}` | `{}` | `folder_revision` |
+| `folder.place` | `{workspace_id}` | `{topic_ids, dest, mode}` | No folder revision |
+| `folder.place_undo` | `{workspace_id, operation_id}` | `{}` | No folder revision |
 
 A name is trimmed, must be nonempty, and can take up to 4,096 UTF-8 bytes.
 A new folder is appended to its siblings. An omitted or null parent creates
@@ -51,6 +54,30 @@ child folders are appended one level up in their existing sibling order.
 Its home topics move up to the parent, replacing an alias there for the same
 topic. At the outermost level their home is implicit. The deleted folder's
 aliases disappear. Topics and aliases in other surviving folders are kept.
+
+### Place a selection
+
+Supply 1 to 100 distinct ordinary topic IDs from the outcome. An open Build
+topic refuses the whole selection with `BUILD_TOPIC`. Mode `move` changes
+the home, with a null `dest` moving it to the outermost level. Moving into
+an alias replaces that alias with the home. Mode `alias` adds an alias in the
+named folder, and `unalias` removes it. Both require a folder and leave the
+home alone, even if it is in the named folder. Other aliases stay where they are.
+
+The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
+`undo`. Each changed row contains `topic_id`, its placement `revision`, and
+`before` and `after` snapshots with `home` (folder ID or null) and `alias`
+(whether the destination held an alias). The lists retain request order.
+An unchanged batch has no change signal and a null `undo`.
+
+Pass the returned `undo.operation_id` as the target of `folder.place_undo`
+using a new request operation ID. Core reads the original placement receipt
+for the same actor and outcome. Undo reinstates the exact home and any
+destination alias, or refuses the whole batch if a changed topic has been
+filed again or a required folder is gone. The placement revisions also cover
+folder creation with topics and folder deletion. Editing a folder name or
+filing a different topic leaves this reversal available. Retrying either
+command with its original request ID replays its existing receipt.
 
 ## Activity
 
