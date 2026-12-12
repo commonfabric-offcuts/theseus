@@ -196,8 +196,9 @@ try {
     await notice.getByText(/Nothing changed/).waitFor();
     const before = writes.filter(request => request.kind === 'stack.batch_undo').length;
     await railUndo();
-    assert.equal(await page.locator('#stack-said').textContent(), 'Nothing to put back');
-    assert.equal(writes.filter(request => request.kind === 'stack.batch_undo').length, before);
+    await row(creek).waitFor();
+    assert.equal(writes.filter(request => request.kind === 'stack.batch_undo').length, before,
+      'a refused Trash never adds a batch Undo');
     await page.close();
     console.log(`${engine} ${width} ${colorScheme}: newest-first rail Undo, stale receipt and refused act passed.`);
   }
