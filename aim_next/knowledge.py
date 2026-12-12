@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-"""Storage and the transactional search projection for Knowledge."""
+"""Storage, history and the transactional search projection for Knowledge."""
+
+import uuid
+
+from .contract import Refusal, _identifier, _json
 
 from .search_index import INSERT as SEARCH_INSERT
 
@@ -92,3 +96,76 @@ KNOWLEDGE_OCCUPIED = """SELECT EXISTS (SELECT 1 FROM knowledge_facts)
     OR EXISTS (SELECT 1 FROM knowledge_sources)
     OR EXISTS (SELECT 1 FROM knowledge_links)
     OR EXISTS (SELECT 1 FROM knowledge_uses)"""
+
+KNOWLEDGE_HISTORY_UP = [
+    """CREATE TABLE knowledge_history (
+           id TEXT PRIMARY KEY NOT NULL,
+           workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+           target_kind TEXT NOT NULL,
+           target_id TEXT NOT NULL,
+           actor_id TEXT NOT NULL REFERENCES actors(id),
+           operation_id TEXT NOT NULL,
+           act TEXT NOT NULL,
+           target_revision INTEGER NOT NULL,
+           at_ms INTEGER NOT NULL,
+           detail TEXT NOT NULL DEFAULT '{}',
+           UNIQUE(actor_id,operation_id,target_kind,target_id)
+       ) WITHOUT ROWID""",
+    "CREATE INDEX knowledge_history_target ON knowledge_history(target_kind,target_id,at_ms)",
+    "CREATE INDEX knowledge_history_actor ON knowledge_history(workspace_id,actor_id,at_ms DESC)",
+    "CREATE INDEX knowledge_history_recent ON knowledge_history(workspace_id,at_ms DESC)",
+    """CREATE TRIGGER immutable_knowledge_history_update BEFORE UPDATE ON knowledge_history
+       BEGIN SELECT RAISE(ABORT,'immutable Knowledge history'); END""",
+    """CREATE TRIGGER immutable_knowledge_history_delete BEFORE DELETE ON knowledge_history
+       BEGIN SELECT RAISE(ABORT,'immutable Knowledge history'); END""",
+    # An INSERT OR REPLACE may skip the delete trigger. Refuse either
+    # conflicting key before SQLite can replace an existing history row.
+    """CREATE TRIGGER immutable_knowledge_history_replace BEFORE INSERT ON knowledge_history
+       WHEN EXISTS (SELECT 1 FROM knowledge_history WHERE id=NEW.id)
+         OR EXISTS (SELECT 1 FROM knowledge_history WHERE actor_id=NEW.actor_id AND operation_id=NEW.operation_id
+                    AND target_kind=NEW.target_kind AND target_id=NEW.target_id)
+       BEGIN SELECT RAISE(ABORT,'immutable Knowledge history'); END""",
+]
+
+KNOWLEDGE_HISTORY_DOWN = [
+    "DROP TRIGGER immutable_knowledge_history_replace",
+    "DROP TRIGGER immutable_knowledge_history_delete",
+    "DROP TRIGGER immutable_knowledge_history_update",
+    "DROP INDEX knowledge_history_recent",
+    "DROP INDEX knowledge_history_actor",
+    "DROP INDEX knowledge_history_target",
+    "DROP TABLE knowledge_history",
+]
+
+KNOWLEDGE_HISTORY_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM knowledge_history)"
+
+FACT_HISTORY_ACTS = ("added", "superseded", "retired", "pinned", "unpinned", "linked", "unlinked",
+                     "confirmed", "marked_wrong")
+
+
+def record_knowledge_change(db, *, workspace_id, target_kind, target_id, actor_id, operation_id,
+                            act, target_revision, at_ms, detail=None):
+    """Append the history of a checked mutation using the caller's active transaction."""
+    if not db.in_transaction:
+        raise Refusal("INVALID_ARGUMENT", "Record Knowledge history inside its caller's transaction")
+    if target_kind != "fact" or act not in FACT_HISTORY_ACTS:
+        raise Refusal("INVALID_ARGUMENT", "Choose a known Knowledge history target and act")
+    if (type(target_revision) is not int or not 1 <= target_revision < 2**63
+            or type(at_ms) is not int or not 0 <= at_ms < 2**63):
+        raise Refusal("INVALID_ARGUMENT", "Give the target revision and time of the Knowledge change")
+    if detail is None:
+        detail = {}
+    if not isinstance(detail, dict):
+        raise Refusal("INVALID_ARGUMENT", "Knowledge history detail is a JSON object")
+    try:
+        detail_json = _json(detail)
+    except (ValueError, TypeError):
+        raise Refusal("INVALID_ARGUMENT", "Knowledge history detail is a JSON object") from None
+    history_id = "kh-" + uuid.uuid4().hex
+    db.execute(
+        "INSERT INTO knowledge_history(id,workspace_id,target_kind,target_id,actor_id,operation_id,act,"
+        "target_revision,at_ms,detail) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (history_id, _identifier(workspace_id, "workspace_id"), target_kind, _identifier(target_id, "target_id"),
+         _identifier(actor_id, "actor_id"), _identifier(operation_id, "operation_id"), act,
+         target_revision, at_ms, detail_json))
+    return history_id
