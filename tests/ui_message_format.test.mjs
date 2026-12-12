@@ -13,6 +13,7 @@ import { nameTopicsWith, openLinksWith, wordNodes } from '../web/links.mjs';
 import { routeHref } from '../web/topic-navigation.mjs';
 import { CardScroll } from '../web/card-scroll.mjs';
 import { assertPassagePresentation } from './item_758_oracle.mjs';
+import { designMentionRanges } from '../web/at-names.mjs';
 
 // A document whose elements hold child nodes and know their parent, as the browser's do.
 class Text {
@@ -74,6 +75,61 @@ test('designed cards keep multiline Markdown spans around URL-only lines', () =>
     assert.deepEqual(links.map(link => link.href), [standalone]);
     assert.deepEqual(prose.flatMap(node => texts(byTag(node, tag))), [expected]);
   }
+});
+
+test('designed words conceal resolved names without changing quote boundaries', () => {
+  const body = '@Cynthia, KAPUT.\r\n@worker: 🌱 Before @cynthia after @unknown.';
+  const names = [{ id: 'person-c', name: 'Cynthia' }, { id: 'worker' }];
+  const ranges = designMentionRanges(body.replace(/\r\n/g, '\n'), names);
+  const { prose } = format.formatDesignedWords(body, { doc, concealed: ranges });
+  assert.equal(prose.map(node => node.textContent).join(''), 'KAPUT.\n🌱 Before after @unknown.');
+  const nodes = prose.flatMap(node => walk(node)).filter(node => node.nodeType === 3);
+  for (const words of ['KAPUT', 'after', '@unknown']) {
+    const node = nodes.find(node => node.data.includes(words));
+    const from = node.data.indexOf(words);
+    const start = format.sourcePosition(node, from);
+    const end = format.sourcePosition(node, from + words.length, true);
+    assert.equal(start, body.lastIndexOf(words));
+    assert.equal(body.slice(start, end), words);
+  }
+  assert.deepEqual(designMentionRanges('A@worker.example /@worker =@worker @shared @Cynthiaé',
+    [...names, { id: 'a', name: 'Shared' }, { id: 'b', name: 'Shared' }]), []);
+  const link = '[For @Cynthia](https://example.com/?@worker)';
+  const drawn = format.formatDesignedWords(link, { doc, concealed: designMentionRanges(link, names) });
+  assert.equal(drawn.links[0].href, 'https://example.com/?@worker');
+  assert.equal(drawn.links[0].title, 'For');
+});
+
+test('designed words retain authored Markdown and quote a formatted word without a concealed prefix', () => {
+  const names = [{ id: 'cynthia' }];
+  const draw = body => format.formatDesignedWords(body, { doc, concealed: designMentionRanges(body, names) }).prose[0];
+  const source = '**@cynthia KAPUT**';
+  const formatted = draw(source);
+  const text = byTag(formatted, 'strong')[0].childNodes[0];
+  assert.equal(text.data, 'KAPUT');
+  assert.equal(source.slice(format.sourcePosition(text, 0), format.sourcePosition(text, text.data.length, true)), 'KAPUT');
+
+  const prose = draw('@cynthia # Heading');
+  assert.equal(prose.classList.contains('md-p'), true);
+  assert.equal(prose.textContent, '# Heading');
+});
+
+test('designed words omit punctuation stranded by formatted leading names', () => {
+  const names = [{ id: 'cynthia' }];
+  const draw = body => format.formatDesignedWords(body, { doc, concealed: designMentionRanges(body, names) }).prose;
+  for (const punctuation of [',', ':']) {
+    const source = `**@cynthia${punctuation} KAPUT**`;
+    const bold = byTag(draw(source)[0], 'strong')[0];
+    assert.equal(bold.textContent, 'KAPUT');
+    const words = bold.childNodes[0];
+    const start = format.sourcePosition(words, 0);
+    const end = format.sourcePosition(words, words.data.length, true);
+    assert.equal(start, source.indexOf('KAPUT'));
+    assert.equal(source.slice(start, end), 'KAPUT');
+  }
+  const source = 'Before **@cynthia: keep this**\n> **@cynthia**, **KAPUT**\n> : Still written.';
+  const visible = draw(source).map(block => block.textContent).join('\n');
+  assert.equal(visible, 'Before : keep this\nKAPUT\n: Still written.');
 });
 
 test('78 table Light keeps exact Markdown row spans and copies rendered cells', () => {

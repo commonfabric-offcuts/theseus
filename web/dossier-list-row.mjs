@@ -32,12 +32,14 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const label = [row.title, row.waits && 'waits on you', row.unread && `${row.unread} new`,
     row.starred && 'starred', words, waitWords(row.wait_counts), nameFeedState && !row.kept && 'in the feed'].filter(Boolean).join(', ');
   if (button.getAttribute('aria-label') !== label) button.setAttribute('aria-label', label);
-  if (current) button.setAttribute('aria-current', 'true');
-  else button.removeAttribute('aria-current');
+  if (current) {
+    if (button.getAttribute('aria-current') !== 'true') button.setAttribute('aria-current', 'true');
+  } else button.removeAttribute('aria-current');
   if (starInTitle) button.toggleAttribute('data-title-star', Boolean(row.starred));
   if (title.textContent !== row.title) title.textContent = row.title;
   if (detail.textContent !== words) detail.textContent = words;
-  detail.hidden = !words;
+  const hideDetail = !words;
+  if (detail.hidden !== hideDetail) detail.hidden = hideDetail;
   const count = row.unread ? String(row.unread) : '';
   const signal = !count ? '' : row.waits ? 'waiting' : 'new';
   if (unread.dataset.signal !== signal) unread.dataset.signal = signal;

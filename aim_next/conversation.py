@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .reply_intent import AMBIGUOUS, DEFAULT_REPLY, reply_intent
 from . import delegation, dossier_exchanges, mail_delivery, message_design
-from . import reply_passages
+from . import agent_tldr, reply_passages
 from .dossier_positions import pack_positions
 
 import json
@@ -219,7 +219,7 @@ IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 
 POST_FIELDS = {"reply_passage", "reply_without_quote", "body", "attachments", "addressees", "reply_to", "quotes", "intent", "whisper", "part", "subjects", "go_ahead", "blocks", "ask_wait", "divergence_reason", "no_decision"}
-POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design"}
+POST_FIELDS |= {"exchange", "continues", "mail_delivery", "design", "no_tldr"}
 
 
 def _preview(value, size=1024):
@@ -574,7 +574,7 @@ class Conversation:
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
-                 supersede_questions=True):
+                 supersede_questions=True, own_words=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -606,7 +606,7 @@ class Conversation:
             private = whispers.check_publish(db, actor, snapshot, parent)
         design = snapshot.get("design")
         if design is not None:
-            message_design.require_opening(db, topic["kind"], snapshot["addressees"],
+            message_design.require_opening(topic["kind"],
                                            reply=parent is not None, private=private is not None,
                                            delegated=writer != actor)
         basis = reply_passages.validate(self, db, writer, snapshot)
@@ -621,6 +621,7 @@ class Conversation:
                         and self._ask_waits(db, topic, parent, actor))
         if ambiguous and answers_wait:
             intent, ambiguous = "tell", False
+        authored = snapshot['body'] if own_words is None else own_words
         reply_passages.insert(snapshot, basis)
         divergence = (root_posts.check(db, actor, topic, snapshot)
                       if not internal_notice and self._actor(db, actor)["kind"] == "agent" else None)
@@ -694,6 +695,10 @@ class Conversation:
         else:
             counts = private is None or self._actor(db, actor)["kind"] == "human"
         message_id, sent_ms = "m-" + uuid.uuid4().hex, _now_ms()
+        advisory = {}
+        if (actor != HEALTH_ACTOR and (len(authored) > agent_tldr.BODY_LIMIT or "no_tldr" in snapshot)
+                and self._actor_kind(db, writer) == "agent"):
+            advisory = agent_tldr.publication(db, writer, operation_id, authored, snapshot.get("no_tldr"), sent_ms)
         stored_op = delegation.storage_id(writer if writer != actor else None, operation_id)
         sequence = db.execute("INSERT INTO messages(id,topic_id,author_id,body,attachments,quotes,addressees,reply_to,exchange_id,operation_id,sent_ms,intent,private_to,about_id,go_ahead,writer_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                    (message_id, topic_id, actor, snapshot["body"], _json(snapshot["attachments"]), _json(snapshot["quotes"]),
@@ -770,7 +775,7 @@ class Conversation:
             if not counts:
                 # An agent's whisper answers a person's whisper and changes nothing shared about the topic.
                 return {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": topic["version"]},
-                        "delivery": {"queued": len(audience), "unavailable_subscribers": []}, "whisper": True, "reply_basis": basis}, [
+                        "delivery": {"queued": len(audience), "unavailable_subscribers": []}, "whisper": True, "reply_basis": basis, **advisory}, [
                             {"kind": "message", "id": message_id, "version": 1}]
         else:
             # Who wrote the latest message before this one decides whether it is now the latest by someone else (work.py).
@@ -816,7 +821,7 @@ class Conversation:
         for member in dict.fromkeys(waited + ([actor] if covered else [])):
             self._change(db, "actor", member, "waiting", topic_id, version)
         result = {"message_id": message_id, "seq": sequence, "topic": {"id": topic_id, "version": version},
-                  "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}}
+                  "delivery": {"queued": len(audience), "unavailable_subscribers": sorted(unavailable)}, **advisory}
         if answers_wait and settles:
             result["answered_ask"] = {"id": parent["id"], "at_ms": sent_ms}
         if basis is not None:

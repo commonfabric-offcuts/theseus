@@ -37,7 +37,7 @@ function model(s=source) {
  return {context,api:context.api785,win,nodes,list,main,document,scrolls,observers,listeners,frames,node,
   record:(saved,height)=>{const e=insertArrival(height);context.api785.recordListArrivals(saved);return e;},
   arrive:height=>{let entry;context.api785.keepListAnchor(()=>{entry=insertArrival(height)});return entry;},
-  dispatch:(target,kind,event)=>{for(const f of events.get(target+':'+kind)??[])f(event);},flush:()=>{const pending=[...frames.values()];frames.clear();for(const f of pending)f();}};
+  dispatch:(target,kind,event)=>{for(const f of events.get(target+':'+kind)??[])f(event);},flush:()=>{for(const id of [...frames.keys()]){const callback=frames.get(id);frames.delete(id);callback?.();}}};
 }
 function holdControl(s) {const m=model(s),held=m.nodes[0],before=held.getBoundingClientRect().top,saved=m.api.captureListAnchor();m.record(saved,135);m.api.restoreListAnchor(saved);assert.equal(held.getBoundingClientRect().top,before,'actual source absorbs 135px displacement');}
 test('item 785 source geometry: repaint height changes hold real identity and successor',()=>{
@@ -72,6 +72,38 @@ test('item 785 real source observers reject unrelated layout, accept deliberate 
  m.dispatch('document','wheel');m.flush();m.win.scrollY+=120;const wanted=m.win.scrollY;m.api.settle();assert.equal(m.win.scrollY,wanted,'own deliberate scroll supersedes old anchor');
  // All event callbacks are capture-owned; invoking here is a model control, never native proof.
  for(const callback of m.listeners)callback();assert.ok(m.frames.size);m.api.stop();assert.ok(m.observers.every(o=>o.disconnected));assert.equal(m.frames.size,0);assert.equal(m.listeners.size,standing);
+});
+test('907 Agents coalesces placement work triggered by hidden-feed observers', () => {
+  const model907 = model();
+  model907.context.topicAgents = {};
+  let placements = 0;
+  model907.context.settleWritingPlace = () => { placements++; };
+  model907.api.watchListAnchor();
+  model907.api.settle();
+  model907.api.settle();
+  model907.observers[0].cb();
+  assert.equal(placements, 0);
+  assert.equal(model907.frames.size, 1);
+  model907.flush();
+  assert.equal(placements, 1);
+
+  model907.dispatch('document', 'pointerdown');
+  model907.api.settle();
+  model907.flush();
+  assert.equal(placements, 2, 'a deliberate action consumes its pending observer pass');
+
+  model907.api.settle();
+  model907.context.topicAgents = null;
+  model907.api.settle();
+  assert.equal(placements, 3, 'visible Feed still settles its reading position promptly');
+  model907.flush();
+  assert.equal(placements, 3, 'returning to Feed consumes the pending observer pass');
+
+  model907.context.topicAgents = {};
+  model907.api.settle();
+  model907.api.stop();
+  model907.flush();
+  assert.equal(placements, 3, 'retirement cancels the pending placement');
 });
 test('1247 full capture eviction arrival restore retires every detached hold reference while keeping the surviving anchor',()=>{
  const m=model(),gone=m.nodes.slice(1),anchor=m.nodes[0],before=anchor.getBoundingClientRect().top;
