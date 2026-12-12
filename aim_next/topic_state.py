@@ -257,6 +257,8 @@ class TopicState:
                         affected.extend(changes)
         else:
             waiting = old_waiting
+        if "archived" in args or "state" in args:
+            self._sync_blocked_pieces_in_topic(db, topic["id"])
         if version is None:
             version = self._touch_topic(db, topic)
         for message in resolved:
@@ -321,10 +323,13 @@ class TopicState:
         """A message advances activity and reopens a manual Done, naming its author and source.
         A pipeline-owned shipped Build Done stays closed through the announcement (1081).
         The caller's transaction is the send's own."""
+        reopened = False
         if topic["state"] == "done" and not self._pipeline_holds_done_topic(db, topic):
             db.execute("UPDATE topics SET state='active',state_note=?,state_by=?,state_ms=?,state_message_id=? WHERE id=?",
                        (REOPENED_NOTE, author, sent_ms, message_id, topic["id"]))
+            reopened = True
         db.execute("UPDATE topics SET activity_ms=max(activity_ms,?) WHERE id=?", (sent_ms, topic["id"]))
+        return reopened
 
     def _waiting_on(self, db, topic, members):
         # The limit bounds the list as sent, before any name is looked up, as for addressees.

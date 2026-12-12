@@ -9,7 +9,7 @@ from .agent_roles import role_holders
 from .releases import release_workspace_id
 from .contract import Refusal
 from .piece_clock import PREFIX as CLOCK_PREFIX
-from .piece_freeze import HANDOFF, HANDOFF_OFFER
+from .piece_freeze import HANDOFF, HANDOFF_OFFER, RETURN_OFFER
 from .route_pins import RoutePinError
 
 
@@ -24,6 +24,7 @@ SUPERSEDED = "builder_wake_superseded.v1:"
 SHIP = "builder_wake_ship.v1:"
 SHIP_HANDED = "builder_wake_ship_handed.v1:"
 HANDOFF_HANDED = "builder_wake_handoff_handed.v1:"
+RETURN_HANDED = "builder_wake_return_handed.v1:"
 NEXT_HANDED = "builder_wake_next_handed.v1:"
 LEGACY_OFFER = "builder_wake_legacy_offer.v1:"
 NEXT_SOURCE = "next:"
@@ -59,14 +60,14 @@ def _before_upgrade(db, actor, thread):
              "kind": "idle", "runner": None} if row else None)
 
 
-def _work(db, routed, release_workspace, fallback_builder):
+def _work(store, db, routed, release_workspace, fallback_builder):
     # The partial index keeps this on open stage entries. Prefer a current
     # clock binding to the Build entrant. Like take-next, choose the most
     # recent active Build entry. A clock edit does not reopen a Build entry.
     actors = set(routed)
     work = {}
     rows = db.execute(
-        "SELECT p.id,p.workspace_id,p.topic_id,e.stage_id,e.entered_by,e.entered_ms,t.state,t.state_by,"
+        "SELECT p.id,p.workspace_id,p.topic_id,e.seq,e.stage_id,e.entered_by,e.entered_ms,t.state,t.state_by,"
         "t.state_ms,t.state_message_id,"
         "CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lane') END AS lane,"
         "CASE WHEN json_valid(c.value) THEN json_extract(c.value,'$.lanes[#-1].recorded_ms') END AS bound_ms,"
@@ -76,7 +77,8 @@ def _work(db, routed, release_workspace, fallback_builder):
         "JOIN topics t ON t.id=p.topic_id LEFT JOIN metadata c ON c.key=?||p.id "
         "LEFT JOIN metadata h ON h.key=?||p.id "
         "WHERE e.left_ms IS NULL AND p.kind='piece' AND t.archived=0 AND t.state<>'done' "
-        "AND (e.stage_id<>'build' OR json_extract(h.value,'$.entry') IS NOT e.seq "
+        "AND (e.stage_id<>'build' OR json_extract(h.value,'$.reason') IS 'blocked' "
+        "OR json_extract(h.value,'$.entry') IS NOT e.seq "
         "OR json_extract(h.value,'$.lane') IS NOT lane) "
         "ORDER BY (e.stage_id='build') DESC,CASE WHEN e.stage_id='build' THEN e.seq END DESC,"
         "coalesce(bound_ms,e.entered_ms) DESC,e.seq DESC",
@@ -87,6 +89,8 @@ def _work(db, routed, release_workspace, fallback_builder):
                 and row["stage_id"] == "build" and row["entered_by"] == fallback_builder):
             actor = fallback_builder
         if actor in actors and row["number"] is not None:
+            if row["stage_id"] == "build" and store._piece_is_blocked(db, row["workspace_id"], row["id"], actor):
+                continue
             work.setdefault(actor, row)
     return work
 
@@ -223,7 +227,11 @@ def _legacy_offer(db, actor):
                 at_ms=claim["at_ms"], release=claim["notice"]["release"], open=True)
 
 
-def _lane_offer(db, actor, schedule, previous, workspace, item, event, at_ms, handed, release=None):
+def _handoff_event(handoff):
+    return handoff.get("event") or f"handoff-{handoff['entry']}"
+
+
+def _lane_offer(db, actor, schedule, previous, workspace, item, event, at_ms, handed, release=None, *, reason=None):
     number = item["number"]
     if number == handed.get("number") and event in handed.get("events", ()):
         return None
@@ -234,10 +242,73 @@ def _lane_offer(db, actor, schedule, previous, workspace, item, event, at_ms, ha
                               (previous["attempt"],)).fetchone()
         if finished is not None:
             due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
-    return dict(actor=actor, due=due, record_due=0, source=source, piece=None,
-                notice=dict(kind="ship" if release is not None else "handoff", item=None, topic=None,
-                            workspace=workspace, release=release, next_item={"number": number, "title": item["title"]},
-                            with_deliveries=bool(schedule["pending_count"])))
+    notice = dict(kind="ship" if release is not None else "handoff", item=None, topic=None,
+                  workspace=workspace, release=release, next_item={"number": number, "title": item["title"]},
+                  with_deliveries=bool(schedule["pending_count"]))
+    if release is None and reason == "blocked":
+        notice["reason"] = "blocked"
+    return dict(actor=actor, due=due, record_due=0, source=source, piece=None, notice=notice)
+
+
+def _return_held(store, db, actor, work, unblocked_ms):
+    # Do not let reviewer waits on other pieces (e.g. a second piece sent to Audit)
+    # or a manual waiting state recorded before the blocker cleared hold the return.
+    state_ms = work["state_ms"]
+    if (work["state"] == "waiting" and work["state_by"] == actor
+            and work["state_message_id"] is None
+            and state_ms is not None and state_ms >= unblocked_ms):
+        return True
+    workspace = work["workspace_id"]
+    reviewers = {person for role in ("audit", "preview") for person in role_holders(db, workspace, role)}
+    if not reviewers:
+        return False
+    waits = db.execute(
+        "SELECT t.id,t.kind,t.workspace_id,t.state_by,t.archived,q.actor_id,q.said,q.state_ms,q.ask_message_id "
+        "FROM topic_waiting q INDEXED BY reader_waiting JOIN topics t ON t.id=q.topic_id "
+        "WHERE q.actor_id IN (SELECT value FROM json_each(?)) AND q.archived=0 AND t.id=?",
+        (json.dumps(sorted(reviewers)), work["topic_id"]))
+    for wait in waits:
+        wait_ms = wait["state_ms"]
+        if wait["said"] and wait_ms is not None and wait_ms >= unblocked_ms:
+            return True
+        if wait["ask_message_id"] and next(store._iter_waiting_asks(db, wait, wait["actor_id"], author=actor), None):
+            return True
+    return False
+
+
+def _return_offer(store, db, actor, work):
+    if work is None or work["stage_id"] != "build":
+        return None
+    returns = queue_wake._record(db, RETURN_OFFER + actor) or {}
+    ret = returns.get(work["id"])
+    if not ret or ret.get("entry") != work["seq"]:
+        return None
+    source = f"return-{work['id']}-{work['seq']}-{ret['seq']}"
+    if was_delivered(db, actor, source):
+        return None
+    try:
+        thread = store._hosted_thread(db, actor)
+    except RoutePinError:
+        return None
+    schedule, _ = queue_wake._availability(store, db, actor, allow_pending=True, thread=thread)
+    if schedule is None:
+        return None
+    try:
+        store._topic(db, actor, work["topic_id"])
+    except Refusal:
+        return None
+    if store._closed(db, work["workspace_id"]) is not None or _return_held(store, db, actor, work, ret["at_ms"]):
+        return None
+    previous = queue_wake._record(db, CLAIM + actor)
+    due = max(ret["at_ms"], schedule["claim_until_ms"] or 0)
+    if previous and previous["source"] == source:
+        finished = db.execute("SELECT finished_ms FROM wake_results WHERE attempt_id=?",
+                              (previous["attempt"],)).fetchone()
+        if finished is not None:
+            due = max(due, finished["finished_ms"] + delivery.REWAKE_MS)
+    return dict(actor=actor, due=due, record_due=0, source=source, piece=work["id"],
+                notice=dict(kind="idle", reason="unblocked", item=work["number"], topic=work["topic_id"],
+                            release=None, with_deliveries=bool(schedule["pending_count"])))
 
 
 def _next_offer(store, db, actor):
@@ -282,9 +353,10 @@ def _next_offer(store, db, actor):
         # The recorded handoff belongs to the lane. Its source piece can
         # finish while the lane stays free, so only taking work clears it.
         handoff = handoffs[workspace]
-        event = f"handoff-{handoff['entry']}"
+        event = _handoff_event(handoff)
         offer = _lane_offer(db, actor, schedule, previous, workspace, ready[workspace],
-                            event, handoff["at_ms"], handed.get(workspace, {}))
+                            event, handoff["at_ms"], handed.get(workspace, {}),
+                            reason=handoff.get("reason"))
         if offer is not None:
             return offer
     for number, ship in sorted(pending.items(), key=lambda entry: (entry[1]["at_ms"], int(entry[0]))):
@@ -317,7 +389,7 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
             restart_skips.append(dict(skipped, release=startup[0]))
     workspace = release_workspace_id(db)
     fallback_builder = queue_wake.build_target(store, db, now, workspace)[0] if workspace else None
-    pieces = _work(db, actors, workspace, fallback_builder)
+    pieces = _work(store, db, actors, workspace, fallback_builder)
     result = []
     for actor in sorted(actors):
         work = pieces.get(actor)
@@ -401,6 +473,10 @@ def offers(store, db, state, routed, now, *, restart_skips=None):
         existing = selected.get(actor)
         if existing is not None and existing["notice"]["kind"] == "restart":
             continue
+        returned = _return_offer(store, db, actor, pieces.get(actor))
+        if returned is not None:
+            selected[actor] = returned
+            continue
         next_offer = _next_offer(store, db, actor)
         if next_offer is not None:
             selected[actor] = next_offer
@@ -441,8 +517,8 @@ def start_status(store, db, actor, token, now):
     # Its number is notice copy, so it cannot invalidate this continuation.
     # New inbox traffic has its own due delivery. A free-lane offer stays
     # current only while it names the same eligible item in the same outcome.
-    work_fields = (("kind", "workspace", "next_item") if claim["notice"]["kind"] in ("ship", "handoff")
-                   else ("kind", "item", "topic", "with_deliveries"))
+    work_fields = (("kind", "workspace", "next_item", "reason") if claim["notice"]["kind"] in ("ship", "handoff")
+                   else ("kind", "item", "topic", "with_deliveries", "reason"))
     matches = any(offer["source"] == claim["source"] and offer["piece"] == claim["piece"] and
                   all(offer["notice"].get(key) == claim["notice"].get(key) for key in work_fields) for offer in current)
     return "current" if matches else "stale"
@@ -459,6 +535,8 @@ def was_delivered(db, actor, source):
         return queue_wake._record(db, SHIP_HANDED + actor) == number
     if isinstance(source, str) and source.startswith("handoff-"):
         return queue_wake._record(db, HANDOFF_HANDED + actor) == source
+    if isinstance(source, str) and source.startswith("return-"):
+        return queue_wake._record(db, RETURN_HANDED + actor) == source
     return queue_wake._record(db, DELIVERED + actor) == source
 
 
@@ -484,7 +562,7 @@ def record_delivery(db, actor, source, attempt, kind=None):
         release = _ship_number(event)
         if release is None:
             handoff = (queue_wake._record(db, HANDOFF_OFFER + actor) or {}).get(workspace)
-            if not restored and (not handoff or event != f"handoff-{handoff['entry']}"):
+            if not restored and (not handoff or event != _handoff_event(handoff)):
                 return
         else:
             ship = (queue_wake._record(db, SHIP + actor) or {}).get(str(release), {})
@@ -504,6 +582,21 @@ def record_delivery(db, actor, source, attempt, kind=None):
         return
     if isinstance(source, str) and source.startswith("handoff-"):
         queue_wake._save(db, HANDOFF_HANDED + actor, source)
+        return
+    if isinstance(source, str) and source.startswith("return-"):
+        queue_wake._save(db, RETURN_HANDED + actor, source)
+        queue_wake._save(db, IDLE_HAND + actor, attempt)
+        returns = queue_wake._record(db, RETURN_OFFER + actor) or {}
+        changed = False
+        for pid, ret in list(returns.items()):
+            if f"return-{pid}-{ret.get('entry')}-{ret.get('seq')}" == source:
+                returns.pop(pid, None)
+                changed = True
+        if changed:
+            if returns:
+                queue_wake._save(db, RETURN_OFFER + actor, returns)
+            else:
+                db.execute("DELETE FROM metadata WHERE key=?", (RETURN_OFFER + actor,))
         return
     number = _ship_number(source)
     if number is not None:

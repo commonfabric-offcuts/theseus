@@ -315,6 +315,7 @@ class Conversation:
         if not present:
             # Leaving the topic may take messages from them: corrections of those go too (message_edit.py).
             self._settle_unreadable_corrections(db, member)
+            self._sync_blocked_pieces_in_topic(db, topic["id"])
         version = self._touch_topic(db, topic)
         self._change(db, "actor", member, "participation", topic["id"], version)
         if joined:
@@ -371,6 +372,10 @@ class Conversation:
                 raise Refusal("REPLY_TOPIC_ARCHIVED", "The reply’s topic was archived. Review the destination before sending again.")
         self._resolve_reply(db, snapshot, topic_id)
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot)
+        if not result.get("whisper"):
+            from .ordinary_landing import review_verdict_advance
+            topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()
+            review_verdict_advance(self, db, actor, topic, result["message_id"], _now_ms())
         self._change(db, "actor", draft_owner, "submission", snapshot["id"], 2)
         # The reply is sent: its message's card no longer marks it as the writer's unsent reply (topic_reading.py).
         self._tell_writing(db, draft_owner, source)
@@ -419,8 +424,12 @@ class Conversation:
             _identifier(snapshot["reply_to"], "reply_to")
         topic_id = _identifier(target["topic_id"], "topic_id")
         exchange = dossier_exchanges.write_value(self, db, actor, snapshot, args)
+        deferred_superseded = [] if blocks is not None else None
+        deferred_reopened = [] if blocks is not None else None
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, snapshot,
-                                         mail=delivery is not None)
+                                         mail=delivery is not None,
+                                         deferred_superseded_blocks=deferred_superseded,
+                                         deferred_reopened_topics=deferred_reopened)
         if delivery is not None:
             mail_delivery.record(db, result["message_id"], delivery)
         if exchange is not None:
@@ -434,6 +443,14 @@ class Conversation:
         if blocks is not None:
             # What an ask holds is written with it, so the ask and the piece or release it holds never come apart (blocking.py).
             result = dict(result, blocks=self._record_blocks(db, result["message_id"], blocks))
+            for question_id in deferred_superseded:
+                self._sync_blocked_piece_for_message(db, question_id)
+            for reopened_topic_id in deferred_reopened:
+                self._sync_blocked_pieces_in_topic(db, reopened_topic_id)
+        if not result.get("whisper"):
+            from .ordinary_landing import review_verdict_advance
+            topic = db.execute("SELECT * FROM topics WHERE id=?", (topic_id,)).fetchone()
+            review_verdict_advance(self, db, actor, topic, result["message_id"], _now_ms())
         if confirmation is not None:
             result = dict(result, no_decision=confirmation)
         return result, affected
@@ -574,7 +591,7 @@ class Conversation:
 
     def _publish(self, db, actor, operation_id, topic_id, snapshot, topic=None, settled_for=(), record_only=False,
                  decision_reply=False, fold_answered=True, *, mail=False, owner_wait_notice=False,
-                 supersede_questions=True):
+                 supersede_questions=True, deferred_superseded_blocks=None, deferred_reopened_topics=None):
         """Publish frozen writing as one message with its deliveries; every send shares this path.
 
         topic, the topic's row, and settled_for are given only by Theseus's own
@@ -781,10 +798,11 @@ class Conversation:
             db, message_id, parent, actor, private, intent, snapshot["addressees"])
         settles = not record_only and not question_back and self._reply_settles_ask(
             db, topic, parent, actor, private, snapshot.get("part", False), decision_reply)
+        reopened = False
         if not record_only:
             if settles:
                 covered += self._set_linked_wait(db, actor, parent["id"], False)
-            self._message_activity(db, topic, actor, message_id, sent_ms)
+            reopened = self._message_activity(db, topic, actor, message_id, sent_ms)
         if record_only:
             waited = []
         elif topic["kind"] == "conversation":
@@ -798,6 +816,19 @@ class Conversation:
                 waited.append(actor)
             if intent == "ask":
                 waited += self._ask(db, topic, actor, message_id, sent_ms, snapshot["addressees"])
+        if not record_only:
+            if settles and parent is not None:
+                self._sync_blocked_piece_for_message(db, parent["id"], now=sent_ms)
+            if deferred_superseded_blocks is not None:
+                deferred_superseded_blocks.extend(question["id"] for question in superseded)
+            else:
+                for question in superseded:
+                    self._sync_blocked_piece_for_message(db, question["id"], now=sent_ms)
+            if reopened:
+                if deferred_reopened_topics is not None:
+                    deferred_reopened_topics.append(topic["id"])
+                else:
+                    self._sync_blocked_pieces_in_topic(db, topic["id"], now=sent_ms)
         if not record_only:
             if intent == "ask":
                 owner_signal.record_ask(db, topic_id, message_id, actor, snapshot["addressees"], sent_ms,

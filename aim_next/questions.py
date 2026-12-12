@@ -160,6 +160,7 @@ class Questions:
         if closed or self._withdrawal_value(db, message['id']) or removal_value(db, message['id']):
             raise Refusal('QUESTION_CLOSED', 'This question was already closed', recorded=False)
         affected = self._close_question(db, actor, topic, message, 'resolved')
+        self._sync_blocked_piece_for_message(db, message['id'])
         version = self._touch_topic(db, topic)
         self._question_changed(db, actor, message, version)
         for member in set(json.loads(message['addressees'])) - {message['author_id']}:

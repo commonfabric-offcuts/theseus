@@ -148,6 +148,8 @@ class Blocking:
                               "being put together, or a piece in Now; nothing was sent" % (ref, being))
         db.execute("INSERT INTO message_blocks VALUES (?,?,?,?,?,?)",
                    (message["id"], workspace_id, message["topic_id"], message["seq"], kind, str(ref)))
+        if kind == "piece":
+            self._sync_build_lane_handoff(db, workspace_id, ref)
         return {"kind": kind, "ref": ref}
 
     _ask_waits = staticmethod(ask_waits)
