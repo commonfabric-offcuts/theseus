@@ -535,6 +535,7 @@ export class MessageWindows {
     const byline = element(doc, 'span', 'message-window-byline');
     const preview = element(doc, 'span', 'message-window-preview');
     const fresh = element(doc, 'span', 'message-window-new');
+    fresh.setAttribute('aria-hidden', 'true');
     title.append(cue, byline, preview, fresh);
     const actions = element(doc, 'div', 'message-window-actions');
     const close = element(doc, 'button', 'message-window-close', '✕');
@@ -880,7 +881,7 @@ export class MessageWindows {
       index.since.hidden = !index.thread?.length;
     }
     const foldedCount = index.folded ? count : 0;
-    const badge = foldedCount ? `↩ ${foldedCount}` : '';
+    const badge = foldedCount ? `${foldedCount} new` : '';
     if (index.fresh.textContent !== badge) index.fresh.textContent = badge;
     const kind = index.cover ? 'cover' : index.first ? 'dossier' : 'message';
     const action = index.folded ? 'Expand' : 'Fold';

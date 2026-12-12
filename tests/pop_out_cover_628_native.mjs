@@ -156,7 +156,7 @@ try {
       const arriving = await post('-later', 'Bring the updated agenda.', {
         reply_to: root, reply_without_quote: 'The new agenda is part of this dossier.', addressees: [actor], intent: 'tell',
       });
-      try { await popup.getByText('↩ 1', { exact: true }).waitFor(); }
+      try { await popup.getByText('1 new', { exact: true }).waitFor(); }
       catch (error) {
         console.error(await popup.textContent(), await section.locator(`[data-id="${arriving.message_id}"]`).count(), pageErrors);
         throw error;
