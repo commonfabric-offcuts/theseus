@@ -275,6 +275,9 @@ Reads:
 - `message_acts {topic_id, cursor?, limit?}` pages the topic's messages that
   have any act, newest first, with `version`, the newest act the reader hears
   of. The page reads it when an `acts` change arrives.
+  `message_acts {topic_id, versions}` reads up to 50 exact recorded act versions
+  from that topic. It returns the visible message ID, sequence and act kind
+  for each version, using the reader's usual access and personal-act rules.
 - `stars {cursor?, limit?}` lists the reader's starred messages in every
   place they read, newest star first. Starred dossiers appear under their
   topics in the outline; the right rail has no Starred section.
@@ -283,6 +286,27 @@ Reads:
   (an actor or null) and `why` (below).
 
 ## Pop-out message windows
+
+An Option-click on Open in topic from the agent's With you list can open a
+dossier from another topic in a window. The For you pop-out control can open
+the same kind of window. Up to three windows from other topics share the
+desktop window layer. Each shows its source topic and Go to topic. It draws
+the cover when the dossier has one, or the opening card otherwise. The
+Inside cards can be read and given a thumbs-up in their source topic.
+
+The first read uses `topic_messages` for the dossier with
+`window_snapshot: true`. That flag supplies the source topic's ID, title
+and newest visible message sequence from the same snapshot. Each source
+topic has one bounded `changes` cursor shared by its open windows. An
+advanced topic version reads forward from the last message sequence.
+If another window advances the topic while an opening snapshot is in flight,
+the late window reads forward from its own snapshot through that position
+before it paints, without advancing the shared cursor.
+Visible act keys from the reader's existing change stream identify joined
+messages and changed cards for named reads. A read with `dossier_branch`
+pages just that branch of `dossier_id`; Core confirms it is still a visible
+member of that dossier. The window closes its source
+subscription when the last window from that topic closes.
 
 On desktop, drag a message or cover header to open its existing card in a
 floating window. A drag of more than six pixels keeps the grab point under

@@ -170,6 +170,26 @@ class TeamAgentDayCase(ReaderCase):
         self.assertEqual(item["title"], "Message retracted")
         self.assertEqual(item["opening"], {"body": "Message retracted.", "truncated": False})
 
+    def test_window_reads_the_joined_branch_and_only_authorized_act_versions(self):
+        root = self.post("The open dossier", actor="owner")
+        moved = self.post("An older branch", actor="owner")
+        reply = self.post("An older reply in the branch", reply_to=moved)
+        sibling = self.post("A message already in the dossier", reply_to=root)
+        joined = self.committed(self.command("stack.join", {"into": root}, {"message_id": moved}, {"join_revision": 0}))
+        folded = self.committed(self.command("message.fold", {"folded": False}, {"message_id": moved},
+                                             {"fold_revision": 1}, actor="owner"))
+        versions = [joined["acts_version"], folded["acts_version"]]
+        answer = self.store.view("agent-a", "message_acts", {"topic_id": "t1", "versions": versions})
+        self.assertNotIn("error", answer, answer)
+        self.assertEqual([(row["message_id"], row["kind"]) for row in answer["items"]], [(moved, "join")])
+        args = {"topic_id": "t1", "dossier_id": root, "dossier_branch": moved, "window_snapshot": True}
+        branch = self.store.view("owner", "topic_messages", args)
+        self.assertNotIn("error", branch, branch)
+        self.assertEqual([item["id"] for item in branch["items"]], [moved, reply])
+        self.assertGreater(branch["newest_seq"], branch["items"][-1]["seq"])
+        outside = self.store.view("owner", "topic_messages", dict(args, dossier_id=sibling))
+        self.assertEqual(outside["error"]["code"], "INVALID_ARGUMENT")
+
     def test_dossier_read_marks_belong_to_the_reader_and_the_visible_page(self):
         self.open_topic("reply-topic")
         root = self.post("My opening", actor="owner", topic="reply-topic", addressees=["agent-a"])

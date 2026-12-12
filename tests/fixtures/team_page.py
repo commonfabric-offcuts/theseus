@@ -844,6 +844,30 @@ def main():
                     now = int(time.time() * 1000)
                     answer = [case.post(f"Earlier opening {number}", ms=now + number, addressees=["agent-a"], intent="tell")
                               for number in range(1, 4)]
+                elif request["method"] == "cross-window-openings":
+                    topics = ["remote-window-a", "remote-window-b"]
+                    for topic, title in zip(topics, ("Window source A", "Window source B")):
+                        case.topic(topic, title)
+                    now = int(time.time() * 1000)
+                    roots = [case.post(f"Window opening {index + 1}", ms=now + index, topic=topic,
+                                       addressees=["agent-a"], intent="tell")
+                             for index, topic in enumerate([topics[0], topics[0], topics[1]])]
+                    parked = case.post("An older message joined into the open cover", ms=now + 3, topic=topics[0])
+                    case.post("An older reply travels with the joined message", ms=now + 4, topic=topics[0], reply_to=parked,
+                              reply_without_quote="This fixture concerns the whole dossier.")
+                    case.committed(case.command("stack.cover",
+                        {"nature": "Tracking", "stands": "Follow the open window"},
+                        {"message_id": roots[0]}, {"cover_revision": 0}))
+                    answer = {"topics": topics, "roots": roots, "parked": parked}
+                elif request["method"] == "cross-window-post":
+                    fields = {}
+                    if request.get("root"):
+                        fields.update(reply_to=request["root"], reply_without_quote="This fixture concerns the whole dossier.")
+                    answer = case.post(request["body"], ms=int(time.time() * 1000), topic=request["topic"],
+                                       actor=request.get("actor", "owner"), **fields)
+                elif request["method"] == "cross-window-join":
+                    answer = case.committed(case.command("stack.join", {"into": request["root"]},
+                        {"message_id": request["message"]}, {"join_revision": 0}))
                 elif request["method"] == "agent-day-live-reply":
                     answer = case.post(request["body"], ms=int(time.time() * 1000), actor=request["actor"],
                                        reply_to=request["parent"], addressees=["owner"], intent="tell",

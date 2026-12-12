@@ -1201,6 +1201,7 @@ class Conversation:
         # page never stalls on, counts or folds a whisper between others.
         values = {"topic": topic["id"], "actor": actor, "cursor": cursor, "limit": limit + 1}
         dossier = args.get("dossier_id")
+        branch = args.get("dossier_branch", dossier)
         exchanges = None
         if dossier_preview_ids is not None:
             records = db.execute("SELECT " + columns + " FROM messages m" + parent +
@@ -1213,6 +1214,10 @@ class Conversation:
             roots = StackRoots(db, actor)
             if root["topic_id"] != topic["id"] or roots.root(dossier) != dossier:
                 raise Refusal("INVALID_ARGUMENT", "Name the canonical root of a dossier in this topic")
+            if branch != dossier:
+                descendant = self._message_access(db, actor, branch)
+                if descendant["topic_id"] != topic["id"] or roots.root(branch) != dossier:
+                    raise Refusal("INVALID_ARGUMENT", "The message must belong to the named dossier")
             if args.get("exchanges") or args.get("exchange_layout"):
                 dossier_context = {"roots": roots}
                 ids, exchanges, limit = dossier_exchanges.page(
@@ -1228,7 +1233,7 @@ class Conversation:
                                   " JOIN messages m ON m.id=members.id" + parent +
                                   " WHERE :before IS NULL OR (m.id<>:root AND m.seq<:before)"
                                   " ORDER BY (m.id<>:root), m.seq DESC LIMIT :limit",
-                                  {"root": dossier, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
+                                  {"root": branch, "actor": actor, "before": before, "limit": limit + 1}).fetchall()
         elif args.get("message_ids") is not None:
             # Named messages of this topic, in page shape (a page refreshing one it holds, docs/message-edit.md).
             ids = self._named_messages(db, actor, topic, args["message_ids"])
@@ -1341,7 +1346,7 @@ class Conversation:
         from .release_cards import enrich
         enrich(db, items)
         reading_fields(db, actor, unread_groups(db, actor, topic["id"]), items, human=human)
-        if dossier is not None and args.get("read_marks") is True:
+        if args.get("read_marks") is True:
             revisions = dict(db.execute(
                 "SELECT k.message_id,k.revision FROM json_each(?) page CROSS JOIN message_marks k "
                 "ON k.actor_id=? AND k.message_id=page.value",
@@ -1379,6 +1384,9 @@ class Conversation:
         from .dossier_move import membership_revision
         answer = {"membership_revision": membership_revision(db, topic["id"], actor), "instance_id": self.instance_id, "items": items, "next_cursor": last if len(rows) > len(items) else None,
                   "relevant_versions": {"topic": topic["version"]}, **self._new_line(db, actor, topic["id"])}
+        if args.get("window_snapshot"):
+            from .stacks import _seen_seq
+            answer.update(topic_id=topic["id"], topic_title=topic["title"], newest_seq=_seen_seq(db, actor, topic["id"]))
         # The early body bound cannot account for reaction, removal, reading,
         # private-writing and act fields added afterward. Bound the final plain
         # envelope too, dropping only the far end of this traversal. Markers
@@ -1386,7 +1394,7 @@ class Conversation:
         total_budget = min(LIMITS["summary_utf8_bytes"], opening_budget) if opening_budget is not None else LIMITS["summary_utf8_bytes"]
         byte_limit = total_budget - (4096 if dossier_preview_ids is not None else 0)
         return _bounded_topic_messages(answer, args, byte_limit, named=args.get("message_ids") is not None,
-                                       backwards=backwards, dossier=dossier, preview_ids=dossier_preview_ids)
+                                       backwards=backwards, dossier=branch, preview_ids=dossier_preview_ids)
 
     def _mark_message_files(self, db, actor, topic, items, *, human):
         from .file_tags import file_carrier_pairs, file_marks
