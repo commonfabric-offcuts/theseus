@@ -600,28 +600,31 @@ export class TeamCardViews {
       if (focused && current()) focus.focus({ preventScroll: true });
     };
     dialog.addEventListener('close', () => this.win.clearTimeout(timer), { once: true });
-    const change = async (item, present, person) => {
-      const receipt = await membership.changeAgentTopic(actor, item, present, person);
-      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The topic could not be updated.');
+    const change = async (item, present, removed) => {
+      const receipt = await membership.changeAgentTopic(actor, item, present, removed);
+      if (receipt?.status !== 'committed')
+        throw Object.assign(Error(receipt?.error?.message ?? 'The topic could not be updated.'), { code: receipt?.error?.code });
       return receipt;
     };
     undo.onclick = async () => {
       if (changing || !removal || !current()) return;
-      const { item, person, index, deadline } = removal;
+      const { item, removed, index, deadline } = removal;
       if (Date.now() >= deadline) { clearUndo(); return; }
       changing = true;
       this.win.clearTimeout(timer);
       undo.setAttribute('aria-disabled', 'true');
       notice.textContent = 'Undoing…';
       try {
-        const receipt = await change(item, true, person);
+        const receipt = await change(item, true, removed);
         if (!current()) return;
         const row = [...list.children].find(row => row.dataset.topicId === item.topic_id) ??
           list.insertBefore(memberRow({ ...item, topic_revision: receipt.result?.version ?? item.topic_revision }), list.children[index] ?? null);
         if (status.textContent === 'Not in any topics') status.textContent = '';
         clearUndo(`Added back to ${item.title}`, row.querySelector('a'));
       } catch (error) {
-        if (current()) clearUndo(error.message);
+        if (current()) clearUndo(error.code === 'TOO_MANY_PARTICIPANTS'
+          ? `${item.title} is full, so ${name} wasn't added back.`
+          : `Couldn't add ${name} back: ${error.message}`);
       } finally {
         changing = false;
         undo.removeAttribute('aria-disabled');
@@ -655,13 +658,17 @@ export class TeamCardViews {
       row.append(link);
       if (!item.may_remove) return row;
       const remove = element(doc, 'button', 'quiet', 'Remove');
+      const rowRefusal = element(doc, 'span', 'agent-card-empty agent-setup-topic-refusal');
+      rowRefusal.setAttribute('role', 'status');
       remove.type = 'button';
       remove.setAttribute('aria-label', `Remove ${name} from ${item.title}`);
       remove.onclick = async () => {
         if (changing || !current()) return;
+        const hadUndo = Boolean(removal);
         changing = true;
         remove.disabled = true;
         status.textContent = '';
+        rowRefusal.textContent = '';
         try {
           const receipt = await change(item, false);
           if (!current()) return;
@@ -671,7 +678,7 @@ export class TeamCardViews {
           (next?.querySelector('a') ?? close).focus({ preventScroll: true });
           this.win.clearTimeout(timer);
           removal = { item: { ...item, topic_revision: receipt.result?.version ?? item.topic_revision },
-            person: receipt.person ?? { actor_id: actor, name, kind: 'agent' },
+            removed: { ...receipt, person: receipt.person ?? { actor_id: actor, name, kind: 'agent' } },
             index, deadline: Date.now() + TOPIC_UNDO_MS };
           notice.textContent = `Removed from ${item.title}`;
           undo.hidden = false;
@@ -681,13 +688,16 @@ export class TeamCardViews {
             else void load();
           }
         } catch (error) {
-          if (current()) clearUndo(error.message);
+          if (current()) {
+            if (hadUndo) rowRefusal.textContent = error.message;
+            else clearUndo(error.message);
+          }
         } finally {
           changing = false;
           remove.disabled = false;
         }
       };
-      row.append(remove);
+      row.append(remove, rowRefusal);
       return row;
     };
     const load = async () => {

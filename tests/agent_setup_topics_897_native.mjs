@@ -36,7 +36,10 @@ for (const phone of [false, true]) {
     await press(page.getByRole('tab', { name: /^Agents/ }));
     await press(page.locator('.team-grid [data-team-actor="agent-a"]').getByRole('button', { name: 'Builder', exact: true }));
     await press(page.locator('[data-agent-view="agent-a"]').getByRole('button', { name: 'Agent setup', exact: true }));
-    await press(page.locator('.team-inline-setup').getByRole('button', { name: 'Topics…', exact: true }));
+    const topics = page.locator('.team-inline-setup').getByRole('button', { name: 'Topics…', exact: true });
+    const joinedTopic = page.locator('[id$="-joined-topics"] a[href^="?topic=t1"]');
+    await joinedTopic.waitFor({ state: 'attached' });
+    await press(topics);
     const dialog = page.getByRole('dialog', { name: 'Topics Builder is in', exact: true });
     const row = dialog.locator('.agent-setup-topic').filter({ has: page.getByRole('link', { name: 'Topic', exact: true }) });
     const long = dialog.locator('.agent-setup-topic').filter({ has: page.getByRole('link', { name: /^A long title about workshop/ }) });
@@ -67,8 +70,20 @@ for (const phone of [false, true]) {
     const gate = new Promise(resolve => { releaseView = resolve; });
     await page.route('**/api/view', async route => {
       const req = route.request().postDataJSON();
-      if (req?.name === 'topic' && req.args.topic_id === 't1') await gate;
+      if (req?.name === 'workspace_team_agent_dossiers' || req?.name === 'topic' && req.args.topic_id === 't1') await gate;
       return route.continue();
+    });
+    let conflicts = 2;
+    await page.route('**/api/command', async route => {
+      const req = route.request().postDataJSON();
+      if (!conflicts || req?.kind !== 'participation.set' ||
+          req.target.topic_id !== 'build-topic' || req.args.present) return route.continue();
+      conflicts--;
+      return route.fulfill({ status: 200, json: { operation_id: req.operation_id, instance_id: req.instance_id,
+        kind: req.kind, status: 'rejected', recorded: true, error: {
+          code: 'REVISION_CONFLICT', message: 'The topic changed.',
+          current_versions: { topic_revision: req.expected.topic_revision + 1 },
+        } } });
     });
     try {
       await press(remove(row));
@@ -79,6 +94,11 @@ for (const phone of [false, true]) {
       await pill.waitFor({ state: 'detached' });
       await addition.waitFor({ state: 'attached' });
       await page.screenshot({ path: join(output, `undo-${width}.png`) });
+      await press(remove(long));
+      await long.getByRole('status').filter({ hasText: 'Someone else changed this at the same moment.' }).waitFor();
+      assert.equal(await undo.isVisible(), true);
+      await status('Removed from Topic').waitFor();
+      await page.screenshot({ path: join(output, `row-refusal-${width}.png`) });
       await press(undo);
       await status('Added back to Topic').waitFor();
       await row.waitFor();
@@ -86,22 +106,29 @@ for (const phone of [false, true]) {
       await pill.waitFor({ state: 'attached' });
       await addition.waitFor({ state: 'detached' });
       assert.deepEqual(requests.filter(req => req.target.topic_id === 't1').map(req => req.args.present), [false, true]);
+      await press(dialog.getByRole('button', { name: 'Close', exact: true }));
+      await dialog.waitFor({ state: 'detached' });
+      await joinedTopic.waitFor({ state: 'attached' });
     } finally {
       releaseView();
     }
+    await press(topics);
+    await long.waitFor();
 
     await press(remove(long));
     await undo.waitFor();
     await press(undo);
     await long.waitFor();
-    assert.deepEqual(requests.filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present), [false, true]);
+    assert.deepEqual(requests.filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present),
+      [false, false, false, true]);
     await press(remove(long));
     await undo.waitFor();
     const shownAt = Date.now();
     await undo.waitFor({ state: 'hidden' });
     assert.ok(Date.now() - shownAt >= 5300, 'Undo stays available for the six-second window');
     assert.equal(await long.count(), 0);
-    assert.deepEqual(requests.filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present), [false, true, false]);
+    assert.deepEqual(requests.filter(req => req.target.topic_id === 'build-topic').map(req => req.args.present),
+      [false, false, false, true, false]);
 
     if (!phone) {
       await press(remove(row));
@@ -111,8 +138,10 @@ for (const phone of [false, true]) {
         response.request().postDataJSON()?.kind === 'participation.set' &&
         (await response.json()).error?.code === 'TOO_MANY_PARTICIPANTS');
       await press(undo);
-      await status('Topic participant limit includes its creator').waitFor();
+      await status("Topic is full, so Builder wasn't added back.").waitFor();
       await refused;
+      assert.equal(await page.locator('#participants > .notice:not([hidden])').count(), 0,
+        'a refusal from the sheet stays out of the header strip');
       assert.equal(await row.count(), 0);
       await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
       await page.locator('.topic-header-bar[data-pinned]').waitFor({ state: 'detached' });

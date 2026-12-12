@@ -10993,14 +10993,18 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     changeAgentTopic: async (actor, entry, present, removed) => {
       const panel = entry.topic_id === topicId ? participantsPanel : null;
       const existing = panel?.presentPeople().find(person => person.actor_id === actor);
-      const person = present ? removed : existing;
+      const person = present ? removed?.person : existing;
       let receipt;
       if (panel && person && Boolean(existing) !== present) {
-        const changed = await page.topicAgents.roster.change(person, present, { undo: false });
-        receipt = changed ? { status: 'committed', person } : { error: { message: panel.error || 'The topic could not be updated.' } };
+        let error;
+        const changed = await page.topicAgents.roster.change(person, present, {
+          undo: false, refused: refusal => { error = refusal; },
+        });
+        receipt = changed ? { status: 'committed', person } : { error: error ?? { message: 'The topic could not be updated.' } };
       } else receipt = await setAgentTopicPresence(actor, entry, present);
       if (receipt?.status === 'committed' && current() && showing.day?.actor === actor) {
-        if (!present) showing.day.removeJoinedTopic(entry.topic_id);
+        if (present) showing.day.restoreJoinedTopic(removed?.joinedTopic);
+        else receipt = { ...receipt, joinedTopic: showing.day.removeJoinedTopic(entry.topic_id) };
         void showing.refresh.afterAction().catch(failed);
       }
       return receipt;

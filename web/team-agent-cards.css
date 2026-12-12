@@ -482,6 +482,12 @@ dialog.agent-calendar-dialog {
 }
 .agent-setup-topic-feedback > [role=status] { min-width: 0; }
 .agent-setup-topic-feedback button { flex: none; min-height: 44px; }
+.agent-setup-topic-refusal {
+  grid-column: 1;
+  margin-inline-start: .85rem;
+  overflow-wrap: anywhere;
+}
+.agent-setup-topic-refusal:empty { display: none; }
 .agent-setup-topics-button { justify-self: start; }
 
 .agent-card-outputs {
