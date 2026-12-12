@@ -15,6 +15,17 @@ const desktopQuery = '(min-width: 761px) and (pointer: fine)';
 const windowLimit = 6;
 const geometryLifetime = 30 * 24 * 60 * 60 * 1000;
 
+function savedWindows(win, key) {
+  try {
+    const records = JSON.parse(win.sessionStorage.getItem(key));
+    if (!Array.isArray(records)) return [];
+    const earliest = Date.now() - geometryLifetime;
+    return records.slice(0, windowLimit).filter(record => record?.seen > earliest &&
+      typeof record.id === 'string' && record.state &&
+      ['x', 'y', 'width', 'height'].every(name => Number.isFinite(record.state[name])));
+  } catch { return []; }
+}
+
 function node(doc, tag, className, words = '') {
   const element = doc.createElement(tag);
   element.className = className;
@@ -40,8 +51,8 @@ function closeKey(event, doc) {
 }
 
 class NotebookWindow {
-  constructor(owner, { id, opener, saved, scope, point, bottomRight = false, dockedDraft = false }) {
-    Object.assign(this, { owner, id, opener, scope });
+  constructor(owner, { id, opener, saved, scope, point, acrossTopics = false, bottomRight = false, dockedDraft = false }) {
+    Object.assign(this, { owner, id, opener, scope, acrossTopics });
     const { win, doc, layer } = owner;
     this.touch = !id && !owner.desktop.matches;
     this.dockedDraft = !id && !this.touch && dockedDraft;
@@ -63,6 +74,8 @@ class NotebookWindow {
     frame.closeButton.setAttribute('aria-label', 'Close, keeping your writing');
     frame.more.setAttribute('aria-label', 'This page');
     this.heading = node(doc, 'h2', 'notebook-window-heading', id ? 'Notebook page' : '');
+    this.topicLabel = node(doc, 'span', 'floating-window-byline notebook-window-topic');
+    this.topicLabel.hidden = true;
     this.saved = node(doc, 'span', 'notebook-window-saved');
     this.saved.setAttribute('role', 'status');
     this.add = node(doc, 'button', 'floating-window-action notebook-window-add', '+');
@@ -75,6 +88,7 @@ class NotebookWindow {
     this.dock.addEventListener('mousedown', event => event.preventDefault());
     this.dock.onclick = () => owner.dock?.(this);
     frame.header.insertBefore(this.heading, frame.more);
+    frame.header.insertBefore(this.topicLabel, frame.more);
     frame.header.insertBefore(this.saved, frame.more);
     frame.header.insertBefore(this.add, frame.more);
     frame.header.insertBefore(this.dock, frame.more);
@@ -147,6 +161,16 @@ class NotebookWindow {
     this.link.hidden = !title;
     const first = page?.deck.cards[0];
     frame.byline.textContent = first ? ' · ' + (first.title || first.words).split('\n')[0] : '';
+    this.paintTopic();
+  }
+
+  paintTopic() {
+    const scope = this.acrossTopics && this.page?.ownerScope?.(), room = this.page?.room;
+    const title = scope?.kind === 'topic' && scope.id !== this.owner.currentTopic() && room?.topicId === scope.id
+      ? room.title : null;
+    this.topicLabel.textContent = title ? ' · in ' + title : '';
+    this.topicLabel.title = title ?? '';
+    this.topicLabel.hidden = !title;
   }
 
   status(page, words, state, again) {
@@ -412,17 +436,21 @@ class NotebookWindow {
 
 export class NotebookWindows {
   constructor({ layer, api, bootstrap, scope, make, current, openFull, openMobile, open: openCreated,
-    dock, read, readPage, readSource, created, sheetOwns = () => false, externalStarChanges = () => false }) {
-    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, sheetOwns, externalStarChanges });
+    dock, read, readPage, readSource, created, currentTopic = () => null,
+    sheetOwns = () => false, externalStarChanges = () => false }) {
+    Object.assign(this, { layer, api, bootstrap, make, current, openFull, openMobile, openCreated, dock, read, readPage, readSource, created, currentTopic, sheetOwns, externalStarChanges });
     this.actorStars = new ActorStarChanges({ bootstrap, read: (name, args) => this.read(name, args), current: () => this.current() });
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktopQuery);
     this.wide = this.win.matchMedia('(min-width: 1280px)');
     const { authority_id, authority_epoch } = bootstrap.authority;
-    const identity = JSON.stringify([bootstrap.instance_id, bootstrap.actor, authority_id, authority_epoch, scope]);
+    const owner = [bootstrap.instance_id, bootstrap.actor, authority_id, authority_epoch];
+    const identity = JSON.stringify([...owner, scope]);
     this.storageKey = 'theseus-notebook-windows:' + identity;
     this.draftKey = 'theseus-notebook-start:' + identity;
+    this.acrossTopicsKey = 'theseus-notebook-windows:' + JSON.stringify(owner);
+    this.acrossTopics = new Map(savedWindows(this.win, this.acrossTopicsKey).map(record => [record.id, record]));
     this.windows = new Map();
     this.geometry = new Map();
     this.leaving = new Map();
@@ -479,6 +507,11 @@ export class NotebookWindows {
       if (!existing.current()) return false;
       if (options.mode) existing.page.switchView(options.mode);
       if (options.card) existing.page.pickCardId(options.card);
+      if (options.acrossTopics && !existing.acrossTopics) {
+        existing.acrossTopics = true;
+        existing.paintTopic();
+        this.changed();
+      }
       return existing.loading;
     }
     const prior = this.leaving.get(id);
@@ -549,6 +582,7 @@ export class NotebookWindows {
     entry.menu?.close(false);
     entry.frame.panel.remove();
     this.windows.delete(entry.id);
+    if (entry.acrossTopics) this.acrossTopics.delete(entry.id);
     this.changed();
     return page;
   }
@@ -567,6 +601,7 @@ export class NotebookWindows {
     if (page) {
       if (!deleted) this.geometry.set(entry.id, { ...entry.frame.state });
       this.windows.delete(entry.id);
+      if (entry.acrossTopics && !preserve) this.acrossTopics.delete(entry.id);
       const settle = Promise.resolve(entry.loading).then(() => !deleted && !preserve && this.current() && page.writing?.flush()).catch(() => {}).finally(() => {
         page.close();
         this.leaving.delete(entry.id);
@@ -747,28 +782,39 @@ export class NotebookWindows {
     for (const entry of this.windows.values()) this.saw(entry);
     if (!save || this.restoring || !this.current() || !this.desktop.matches) return;
     try {
-      const records = [...this.windows.values()].sort((a, b) => Number(a.frame.panel.style.zIndex) - Number(b.frame.panel.style.zIndex))
-        .map(({ id, frame, page }) => ({ id, state: frame.state, mode: page?.mode, seen: Date.now() }));
+      const records = [];
+      const ordered = [...this.windows.values()].sort((a, b) => Number(a.frame.panel.style.zIndex) - Number(b.frame.panel.style.zIndex));
+      for (const { id, frame, page, acrossTopics } of ordered) {
+        const record = { id, state: frame.state, mode: page?.mode, seen: Date.now() };
+        if (acrossTopics) {
+          this.acrossTopics.delete(id);
+          this.acrossTopics.set(id, record);
+        } else records.push(record);
+      }
       this.win.sessionStorage.setItem(this.storageKey, JSON.stringify(records));
+      this.win.sessionStorage.setItem(this.acrossTopicsKey, JSON.stringify([...this.acrossTopics.values()].slice(-windowLimit)));
     } catch { /* Local storage is optional. */ }
   }
 
   async restore() {
     if (!this.current()) return;
-    let saved, draft;
-    try {
-      saved = JSON.parse(this.win.sessionStorage.getItem(this.storageKey));
-      draft = JSON.parse(this.win.sessionStorage.getItem(this.draftKey));
-    } catch { return; }
-    if (this.desktop.matches && !this.windows.size && Array.isArray(saved)) {
+    if (this.desktop.matches && !this.restoring) {
       this.restoring = true;
       try {
-        const jobs = saved.slice(0, windowLimit).filter(record => record?.seen > Date.now() - geometryLifetime &&
-          typeof record.id === 'string' && !this.sheetOwns(record.id) && record.state &&
-          ['x', 'y', 'width', 'height'].every(key => Number.isFinite(record.state[key])));
-        await Promise.all(jobs.map(({ id, state, mode }) => this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards' })));
+        const shared = [...this.acrossTopics.values()].map(record => ({ ...record, acrossTopics: true }));
+        const local = this.windows.size ? [] : savedWindows(this.win, this.storageKey);
+        const seen = new Set();
+        const jobs = [];
+        for (const { id, state, mode, acrossTopics } of [...shared, ...local]) {
+          if (seen.has(id) || this.sheetOwns(id)) continue;
+          seen.add(id);
+          jobs.push(this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards', acrossTopics }));
+        }
+        await Promise.all(jobs);
       } finally { this.restoring = false; }
     }
+    let draft;
+    try { draft = JSON.parse(this.win.sessionStorage.getItem(this.draftKey)); } catch { return; }
     if (!this.draft && this.validDraft(draft)) this.start(draft.scope, { kept: draft, dockedDraft: draft.dockedDraft === true });
   }
 
