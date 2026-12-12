@@ -87,11 +87,11 @@ const preferenceKey = (instanceId, reader, rule) =>
 export function finishNewPersonTextDisplay(instanceId, reader, storage) {
   const marker = newPersonAppearanceKey(reader);
   try {
-    if (storage?.getItem(marker) !== '1') return;
+    if (storage?.getItem(marker) !== '1') return null;
     const key = preferenceKey(instanceId, reader, breakParagraphs.id);
     if (storage.getItem(key) === null) storage.setItem(key, 'on');
-    storage.removeItem(marker);
-  } catch { /* Keep opening the app. A saved marker can be retried on a later start. */ }
+    return marker;
+  } catch { return null; /* Keep opening the app. A saved marker can be retried on a later start. */ }
 }
 
 // These are screen preferences, separate from Core and writing. A denied

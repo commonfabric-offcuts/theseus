@@ -19,9 +19,20 @@ const ready = page => page.locator('body[data-ready=true]').waitFor();
 const pressed = (page, name) => page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed');
 
 try {
-  const { origin, instance_id: instanceId, actor, agent } = await control({ method: 'ready' });
+  const { origin, instance_id: instanceId, actor, agent, token } = await control({ method: 'ready' });
   const marker = 'theseus-new-person:' + actor;
   afterSetup[marker] = '1';
+  const readDim = async page => {
+    const response = await page.request.post(origin + '/api/view', {
+      headers: { Authorization: `Bearer ${token}`, Origin: origin },
+      data: { name: 'rail_dimming', args: {} },
+    });
+    assert.equal(response.status(), 200);
+    const result = await response.json();
+    assert.ok(!result.error, JSON.stringify(result.error));
+    return { selected: result.value.selected, revision: result.dim_revision };
+  };
+  const savedDim = page => page.locator('.rail-dim[title="Dim views are kept in Core on your devices"]').waitFor();
   const paragraphKey = JSON.stringify(['aim-next', instanceId, actor, 'text-display', 'break-out-paragraphs']);
   await control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
   const posting = await control({
@@ -52,6 +63,18 @@ try {
     }
   }
 
+  await open({}, async page => {
+    for (const choice of ['Bookends', 'System', 'Quiet', 'Compact', 'Joined']) {
+      assert.equal(await pressed(page, choice), 'true', choice);
+    }
+    assert.equal(await page.locator(words + ' > .md-p').count(), 1);
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), paragraphKey), null);
+    await savedDim(page);
+    assert.equal(await pressed(page, 'Show all rows'), 'true');
+    assert.deepEqual(await readDim(page), { selected: 0, revision: 0 });
+    await page.screenshot({ path: join(output, 'ordinary-defaults.png') });
+  });
+
   await open(afterSetup, async page => {
     assert.deepEqual(await page.evaluate(() => {
       const { look, type, agentColors } = document.documentElement.dataset;
@@ -61,6 +84,9 @@ try {
       'Agent pills', 'Agent cards', 'Yellow', 'Light on', 'Middle', 'Slate']) {
       assert.equal(await pressed(page, choice), 'true', choice);
     }
+    await savedDim(page);
+    assert.equal(await pressed(page, 'Dim view 1'), 'true');
+    assert.deepEqual(await readDim(page), { selected: 1, revision: 1 });
     await page.screenshot({ path: join(output, 'setup-defaults.png') });
     assert.equal(await page.locator(words + ' > [data-sentence-paragraph]').count(), 2);
     assert.deepEqual(await page.evaluate(([marker, key]) => ({
@@ -71,24 +97,26 @@ try {
     await ready(page);
     assert.equal(await pressed(page, 'Joined'), 'true');
     assert.equal(await page.evaluate(key => localStorage.getItem(key), paragraphKey), 'off');
+    await savedDim(page);
+    assert.deepEqual(await readDim(page), { selected: 1, revision: 1 });
+    await page.getByRole('button', { name: 'Dim view 2', exact: true }).click();
+    await savedDim(page);
+    assert.deepEqual(await readDim(page), { selected: 2, revision: 2 });
   });
 
-  await open({}, async page => {
-    for (const choice of ['Bookends', 'System', 'Quiet', 'Compact', 'Joined']) {
-      assert.equal(await pressed(page, choice), 'true', choice);
-    }
-    assert.equal(await page.locator(words + ' > .md-p').count(), 1);
-    assert.equal(await page.evaluate(key => localStorage.getItem(key), paragraphKey), null);
-    await page.screenshot({ path: join(output, 'ordinary-defaults.png') });
-  });
+
 
   await open({ ...afterSetup, 'theseus-look': 'black', 'theseus-rail-roomy': '1', [paragraphKey]: 'off' }, async page => {
+    await savedDim(page);
+    assert.equal(await pressed(page, 'Dim view 2'), 'true');
+    assert.deepEqual(await readDim(page), { selected: 2, revision: 2 });
+    await page.screenshot({ path: join(output, 'saved-dim.png') });
     for (const choice of ['Black', 'Roomy', 'Joined']) assert.equal(await pressed(page, choice), 'true', choice);
     assert.deepEqual(await page.evaluate(([marker, key]) => ({
       marker: localStorage.getItem(marker), paragraphs: localStorage.getItem(key),
     }), [marker, paragraphKey]), { marker: null, paragraphs: 'off' });
   });
-  console.log('PASS setup appearance, one-time Broken out, preserved saved choices, and ordinary defaults');
+  console.log('PASS setup appearance and first-run Dim, existing Core Dim, and ordinary defaults');
 } finally {
   try { await browser.close(); }
   finally {
