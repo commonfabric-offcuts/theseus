@@ -1,6 +1,6 @@
 from __future__ import annotations
 import time
-import datetime, hashlib, importlib.util, json, os, shutil, signal, sqlite3, subprocess, sys
+import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 
@@ -78,23 +78,15 @@ def clear_failed_group_merge():
                         identity=f'{attempt_dir}:failed-merge')
 
 def require_deploy_resources(receipt):
-    # Apply the installed guard's backup destination, estimate and hard floor without running its cleanup.
-    instance = Path(deploy_config.instance).resolve(strict=True)
-    backups = instance / 'backups'
-    if backups.is_symlink():
-        raise ValueError('The backup directory must not be a symlink')
-    volume = backups if backups.is_dir() else instance
+    # Measure the installed guard's database and backup volumes without retiring work during preflight.
     backup_space = deployment.backup_space
-    estimate = backup_space.expected_bytes(deployment.backup_database(deploy_config), volume)
-    free = shutil.disk_usage(volume).free
-    minimum = backup_space.MINIMUM + 1_500_000_000
-    projected = free - estimate
-    reading = {'free': free, 'estimated_backup_bytes': estimate, 'projected_free': projected,
-               'deploy_floor': backup_space.MINIMUM, 'premerge_floor': minimum}
     try:
-        if projected < minimum:
-            raise RuntimeError(f'Projected free bytes after backup: {projected:,}. '
-                               f'Landing needs {minimum:,} before merging, including 1.5 GB above the deploy floor.')
+        reading = backup_space.guard(deploy_config.instance, database=deployment.backup_database(deploy_config),
+                                     backup_root=backup_root, cleanup=False)
+    except backup_space.InsufficientSpace as error:
+        save(receipt, error.reading)
+        raise
+    try:
         reading['chrome'] = deployment.release_check.chrome_path()
     finally:
         save(receipt, reading)
@@ -274,6 +266,7 @@ try:
         land_detached.require_detached(OUT)
     # Export and verify source before the outer wait; legacy/runtime/schema changes still wait.
     deploy_config=deployment.load_config(str(CO/'deploy-trains.json'))
+    backup_root = config.backup_setting(SETTINGS)
     run(['git','-C',str(LIVE),'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',
          'fetch','--no-tags',str(WT),SOURCE])
     host_policy=deployment.runner_policy(deploy_config,SOURCE)
@@ -327,6 +320,8 @@ try:
     if KIND == 'judged-first' and WT == WT.resolve() and Path(SETTINGS['worktrees']).resolve() in WT.parents:
         run([sys.executable, '-I', '-B', str(KIT / 'cleanup_released_work.py'),
              '--record-judged-carry', str(OUT), str(WT)])
+    if backup_root is not None:
+        config.backup_directory(INSTANCE, backup_root)
     if not (OUT/'BACKUP-VERIFIED.json').exists():
         # The backup copies the live database page by page and gives up when a writer keeps it busy (DATABASE_BUSY,
         # retryable); with six seats writing, three tries a few seconds apart are what a quiet moment costs.
