@@ -243,7 +243,10 @@ test('a payload’s title links to the written address; a message on its own tak
   assert.equal(pills.className, 'row-pills');
   assert.deepEqual(pills.children.map(pill => pill.className), ['row-pill pill-payload', 'row-pill pill-waits', 'cover-revision-line']);
   assert.deepEqual(of(pills, 'row-pill').map(pill => [pill.dataset.state, of(pill, 'pill-words')[0].text]), [['proposed', 'payload proposed'], ['waiting', 'waits on you']]);
-  assert.equal(pills.title, 'Answered: the second weekend', 'where it stands, on the pills');
+  assert.equal(pills.title, '', 'the pill row does not repeat where it stands');
+  assert.match(of(pills, 'pill-waits')[0].title, new RegExp(COVER.waiting[0].text));
+  const shown = coverPills(doc, COVER, context(), COVER.waiting[0].text);
+  assert.equal(of(shown, 'pill-waits')[0].title, '', 'the wait appears in the message itself');
   assert.equal(of(pills, 'dossier-cover').length, 0);
   const many = coverPills(doc, { ...COVER, payload: null, waiting: [COVER.waiting[0], COVER.waiting[0]] }, context('agent-a'));
   assert.deepEqual(many.children.map(pill => pill.className), ['row-pill pill-waits', 'cover-revision-line']);
