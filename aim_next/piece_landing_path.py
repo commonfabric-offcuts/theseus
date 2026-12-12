@@ -7,7 +7,7 @@ import json
 from .contract import Refusal, _json
 from .delivery import _now_ms
 from .judgment import SHA
-from .ordinary_landing import comparison_passed, offer_state, tell_offer
+from .ordinary_landing import comparison_passed, group_member_state, offer_state, tell_offer
 from .piece_freeze import relative_repo_paths
 from .release_options import source_snapshot
 
@@ -127,10 +127,17 @@ class PieceLandingPaths:
         reading = _shown(_reading(db, piece["id"]), current)
         members = self._members(db, piece["id"])
         entry = self._open_entry(db, piece["id"])
-        offer = offer_state(self, db, workspace, piece, freeze, reading, members, entry, {})
+        cache = {}
+        offer = offer_state(self, db, workspace, piece, freeze, reading, members, entry, cache)
+        group_source = source_snapshot(piece, members, freeze, reading, entry, offer)
+        if offer is None and len(members) == 1:
+            member = group_member_state(self, db, workspace, piece, freeze, reading, members, entry, cache)
+            group_source = source_snapshot(piece, members, freeze, reading, entry, member)
+            if member and member["status"] == "held":
+                offer = member
         return {"instance_id": self.instance_id, "workspace_id": workspace["id"], "piece_id": piece["id"],
                 "observation": current, "freeze": freeze, "landing_path": reading,
-                "release_group_source": source_snapshot(piece, members, freeze, reading, entry, offer),
+                "release_group_source": group_source,
                 "offer": {key: value for key, value in offer.items() if key != "key"} if offer else None}
 
     def _command_pipeline_landing_path_record(self, db, actor, envelope):
