@@ -2169,6 +2169,18 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .release-toast button { flex:none; min-width:2.75rem; min-height:2.75rem; padding:0 .5rem; }
 .card-reply-undo-tray { position:fixed; right:1rem; bottom:calc(1rem + env(safe-area-inset-bottom)); z-index:95; display:grid; justify-items:end; gap:.4rem; }
 .card-reply-undo-tray > .release-toast { position:static; }
+@media (max-width:760px) {
+  .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
+}
+@media (min-width:761px) {
+  .for-you-window:not([hidden])[data-folded="true"] { anchor-name:--for-you-folded; }
+  body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray { bottom:calc(4rem + env(safe-area-inset-bottom)); }
+  @supports (bottom:anchor(--for-you-folded top)) {
+    body:has(.for-you-window:not([hidden])[data-folded="true"]) .card-reply-undo-tray {
+      bottom:max(calc(4rem + env(safe-area-inset-bottom)), calc(anchor(--for-you-folded top) + .5rem));
+    }
+  }
+}
 .topic-participation-undo [role=status]{min-inline-size:0;overflow-wrap:anywhere}
 
 /* Notebook card actions occupy their own column. */

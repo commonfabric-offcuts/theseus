@@ -29,6 +29,13 @@ try {
     const context = await browser.newContext({ viewport: { width, height: 900 }, isMobile: width < 760, hasTouch: width < 760 });
     const source = await control({ method: 'agent_message', sender: 'person', whole_topic: true, topic_id: topic,
       body: `Subject for draft clear ${width}.`, operation_id: `973-source-${width}` });
+    const question = 'Is the room ready for tomorrow?';
+    await control({ method: 'agent_message', sender: facts.agent, topic_id: topic, join: true, whole_topic: true,
+      body: question, operation_id: `973-ask-${width}`,
+      post_args: { addressees: [facts.actor], intent: 'ask', go_ahead: false,
+        divergence_reason: 'A separate question for the For you control.',
+        ask_wait: { root_id: null, cover_revision: 0, questions: [{ actor_id: facts.actor, text: question,
+          options: ['Ready', 'Needs work'], default: 'Ready', reason: null }] } } });
     const id = source.result.message_id, sourceRef = { kind: 'message', id };
     const read = async () => (await request('view', { name: 'editor_state', args: { source_ref: sourceRef, topic_id: topic } })).draft;
     const quote = { source: sourceRef, revision: 1, start: 0, end: 7, text: 'Subject' };
@@ -66,6 +73,8 @@ try {
     const undo = page.getByRole('button', { name: 'Undo', exact: true });
     await page.goto(facts.origin + '/?topic=' + topic);
     await page.locator('body[data-ready="true"]').waitFor();
+    const forYou = page.locator(width < 760 ? '#phone-for-you' : '.for-you-window[data-folded="true"]');
+    await forYou.waitFor();
     if (!await field.isVisible()) await replyAt(page, id);
     await field.waitFor();
     assert.equal(await field.inputValue(), '');
@@ -73,6 +82,10 @@ try {
     await press(close);
     await undo.waitFor();
     assert.equal(await field.isVisible(), false);
+    const toast = page.locator('.card-reply-undo-tray');
+    const toastBox = await toast.boundingBox();
+    if (width >= 760) assert.ok(toastBox.y + toastBox.height <= (await forYou.boundingBox()).y, 'Undo clears the For you window');
+    else assert.ok(toastBox.y + toastBox.height <= 900 - 44, 'Undo leaves the bottom touch targets clear');
     await page.screenshot({ path: path.join(evidence, `reply-cleared-${width}.png`) });
     const cleared = await read();
     assert.equal(await close.getAttribute('aria-label'), 'Close and clear the reply');
@@ -176,7 +189,7 @@ try {
       await windowField.fill('Writing in a message window.');
       await panel.getByRole('button', { name: 'Close and clear the reply' }).click();
       await windowField.waitFor({ state: 'hidden' });
-      await press(undo);
+      await press(page.getByRole('button', { name: 'Undo', exact: true }));
       await windowField.waitFor();
       assert.equal(await windowField.inputValue(), 'Writing in a message window.');
       await page.screenshot({ path: path.join(evidence, 'reply-restored-window.png') });
