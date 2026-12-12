@@ -996,7 +996,7 @@ export class InlineComposer {
     return addressedToAgentDay(draft, id) || agentDayWritingIsEmpty(editor);
   }
 
-  showAgentDay(host, { id, name, current, leave, openSent, receive }) {
+  showAgentDay(host, { id, name, current, leave, openSent, receive, hold }) {
     const editor = this.editor;
     const fits = editor && this.agentDayDraftFits(editor, id);
     if (this.agentDay?.host === host && this.agentDay.editor === editor && fits) {
@@ -1011,7 +1011,7 @@ export class InlineComposer {
     if (this.agentDay || this.sheet?.open || this.naming.sheet.open || this.bar.typedName ||
         !this.admits() || this.pageBusy() || this.root.hidden) return false;
     if (!fits || editor.submissions?.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) return false;
-    this.agentDay = { id, name, current, leave, openSent, receive, host, editor, placeholder: this.field.placeholder };
+    this.agentDay = { id, name, current, leave, openSent, receive, hold, host, editor, placeholder: this.field.placeholder };
     this.root.dataset.agentDayComposer = '';
     this.bar.fold();
     this.mode = this.kind = 'message';
@@ -1185,7 +1185,7 @@ export class InlineComposer {
       if (!message || !day.current()) return;
       this.clearAgentSendReceipt?.();
       this.clearAgentSendReceipt = showAgentSendReceipt(this.$('notice'), {
-        agent: day.name, topic: p.topic, message, open: day.openSent,
+        agent: day.name, topic: p.topic, message, open: day.openSent, hold: day.hold,
       });
       return;
     }

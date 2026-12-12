@@ -726,7 +726,8 @@ export class MessageMenu {
   // Return consumes only the visible promise, before native activation or a
   // dossier handler. With no outline use the existing current-page pencil.
   returnKey(event) {
-    if (open || event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply, [data-card-tool]')) return false;
+    if (open || event.target.matches?.('[data-agent-day-reply]') ||
+        event.target.closest?.('.message-emoji, .emoji-picker, .message-card-reply, [data-card-tool]')) return false;
     // Engines can turn :focus-visible on as Enter begins. A pointer-opened
     // drawer's stale focus had no ring before that key; it cannot acquire
     // ownership from the very Return being resolved. Tab/arrows still do.

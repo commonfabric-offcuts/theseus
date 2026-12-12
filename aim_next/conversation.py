@@ -1341,6 +1341,13 @@ class Conversation:
         from .release_cards import enrich
         enrich(db, items)
         reading_fields(db, actor, unread_groups(db, actor, topic["id"]), items, human=human)
+        if dossier is not None and args.get("read_marks") is True:
+            revisions = dict(db.execute(
+                "SELECT k.message_id,k.revision FROM json_each(?) page CROSS JOIN message_marks k "
+                "ON k.actor_id=? AND k.message_id=page.value",
+                (_json([item["id"] for item in items]), actor)))
+            for item in items:
+                item["mark_revision"] = revisions.get(item["id"], 0)
         # The reader's own private note and saved, unsent reply on each message (docs/topic-reading.md, item 127).
         writing_fields(db, actor, items)
         # What the reader and the topic recorded about each message in its stack (stacks.py).

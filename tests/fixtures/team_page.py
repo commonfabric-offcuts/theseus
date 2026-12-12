@@ -844,6 +844,10 @@ def main():
                     now = int(time.time() * 1000)
                     answer = [case.post(f"Earlier opening {number}", ms=now + number, addressees=["agent-a"], intent="tell")
                               for number in range(1, 4)]
+                elif request["method"] == "agent-day-live-reply":
+                    answer = case.post(request["body"], ms=int(time.time() * 1000), actor=request["actor"],
+                                       reply_to=request["parent"], addressees=["owner"], intent="tell",
+                                       reply_without_quote="This reply is to the whole message.")
                 elif request["method"] == "agent-day-refresh":
                     answer = case.post("Refresh the agent page", ms=int(time.time() * 1000), actor="agent-a")
                 elif request["method"] == "inline-setup":

@@ -1902,7 +1902,11 @@ function editOwnWords(event, cardWords) {
   const words = presentation ? reader.sourceBody : cardWords;
   if (!words) return false;
   const id = presentation ? presentation.source.source_ref.id : words.parentElement.dataset.id;
-  if (!presentation && (reader.dialog.open || !mayEdit(feedMessages().get(id), editRights()))) return false;
+  const card = !presentation && words.parentElement;
+  const openingReply = card && card.hasAttribute('data-agent-day-reply');
+  const surface = openingReply ? topicAgents?.day?.openingReplySurface(card) : null;
+  if (!presentation && (reader.dialog.open || (openingReply && !surface?.current()) ||
+      !mayEdit(openingReply ? surface.item : feedMessages().get(id), editRights()))) return false;
   const point = messageEditPoint(words, event.clientX, event.clientY);
   if (!point) return false;
   event.preventDefault();
@@ -1919,7 +1923,7 @@ function editOwnWords(event, cardWords) {
   opening.work = run(async () => {
     if (previous) await previous.work;
     if (openingWordEdit !== opening || readingGesture !== point.gesture) return;
-    if (!presentation) await editMessageInCard(id, point);
+    if (!presentation) await editMessageInCard(id, point, surface);
     else if (registry.isSourceCurrent(presentation)) await editMessage(id, $('reader-menu'), point);
   }).finally(() => {
     if (openingWordEdit === opening) openingWordEdit = null;
@@ -2008,6 +2012,7 @@ document.addEventListener('click', event => {
   if (desktop && editOwnWords(event, words)) return;
   if (words && event.detail > 0) {
     const card = words.parentElement;
+    if (card.hasAttribute('data-agent-day-reply')) return;
     const readyReply = cardReplies?.shown(card.dataset.id);
     const defer = readyReply && !mayEdit(feedMessages().get(card.dataset.id), editRights()) &&
       !messageEditShowing() && messageEditPoint(words, event.clientX, event.clientY);
@@ -6242,20 +6247,21 @@ function makeMessageEditWriting(id, source, store) {
       return { revision: revisionOf(latest), body: latest.body, attachments: latest.attachments ?? [] };
     } });
 }
-async function editMessageInCard(id, point = null) {
+async function editMessageInCard(id, point = null, surface = null) {
   if (holdCardReplyRestores || messageEdit) return;
   const shownTopicId = topic?.id, shownViews = views, access = listAccessEpoch, gesture = readingGesture;
+  const item = () => surface ? surface.item : feedMessages().get(id);
   // The send can refresh the topic header and replace the visible row while
   // Core opens the edit. Keep the request on the same topic and message.
   const current = () => !retired && topic?.id === shownTopicId && views === shownViews && access === listAccessEpoch &&
     !authorityReviewPending() && !registry.disposed && !reader.dialog.open &&
-    messageEntries.has(id) && mayEdit(feedMessages().get(id), editRights());
+    (surface ? surface.current() : messageEntries.has(id)) && mayEdit(item(), editRights());
   if (!current()) return;
-  const session = messageEdit = { id };
+  const session = messageEdit = { id, surface };
   const stillEditing = () => messageEdit === session && current();
   const ownsOpening = () => stillEditing() && readingGesture === (point?.gesture ?? gesture);
   try {
-    let source = feedMessages().get(id);
+    let source = item();
     if (source.preview) {
       source = checkedView(await api.view('source', { source_ref: { kind: 'message', id } },
         { readClass: 'foreground' }), bootstrap.instance_id);
@@ -6275,11 +6281,15 @@ async function editMessageInCard(id, point = null) {
     const host = node('div', null, 'message-edit message-edit-in-card');
     host.setAttribute('role', 'group');
     host.setAttribute('aria-label', 'Edit your message');
-    keepListAnchor(() => {
-      const entry = messageEntries.get(id);
-      if (messageWindows?.isMoved(id)) messageWindows.sync();
-      else if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
-      card = opened(messageEntries.get(id));
+    const mount = surface?.hold ?? keepListAnchor;
+    mount(() => {
+      if (surface) card = surface.card;
+      else {
+        const entry = messageEntries.get(id);
+        if (messageWindows?.isMoved(id)) messageWindows.sync();
+        else if (!revealPendingQuestion(entry)) reveal(entry, { full: true, open: true, landing: true });
+        card = opened(messageEntries.get(id));
+      }
       const words = card.querySelector(':scope > .message-preview');
       const scroller = card.closest('.message-window-body');
       const scrollTop = scroller?.scrollTop;
@@ -8678,6 +8688,10 @@ async function initialize() {
       });
       if (inline.editor === editor) inline.published(item);
       cardReplies?.published(editor, item);
+      if (item.status === 'confirmed' && !item.detached && editor.sourceRef.kind === 'message' &&
+          topicAgents?.day?.containsOpeningReply(editor.sourceRef.id)) {
+        void topicAgents.refresh?.afterAction().catch(() => {});
+      }
       mentionNotices?.published(editor, item);
       forYouWindow?.syncPoppedOut();
       forYouWindow?.refresh(0);
@@ -10933,9 +10947,60 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
         return answer;
       },
       navigate: openDayDossier,
+      inside: {
+        read: async (opening, cursor, current) => {
+          const page = checkedView(await api.view('topic_messages', {
+            topic_id: opening.topic_id, dossier_id: opening.root_id, read_marks: true, limit: 12,
+            ...(cursor != null && { cursor }),
+          }, { readClass: 'foreground', whileBusy: current }), bootstrap.instance_id);
+          if (!page.items.every(item => item.topic_id === opening.topic_id && item.stack_position?.root_id === opening.root_id))
+            throw Error('The replies could not be confirmed in this dossier.');
+          if (current()) for (const item of page.items) rememberActorHistory(historicalActors, item);
+          return page;
+        },
+        displayRules,
+        marked: item => (Math.max(marks?.state(item.id)?.mark_revision ?? 0, item.mark_revision ?? 0) % 2) === 1,
+        onScreen,
+        canRead: () => still() && Boolean(day.row) && !readingStopped && !registry.disposed && !registry.current &&
+          !reader.dialog.open && !review.open && !$('for-you-sheet')?.open && !authorityReviewPending() &&
+          !shell.peopleFenced && !retired && !topicUnavailable &&
+          document.visibilityState === 'visible' && document.hasFocus() && !document.querySelector('dialog:modal'),
+        seen: item => readThrough.seenMessage(item.topic_id, { id: item.id, seq: item.seq, revision: revisionOf(item) }),
+        paintThumb: (host, item) => paintReactions(host, item, bootstrap.actor, bootstrap.actor_kind, document,
+          reactions?.pending.get(item.id) ?? null, { currentOnly: true, nameOf: displayActor }),
+        thumb: (item, current, paint) => run(async () => {
+          if (!current() || authorityReviewPending() || shell.peopleFenced || reactions.busy.has(item.id)) return;
+          try {
+            const close = !thumbed(item, bootstrap.actor) && cardReplies.captureEmpty(item.id);
+            const pending = thumbMessage(item, !thumbed(item, bootstrap.actor));
+            paint();
+            const receipt = await pending;
+            if (receipt?.status === 'committed' && current()) {
+              if (receipt.result?.thumbed && close) close();
+              await showing.refresh?.afterAction();
+            }
+          } finally { if (current()) paint(); }
+        }),
+        reply: (item, card, opener, current) => run(() => {
+          if (!current() || authorityReviewPending() || shell.peopleFenced || outcomeReached) return;
+          return openScopedCardReply(item.id, item.topic_id, workspace, card, opener, current);
+        }),
+        edit: (card, event) => {
+          const surface = day.openingReplySurface(card);
+          if (!surface?.current() || !mayEdit(surface.item, editRights())) return;
+          if (event.type === 'click' && (event.defaultPrevented || !plainPointerClick(event) ||
+              editPointer?.type !== 'touch' || editPointer.dragged || !cardEditWords(event.target))) return;
+          run(() => editMessageInCard(surface.item.id, null, surface));
+        },
+        retire: (id, card) => {
+          if (messageEdit?.surface?.card === card) leaveEdit(messageEdit, { closing: true });
+          if (cardReplies.rows.get(id)?.card === card) cardReplies.retire(id);
+        },
+      },
       composer: {
         mount: (slot, name) => inline.showAgentDay(slot, {
           id, name, current: () => still() && Boolean(day.row?.enabled), leave: () => closeTopicAgents(false),
+          hold: paint => day.current() ? day.holdOpeningPlace(paint) : paint(),
           openSent: openDayDossier, receive: (topic, receipt, body) => day.sent(topic, receipt, body),
         }),
         unmount: slot => inline.hideAgentDay(slot),
@@ -11009,6 +11074,40 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   }
   if (creation && current()) await page.openCreation();
 }
+async function openScopedCardReply(id, topicId, workspaceId, host, opener, current) {
+  const owns = () => current() && host.isConnected;
+  const elsewhere = topicId !== topic.id;
+  const opened = elsewhere ? await read('topic', { topic_id: topicId }, undefined, true, owns) : null;
+  const destination = elsewhere ? opened.topic : topic;
+  if (!owns()) return;
+  if (destination?.id !== topicId || destination.workspace_id !== workspaceId ||
+      destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
+  let recipientScope = null;
+  if (elsewhere) {
+    const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
+      await readMembers({ view: (name, args) => read(name, args, undefined, true, owns) }, bootstrap.instance_id,
+        destination.workspace_id).catch(error => {
+        if (readFailure(error).kind === 'forbidden') return [];
+        throw error;
+      });
+    if (!owns()) return;
+    const participants = opened.participants.filter(person => person.actor_id !== bootstrap.actor && person.enabled);
+    const roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
+      .map(person => [person.actor_id, person]));
+    const offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
+      .map(person => ({ id: person.actor_id, name: person.name, seat_ended: person.seat_ended }));
+    recipientScope = {
+      addressable: () => participants.map(person => person.actor_id),
+      actorLabel: id => roster.get(id)?.name || actorLabel(id),
+      seatEnded: id => roster.get(id)?.seat_ended === true,
+      people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
+        kindOf: id => roster.get(id)?.kind }),
+      reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
+    };
+  }
+  await cardReplies.open(id, host, { inlineHost: true, destination, recipientScope, opener });
+}
+
 function imageWindowsCurrent() {
   return !retired && !shell.peopleFenced && !api.signedOut && !topicUnavailable &&
     (!registry || !registry.disposed && !authorityReviewPending());
@@ -11145,37 +11244,7 @@ async function openForYouWindow() {
       changeAskCheck('uncheck', askId, operation, { checking_question_id: questionId }),
     reply: async (item, host, opener) => {
       if (!topic) return openWait(item, opener);
-      const owns = () => current() && host.isConnected;
-      const elsewhere = item.topic_id !== topic.id;
-      const opened = elsewhere ? await read('topic', { topic_id: item.topic_id }, undefined, true, owns) : null;
-      const destination = elsewhere ? opened.topic : topic;
-      if (!owns()) return;
-      if (destination?.id !== item.topic_id || destination.workspace_id !== item.workspace_id ||
-          destination.archived || destination.replaced_by) throw Error('The reply topic is no longer available.');
-      let recipientScope = null;
-      if (elsewhere) {
-        const members = destination.workspace_id === topic.workspace_id && outcomeMembers ? outcomeMembers :
-          await readMembers({ view: (name, args) => read(name, args, undefined, true, owns) }, bootstrap.instance_id,
-            destination.workspace_id).catch(error => {
-            if (readFailure(error).kind === 'forbidden') return [];
-            throw error;
-          });
-        if (!owns()) return;
-        const participants = opened.participants.filter(person => person.actor_id !== bootstrap.actor && person.enabled);
-        const roster = new Map([...members, ...participants].filter(person => person.actor_id !== bootstrap.actor)
-          .map(person => [person.actor_id, person]));
-        const offered = [...roster.values()].filter(person => person.enabled && !person.seat_ended)
-          .map(person => ({ id: person.actor_id, name: person.name, seat_ended: person.seat_ended }));
-        recipientScope = {
-          addressable: () => participants.map(person => person.actor_id),
-          actorLabel: id => roster.get(id)?.name || actorLabel(id),
-          seatEnded: id => roster.get(id)?.seat_ended === true,
-          people: () => ({ everyone: participants.map(person => person.actor_id), members: () => offered,
-            kindOf: id => roster.get(id)?.kind }),
-          reach: id => roster.has(id) ? { reachable: roster.get(id).enabled === true } : null,
-        };
-      }
-      await cardReplies.open(sourceOf(item), host, { inlineHost: true, destination, recipientScope, opener });
+      await openScopedCardReply(sourceOf(item), item.topic_id, item.workspace_id, host, opener, current);
     },
     keepReply: async item => !cardReplies?.shown(sourceOf(item)) || await cardReplies.close(sourceOf(item), { focus: false }),
     popOut: async (item, { point = null, rect = null, fromPanel = null, opener = null } = {}) => {

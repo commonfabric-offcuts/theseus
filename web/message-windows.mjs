@@ -19,6 +19,7 @@ const clamp = (value, first, last) => Math.min(Math.max(value, first), Math.max(
 const coverKey = id => 'cover:' + id;
 const dossierKey = id => 'dossier:' + id;
 const available = item => item && !item.withheld && !item.withdrawal && !item.removal && !item.acts?.trashed;
+export { available as insideMessageAvailable };
 
 function element(doc, tag, className, words = '') {
   const node = doc.createElement(tag);
@@ -26,6 +27,24 @@ function element(doc, tag, className, words = '') {
   node.textContent = words;
   if (tag === 'button') node.type = 'button';
   return node;
+}
+
+export function insideReplyActions(doc, own, { thumb, reply: openReply }) {
+  const reply = element(doc, 'button', 'message-window-reply');
+  reply.title = 'Reply';
+  reply.setAttribute('aria-label', reply.title);
+  reply.append(glyph('reply', doc, 18));
+  const footerActions = element(doc, 'div', 'message-window-footer-actions');
+  reply.hidden = footerActions.hidden = own;
+  const thumbs = element(doc, 'div', 'message-window-thumbs');
+  footerActions.append(thumbs, reply);
+  footerActions.onclick = event => event.stopPropagation();
+  thumbs.onclick = event => {
+    const control = event.target.closest('button[data-react=thumb]');
+    if (control && control.getAttribute('aria-disabled') !== 'true') thumb();
+  };
+  reply.onclick = () => openReply(reply);
+  return { footerActions, thumbs, reply };
 }
 
 // A placeholder occupies the existing feed slot while the original entry
@@ -416,24 +435,13 @@ export class MessageWindows {
   }
 
   replyActions(id) {
-    const { doc } = this;
-    const reply = element(doc, 'button', 'message-window-reply');
-    reply.title = 'Reply';
-    reply.setAttribute('aria-label', reply.title);
-    reply.append(glyph('reply', doc, 18));
-    const footerActions = element(doc, 'div', 'message-window-footer-actions');
-    reply.hidden = footerActions.hidden = this.messages().get(id)?.author_id === this.viewer;
-    const thumbs = element(doc, 'div', 'message-window-thumbs');
-    footerActions.append(thumbs, reply);
-    footerActions.onclick = event => event.stopPropagation();
-    thumbs.onclick = event => {
-      const control = event.target.closest('button[data-react=thumb]');
-      const moved = this.moved.get(id);
-      if (!control || control.getAttribute('aria-disabled') === 'true' || !moved || !this.current()) return;
-      this.thumb(moved.entry);
-    };
-    reply.onclick = () => this.reply(id, cardIn(this.moved.get(id)?.entry));
-    return { footerActions, thumbs };
+    return insideReplyActions(this.doc, this.messages().get(id)?.author_id === this.viewer, {
+      thumb: () => {
+        const moved = this.moved.get(id);
+        if (moved && this.current()) this.thumb(moved.entry);
+      },
+      reply: () => this.reply(id, cardIn(this.moved.get(id)?.entry)),
+    });
   }
 
   canOpen() {
