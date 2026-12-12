@@ -181,11 +181,21 @@ def main():
                      "VALUES ('role-fixture',1,?,'owner',0)", (1 | 4 | 64,))
         else:
             case.prepare_team()
-            if "--topic-pill-actions" in sys.argv:
+            if "--topic-pill-actions" in sys.argv or "--topic-pill-menu" in sys.argv:
                 case.sql("UPDATE actors SET name='carbon' WHERE id='agent-a'")
                 case.sql("UPDATE actors SET name='Lin' WHERE id='visitor-person'")
                 case.committed(case.command("participation.set", {"actor_id": "visitor-person", "present": True},
                                             {"topic_id": "t1"}))
+            if "--topic-pill-menu" in sys.argv:
+                name = ("CoordinationNotes" * 23)
+                case.sql("UPDATE actors SET name=? WHERE id='watcher'", (name,))
+                case.committed(case.command("participation.set", {"actor_id": "watcher", "present": True},
+                                            {"topic_id": "t1"}))
+                for index in (0, 11):
+                    helper = f"header-helper-{index:02d}"
+                    case.member(helper, f"Helper {index:02d}")
+                    case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
+                                                {"topic_id": "t1"}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
@@ -215,6 +225,8 @@ def main():
         if "--topic-add-reader" in sys.argv:
             reader = "visitor-person"
             case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
+        if "--topic-pill-menu-reader" in sys.argv:
+            reader = "visitor-person"
         write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
         listener = Thread(target=server.serve_forever)
