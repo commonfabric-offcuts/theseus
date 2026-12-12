@@ -135,11 +135,10 @@ try {
           assert.equal(await opacity(), '0', id);
           await byline.hover({ position: { x: 28, y: 8 } });
           try {
-            await page.waitForFunction(message => {
-              const card = document.querySelector(`#messages .message-card[data-id="${message}"]`);
-              const cue = card?.querySelector(':scope > .message-header-fold-glyph');
-              return cue && getComputedStyle(cue).opacity === '0.55';
-            }, middle, { timeout: 3000 });
+            await cue.evaluate(async node => {
+              await Promise.all(node.getAnimations().map(animation => animation.finished));
+            });
+            assert.equal(await opacity(), '0.55', id);
           } catch (error) {
             await page.screenshot({ path: join(output, `${id}-hover-failure.png`) });
             throw new Error(JSON.stringify(await cue.evaluate(node => {
