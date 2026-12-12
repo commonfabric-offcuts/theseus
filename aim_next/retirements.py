@@ -455,6 +455,7 @@ class Retirements(RetirementUndo):
             if topic in participation:
                 self._refresh_tag_access(db, agent, topic=topic)
             version = self._touch_topic(db, {'id': topic})
+            self._sync_blocked_pieces_in_topic(db, topic, now=now)
             self._mark_retired_topic(db, topic, version)
             if topic in participation:
                 self._change(db, 'actor', agent, 'participation', topic, version)

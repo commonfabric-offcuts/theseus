@@ -11,6 +11,8 @@ from .queue_wake import _record, _save
 
 HANDOFF = "pipeline_build_handoff.v1:"
 HANDOFF_OFFER = "builder_handoff_offer.v1:"
+RETURN_OFFER = "builder_return_offer.v1:"
+BLOCKED_HANDOFF_SEQ = "pipeline_blocked_handoff_seq.v1"
 AUDIT_FREEZE = "audit_handoff_freeze.v1:"
 
 FREEZE_SCHEMA = [
@@ -104,8 +106,11 @@ class PieceFreezes:
         previous_handoff = _record(db, handoff_key) or {}
         # A send-back opens a new entry. It must occupy the lane even if a
         # previous round froze the same commit in the same millisecond.
+        # Freezing a blocked Build piece replaces its temporary blocked handoff
+        # with the permanent freeze handoff for this Build entry.
         handoff = (entry["stage_id"] == "build" and lane is not None
-                   and (previous_handoff.get("entry"), previous_handoff.get("lane")) != (entry["seq"], lane))
+                   and ((previous_handoff.get("entry"), previous_handoff.get("lane")) != (entry["seq"], lane)
+                        or previous_handoff.get("reason") == "blocked"))
         audit_source = _record(db, AUDIT_FREEZE + piece["id"])
         refrozen_build = (entry["stage_id"] == "build" and audit_source is not None
                           and audit_source["entry"] != entry["seq"])
@@ -126,6 +131,7 @@ class PieceFreezes:
             self._hold_audit_freeze(db, workspace["id"], piece["id"], version)
         if handoff:
             _save(db, handoff_key, {"entry": entry["seq"], "at_ms": now, "lane": lane})
+            self._clear_return_offer(db, lane, piece["id"])
             offer_key = HANDOFF_OFFER + lane
             pending = _record(db, offer_key) or {}
             pending[workspace["id"]] = {"piece": piece["id"], "entry": entry["seq"], "at_ms": now}
