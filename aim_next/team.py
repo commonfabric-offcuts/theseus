@@ -1364,12 +1364,15 @@ class Team(TeamOutputs):
             " AND (w.owner_id=:actor OR EXISTS (SELECT 1 FROM workspace_members viewer"
             " WHERE viewer.workspace_id=w.id AND viewer.actor_id=:actor))"
             " UNION ALL SELECT 1 FROM workspace_members member"
-            " CROSS JOIN changes c INDEXED BY scoped_changes ON c.scope_kind='actor' AND c.scope_id=member.actor_id"
+            " CROSS JOIN changes c INDEXED BY scoped_changes"
+            " ON c.scope_kind IN ('actor','team_member') AND c.scope_id=member.actor_id"
             " CROSS JOIN deliveries d ON d.id=c.resource_id"
             " LEFT JOIN refresh_requests r ON r.id=d.request_id"
             " JOIN messages m ON m.id=coalesce(d.message_id,r.message_id,d.retraction_id) AND m.private_to IS NULL"
             " JOIN topics t ON t.id=d.topic_id JOIN workspaces w ON w.id=t.workspace_id"
-            " WHERE member.workspace_id=:workspace AND c.seq>:after AND c.resource_kind='delivery' AND " + READABLE +
+            " WHERE member.workspace_id=:workspace AND c.seq>:after"
+            " AND ((c.scope_kind='actor' AND c.resource_kind='delivery')"
+            " OR (c.scope_kind='team_member' AND c.resource_kind='delivery_hold')) AND " + READABLE +
             " UNION ALL SELECT 1 FROM changes c INDEXED BY scoped_changes"
             " CROSS JOIN messages m ON m.id=c.resource_id AND m.private_to IS NULL AND m.intent='ask'"
             " CROSS JOIN workspace_members member ON member.workspace_id=:workspace"

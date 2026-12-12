@@ -104,6 +104,30 @@ class TeamHoldsCase(unittest.TestCase):
                                     target={"topic_id": "t1"}))
         assert_queue_count(1)
 
+    def test_opening_and_closing_edit_refreshes_the_team_queue(self):
+        self.clear_inbox()
+        args = {"workspace_id": "w1", "delivery_age": False}
+        message = self.post("Pending visible subscription")
+
+        def queue():
+            result = self.store.view("owner", "workspace_team", args)
+            agent = next(row for row in result["items"] if row["actor_id"] == "agent-a")
+            return result["change_position"], agent["holds"]["deliveries"]["count"]
+
+        before, count = queue()
+        self.assertEqual(count, 1)
+        holder = {"holder": "fixture"}
+        target = {"message_id": message}
+        self.committed(self.command("message.edit_open", holder, target))
+        change = self.store.view("owner", "workspace_team_changes", {"workspace_id": "w1", "after": before})
+        self.assertTrue(change["changed"], change)
+        during, count = queue()
+        self.assertEqual(count, 0)
+        self.committed(self.command("message.edit_close", holder, target))
+        change = self.store.view("owner", "workspace_team_changes", {"workspace_id": "w1", "after": during})
+        self.assertTrue(change["changed"], change)
+        self.assertEqual(queue()[1], 1)
+
     def test_public_refresh_delivery_links_to_its_source_and_becomes_stale_after_the_turn(self):
         self.clear_inbox()
         self.set_pin("agent-a")
