@@ -3342,7 +3342,7 @@ function paintViews(kind, reactionId = null) {
       desktopTopicBar?.setAvailable(true);
       topic = views.topic;
       // Restore the reader's pick before the rail reads again, including in
-      // Conversation, where there is no Open dossiers section.
+      // Conversation, where there is no Dock.
       if (bootstrap.actor_kind === 'human') {
         railTag = savedRailTag();
         openDossiers?.setTag(railTag);
@@ -3602,7 +3602,7 @@ function paintWindowGaps() {
     const button = before.get('kept-dossiers') ?? node('button', undefined, 'open-dossiers-end');
     button.type = 'button';
     button.dataset.windowGap = 'kept-dossiers';
-    const words = `${kept} open dossier${kept === 1 ? '' : 's'} not in the feed · in Open dossiers →`;
+    const words = `${kept} closed · in the Dock →`;
     if (button.textContent !== words) button.textContent = words;
     button.onclick = () => run(async () => {
       const roster = openDossiers, gesture = readingGesture;

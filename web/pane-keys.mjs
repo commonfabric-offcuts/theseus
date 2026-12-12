@@ -142,7 +142,7 @@ export const MESSAGE_KEY_WORDS = [
   ['⌘↓', 'move the message\'s stack down; your order is yours, kept wherever you sign in'],
   ['⌘→', 'archive a dossier from its chevron or one of its messages'],
   ['⌘⌫', 'move a dossier to Trash from its chevron or one of its messages'],
-  ['⇧↓', 'after clicking or tapping a row in the right rail’s Open dossiers section, press this on its feed title to select that row and the next'],
+  ['⇧↓', 'after clicking or tapping a row in the right rail’s Dock, press this on its feed title to select that row and the next'],
   ['→', 'shows every message in a stack, then goes to the visible right rail'],
   ['←', 'goes straight to the current topic in the visible left rail and leaves the dossier open. With the rail hidden, ← folds to latest and unread. The chevron folds the dossier in either layout'],
   ['⇧⌘↑ ⇧⌘↓', 'open a named Join choice for the stack above or below; confirm it to join for everyone here. Split back out in ⋯ takes it out again'],
@@ -150,7 +150,7 @@ export const MESSAGE_KEY_WORDS = [
   ['⌘Z', 'puts back your last move, fold, rename or join'],
 ];
 
-// Shortcuts on the Open dossiers rows beside the feed.
+// Shortcuts on the Dock rows beside the feed.
 export const DOSSIER_RAIL_KEY_WORDS = [
   ['⌘↑ ⌘↓', 'move the dossier up or down, as in the feed'],
   ['⇧↑ ⇧↓', 'extend the selection from its starting row to the next row in that direction'],

@@ -40,17 +40,17 @@ test('a topic dossier offers Close separately from Archive at both layouts', () 
 });
 
 test('a set menu counts the stars read for that set while keeping one archive batch', () => {
-  for (const [stars, label] of [
-    [[false, false, false], 'Archive 3'],
-    [[true, false, false], 'Archive 2, keep 1'],
-    [[true, true, true], 'Keep 3 in Open dossiers'],
+  for (const [stars, label, glyph] of [
+    [[false, false, false], 'Archive 3', 'archive'],
+    [[true, false, false], 'Archive 2, close 1', 'archive'],
+    [[true, true, true], 'Close 3', 'close'],
   ]) {
     const menu = new DossierSetMenu({});
     const calls = [];
     menu.batch = (...args) => calls.push(args);
     menu.show = (_session, items) => {
       const archive = items.find(item => item.key === 'aside');
-      assert.equal(archive.label, label);
+      assert.deepEqual([archive.label, archive.glyph], [label, glyph]);
       assert.equal(items.find(item => item.key === 'trash').label, 'Move 3 to Trash');
       archive.act();
     };
