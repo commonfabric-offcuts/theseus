@@ -216,9 +216,9 @@ export class TopicPages {
   // list read for it: the topic view itself carries no unread count. It is in
   // the list where what the page knows of it puts it, in its place there.
   get items() {
-    const current = this.current, loadedCurrent = this.loaded.get(current?.id);
-    const scoped = this.folderId || this.outlineScope === 'root';
-    const here = current && listOf(current, this.apart) === this.list && (!scoped || loadedCurrent ||
+    const current = this.current, here = current && listOf(current, this.apart) === this.list;
+    const loadedCurrent = this.loaded.get(current?.id), scoped = this.folderId || this.outlineScope === 'root';
+    const visibleHere = here && (!scoped || loadedCurrent ||
       this.folderId && current.home === this.folderId ||
       !this.folderId && (hasPlacement(current) ? current.home === null : this.folders?.length === 0));
     const loaded = new Map(this.loaded);
@@ -226,7 +226,7 @@ export class TopicPages {
     const inRoot = item => this.outlineScope !== 'root' || item === this.conversation || hasPlacement(item) && item.home === null;
     const items = [...loaded.values()].filter(item => item.id !== current?.id && inRoot(item));
     const retained = loaded.get(current?.id);
-    if (here && (!retained || inRoot(retained))) {
+    if (visibleHere && (!retained || inRoot(retained))) {
       const row = { ...retained, ...current };
       if (typeof current.title === 'string' && current.title_truncated === undefined) delete row.title_truncated;
       items.push(row);
@@ -736,7 +736,7 @@ export class TopicRail {
       // so counts read before the open topic moved here never say "(0)".
       const items = list.pages.items, held = groups && !list.details.open ? items.filter(item => item.id === this.pages.current?.id).length : items.length;
       const count = Math.max(groups ? groups[list.name] : 0, held);
-      list.details.hidden = this.denied || count === 0 && !(this.pages.folderId && groups);
+      list.details.hidden = this.denied || count === 0;
       list.label.textContent = `${list.name === 'done' ? 'Done' : 'Archived'} (${count})`;
       // A local reveal can show the current topic before the first read.
       // More starts that read when the group may hold additional topics.

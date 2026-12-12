@@ -151,6 +151,7 @@ try {
       assert.equal(await row(box(alias)).getAttribute('title').then(title => title.startsWith('Alias · lives in Home')), true);
       assert.equal(await row(box(alias)).locator('.ol-alias-arrow').textContent(), ' ↗');
       assert.equal(await row(box(alias)).getAttribute('href'), await row(box(home)).getAttribute('href'));
+      assert.equal(await scope.locator('.ol-folder-foot summary:visible').count(), 0, 'empty folder feet stay hidden');
       assert.ok(record.reads.some(read => read.step === 'opened' && read.args?.folder_id === alias));
       assert.ok(!record.reads.some(read => read.step === 'opened' && read.name === 'conversation'));
       await page.screenshot({ path: `${evidence}/${engine}-${phone ? 'phone' : 'desktop'}-open.png` });
@@ -173,6 +174,7 @@ try {
       await row(box(alias)).waitFor({ state: 'hidden' });
       try { await group(home, 'Done (1)').waitFor(); }
       catch (error) { record.outline = await scope.innerText(); throw error; }
+      assert.equal(await group(home, 'Archived (0)').isVisible(), false);
       const rootDone = scope.locator('.ol-own > .ol-topic-foot summary').filter({ hasText: 'Done (1)' });
       assert.equal(await rootDone.count(), 0);
       await act(group(home, 'Done (1)'));

@@ -69,7 +69,7 @@ body[data-starting-page] #rail > :is(#outcome-navigation, #topic-navigation) { v
 .ol-topics .ol-folder-foot>.topic-group{display:contents}
 .ol-topics .ol-folder-foot>.topic-group[hidden]{display:none}
 .ol-topics .ol-folder-foot>.topic-group>summary{order:-2;list-style:none}
-.ol-topics .ol-folder-foot>.topic-group+.topic-group>summary::before{content:'·';padding-inline-end:.4rem}
+.ol-topics .ol-folder-foot>.topic-group:not([hidden])+.topic-group>summary::before{content:'·';padding-inline-end:.4rem}
 .ol-topics .ol-folder-foot>.topic-group[open]>summary{color:var(--ink)}
 .ol-topics .ol-folder-foot>.topic-group>.topic-list{width:100%}
 .ol-topics .ol-folder-foot>.topic-group:not([open])>:not(summary){display:none}

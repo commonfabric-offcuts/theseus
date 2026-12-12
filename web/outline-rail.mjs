@@ -947,18 +947,19 @@ export class OutlineRail {
   }
   // What a key does on a row, beyond moving between rows (key-tree.mjs).
   act(action, row, rows) {
-    const disclose = (each, open) => {
-      if (each.folder) each.outcome.folders.setOpen(each.folder, open);
-      else if (each.level === 1) this.setOpen(each.outcome, open);
-      else each.el.parentElement.open = open;
-    };
+    const open = each => (each.level === 1 ? this.setOpen(each.outcome, true) : each.el.parentElement.open = true);
+    const fold = each => (each.level === 1 ? this.setOpen(each.outcome, false) : each.el.parentElement.open = false);
+    if (row.folder && (action === 'open' || action === 'fold' ||
+        (action === 'right' && !row.expanded) || (action === 'left' && row.expanded))) {
+      row.outcome.folders.setOpen(row.folder, action === 'open' || action === 'right');
+      return;
+    }
     // → opens a folded outcome, goes from an open one to its first row (its
     // pencil), and from a row with nothing under it on into the messages.
-    if (action === 'right') { if (!this.tree.stepIn(row, rows, each => disclose(each, true))) panes.step('outline', 'right', this.doc); return; }
-    if (action === 'left') { this.tree.stepOut(row, rows, each => disclose(each, false)); return; }
+    if (action === 'right') { if (!this.tree.stepIn(row, rows, open)) panes.step('outline', 'right', this.doc); return; }
+    if (action === 'left') { this.tree.stepOut(row, rows, fold); return; }
     // The heading's pencil belongs to no outcome, so nothing opens, folds or moves one from it.
     if (!row.outcome && ['open', 'fold', 'move-up', 'move-down'].includes(action)) return;
-    if (row.folder && (action === 'open' || action === 'fold')) { disclose(row, action === 'open'); return; }
     if (action === 'open') { this.setOpen(row.outcome, true); return; }
     if (action === 'fold') { this.setOpen(row.outcome, false); this.tree.go(this.tree.list().find(each => each.el === row.outcome.name)); return; }
     if (action === 'open-all' || action === 'fold-all') { this.setAll(action === 'open-all', row); return; }
@@ -1095,14 +1096,14 @@ export class OutlineRail {
     const footer = element(doc, 'div', { className: 'ol-folder-foot' }, groups.done.details, groups.archived.details);
     const area = element(doc, 'div', { className: 'ol-folder-topics' }, message, host, more, retry, footer);
     folder.body.append(area);
-    return this.makeRail(outcome, { host, more, retry, message, ...groups }, area, folder.folder.id);
+    const pages = new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
+      undefined, folder.folder.id);
+    return this.makeRail(outcome, { pages, host, more, retry, message, ...groups }, area);
   }
-  makeRail(outcome, parts, area, folderId = null) {
+  makeRail(outcome, { pages, ...parts }, area) {
+    const folderId = pages.folderId;
     return new TopicRail({ reader: this.bootstrap.actor, nameOf: id => this.handles?.displayPerson?.(id) ?? nameForId(id), pageMax: this.pageMax,
-      // An outcome's Build topics are the right rail's (item 297): its open list here leaves them out.
-      pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true,
-        this.bootstrap.limits?.topic_list_title_chars, folderId), ...parts,
-      storage: this.storage, area, outline: true,
+      pages, ...parts, titleLimit: this.bootstrap.limits?.topic_list_title_chars, storage: this.storage, area, outline: true,
       aliasOf: folderId ? item => outcome.folders.aliasOf(item, folderId) : null,
       denied: error => {
         const denied = readFailure(error).kind === 'forbidden';
@@ -1151,7 +1152,10 @@ export class OutlineRail {
   }
   ownRail(outcome) {
     if (outcome.rail) return outcome.rail;
-    outcome.rail = this.makeRail(outcome, outcome.parts, outcome.own);
+    outcome.rail = this.makeRail(outcome, {
+      // Build topics belong to the right rail.
+      pages: new TopicPages(this.bootstrap.instance_id, outcome.id, this.currentTopicIn(outcome.id), 'active', true), ...outcome.parts,
+    }, outcome.own);
     const saved = this.savedTopicPages?.get(outcome.id);
     if (saved) {
       this.savedTopicPages.delete(outcome.id);
