@@ -199,6 +199,17 @@ export class TopicHeaderBar {
       this.layout(width);
     });
     this.resize.observe(this.tray);
+    this.invalidateTypeFit = () => {
+      if (this.phone) return;
+      this.moreWidths.clear();
+      this.heldWidths = null;
+      this.needsLayout = true;
+      this.laidOutSignature = null;
+      this.layoutSoon();
+    };
+    this.typeObserver = new this.win.MutationObserver(this.invalidateTypeFit);
+    this.typeObserver.observe(this.doc.documentElement, { attributes: true, attributeFilter: ['data-type'] });
+    this.doc.fonts?.addEventListener('loadingdone', this.invalidateTypeFit);
   }
 
   ensurePopup() {
@@ -746,6 +757,8 @@ export class TopicHeaderBar {
     this.stopOutside?.();
     this.pinObserver?.disconnect();
     this.resize.disconnect();
+    this.typeObserver.disconnect();
+    this.doc.fonts?.removeEventListener('loadingdone', this.invalidateTypeFit);
     if (this.header.isConnected) {
       this.mount(false);
       this.peopleHome.remove();
