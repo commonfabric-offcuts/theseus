@@ -563,18 +563,22 @@ class Team(TeamOutputs):
         for row in candidates[:limit]:
             root, topic_id = row["root_id"], row["topic_id"]
             value = acts.get(root, {})
+            source = sources[root]
+            retracted = own_openings and source["removal"] == "retracted"
             item = {"root_id": root, "topic_id": topic_id, "topic_title": topics[topic_id],
-                    "title": self._team_agent_title(sources[root]),
+                    "title": (source["name"] or "Message retracted") if retracted else self._team_agent_title(source),
                     "acts": {key: value[key] for key in ("cover", "cover_revision", "cover_nature",
                                                          "answered_choices", "answered_choices_at_ms") if key in value}}
             if row.get("reply_to"):
                 item["reply_to"] = row["reply_to"]
             if own_openings:
-                source = sources[root]
                 body = source["body"] or ""
                 item["seq"] = -row["position"][1]
-                item["opening"] = {"body": mark(root, source["revision"], body[:AGENT_DOSSIER_OPENING_CHARS]),
-                                   "truncated": len(body) > AGENT_DOSSIER_OPENING_CHARS}
+                if retracted:
+                    item["opening"] = {"body": "Message retracted.", "truncated": False}
+                else:
+                    item["opening"] = {"body": mark(root, source["revision"], body[:AGENT_DOSSIER_OPENING_CHARS]),
+                                       "truncated": len(body) > AGENT_DOSSIER_OPENING_CHARS}
             size = len(_json(plain(item)).encode("utf-8"))
             if size + 1 > budget and items:
                 break

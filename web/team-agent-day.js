@@ -353,7 +353,7 @@ export class TeamAgentDay {
     group.empty.hidden = Boolean(page.count);
     group.more.hidden = page.next_cursor == null;
     if (section === 'with_you') group.more.textContent = `+${Math.max(0, page.count - rows.size)} more`;
-    group.more.disabled = false;
+    group.more.disabled = Boolean(group.loadingMore);
     if (lostFocus) group.heading.focus({ preventScroll: true });
   }
 
@@ -582,7 +582,9 @@ export class TeamAgentDay {
         if (['FORBIDDEN', 'NOT_FOUND', 'INVALID_ACTOR'].includes(code)) this.unavailable();
         else {
           this.feedback.textContent = 'The agent’s dossiers could not be read.';
-          this.with_you.more.disabled = this.waiting.more.disabled = this.working.more.disabled = false;
+          for (const section of Object.keys(sections)) {
+            this[section].more.disabled = Boolean(this[section].loadingMore);
+          }
         }
       }
       return false;
@@ -591,19 +593,22 @@ export class TeamAgentDay {
 
   async more(section) {
     const group = this[section], revision = this.revision, cursor = group.cursor;
-    if (cursor == null || group.more.disabled) return;
-    group.more.disabled = true;
+    if (cursor == null || group.loadingMore) return;
+    group.loadingMore = group.more.disabled = true;
     group.pages++;
     try {
-      if (section === 'with_you' && this.sentOpenings.size) {
-        if (!await this.load(this.row)) group.pages--;
-        return;
+      let answer;
+      if (section !== 'with_you' || !this.sentOpenings.size) {
+        answer = await this.read(section, cursor);
+        if (!this.current() || revision !== this.revision) return;
       }
-      const answer = await this.read(section, cursor);
-      if (!this.current() || revision !== this.revision) return;
       if (section === 'with_you') {
         if (this.sentOpenings.size) {
-          if (!await this.load(this.row)) group.pages--;
+          const load = this.load(this.row);
+          const ownedRevision = this.revision;
+          if (!await load && this.current() && this.revision === ownedRevision) {
+            group.pages = Math.max(1, group.pages - 1);
+          }
           return;
         }
         const page = answer[section];
@@ -616,9 +621,10 @@ export class TeamAgentDay {
     } catch {
       if (this.current() && revision === this.revision) {
         group.pages--;
-        group.more.disabled = false;
         this.feedback.textContent = 'More dossiers could not be read. Try again.';
       }
+    } finally {
+      group.loadingMore = group.more.disabled = false;
     }
   }
 

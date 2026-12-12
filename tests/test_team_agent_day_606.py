@@ -162,6 +162,14 @@ class TeamAgentDayCase(ReaderCase):
         self.assertEqual(self.view("other-reader")["with_you"],
                          {"count": 0, "items": [], "next_cursor": None, "through_seq": first["through_seq"]})
 
+    def test_with_you_labels_a_retracted_opening_in_the_compact_card(self):
+        root = self.post("A retracted opening.", actor="owner", addressees=["agent-a"])
+        self.committed(self.command("message.retract", target={"message_id": root}, actor="owner"))
+        item, = self.view()["with_you"]["items"]
+        self.assertEqual(item["root_id"], root)
+        self.assertEqual(item["title"], "Message retracted")
+        self.assertEqual(item["opening"], {"body": "Message retracted.", "truncated": False})
+
     def test_dossier_title_keeps_long_opening_prose_and_prefers_a_saved_name(self):
         title = ("Release notes and comparison evidence " * 8)[:299] + "."
         root = self.post(title + "\nKeep the supporting details here.")

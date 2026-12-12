@@ -3062,7 +3062,7 @@ const messageCards = {
         if (event.key === ' ') { event.preventDefault(); if (!event.repeat) card.click(); }
       });
       card.className = cardClass(item, bootstrap.actor, colorShown); card.dataset.id = item.id; card.dataset.seq = item.seq;
-      // An agent's name on its card opens its color picker instead of the message.
+      // A byline acts separately from the message body.
       // Decide a source drag from its pointer travel, before the browser has
       // created any selection. A return to the starting point is still a drag.
       let sourcePress = null;
@@ -3093,7 +3093,7 @@ const messageCards = {
           event.stopPropagation();
           return;
         }
-        if (name && item.author_kind === 'agent') return run(() => showMessageAuthorInAgents(item, card));
+        if (name && item.author_kind === 'agent') return run(() => showMessageAuthorCard(item, name, card));
         if (name && item.writer_id && item.author_id !== bootstrap.actor) return run(() => pickColor(item.author_id, name, card, item.author_kind));
         // In a dossier a press on a message's header folds it; its words open it (item 471).
         if (headerClick($('messages'), messageEntries.get(item.id), event)) return;
@@ -4646,7 +4646,7 @@ function paintCardAuthor(author, item) {
   }
   const floating = Boolean(author.closest('[data-floating-entry]'));
   const writer = author.querySelector('.author-name');
-  wireWindowAgentPill(writer, messageWriter(item));
+  wireWindowAgentPill(writer, floating || !item.writer_id ? messageWriter(item) : null);
   const principalCard = wireWindowAgentPill(principal, item.author_kind === 'agent' ? item.author_id : null);
   if (!floating && principal && !principalCard && item.author_id !== bootstrap.actor) {
     principal.tabIndex = 0;
@@ -4659,7 +4659,7 @@ function paintCardAuthor(author, item) {
       event.preventDefault();
       event.stopPropagation();
       run(() => item.author_kind === 'agent'
-        ? showMessageAuthorInAgents(item, author.closest('.message-card') ?? principal)
+        ? showMessageAuthorCard(item, principal, author.closest('.message-card') ?? principal)
         : pickColor(item.author_id, principal, principal, item.author_kind));
     };
   }
@@ -10519,8 +10519,15 @@ function closeTopicAgents(restore = true, force = false) {
   return true;
 }
 
-function showMessageAuthorInAgents(item, opener) {
-  return showTopicAgents({ member: item.author_id, opener, sourceName: displayActor(item.author_id) });
+async function showMessageAuthorCard(item, name, card) {
+  const source = views;
+  if (outcomeMembers === null) await refreshMembers();
+  if (views !== source || !name.isConnected) return;
+  if (wireWindowAgentPill(name, item.author_id)) {
+    openWindowAgentCard(item.author_id, () => name);
+  } else {
+    await showTopicAgents({ member: item.author_id, opener: card, sourceName: displayActor(item.author_id) });
+  }
 }
 
 function topicAgentWaiting(actor) {

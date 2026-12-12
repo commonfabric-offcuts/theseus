@@ -16,15 +16,15 @@ async function checkOpenings(browser, engine, theme, width) {
   const result = { name, errors: [] };
   results.push(result);
   const phone = width === 390;
-  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, hasTouch: phone });
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, isMobile: phone, hasTouch: phone });
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py']);
   const fixture = fixtureControl(child);
-  let resumeReads;
+  let page, resumeReads;
   try {
     const { origin } = await fixture.control({ method: 'ready' });
     const source = await fixture.control({ method: 'name-pill-details', waiting: false });
     const earlier = await fixture.control({ method: 'agent-day-openings' });
-    const page = await context.newPage();
+    page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => result.errors.push(error.message));
     const press = locator => phone ? locator.tap() : locator.click();
@@ -34,20 +34,25 @@ async function checkOpenings(browser, engine, theme, width) {
     const card = page.locator('[data-window-agent-card]');
     const day = page.locator('[data-agent-view=agent-a]');
     const field = day.getByRole('textbox', { name: 'Message Builder', exact: true });
-    const focusComposer = async pill => {
+    const focusComposer = async (pill, surface) => {
+      result[surface] = await pill.evaluate(node => ({
+        agent: node.dataset.windowAgentActor, topic: document.location.search, author: node.textContent,
+      }));
       await press(pill);
+      await card.getByRole('button', { name: 'Message…', exact: true }).waitFor();
+      await card.screenshot({ path: join(output, `${name}-${surface}-agent-card.png`) });
       await press(card.getByRole('button', { name: 'Message…', exact: true }));
       await field.waitFor();
       assert.equal(await field.evaluate(node => node === document.activeElement), true);
       await day.getByText('With you · 3', { exact: true }).waitFor();
     };
-    await focusComposer(original.locator('.author-name'));
+    await focusComposer(original.locator('.author-name'), 'feed');
     if (!phone) {
       await day.getByRole('button', { name: '‹ Feed', exact: true }).click();
       await original.locator(':scope > .message-author').hover();
       await original.getByRole('button', { name: 'Pop out message', exact: true }).click();
       const floated = page.locator(`.message-window .message-card[data-id="${source}"]`);
-      await focusComposer(floated.locator('.author-name'));
+      await focusComposer(floated.locator('.author-name'), 'window');
     }
     const group = day.locator('[data-agent-day-section=with_you]');
     const readyRows = group.locator('[data-dossier]');
@@ -57,18 +62,32 @@ async function checkOpenings(browser, engine, theme, width) {
     // after the receipt has already rendered its card.
     let hold = true, held = 0;
     const readGate = new Promise(resolve => { resumeReads = resolve; });
+    let sawOldPage, releasedOldPage;
+    const oldPage = new Promise(resolve => { sawOldPage = resolve; });
+    const staleResponse = new Promise(resolve => { releasedOldPage = resolve; });
     await page.route('**/api/view', async route => {
       const args = route.request().postDataJSON();
       if (!hold || (args.view ?? args.name) !== 'workspace_team_agent_dossiers') return route.continue();
       held++;
       const response = await route.fetch();
+      const old = (await response.json()).with_you?.count === 3;
+      if (old) sawOldPage();
       await readGate;
       await route.fulfill({ response });
+      if (old) releasedOldPage();
     });
+    await fixture.control({ method: 'agent-day-refresh' });
+    let timer;
+    try {
+      await Promise.race([oldPage, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('The pre-send With you read was not held.')), 9000);
+      })]);
+    } finally { clearTimeout(timer); }
     for (const [index, text] of ['Please check the first decision.', 'Please check the second decision.'].entries()) {
       const writing = '@agent-b ' + text + '\nA second line for the dossier.';
       await field.fill(writing);
       assert.equal(await day.locator('#inline-writing-to .person-pill').count(), 2);
+      if (index === 0) await day.screenshot({ path: join(output, name + '-recipients.png') });
       await press(day.getByRole('button', { name: /^Tell/ }));
       await group.getByText(text, { exact: false }).waitFor();
       assert.equal(await field.inputValue(), '');
@@ -83,17 +102,21 @@ async function checkOpenings(browser, engine, theme, width) {
     }
     hold = false;
     resumeReads();
+    await staleResponse;
+    await group.getByText('With you · 5', { exact: true }).waitFor();
+    assert.match(await readyRows.first().innerText(), /Please check the second decision/);
+    await day.screenshot({ path: join(output, name + '-with-you.png') });
     await page.unroute('**/api/view');
     await press(group.getByRole('button', { name: '+2 more', exact: true }));
     await group.getByText('Earlier opening 1', { exact: true }).waitFor();
     assert.equal(await readyRows.count(), 5);
     assert.equal(await group.getByRole('link', { name: 'Open in topic ›' }).count(), 5);
-    await day.screenshot({ path: join(output, name + '-with-you.png') });
     result.readsHeld = held;
     assert.deepEqual(result.errors, []);
     result.passed = true;
   } catch (error) {
     result.failure = error.stack;
+    await page?.screenshot({ path: join(output, name + '-failure.png') }).catch(() => {});
   } finally {
     resumeReads?.();
     await context.close();
