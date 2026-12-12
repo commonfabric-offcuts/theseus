@@ -50,9 +50,9 @@ export function insideReplyActions(doc, own, { thumb, reply: openReply }) {
 // lives in the window. No card, editor or message bytes are copied.
 export class MessageWindows {
   constructor({ layer, list, instanceId, viewer, topicId, current, messages, entry, materialize,
-    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged = () => {} }) {
+    layout, nameOf, unread, writing = () => false, more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged = () => {} }) {
     Object.assign(this, { layer, list, topicId, viewer, current, messages, entry, materialize, layout, nameOf, unread, writing,
-      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
+      more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, dossierWindowChanged, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
     this.win = this.doc.defaultView;
@@ -719,7 +719,12 @@ export class MessageWindows {
     body.prepend(sheet);
     this.paint(index);
     this.place(index, { rect: anchor, point, saved, focus });
+    this.dossierWindowChanged?.(rootId);
     return index;
+  }
+
+  hasDossierWindow(root) {
+    return this.desktop.matches && (this.windows.has(coverKey(root)) || this.windows.has(dossierKey(root)));
   }
 
   canOpenLoadedDossier(root) {
@@ -767,6 +772,7 @@ export class MessageWindows {
     this.add(index);
     this.paint(index);
     this.place(index, { rect: opener?.closest('.reply-stack')?.getBoundingClientRect(), point, saved, focus });
+    this.dossierWindowChanged?.(root);
     return index;
   }
 
@@ -1078,6 +1084,7 @@ export class MessageWindows {
     index.panel.remove();
     this.layout();
     this.windowsChanged();
+    if (index.cover || index.first) this.dossierWindowChanged?.(index.id);
     this.scheduleReading();
     if (save) this.save();
     if (focus) {

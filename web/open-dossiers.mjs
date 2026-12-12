@@ -68,8 +68,8 @@ function dossierPage(tag = null) {
 // rail its own page. Exposed rows are metadata until an explicit jump or menu.
 export class OpenDossiers {
   constructor({ title, read, readCurrent, projectWait = null, jump, jumpUnread, restore, menu, trash, undo, failed,
-    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, doc = title.ownerDocument, win = doc.defaultView }) {
-    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, doc, win });
+    focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc = title.ownerDocument, win = doc.defaultView }) {
+    Object.assign(this, { read, readCurrent, jump, jumpUnread, restore, menu, trash, undo, failed, focusKept, headerVisible, quietDossier, currentChanged, tearLayer, openWindow, inWindow, doc, win });
     this.unfiltered = dossierPage();
     this.archivedFromRail = new Set();
     this.archiveFolds = new Map();
@@ -1038,6 +1038,21 @@ export class OpenDossiers {
     if (this.popup.open && !this.media.matches) this.position();
   }
 
+  paintRow(controls, row) {
+    paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
+      { starInTitle: true, inWindow: this.inWindow?.(row.root_id) });
+  }
+
+  syncDossierWindow(root) {
+    for (const view of [this.popList, this.rail?.list]) {
+      const controls = view?.rows.get(root);
+      if (controls) {
+        const row = this.rowProjection(controls.button);
+        if (row) this.paintRow(controls, row);
+      }
+    }
+  }
+
   paintList(view) {
     const { list, rows, note, more } = view;
     const page = this.pageFor(list);
@@ -1076,8 +1091,7 @@ export class OpenDossiers {
       controls.back.hidden = row.kept !== true;
       controls.back.disabled = this.placements.get(id)?.pending === true;
       if (controls.back === focused && controls.back.hidden) restoreFocus = controls.button;
-      const paint = () => paintDossierListRow(controls, this.projectWait?.(row) ?? row, this.current === row.root_id,
-        { starInTitle: true });
+      const paint = () => this.paintRow(controls, row);
       if (this.projectWait) watchAnswerFeedback(controls.mark, paint);
       else paint();
       if (view === this.rail?.list || this.hideDossiers) {

@@ -57,6 +57,11 @@ try {
       const titleCount = page.locator('#open-dossiers-count');
       const rail = page.locator('#things details[data-key=dossiers]');
       const row = (surface, dossier) => surface.locator(`button[data-open-dossier="${dossier.message_id}"]`);
+      const assertRowState = async (target, state, glyph) => {
+        assert.ok((await target.getAttribute('aria-label')).endsWith(state));
+        assert.equal(await target.locator('.open-dossier-mark svg').getAttribute('data-glyph'), glyph);
+        assert.equal((await target.locator('.open-dossier-detail').textContent()).includes('in a window'), state === 'in a window');
+      };
       const panel = page.locator('[data-window-dossier], [data-window-cover]');
       const ghost = page.locator('.dock-drag-ghost');
       const start = async (target, xOffset = 35) => {
@@ -122,6 +127,7 @@ try {
       if (phone) {
         await titleCount.tap();
         const target = row(popup, closed), from = await start(target, 140);
+        await assertRowState(target, 'closed', 'dossier-closed');
         const cdp = await context.newCDPSession(page);
         const at = Date.now() / 1_000;
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [from], timestamp: at });
@@ -134,8 +140,10 @@ try {
         assert.deepEqual(writes.map(command => command.args.through), [null], 'native touch still returns a closed row');
         assert.equal(await panel.count(), 0);
         assert.equal(await ghost.count(), 0);
+        await assertRowState(target, 'in the feed', 'dossier-open');
       } else {
         const target = row(rail, closed), from = await start(target);
+        await assertRowState(target, 'closed', 'dossier-closed');
         const drop = { x: 610, y: from.y + 95 };
         await dragStart(from);
         await page.mouse.move(drop.x, drop.y, { steps: 10 });
@@ -160,6 +168,7 @@ try {
         assert.ok(Math.abs(placed.x + 35 - drop.x) <= 3, 'the dossier opens at the drop with its horizontal grab');
         assert.ok(Math.abs(placed.y + 16 - drop.y) <= 15, 'the dossier opens at the drop with its vertical grab');
         assert.equal(await target.isVisible(), true, 'the closed row stays in the Dock');
+        await assertRowState(target, 'in a window', 'dossier-open');
         assert.deepEqual(writes, [], 'opening a window does not reopen the dossier in the feed');
         if (look === 'paper' && colorScheme === 'light') await page.screenshot({ path: join(output, label + '-window.png') });
 
@@ -170,10 +179,12 @@ try {
         await ghost.waitFor();
         await page.mouse.up();
         assert.equal(await panel.count(), 1, 'a second tear reuses the same window');
+        await assertRowState(target, 'in a window', 'dossier-open');
         const secondPlace = await dossier.boundingBox();
         assert.ok(Math.abs(secondPlace.x + 35 - secondDrop.x) <= 3, 'the same window moves to the second drop');
         await dossier.locator('.message-window-close').click();
         await dossier.waitFor({ state: 'detached' });
+        await assertRowState(target, 'closed', 'dossier-closed');
 
         await dragStart(from);
         await page.mouse.move(drop.x, drop.y, { steps: 8 });
@@ -197,7 +208,9 @@ try {
         assert.equal(await panel.count(), 0);
 
         await titleCount.click();
-        const coverFrom = await start(row(popup, cover));
+        const coverRow = row(popup, cover);
+        await assertRowState(coverRow, 'in the feed', 'dossier-open');
+        const coverFrom = await start(coverRow);
         const popupBounds = await popup.boundingBox();
         const coverDrop = popupBounds.x + popupBounds.width < width - 220
           ? popupBounds.x + popupBounds.width + 100 : popupBounds.x - 100;
@@ -207,8 +220,12 @@ try {
         await page.mouse.move(coverDrop, coverFrom.y, { steps: 10 });
         await ghost.waitFor();
         await page.mouse.up();
-        await page.locator(`[data-window-cover="${cover.message_id}"]`).getByText('The north room is booked.').waitFor();
-        assert.equal(await row(popup, cover).isVisible(), true, 'the desktop popup keeps its row');
+        const coverWindow = page.locator(`[data-window-cover="${cover.message_id}"]`);
+        await coverWindow.getByText('The north room is booked.').waitFor();
+        assert.equal(await coverRow.isVisible(), true, 'the desktop popup keeps its row');
+        await assertRowState(coverRow, 'in a window', 'dossier-open');
+        await coverWindow.locator('.message-window-close').click();
+        await assertRowState(coverRow, 'in the feed', 'dossier-open');
         await ghost.waitFor({ state: 'detached' });
       }
       assert.deepEqual(errors, []);
