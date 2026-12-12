@@ -2675,7 +2675,7 @@ dialog.notebook-sheet-dialog.notebook-full-screen[open],dialog.notebook-window-m
 [data-answer-sending], [data-answer-sending] button:disabled,
 :is(.message-reactions,#reader-reactions):has(.reaction-choice[data-answer-sending]) { cursor:progress; }
 .answer-saving-short { display:none; }
-[data-answer-status=saved] {
+[data-answer-status=saved]:not([data-done-choice-saved]) {
   position:absolute; inline-size:1px; block-size:1px; padding:0; margin:-1px;
   overflow:hidden; clip-path:inset(50%); white-space:nowrap;
 }

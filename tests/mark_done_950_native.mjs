@@ -117,7 +117,9 @@ try {
       [getComputedStyle(node).color, getComputedStyle(node.parentElement).color]);
     assert.notEqual(...inks);
     await shot('option');
-    const showsAnswer = stack(root).getByText('You · ' + label, { exact: true }).waitFor();
+    const savedAnswer = stack(root).locator('[data-done-choice-saved]').filter({ hasText: 'You · ' + label });
+    const showsAnswer = savedAnswer.waitFor();
+    showsAnswer.catch(() => {});
     if (phone) await press(mark);
     else {
       const choices = stack(root).locator('button.ask-choice-chip:enabled');
@@ -183,6 +185,9 @@ try {
     const badge = shelfRow(second).locator('.shelf-done');
     await badge.waitFor();
     assert.equal(await badge.textContent(), '✓ Done');
+    if (phone) await notice.waitFor({ state: 'hidden' });
+    await page.locator('.shelf-ghost').waitFor({ state: 'detached' });
+    await shelfRow(second).screenshot({ path: output + '/' + width + '-shelf-row.png', animations: 'disabled' });
     await shot('shelf');
     const broughtBack = page.waitForResponse(response => {
       if (!response.url().endsWith('/api/command')) return false;

@@ -592,6 +592,8 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
       const notice = active ? words() : '';
       const phase = local?.phase ?? (state?.refused !== undefined ? 'refused' : null);
       group.toggleAttribute('data-answer-sending', Boolean(busy));
+      status.toggleAttribute('data-done-choice-saved', Boolean(notice && local?.showingSaved &&
+        local.replyId && local.selection === row.closes));
       paintAnswerStatus(status, phase, notice);
       layout();
     };
