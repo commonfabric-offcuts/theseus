@@ -233,6 +233,9 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
     // The page's window, as a test may replace it, with the size watch the message bar keeps (message-menu.mjs).
     get defaultView() { return { ResizeObserver: class { observe() {} }, MutationObserver: class { observe() {} disconnect() {} takeRecords() { return []; } }, ...context.window }; }
   }));
+  const phoneForYou = get('phone-for-you');
+  phoneForYou.hidden = true;
+  phoneForYou.append(...Array.from({ length: 3 }, () => document.createElement('span')));
   get('reader-aside').append(readerArchive(document));
   const bootstrap = { instance_id: 'fixture', actor: 'fixture-person', actor_kind: 'human', authority: { id: 'a', epoch: 'e' } };
   const topic = { id: 't1', title: 'Fixture', workspace_id: 'w1' };
@@ -2112,7 +2115,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
     { id: 'm2', seq: 2, body: 'Reply', reply_to: 'm1' },
     { id: 'm3', seq: 3, body: 'Newest reply', reply_to: 'm1' },
     { id: 'm4', seq: 4, body: 'Unrelated dossier' },
-  ].map(item => ({ ...item, author_id: 'agent-a', topic_id: 't1', unread: false, acts: { folded: false, fold_revision: 0, aside: null, aside_revision: 0, name: null, name_revision: 0 },
+  ].map(item => ({ ...item, author_id: 'agent-a', topic_id: 't1', unread: true, acts: { folded: false, fold_revision: 0, aside: null, aside_revision: 0, name: null, name_revision: 0 },
     stack_position: levelPosition858(item.id === 'm4' ? 'm4' : 'm1') }));
   for (const item of items) f.views.messages.set(item.id, item);
   const saved = savedLevels858(f);
@@ -2142,7 +2145,7 @@ test('843 actual dossier chevron clears its session marks on collapse, preserves
   assert.equal(chevron().dataset.state, 'open');
   f.runObservation('visitNew.arrive([...views.messages.values()]); paintMessageUpdates()');
   assert.deepEqual(marks(), ['m4'], 'Undo or a repeated live page cannot resurrect handled marks');
-  f.runObservation("visitNew.arrive([{id:'later',author_id:'agent-a'}])");
+  f.runObservation("visitNew.arrive([{id:'later',author_id:'agent-a',unread:true}])");
   assert.deepEqual(marks(), ['later', 'm4'], 'later arrivals still become new');
   assert.equal(unchangedFacts(), stored, 'message/read/fold and other dossier facts remain untouched');
   assert.equal(f.calls.filter(c => c.kind && c.kind !== 'stack.level').length, commands, 'no unrelated Core act is added');
@@ -2500,7 +2503,7 @@ const add = async (host, id) => {
   await drain();
 };
 const addToTopic = async (host, id) => {
-  const opener = walk(host).find(node => node.className === 'choice-chip add-chip');
+  const opener = walk(host).find(node => node.classList?.contains('topic-empty-seat'));
   if (opener['aria-expanded'] !== 'true') opener.onclick();
   const chip = walk(host).find(node => node.dataset?.id === id);
   assert.ok(chip, `the team offers ${id}`);
@@ -2556,17 +2559,22 @@ test('a topic\'s creator who does not own the outcome manages its participants; 
   const creator = fixture();
   pickerApi(creator, { topic: { owner_id: 'tony', creator_id: 'fixture-person' } });
   await creator.initialize();
-  const opener = walk(creator.get('participants')).find(node => node.className === 'choice-chip add-chip');
-  assert.ok(opener, 'its manager is offered "+ Add"');
+  const opener = walk(creator.get('participants')).find(node => node['aria-label'] === 'Add to this topic');
+  assert.ok(opener, 'its manager is offered Add to this topic');
+  assert.equal(opener.title, 'Add to this topic');
   assert.equal(removeButton(creator.get('participants'), 'fable'), undefined);
   opener.onclick();
+  assert.equal(opener['aria-label'], 'Done');
+  assert.equal(opener.title, 'Done');
   assert.ok(removeButton(creator.get('participants'), 'fable'));
+  opener.onclick();
+  assert.equal(opener['aria-label'], 'Add to this topic');
 
   const f = fixture();
   pickerApi(f, { topic: { owner_id: 'tony', creator_id: 'tony' } });
   await f.initialize();
   const nodes = walk(f.get('participants'));
-  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.textContent === '+ Add')], [true, false, false]);
+  assert.deepEqual([nodes.find(node => node.className === 'people-add topic-add-row').hidden, nodes.some(node => node.textContent === '×'), nodes.some(node => node.classList?.contains('topic-empty-seat'))], [true, false, false]);
   // A pill's words, as the DOM's textContent gives them: the name is a span inside it, an agent's a button.
   assert.deepEqual(nodes.filter(isPill).map(node => node.children.map(child => child.textContent ?? child).join('')), ['fixture-person', 'fable']);
 });
@@ -2936,7 +2944,7 @@ test('a reply card says quietly which message it answers, and a message answerin
   assert.deepEqual(lines('m1'), []);
   // The ⋯ is on the one bar over a lit card (message-menu.mjs), not on the card; the words are formatted (message-format.mjs).
   // The first-thumb offer follows the folding header, reply context and words.
-  assert.deepEqual(card('m2').children.map(node => node.className), ['message-author message-fold-header', 'message-reply-to', 'message-preview formatted', 'message-header-chevron', 'message-reactions'], 'the line sits between the author and the words, and the card carries no ⋯ of its own');
+  assert.deepEqual(card('m2').children.map(node => node.className), ['message-author message-fold-header', 'message-reply-to', 'message-preview formatted', 'message-header-chevron', 'message-header-fold-glyph', 'message-reactions'], 'the line sits between the author and the words, and the card carries no ⋯ of its own');
   assert.ok(card('m2').querySelector('.reaction-first'));
 });
 
@@ -3496,7 +3504,21 @@ test('attention is read again when the stream comes back, and not when it goes d
 test('clicking an agent\'s name on its card opens Agents and setup color changes still recolor its cards', async () => {
   const opened = [];
   const cards = defer();
-  const f = fixture(undefined, { openColorPicker: options => { opened.push(options); return {}; }, loadTeamCardViews: () => cards.promise });
+  let agentCard;
+  const f = fixture(undefined, {
+    openColorPicker: options => { opened.push(options); return {}; },
+    loadTeamCardViews: () => cards.promise,
+    WindowAgentCard: class {
+      constructor(options) { this.options = options; agentCard = this; }
+      anchor() { return this.options.anchor(); }
+      paint() {}
+      close() { this.options.onClose(); }
+    },
+  });
+  const view = f.api.view;
+  f.api.view = async (name, args, options) => name === 'workspace_members'
+    ? { instance_id: 'fixture', items: [{ actor_id: 'fable', kind: 'agent', enabled: true }], next_cursor: null }
+    : view(name, args, options);
   Object.assign(f.bootstrap.authority, { authority_id: 'a1', authority_epoch: 'e1' });
   f.registry.initializeInline = async () => { f.registry.inline = f.p; return f.p; };
   Object.assign(f.views, { messages: new Map(), memory: new Map(), olderCursor: null, memoryCursor: null, newest: 0 });
@@ -3510,12 +3532,17 @@ test('clicking an agent\'s name on its card opens Agents and setup color changes
   const opens = () => f.calls.filter(c => c.name === 'source' || c.name === 'editor_state').length;
   const before = opens();
   await card('m3').onclick({ target: name('m3') }); await settle();
+  assert.equal(agentCard.options.agent, 'fable');
+  assert.equal(agentCard.anchor(), name('m3'), 'the agent card opens at the byline');
+  const openAgent = agentCard.options.topicAgents.openAgent({ actor_id: 'fable' }, { opener: agentCard.anchor() });
+  await settle();
   assert.equal(f.get('topic-team-link')['aria-expanded'], 'true', 'the Agents pane opened');
-  assert.equal(f.runObservation('topicAgents.opener.dataset.id'), 'm3');
+  assert.equal(f.runObservation('topicAgents.opener'), name('m3'));
   assert.equal(opened.length, 0, 'opening Agents leaves setup closed');
   assert.equal(opens(), before, 'the message was not opened');
   f.runObservation('closeTopicAgents(false)');
   cards.resolve({});
+  await openAgent;
   await f.pickColor('fable', name('m3'), card('m3'));
   assert.equal(opened.length, 1, 'the setup color control opens the picker');
   assert.deepEqual([opened[0].anchor, opened[0].agent, opened[0].own, opened[0].chosen, opened[0].palette], [name('m3'), 'fable', 'green', null, AGENT_PALETTE]);
@@ -3567,7 +3594,9 @@ test('the topic participants’ names target their Team cards and retain their p
   assert.equal(typeof names[1].oncontextmenu, 'function', 'the agent pill offers setup');
   // Each person is one pill in their colour: an agent's as the reader sees it,
   // the reader's own black, another person's the plain one.
-  assert.deepEqual(chips.map(chip => chip.className), ['person-pill', 'person-pill agent-green', 'person-pill own-pill'], 'in the agent\'s color');
+  assert.deepEqual(chips.map(chip => chip.className), [
+    'person-pill', 'person-pill agent-pill agent-green', 'person-pill own-pill',
+  ], 'only the agent pill can opt out of its agent color');
   assert.equal(names[0]['aria-haspopup'], 'dialog');
   assert.ok(names.slice(1).every(name => name['aria-haspopup'] == null && !name.onclick));
   assert.deepEqual(opened, []);
@@ -3869,11 +3898,13 @@ test('785 a document-top arrival waits behind New above; below the header its di
       return { top, bottom: top + height, height, left: 0, right: 300, width: 300 };
     };
     f.document.querySelectorAll = () => visible();
-    const add = seq => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id: 'agent-a', body: 'Body', topic_id: 't1' });
+    const add = seq => f.views.messages.set('m' + seq, { id: 'm' + seq, seq, author_id: 'agent-a', body: 'Body', topic_id: 't1', unread: true });
     for (let seq = 20; seq <= 25; seq++) add(seq);
     f.paintViews('messages'); scrolls.length = 0;
     const held = visible().find(card => card.getBoundingClientRect().bottom > 0), before = held.getBoundingClientRect().top;
-    add(26); f.paintViews('messages');
+    add(26);
+    f.runObservation("visitNew.arrive([views.messages.get('m26')])");
+    f.paintViews('messages');
     assert.equal(held.getBoundingClientRect().top, before, 'same visible card keeps its position');
     assert.equal(entryIn(f, 'm26').isConnected, true);
     assert.equal(entryIn(f, 'm26').hidden, startY === 0);
@@ -5084,7 +5115,7 @@ test('a covered dossier keeps its first sheet above every message through an edi
     assert.equal(cover.children[0].children[0].textContent, stands);
     assert.equal(toggle.className, 'stack-toggle');
     assert.equal(tools.className, 'stack-tools');
-    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'aside', 'menu']);
+    assert.deepEqual(tools.children.map(button => button.dataset.tool), ['reply', 'keep', 'menu']);
     assert.equal(replies.className, 'stack-replies');
     assert.equal(stackOf('m1').dataset.covered, 'true');
   };
@@ -5098,10 +5129,11 @@ test('a covered dossier keeps its first sheet above every message through an edi
   f.views.messages.set('m1', { ...root, acts: { ...root.acts, cover: { ...root.acts.cover, stands: 'Ready for Saturday' }, cover_revision: 2 } });
   f.paintViews('messages'); await settle();
   checkParts('Ready for Saturday');
-  f.runObservation('replyInCard = async id => { globalThis.latestReply907 = id; }');
-  parts()[3].children[0].onclick(); await settle();
-  const latest = list.find(item => item.id === 'm5'); // newest nested reply in m1's dossier
-  assert.equal(f.runObservation('latestReply907'), latest.id, 'Reply opens the latest message in this dossier');
+  const ask = parts()[0].querySelector('.cover-ask-field');
+  let focused = false;
+  ask.focus = () => { focused = true; };
+  parts()[3].children[0].onclick();
+  assert.equal(focused, true, 'Reply focuses the saved cover’s Ask field');
 });
 
 test('on the conversation page replies stack under the message they answer, as in any topic, and its own marks reach every stacked message while closed replies are disclosed', async () => {
@@ -5118,14 +5150,14 @@ test('on the conversation page replies stack under the message they answer, as i
   assert.deepEqual(['m5', 'm4', 'm3', 'm2'].map(id => entryIn(f, id).hidden), [false, true, true, true],
     'a closed dossier keeps the read latest reply, and read asks and unsettled items stay hidden');
   assert.equal(unreadDisclosureOf(stack), undefined);
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.className, 'stack-toggle');
   assert.equal(painted.tags.size, 0, 'the retired item-tag painter is never called');
   assert.ok(['m1','m2','m3','m4','m5','m6'].every(id => entryIn(f,id).dataset.item === undefined), 'no Only new markers');
   assert.deepEqual([painted.asks.get('m4'), painted.asks.get('m2')], [true, false], '"Asks you" on the stacked ask, and on no other');
 });
 
-test('on the conversation page a link to a message folded in a stack opens its stack and lands on it, from a tag or from the address', async () => {
+test('on the conversation page a link from a tag or the address lands on a reply and keeps the dossier closed', async () => {
   const list = conversationMessages();
   list.find(message => message.id === 'm5').reply_to = 'm1';
   const { f, painted, opens, stackOf } = await conversationPage(list, { waits: ASKED, folded: ['m1'] });
@@ -5134,7 +5166,8 @@ test('on the conversation page a link to a message folded in a stack opens its s
   assert.equal(entryIn(f, 'm2').hidden, true, 'the reply the item\'s Answered tag names is folded away');
   // "agent-a's reply" on m1's Answered tag.
   painted.about.get('m1').open('message', 'm2'); await settle();
-  assert.equal(stackOf('m2').dataset.fold, 'open', 'its stack opens');
+  assert.equal(stackOf('m2').dataset.fold, 'folded', 'the dossier stays closed');
+  assert.equal(entryIn(f, 'm3').hidden, true, 'the other folded replies stay hidden');
   assert.deepEqual([entryIn(f, 'm2').hidden, scrolled, opens.at(-1)], [false, ['m2'], ['m2', 'm2']],
     'the reply shows, is brought into view, and opens in the Reader from its own card');
   // The ask in m1's "Waiting on you" tag, kept in view: it is brought into view and opened the same way.
@@ -5145,8 +5178,8 @@ test('on the conversation page a link to a message folded in a stack opens its s
   assert.equal(opens.at(-1)[0], 'elsewhere');
   // A message's link (docs/links.md) to a folded reply in the conversation.
   const linked = await conversationPage(list, { waits: ASKED, href: 'https://fixture/?topic=t1&message=m2', folded: ['m1'] });
-  assert.deepEqual([linked.stackOf('m2').dataset.fold, entryIn(linked.f, 'm2').hidden, linked.opens.at(-1)], ['open', false, ['m2', 'm2']],
-    'the address opens the stack and the Reader on the message, from its card');
+  assert.deepEqual([linked.stackOf('m2').dataset.fold, entryIn(linked.f, 'm2').hidden, linked.opens.at(-1)], ['folded', false, ['m2', 'm2']],
+    'the address shows the reply and opens its Reader while the dossier stays closed');
 });
 
 test('on the conversation page More messages brings a stack\'s first message: the replies gather under it, and its tags and closed disclosure follow', async () => {
@@ -5664,7 +5697,7 @@ test('860 source-only Reader preserves refused or lost answers in words and lear
     assert.equal(d.commands.length, 1); assert.equal(d.commands[0].expected.answer_revision, 7);
     assert.equal(d.answer('no').disabled, false); assert.equal(d.closes, outcome === 'committed' ? 1 : 0); assert.equal(f.editor.draft.body, 'kept');
     const decisionStatus = f.get('reader-reactions').querySelector(':scope > .cover-answer-status');
-    if (outcome === 'lost') assert.match(decisionStatus.textContent, /Connection interrupted.*whether that was saved is unknown/);
+    if (outcome === 'lost') assert.equal(decisionStatus.textContent, 'Answer unconfirmed. Press the same option again to check.');
     if (outcome === 'refused') assert.equal(decisionStatus.textContent, "That didn't save.");
     if (outcome === 'committed') assert.equal(d.answer('no').getAttribute('aria-pressed'), 'true');
   }
@@ -6059,7 +6092,11 @@ async function decisionPage889(options) {
     configureCover() {
       coverDoc.defaultView = {};
       const create = coverDoc.createElement;
-      coverDoc.createElement = tag => Object.defineProperty(create(tag), 'childNodes', { get() { return this.children; } });
+      coverDoc.createElement = tag => Object.defineProperties(create(tag), {
+        childNodes: { get() { return this.children; } },
+        ownerDocument: { value: coverDoc },
+        contains: { value(node) { return node === this || Array.from(this.descendants()).includes(node); } },
+      });
       coverDoc.querySelectorAll = selector => coverDoc.byId('reader-cover').querySelectorAll(selector);
       const reactions = f.runObservation('reactions');
       reactions.doc = coverDoc;
@@ -6246,7 +6283,7 @@ test('889 refused and lost Reader answers keep the Reader and writing with their
     await d.answer('no').onclick(); await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0);
     assert.equal(d.f.reader.dialog.open, true); assert.equal(d.f.editor.draft.body, 'unsent exact words');
     assert.match(d.f.get('reader-reactions').querySelector(':scope > .cover-answer-status').textContent,
-      kind === 'lost' ? /Connection interrupted/ : /^That didn't save\.$/);
+      kind === 'lost' ? /^Answer unconfirmed\. Press the same option again to check\.$/ : /^That didn't save\.$/);
   }
 });
 test('889 local-save failure or a held image keeps a successfully answered Reader open', async () => {
@@ -6295,7 +6332,8 @@ test('889 Waiting-on refusal and lost answer retain their status and a late succ
       if (kind === 'lost') held.reject(new AttemptError('Connection interrupted.'));
       else held.resolve(decisionReceipt(d.commands.at(-1), kind === 'refused' ? 'Not your choice' : null));
       await sent; await drain(); assert.equal(d.closes.length, 0); assert.equal(d.saved.length, 0); assert.equal(d.f.reader.dialog.open, true);
-      if (kind !== 'late') assert.match(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent, kind === 'lost' ? /Connection interrupted/ : /^That didn't save\.$/);
+      if (kind !== 'late') assert.equal(d.coverDoc.byId('reader-cover').querySelector('.cover-answer-status').textContent,
+        kind === 'lost' ? 'Answer unconfirmed. Press the same option again to check.' : "That didn't save.");
     } finally { configureCoverAnswers(null); }
   }
 });

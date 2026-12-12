@@ -20,7 +20,7 @@ from .openings import Openings, OPENING_SCHEMA
 from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHEMA, MESSAGE_TIME_SCHEMA, WRITTEN_SCHEMA
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
-from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, _now_ms
+from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
 from . import initialization
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
@@ -60,7 +60,7 @@ from .outcome_rules import KIND_BEFORE_R21
 from .reactions import Reactions, REACTION_SCHEMA
 from .outline_order import OutlineOrder, ORDER_SCHEMA, TOPIC_POSITION_SCHEMA
 from .rail_dimming import RailDimming, DIM_SCHEMA
-from .stacks import Stacks, ACT_TRASH
+from .stacks import Stacks, ACT_TRASH, register_dossier_author
 from .dossier_exchanges import EXCHANGE_UP
 from .covers import Covers, COVER_WAIT_SCHEMA
 from .dossier_order import ORDER_SCHEMA as DOSSIER_ORDER_SCHEMA
@@ -103,7 +103,8 @@ from .passkey_end import PasskeyEnd
 from .people_admin import PeopleAdmin
 from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
-SCHEMA_VERSION = "97"
+from .message_design import DESIGN_UP
+SCHEMA_VERSION = "99"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -155,6 +156,7 @@ def _connect(path, busy_ms=READ_BUSY_MS, *, write=False):
         db.row_factory = sqlite3.Row
         # The words helper's SQL function, on every connection (message_edit.py).
         message_edit.register(db)
+        register_dossier_author(db)
         # Reused names and fresh textual mentions use the same Unicode comparison.
         db.create_function('actor_name_key', 1, name_key, deterministic=True)
         db.execute("PRAGMA synchronous=EXTRA")
@@ -201,7 +203,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               OPERATION_TIME_UP + RESOURCE_TAG_SCHEMA + OPERATION_ACTOR_TIME_UP +
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
-                              WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP)):
+                              WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) + DIRECTED_DELIVERY_FRESH):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -697,7 +699,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             if view_name == "capabilities":
                 from .dossier_positions import FORMAT
                 outline_version = db.execute("SELECT value FROM metadata WHERE key=?", ('outcome_list:' + actor,)).fetchone()
-                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"], "outline_star_pages": ["outline-star-pages-v1"]}, "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
+                return {"read_formats": {"dossier_positions": [FORMAT], "release_cards": ["release-card-v1"],
+                                         "outline_star_pages": ["outline-star-pages-v1"], "dossier_reading": ["dossier-reading-v1"]},
+                        "instance_id": self.instance_id, "limits": dict(LIMITS), "runtime": runtime,
                         "authority": self._authority.facts(fence.record), "runner": self._runner_facts(db),
                         "outline_version": outline_version[0] if outline_version else '0',
                         "attention": {"after": self._addressed_after(db, actor)}, "actor_kind": kind,
@@ -756,12 +760,22 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         answer, pairs = message_edit.handed(db, current, answer)
         removal.refuse_unsent_projection(db, removal.content_ids(answer, pairs, args))
         media_removal.project(db, answer)
-        # Attachment removal annotations also count against the single
-        # opening response budget. The editor is optional as a whole.
-        if handler == self._view_topic_opening and len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
-            answer["editor"] = None
-            if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
-                raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+        opening = handler == self._view_topic_opening
+        if opening or handler == self._view_topic_dossiers:
+            counts = (answer["feed"] if opening else answer)["counts"]
+            # The optional projection uses only space left by the existing
+            # cards and editor, including final attachment annotations.
+            waiting_roots = counts.pop("waiting_roots")
+            limit = LIMITS["summary_utf8_bytes"]
+            size = len(_json(answer).encode("utf-8"))
+            if opening and size > limit:
+                answer["editor"] = None
+                size = len(_json(answer).encode("utf-8"))
+                if size > limit:
+                    raise Refusal("VIEW_TOO_LARGE", "The topic opening cannot fit in the bounded response")
+            field_bytes = len(_json({"waiting_roots": waiting_roots}).encode("utf-8")) - 1
+            if size + field_bytes <= limit:
+                counts["waiting_roots"] = waiting_roots
         # Empty image/attachment projections have no words marker. Their final
         # content identities cross this same boundary, including raw media.
         if agent and marks:

@@ -266,7 +266,7 @@ for (const [engine, launcher] of [['chromium', chromium], ['webkit', webkit]]) {
         await block.waitFor({ state: 'hidden' });
         assert.equal(await pill.count(), 0);
         await page.mouse.move(1, 1);
-        await page.locator('.topic-agents-list .team-back').focus();
+        await page.getByRole('tab', { name: 'Agents', exact: true }).focus();
         await page.waitForFunction(() => document.querySelector('.topic-agents-list .team-grid > [data-team-actor]')?.dataset.teamActor === 'agent-b');
         const visitorSaved = page.waitForResponse(response => response.url().endsWith('/api/command') &&
           response.request().postDataJSON()?.kind === 'message.choose' &&

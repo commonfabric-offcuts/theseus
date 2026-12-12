@@ -814,11 +814,12 @@ def main():
                                 {"topic_id": topic_id}, sender=sender))
 
         seed_number = 0
+        reader_server = reader_thread = None
         # The Health checks' runner: one guard this process holds across their
         # acts, as a running runner does, and the token its acquisition gave.
         health_runner = {}
         if not core_only:
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
             thread.start()
         try:
             for line in sys.stdin:
@@ -996,7 +997,7 @@ def main():
                         item783_builds.server = server
                         item783_builds.candidate, item783_builds.csp = server.build, server.csp
                         runtime_owners.append((server, server.build, server.csp))
-                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                         thread.start()
                         answer = {"origin": server.origin, "token": server.session_token}
                     elif freshness and request["method"] in ("read_hold", "read_release", "read_cancel", "read_delay", "read_fault", "read_fault_clear", "admission_events"):
@@ -1106,6 +1107,23 @@ def main():
                                                  (request["name"], request["actor_id"]))
                             assert changed.rowcount == 1
                         answer = {"id": request["actor_id"], "name": request["name"]}
+                    elif freshness and request["method"] == "dossier_fold_delegated":
+                        topic_id, parent = request["topic_id"], request["reply_to"]
+                        writer, workspace = topic_id + "-writer", "w1"
+                        operation = topic_id + "-delegated"
+                        store().register_actor(writer, "agent", "W" * 40)
+                        version = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                        command("workspace.member_set", operation + "-member", {"actor_id": writer, "present": True},
+                                {"workspace_id": workspace}, {"workspace_revision": version})
+                        command("workspace.delegation_set", operation + "-grant", {"writer_id": writer, "present": True},
+                                {"workspace_id": workspace})
+                        answer = store().command(writer, {
+                            "v": 1, "instance_id": instance, "operation_id": operation, "kind": "message.post",
+                            "for_actor": actor, "for_workspace": workspace, "target": {"topic_id": topic_id},
+                            "expected": {"authority": {key: binding[key] for key in ("authority_id", "authority_epoch")}},
+                            "args": {"body": "A delegated reply continues the workshop record.", "reply_to": parent,
+                                     "reply_without_quote": "This reply concerns the whole workshop."},
+                        })
                     elif freshness and request["method"] == "light_outcome":
                         # Item 86's light: an outcome ("outcome", its id) of the person's with the fixture agent on
                         # its team, made through real commands. With "topic", the agent opens a
@@ -1213,6 +1231,26 @@ def main():
                         command("participation.set", topic + "-emoji-person", {"actor_id": person, "present": True},
                                 {"topic_id": topic}, {"topic_revision": revision})
                         answer = person
+                    elif freshness and request["method"] == "second_reader":
+                        assert reader_server is None, "The second reader is already open"
+                        person = request["actor_id"]
+                        assert store().view(person, "capabilities", {})["actor_kind"] == "human"
+                        if request.get("workspace_id"):
+                            workspace = request["workspace_id"]
+                            revision = store().view(actor, "workspace", {"workspace_id": workspace})["workspace"]["version"]
+                            command("workspace.member_set", "second-reader-workspace-member", {"actor_id": person, "present": True},
+                                    {"workspace_id": workspace}, {"workspace_revision": revision})
+                        reader_server = serve(as_actor=person)
+                        reader_thread = threading.Thread(target=reader_server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                        reader_thread.start()
+                        answer = {"origin": reader_server.origin}
+                    elif freshness and request["method"] == "second_reader_for_you":
+                        assert reader_server is not None, "The second reader has no session"
+                        if request.get("read_topic"):
+                            topic = request["read_topic"]
+                            command("topic.read_through", topic + "-reader-read", {"seq": 9223372036854775807},
+                                    {"topic_id": topic}, sender=reader_server.actor)
+                        answer = store().view(reader_server.actor, "for_you", {})
                     elif freshness and request["method"] == "agent_react":
                         target = {"message_id": request["message_id"]}
                         reaction = store().view(request["sender"], "reactions", target)["reactions"]
@@ -1876,6 +1914,10 @@ def main():
                 cleanup.attempt("785-close", reading785_runtime.close)
             if controls is not None:
                 cleanup.attempt("controls-close", controls.close)
+            if reader_server is not None:
+                cleanup.attempt("reader-http-shutdown", reader_server.shutdown)
+                cleanup.attempt("reader-http-close", reader_server.server_close)
+                cleanup.attempt("reader-http-join", lambda: reader_thread.join(2))
             if server is not None and not core_only:
                 cleanup.attempt("http-shutdown", server.shutdown)
                 cleanup.attempt("http-close", server.server_close)

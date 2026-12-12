@@ -1,5 +1,5 @@
 // Read-only sidebar invalidation. Every scope/page is still authorized by Core.
-import { scopedChangesPage, supportsAdmission, readFailure } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 
@@ -45,7 +45,7 @@ export function sidebarInvalidation(windows, context) {
         dirty.add('counts'); topic(id); stars(context.topics.has(id) ? id : null);
       } else if (['source_cover', 'source_cover_read'].includes(kind)) { topic(id); stars(); }
       else if (['edit', 'withdrawal', 'removal', 'reaction', 'question'].includes(kind)) stars();
-      else if (!['actors', 'draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat'].includes(kind)) return all();
+      else if (!['actors', 'draft', 'note', 'submission', 'yours', 'edit_session', 'media', 'opening', 'color', 'assessment', 'rail_dimming', 'agent_execution', 'hosted_seat', 'message_design'].includes(kind)) return all();
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
     else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
@@ -58,9 +58,9 @@ export function sidebarInvalidation(windows, context) {
 }
 
 export class SidebarChanges {
-  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null }) {
-    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint });
-    this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey;
+  constructor({ bootstrap, read, current, context, outcomesKey = null, actorCheckpoint = null, onMemoryStars = null }) {
+    Object.assign(this, { bootstrap, readView: read, current, context, outcomesKey, actorCheckpoint, onMemoryStars });
+    this.enabled = supportsAdmission(bootstrap); this.cursors = new Map(); this.readOutcomesKey = outcomesKey; this.initialized = false;
   }
   observe(event) { if (typeof event.outcomes === 'string') this.outcomesKey = event.outcomes; }
   hasNewScopes() { return this.enabled && this.context().scopes.some(scope => !this.cursors.has(JSON.stringify(scope))); }
@@ -93,6 +93,16 @@ export class SidebarChanges {
       throw error;
     }
     const outcomesKey = this.outcomesKey, dirty = baseline ? null : sidebarInvalidation(windows, context);
+    if (baseline) {
+      if (this.initialized) void this.onMemoryStars?.(null);
+      this.initialized = true;
+    } else {
+      const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items ?? [];
+      const workspaceItems = windows.filter(({ scope }) => scope.kind === 'workspace')
+        .flatMap(({ items }) => items.filter(i => i?.resource_kind === 'workspace'));
+      const memoryStars = memoryStarVersions([...actorItems, ...workspaceItems]);
+      if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
+    }
     // A scope discovered after its first projection needs one read after its
     // checkpoint, in case it changed between the projection and the checkpoint.
     for (const scope of dirty ? newScopes : []) {

@@ -158,7 +158,7 @@ test('526 a cover receipt clears its exact delivery even when the Record opens d
   assert.equal(views.unreadForDossier({ ...middle, revision: 2 }, false), true);
 });
 
-function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false } = {}) {
+function appFixture({ headNew = false, failure = false, marked = false, short = false, waiting = false, floating = null } = {}) {
   const s = stack(); s.head.unread = headNew; if (short) s.replies = [{ ...oldest, unread: false }];
   const messages = new Map([s.head, ...s.replies].map(each => [each.id, each]));
   const entries = new Map();
@@ -166,7 +166,9 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const doc = { visibilityState: 'visible', hasFocus: () => true, addEventListener() {} }, openedIds = new Set(), sent = [], shown = [], focuses = [], focusCalls = [], lights = [], reveals = [];
   let serial = 0, fail = failure, epoch = 1, blockWhole = null, wholeWait = null, afterSend = null, afterRepaint = null, repaints = 0;
   const makeEntry = id => {
-    const card = { dataset: { id }, isConnected: true, querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
+    const card = { dataset: { id }, isConnected: true,
+      closest: selector => selector === '.reply-stack' ? { dataset: { fold: 'folded' } } : null,
+      querySelector: () => ({ revision: revisionOf(messages.get(id)) }) };
     card.focus = () => {
       focusCalls.push(id);
       // A browser does not move focus or emit another focus event when the
@@ -192,7 +194,9 @@ function appFixture({ headNew = false, failure = false, marked = false, short = 
   const registry = { disposed: false, runtime: { current: { authority_id: 'a', authority_epoch: 'e' } } };
   const writing = { body: 'Unsent exact\nwords', destination: 'elsewhere', images: ['kept'], guard: 'retained' }, beforeWriting = structuredClone(writing);
   const pending = waiting ? s.replies.splice(s.replies.findIndex(each => each.id === newest.id), 1) : [];
-  const bindings = { messageEntries: entries, messageWindows: null,
+  const messageWindows = floating && { hasWindows: true, isMoved: id => id === floating,
+    land: id => id === floating ? entries.get(id) : null };
+  const bindings = { messageEntries: entries, messageWindows, lightWaitingCard: card => lights.push(card.dataset.id),
     releaseTopArrivals: () => { s.replies.push(...pending.splice(0)); }, newestNew: order.newestNew, cardRead, visitNew, topic: { id: 'fixture-topic' }, topicUnavailable: false, authorityReviewPending: () => false,
     registry, getEpoch: () => epoch, views: { messages }, stackState: () => ({ stacks: [s] }), $: id => id === 'messages' ? {} : { open: false, inert: false },
     entries: () => [...entries.values()], reveal: (entry, options) => { reveals.push([entry.dataset.id, options]); return entry; }, opened: entry => entry,
@@ -233,7 +237,7 @@ test('781 app consumes three replies one by one via exact Core range, never open
   assert.deepEqual(f.sent.map(e => [e.kind, e.target, e.args]), [newest, middle, oldest].map(({ id, seq }) =>
     ['topic.read_through', { topic_id: 'fixture-topic' }, { from_seq: seq, seq, seen_revisions: { [id]: 1 } }]));
   assert.deepEqual(f.shown.map(each => each[0]), [newest.id, middle.id, oldest.id]);
-  assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true }));
+  assert.deepEqual(f.reveals.map(each => each[1]), Array(3).fill({ full: true, open: true, landing: true }));
   assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, newest.id, oldest.id]);
   assert.deepEqual(f.writing, f.beforeWriting);
   assert.equal(f.repaintCount(), 3);
@@ -395,4 +399,15 @@ test('785 dossier New admits waiting replies before choosing the newest message'
   assert.equal(f.focuses.at(-1), newest.id);
   assert.equal(f.sent[0].args.seq, newest.seq);
   assert.deepEqual(f.writing, f.beforeWriting);
+});
+
+test('866 dossier New follows the displayed reply order while a new reply belongs to a window', async () => {
+  const f = appFixture({ waiting: true, floating: middle.id });
+  assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, oldest.id]);
+  await f.openDossierNew(f.s, {});
+  assert.equal(f.focuses.at(-1), middle.id, 'the earlier display position wins over the older send sequence');
+  assert.deepEqual(f.reveals, []);
+  assert.deepEqual(f.s.replies.map(each => each.id), [middle.id, oldest.id], 'the window landing leaves the feed held');
+  await f.openDossierNew(f.s, {});
+  assert.equal(f.focuses.at(-1), newest.id, 'an ordinary landing admits the held arrival');
 });

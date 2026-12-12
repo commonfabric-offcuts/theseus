@@ -21,7 +21,8 @@ import { listenForFileDrop, showFilePickerHint } from './file-picker.mjs';
 import { WritingInput, onMac, selectAllKey, copyKey } from './writing-input.mjs';
 import { paintChanges } from './page-changes.mjs';
 import { closeOnOutsideClick } from './dismiss.mjs';
-import { drawPassages, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { drawPassages, drawnDisplayRules, drawnText, passageSpans, sourcePosition, rangeOf, hasTextDisplayRules, inlineNodes } from './message-format.mjs';
+import { paintLitField, passageAt } from './feed-passages.mjs';
 import { focusMessageEdit } from './message-edit.mjs';
 import { pageImages } from './page-image.mjs';
 import { replyChoiceContext, paintChoice, clearChoice, chosen, naming, unnamed, sending, choiceOf, list } from './whisper-choice.mjs';
@@ -32,8 +33,8 @@ import { copyText, copySelectedText, COPY_REFUSED, SELECTION_COPY_REFUSED } from
 import { paintWithdrawal } from './question-withdrawal.mjs';
 import { paintRemoval } from './message-removal.mjs';
 import { revisionOf, wasEdited } from './message-edit-writing.mjs';
-import { LightTableRows, rowAnchor, tableRowAt } from './light-table-rows.mjs';
-import { overhang } from './lit-field.mjs';
+import { LightTableRows, rowAnchor } from './light-table-rows.mjs';
+import { clearLitField } from './lit-field.mjs';
 import { coverSheet, coverKey, coverStatus, coverSummary, payloadPill, structuredCover } from './dossier-cover.mjs';
 import { paintReleaseCard, disposeReleaseCard } from './release-card.mjs';
 import { pointerLight, observePointerLight } from './pointer-light.mjs';
@@ -41,6 +42,9 @@ import { pointerLight, observePointerLight } from './pointer-light.mjs';
 const STEP_WAITS = 'Another message is still opening. Your writing is kept; images and sending wait until it opens.';
 const CLOSING = 'This reply is closing, so the image was not added.';
 const QUOTE_STOPS = 'button,a,input,select,summary,[role="separator"]';
+const DESIGNED_PASSAGE = 'reader-designed-passage';
+const READER_PASSAGE = 'reader-lit-passage';
+const WHOLE_PASSAGE = ':is(.md-list-passage,.md-image,.md-rule,.md-fence,.md-pre,.html-source,.html-block)[data-start]';
 // What offers Quote selection: the pill, the ⋯ and +. A press on one moves
 // the focus and can let the selection go, so what it would quote is taken as
 // it is pressed (Reader.hold); what the ⋯ or + then opens is where it is used.
@@ -58,6 +62,19 @@ const node = (tag, text, className) => {
   return el;
 };
 const visible = el => el.getClientRects().length && !el.disabled && !el.hidden;
+// The design moves standalone links out of the prose. Its visible prose can
+// span an omitted source interval even when both selection ends are in it.
+function crossesRelocatedLink(words, start, end) {
+  const frame = words.closest('.designed-card');
+  if (!frame) return false;
+  for (const link of frame.querySelectorAll('a.design-story-link')) {
+    if (words.contains(link)) continue;
+    const from = sourcePosition(link, 0), to = sourcePosition(link, link.childNodes.length, true);
+    if (from !== null && to !== null && start < to && from < end) return true;
+  }
+  return false;
+}
+
 // The same message, shown again: its reply sent elsewhere (In), a saved
 // version adopted, its access checked. Your place holds through it.
 const sameSource = (a, b) => Boolean(a && b && a.kind === b.kind && a.id === b.id);
@@ -95,6 +112,7 @@ export class Reader {
     this.card = null;
     this.field = document.querySelector('#writing-body');
     this.sourceBody = document.querySelector('#source-body');
+    this.passageField = null;
     this.sourcePictures = node('div', undefined, 'reader-pictures');
     this.askChoicesHost = document.querySelector('#reader-ask-choices');
     this.mac = onMac();
@@ -123,7 +141,7 @@ export class Reader {
       const act = () => { if (available()) this.callbacks.foldMessage?.(source); };
       act.drag = this.callbacks.starredFoldDrag?.(source);
       return act;
-    });
+    }, { strictVertical: false });
   }
   $(id) { return this.dialog.querySelector(`#${id}`); }
   get editor() { return this.sessions?.[this.mode]; }
@@ -148,7 +166,11 @@ export class Reader {
     this.$('plus-quote').onpointerdown = event => { if (event.pointerType === 'mouse') event.preventDefault(); };
     this.$('plus-quote').onclick = () => { this.compose.close(); this.quote(); };
     // A quote pill shows while words are selected or a passage is pressed lit.
-    document.addEventListener('selectionchange', () => { if (this.dialog.open) this.paintQuote(); });
+    document.addEventListener('selectionchange', () => {
+      if (!this.dialog.open) return;
+      this.paintQuote();
+      this.callbacks.paintPendingDesign?.(this.source);
+    });
     document.addEventListener('copy', event => this.copySelection(event));
     // A tap on the message on a phone puts the keyboard away and folds the
     // reply to its line, its writing kept. A press that selects words, a
@@ -163,7 +185,11 @@ export class Reader {
     // lines wrapping anew. A scroll of the message the Reader did not make is
     // the person's, however made (a wheel, a finger, the keys, a drag of its
     // scrollbar), and from then the message is theirs to place (scrolled).
-    new ResizeObserver(() => { if (this.dialog.open) this.alignKept(); }).observe(this.sourceBody);
+    new ResizeObserver(() => {
+      if (!this.dialog.open) return;
+      this.alignKept();
+      this.paintPassageField();
+    }).observe(this.sourceBody);
     for (const forget of ['wheel', 'touchmove', 'keydown']) this.sourceBody.addEventListener(forget, () => { this.kept = null; }, { passive: true });
     this.sourceBody.addEventListener('scroll', () => this.scrolled(), { passive: true });
     // ↑ Previous · ↓ Next at the end of the message, where a thumb reaches on a
@@ -274,7 +300,7 @@ export class Reader {
       // A link is only a link: pressing it lights no passage to quote.
       if (event.target.closest?.('a,button,.reader-end')) return;
       this.sourceBody.focus({ preventScroll: true });
-      if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true);
+      if (event.pointerType !== 'touch' && event.button === 0 && this.source) this.light(event.target, event.shiftKey, true, event);
     });
     this.sourceBody.addEventListener('mousedown', event => { if (event.shiftKey && event.button === 0 && this.hover) event.preventDefault(); });
     // The message wears its focus ring only when a keyboard user Tabs onto it,
@@ -479,6 +505,7 @@ export class Reader {
     const opening = !this.dialog.open;
     if (opening) { if (this.card) this.dialog.show(); else this.dialog.showModal(); }
     if (opening) this.callbacks.noticeSurface?.(this.dialog);
+    if (!this.card) void this.callbacks.readDesign?.(this.sourceBody, source, presentation);
     // A message opens to be read: the reply is its one line until written in.
     if (!same) { this.kept = null; this.held = null; this.compose?.fold(); }
     if (left) this.notice(KEPT);
@@ -539,6 +566,7 @@ export class Reader {
     this.placeReply(null);
     this.dialog.showModal(); this.applyLayout({ opening: true }); this.field.focus({ preventScroll: true });
     this.callbacks.noticeSurface?.(this.dialog);
+    void this.callbacks.readDesign?.(this.sourceBody, this.source, this.presentation);
   }
 
   // Only expanding an inline reply uses its writing to choose temporary room.
@@ -587,15 +615,6 @@ export class Reader {
     this.$('reader-divider').setAttribute('aria-valuetext', `${Math.round(share * 100)} percent writing space`);
     this.restoreVisiblePlace(place);
     this.compose?.fit();
-    // Native selection paints the line box, while an inline background paints
-    // the glyph box. Extend only the paint, using this source's actual metrics,
-    // to whole pixels: a selection paints every pixel its line box touches, at
-    // whatever fraction of a pixel the line starts.
-    const glyphHeight = (this.sourceBody.querySelector(':scope > span:not(.md-block)') ?? this.sourceBody.firstElementChild)?.getClientRects()[0]?.height;
-    const lineHeight = parseFloat(getComputedStyle(this.sourceBody).lineHeight);
-    if (glyphHeight > 0 && Number.isFinite(lineHeight)) {
-      this.sourceBody.style.setProperty('--quote-overhang', `${overhang(glyphHeight, lineHeight)}px`);
-    }
   }
 
   captureVisiblePlace() {
@@ -646,6 +665,7 @@ export class Reader {
   // lines show their images, read through the page (page-image.mjs, docs/decks.md "Images in a card"). A message's
   // words its agent author changed after this person read them show struck through where they stood (item 614).
   drawSource(body) {
+    if (this.hover) this.disarm();
     const source = this.source, page = source?.source_ref?.kind === 'memory' && this.callbacks.pageImage;
     const editablePlain = Boolean(this.callbacks.editableSource?.(source));
     this.sourceBody.classList.toggle('edit-own-source', editablePlain);
@@ -658,7 +678,10 @@ export class Reader {
           () => figure.isConnected && this.source === source && this.dialog.open &&
             !this.presentation?.sourceUnavailable && !this.presentation?.availabilityUnconfirmed,
           failure => this.notice(failure))) : null,
-      afterDraw: () => this.placeEnd() });
+      afterDraw: () => {
+        this.callbacks.paintDesign?.(this.sourceBody, source);
+        this.placeEnd();
+      } });
     paintReleaseCard(this.sourceBody, source, { mount: node => {
       const parent = this.sourceBody.parentElement ?? this.sourceBody.parentNode;
       if (parent) parent.insertBefore(node, this.sourceBody);
@@ -683,7 +706,7 @@ export class Reader {
     const current = { x: event.clientX, y: event.clientY };
     if (this.pointer && Math.hypot(current.x - this.pointer.x, current.y - this.pointer.y) < 2) return;
     this.pointer = current;
-    this.light(event.target, event.shiftKey);
+    this.light(event.target, event.shiftKey, false, event);
   }
 
   // Return quotes from anywhere in the reader except the writing and its
@@ -693,21 +716,62 @@ export class Reader {
     return !!at && this.dialog.contains(at) && at !== this.field && !at.closest(QUOTE_STOPS);
   }
 
-  light(target, extend, pressed = false) {
+  light(target, extend, pressed = false, point = null) {
     if (!pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document)) { this.disarm(); return; }
-    const row = tableRowAt(this.sourceBody, target), span = target.closest('[data-start]');
-    if (!row && (!span || !this.sourceBody.contains(span) || target.closest('.md-table-wrap'))) return;
-    if (extend) this.adoptSelection();
-    const { start, end } = row ?? { start: Number(span.dataset.start), end: Number(span.dataset.end) };
-    const anchor = extend && this.hover ? this.hover.anchor : { start, end };
-    this.hover = { anchor, start: Math.min(anchor.start, start), end: Math.max(anchor.end, end), pressed: pressed || Boolean(extend && this.hover?.pressed) };
-    this.tableLight ??= new LightTableRows();
-    this.tableLight.paint(this.sourceBody, this.hover);
-    for (const part of this.sourceBody.children) {
-      const lit = Number(part.dataset.start) < this.hover.end && Number(part.dataset.end) > this.hover.start;
-      part.classList.toggle('hover-quote', lit && !part.matches('.md-table-wrap') && !this.tableLight.whole);
+    const designWords = target.closest('[data-designed-words]');
+    const words = designWords ?? this.sourceBody;
+    const whole = !designWords && target.closest(point ? WHOLE_PASSAGE : '[data-start]');
+    // The Reader draws its passages as direct children, including all their
+    // source boundaries. Check the caret's passage and its neighbours.
+    const spansAt = designWords ? undefined : node => {
+      let part = node.parentElement;
+      while (part && part.parentElement !== words) part = part.parentElement;
+      return [part?.previousElementSibling, part, part?.nextElementSibling]
+        .filter(part => part?.hasAttribute('data-start'))
+        .map(part => ({ start: Number(part.dataset.start), end: Number(part.dataset.end) }));
+    };
+    const hit = !whole && point && passageAt(words, words.ownerDocument, point.clientX, point.clientY, target, spansAt);
+    const bounds = whole && words.contains(whole)
+      ? { start: Number(whole.dataset.start), end: Number(whole.dataset.end) } : hit?.span;
+    if (!bounds) return;
+    if (extend) this.adoptSelection(designWords);
+    const before = this.hover, previous = extend && before?.designWords === designWords ? before : null;
+    const anchor = previous?.anchor ?? bounds;
+    const start = Math.min(anchor.start, bounds.start), end = Math.max(anchor.end, bounds.end);
+    pressed ||= Boolean(previous?.pressed);
+    if (before?.range && before.designWords === designWords && before.start === start && before.end === end &&
+        before.anchor.start === anchor.start && before.anchor.end === anchor.end && before.pressed === pressed) return;
+    if (designWords && crossesRelocatedLink(designWords, start, end)) {
+      this.disarm();
+      return;
     }
+    const win = words.ownerDocument?.defaultView, highlights = win?.CSS?.highlights;
+    const lineField = Boolean(highlights && typeof win.Highlight === 'function');
+    let range = null;
+    if (lineField) range = hit && start === bounds.start && end === bounds.end ? hit.range : rangeOf(words, start, end);
+    this.hover = { anchor, designWords, start, end, pressed, range };
+    this.tableLight ??= new LightTableRows();
+    this.tableLight.paint(words, this.hover);
+    for (const part of this.sourceBody.children) {
+      const within = Number(part.dataset.start) < end && Number(part.dataset.end) > start;
+      part.classList.toggle('hover-quote', within && !part.matches('.md-table-wrap') && !this.tableLight.whole);
+    }
+    this.sourceBody.classList?.toggle('reader-line-field', lineField);
+    const name = designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
+    highlights?.delete(designWords ? READER_PASSAGE : DESIGNED_PASSAGE);
+    if (range) highlights.set(name, new win.Highlight(range));
+    else highlights?.delete(name);
+    this.paintPassageField();
     this.paintQuote();
+  }
+
+  paintPassageField() {
+    clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
+    this.passageField = null;
+    const lit = this.hover;
+    if (!lit?.range || this.tableLight?.whole || !this.sourceBody.classList.contains('reader-line-field')) return;
+    const words = lit.designWords ?? this.sourceBody, name = lit.designWords ? DESIGNED_PASSAGE : READER_PASSAGE;
+    this.passageField = paintLitField(lit.range, words, name);
   }
 
   // Something to quote: words selected in the message, or a passage pressed
@@ -718,8 +782,9 @@ export class Reader {
     if (!this.source || p?.sourceUnavailable || p?.availabilityUnconfirmed) return false;
     if (this.card) return Boolean(this.callbacks.cardSelection?.(this.card));
     const selection = window.getSelection();
-    const selected = selection?.rangeCount && !selection.isCollapsed && this.sourceBody.contains(selection.getRangeAt(0).commonAncestorContainer);
-    return Boolean(selected || this.hover?.pressed);
+    if (selection?.rangeCount && !selection.isCollapsed &&
+        this.sourceBody.contains(selection.getRangeAt(0).commonAncestorContainer)) return Boolean(this.selectedRange());
+    return Boolean(this.hover?.pressed);
   }
   // Quote selection, in the ⋯ and in +: what is chosen now, or what was
   // chosen as the ⋯ or + was pressed.
@@ -741,16 +806,20 @@ export class Reader {
   // A light extended after a drag grows from what was dragged: the passages
   // the browser's selection touches become its anchor, and the selection gives
   // way to it, since Return would otherwise quote the selection instead.
-  adoptSelection() {
+  adoptSelection(designWords) {
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
     const from = this.sourceOffset(range.startContainer, range.startOffset), to = this.sourceOffset(range.endContainer, range.endOffset, true);
     if (from === null || to === null) return;
-    const parts = [...this.sourceBody.children].filter(part => Number(part.dataset.start) < to && Number(part.dataset.end) > from);
+    const words = designWords ?? this.sourceBody;
+    if (!words.contains(range.startContainer) || !words.contains(range.endContainer)) return;
+    const spans = designWords ? passageSpans(drawnText(words), words.ownerDocument, drawnDisplayRules(words)) :
+      [...words.children].map(part => ({ start: Number(part.dataset.start), end: Number(part.dataset.end) }));
+    const parts = spans.filter(part => part.start < to && part.end > from);
     if (!parts.length) return;
-    const anchor = rowAnchor(this.sourceBody, { start: from, end: to }, { start: Number(parts[0].dataset.start), end: Number(parts.at(-1).dataset.end) });
-    this.hover = { anchor, ...anchor };
+    const anchor = rowAnchor(words, { start: from, end: to }, { start: parts[0].start, end: parts.at(-1).end });
+    this.hover = { anchor, designWords, ...anchor };
     selection.removeAllRanges();
   }
 
@@ -766,12 +835,18 @@ export class Reader {
     let span = container.nodeType === Node.ELEMENT_NODE ? container : container.parentElement;
     while (span && span.parentElement !== this.sourceBody) span = span.parentElement;
     if (!span) return null;
-    return sourcePosition(container, offset, end) ?? Number(end ? span.dataset.end : span.dataset.start);
+    const mapped = sourcePosition(container, offset, end);
+    if (span.classList?.contains('designed-card')) return mapped;
+    return mapped ?? Number(end ? span.dataset.end : span.dataset.start);
   }
 
   disarm() {
     this.hover = null;
     this.pointer = null;
+    clearLitField(this.passageField, this.sourceBody.ownerDocument, READER_PASSAGE, DESIGNED_PASSAGE);
+    this.passageField = null;
+    globalThis.CSS?.highlights?.delete(READER_PASSAGE);
+    globalThis.CSS?.highlights?.delete(DESIGNED_PASSAGE);
     for (const span of this.sourceBody.querySelectorAll('.hover-quote')) span.classList.remove('hover-quote');
     this.tableLight?.clear();
     this.paintQuote();
@@ -818,7 +893,7 @@ export class Reader {
   copySelection(event) {
     if (event.defaultPrevented || !this.dialog.open || this.source?.source_ref?.kind !== 'message' ||
         this.editing || this.presentation?.sourceUnavailable || this.presentation?.availabilityUnconfirmed ||
-        !hasTextDisplayRules(this.sourceBody) ||
+        (!hasTextDisplayRules(this.sourceBody) && !this.sourceBody.dataset?.designed) ||
         document.activeElement?.closest('input,textarea,select,[contenteditable]')) return;
     const selection = window.getSelection();
     if (!selection?.rangeCount || selection.isCollapsed) return;
@@ -826,7 +901,18 @@ export class Reader {
     if (!this.sourceBody.contains(range.startContainer) || !this.sourceBody.contains(range.endContainer)) return;
     // This is the selection branch of the existing quote projection, with no
     // trim or hover/whole-message fallback. Native Copy keeps its selection.
-    if (!copySelectedText(event, this.selectedPassage())) this.notice(SELECTION_COPY_REFUSED);
+    const excerpt = this.selectedPassage();
+    if (excerpt) {
+      if (!copySelectedText(event, excerpt)) this.notice(SELECTION_COPY_REFUSED);
+    } else if (this.designFrameIn(range)) {
+      event.preventDefault();
+    }
+  }
+
+  designFrameIn(range) {
+    if (!this.sourceBody.dataset?.designed) return null;
+    const frame = this.sourceBody.querySelector(':scope > .designed-card');
+    return frame && range.intersectsNode(frame) ? frame : null;
   }
 
   // The source's own words a selection covers, never what the page shows for
@@ -840,11 +926,24 @@ export class Reader {
     if (selection?.rangeCount && !selection.isCollapsed) {
       const range = selection.getRangeAt(0);
       if (this.sourceBody.contains(range.startContainer) && this.sourceBody.contains(range.endContainer)) {
+        const frame = this.designFrameIn(range);
+        let words;
+        if (frame) {
+          // A relocated link can be displayed after prose that follows it in
+          // the source. Map one authored surface at a time, as the feed does.
+          const start = range.startContainer;
+          words = (start.nodeType === Node.ELEMENT_NODE ? start : start.parentElement)?.closest('[data-designed-words]');
+          if (!words || !frame.contains(words) || !words.contains(range.endContainer)) return null;
+        }
         const from = this.sourceOffset(range.startContainer, range.startOffset), to = this.sourceOffset(range.endContainer, range.endOffset, true);
-        return {start:from,end:to};
+        if (!Number.isInteger(from) || !Number.isInteger(to) || to <= from ||
+            (words && crossesRelocatedLink(words, from, to))) return null;
+        return { start: from, end: to };
       }
     }
-    return pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document) && this.hover ? {start:this.hover.start,end:this.hover.end} : null;
+    if (!pointerLight(this.sourceBody?.ownerDocument ?? globalThis.document) || !this.hover) return null;
+    const { designWords, start, end } = this.hover;
+    return !designWords || (this.sourceBody.contains(designWords) && designWords.getClientRects().length) ? { start, end } : null;
   }
   passageParts(excerpt, range=this.selectedRange()) {
     if(this.source?.source_ref.kind!=='memory')return [excerpt];
@@ -935,10 +1034,16 @@ export class Reader {
     this.quoteInto(text, null, undefined, { cite: Boolean(this.source.body?.includes(text)), question: true });
   }
 
-  async sendCoverChoices(ref, body) {
+  async sendCoverChoices(ref, body, submission) {
     if (!this.reply(ref)) return;
     const editor = this.sessions.reply;
     if (!this.admits(editor) || editor.context.topicId !== this.source.topic_id) return;
+    if (submission) {
+      const item = editor.submissions.find(each => each.id === submission && !each.detached);
+      if (!item) return;
+      if (['preparing', 'prepared'].includes(item.status)) await this.callbacks.reconcile(editor, item);
+      return item;
+    }
     if (editor.submissions.some(item => !item.detached && ['preparing', 'prepared'].includes(item.status))) {
       this.notice('A reply is still sending. Use Check confirmation if it stays pending.');
       return;
@@ -967,13 +1072,24 @@ export class Reader {
       // The passage holding the last word selected: a drag let go at the
       // very start of the next passage holds none of that one.
       const to = this.sourceOffset(range.endContainer, range.endOffset, true);
-      passage = to === null ? null : [...this.sourceBody.children].find(part => Number(part.dataset.start) < to && to <= Number(part.dataset.end)) ?? null;
+      const end = range.endContainer;
+      const designed = (end.nodeType === Node.ELEMENT_NODE ? end : end.parentElement)?.closest('[data-designed-words]');
+      passage = designed ?? (to === null ? null : [...this.sourceBody.children].find(part =>
+        Number(part.dataset.start) < to && to <= Number(part.dataset.end)) ?? null);
       measure = () => wordsBox(range);
     }
     if (!passage && lit.length) {
       const first = lit[0], last = lit.at(-1);
       passage = last;
       measure = () => ({ top: first.getBoundingClientRect().top, bottom: last.getBoundingClientRect().bottom });
+    }
+    const designWords = this.hover?.designWords;
+    if (!passage && designWords?.isConnected) {
+      const marked = rangeOf(designWords, this.hover.start, this.hover.end);
+      if (marked) {
+        passage = designWords;
+        measure = () => wordsBox(marked);
+      }
     }
     if (!passage) return null;
     words = measure();
@@ -1423,6 +1539,7 @@ export class Reader {
   }
   hideUnavailableSource() {
     disposeReleaseCard(this.sourceBody);
+    this.callbacks.paintDesign?.(this.sourceBody, null);
     this.expandReply();
     this.disarm(); this.sourcePictures?.replaceChildren(); this.sourceBody.replaceChildren(); this.$('source-attachments').replaceChildren();
     this.paintAskChoices(null);
@@ -1464,6 +1581,7 @@ export class Reader {
     const place = this.captureVisiblePlace();
     this.disarm(); this.kept = null;
     this.drawSource(this.source.body ?? '');
+    if (!this.card) void this.callbacks.readDesign?.(this.sourceBody, this.source, this.presentation);
     this.paintOrigin(this.source);
     this.restoreVisiblePlace(place);
     this.callbacks.sourceRedrawn?.();
@@ -1580,6 +1698,7 @@ export class Reader {
       const result = await publication;
       if (!handed && returnToCard && result?.status === 'confirmed' && !result.detached &&
           this.admits(editor, presentation) && returning()) await this.callbacks.sent?.(presentation, result, returning);
+      return result;
     } catch (error) { this.callbacks.error?.(error); }
   }
 
@@ -1594,6 +1713,7 @@ export class Reader {
   }
 
   finishClose() {
+    this.callbacks.paintDesign?.(this.sourceBody, null);
     if (this.pendingSource) {
       this.clearPendingSource();
       disposeReleaseCard(this.sourceBody);
@@ -1698,6 +1818,13 @@ export class Reader {
       const range = document.createRange(), selection = window.getSelection();
       range.selectNodeContents(this.sourceBody);
       if (this.sourcePictures?.parentElement === this.sourceBody) range.setEndBefore(this.sourcePictures);
+      if (this.sourceBody.dataset?.designed) {
+        const passages = Array.from(this.sourceBody.querySelectorAll(':scope > [data-start]'));
+        if (!passages.length) return;
+        this.sourceBody.querySelector(':scope > .designed-card-toggle[aria-expanded=false]')?.click();
+        range.setStartBefore(passages[0]);
+        range.setEndAfter(passages.at(-1));
+      }
       selection.removeAllRanges(); selection.addRange(range);
       return;
     }

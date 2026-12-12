@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { visibleWaitTotal } from '../web/dossier-waits.mjs';
 import { renderer799 } from './fixtures/renderer799.mjs';
 import { OutlineMenus } from '../web/outline-menus.mjs';
 import { OutlineRail } from '../web/outline-rail.mjs';
@@ -345,7 +346,7 @@ const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 function appFunction(start,end,env,name) { const text=app.slice(app.indexOf(start),app.indexOf(end,app.indexOf(start)));return new Function(...Object.keys(env),text+';return '+name)(...Object.values(env)); }
 test('862 actual topic title click uses the rail owner and refuses stale or unavailable routes', () => {
   const f=fixture('topic'), title=f.doc.createElement('button'), opened=[], shell={handles:{route:{kind:'topic',id:'t'}}};
-  const env={$:()=>title,views:null,forYouWindow:null,bootstrap:f.handles.bootstrap,topicState:{says:true},paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
+  const env={$:()=>title,views:null,forYouWindow:null,bootstrap:f.handles.bootstrap,topicState:{says:true},visibleWaitTotal,paintTopicHeader(){},panes:{outline:{menus:{open:row=>opened.push(row)}}},shell,retired:false,topicUnavailable:false};
   const paint=extra=>appFunction('function askRevision(id)', '// Messages sent before times', {displayActor:id=>id,...env,...extra},'paintHeader');
   paint()(f.record.topic);title.onclick();assert.equal(opened.length,1);assert.equal(opened[0],title);assert.equal(title.hidden,false);assert.equal(title.dataset.topicId,'t');
   shell.handles.route.id='other';title.onclick();assert.equal(opened.length,1);
@@ -365,9 +366,10 @@ test('862 actual rail wiring provides shared Notebook owners and topic arrivals 
   const f=fixture('page'), calls=[], closing=[], shell={ready:handles=>calls.push(handles)}, menu={items:(source,choose)=>[source,choose],act:(...args)=>calls.push(args)};
   // Supply the module dependencies explicitly when extracting readyRails.
   const topicClosing={start(){assert.equal(calls.length,1,'rails are ready before recovery starts');closing.push(['start']);},send(...args){closing.push(['send',...args]);return 'kept';}};
-  const env={shell,topicClosing,railReadOrder,displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
+  const env={shell,topicClosing,railReadOrder,displayActor:id=>id,api:{},bootstrap:{},live:{},tagRailResource(){},tagRailDossier(){},$:()=>({textContent:'Outcome'}),pageMax:()=>20,checkedView(){},openDestination(){},notebookCreator(){},floatStarredPage(){},railDossierMenu(){},runDossierMenuChoice(){},runTopicMenuAction(){},notebookRailMenu:()=>menu,markFromRail(){},freshness:null};
   appFunction('function readyRails(', '// A notification opens',env,'readyRails')('w');
   const ports=calls[0],choose=()=>{};assert.deepEqual(ports.notebookMenu(f.record,f.row,choose),[f.record,choose]);assert.equal(ports.topicMenuAction,env.runTopicMenuAction);
+  assert.equal(ports.floatStarredPage,env.floatStarredPage);
   assert.equal(ports.railReadOrder,railReadOrder);
   assert.equal(ports.tagRailResource,env.tagRailResource);
   assert.equal(ports.tagRailDossier,env.tagRailDossier);

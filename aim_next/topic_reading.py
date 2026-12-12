@@ -3,9 +3,8 @@
 Two facts per message, both read for the page's own messages only, through
 indexes keyed by message, so a page never reads the topic's history:
 
-- `unread`: the message waits in one of the reader's unread groups (the
-  topic's subscription group while they take part in it, or their direct
-  group: `SUBSCRIBED` and `ADDRESSED`), as the counts and the New line read it. Marks are the page's own
+- `unread`: an eligible pending delivery in the reader's topic subscription
+  or direct group, as the counts and the New line read it. Marks are the page's own
   (`marks`), so they are not folded in here.
 - `replied`: the reader's newest reply to the message, `{id, sent_ms}`, or
   null. A reply is always in its parent's topic and the reader always sees
@@ -32,16 +31,87 @@ import json
 
 from .contract import _json
 from .delegation import SUBMISSION_AUTHOR
+from .whispers import VISIBLE
 
 
-# What is unread for a reader is one rule (docs/attention.md, "In the browser"; item 613): a delivery pending in one
-# of their groups that is active, or a mark (marks.MARKED). The groups are the subscription group of a topic they take
-# part in, which their leaving deactivates, and their one direct group. Each is read with delivery_groups g and the
-# reader for its ?. The counts (Delivery._unread), the oldest unread message a count leads to (Delivery._oldest_unread)
-# and a page's unread cards (unread_groups below) all read them, so a count above nought always leads to a message the
-# reader's pages of the topic hold, and nothing the reader cannot reach is counted.
+# New reads an eligible pending delivery in an active subscription or direct
+# group, or a personal mark (marks.MARKED). Leaving the topic deactivates its
+# subscription. A person's New is limited to messages for them.
 SUBSCRIBED = "g.recipient_id=? AND g.kind='subscription' AND g.active=1"
 ADDRESSED = "g.recipient_id=? AND g.kind='direct' AND g.topic_id='' AND g.participant_epoch=0 AND g.active=1"
+
+
+def unjoined_grandparent(reader, message, parent, unjoined):
+    """Resolve shallow unjoined chains, leaving the rest for a batch read."""
+    parent_visible = VISIBLE.replace("m.", f"{parent}.").replace(":actor", reader)
+    grandparent_visible = VISIBLE.replace("m.", "ancestor.").replace(":actor", reader)
+    return (
+        f"CASE WHEN NOT ({unjoined}) THEN NULL "
+        f"WHEN NOT ({parent_visible}) OR {parent}.topic_id<>{message}.topic_id THEN 0 "
+        f"ELSE nullif(coalesce((SELECT CASE WHEN NOT ({grandparent_visible}) THEN 0 "
+        f"WHEN ancestor.reply_to IS NULL THEN ancestor.author_id={reader} ELSE -1 END "
+        f"FROM messages ancestor WHERE ancestor.id={parent}.reply_to "
+        f"AND ancestor.topic_id={message}.topic_id),0),-1) END"
+    )
+
+
+def sent_to_person(reader, *, message="m", root=None, creator=None, parent=None, simple_ancestry=None,
+                   starter_test=None):
+    """SQL for a named recipient, a reply to their post, or their own space's broadcast.
+
+    The bulk callers can provide a starter test that defers unresolved rows with NULL.
+    """
+    if creator is None:
+        creator = f"(SELECT creator_id FROM topics WHERE id={message}.topic_id)"
+    if root is None:
+        ordinary = (
+            f"dossier_author({reader},{message}.id,(SELECT value FROM metadata WHERE key='commit_seq'))"
+            f"={reader}"
+        )
+        if starter_test is not None:
+            ordinary = starter_test
+        if simple_ancestry is None:
+            simple_ancestry = (
+                f"NOT EXISTS (SELECT 1 FROM message_acts a WHERE a.message_id={message}.id "
+                "AND a.kind='join' AND a.owner='')"
+            )
+            plain_parent = (
+                "EXISTS (SELECT 1 FROM messages p "
+                f"WHERE p.id={message}.reply_to AND p.reply_to IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM message_acts a "
+                "WHERE a.message_id=p.id AND a.kind='join' AND a.owner=''))"
+            )
+        else:
+            plain_parent = f"{parent}.reply_to IS NULL"
+        # A top-level message from another person and a direct reply to
+        # their unjoined root cannot be rooted in the reader's dossier.
+        root_author = (
+            f"CASE WHEN ({message}.reply_to IS NULL OR {plain_parent}) AND {simple_ancestry} "
+            f"THEN 0 ELSE {ordinary} END"
+        )
+    else:
+        root_author = f"EXISTS (SELECT 1 FROM messages r WHERE r.id={root} AND r.author_id={reader})"
+    replies_to_reader = (f"{parent}.author_id={reader}" if parent else
+                         f"EXISTS (SELECT 1 FROM messages p WHERE p.id={message}.reply_to AND p.author_id={reader})")
+    return (
+        f"(CASE WHEN {message}.author_id={reader} THEN 0 "
+        f"WHEN {message}.addressees<>'[]' AND EXISTS "
+        f"(SELECT 1 FROM message_addressees a WHERE a.topic_id={message}.topic_id "
+        f"AND a.actor_id={reader} AND a.seq={message}.seq) THEN 1 "
+        f"WHEN {replies_to_reader} THEN 1 "
+        f"WHEN {message}.addressees<>'[]' THEN 0 "
+        f"WHEN {creator}={reader} THEN 1 ELSE {root_author} END)"
+    )
+
+
+def unread_delivery(reader, *, human=None, message="m", root=None, creator=None):
+    """Additional SQL condition for a pending row in an unread group."""
+    if human is False:
+        return ""
+    sent_to = sent_to_person(reader, message=message, root=root, creator=creator)
+    if human is None:
+        sent_to = f"(CASE WHEN (SELECT kind FROM actors WHERE id={reader})='human' THEN {sent_to} ELSE 1 END)"
+    return " AND " + sent_to
 
 
 def unread_groups(db, actor, topic_id):
@@ -52,16 +122,18 @@ def unread_groups(db, actor, topic_id):
         (actor, topic_id, actor))]
 
 
-def reading_fields(db, actor, groups, items):
+def reading_fields(db, actor, groups, items, *, human):
     """Add `unread` and `replied` to every item of one page."""
     ids = [item["id"] for item in items]
     unread, replied = set(), {}
     if ids:
         marks = ",".join("?" * len(ids))
         if groups:
+            delivery = unread_delivery("d.recipient_id", human=human)
             unread = {row[0] for row in db.execute(
-                "SELECT message_id FROM deliveries WHERE recipient_id=? AND state='pending' AND message_id IN (%s) AND group_id IN (%s)"
-                % (marks, ",".join("?" * len(groups))), [actor] + ids + groups)}
+                ("SELECT d.message_id FROM deliveries d JOIN messages m ON m.id=d.message_id "
+                 "WHERE d.recipient_id=? AND d.state='pending' AND d.message_id IN (%s) AND d.group_id IN (%s)")
+                % (marks, ",".join("?" * len(groups))) + delivery, [actor] + ids + groups)}
         for row in db.execute("SELECT reply_to,id,sent_ms FROM messages m INDEXED BY message_reply_links "
                               "WHERE reply_to IN (%s) AND author_id=? AND NOT EXISTS (SELECT 1 FROM message_removals r WHERE r.message_id=m.id) ORDER BY seq" % marks, ids + [actor]):
             replied[row["reply_to"]] = {"id": row["id"], "sent_ms": row["sent_ms"]}

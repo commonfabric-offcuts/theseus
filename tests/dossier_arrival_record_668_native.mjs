@@ -126,7 +126,6 @@ try {
         getSelection().removeAllRanges();
         document.activeElement.blur();
       });
-      const toolbar = page.getByRole('toolbar', { name: 'This message' });
       const preview = id => card(id).locator(':scope > .message-preview');
       const reference = id => stack.locator(`[data-id="${id}"][data-window-reference]`);
       const advance = async (body) => {
@@ -194,7 +193,8 @@ try {
       });
       if (!mobile) await guard('pop-out', async id => {
         await preview(id).hover();
-        await toolbar.getByRole('button', { name: 'Pop out message' }).click();
+        await page.locator(`#messages .message-card[data-id="${id}"]`)
+          .getByRole('button', { name: 'Pop out message', exact: true }).click();
         await reference(id).waitFor();
       }, id => reference(id).isVisible(), async id => {
         await reference(id).getByRole('button', { name: 'Bring back' }).click();

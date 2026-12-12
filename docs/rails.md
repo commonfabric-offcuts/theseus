@@ -56,16 +56,21 @@ press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
 browser").
 
-Seven topic rows stay fully visible, followed by a fading eighth when more
-are available. On a hovering pointer, the fade plus one row above it reveals
-the whole list. That reveal stays open through hovering and scrolling; the
-next click or key press anywhere on the page, including either side rail,
-closes it without consuming the action, and so does a sideways trackpad swipe
-outside the list, such as swiping a dossier to archive. When the current
-topic occupies the faded slot, it stays there through a desktop press so
-the click reaches that topic. Its focus ring appears as the list opens.
-Keyboard navigation opens the clip immediately so each focused row and its
-full focus ring are visible.
+Seven topic rows stay visible by default, chosen in list order so nothing
+needing the reader folds: every topic that waits on the reader (the yellow `?`
+mark), has unread messages, or is the open page is always visible, with any
+remaining slots up to seven filled by quiet topics from the top of the list (if
+more than seven need the reader, all of them show and only quiet ones fold).
+When topics fold, a `"＋ N more topics"` button (`"＋ 1 more topic"` when one is
+folded, `aria-expanded="false"`) sits after the visible rows in the rail's key
+tree. Pressing it opens every topic in place in list order and turns the button
+at the list's end into `"− Show fewer"` (`aria-expanded="true"`), keeping focus
+on the button and remembering the open choice per outcome in local storage
+until `"− Show fewer"` is pressed. Outcomes with seven or fewer topics show no
+button. Starred dossier rows fold and unfold with their topic, the Done and
+Archived foot stays unchanged, and changes to which topics need the reader wait
+until neither the pointer nor focus is inside that outcome's list so no row
+vanishes under the hand.
 
 - **Pencils.** A pencil means "new", the same glyph as New message and a new
   Notebook page (item 305). A quiet pencil beside an outcome's name starts a
@@ -125,6 +130,12 @@ rail.
   that hold what it counts. An outcome with only Build-topic unread remains
   included, with its Build counts in the right rail. Pressing it again shows
   everything.
+- **Waiting favicon.** The main page uses the outline's waiting count, including
+  its answer feedback, to tint the paper boat in the reader's highlight (881).
+  Highlights close to the idle green use gold so the change stays visible.
+  Hiding a dossier in For you leaves its wait counted. When the last wait
+  settles, the tab icon returns to green. The PNG, home-screen icon, passkey
+  pages and tab title keep their existing behavior.
 - **Open and folded.** Each outcome keeps its own open or folded state in
   localStorage on this device, scoped to the reader and instance. Each change
   merges with the latest stored choices, so another tab's navigation cannot
@@ -174,8 +185,10 @@ its pencil and its topics, and then the next outcome, for the pointer and the
 keys alike. The outcome's Notebook pages and their pencil are on the outcome's
 own page.
 
-On a phone the outline is a drawer behind "☰ Outcomes", which carries the
-total count and the light. It opens on the row the keys or a tap chose last
+On a phone the outline is a drawer behind "☰ Outcomes". The button shows a
+count in the chosen Highlight colour when something waits on you, or a grey
+dot when there is only New. The accessible name and drawer give both counts
+when present. The drawer opens on the row the keys or a tap chose last
 there, ringed, while that is the person's last choice; after a move begun
 elsewhere (back, forward, a link in the page, the right rail), or before any
 choice, it opens on the place being read, with no ring.

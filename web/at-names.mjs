@@ -56,7 +56,8 @@ export function leadingNames(body, members, report) {
 
 // Who the writing goes to: the members its leading @names name, else names
 // (whoever the composer offers or the person named).
-export function addressedTo(body, members, names, report) {
+export function addressedTo(body, members, names, report, kept) {
   const named = leadingNames(body ?? '', members ?? [], report);
-  return named.length ? named : names;
+  const recipients = named.length ? named : names;
+  return kept ? [kept, ...recipients.filter(name => name !== kept)] : recipients;
 }

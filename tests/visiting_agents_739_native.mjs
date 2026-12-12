@@ -92,7 +92,7 @@ for (const width of [1280, 390]) for (const colorScheme of ['light', 'dark']) {
     await visitor.locator('.pill-name:not([data-visiting])').waitFor();
     await press(page.locator('#participants .topic-participation-undo button'));
     await visitor.locator('.pill-name[data-visiting]').waitFor();
-    await press(page.getByRole('button', { name: '‹ Feed', exact: true }));
+    await press(page.getByRole('tab', { name: 'Feed', exact: true }));
 
     await press(page.locator('#new-message'));
     const sheet = page.locator('#new-message-sheet'), writing = sheet.locator('#inline-writing-body');

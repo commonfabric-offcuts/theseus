@@ -12,7 +12,7 @@ const FOLD = 260, UNFOLD = 300, EASE = 'cubic-bezier(.3,.7,.2,1)';
 const under = (entry, view) => {
   const out = [], foot = view.innerHeight + 40;
   for (let node = entry; node && node !== node.ownerDocument.body; node = node.parentElement) {
-    if (node.matches?.('#messages, .stack-feed')) break;
+    if (node.matches?.('#messages, .stack-feed, .message-window-body')) break;
     for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
       const at = box(next); if (!at) continue;
       if (at.top > foot) break;
@@ -45,22 +45,39 @@ export function foldInMotion(doc, entryOf, change, folding) {
     const dy = top - now.top;
     if (Math.abs(dy) > 0.5) node.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: folding ? FOLD : UNFOLD, easing: EASE });
   }
+  const floatingHeader = after.querySelector?.('.message-window-header');
   if (folding) {
-    for (const part of [ghost, ...ghost.querySelectorAll('[id]')]) part.removeAttribute('id');
-    Object.assign(ghost.style, { position: 'fixed', left: `${from.left}px`, top: `${from.top}px`, width: `${from.width}px`, height: `${from.height}px`,
-      margin: '0', zIndex: '30', pointerEvents: 'none', overflow: 'hidden', boxSizing: 'border-box' });
+    for (const part of [ghost, ...ghost.querySelectorAll('[id], [data-id], [data-floating-entry], [data-dossier-ask]')]) {
+      for (const attr of ['id', 'data-id', 'data-seq', 'data-floating-entry', 'data-floating-root', 'data-cover-window-entry', 'data-dossier-ask']) part.removeAttribute(attr);
+    }
+    ghost.querySelector?.('.message-window-header')?.remove();
+    const winBody = after.closest?.('.message-window-body'), bodyBox = winBody && box(winBody);
+    const left = bodyBox ? from.left - bodyBox.left + (winBody.scrollLeft || 0) : from.left;
+    const top = bodyBox ? from.top - bodyBox.top + (winBody.scrollTop || 0) : from.top;
+    Object.assign(ghost.style, { position: bodyBox ? 'absolute' : 'fixed', left: `${left}px`, top: `${top}px`, width: `${from.width}px`, height: `${from.height}px`,
+      margin: '0', zIndex: bodyBox ? '1' : '30', pointerEvents: 'none', overflow: 'hidden', boxSizing: 'border-box' });
     ghost.classList.add('fold-ghost'); ghost.setAttribute('aria-hidden', 'true'); ghost.inert = true;
-    doc.body.append(ghost);
+    (bodyBox ? winBody : doc.body).append(ghost);
     const shut = Math.max(0, from.height - to.height);
     ghost.animate([{ clipPath: 'inset(0 0 0 0 round 10px)', opacity: 1 }, { clipPath: `inset(0 0 ${shut}px 0 round 10px)`, opacity: 0 }],
       { duration: FOLD, easing: EASE, fill: 'forwards' }).finished.catch(() => {}).finally(() => ghost.remove());
-    after.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], { duration: FOLD, easing: 'ease-out' });
+    const row = floatingHeader ? (after.querySelector?.('.message-folded') ?? after) : after;
+    row.animate([{ opacity: 0 }, { opacity: 0, offset: .35 }, { opacity: 1 }], { duration: FOLD, easing: 'ease-out' });
   } else {
     const open = Math.max(0, to.height - from.height);
-    after.animate([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
-    // The words come in as it opens.
     const card = after.querySelector?.('.message-card') ?? after;
-    card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
+    if (floatingHeader) {
+      const parts = [...(card.children ?? [])].filter(el => !el.hidden && !el.classList?.contains('message-window-header') && !el.classList?.contains('message-folded'));
+      for (const part of parts) {
+        part.animate?.([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
+      }
+      const main = card.querySelector?.(':scope > .designed-card:not([hidden]), :scope > .message-preview');
+      main?.animate?.([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
+    } else {
+      after.animate([{ clipPath: `inset(0 0 ${open}px 0 round 10px)` }, { clipPath: 'inset(0 0 0 0 round 10px)' }], { duration: UNFOLD, easing: EASE });
+      // The words come in as it opens.
+      card.animate([{ opacity: .25 }, { opacity: 1 }], { duration: UNFOLD, easing: 'ease-out' });
+    }
   }
   return result;
 }

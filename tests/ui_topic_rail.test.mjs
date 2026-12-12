@@ -20,6 +20,11 @@ function fixture(t, { folds = false, storage = null, current = null } = {}) {
     remove() { if (this.parent) this.parent.children = this.parent.children.filter(x => x !== this); if (document.activeElement === this) document.activeElement = null; }
     focus() { document.activeElement = this; }
     append(...nodes) { for (const node of nodes) node.parent = this; this.children.push(...nodes); }
+    replaceChildren(...nodes) {
+      for (const child of [...this.children]) child.remove();
+      this.words = '';
+      this.append(...nodes);
+    }
     contains(node) { for (let at = node; at; at = at.parent) if (at === this) return true; return false; }
     // Enough of a browser's closest for '.name' and '.name[data-key]'.
     closest(selector) {

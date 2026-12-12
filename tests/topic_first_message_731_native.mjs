@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fixtureControl } from './fixture_control.mjs';
 
-const [output, selected = '.'] = process.argv.slice(2);
+const [output, selected = '.', previousWeb] = process.argv.slice(2);
 const { chromium, webkit } = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
 const reports = [];
 await mkdir(output, { recursive: true });
@@ -17,13 +17,12 @@ async function check(phone) {
   const fixture = fixtureControl(child);
   const report = { label, errors: [] };
   reports.push(report);
-  let browser, page;
+  let browser, page, releaseReceipt;
   try {
     const { origin } = await fixture.control({ method: 'ready' });
     browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
     const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 930 },
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce' });
-    if (!phone) await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     page = await context.newPage();
     page.setDefaultTimeout(9000);
     page.on('pageerror', error => report.errors.push(error.message));
@@ -32,12 +31,17 @@ async function check(phone) {
     const agents = page.locator('.topic-agent-roster');
     const picker = agents.getByRole('heading', { name: 'Pick who works here' });
     const feed = agents.getByRole('button', { name: 'Go to the feed ›' });
-    const composer = agents.locator('#inline-composer');
-    const text = composer.getByRole('textbox', { name: 'Write the first message' });
-    const to = composer.getByRole('group', { name: 'First message recipients' });
-    const pills = to.getByRole('button');
-    const send = composer.getByRole('button', { name: 'Send', exact: true });
-    const alert = composer.locator('#inline-notice');
+    const prompt = agents.locator('button.topic-first-message');
+    const sheet = page.locator('#new-message-sheet');
+    const composer = sheet.locator('#inline-composer');
+    const openSheet = page.locator('#new-message-sheet[open]');
+    const field = sheet.locator('#inline-writing-body');
+    const close = sheet.locator('#new-message-close');
+    const who = sheet.locator('#inline-who-chip');
+    const intent = value => sheet.locator(`#inline-intent-row [data-intent=${value}]`);
+    const whoDone = sheet.locator('#inline-who-done');
+    const saved = composer.locator('#inline-save-state[data-save=saved]');
+    const send = sheet.locator('#inline-send');
     const title = ('A long title for a new workshop topic — ' + 'coordination notes and review evidence '.repeat(9)).trimEnd();
 
     await page.goto(origin + '/?topic=t1');
@@ -59,169 +63,228 @@ async function check(phone) {
     const topicId = await startTopic(title);
     await agents.getByText("Agents you add here get this topic's messages.", { exact: true }).waitFor();
     await feed.waitFor();
-    assert.equal(await composer.count(), 0);
-    await page.evaluate(() => { window.sharedComposer = document.querySelector('#inline-composer'); });
+    assert.equal(await prompt.isVisible(), false);
     await press(agents.getByRole('button', { name: 'Add Builder', exact: true }));
-    await text.waitFor();
-    assert.equal(await text.getAttribute('placeholder'), 'Write the first message…');
-    assert.equal(await composer.evaluate(node => node === window.sharedComposer), true);
-    await to.getByRole('button', { name: 'Leave Builder out' }).waitFor();
-
-    await press(send);
-    await alert.getByText('Write a few words first', { exact: true }).waitFor();
-    assert.equal(await text.evaluate(node => node === document.activeElement), true);
-    await text.fill('A private draft that survives the switch to Feed.');
+    await press(prompt);
+    await who.filter({ hasText: 'Builder' }).waitFor();
+    await press(close);
+    await openSheet.waitFor({ state: 'detached' });
+    // The empty opening keeps no recipient choice in the regular pencil.
     await press(feed);
-    await agents.waitFor({ state: 'hidden' });
-    assert.equal(await page.locator('#new-message-sheet #inline-writing-body').inputValue(), 'A private draft that survives the switch to Feed.');
+    await press(page.locator('#new-message'));
+    await who.filter({ hasText: /^Everyone here$/ }).waitFor();
+    await press(who);
+    if (phone) assert.equal(await sheet.locator('#inline-recipient-named .chip').count(), 0);
+    else assert.equal(await sheet.locator('#inline-recipient-chips [aria-pressed=true]').count(), 0);
+    await press(whoDone);
+    await press(close);
+    await openSheet.waitFor({ state: 'detached' });
     await press(page.locator('#topic-team-link'));
-    await text.waitFor();
-    assert.equal(await text.inputValue(), 'A private draft that survives the switch to Feed.');
+    // With no writing or explicit choice, a reopening offers the current roster.
     await press(agents.getByRole('button', { name: 'Add Relay', exact: true }));
-    await to.getByRole('button', { name: 'Leave Relay out' }).waitFor();
-    assert.equal(await pills.count(), 2, 'each newly added agent starts included');
-
-    const reloadDraft = async () => {
-      await composer.locator('#inline-save-state[data-save=saved]').waitFor();
-      await page.reload();
-      await ready();
-      assert.equal(await agents.isVisible(), false, 'an empty topic with agents opens on Feed');
-      await press(page.locator('#topic-team-link'));
-      await text.waitFor();
-      assert.equal(await text.inputValue(), 'A private draft that survives the switch to Feed.');
-    };
-    await press(to.getByRole('button', { name: 'Leave Builder out' }));
-    await reloadDraft();
-    assert.equal(await to.getByRole('button', { name: 'Put Builder back' }).count(), 1,
-      'the saved draft keeps Builder out after reload');
-    await press(agents.getByRole('button', { name: 'Add Watcher', exact: true }));
-    const watcher = to.getByRole('button', { name: 'Leave Watcher out' });
-    await watcher.waitFor();
-    await reloadDraft();
-    await watcher.waitFor();
-    await to.getByRole('button', { name: 'Put Builder back' }).waitFor();
-    await press(watcher);
-    const relay = to.getByRole('button', { name: 'Leave Relay out' });
-    if (phone) await press(relay);
-    else await relay.press('Enter');
-    assert.equal(await to.getByRole('button', { name: 'Put Relay back' }).getAttribute('aria-pressed'), 'false');
-    await reloadDraft();
-    assert.equal(await to.getByRole('button', { name: /^Put .* back$/ }).count(), 3,
-      'the saved draft can intentionally address nobody');
-    assert.equal(await alert.getByText('Address at least one agent').count(), 0, 'a recipient toggle does not send');
-    await composer.locator('#inline-send:not([disabled])').waitFor();
-    if (phone) await press(send);
-    else await text.press('Control+Enter');
-    await alert.getByText('Address at least one agent', { exact: true }).waitFor();
-    await press(to.getByRole('button', { name: 'Put Relay back' }));
-    assert.equal(await to.getByRole('button', { name: 'Leave Relay out' }).getAttribute('aria-pressed'), 'true');
-    await alert.waitFor({ state: 'hidden' });
-    await text.fill('@Builder This must follow the To row.');
-    await press(send);
-    await alert.getByText('Use the To row to choose who gets this message.', { exact: true }).waitFor();
-    const hint = composer.getByText(/^Starts a dossier in /);
+    await prompt.waitFor();
+    assert.equal(await agents.locator('textarea, .first-message-to, #inline-send').count(), 0);
+    const hint = prompt.locator('.first-message-hint');
     assert.equal(await hint.textContent(), `Starts a dossier in “${title}” · their replies land there`);
     assert.equal(await hint.getAttribute('title'), title);
-    assert.ok(await hint.evaluate(node => {
-      const name = node.querySelector('.first-message-destination');
-      const line = parseFloat(getComputedStyle(node).lineHeight);
-      return node.scrollWidth <= node.clientWidth && name.scrollWidth > name.clientWidth &&
-        node.getBoundingClientRect().height <= line * 2 + 1;
-    }), 'the full title is available, with the hint taking no more than two lines');
-    const footer = await send.boundingBox(), writing = await text.boundingBox(), footerHint = await hint.boundingBox();
-    assert.ok(footer.y >= writing.y + writing.height - 1 && footer.y < footerHint.y + footerHint.height &&
-      footer.y + footer.height > footerHint.y && footer.x >= footerHint.x + footerHint.width - 1,
-    'Send stays in the footer beside the hint');
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await hint.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.ok((await prompt.boundingBox()).height >= 44);
 
-    const words = `Please review this first message from ${label}.`;
-    await text.fill(words);
+    // Capture the pencil’s editor before opening from Agents. Both entry
+    // points must share that editor, dialog and saved draft.
+    await page.evaluate(() => { window.pencilEditor = document.querySelector('#inline-composer'); });
+    if (phone) await press(prompt);
+    else await prompt.press('Enter');
+    await sheet.locator('#inline-writing-body:focus').waitFor();
+    assert.equal(await composer.evaluate(node => node === window.pencilEditor), true);
+    await who.filter({ hasText: /Builder.*Relay/ }).waitFor();
+    await page.screenshot({ path: join(output, label + '-pencil.png') });
+
     if (phone) {
-      await text.evaluate(node => {
-        const data = new DataTransfer();
-        const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), char => char.charCodeAt(0));
-        data.items.add(new File([png], 'first-photo.png', { type: 'image/png' }));
-        node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-      });
-    } else {
-      await page.evaluate(async () => {
-        const canvas = Object.assign(document.createElement('canvas'), { width: 24, height: 12 });
-        const pen = canvas.getContext('2d');
-        pen.fillStyle = '#145a70';
-        pen.fillRect(0, 0, canvas.width, canvas.height);
-        const image = await new Promise(resolve => canvas.toBlob(resolve));
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': image })]);
-      });
-      await text.press('Meta+V');
+      const geometry = () => page.evaluate(() => ({
+        sheetBottomInset: Math.round(visualViewport.height - document.querySelector('#new-message-sheet').getBoundingClientRect().bottom),
+        agents: document.querySelector('.topic-agent-roster').getBoundingClientRect().top,
+        scroll: window.scrollY,
+      }));
+      const original = await geometry();
+      const heights = [645, 930];
+      for (const height of heights) {
+        await page.setViewportSize({ width: 390, height });
+        await page.waitForFunction(h => Math.round(visualViewport.height) === h &&
+          getComputedStyle(document.documentElement).getPropertyValue('--vv-height').trim() === `${h}px`, height);
+        assert.deepEqual(await geometry(), original, 'the pencil stays at the visible edge and the Agents page stays in place');
+        assert.equal(await field.evaluate(node => node === document.activeElement), true);
+      }
+      report.keyboardViewportHeights = heights;
     }
-    await composer.locator('.image-open').filter({ hasText: / · Ready$/ }).waitFor();
-    await page.screenshot({ path: join(output, label + '-before-send.png') });
-    if (phone) await press(send);
-    else await text.press('Meta+Enter');
-    await agents.waitFor({ state: 'hidden' });
 
+    await press(who);
+    await press(intent('tell'));
+    await press(whoDone);
+    await saved.waitFor();
+    await press(close);
+    await openSheet.waitFor({ state: 'detached' });
+    await press(prompt);
+    await who.filter({ hasText: /^Tell Builder and Relay/ }).waitFor();
+
+    await press(sheet.locator('#inline-plus-button'));
+    await sheet.locator('#inline-plus-panel').waitFor();
+    await press(sheet.locator('#inline-plus-button'));
+    await field.fill('A line to make the taller field available.\n'.repeat(6) + 'One more line.');
+    await sheet.locator('#inline-taller-field[aria-pressed=true]').waitFor();
+    await press(sheet.locator('#inline-taller-field'));
+    await sheet.locator('#inline-taller-field[aria-pressed=false]').waitFor();
+    await press(sheet.locator('#inline-taller-field'));
+    await sheet.locator('#inline-taller-field[aria-pressed=true]').waitFor();
+
+    const words = `Can you review this first message from ${label}?`;
+    await field.fill(words);
+    await press(who);
+    await press(intent('ask'));
+    await press(whoDone);
+    await saved.waitFor();
+    await press(close);
+    await openSheet.waitFor({ state: 'detached' });
+    await prompt.waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-topic-agents'), '');
+    await press(prompt);
+    assert.equal(await field.inputValue(), words);
+    await who.filter({ hasText: /Builder.*Relay/ }).waitFor();
+
+    // Commit in the fixture but keep the browser’s send response pending.
+    // The live topic read must hide the prompt while the sheet is still open.
+    let commit;
+    const committed = new Promise(resolve => { commit = resolve; });
+    const isSend = request => request.url().endsWith('/api/command') && request.postDataJSON()?.kind === 'message.send';
+    const gate = new Promise(resolve => { releaseReceipt = resolve; });
+    const command = '**/api/command';
+    const hold = async route => {
+      if (!isSend(route.request())) return route.continue();
+      const response = await route.fetch();
+      commit(await response.json());
+      await gate;
+      if (!page.isClosed()) await route.fulfill({ response }).catch(error => {
+        if (!page.isClosed()) report.errors.push(error.message);
+      });
+    };
+    await page.route(command, hold);
+    const request = page.waitForRequest(isSend);
+    request.catch(() => {});
+    await press(send);
+    await request;
+    const receipt = await committed;
+    assert.equal(receipt.status, 'committed');
+    const id = receipt.result.message_id;
+    await prompt.waitFor({ state: 'hidden' });
+    assert.equal(await sheet.evaluate(dialog => dialog.open), true);
+    assert.equal(await agents.isVisible(), true);
+    const received = page.waitForResponse(response => isSend(response.request()));
+    releaseReceipt();
+    await received;
+    await page.unroute(command, hold);
+    await openSheet.waitFor({ state: 'detached' });
+    await agents.waitFor({ state: 'hidden' });
     await page.locator('#messages .md-p').getByText(words, { exact: true }).waitFor();
-    await page.locator('#messages .stack-head:focus').waitFor();
-    const sent = await fixture.control({ method: 'agent-day-composed', body: words });
-    assert.equal(sent.length, 1);
-    const [{ attachments, quotes, ...message }] = sent;
-    assert.deepEqual(message, { body: words, topic_id: topicId, reply_to: null, addressees: ['relay'], intent: 'tell' });
-    assert.equal(attachments.length, 1);
-    assert.deepEqual(quotes, []);
+    const header = page.locator('#messages .stack-head:focus');
+    await header.waitFor();
+    assert.ok(await header.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= visualViewport.height;
+    }), 'Feed focused the new dossier in the visible viewport');
+    if (phone) await press(page.locator('#things-open'));
+    await page.locator(`[data-open-dossier="${id}"][aria-current=true]`).first().waitFor({ state: 'attached' });
+    if (phone) await press(page.locator('#things-close'));
+    const observed = await fixture.control({ method: 'agent-day-composed', body: words });
+    assert.deepEqual(observed, [{ body: words, topic_id: topicId, reply_to: null,
+      addressees: ['agent-a', 'relay'], intent: 'ask', attachments: [], quotes: [] }]);
     await page.screenshot({ path: join(output, label + '-landed.png') });
 
     await press(page.locator('#topic-team-link'));
-    await agents.getByRole('heading', { name: 'In this topic · 3' }).waitFor();
-    assert.equal(await composer.count(), 0);
+    await agents.getByRole('heading', { name: 'In this topic · 2' }).waitFor();
+    assert.equal(await prompt.isVisible(), false);
+
+    // Exercise a draft from the previous Agents field across a page
+    // release when the control tree is supplied. A standalone run writes
+    // the same saved body and recipient choice through the shared pencil.
+    const priorTopic = await startTopic('Keep the old first-message draft');
+    await press(agents.getByRole('button', { name: 'Add Builder', exact: true }));
+    await press(agents.getByRole('button', { name: 'Add Relay', exact: true }));
+    const prior = 'Writing that predates the replacement prompt.';
+    if (previousWeb) {
+      await fixture.control({ method: 'publish-web-build', previous_web: previousWeb });
+      await page.reload();
+      await ready();
+      if (!await agents.isVisible()) await press(page.locator('#topic-team-link'));
+      const old = agents.locator('#inline-composer[data-first-message-composer]');
+      await old.locator('#inline-writing-body').fill(prior);
+      await press(old.getByRole('button', { name: 'Leave Builder out' }));
+      await old.locator('#inline-save-state[data-save=saved]').waitFor();
+      report.draftRelease = await fixture.control({ method: 'publish-web-build' });
+    } else {
+      await press(feed);
+      await press(page.locator('#new-message'));
+      await field.fill(prior);
+      await press(who);
+      if (phone) await press(sheet.locator('#inline-recipient-open'));
+      await press(sheet.locator('#inline-recipient-chips').getByRole('button', { name: /^Relay/ }));
+      if (phone) await press(sheet.locator('#inline-recipient-done'));
+      await press(intent('tell'));
+      await press(whoDone);
+      await saved.waitFor();
+      await press(close);
+    }
     await page.reload();
     await ready();
-    assert.equal(await agents.isVisible(), false, 'a topic with agents and a message opens on Feed');
+    if (!await agents.isVisible()) await press(page.locator('#topic-team-link'));
+    await press(prompt);
+    assert.equal(await field.inputValue(), prior);
+    await who.filter({ hasText: 'Relay' }).waitFor();
+    assert.doesNotMatch(await who.textContent(), /Builder/);
+    await press(send);
+    await page.locator('#messages .stack-head:focus').waitFor();
+    const [tell] = await fixture.control({ method: 'agent-day-composed', body: prior });
+    assert.deepEqual([tell.topic_id, tell.reply_to, tell.addressees, tell.intent], [priorTopic, null, ['relay'], 'tell']);
 
-    const askTopic = await startTopic('Keep the pencil’s Ask');
+    const unnamedTopic = await startTopic('Keep an empty To row');
     await press(agents.getByRole('button', { name: 'Add Builder', exact: true }));
-    await text.waitFor();
-    await press(feed);
-    const pencil = page.locator('#new-message-sheet');
-    const field = pencil.locator('#inline-writing-body');
-    await press(page.locator('#new-message'));
-    const question = '@Builder Can you confirm the date from ' + label + '?';
-    await field.fill(question);
-    const sendAsk = pencil.getByRole('button', { name: /^Ask/ }).and(pencil.locator('#inline-send'));
-    await sendAsk.waitFor();
-    await press(pencil.locator('#new-message-close'));
+    await press(prompt);
+    await who.filter({ hasText: 'Builder' }).waitFor();
+    await press(who);
+    const remove = phone ? sheet.getByRole('button', { name: 'Remove Builder', exact: true })
+      : sheet.locator('#inline-recipient-chips').getByRole('button', { name: /^Builder/ });
+    await press(remove);
+    await press(whoDone);
+    const unnamed = 'This update goes to the topic, with no named addressee.';
+    await field.fill(unnamed);
+    await saved.waitFor();
+    await press(close);
+    await openSheet.waitFor({ state: 'detached' });
+    await page.reload();
+    await ready();
     await press(page.locator('#topic-team-link'));
-    await picker.waitFor();
-    assert.equal(await composer.count(), 0, 'the pencil’s default Ask keeps its draft');
-    await press(feed);
-    await press(page.locator('#new-message'));
-    await press(pencil.locator('#inline-who-chip'));
-    await press(pencil.locator('#inline-intent-row [data-intent=ask]'));
-    await press(pencil.locator('#inline-who-done'));
-    await pencil.locator('#inline-save-state[data-save=saved]').waitFor();
-    await press(pencil.locator('#new-message-close'));
-    await press(page.locator('#topic-team-link'));
-    await picker.waitFor();
-    assert.equal(await composer.count(), 0, 'an Ask draft stays in the pencil');
-    await press(feed);
-    await press(page.locator('#new-message'));
-    assert.equal(await field.inputValue(), question);
-    await press(sendAsk);
-    await page.locator('#messages .message-card[data-id] .md-p').filter({ hasText: 'Can you confirm the date from ' + label }).waitFor();
-    const [ask] = await fixture.control({ method: 'agent-day-composed', body: question });
-    assert.deepEqual([ask.topic_id, ask.reply_to, ask.addressees, ask.intent], [askTopic, null, ['agent-a'], 'ask']);
+    await press(prompt);
+    assert.equal(await field.inputValue(), unnamed);
+    await who.filter({ hasText: /^Everyone here$/ }).waitFor();
+    await press(send);
+    await page.locator('#messages .stack-head:focus').waitFor();
+    const [publicUpdate] = await fixture.control({ method: 'agent-day-composed', body: unnamed });
+    assert.deepEqual([publicUpdate.topic_id, publicUpdate.addressees, publicUpdate.intent], [unnamedTopic, [], null]);
 
     assert.deepEqual(report.errors, []);
     report.passed = true;
-    report.message = message;
-    report.attachment = attachments[0].name;
+    report.ask = observed[0];
+    report.tell = tell;
   } catch (error) {
     report.failure = error.stack;
     report.page = await page?.evaluate(() => ({ href: location.href,
       agents: document.querySelector('#team-page')?.innerText.slice(0, 2100),
+      dialog: document.querySelector('#new-message-sheet')?.getBoundingClientRect().toJSON(),
+      who: document.querySelector('#inline-who-chip')?.textContent,
       notice: document.querySelector('#inline-notice')?.textContent,
       rail: document.querySelector('.rail')?.innerText.slice(0, 1100),
       active: document.activeElement?.outerHTML.slice(0, 250) })).catch(() => null);
   } finally {
+    releaseReceipt?.();
     await browser?.close();
     child.stdin.end();
     report.fixtureExit = await fixture.exit;

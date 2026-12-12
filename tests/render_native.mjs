@@ -62,7 +62,7 @@ export const audit = `(() => {
     // either way, and its shape only as a pill.
     // A dialog is a window, not a pill, however round its corners.
     const pill = element.tagName !== 'DIALOG' && line <= 48 && parseFloat(style.borderTopLeftRadius) >= Math.min(box.height, line) / 2 - 1;
-    if (!element.textContent.trim() || !(pill || element.matches('.topic-state'))) continue;
+    if (!element.textContent.trim() || !(pill || element.matches('.topic-state:not(.topic-rail-title ~ *)'))) continue;
     if (element.scrollWidth > element.clientWidth + 1 && style.overflowX !== 'visible' && style.textOverflow !== 'ellipsis') problems.push({ kind: 'its words are cut off', at: where(element) });
     if (pill) {
       const range = document.createRange(); range.selectNodeContents(element);
@@ -165,6 +165,14 @@ const legible = `(() => {
     const box = mark.getBoundingClientRect(), style = getComputedStyle(mark), text = mark.firstChild;
     // A mark not drawn, such as one in Topic settings while it is shut, shows no words to cut.
     if (mark.closest('[hidden]') || style.display === 'none' || !mark.getClientRects().length) continue;
+    if (mark.parentElement.querySelector(':scope > .topic-rail-title')) {
+      const question = getComputedStyle(mark, '::before');
+      if (!/waiting on you/i.test(mark.getAttribute('aria-label') ?? '') || question.content !== '"?"' ||
+        box.right > mark.parentElement.getBoundingClientRect().right) {
+        problems.push({ kind: 'the outline wait badge is missing or clipped', at: mark.title.slice(0, 40) });
+      }
+      continue;
+    }
     if (text?.nodeType !== Node.TEXT_NODE || !text.data.startsWith('Waiting on you')) { problems.push({ kind: 'a state waiting on the reader does not lead with you', at: mark.textContent.slice(0, 40) }); continue; }
     const range = document.createRange(), at = 'Waiting on '.length;
     range.setStart(text, at); range.setEnd(text, at + 3);
