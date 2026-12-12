@@ -113,6 +113,29 @@ class ClearDraftHistoryCase(ReaderCase):
         self.assertEqual([row["id"] for row in self.history()["items"]], [second["submission_id"]])
         self.rejected(self.restore("clear-second"), "REVISION_CONFLICT")
 
+    def test_an_older_preparation_accepted_after_clear_appears_in_history(self):
+        older = self.prepare_history("older")
+        newer = self.prepare_history("newer")
+        self.assertLess(older["seq"], newer["seq"])
+        newer_send = self.send_history(newer)
+        self.committed(newer_send)
+        self.assertEqual(self.committed(self.clear("clear-newer"))["cleared_through"], newer["seq"])
+        self.assertFalse(self.editor().get("discarded_reply", False))
+        self.assertNotIn("t1", self.yours().get("discarded_reply_topics", []))
+
+        older_send = self.send_history(older)
+        self.committed(older_send)
+        self.assertEqual([row["id"] for row in self.history()["items"]], [older["submission_id"]])
+        self.assertTrue(self.editor()["discarded_reply"])
+        self.assertEqual(self.yours()["discarded_reply_topics"], ["t1"])
+        self.assertEqual(self.send_history(older), older_send)
+        self.assertEqual(self.send_history(newer), newer_send)
+
+        self.committed(self.clear("clear-older"))
+        self.assertEqual(self.history()["items"], [])
+        self.committed(self.restore("clear-older"))
+        self.assertEqual([row["id"] for row in self.history()["items"]], [older["submission_id"]])
+
     def test_topic_composer_clear_and_undo_retain_its_separate_history(self):
         scope = {"source_ref": {"kind": "topic", "id": "t1"}, "topic_id": "t1"}
         prepared = self.prepare_history("composer", scope=scope)

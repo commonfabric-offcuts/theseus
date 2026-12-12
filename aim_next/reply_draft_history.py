@@ -10,6 +10,7 @@ from .contract import _json
 @dataclass(frozen=True)
 class HistoryMark:
     cleared_through: int = 0
+    published_through: int = 0
     revision: int = 0
 
 

@@ -149,7 +149,8 @@ def message_key(message_id):
 
 
 # Whether a prepared reply's send was accepted: its message is the author's with the send's operation id.
-SENT = "EXISTS(SELECT 1 FROM messages m WHERE m.author_id=" + SUBMISSION_AUTHOR + " AND m.operation_id=s.send_operation_id)"
+SENT_MESSAGE = "m.author_id=" + SUBMISSION_AUTHOR + " AND m.operation_id=s.send_operation_id"
+SENT = "EXISTS(SELECT 1 FROM messages m WHERE " + SENT_MESSAGE + ")"
 DISCARDED_OPS = ("a.actor_id=s.actor_id AND a.id>='discarded:'||s.id||':' AND a.id<'discarded:'||s.id||';'"
                  " AND a.kind='submission.keep_discarded_reply' AND json_type(a.outcome,'$.result.writing')='object'"
                  " AND json_extract(a.outcome,'$.result.submission_id')=s.id")
@@ -179,19 +180,21 @@ def writing_fields(db, actor, items):
         # messages (editor_submissions), never by the reader's whole send history (actor_submissions, which ORDER BY
         # seq alone would choose), so a page costs the same however many replies they prepared elsewhere.
         newest = {}
-        for row in db.execute("SELECT s.source_key,s.topic_id,s.seq,%s AS sent,%s AS kept,%s AS saved"
+        for row in db.execute("SELECT s.source_key,s.topic_id,s.seq,m.seq AS published,%s AS kept,%s AS saved"
                               " FROM submissions s INDEXED BY editor_submissions"
+                              " LEFT JOIN messages m ON %s"
                               " WHERE s.actor_id=? AND s.source_key IN (%s) ORDER BY s.seq"
-                              % (SENT, DISCARDED_COUNT, DISCARDED_SAVED, marks), [actor] + list(keys)):
+                              % (DISCARDED_COUNT, DISCARDED_SAVED, SENT_MESSAGE, marks), [actor] + list(keys)):
             yours = found[keys[row["source_key"]]]
-            yours["version"] += row["sent"] + row["kept"]
-            if row["sent"] and (row["kept"] or row["saved"]):
+            sent = row["published"] is not None
+            yours["version"] += sent + row["kept"]
+            if sent and (row["kept"] or row["saved"]):
                 mark = history.get(row["source_key"], {}).get(row["topic_id"])
-                if mark is None or row["seq"] > mark.cleared_through:
+                if mark is None or row["seq"] > mark.cleared_through or row["published"] > mark.published_through:
                     topics = yours.setdefault("discarded_reply_topics", [])
                     if row["topic_id"] not in topics:
                         topics.append(row["topic_id"])
-            newest[row["source_key"]] = row["sent"]
+            newest[row["source_key"]] = sent
         for key, sent in newest.items():
             if not sent:
                 found[keys[key]]["reply"] = True

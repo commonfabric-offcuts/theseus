@@ -209,9 +209,11 @@ destination topic.
 `reply_draft_history.clear` takes an empty target and args `source_ref` and
 `topic_id`. Core saves the latest accepted submission sequence as the caller's
 cutoff for this source and destination. The receipt gives `cleared_through`,
-`previous_cleared_through`, and `history_revision`. Draft history and its menu
-indicators skip versions through the cutoff. Later sends and the original
-submission and send receipts stay available.
+`previous_cleared_through`, and `history_revision`. It also gives
+`published_through` and `previous_published_through`, the message sequence
+cutoffs. A send accepted later appears in Draft history even if somebody
+prepared it before a cleared send. All submission and send receipts stay
+available.
 
 Undo uses `reply_draft_history.restore` with the same target and args plus
 `clear_operation_id`, the operation ID from the clear receipt. Core restores
