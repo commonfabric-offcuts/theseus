@@ -7868,7 +7868,7 @@ async function resumeSession(result) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
 }
-let textDisplayPreferences = null, messageChanges = null;
+let textDisplayPreferences = null, messageChanges = null, newPersonMarker = null;
 const displayRules = () => textDisplayPreferences?.enabled ?? [];
 
 function toggleMessageChanges(id, revision) {
@@ -8017,7 +8017,8 @@ async function initialize() {
     open: openDestination, current: () => !retired && shell.page === thisRun });
   let displayStorage;
   try { displayStorage = window.localStorage; } catch { /* device preferences stay in memory */ }
-  if (bootstrap.actor_kind === 'human') finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage);
+  newPersonMarker = bootstrap.actor_kind === 'human'
+    ? finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage) : null;
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();
@@ -9511,7 +9512,7 @@ function runTopicMenuAction(current, key, opener) {
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
