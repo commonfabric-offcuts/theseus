@@ -321,7 +321,13 @@ function fixture(href = 'https://fixture/?topic=t1', overrides = {}) {
       load() { events.push(['opening-load']); return Promise.resolve('editing'); } loadSource() { return Promise.resolve(); } leave() {} follow() { events.push(['opening-follow']); return Promise.resolve(true); } cancelSave() {} },
     OpeningView: class { constructor() { this.title = { focus() {} }; } run(action) { return Promise.resolve().then(action); } loadMembers() { return Promise.resolve(); } },
     UnfinishedOpenings: class { constructor(o) { events.push(['unfinished', o.workspace]); this.o = o; } load() { return this.o.read({ workspace_id: this.o.workspace, limit: 20 }); } } };
-  const context = vm.createContext(Object.assign(scope, { AbortController, listen: documentListen }, overrides));
+  // This fixture models the feed painters. Native layout and the active
+  // scroll port are exercised by arrival_anchor_932_native.
+  const interactionLayout = {
+    trackInteractionLayout: () => ({ rebase() {}, settle() {}, stop() {} }),
+    observeFlowChildren: () => () => {},
+  };
+  const context = vm.createContext(Object.assign(scope, interactionLayout, { AbortController, listen: documentListen }, overrides));
   loadPageScope(context, 'app.mjs');
   let source = webSource('app.mjs').replace(/^import [^;]*;\n/gm, '');
   assert.equal(source.match(/^begin\(\);$/gm)?.length, 1); source = source.replace(/^begin\(\);$/m, '');
@@ -5248,6 +5254,23 @@ function closeSheet673(sheet) {
     queueMicrotask(() => { installed?.(); for (const fn of waiters.splice(0)) fn(); });
   };
 }
+
+test('a queued pencil close keeps a newer opening’s pill Whisper notice', () => {
+  const f = fixture('https://fixture/?topic=t1', { window: {
+    addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    getComputedStyle: () => ({ getPropertyValue: () => 'none' }),
+  } });
+  const sheet = f.get('new-message-sheet');
+  const notices = [];
+  f.inline.notice = text => { f.inline.noticeVersion = notices.push(text); };
+  sheet.open = true;
+  f.inline.warnPillWhisperAddress('agent-a', ['@carbon']);
+  sheet.handlers.close();
+  assert.equal(notices.length, 1, 'the delayed close leaves the newer notice visible');
+  sheet.open = false;
+  sheet.handlers.close();
+  assert.equal(notices.at(-1), '');
+});
 
 for (const ending of ['confirmed', 'refused', 'unknown', 'new writing', 'new opening', 'closed']) test(`item 673: inline send closes only its confirmed unchanged opening: ${ending}`, async () => {
   const f = fixture('https://fixture/?topic=t1', { window: { addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),

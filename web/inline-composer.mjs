@@ -3,8 +3,8 @@ import { paintAddress, paintVisitorAddresses } from './people.mjs';
 import { recipientChoices, writingState, pasteImageError, pasteImages, namedPastedImage, imageChoices, paintSaveTime } from './writing-helpers.mjs';
 import { paintImageRows } from './image-rows.mjs';
 import { WritingInput } from './writing-input.mjs';
-import { replyChoiceContext, paintChoice, chosen, choiceOf, unnamed, sending, naming } from './whisper-choice.mjs';
-import { addressedTo } from './at-names.mjs';
+import { replyChoiceContext, paintChoice, chosen, choiceOf, canWhisper, unnamed, sending, naming, list } from './whisper-choice.mjs';
+import { addressedTo, leadingNames } from './at-names.mjs';
 import { ImagePick, clipboardHoldsImage, clipboardImage, readInTurn } from './image-pick.mjs';
 import { showLine } from './lines.mjs';
 import { showAgentSendReceipt } from './agent-send-receipt.mjs';
@@ -35,6 +35,11 @@ function draftNames(editor, firstOfferEditor) {
   if (!editor) return [];
   return firstOfferEditor === editor
     ? [...editor.offeredAddressees, ...editor.draft.addressees] : editor.draft.addressees;
+}
+
+function whisperAddressConflict(draft, names) {
+  const recipient = draft.whisper && draft.addressees?.length === 1 ? draft.addressees[0] : null;
+  return recipient && (names.length !== 1 || names[0] !== recipient) ? recipient : null;
 }
 
 function addressedToAgentDay(draft, id) {
@@ -189,6 +194,7 @@ export class InlineComposer {
       if (sending) sent.closedOpening = this.opening;
       this.paintStatus();
       this.bar.fold();
+      this.clearPillWhisperNotice();
       // The native close event can arrive after a recovery landing has
       // already focused its unread card. Leave newer focus where it landed.
       const active = document.activeElement;
@@ -207,6 +213,9 @@ export class InlineComposer {
     this.input=new WritingInput({field:this.field,editor:()=>this.editor,admits:()=>this.admits(),readOnly:()=>this.state().readOnly,
       members:()=>this.members(),mentions:()=>this.kind==='message',
       changed: editor => {
+        if (this.pillWhisperNotice && list(this.pillWhisperAddress(editor).tokens) !== this.pillWhisperNotice.mentions) {
+          this.clearPillWhisperNotice();
+        }
         this.clearAgentSendReceipt?.();
         this.addressAgentDay(editor);
         this.callbacks.edit(editor, this.presentation);
@@ -735,6 +744,14 @@ export class InlineComposer {
     if (this.state().readOnly || editor.conflict || editor.unavailable || editor.authorityRecovery || editor.dossierSendPending ||
         (!explicit && (draft.intent != null || draft.whisper != null || this.names(editor).length))) return true;
     const hasWriting = holdsWriting(draft);
+    if (explicit && intent === 'whisper' && hasWriting) {
+      const { named, tokens } = this.pillWhisperAddress(editor);
+      if (named.length && (named.length !== 1 || named[0] !== addressees[0])) {
+        this.warnPillWhisperAddress(addressees[0], tokens);
+        return true;
+      }
+    }
+    this.clearPillWhisperNotice();
     // An untouched opening leaves no draft behind. The editor applies pill
     // addressing to existing writing or takes it with the first words.
     if (explicit && hasWriting) editor.edit({ addressees, ...chosen(intent) });
@@ -826,6 +843,40 @@ export class InlineComposer {
     this.noticeVersion = (this.noticeVersion ?? 0) + 1;
     showLine(this.$('notice'), what);
   }
+  pillWhisperAddress(editor, omit = null) {
+    const tokens = [];
+    const named = leadingNames(editor.draft.body, this.members(editor), undefined, (token, actor) => {
+      if (actor !== omit) tokens.push(token);
+    });
+    return { named, tokens };
+  }
+  warnPillWhisperAddress(id, tokens) {
+    const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(id) ?? id;
+    this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
+    this.pillWhisperNotice = { mentions, version: this.noticeVersion };
+  }
+  confirmPublicTell(editor, recipient) {
+    const mentions = list(this.pillWhisperAddress(editor).tokens);
+    const { named, tokens } = this.pillWhisperAddress(editor, recipient);
+    const extra = list(tokens), label = this.callbacks.actorLabel?.(recipient) ?? recipient;
+    const audience = named.includes(recipient)
+      ? `${extra} ${tokens.length === 1 ? 'makes' : 'make'} this a Tell that everyone in the topic sees.`
+      : `${extra} ${tokens.length === 1 ? 'changes' : 'change'} who would receive this message.`;
+    const words = `${audience} Remove ${extra} to keep whispering ${label}, or choose Tell everyone.`;
+    if (this.pillWhisperNotice?.confirmation === words) return;
+    const confirm = this.field.ownerDocument.createElement('button');
+    confirm.type = 'button';
+    confirm.textContent = 'Tell everyone';
+    confirm.onclick = () => {
+      if (this.editor === editor && this.pillWhisperNotice?.confirmation === words) this.choose('tell');
+    };
+    this.notice([words, confirm]);
+    this.pillWhisperNotice = { mentions, confirmation: words, version: this.noticeVersion };
+  }
+  clearPillWhisperNotice() {
+    if (this.pillWhisperNotice && this.pillWhisperNotice.version === this.noticeVersion) this.notice('');
+    this.pillWhisperNotice = null;
+  }
   cancelPicker() {
     const picker = this.imagePicker; this.imagePicker = null;
     picker?.uploads.cancel(picker.token); this.$('image-file').value = ''; this.paintStatus();
@@ -863,15 +914,18 @@ export class InlineComposer {
     if (!this.callbacks.reach) return null;
     const named = names ?? addressedTo(editor.draft.body, this.members(editor),
       editor.draft.addressees.filter(id => !editor.offered?.includes(id)));
-    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, named, {
+    const whisper = editor.draft.whisper === true ||
+      (this.firstOfferEditor === editor && editor.addressingOffer?.intent === 'whisper');
+    // Core can deliver a private message to a visitor who already has access.
+    return paintVisitorAddresses(this.$('visitor-addresses'), this.field, whisper && named.length === 1 ? [] : named, {
       reach: this.callbacks.reach, topicId: editor?.context?.topicId, nameOf: this.callbacks.actorLabel,
     });
   }
-  designRecipients(names) {
+  designRecipients(names, draft = this.editor?.draft) {
     const { editor } = this;
     if (!this.designPicker || !this.admits() || this.agentDay ||
         (this.mode ?? this.kind) !== 'message' || editor.sourceRef.kind !== 'topic' || editor.draft.reply_to ||
-        choiceOf(editor.draft, names, this.kindOf).choice === 'whisper') return null;
+        choiceOf(draft, names, this.kindOf).choice === 'whisper') return null;
     return names.length ? names : (this.callbacks.addressable?.() ?? []).filter(id => this.kindOf(id) === 'human');
   }
   placeDesignToggle = () => {
@@ -884,8 +938,8 @@ export class InlineComposer {
       if (send.previousElementSibling !== toggle) send.before(toggle);
     }
   };
-  paintDesign(names, readOnly) {
-    const recipients = this.designRecipients(names);
+  paintDesign(names, readOnly, draft) {
+    const recipients = this.designRecipients(names, draft);
     if (recipients === null) {
       this.designPicker?.update(null);
       return;
@@ -905,7 +959,8 @@ export class InlineComposer {
         loadImage: file => this.callbacks.uploads(editor).preview(file.id) } });
   }
   // Whisper, Tell or Ask (whisper-choice.mjs), and who will see it, above the writing.
-  paintChoice(readOnly = this.state().readOnly) {
+  paintChoice(status = this.state()) {
+    const { readOnly, sendDisabled } = status;
     const editor = this.editor;
     if (!editor || this.mode === 'conversation' || this.kind && this.kind !== 'message') {
       this.designPicker?.update(null);
@@ -922,14 +977,25 @@ export class InlineComposer {
     const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
-    paintChoice(this.$('intent-row'), { draft,
+    const choice = paintChoice(this.$('intent-row'), { draft,
       names, kindOf: this.kindOf,
       nameOf: this.callbacks.actorLabel,
       everyone: this.callbacks.people?.().everyone ?? [], send: this.$('send'), field: this.field, chip: this.$('who-chip'), lineHost: this.$('who-sentence'), readOnly: readOnly || Boolean(day),
       ...replyChoiceContext(this.cardReply ? this.presentation?.source : null, editor.context.topicId),
       to: this.cardReply || day ? null : this.$('writing-to'), onChoose: choice => this.choose(choice) });
+    const conflict = day ? null : whisperAddressConflict(draft, names);
+    const send = this.$('send');
+    send.disabled = sendDisabled || editor.peopleSignedOut === true || choice.waitingForRecipient === true || Boolean(conflict);
+    if (conflict) {
+      send.querySelector('.send-word').textContent = 'Whisper';
+      this.field.classList.add('whispering');
+      if (!readOnly && (this.sheet?.open || this.bar.state === 'writing')) this.confirmPublicTell(editor, conflict);
+    } else if (this.pillWhisperNotice?.confirmation) {
+      this.clearPillWhisperNotice();
+    }
     if (day) this.paintAgentDayTo(names);
-    if (this.designPicker) this.paintDesign(names, readOnly);
+    if (conflict) this.designPicker?.update(null);
+    else if (this.designPicker) this.paintDesign(names, readOnly, draft);
   }
   paintAgentDayTo(names) {
     const to = this.$('writing-to'), doc = to.ownerDocument;
@@ -955,6 +1021,7 @@ export class InlineComposer {
       writing.addressees = draftNames(editor, this.firstOfferEditor);
       this.clearFirstOffer();
     }
+    this.clearPillWhisperNotice();
     editor.edit(writing); this.callbacks.edit(editor, p); this.paintChoice();
   }
   // Names someone in the message (a name typed in the name field, compose-bar.mjs
@@ -1012,7 +1079,7 @@ export class InlineComposer {
       !(retryRecovery || this.presentation.availabilityUnconfirmed || editor.unavailable));
     this.$('send').disabled = state.sendDisabled || editor.peopleSignedOut === true;
     this.$('recipient-input').disabled = state.readOnly;
-    this.paintChoice(state.readOnly);
+    this.paintChoice(state);
     this.$('choose-image').hidden = Boolean(editor.imageReservation); this.$('choose-image').disabled = state.addDisabled;
     this.$('add-image').hidden = this.$('choose-image').hidden || !this.pasteReady; this.$('add-image').disabled = state.addDisabled;
     this.$('add-image').textContent = this.pasteReady ? 'Paste image' : 'Add image';
@@ -1192,9 +1259,17 @@ export class InlineComposer {
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       const names = this.names(editor);
+      const conflict = whisperAddressConflict(editor.draft, names);
+      if (conflict) {
+        this.confirmPublicTell(editor, conflict);
+        return;
+      }
       const design = this.designPicker?.value(editor, this.designRecipients(names));
-      editor.edit(sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId)));
-      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee);
+      const choice = sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId));
+      if (choice.whisper && !canWhisper(names, this.kindOf)) return;
+      editor.edit(choice);
+      const draft = editor.draft;
+      const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion, openSent, agentDay,

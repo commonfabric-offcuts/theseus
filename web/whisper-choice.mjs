@@ -4,6 +4,9 @@ import { nameForId } from './actor-names.mjs';
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
 import { questionOf } from './question-state.mjs';
 import { parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
+import { addressingChoice } from './editor.mjs';
+
+export const chosen = addressingChoice;
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they
@@ -51,8 +54,10 @@ function replyWords(draft) {
 
 const CHOICES = [['ask', 'Ask'], ['tell', 'Tell'], ['whisper', 'Whisper']];
 const WORDS = Object.fromEntries(CHOICES);
-const WHISPER_NEEDS_ONE = 'Name one agent to whisper to them.';
-const WHISPER_TO_ONE = 'A whisper goes to one agent. With more than one name, choose Tell or Ask.';
+const WHISPER_NEEDS_ONE = 'Name one person to whisper to them.';
+const WHISPER_ONE = 'A whisper goes to one person.';
+const WHISPER_TO_ONE = WHISPER_ONE + ' With more than one name, choose Tell or Ask.';
+export const CHECKING_WHISPER_RECIPIENT = 'Checking the recipient before sending.';
 const ASK_NEEDS_SOMEONE = 'Name someone to ask them.';
 
 // "a", "a and b", "a, b and c".
@@ -60,12 +65,12 @@ export function list(names) {
   return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
-const canWhisper = (names, kindOf) => names.length === 1 && kindOf(names[0]) === 'agent';
+export const canWhisper = (names, kindOf) => names.length === 1 && ['human', 'agent'].includes(kindOf(names[0]));
 
 // What a message starts as when the person has not chosen: Ask when someone
 // is named, wherever it is written; nobody named stays Send. Nothing goes
 // private unless the person presses Whisper. A
-// reply to a whisper (answeringWhisper), to the one agent in it, continues the
+// reply to a whisper (answeringWhisper), to the other person in it, continues the
 // private exchange as a whisper, since a Tell there would put the person's side
 // on the record unnoticed.
 export function defaultChoice(names, kindOf, { answeringWhisper = false } = {}) {
@@ -84,16 +89,11 @@ export function choiceOf(draft, names, kindOf, options = {}) {
   if (draft.intent === 'ask') return { choice: 'ask', switched: false };
   if (draft.whisper === true) {
     if (canWhisper(names, kindOf)) return { choice: 'whisper', switched: false };
+    if (names.length === 1) return { choice: 'whisper', switched: false, waitingForRecipient: true };
     return { choice: 'tell', switched: names.length > 1 };
   }
   if (draft.whisper === false || draft.intent === 'tell') return { choice: 'tell', switched: false };
   return { choice: defaultChoice(names, kindOf, options), switched: false };
-}
-
-// The fields a click on one choice writes to the draft: the person's own choice, kept from then on.
-export function chosen(choice) {
-  if (choice === 'whisper') return { whisper: true, intent: null };
-  return { whisper: false, intent: choice };
 }
 
 // Naming someone more: a reply to a whisper that was a whisper by default
@@ -119,14 +119,15 @@ export function sending(draft, names, kindOf, options = {}) {
 // place: where the writing is posted when that is not the topic being read
 // ("the conversation"), or null; its readers are that place's, so this
 // topic's people are not named as them.
-export function audienceWords({ choice, switched }, names, everyone, { answeringWhisper = false, place = null } = {}) {
+export function audienceWords({ choice, switched, waitingForRecipient }, names, everyone, { answeringWhisper = false, place = null } = {}) {
   if (choice === 'whisper') {
+    if (waitingForRecipient) return [`Only you and ${names[0]}`, ' will see this.', ' ' + CHECKING_WHISPER_RECIPIENT];
     return [`Only you and ${names[0]}`, ' will see this.', ` No other agent gets it; ${names[0]} acts on it as on a Tell.`];
   }
   const readers = place ? `Everyone in ${place}` : 'Everyone in this topic';
   const all = !place && everyone.length ? ` That is ${list(everyone)}.` : '';
   if (switched) {
-    return [readers, ' will see this. A whisper goes to one agent. Nothing you wrote is lost.',
+    return [readers, ` will see this. ${WHISPER_ONE} Nothing you wrote is lost.`,
       ` Adding ${names.at(-1)} made this a Tell. To reach ${list(names)} privately, send each a whisper.`];
   }
   if (answeringWhisper && choice === 'tell') return [readers, ' will see this. The whisper itself stays private.', all];
@@ -190,7 +191,9 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
     for (const [value, words] of CHOICES) {
       const chip = node('button', undefined, 'choice-chip'); chip.type = 'button'; chip.dataset.intent = value;
-      chip.onclick = () => { if (chip.getAttribute('aria-pressed') !== 'true' || row.infersReply) row.choose?.(value); };
+      chip.onclick = () => {
+        if (chip.getAttribute('aria-pressed') !== 'true' || row.provisionalChoice) row.choose?.(value);
+      };
       chip.append(words);
       group.append(chip);
     }
@@ -207,12 +210,14 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (lineHost) { row.replaceChildren(group); lineHost.replaceChildren(line); } else row.replaceChildren(group, line);
   }
   row.choose = onChoose;
-  row.infersReply = !answeringWhisper && infersReply(draft, names, kindOf, { replyDefault });
   const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault, answeringAsk });
+  // A press on the selected chip can confirm a choice the draft has not made.
+  row.provisionalChoice = state.switched || (!answeringWhisper && infersReply(draft, names, kindOf, { replyDefault }));
   const asker = names.includes(answeringAsk) ? nameOf(answeringAsk) : null;
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
-    const why = value === 'whisper' && !canWhisper(names, kindOf) ? (names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)
+    const why = value === 'whisper' && !canWhisper(names, kindOf) ? (state.waitingForRecipient ? CHECKING_WHISPER_RECIPIENT
+      : names.length > 1 ? WHISPER_TO_ONE : WHISPER_NEEDS_ONE)
       : value === 'ask' && !names.length ? ASK_NEEDS_SOMEONE : '';
     chip.setAttribute('aria-pressed', value === state.choice ? 'true' : 'false');
     chip.disabled = readOnly || Boolean(why);

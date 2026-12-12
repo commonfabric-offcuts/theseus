@@ -158,6 +158,8 @@ export function pencilKey(event, composer) {
   if (event.target?.closest?.('.taller-field')) return false;
   if (event.target?.closest?.('.mention-issue button, .agent-send-receipt a[href]') ||
       composer.bar?.mentionMatches && composer.$?.('who-panel')?.contains?.(event.target)) return false;
+  const noticeButton = event.target?.closest?.('button');
+  if (noticeButton && composer.$?.('notice')?.contains?.(noticeButton)) return false;
   const modePill = node => Boolean(node) && ['message', 'note-card', 'conversation'].some(kind => composer.$?.('kind-' + kind) === node);
   if (event.key !== 'Enter' || event.ctrlKey || event.altKey || event.shiftKey ||
       event.metaKey && !modePill(doc.activeElement) && !modePill(event.target) ||

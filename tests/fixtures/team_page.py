@@ -750,6 +750,22 @@ def main():
                         {"message_id": request["source"]}, {"message_revision": 1}, actor="agent-a"))
                 elif request["method"] == "for-you-link-unrelated":
                     answer = case.post("Unrelated fixture words.", ms=int(time.time() * 1000))
+                elif request["method"] == "for-you-arrivals-955":
+                    now = int(time.time() * 1000)
+                    actor = request.get("actor", "agent-a")
+                    messages = []
+                    for index in range(request.get("count", 1)):
+                        text = f"{request['word']} {index + 1}?"
+                        if actor == "owner":
+                            messages.append(case.post(text, ms=now + index, actor=actor))
+                            continue
+                        messages.append(case.post(text, ms=now + index, actor=actor, intent="ask",
+                                                  addressees=["owner"], divergence_reason="A separate arrival.",
+                                                  ask_wait={"root_id": None, "cover_revision": 0, "questions": [{
+                                                      "actor_id": "owner", "text": text, "options": ["Keep", "Change"],
+                                                      "default": "Keep", "reason": None,
+                                                  }]}))
+                    answer = {"messages": messages}
                 elif request["method"] in ("agent-card-waits", "dossier-wait-counts"):
                     split = request["method"] == "dossier-wait-counts"
                     now = int(time.time() * 1000)
@@ -956,7 +972,11 @@ def main():
                     answer = {"body": body, "addressees": json.loads(names), "topic_id": topic}
                 elif request["method"] == "topic-pill-prepared":
                     snapshot = case.store.view("owner", "submission", {"submission_id": request["submission_id"]})
-                    answer = {field: snapshot.get(field) for field in ("addressees", "intent")}
+                    answer = {field: snapshot.get(field) for field in ("addressees", "intent", "whisper")}
+                elif request["method"] == "topic-pill-whisper-visibility":
+                    args = {"source_ref": {"kind": "message", "id": request["message_id"]}}
+                    answer = {actor: case.store.view(actor, "source", args).get("body")
+                              for actor in ("owner", "visitor-person", "agent-a", "relay", "watcher")}
                 elif request["method"] == "topic-visitor-membership":
                     revision = case.store.view("owner", "topic", {"topic_id": "t1"})["topic"]["version"]
                     answer = case.committed(case.command("participation.set", {"actor_id": "relay", "present": request["present"]},
