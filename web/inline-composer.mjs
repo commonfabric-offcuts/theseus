@@ -673,9 +673,13 @@ export class InlineComposer {
         this.sheetGrowth = sheet.animate({ height: [`${before}px`, `${after}px`] }, { duration: 120, easing: 'ease' });
       }
     };
-    // A growth animation changes the sheet observed by other controls.
-    // Apply it outside the current ResizeObserver delivery.
     this.sheetResize ??= new ResizeObserver(() => {
+      if (!this.designPicker || this.designPicker.panel.hidden) {
+        keep();
+        return;
+      }
+      // The design picker observes the layout changed by the sheet animation.
+      // Grow the sheet outside the current ResizeObserver delivery.
       if (this.sheetHeightFrame != null) return;
       this.sheetHeightFrame = view.requestAnimationFrame(() => {
         this.sheetHeightFrame = null;

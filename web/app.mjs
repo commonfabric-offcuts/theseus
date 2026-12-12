@@ -4592,8 +4592,9 @@ function topicTeamName(person, label, visiting) {
   else delete name.dataset.topicTeam;
   if (name.textContent !== label) name.textContent = label;
   const addresses = () => mayAddress && !topicAgents;
-  // Topic-only agents have a scoped card. Their Team dossier view requires membership.
-  const opensAgent = () => onHeader && topicAgents && onTeam && !person.seat_ended;
+  const agentsHeader = () => onHeader && topicAgents && !person.seat_ended;
+  const opensAgent = () => agentsHeader() && (topicAgents.page?.answer
+    ? topicAgents.page.answer.items.some(member => member.actor_id === id) : onTeam);
   name.actionTip = () => {
     if (addresses()) return `${agent ? 'Ask' : 'Tell'} ${label}`;
     if (agent) return opensAgent() ? `Open ${label}'s page` : `Open ${label} in Agents`;
@@ -4616,7 +4617,7 @@ function topicTeamName(person, label, visiting) {
     }
     if (!agent && !onTeam) return run(() => pickColor(id, name, name, person.kind));
     if (fromMore) desktopTopicBar.closeMore(false);
-    if (agent) return run(() => opensAgent()
+    if (agent) return run(() => agentsHeader()
       ? showTopicAgents({ member: id, opener, returnToAgents: true })
       : showTopicAgents({ gridMember: id, opener }));
     if (onTeam) return run(() => openDestination({ kind: 'team', id: topic.workspace_id, member: id }, label));
@@ -10936,15 +10937,28 @@ async function showTopicAgents({ member = null, gridMember = null, opener = null
     if (!gridMember) {
       if (member) {
         const showing = topicAgents;
+        const request = showing.memberRequest = Symbol();
+        const current = () => topicAgents === showing && showing.memberRequest === request;
+        const memberRow = () => showing.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
         if (!showing.page?.answer) await showing.loading;
-        if (topicAgents !== showing) return;
-        const row = showing.page?.answer?.items.find(item => item.actor_id === member && item.kind !== 'person');
+        if (!current()) return;
+        let row = memberRow();
+        if (!row && returnToAgents && showing.refresh) {
+          // A new pill can arrive before the Team read includes its agent.
+          await showing.refresh.afterAction();
+          if (!current()) return;
+          row = memberRow();
+        }
         if (row) await showing.openAgent(row, { setup, focusComposer, opener: returnToAgents ? opener : null });
-        else showing.page?.focusAgent(member, setup, sourceName);
+        else if (returnToAgents && showing.focusGridMember) {
+          showing.gridMember = member;
+          showing.focusGridMember();
+        } else showing.page?.focusAgent(member, setup, sourceName);
       }
       return;
     }
     if (!topicAgents.day && !topicAgents.directMember) {
+      topicAgents.memberRequest = null;
       topicAgents.action = null;
       Object.assign(topicAgents, { gridMember, opener });
       topicAgents.focusGridMember?.();
@@ -11010,6 +11024,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
   };
   const cards = showing.cards = new CardViews({ host: list, ...cardOptions });
   const startAction = () => {
+    showing.memberRequest = null;
     showing.dayFailure?.remove();
     showing.dayFailure = null;
     const action = showing.action = Symbol();
@@ -11289,6 +11304,7 @@ async function loadTopicAgents(showing, options, current, undoCurrent) {
     const loaded = await page.load();
     if (loaded) {
       showing.directMember = null;
+      refreshTopicPillActions();
       page.topicRoster?.paintFirst();
       if (document.activeElement === page.backTarget()) showing.focusGridMember();
       else showing.gridMember = null;

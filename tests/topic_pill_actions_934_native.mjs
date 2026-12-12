@@ -8,9 +8,11 @@ const { chromium, webkit } = await import(process.env.AIM_PLAYWRIGHT_CORE);
 const [output, selected] = process.argv.slice(2);
 await mkdir(output, { recursive: true });
 
-for (const phone of [false, true]) {
-  const device = phone ? 'phone' : 'desktop';
+for (const [device, width, height] of [
+  ['desktop', 1280, 880], ['tablet', 820, 880], ['phone', 390, 880], ['short-phone', 390, 650],
+]) {
   if (selected && selected !== device) continue;
+  const phone = width === 390;
   const browser = await (phone ? webkit.launch() : chromium.launch({ executablePath: process.env.AIM_CHROME }));
   const child = spawn('/usr/bin/python3', ['-IB', 'tests/fixtures/team_page.py', '--topic-pill-actions']);
   const fixture = fixtureControl(child);
@@ -19,7 +21,7 @@ for (const phone of [false, true]) {
     const { origin } = await fixture.control({ method: 'ready' });
     const first = await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'Is this the oldest question?' });
     await fixture.control({ method: 'desktop-header-ask', actor: 'agent-a', words: 'This question came second.' });
-    const context = await browser.newContext({ viewport: { width: phone ? 390 : 1280, height: 880 },
+    const context = await browser.newContext({ viewport: { width, height },
       hasTouch: phone, isMobile: phone, reducedMotion: 'reduce' });
     page = await context.newPage();
     const errors = [];
@@ -82,7 +84,7 @@ for (const phone of [false, true]) {
     await page.locator('body[data-ready=true]').waitFor();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await feed.waitFor();
-    await badge.filter({ hasText: /^2$/ }).waitFor();
+    await badge.filter({ hasText: /^2$/ }).waitFor({ state: 'attached' });
     for (let opening = 0; opening < 2; opening++) {
       const folded = await reveal(pill);
       if (phone || opening === 0) await press(pill);
@@ -141,9 +143,25 @@ for (const phone of [false, true]) {
     await shot('oldest-question');
     assert.equal(await sheet.count(), 0);
 
+    // Model a roster snapshot taken before the last helper joined the team.
+    const lastHelper = 'header-helper-11';
+    let staleTeamRead = false;
+    const staleRoster = async route => {
+      const name = route.request().postDataJSON()?.name;
+      if (name !== 'workspace_members' && (name !== 'workspace_team' || staleTeamRead)) return route.continue();
+      const response = await route.fetch();
+      const answer = await response.json();
+      if (name === 'workspace_team') staleTeamRead = true;
+      answer.items = answer.items.filter(row => row.actor_id !== lastHelper);
+      await route.fulfill({ response, json: answer });
+    };
+    await page.route('**/api/view', staleRoster);
     const { last } = await fixture.control({ method: 'desktop-topic-header' });
+    assert.equal(last, lastHelper);
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
     await press(agents);
+    await page.locator('.topic-agent-roster').waitFor();
+    assert.equal(staleTeamRead, true);
     const foldedAgent = popup.locator(`button[data-topic-agent="${last}"]`);
     await foldedAgent.waitFor({ state: 'attached' });
     await press(more);
@@ -153,6 +171,7 @@ for (const phone of [false, true]) {
     await popup.waitFor({ state: 'hidden' });
     await press(foldedDay.getByRole('button', { name: '‹ Agents', exact: true }));
     await more.and(page.locator(':focus')).waitFor();
+    await page.unroute('**/api/view', staleRoster);
 
     await press(feed);
     const inlineField = page.locator('#new-message-sheet:not([open]) #inline-writing-body');
@@ -179,17 +198,28 @@ for (const phone of [false, true]) {
     await press(human);
     await press(who);
     await press(choose('ask'));
-    if (phone) {
-      const writing = await field.boundingBox();
-      const preview = await sheet.locator('#inline-design-mobile').boundingBox();
-      const firstDesign = await sheet.locator('.design-picker-option').first().boundingBox();
-      assert.ok(writing && preview && firstDesign);
-      assert.ok(writing.y + writing.height <= preview.y + 1, 'writing ends before the mobile preview');
-      assert.ok(preview.y + preview.height <= firstDesign.y + 1, 'mobile preview ends before the design options');
-    }
+    const checkStackedDesign = async () => {
+      // Measure together because the two rows can move as the sheet settles.
+      const { writing, preview, first } = await sheet.evaluate(dialog => {
+        const rect = selector => dialog.querySelector(selector).getBoundingClientRect().toJSON();
+        return {
+          writing: rect('#inline-writing-body'),
+          preview: rect('#inline-design-mobile'),
+          first: rect('.design-picker-option'),
+        };
+      });
+      assert.ok(writing.height && preview.height && first.height);
+      assert.ok(writing.bottom <= preview.top + 1, 'writing ends before the stacked preview');
+      assert.ok(preview.bottom <= first.top + 1, 'stacked preview ends before the design options');
+    };
+    if (width < 900) await checkStackedDesign();
     await shot('recipient-picker');
     await press(sheet.locator('#inline-who-done'));
     await sheet.locator('#inline-who-panel').waitFor({ state: 'hidden' });
+    if (width < 900) {
+      await checkStackedDesign();
+      await shot('recipient-picker-closed');
+    }
     await escape();
     await inlineField.fill('');
     await press(feed);
