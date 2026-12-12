@@ -284,11 +284,14 @@ the message.
 
 The pencil's New message sheet instead floats at the bottom, over a clear,
 unblurred page (items 673, 670, 671). Its field starts at one line and grows
-with the text up to twelve lines or 40% of the window, then scrolls. It
-shrinks again as text is removed. The sheet fits its contents and never
-exceeds the visible window, keeping .75rem above on a phone and 1.5rem
-around it on a laptop. Its who and + panels open inside it. The height
-toggle in the recipient row can keep the text field compact. The inline
+with the text up to twelve lines or 40% of the window, then scrolls. The
+open sheet keeps the tallest height it has reached across Dossier, Note,
+Search and Conversation. The current field, results or thread uses the
+held room. The bottom stays anchored as the top moves up over 120 ms, or
+instantly under reduced motion. Closing resets the held height. The sheet
+never exceeds the visible window, keeping .75rem above on a phone and
+1.5rem around it on a laptop. Its who and + panels open inside it. The
+per-draft Taller choice applies in Dossier and Note. The inline
 who panel uses small gaps and padding, and takes
 only its content height on a phone (item 672); touch targets remain 44px.
 The Reader's own who panel and the separate phone naming sheet keep their

@@ -179,7 +179,7 @@ import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
-import { TextDisplayPreferences } from './text-display-rules.mjs';
+import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
@@ -2894,8 +2894,14 @@ function afterRecordArrival(saved) {
 function watchListAnchor() {
   anchorWatch?.stop();
   const list = $('messages'), main = $('main'), observed = new Set();
+  let observedFrame = 0;
   const settle = () => {
     if (retired || anchorDepth || anchorActing) return;
+    // A deliberate action or a visible Feed can already have settled this layout.
+    if (observedFrame) {
+      cancelAnimationFrame(observedFrame);
+      observedFrame = 0;
+    }
     writingPlaceScrolled();
     const saved = anchorHold;
     const changed = saved ? arrivalLayoutChanged(saved) : null;
@@ -2906,7 +2912,16 @@ function watchListAnchor() {
     settleWritingPlace();
     paintNewBelow();
   };
-  const sizes = new ResizeObserver(settle);
+  const observedLayout = () => {
+    if (!topicAgents) return settle();
+    // While Feed is hidden, roster and rail paints can produce several
+    // observer rounds together. Give the arrival controls one pass per frame.
+    if (!observedFrame) observedFrame = requestAnimationFrame(() => {
+      observedFrame = 0;
+      settle();
+    });
+  };
+  const sizes = new ResizeObserver(observedLayout);
   const observe = () => {
     const wanted = new Set(anchorHold?.arrivalOwners?.keys() ?? []);
     for (const node of observed) if (!wanted.has(node)) { sizes.unobserve(node); observed.delete(node); }
@@ -2914,7 +2929,7 @@ function watchListAnchor() {
   };
   // A mutation alone says nothing about position. Focus styling and the
   // arrival paint itself can produce records without changing geometry.
-  const mutations = new MutationObserver(settle);
+  const mutations = new MutationObserver(observedLayout);
   mutations.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true });
   const scrolled = event => {
     if (anchorDepth) return;
@@ -2962,6 +2977,7 @@ function watchListAnchor() {
     roomy?.(); roomy = null;
     mutations.disconnect(); sizes.disconnect();
     if (actionFrame) cancelAnimationFrame(actionFrame);
+    if (observedFrame) cancelAnimationFrame(observedFrame);
     anchorActing = false; anchorHold = null; listEndHold = null;
     clearWritingPlace();
     trimWritingRooms(true);
@@ -3171,6 +3187,7 @@ function paintFeedDesign(card, item) {
     title: name || messagePreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
+    mentionPeople: designMentionPeople(item.topic_id),
     loadImage: cardImageBytes(item.id),
     loadPlain: () => run(() => {
       const latest = feedMessages().get(item.id);
@@ -3214,6 +3231,7 @@ function paintReaderDesign(host, source) {
     title: name || messagePreview(source) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(source.author) ?? '',
+    mentionPeople: designMentionPeople(source.topic_id),
     loadImage: cardImageBytes(id),
   });
 }
@@ -5707,6 +5725,7 @@ function cardDesignChoices(item, anchor) {
       const name = shown.acts?.name?.text;
       // Feed freshness can advance its design revision while this picker is open.
       openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
+        mentionPeople: designMentionPeople(shown.topic_id),
         title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
         design => changeCardDesign(copy, design));
     }) },
@@ -7865,7 +7884,7 @@ async function resumeSession(result) {
     reconnectRetried = api.token; await freshness?.request({ refresh: true, retry: true });
   }
 }
-let textDisplayPreferences = null, messageChanges = null;
+let textDisplayPreferences = null, messageChanges = null, newPersonMarker = null;
 const displayRules = () => textDisplayPreferences?.enabled ?? [];
 
 function toggleMessageChanges(id, revision) {
@@ -8014,6 +8033,8 @@ async function initialize() {
     open: openDestination, current: () => !retired && shell.page === thisRun });
   let displayStorage;
   try { displayStorage = window.localStorage; } catch { /* device preferences stay in memory */ }
+  newPersonMarker = bootstrap.actor_kind === 'human'
+    ? finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage) : null;
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();
@@ -8526,6 +8547,7 @@ async function initialize() {
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
     designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
+    designMentionPeople,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -9506,7 +9528,7 @@ function runTopicMenuAction(current, key, opener) {
 const railReadCurrent = () => !retired && (!registry || !registry.disposed);
 
 function readyRails(workspaceId, handles = {}, options = {}) {
-  shell.ready({ api, bootstrap, live, railReadOrder, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
+  shell.ready({ api, bootstrap, live, railReadOrder, newPersonMarker, workspaceId, workspaceTitle: $('workspace-name').textContent, topic: null, pageMax: pageMax(),
     ...(bootstrap.actor_kind === 'human' && handles.topic?.id
       ? { pickedTag: () => railTag, clearTag: () => chooseRailTag(null) } : {}),
     displayPerson: displayActor, navigationCurrent: () => { const serial = landingSerial; return () => !retired && landingSerial === serial; },
@@ -9553,6 +9575,11 @@ function paintVisitorRecipients() {
 function addressPeople() {
   return (participantsPanel?.presentPeople() ?? views?.participants ?? [])
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
+}
+function designMentionPeople(topicId) {
+  return [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
+    .filter(person => person.enabled !== false)
+    .map(person => ({ id: person.actor_id, name: person.name ?? directoryNames.get(person.actor_id) }));
 }
 function actorSeatEnded(id) {
   return [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople]
@@ -9668,6 +9695,7 @@ async function refreshDirectory(fresh = false) {
       if (item) {
         paintCardAuthor(card.querySelector('.message-author'), item);
         if (item.reply_to) paintReplyContext(card, item);
+        if (item.design) paintFeedDesign(card, item);
         if (item.about) paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
         if (item.reactions) menu?.paintMessage(item.id, entry);
       }

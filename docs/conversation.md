@@ -151,7 +151,12 @@ for an outcome that has none: the row never appears or goes under a finger. Step
 
 A design is an optional presentation for a dossier’s opening message in a topic.
 It leaves the words, attachments, links and recipients in their own records.
-The author can give a design to an opening addressed to at least one person.
+The author can design a public opening with or without addressees. Designed
+text and headings hide resolved @names while the message keeps the submitted
+words and quote positions.
+The pencil sheet remembers its design setting for named recipients, or for
+the topic's other human participants when nobody is named. A topic with no
+such participants has its own preference.
 Replies, private messages and delegated writers cannot set a design.
 
 A direct `message.post` or the `submission.prepare` for a durable send can take

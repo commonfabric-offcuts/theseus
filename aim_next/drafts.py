@@ -163,7 +163,7 @@ class Drafts:
         for recipient in result["addressees"]:
             _identifier(recipient, "addressee")
         result["addressees"] = list(dict.fromkeys(result["addressees"]))
-        for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote"):
+        for name in ("reply_to", "exchange_id", "caret", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr"):
             if name in args:
                 result[name] = args[name]
         if "divergence_reason" in args:
@@ -273,7 +273,7 @@ class Drafts:
             delegation.check_writing(self, db, actor, self._topic(db, writer, row["topic_id"]), snapshot)
         # The already selected snapshot is the act. A legacy caller can echo
         # the saved version but cannot override it with top-level fields.
-        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "divergence_reason"):
+        for name in ("body", "attachments", "quotes", "addressees", "reply_to", "exchange_id", "opening", "intent", "whisper", "part", "ask_wait", "reply_passage", "reply_without_quote", "no_tldr", "divergence_reason"):
             if name in args and args[name] != snapshot.get(name):
                 raise Refusal("REVISION_CONFLICT", "Save this exact writing before preparing it")
         kept = None
@@ -299,7 +299,7 @@ class Drafts:
             resolved = dict(snapshot)
             self._resolve_reply(db, resolved, row["topic_id"])
             topic_kind = "topic" if "opening" in snapshot else self._topic(db, actor, row["topic_id"])["kind"]
-            message_design.require_opening(db, topic_kind, snapshot["addressees"], reply=bool(resolved.get("reply_to")),
+            message_design.require_opening(topic_kind, reply=bool(resolved.get("reply_to")),
                                            private=whispers.whispering(snapshot), delegated=act is not None)
             snapshot["design"] = design
         # A message to someone says whether it asks or tells; a person's that
