@@ -17,8 +17,13 @@ GUIDANCE = ("When your own message exceeds 500 characters, lead with one bold se
 HEALTH_KEY = "agent_tldr.missing"
 SENTENCE_END = re.compile(r"""[.!?…。？！]["'’”)\]]*$""")
 SENTENCE_BREAK = re.compile(r"""(?:[.!?…]+["'’”)\]]*\s+(?=\S)|[。？！](?=\s*\S))""")
-# A title or a dotted initialism can occur inside one sentence.
-ABBREVIATION = re.compile(r"\b(?:(?:[A-Za-z]\.){2,}|(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St|vs|etc)\.)")
+# Titles and numbered references can continue a sentence. A dotted
+# initialism can also finish one before an independent clause begins.
+ABBREVIATION = re.compile(
+    r"\b(?:(?:Mr|Mrs|Ms|Mx|Dr|Prof|Sr|Jr|St)\.|No\.(?=\s+\d)"
+    r"|(?:(?:[A-Za-z]\.){2,}|(?:vs|etc)\.)"
+    r"(?!\s+(?:I|We|You|He|She|It|They|This|That|These|Those|There|The|A|An|However|Next|Then|Please)\b))"
+)
 
 
 def lead_end(body):
