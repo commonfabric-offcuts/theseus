@@ -816,8 +816,8 @@ their acts.
   pencil. The name ellipsizes before it displaces the pencil. The second holds
   the metadata on one line. The replier names and optional marks give way
   before the author name, while the count and unread control keep their room.
-  A shortened author name has its full name in its tooltip. The short name is the
-  one someone typed for the dossier, or minted for it (Minted names, above),
+  The full author name stays in the row when it is clipped on screen.
+  The dossier name is the one someone typed or minted for it (Minted names, above),
   or else the first message's line (One line of a message, below). A page that holds only some of a dossier's replies
   shows the name too, and a rename typed there names the whole dossier.
   Renaming starts from the name shown, and Return on it unchanged names

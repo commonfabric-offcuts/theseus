@@ -385,7 +385,7 @@ async function run() {
 
   // The head row is a tab two lines high: the short name, then one run that never wraps to a third, whatever the head
   // carries and whatever state it is in. What gives way, in order: the count and who replied, then the marks (whole
-  // glyphs, dropped from the end), then who began it (cut short, its whole name in its tooltip).
+  // glyphs, dropped from the end), then who began it (clipped visually, with the full name in the row).
   for (const [index, [width, dark]] of VIEWS.entries()) {
     const label = `${width}px ${dark ? 'dark' : 'light'}`;
     await check(`head rows at ${label}: a starred or folded new head with every mark, one with an image alone and one with none stay two lines inside the tab, each showing its reply count`, async () => {
@@ -401,9 +401,10 @@ async function run() {
         const shown = seen.marks.filter(mark => mark.box.left >= seen.held.left - 0.5 && mark.box.right <= seen.held.right + 0.5 && mark.box.bottom <= seen.held.bottom + 0.5 && mark.box.top >= seen.held.top - 0.5);
         for (const mark of seen.marks) if (!shown.includes(mark)) assert.ok(mark.box.top >= seen.held.bottom - 0.5 || mark.box.left >= seen.held.right - 0.5 || mark.box.right <= seen.held.left + 0.5, `${where}: the ${mark.kind} mark shows whole or not at all`);
         for (const mark of shown) assert.ok(mark.box.width >= 12 && mark.box.height >= 12, `${where}: the ${mark.kind} mark a visible glyph`);
-        // Who began it gives way last, and its whole name stays in its tooltip.
+        // Who began it gives way last. The full name is kept in the row.
         if (seen.who.cut) assert.equal(shown.length, 0, `${where}: the marks give way before who began it`);
-        assert.equal(seen.who.title, seen.who.text, `${where}: who began it is titled in full`);
+        assert.equal(seen.who.text.length, 22, `${where}: the whole fixture author name is present`);
+        assert.equal(seen.who.title, '', `${where}: the author name has no repeated title`);
         // The reply count always shows, as it did before the marks: they give way before it.
         assert.ok(seen.count?.whole, `${where}: the reply count (${seen.count?.text}) reads whole`);
         return { seen, shown };
