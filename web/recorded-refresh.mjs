@@ -31,7 +31,7 @@ export function recordedInvalidation(windows) {
       else if (kind === 'memory') add('read', 'shown');
       else if (kind === 'pipeline' || kind === 'checks') add('pipeline', 'topics');
       else if (kind === 'hosted_seat') add('participants', 'seatPeople', 'wakes', 'topics');
-      else if (kind === 'workspace_link' || kind.startsWith('tool_')) continue;
+      else if (kind === 'folder' || kind === 'workspace_link' || kind.startsWith('tool_')) continue;
       else return all();
     }
   }
