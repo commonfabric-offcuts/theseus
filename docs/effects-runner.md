@@ -67,6 +67,8 @@ Those calls may continue to retry with backoff while the lease remains valid.
 Lease expiry exits through idle lease loss, and a stop signal ends the retry.
 When a stop interrupts a hosted retry, the foreground runner reaps its host
 and records the stop after successful cleanup while still holding the guard.
+When an unsupervised runner is killed without its exit recorded, the next
+acquisition waits out the remainder of the previous runner's lease.
 Quota samples use the bounded budget and may drop a sample after contention.
 Ambiguous commits and uncertain cleanup still follow the storage-fault path.
 Lost idle ownership exits and requires a fresh process with bounded supervisor

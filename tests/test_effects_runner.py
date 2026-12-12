@@ -1239,7 +1239,9 @@ finally:db.close()
         calls=[];renewals=[];original=self.store.claim_wakes;renew=self.store.renew_runner
         def claim(*args,**kwargs):
             calls.append(self.clock.elapsed)
-            if len(calls)==1:self.clock.wall+=11000
+            if len(calls) == 1:
+                # Leave less than the claim's 20 seconds on the current lease.
+                self.clock.wall = self.runner.lease - 19_000
             return original(*args,**kwargs)
         def record(*args,**kwargs):renewals.append(self.clock.elapsed);return renew(*args,**kwargs)
         with mock.patch.object(self.store,'claim_wakes',claim),mock.patch.object(self.store,'renew_runner',record), \
