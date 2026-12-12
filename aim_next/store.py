@@ -21,7 +21,7 @@ from .conversation import Conversation, CONVERSATION_SCHEMA, MESSAGE_INTENT_SCHE
 from .validation import COMMANDS, PEOPLE_COMMANDS, _command_envelope, _view_arguments
 from .authority import Authority, AuthorityError, prepare_authority, publish_initial
 from .delivery import Delivery, DELIVERY_SCHEMA, DELIVERY_TOPIC_FRESH, DIRECTED_DELIVERY_FRESH, _now_ms
-from . import initialization
+from . import initialization, runner_faults
 from .runner import Runner, RUNNER_SCHEMA, HOSTED_SCHEMA, TOOL_USAGE_UP
 from .operation_records import OPERATION_ACTOR_TIME_UP, OPERATION_TIME_UP, record_operation
 from .memory import MEMORY_ACTION_SCHEMA, Memory, MEMORY_DRAFT_SCHEMA, MEMORY_READ_SCHEMA, MEMORY_SCHEMA
@@ -285,8 +285,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             raise StoreOpenError(exc.code, exc.message) from exc
         if opening_error is not None:
             # _connect chains failed setup cleanup from the original error.
-            if (isinstance(opening_error, sqlite3.OperationalError) and opening_error.__cause__ is None
-                    and ("locked" in str(opening_error).lower() or "busy" in str(opening_error).lower())):
+            if runner_faults.busy(opening_error):
                 raise StoreOpenError("DATABASE_BUSY", "The selected instance is busy", retryable=True) from opening_error
             raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "The selected instance could not be opened") from opening_error
 
@@ -735,16 +734,24 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         except AuthorityError as exc:
             return {"instance_id": self.instance_id, "error": {"code": exc.code, "message": exc.message, "retryable": exc.retryable}}
         except sqlite3.OperationalError as exc:
-            if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+            if runner_faults.busy(exc):
                 return {"instance_id": self.instance_id, "error": {"code": "DATABASE_BUSY", "message": "Read is temporarily unavailable", "retryable": True}}
+            if exc.__cause__ is not None:
+                raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from exc
             raise StoreError("Storage view could not be read") from exc
         finally:
-            if db is not None:
-                if db.in_transaction:
-                    db.rollback()
-                db.close()
-            if fence is not None:
-                fence.close()
+            try:
+                if db is not None:
+                    try:
+                        if db.in_transaction:
+                            db.rollback()
+                    finally:
+                        db.close()
+            except sqlite3.Error as error:
+                raise StoreOpenError("STORE_OPEN_UNCONFIRMED", "Storage view cleanup could not be confirmed") from error
+            finally:
+                if fence is not None:
+                    fence.close()
 
     def _read_once(self, db, actor, kind, args, handler, marks):
         """Run the handler once with the read context set, and walk its answer at the boundary: the answer with this
