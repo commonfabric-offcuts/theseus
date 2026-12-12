@@ -1201,7 +1201,7 @@ export class OutlineRail {
               if (!counts && outcomes.length > 1) counts = folderCounts(await read([each.id]), each.id, handles.bootstrap.instance_id);
               if (!current()) return;
               if (!owns(each) || !each.folders.rows.size) continue;
-              counted.add(each);
+              if (counts) counted.add(each);
               each.folders.counts = counts;
               each.folders.paint();
             }
@@ -1211,7 +1211,7 @@ export class OutlineRail {
           if (!current()) return;
           if (!owns(each)) continue;
           const loaded = await each.folders.load(null, () => owns(each));
-          if (owns(each) && loaded && counted.has(each)) each.folders.projected = true;
+          if (owns(each)) each.folders.projected = loaded && counted.has(each);
         }
       } finally {
         if (current()) {

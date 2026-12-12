@@ -90,7 +90,7 @@ export class OutlineFolders {
       const words = JSON.stringify([row.folder.name, open, facts?.unread, facts?.addressed, waiting]);
       if (row.said === words) continue;
       row.said = words;
-      if (open && row.body.hidden && !row.rail?.pages.started) needsRead = true;
+      if (open && row.body.hidden) needsRead = true;
       row.body.hidden = !open;
       row.button.setAttribute('aria-expanded', String(open));
       row.box.toggleAttribute('data-folder-fresh', Boolean(facts?.unread));
