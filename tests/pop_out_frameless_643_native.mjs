@@ -205,7 +205,7 @@ try {
           assert.deepEqual(await glyphs(), ['⋯', '✕'], kind + ' folded action order');
           assert.ok((await close.boundingBox()).x > (await window.boundingBox()).x + width * .8, 'Close stays at the right when folded');
           await post(agent, 'There is a new detail about the workshop.', rootId, topic, { intent: 'tell', addressees: [actor] });
-          await window.locator('.message-window-new').filter({ hasText: /^↩ 1$/ }).waitFor();
+          await window.locator('.message-window-new').filter({ hasText: /^1 new$/ }).waitFor();
           await window.screenshot({ path: join(output, theme + '-' + kind + '-' + width + '-folded.png') });
           const more = row.locator('.message-window-more');
           await more.click();

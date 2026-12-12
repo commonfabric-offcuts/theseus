@@ -154,17 +154,16 @@ It leaves the words, attachments, links and recipients in their own records.
 The author can design a public opening with or without addressees. Designed
 text and headings hide resolved @names while the message keeps the submitted
 words and quote positions.
-The pencil sheet remembers its design setting for named recipients, or for
-the topic's other human participants when nobody is named. A topic with no
-such participants has its own preference.
-In the topic feed, the Design control opens the preview and card grid below
-the writing. A draft begun in the feed starts with Design closed. A draft
-begun in the pencil sheet starts with the usual recipient preference. The
-draft keeps its Design setting and selection when it moves between the feed
-and sheet. Reloading keeps the saved draft’s starting placement. Clearing
-the writing lets the next draft start from either place. Use Send or ⌘↩ in
-the writing to publish from either place. A wide sheet displays the preview
-beside the writing.
+Fresh drafts start with Design off in the feed and the pencil sheet. In the
+feed, the ✦ button is beside Send on desktop and beside + on a phone. Its
+accessible name is “Design this message.” The pencil sheet shows the labelled
+✦ Design switch. Changes to mentions leave the switch as chosen.
+The draft keeps its Design switch and selected design between the feed and
+sheet and when saved writing is reopened. Clearing the writing and images
+resets Design to off. When Design is on, the feed shows the preview and grid
+below the writing and a wide sheet displays the preview beside the writing.
+Turning Design off closes both and restores the sheet’s regular width.
+Use Send or ⌘↩ in the writing to publish from either place.
 Replies, private messages and delegated writers cannot set a design.
 
 A direct `message.post` or the `submission.prepare` for a durable send can take

@@ -79,7 +79,7 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
     }
     assert.equal(await heading.textContent(), 'For you · 4');
 
-    // 1. Fresh (< 4h) Ask: quiet ✕ in top-right corner, no Still needed? pill, no footer ✕
+    // 1. Fresh (< 4h) Ask: circled question mark in the top-right corner, no pill or footer dismiss.
     const freshRow = row(ids.fresh);
     await freshRow.scrollIntoViewIfNeeded();
     const freshGeom = await freshRow.evaluate(el => {
@@ -89,9 +89,12 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
       const source = el.querySelector('.agent-card-wait-source').getBoundingClientRect();
       const corner = el.querySelector('.for-you-check-corner');
       const box = corner?.getBoundingClientRect();
+      const icon = corner?.querySelector('svg[data-glyph=still-needed]');
+      const iconBox = icon?.getBoundingClientRect();
       return {
         hasCorner: Boolean(corner),
-        text: corner?.textContent,
+        icon: iconBox && { width: iconBox.width, height: iconBox.height, hidden: icon.getAttribute('aria-hidden') },
+        title: corner?.title,
         aria: corner?.getAttribute('aria-label'),
         hasPill: Boolean(el.querySelector('.for-you-still-needed')),
         hasDismiss: Boolean(el.querySelector('.for-you-dismiss')),
@@ -101,8 +104,9 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
         noOverlapWords: Boolean(box && (box.y + box.height <= source.top + 3)),
       };
     });
-    assert.equal(freshGeom.hasCorner, true, `${label}: fresh Ask has corner ✕`);
-    assert.equal(freshGeom.text, '✕');
+    assert.equal(freshGeom.hasCorner, true, `${label}: fresh Ask has the Still needed? corner`);
+    assert.deepEqual(freshGeom.icon, { width: 14, height: 14, hidden: 'true' });
+    assert.equal(freshGeom.title, 'Still needed?');
     assert.equal(freshGeom.aria, 'Ask if still needed');
     assert.equal(freshGeom.hasPill, false);
     assert.equal(freshGeom.hasDismiss, false);
@@ -180,7 +184,7 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
       hasDismiss: false,
     }, `${label}: 2-day Ask yellow pill`);
 
-    // 4. Day-old "To accept" preview: ONLY plain ✕ in footer, no Still needed? pill, no corner ✕
+    // 4. Day-old "To accept" preview: plain ✕ in the footer, without an Ask check control.
     const prevRow = row(ids.preview);
     await prevRow.scrollIntoViewIfNeeded();
     const prevGeom = await prevRow.evaluate(el => ({
@@ -315,7 +319,7 @@ for (const { label, launcher, width, scheme, look } of cases.filter(c => c.label
         assert.equal(
           await outlined.evaluate(el => document.activeElement === el),
           true,
-          `${label}: focus moved from corner ✕ to replacement Still needed?`
+          `${label}: focus moved from the corner to the replacement Still needed?`
         );
         await press(outlined);
         await r.waitFor({ state: 'detached' });
