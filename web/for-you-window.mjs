@@ -1227,7 +1227,7 @@ export class ForYouWindow {
     // A topic's header opens its closed list. Elsewhere, the existing
     // automatic window still gives arrivals somewhere to be read.
     if (!this.scope && this.topic && (!this.frame || this.frame.panel.hidden) &&
-        this.arrivals?.countFor(this.topic.id)) return;
+        this.arrivals?.rootsFor(this.topic.id).length) return;
     if (this.closed && ((!visible.length && !more && !elsewhere && !checking) ||
         visible.some(row => !this.closed.has(this.key(row.item))) ||
         (checking && [...this.checkingRows.keys()].some(id => !this.closed.has(id))))) this.closed = null;
@@ -1240,7 +1240,10 @@ export class ForYouWindow {
     if ((!this.frame || this.frame.panel.hidden) && !first && !keepWriting && !this.scope && !elsewhere && !checking) return;
     const frame = this.frame ?? this.create();
     const folded = frame.state.folded;
-    if (!folded || this.wasFolded !== folded) this.foldedNew = 0;
+    if (this.wasFolded !== folded) {
+      this.arrivals?.stop();
+      this.foldedArrivals = new Set();
+    }
     this.wasFolded = folded;
     const role = this.scope ? 'dialog' : 'group';
     if (frame.panel.getAttribute('role') !== role) frame.panel.setAttribute('role', role);
@@ -1279,12 +1282,19 @@ export class ForYouWindow {
     }
     const scopeTopic = this.scope && !this.scope.everywhere ? this.topic.id : null;
     const total = Number.parseInt(titleCount, 10);
-    if (folded) this.foldedNew = Math.min(total, this.foldedNew + (this.arrivals?.countFor(scopeTopic) ?? 0));
-    const badge = this.foldedNew ? this.foldedNew + ' new' : '';
+    if (folded) {
+      for (const root of this.arrivals?.rootsFor(scopeTopic) ?? []) this.foldedArrivals.add(root);
+      if (this.cursor == null) {
+        const active = new Set(visible.map(row => rowId(row.item)));
+        for (const root of this.foldedArrivals) if (!active.has(root)) this.foldedArrivals.delete(root);
+      }
+    }
+    const foldedCount = folded ? Math.min(total, this.foldedArrivals.size) : 0;
+    const badge = foldedCount ? foldedCount + ' new' : '';
     if (frame.newBadge.textContent !== badge) frame.newBadge.textContent = badge;
     this.place();
     if (badge) {
-      this.arrivals?.paint(frame.newBadge, this.foldedNew, {
+      this.arrivals?.paint(frame.newBadge, foldedCount, {
         topic: scopeTopic, format: value => value + ' new', folded: true,
       });
     } else this.playTitleArrival(tally, titleCount);

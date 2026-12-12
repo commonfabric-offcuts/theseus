@@ -26,6 +26,10 @@ export class ForYouArrivals {
       for (const pending of [this.pending, this.chipPending]) {
         for (const root of pending.keys()) if (!currentRoots.has(root)) pending.delete(root);
       }
+      const activity = this.activity;
+      if (activity && !activity.launched) {
+        activity.entries = activity.entries.filter(([root]) => currentRoots.has(root));
+      }
     }
     for (const item of items) {
       const { root_id: root, topic_id: topic, wait } = item;
@@ -43,35 +47,35 @@ export class ForYouArrivals {
     }
   }
 
-  countFor(topic) { return inTopic(this.pending, topic).length; }
+  rootsFor(topic) { return inTopic(this.pending, topic).map(([root]) => root); }
 
   paint(target, count, { topic = null, chip = false, format = String, folded = false } = {}) {
     if (this.doc.visibilityState !== 'visible' || !target?.isConnected || !Number.isFinite(count)) return;
+    const activity = this.activity;
+    if (activity && (activity.target !== target || activity.topic !== topic)) this.stop();
     const pending = chip ? this.chipPending : this.pending;
     const matching = inTopic(pending, topic);
-    const amount = matching.length;
-    const activity = this.activity;
-    if (activity && activity.target !== target) this.stop();
-    if (!amount) {
+    if (!matching.length) {
       if (this.activity && count < this.activity.count) this.stop();
       else if (this.activity && count > this.activity.count && !this.activity.contacted) {
         this.activity.count = count;
-        target.dataset.arrivalCount = this.activity.format(Math.max(0, count - this.activity.amount));
+        target.dataset.arrivalCount = this.activity.format(Math.max(0, count - this.activity.entries.length));
       }
       return;
     }
-    for (const [root] of matching) {
+    const entries = matching.map(([root, sourceTopic]) => [root, sourceTopic, !chip && this.chipPending.has(root)]);
+    for (const [root] of entries) {
       pending.delete(root);
       if (!chip) this.chipPending.delete(root);
     }
     if (this.activity && !this.activity.complete) {
       this.activity.count = count;
-      this.activity.amount += amount;
+      this.activity.entries.push(...entries);
       return;
     }
     this.stop();
-    const run = this.activity = { target, count, amount, format, folded, chip };
-    target.dataset.arrivalCount = format(Math.max(0, count - amount));
+    const run = this.activity = { target, count, entries, format, folded, chip, topic };
+    target.dataset.arrivalCount = format(Math.max(0, count - entries.length));
     const wait = this.reducedMotion.matches ? 0 : Math.max(0, 1000 - (performance.now() - this.started));
     run.timer = this.window.setTimeout(() => {
       run.frame = this.window.requestAnimationFrame(() => {
@@ -100,12 +104,17 @@ export class ForYouArrivals {
   play(run) {
     const { target } = run;
     if (this.activity !== run || this.doc.visibilityState !== 'visible') return;
+    if (!run.entries.length) {
+      this.stop();
+      return;
+    }
     const bounds = target.getBoundingClientRect();
     const y = bounds.top + bounds.height / 2;
     if (!bounds.width || y < 0 || y > this.window.innerHeight) {
       this.stop();
       return;
     }
+    run.launched = true;
     run.contacted = 0;
     if (this.reducedMotion.matches) {
       delete target.dataset.arrivalCount;
@@ -120,7 +129,7 @@ export class ForYouArrivals {
     overlay.style.setProperty('--arrival-x', bounds.left + bounds.width / 2 - 5 + 'px');
     overlay.hidden = false;
     overlay.showPopover?.();
-    const flights = Math.min(limit, run.amount);
+    const flights = Math.min(limit, run.entries.length);
     const land = 'translateY(' + (y - 5) + 'px)';
     const bounce = 'translateY(' + (y - 11) + 'px)';
     run.flights = [];
@@ -137,7 +146,7 @@ export class ForYouArrivals {
         const last = contacted === flights;
         run.complete = last;
         if (last) delete target.dataset.arrivalCount;
-        else target.dataset.arrivalCount = run.format(Math.max(0, run.count - run.amount) + contacted);
+        else target.dataset.arrivalCount = run.format(Math.max(0, run.count - run.entries.length) + contacted);
         this.pulse?.cancel();
         this.pulse = target.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.2)' },
           { transform: 'scale(1)' }], pulseTime);
@@ -158,6 +167,13 @@ export class ForYouArrivals {
     const run = this.activity;
     if (!run) return;
     this.activity = null;
+    if (!run.launched) {
+      const pending = run.chip ? this.chipPending : this.pending;
+      for (const [root, topic, alsoChip] of run.entries) {
+        pending.set(root, topic);
+        if (alsoChip) this.chipPending.set(root, topic);
+      }
+    }
     this.window.clearTimeout(run.timer);
     this.window.cancelAnimationFrame(run.frame);
     delete run.target.dataset.arrivalCount;
