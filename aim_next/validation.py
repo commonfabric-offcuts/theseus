@@ -57,6 +57,8 @@ COMMANDS = {
     "submission.prepare": "_command_submission_prepare",
     "submission.keep_discarded_reply": "_command_submission_keep_discarded_reply",
     "submission.set_aside": "_command_submission_set_aside",
+    "reply_draft_history.clear": "_command_reply_draft_history_clear",
+    "reply_draft_history.restore": "_command_reply_draft_history_restore",
     "topic.create_and_send": "_command_topic_create_and_send",
     "message.send": "_command_message_send",
     "message.post": "_command_message_post",
@@ -135,6 +137,7 @@ COMMANDS = {
 EXPECTED = {"agent_invitation.sign_in": set(), "release_card.create": set(), "release_card.update": {"message_revision"}, "current_rule.update": {"rule_revision", "item_revision"},"workspace.link_set": {"link_revision"},**{"assessment."+name:set() for name in ("request","attach","finish","renew","abandon")},"agent.execution": {"execution_revision"}, "agent.retire": set(), "agent.retire_undo": set(), "workspace.create": {"workspace_revision"}, "draft.save": {"draft_revision"},
             "note.save": {"note_revision"}, "submission.prepare": {"draft_revision", "reply_archive_confirmed", "reply_through", "reply_edit_commit"},
             "submission.set_aside": set(), "submission.keep_discarded_reply": {"reply_through"},
+            "reply_draft_history.clear": set(), "reply_draft_history.restore": set(),
             "participation.set": {"topic_revision"}, "topic.update": {"topic_revision", "topic_fields"}, "message.send": set(), "topic.create_and_send": set(), "delivery.ack": set(),
             "message.post": set(), "message.withdraw": set(), "message.unsend": set(), "message.retract": set(), "message.resolve": set(), "topic.read_through": set(), "message.edit": {"message_revision"}, "message.refresh": {"message_revision"}, "message.design": {"design_revision"},
             "message.edit_open": set(), "message.edit_draft": {"session_revision"}, "message.edit_close": set(),
@@ -314,6 +317,7 @@ VIEWS = {
     "workspace_team_cards": {"workspace_id", "actor_ids", "allow_missing"},
     "workspace_team_agent_dossiers": {"workspace_id", "topic_id", "actor_id", "section", "cursor", "focus_wait", "wait_cards"},
     "for_you": {"workspace_id", "exclude_workspace_id", "cursor", "checking_cursor", "exclude_root", "dismissed", "window", "releases", "release_only"},
+    "workspace_team_agent_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_card_topics": {"workspace_id", "actor_id", "cursor", "limit"},
     "workspace_team_holds": {"workspace_id", "actor_id", "category", "cursor", "limit"},
     "workspace_team_card_outputs": {"workspace_id", "actor_ids", "time_zone", "allow_missing"},
@@ -500,6 +504,11 @@ def _view_arguments(name, args):
                     or any(type(part) is not int for part in cursor) or cursor[0] not in priorities
                     or not -(2**63) < cursor[1] < 2**63):
                 raise Refusal("INVALID_ARGUMENT", "Invalid agent dossiers cursor")
+        elif name == "workspace_team_agent_topics":
+            if (not isinstance(cursor, list) or len(cursor) != 2
+                    or type(cursor[0]) is not int or not 0 <= cursor[0] < 2**63):
+                raise Refusal("INVALID_ARGUMENT", "Invalid agent topics cursor")
+            _identifier(cursor[1], "cursor topic ID")
         elif name == "workspace_team_card_topics":
             if (not isinstance(cursor, dict) or set(cursor) != {"token"}
                     or not isinstance(cursor["token"], str)
