@@ -261,6 +261,8 @@ test('a second name moves a chosen whisper to a Tell and says so; taking it away
   const state = f.paint(draft, ['fable', 'warp']);
   assert.deepEqual(state, { choice: 'tell', switched: true });
   assert.deepEqual([f.radios().whisper.disabled, f.radios().tell.checked], [true, true]);
+  f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'tell').onclick();
+  assert.deepEqual(f.chosenBy, ['tell'], 'the selected Tell chip confirms the public choice');
   assert.equal(f.line().text, 'Everyone in this topic will see this. A whisper goes to one person. Nothing you wrote is lost.' +
     ' Adding warp made this a Tell. To reach fable and warp privately, send each a whisper.');
   assert.ok(f.line().classList.contains('switched'));

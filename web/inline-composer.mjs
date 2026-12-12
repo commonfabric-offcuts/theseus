@@ -843,9 +843,10 @@ export class InlineComposer {
     const named = leadingNames(editor.draft.body, this.members(editor), undefined, token => tokens.push(token));
     return { named, tokens };
   }
-  warnPillWhisperAddress(id, tokens) {
+  warnPillWhisperAddress(id, tokens, canConfirmTell = false) {
     const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(id) ?? id;
-    this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
+    const wouldWhisper = `This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`;
+    this.notice(wouldWhisper + (canConfirmTell ? ' Choose Tell if everyone in the topic should see this.' : ''));
     this.pillWhisperNotice = { mentions, version: this.noticeVersion };
   }
   clearPillWhisperNotice() {
@@ -986,6 +987,7 @@ export class InlineComposer {
       writing.addressees = draftNames(editor, this.firstOfferEditor);
       this.clearFirstOffer();
     }
+    this.clearPillWhisperNotice();
     editor.edit(writing); this.callbacks.edit(editor, p); this.paintChoice();
   }
   // Names someone in the message (a name typed in the name field, compose-bar.mjs
@@ -1225,7 +1227,7 @@ export class InlineComposer {
       const names = this.names(editor);
       const savedWhisper = editor.draft.whisper && editor.draft.addressees.length === 1 ? editor.draft.addressees[0] : null;
       if (savedWhisper && (names.length !== 1 || names[0] !== savedWhisper)) {
-        this.warnPillWhisperAddress(savedWhisper, this.pillWhisperAddress(editor).tokens);
+        this.warnPillWhisperAddress(savedWhisper, this.pillWhisperAddress(editor).tokens, true);
         return;
       }
       const design = this.designPicker?.value(editor, this.designRecipients(names));

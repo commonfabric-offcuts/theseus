@@ -171,6 +171,33 @@ async function check(device) {
     await open(carbon);
     await whisperDraft('carbon', 'Private first words for carbon.', 'agent-a', true);
     await sendWhisper('agent-a', 'Private first words for carbon.');
+
+    await open(carbon);
+    await whisperDraft('carbon', 'A draft to review before sending.', 'agent-a', true);
+    const multiple = '@carbon @Lin Now tell both people.';
+    await writing.fill(multiple);
+    await who.filter({ hasText: /^Tell carbon and Lin · everyone here/ }).waitFor();
+    await sheet.locator('#inline-send').click();
+    const tellNotice = sheet.locator('#inline-notice').filter({ hasText: 'Choose Tell if everyone in the topic should see this.' });
+    await tellNotice.waitFor();
+    await page.screenshot({ path: join(output, 'desktop-confirm-tell.png') });
+    await who.click();
+    const confirmTell = sheet.getByRole('group', { name: 'How this is sent' }).getByRole('button', { name: 'Tell', exact: true });
+    assert.equal(await confirmTell.getAttribute('aria-pressed'), 'true');
+    await confirmTell.click();
+    await tellNotice.waitFor({ state: 'hidden' });
+    await sheet.locator('#inline-who-done').click();
+    const [tellPreparation, tellPublication] = await Promise.all([
+      command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
+    ]);
+    const tellReceipt = await tellPreparation.json();
+    assert.equal(tellReceipt.status, 'committed');
+    assert.equal(tellPreparation.request().postDataJSON().args.whisper_addressee, undefined);
+    assert.deepEqual(await fixture.control({ method: 'topic-pill-prepared', submission_id: tellReceipt.result.submission_id }),
+      { addressees: ['agent-a', 'visitor-person'], intent: 'tell', whisper: false });
+    assert.equal((await tellPublication.json()).status, 'committed');
+    await sheet.waitFor({ state: 'detached' });
+
     await reveal(carbon);
     await carbon.click();
     await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();

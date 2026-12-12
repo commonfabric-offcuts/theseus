@@ -191,7 +191,9 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'How this is sent');
     for (const [value, words] of CHOICES) {
       const chip = node('button', undefined, 'choice-chip'); chip.type = 'button'; chip.dataset.intent = value;
-      chip.onclick = () => { if (chip.getAttribute('aria-pressed') !== 'true' || row.infersReply) row.choose?.(value); };
+      chip.onclick = () => {
+        if (chip.getAttribute('aria-pressed') !== 'true' || row.provisionalChoice) row.choose?.(value);
+      };
       chip.append(words);
       group.append(chip);
     }
@@ -208,8 +210,9 @@ export function paintChoice(row, { draft, names, kindOf, everyone, send, field, 
     if (lineHost) { row.replaceChildren(group); lineHost.replaceChildren(line); } else row.replaceChildren(group, line);
   }
   row.choose = onChoose;
-  row.infersReply = !answeringWhisper && infersReply(draft, names, kindOf, { replyDefault });
   const state = choiceOf(draft, names, kindOf, { answeringWhisper, replyDefault, answeringAsk });
+  // A press on the selected chip can confirm a choice the draft has not made.
+  row.provisionalChoice = state.switched || (!answeringWhisper && infersReply(draft, names, kindOf, { replyDefault }));
   const asker = names.includes(answeringAsk) ? nameOf(answeringAsk) : null;
   for (const chip of row.querySelectorAll('button[data-intent]')) {
     const value = chip.dataset.intent;
