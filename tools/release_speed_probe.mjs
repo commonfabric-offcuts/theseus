@@ -5,7 +5,7 @@ const starViews = ['stars', 'memory_stars', 'outline_star_pages'];
 export async function sampleTeamReads(server, fixture) {
   const routes = {
     workspace_team: { workspace_id: 'w', card_locations: true, directory_count: true, workspace_waits: true },
-    workspace_team_agent_dossiers: { workspace_id: 'w', topic_id: fixture.topic, actor_id: 'worker' },
+    workspace_team_agent_dossiers: { workspace_id: 'w', topic_id: fixture.topic, actor_id: 'worker', wait_cards: true },
   };
   const samples = {};
   for (const [name, args] of Object.entries(routes)) {
@@ -25,6 +25,8 @@ export async function sampleTeamReads(server, fixture) {
       assert.equal(answer.actor_id, 'worker');
       assert.equal(answer.topic_id, fixture.topic);
       assert.equal(answer.waiting.wait_counts.questions, fixture.waits_per_agent);
+      assert.equal(answer.waiting.items.length, Math.min(fixture.waits_per_agent, 6));
+      assert.ok(answer.waiting.items.every(item => item.topic_id === fixture.topic && item.wait?.ask_id));
     }
     samples[name] = Math.round(elapsed * 100) / 100;
   }
