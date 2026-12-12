@@ -4,7 +4,9 @@ import { nameForId } from './actor-names.mjs';
 import { authorTimeAnchor, detailText } from './card-detail-dom.mjs';
 import { questionOf } from './question-state.mjs';
 import { parseBlocks, withoutInlineEmphasis } from './message-format.mjs';
-export { addressingChoice as chosen } from './editor.mjs';
+import { addressingChoice } from './editor.mjs';
+
+export const chosen = addressingChoice;
 //
 // The draft holds the person's own choice: `whisper` true when they chose
 // Whisper (or held it while a second name made it a Tell), false when they

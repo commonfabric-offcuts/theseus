@@ -156,6 +156,7 @@ async function check(device) {
       ]);
       const receipt = await prepared.json();
       assert.equal(receipt.status, 'committed');
+      assert.equal(prepared.request().postDataJSON().args.whisper_addressee, recipient);
       assert.deepEqual(await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id }),
         { addressees: [recipient], intent: null, whisper: true });
       const sent = await published.json();

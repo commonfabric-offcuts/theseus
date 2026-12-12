@@ -36,6 +36,10 @@ beside `body`, `addressees`, `reply_to`, `quotes` and `attachments`; a draft
 carries it into `submission.prepare` and `message.send`. A whisper names
 exactly one addressee, its other person, and no `intent`.
 
+Pencil supplies `whisper_addressee` when preparing a whisper. If Core's
+current reading of the recipients differs, `WHISPER_RECIPIENT_CHANGED`
+leaves the draft for review without preparing a send.
+
 Before item 281 the page showed writing that names exactly one agent in a
 topic, with no choice of the person's, as a Whisper, and sent it so. Every
 draft `draft.save` keeps since is stamped `tell_first`, so a draft saved before

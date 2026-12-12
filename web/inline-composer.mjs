@@ -176,8 +176,8 @@ export class InlineComposer {
     // A pencil opening restores focus to its trigger, usually New message.
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
-      this.clearPillWhisperNotice();
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
+      this.clearPillWhisperNotice();
       this.sheetHeight.close();
       this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
@@ -742,9 +742,7 @@ export class InlineComposer {
     if (explicit && intent === 'whisper' && hasWriting) {
       const { named, tokens } = this.pillWhisperAddress(editor);
       if (named.length && (named.length !== 1 || named[0] !== addressees[0])) {
-        const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(addressees[0]) ?? addressees[0];
-        this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
-        this.pillWhisperNotice = { mentions, version: this.noticeVersion };
+        this.warnPillWhisperAddress(addressees[0], tokens);
         return true;
       }
     }
@@ -844,6 +842,11 @@ export class InlineComposer {
     const tokens = [];
     const named = leadingNames(editor.draft.body, this.members(editor), undefined, token => tokens.push(token));
     return { named, tokens };
+  }
+  warnPillWhisperAddress(id, tokens) {
+    const mentions = list(tokens), recipient = this.callbacks.actorLabel?.(id) ?? id;
+    this.notice(`This draft starts with ${mentions}. Remove ${tokens.length === 1 ? 'it' : 'those names'} to whisper ${recipient}.`);
+    this.pillWhisperNotice = { mentions, version: this.noticeVersion };
   }
   clearPillWhisperNotice() {
     if (this.pillWhisperNotice && this.pillWhisperNotice.version === this.noticeVersion) this.notice('');
@@ -1215,9 +1218,16 @@ export class InlineComposer {
         ? await this.callbacks.checkReplyTarget(editor, p, this.$('reply-target')) : undefined;
       if (archive === null || !this.admits(p, editor)) return;
       const names = this.names(editor);
+      const savedWhisper = editor.draft.whisper && editor.draft.addressees.length === 1 ? editor.draft.addressees[0] : null;
+      if (savedWhisper && (names.length !== 1 || names[0] !== savedWhisper)) {
+        this.warnPillWhisperAddress(savedWhisper, this.pillWhisperAddress(editor).tokens);
+        return;
+      }
       const design = this.designPicker?.value(editor, this.designRecipients(names));
-      editor.edit(sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId)));
-      const draft = editor.draft, sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee);
+      const choice = sending(editor.draft, names, this.kindOf, replyChoiceContext(this.cardReply ? p?.source : null, editor.context.topicId));
+      editor.edit(choice);
+      const draft = editor.draft;
+      const sent = this.callbacks.send(editor, p, archive, design, agentPageAddressee, choice.whisper ? names[0] : null);
       if (this.admits(p, editor) && editor.draft !== draft) { this.drawEditor(); this.paintRecipients(); this.paintStatus(); this.paintChoice(); this.field.focus({ preventScroll: true }); this.callbacks.settled?.(editor, editor.submissions?.find(item => item.status === 'preparing' && !item.detached)); }
       const version = editor.localVersion, cycle = editor.clientCycleId, noticeVersion = this.noticeVersion;
       const completion = { p, editor, opening, version, cycle, noticeVersion, openSent, agentDay,

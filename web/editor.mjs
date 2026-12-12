@@ -244,7 +244,7 @@ export class Editor {
     return true;
   }
 
-  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed, design, agentPageAddressee }) {
+  beginPrepare({ prepareOperationId, sendOperationId, submissionId, replySource = null, replyArchiveConfirmed, design, agentPageAddressee, whisperAddressee }) {
     if (!this.validateComposition()) throw Error(this.conflict.error.message);
     if (this.context.kind === 'note') throw new Error('A private note cannot be sent.');
     const active = this.submissions.find(item => item.status === 'preparing' && !item.detached);
@@ -267,6 +267,7 @@ export class Editor {
       ...(typeof replyArchiveConfirmed === 'boolean' ? { replyArchiveConfirmed } : {}),
       ...(design ? { design: copy(design) } : {}),
       ...(agentPageAddressee ? { agentPageAddressee } : {}),
+      ...(whisperAddressee ? { whisperAddressee } : {}),
       savedVersion: this.ackVersion, saveConflict: null,
       status: 'preparing', preparationConfirmed: false, receipt: null, presentPending: true,
     };
