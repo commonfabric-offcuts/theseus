@@ -16,6 +16,20 @@ const SPACE = ' \\t\\n\\r\\f\\v\\u00a0';
 const LEAD = new RegExp(`[${SPACE}]*`, 'y');
 const WORD = new RegExp(`@([A-Za-z0-9_.\\-]+)(?=[${SPACE},:;!?]|$)[${SPACE},:;]*`, 'y');
 
+function namesOf(members) {
+  const byId = new Map(), byName = new Map();
+  for (const { id, name } of members) {
+    if (!byId.has(id.toLowerCase())) byId.set(id.toLowerCase(), id);
+    if (name) byName.set(name.toLowerCase(), new Set([...byName.get(name.toLowerCase()) ?? [], id]));
+  }
+  return { byId, byName };
+}
+
+function resolvedName(key, byId, byName) {
+  const shared = byName.get(key);
+  return byId.get(key) ?? (shared?.size === 1 ? [...shared][0] : undefined);
+}
+
 // members: [{ id, name? }]. Return the leading addressees once each, in order.
 // A composer can also report the first leading mention that has no recipient.
 export function leadingNames(body, members, report) {
@@ -25,11 +39,7 @@ export function leadingNames(body, members, report) {
     report?.(null);
     return [];
   }
-  const byId = new Map(), byName = new Map();
-  for (const { id, name } of members) {
-    if (!byId.has(id.toLowerCase())) byId.set(id.toLowerCase(), id);
-    if (name) byName.set(name.toLowerCase(), new Set([...byName.get(name.toLowerCase()) ?? [], id]));
-  }
+  const { byId, byName } = namesOf(members);
   const named = [];
   let problem = null;
   for (;;) {
@@ -37,7 +47,7 @@ export function leadingNames(body, members, report) {
     const word = WORD.exec(body);
     if (!word) break;
     const key = word[1].replace(/\.+$/, '').toLowerCase(), shared = byName.get(key);
-    const member = byId.get(key) ?? (shared?.size === 1 ? [...shared][0] : undefined);
+    const member = resolvedName(key, byId, byName);
     if (member === undefined) {
       if (key && report) problem = {
         token: '@' + word[1].replace(/\.+$/, ''),
@@ -60,4 +70,33 @@ export function addressedTo(body, members, names, report, kept) {
   const named = leadingNames(body ?? '', members ?? [], report);
   const recipients = named.length ? named : names;
   return kept ? [kept, ...recipients.filter(name => name !== kept)] : recipients;
+}
+
+// A designed card uses the same name resolution throughout its drawn words.
+// Ranges are in its normalized source text, before any ranges are concealed.
+export function designMentionRanges(body, members) {
+  if (!members.length || !body.includes('@')) return [];
+  const { byId, byName } = namesOf(members);
+  const ranges = [];
+  let offset = 0;
+  for (const line of body.split('\n')) {
+    let at = 0, leading = true;
+    for (const match of line.matchAll(/(?<![\p{L}\p{N}_.@/=\\-])@([A-Za-z0-9_.-]+)(?![\p{L}\p{N}_.-])/gu)) {
+      const start = match.index;
+      if (/\S/u.test(line.slice(at, start))) leading = false;
+      const name = match[1].replace(/\.+$/, '');
+      let end = start + 1 + name.length;
+      if (!name || resolvedName(name.toLowerCase(), byId, byName) === undefined) {
+        leading = false;
+        at = start + match[0].length;
+        continue;
+      }
+      const gap = leading ? /^[\t \f\v\u00a0,:]*/u : /^[\t \f\v\u00a0]*/u;
+      end += gap.exec(line.slice(end))[0].length;
+      ranges.push([offset + start, offset + end]);
+      at = end;
+    }
+    offset += line.length + 1;
+  }
+  return ranges;
 }

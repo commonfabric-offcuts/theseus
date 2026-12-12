@@ -179,7 +179,7 @@ import { TopicSharedLinks } from './topic-shared-links.mjs';
 import { configureCoverActions, copyOfCover, coverOf, coverSheet, paintSharedCoverLinks, refreshAnswerCover } from './dossier-cover.mjs';
 import { installCoverQuote } from './cover-quote-selection.mjs';
 import { drawnRevision, drawnText, formatWords, placeInlineReplyMarker, redrawMessageWords } from './message-format.mjs';
-import { TextDisplayPreferences } from './text-display-rules.mjs';
+import { finishNewPersonTextDisplay, TextDisplayPreferences } from './text-display-rules.mjs';
 import {ParagraphSwitch} from './paragraph-switch.mjs';
 import { shell } from './rails.mjs';
 import { movesInPlace } from './in-place-navigation.mjs';
@@ -3187,6 +3187,7 @@ function paintFeedDesign(card, item) {
     title: name || messagePreview(presented) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(item.author_id),
+    mentionPeople: designMentionPeople(item.topic_id),
     loadImage: cardImageBytes(item.id),
     loadPlain: () => run(() => {
       const latest = feedMessages().get(item.id);
@@ -3230,6 +3231,7 @@ function paintReaderDesign(host, source) {
     title: name || messagePreview(source) || 'Dossier',
     titleFromWords: !name,
     author: displayActor(source.author) ?? '',
+    mentionPeople: designMentionPeople(source.topic_id),
     loadImage: cardImageBytes(id),
   });
 }
@@ -5723,6 +5725,7 @@ function cardDesignChoices(item, anchor) {
       const name = shown.acts?.name?.text;
       // Feed freshness can advance its design revision while this picker is open.
       openCardRedesign(anchor, copy, { author: displayActor(shown.author_id), titleFromWords: !name,
+        mentionPeople: designMentionPeople(shown.topic_id),
         title: name || messagePreview(copy) || 'Dossier', loadImage: cardImageBytes(shown.id) },
         design => changeCardDesign(copy, design));
     }) },
@@ -8030,6 +8033,7 @@ async function initialize() {
     open: openDestination, current: () => !retired && shell.page === thisRun });
   let displayStorage;
   try { displayStorage = window.localStorage; } catch { /* device preferences stay in memory */ }
+  if (bootstrap.actor_kind === 'human') finishNewPersonTextDisplay(bootstrap.instance_id, bootstrap.actor, displayStorage);
   textDisplayPreferences = new TextDisplayPreferences(bootstrap.instance_id, bootstrap.actor, displayStorage);
   messageChanges = new MessageChanges(bootstrap.instance_id, bootstrap.actor, displayStorage);
   paragraphSwitch?.dispose();
@@ -8542,6 +8546,7 @@ async function initialize() {
   inline = new InlineComposer({
     instanceId: bootstrap.instance_id, headerNote,
     designAuthor: bootstrap.actor_kind === 'human' && topic.kind === 'topic' ? displayActor(bootstrap.actor) : null,
+    designMentionPeople,
     notebook: { api, bootstrap, mayWrite: memoryAnswer?.reader_may_write === true, open: (id, options) => openNotebook(id, options),
       start: (scope, options) => notebookWindowsOf().start(scope, options),
       pages: () => panes.things.notebookPages(topicId), append: (id, job) => openedNotebook(id)?.appendNote(job) ?? notebookSheetOf().appendNote(id, job) },
@@ -9570,6 +9575,11 @@ function addressPeople() {
   return (participantsPanel?.presentPeople() ?? views?.participants ?? [])
     .filter(person => person.enabled !== false && person.actor_id !== bootstrap.actor).map(person => person.actor_id);
 }
+function designMentionPeople(topicId) {
+  return [...outcomeMembers ?? [], ...topicId === topic?.id ? views?.participants ?? [] : []]
+    .filter(person => person.enabled !== false)
+    .map(person => ({ id: person.actor_id, name: person.name ?? directoryNames.get(person.actor_id) }));
+}
 function actorSeatEnded(id) {
   return [...views?.participants ?? [], ...outcomeMembers ?? [], ...directoryPeople]
     .some(person => (person.actor_id ?? person.id) === id && person.seat_ended);
@@ -9684,6 +9694,7 @@ async function refreshDirectory(fresh = false) {
       if (item) {
         paintCardAuthor(card.querySelector('.message-author'), item);
         if (item.reply_to) paintReplyContext(card, item);
+        if (item.design) paintFeedDesign(card, item);
         if (item.about) paintAbout(card, item, bootstrap.actor, openLinked, document, displayActor);
         if (item.reactions) menu?.paintMessage(item.id, entry);
       }
