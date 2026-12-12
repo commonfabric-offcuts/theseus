@@ -3,6 +3,7 @@ import { StarredFoldFeedback, starredFoldDrag } from './starred-fold-feedback.mj
 import { checkedView } from './freshness.mjs';
 import { stackMenuItems, STARRED_FOLD_REASON } from './stack-menu-items.mjs';
 import { archiveReadConfirmed } from './archive-new.mjs';
+import { answerFeedback } from './answer-feedback.mjs';
 import { matchesDone, readDonePosition, restoreDone } from './mark-done.mjs';
 import { unstarDossier } from './dossier-unstar.mjs';
 import { readNamedMessagePages } from './named-message-reads.mjs';
@@ -323,6 +324,14 @@ export class StackFeed {
         if ('name' in pending) stack_position = { ...stack_position, name: pending.name };
         if ('placed' in pending) stack_position = { ...stack_position, placed: pending.placed,
           ...('order_key' in stack_position ? { order_key: pending.placed ?? stack_position.order_entry_key } : {}) };
+      }
+      // A live read can see the atomic archive before the choice receipt
+      // paints its answer. Keep that dossier in view for the saved feedback.
+      const done = stack_position?.below && stack_position.aside_done;
+      const ask = done && messages.get(done.ask_id);
+      const feedback = ask && answerFeedback(this.doc, done.ask_id, this.viewer, ask.revision ?? 1);
+      if (feedback?.phase === 'sending' || feedback?.showingSaved && feedback.replyId === done.reply_id) {
+        stack_position = { ...stack_position, showingDoneAnswer: true };
       }
       const places = stack_position?.places && this.shownPlaces(stack_position, messages);
       if (places && places !== stack_position.places) stack_position = { ...stack_position, places };

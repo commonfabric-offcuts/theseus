@@ -529,8 +529,12 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
     }
     group.append(status);
   } else if (answer) {
-    const attribution = text(doc, 'answered by ' + nameOf(answer.actor_id), 'ask-choice-detail');
-    if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
+    const local = answerFeedback(doc, row.ask_id, viewer, row.revision);
+    const showingDone = answer.ordinal === row.closes && local?.showingSaved && local.replyId === answer.reply_id;
+    const attribution = text(doc, showingDone ? `You · ${row.options[answer.ordinal]}`
+      : 'answered by ' + nameOf(answer.actor_id), 'ask-choice-detail');
+    if (showingDone) attribution.dataset.doneChoiceSaved = '';
+    else if (Number.isSafeInteger(answer.at_ms)) attribution.append(' · ', timeNode(answer.at_ms, doc));
     group.append(attribution);
   } else {
     const detail = [edited ? 'Edited after asking. Reply in words.' : '',

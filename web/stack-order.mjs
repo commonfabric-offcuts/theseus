@@ -548,7 +548,7 @@ export function shownOrder(stacks, view) {
 // device, is another place, and the dossier is drawn as Core now holds it.
 export function drawnBelow(stack, here = () => null) {
   const position = positionOf(stack);
-  if (!position?.below) return false;
+  if (!position?.below || position.showingDoneAnswer) return false;
   const place = placeOf(position);
   return ![stack.head, ...stack.replies].some(item => here(item) === place);
 }
