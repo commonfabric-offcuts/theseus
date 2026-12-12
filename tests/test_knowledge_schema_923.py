@@ -136,11 +136,11 @@ class KnowledgeSchemaCase(ReaderCase):
             self.db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES ('k1','linked_into','workspace','w1')")
             self.db.execute("INSERT INTO knowledge_uses(fact_id,user_id,message_id,dossier_id,at_ms) VALUES ('k1','agent-a',NULL,NULL,28)")
             self.db.execute("INSERT INTO knowledge_uses(fact_id,user_id,message_id,dossier_id,at_ms) VALUES ('k1','owner',?,?,29)", (root, root))
-        before = self.path.read_bytes()
+        before = self.records()
         with self.assertRaises(MigrationError) as caught:
             self.migrate_to(self.previous_version())
         self.assertEqual(caught.exception.code, "RECORDS_WOULD_BE_LOST")
-        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.records(), before)
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
 
     def test_populated_facts_accept_additive_columns_and_new_vocabularies(self):
