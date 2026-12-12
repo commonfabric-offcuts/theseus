@@ -82,30 +82,40 @@ try {
   await redesign.screenshot({ animations: 'disabled', path: join(output, 'design-redesign.png') });
   await redesign.getByRole('button', { name: 'Cancel', exact: true }).click();
 
-  await visit(reader, second.origin, shared);
-  const received = card(reader, id);
-  const drawn = received.locator('.designed-card [data-designed-words]').filter({ hasText: 'KAPUT.' }).first();
-  await drawn.waitFor();
-  await drawn.hover();
-  assert.ok(!(await received.locator('.designed-card').textContent()).includes(token));
-  const offsets = await drawn.evaluate(async host => {
-    const { drawnText, sourcePosition } = await import('/message-format.mjs');
-    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
-    let text = walker.nextNode();
-    while (text && !text.data.includes('KAPUT')) text = walker.nextNode();
-    const from = text.data.indexOf('KAPUT');
-    const range = document.createRange();
-    range.setStart(text, from);
-    range.setEnd(text, from + 'KAPUT'.length);
-    getSelection().removeAllRanges();
-    getSelection().addRange(range);
-    return [drawnText(host), sourcePosition(text, from), sourcePosition(text, from + 5, true)];
-  });
-  assert.deepEqual(offsets, [body, token.length + 1, token.length + 6]);
-  await reader.keyboard.press('Enter');
-  const reply = reader.locator('#reader[open] #writing-body');
-  await reply.waitFor();
-  assert.match(await reply.inputValue(), /^> KAPUT(?:\n|$)/);
+  const boldBody = '**@cynthia KAPUT**';
+  const bold = await control({ method: 'agent_message', sender: 'person', operation_id: '899-bold',
+    topic_id: shared, whole_topic: true, body: boldBody, post_args: {
+      addressees: [recipient], intent: 'tell',
+      design: { family: 'broadsheet', face: 'playfair-display', crop: 'whole', loudness: 1, seed: 17,
+        palette: { ground: '#f5f0e4', ink: '#282225', accent: '#8b2e3f' } },
+    } });
+  assert.equal(bold.status, 'committed', JSON.stringify(bold));
+  for (const [message, source] of [[id, body], [bold.result.message_id, boldBody]]) {
+    await visit(reader, second.origin, shared);
+    const received = card(reader, message);
+    const drawn = received.locator('.designed-card [data-designed-words]').filter({ hasText: 'KAPUT' }).first();
+    await drawn.waitFor();
+    await drawn.hover();
+    assert.ok(!(await received.locator('.designed-card').textContent()).includes(token));
+    const offsets = await drawn.evaluate(async host => {
+      const { drawnText, sourcePosition } = await import('/message-format.mjs');
+      const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+      let text = walker.nextNode();
+      while (text && !text.data.includes('KAPUT')) text = walker.nextNode();
+      const from = text.data.indexOf('KAPUT');
+      const range = document.createRange();
+      range.setStart(text, from);
+      range.setEnd(text, from + 'KAPUT'.length);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      return [drawnText(host), sourcePosition(text, from), sourcePosition(text, from + 5, true)];
+    });
+    assert.deepEqual(offsets, [source, source.indexOf('KAPUT'), source.indexOf('KAPUT') + 5]);
+    await reader.keyboard.press('Enter');
+    const reply = reader.locator('#reader[open] #writing-body');
+    await reply.waitFor();
+    assert.match(await reply.inputValue(), /^> KAPUT(?:\n|$)/);
+  }
   assert.deepEqual(faults, []);
   console.log('PASS designs with and without recipients, preview and Redesign, second-reader text and exact quote.');
 } finally {
