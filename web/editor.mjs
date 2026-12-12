@@ -143,7 +143,7 @@ export class Editor {
     this.offerAddressees(names);
     this.offeredAddressing = { names: this.offered, intent };
   }
-  get offeredIntent() { return this.offeredAddressing?.names === this.offered ? this.offeredAddressing?.intent : null; }
+  get addressingOffer() { return this.offeredAddressing?.names === this.offered ? this.offeredAddressing : null; }
   declineAddressee(name) { if (this.offered) this.offered = this.offered.filter(item => item !== name); }
   get offeredAddressees() {
     return holdsWriting(this.draft) ? [] : (this.offered ?? []).filter(name => !this.draft.addressees.includes(name));
@@ -158,6 +158,8 @@ export class Editor {
 
   edit(patch) {
     const offered = this.offeredAddressees;
+    if (Object.hasOwn(patch, 'intent') || Object.hasOwn(patch, 'whisper')) this.offeredAddressing = null;
+    const addressing = this.addressingOffer;
     const editsReply = this.visibleReply && (Object.hasOwn(patch, 'body') && patch.body !== this.draft.body ||
       Object.hasOwn(patch, 'attachments') || Object.hasOwn(patch, 'quotes'));
     // An edit to already saved or recovered writing keeps its original start.
@@ -168,12 +170,20 @@ export class Editor {
     }
     if (offered.length && holdsWriting(this.draft)) {
       this.draft.addressees = [...offered, ...this.draft.addressees.filter(name => !offered.includes(name))];
-      if (this.offeredIntent && this.draft.intent == null && this.draft.whisper == null) {
-        this.draft.intent = this.offeredIntent;
+      if (addressing && this.draft.intent == null && this.draft.whisper == null) {
+        this.draft.intent = addressing.intent;
         this.draft.whisper = false;
+        addressing.applied = true;
       }
     }
     reoffer(this.draft, this.offered);
+    // Erasing the writing gives an untouched pill opening back its name and
+    // intent. A choice made explicitly has already cleared the offer.
+    if (addressing?.applied && !holdsWriting(this.draft)) {
+      this.draft.intent = null;
+      this.draft.whisper = null;
+      addressing.applied = false;
+    }
     if (editsReply && !this.holdsReplyWriting) this.replyEdit = null;
     this.localVersion += 1;
   }

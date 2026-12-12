@@ -841,7 +841,7 @@ export class InlineComposer {
       matches => this.bar.openMentionChoices(matches, () => { if (this.editor) this.paintRecipients(); }));
     const names = this.names(editor, report);
     this.visitorAddresses?.(editor, day || readOnly ? [] : undefined);
-    const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.offeredIntent;
+    const offeredIntent = this.firstOfferEditor === editor && editor.offeredAddressees.length && editor.addressingOffer?.intent;
     const draft = day ? { ...editor.draft, intent: 'tell', whisper: false }
       : offeredIntent ? { ...editor.draft, ...chosen(offeredIntent) } : editor.draft;
     paintChoice(this.$('intent-row'), { draft,

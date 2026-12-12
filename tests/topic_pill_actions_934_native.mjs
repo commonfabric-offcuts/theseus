@@ -90,8 +90,13 @@ for (const phone of [false, true]) {
     await field.fill('An update for Lin');
     await who.filter({ hasText: /^Tell Lin ·/ }).waitFor();
     await shot('tell');
+    await field.fill('');
     await escape();
     await (foldedHuman ? more : human).and(page.locator(':focus')).waitFor();
+    await reveal(pill);
+    await press(pill);
+    await addressed('ask', 'carbon');
+    await escape();
 
     const onFeed = await shownPills();
     await press(agents);
