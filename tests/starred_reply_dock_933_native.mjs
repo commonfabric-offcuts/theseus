@@ -113,8 +113,14 @@ try {
       assert.equal((await (await closeSaved).json()).status, 'committed');
       await section.waitFor({ state: 'hidden' });
       assert.equal(await page.locator('.starred-fold-feedback').count(), 0);
-      if (phone) await page.locator('#things-open').tap();
+      await page.locator('.shelf-ghost, .feed-dossier-swipe-release, .shelf-landing').first().waitFor({ state: 'detached' });
+      await page.getByText('1 closed · in the Dock →', { exact: true }).waitFor();
+      if (phone) {
+        await page.locator('#things-open').tap();
+        await page.locator('html[data-things-open]').waitFor({ state: 'attached' });
+      }
       await row.and(page.locator('[aria-label$=", closed"]')).waitFor();
+      await row.evaluate(node => Promise.allSettled(node.getAnimations().map(animation => animation.finished)));
       assert.deepEqual(await page.evaluate(() => window.dockSwipeFlights), reduced ? [] : [root]);
       await shot('closed');
 
@@ -125,6 +131,8 @@ try {
       await card(returned).waitFor();
       assert.equal(await star(starred).getAttribute('aria-pressed'), 'true');
       assert.equal(await star(root).getAttribute('aria-pressed'), 'false');
+      await card(starred).scrollIntoViewIfNeeded();
+      await shot('returned');
       if (!phone) await page.waitForTimeout(270);
       const plainSaved = receipt('message.fold', plain);
       await Promise.all([plainSaved, swipe(card(plain).locator('.message-preview'))]);
