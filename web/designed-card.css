@@ -187,8 +187,11 @@
   border-radius: 0;
 }
 .broadsheet-photo .card-image:not(:has(> img)) > .card-image-name { display: none; }
-.broadsheet-photo .card-image img.image-thumb { object-fit: contain; }
-.designed-card[data-crop=photo] .broadsheet-photo .card-image img.image-thumb { object-fit: cover; }
+.broadsheet-photo .card-image img.image-thumb { object-fit: contain; object-position: center; }
+.designed-card[data-crop=photo] .broadsheet-photo .card-image img.image-thumb {
+  object-fit: cover;
+  object-position: var(--image-crop-position);
+}
 .designed-card[data-crop=headline] .broadsheet-photo .card-image { aspect-ratio: 2 / 1; }
 .broadsheet figcaption {
   padding-block: .3rem;
@@ -486,7 +489,6 @@
 .design-editorial .design-family-photo img {
   block-size: 100%;
   object-fit: cover;
-  object-position: center;
 }
 
 .design-editorial .design-family-copy {
@@ -513,6 +515,7 @@
 
 .designed-card[data-crop='whole'] :is(.design-poster, .design-clipping) .design-family-photo img {
   object-fit: contain;
+  object-position: center;
 }
 
 .designed-card[data-crop='headline'] :is(.design-poster, .design-clipping) .design-family-photo {
