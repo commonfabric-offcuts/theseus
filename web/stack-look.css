@@ -155,7 +155,7 @@
 .reply-stack[data-single=false]:not(.only-new *)>[data-id],
 .reply-stack[data-single=false]:not(.only-new *) .stack-head-card{scroll-margin-top:calc(var(--stack-pad) + var(--stack-tab-h) + 4px)}
 .reply-stack[data-head-open=false]:not(.only-new *) .message-card.stack-head-card{
-  min-height:0;height:0;padding:0;border:0;background:none;box-shadow:none;outline:none;overflow:visible}
+  min-height:0;height:0;padding:0;border:0;--message-card-surface:transparent;box-shadow:none;outline:none;overflow:visible}
 .reply-stack[data-head-open=false]:not(.only-new *) .stack-head-card>:not(.stack-head){display:none}
 .reply-stack[data-head-open=true]:not(.only-new *) .stack-head-card{margin-bottom:0}
 .reply-stack[data-single=false]>.message-fold>.fold-line{display:none}
@@ -709,10 +709,10 @@
    the reader's own or anyone's, and a fold outside a dossier (a placed
    single message too) keep the feed's read state. The reader's own cards
    keep their black. */
-.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card){--muted:var(--stack-read-ink);background:var(--read-card)}
-.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]{background:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
-.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card):hover{background:var(--read-hover)}
-.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]:hover{background:var(--agent-hover)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card){--muted:var(--stack-read-ink);--message-card-surface:var(--read-card)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]{--message-card-surface:color-mix(in srgb,var(--agent-card) var(--read-tint),var(--read-card))}
+.reply-stack[data-single=false]:not(.only-new *) .message-card[data-folded=true]:not(.own-message):not(.agent-card,.person-card):hover{--message-card-surface:var(--read-hover)}
+.reply-stack[data-single=false]:not(.only-new *) .message-card:is(.agent-card,.person-card)[data-folded=true]:hover{--message-card-surface:var(--agent-hover)}
 
 /* A narrow column (a phone): a shorter tab, a little less folder round the sheets. */
 @media(max-width:760px){
@@ -1563,7 +1563,7 @@ button.ask-choice-chip:focus-visible { outline:2px solid var(--focus); outline-o
 .row-pills>.cover-item{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
 .cover-item .cover-words{overflow-wrap:anywhere}
 
-@media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{background:#353f41}}
+@media(prefers-color-scheme:dark){.reply-stack:not(.only-new *) .message-card:not(.own-message,.agent-card,.person-card):hover{--message-card-surface:#353f41}}
 
 /* Edit echoes sit below the messages and use the reply echo's face. */
 .edit-echo{min-width:0;margin-top:var(--stack-sheet-gap)}
@@ -1866,7 +1866,7 @@ a.cover-wait-source:hover{text-decoration:underline}
 [data-cross-topic-window]>.message-window-header{color:#e0e8e5;background:#111819}
 [data-cross-topic-window] .cover-window-messages{padding-inline:.4rem}
 [data-cross-topic-cover] .cross-topic-cover-card>.message-card,
-[data-cross-topic-cover] .cross-topic-cover-card>.message-card:hover{background:#090b0b;border-color:#565b5c}
+[data-cross-topic-cover] .cross-topic-cover-card>.message-card:hover{--message-card-surface:#090b0b;border-color:#565b5c}
 .cross-topic-cover-card>.message-card>.dossier-cover{border:0}
 [data-cross-topic-window] .agent-day-feedback:empty{display:none}
 :is(#messages,.message-window-body)[style*="--sent-room-start"]::before{
@@ -1951,8 +1951,17 @@ a.cover-wait-source:hover{text-decoration:underline}
 .message-card-tools>button:focus-visible{outline:2px solid var(--focus);outline-offset:1px;z-index:1}
 .message-card-tools+.message-card-reply{margin-inline-start:0}
 .message-card.scroll-in-place>.message-reactions:has(>.message-card-tools){
-  position:sticky;inset-block-end:0;background:inherit
+  position:sticky;inset-block-end:0;background:transparent
 }
+/* The card and the chips share the current surface, including read and hover tints. */
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
+  >:is(.reaction-first,.reaction-count,.reaction-choice:not([data-result=chosen]),.reaction-pending,
+       .message-card-tools,.message-card-reply),
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)>.message-emoji>:is(.emoji-chip,.emoji-add){
+  background-color:var(--message-card-surface)
+}
+.message-card.scroll-in-place>.message-reactions:has(>.message-card-tools)
+  >:is(.reaction-first:not([aria-disabled=true],:disabled),[data-thumb-chip][aria-busy=true]){opacity:1}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=pop],
 [data-touch-card-tools] .message-card-tools:not(:has(>[data-card-tool=full]:not([hidden]))){display:none}
 [data-touch-card-tools] .message-card-tools>[data-card-tool=full]{border-radius:inherit}
