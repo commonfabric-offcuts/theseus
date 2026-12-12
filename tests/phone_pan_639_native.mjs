@@ -236,7 +236,10 @@ try {
       await (await selection).setFiles({ name: 'phone-width-fixture.png', mimeType: 'image/png', buffer: png });
       await composer.locator('.image-open').filter({ hasText: / · Ready$/ }).waitFor();
     }],
-    ['inline composer above the keyboard', today, '#inline-writing-body', checkKeyboardArrival],
+    ['inline composer above the keyboard', async () => {
+      const { topic } = await fixture.control({ method: 'prepare_composer' });
+      return '/?topic=' + topic;
+    }, '#inline-writing-body', checkKeyboardArrival],
   ];
   expectedCount = surfaces.length;
   browser = await webkit.launch();
@@ -250,7 +253,7 @@ try {
       results.push(row);
       page.on('pageerror', error => row.errors.push(error.message));
       try {
-        await page.goto(origin + url);
+        await page.goto(origin + (typeof url === 'function' ? await url() : url));
         await page.locator('body[data-ready=true]').waitFor();
         await page.locator(visible).first().waitFor();
         row.keyboardArrival = await action?.(page);
