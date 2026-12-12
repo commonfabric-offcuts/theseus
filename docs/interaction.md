@@ -463,13 +463,13 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   ⌘⌫ moves the focused row or selection to Trash. Hold ⇧ and move over rows to select from
   the last row you clicked. The range starts at the first row you point at
   if you have yet to click a row. ⌘Z undoes the last action, including Archive,
-  Trash or a move. After clicking or tapping a row in the right
-  rail’s Open dossiers section, press ⇧↓ on its feed title to select that
-  row and the next.
+  Trash or a move. After clicking or tapping a row in the Dock, press ⇧↓
+  on its feed title to select that row and the next.
 - **Swipe a dossier.** On a laptop, swipe right with two fingers on its title
   in the feed, at least 80 pixels across. On a phone, swipe the title at least
   80 pixels to the right and lift. A starred dossier closes into the Dock.
-  Other dossiers archive. Swiping right on a starred message also closes its dossier. Swiping right on a closed Dock row flashes that row.
+  Other dossiers archive. Swiping right on a starred message also closes
+  its dossier. Swiping right on a closed Dock row flashes that row.
   The dossier contains Archive and Bring back in its ⋯ menu. In a topic,
   ✕ Close is the last control in the dossier tools and on the message hover
   bar, with or without a star. It is also available in the dossier's ⋯ menu.
@@ -481,7 +481,7 @@ stop, a ring on the row the keys are on, and the words a screen reader needs
   as new under the usual New rules. Other messages still swipe to fold
   individually.
   In a topic, an archived dossier with any starred message stays listed
-  under Open dossiers. Removing the last star moves it to Archived if it
+  in the Dock. Removing the last star moves it to Archived if it
   was kept there by the star alone.
 - **Where the keys do nothing.** In writing (a text field, the Reader, a
   composer) and in a pop-up the keys are the writing's: ⌘← and ⌘→ are the

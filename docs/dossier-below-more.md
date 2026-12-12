@@ -3,13 +3,13 @@
 Swipe right on a dossier title to put the whole dossier below More messages
 for you. On a laptop, a two-finger trackpad swipe archives as it passes 80
 pixels across. On a phone, swipe the title at least 80 pixels to the right
-and lift. Rows in Open dossiers also swipe right to archive. A kept row
+and lift. Rows in the Dock also swipe right to archive. A closed row
 flashes on a right swipe and returns to the feed and lands at its title on
 a left swipe of at least 80 pixels. An open row springs back after a left swipe.
 
-Click or press Return on an Open dossiers row to reach its title. When the
-title is already fully visible below the pinned header, the press quiets the
-dossier for you, keeping its row in Open dossiers. A press on the kept row
+Click or press Return on a Dock row to reach its title. When the
+title is already fully visible below the pinned header, the press closes
+the dossier for you, keeping its row in the Dock. A press on the closed row
 brings the dossier back and lands at its title. A popup covering the feed
 closes for the jump or return. The unread count still lands at the oldest
 unread message. Quiet and Bring back update the feed and row before the
@@ -18,16 +18,14 @@ its saved position in the feed. The notice offers Undo after confirmation.
 A refused write restores the previous state. The card flies to its row in
 440 ms and returns in 300 ms. With reduced motion
 the move happens at once.
-Swiping a message itself uses the personal fold. The menu offers Archive
+Swiping a starred message closes its dossier. Swiping another message folds it for you. The menu offers Archive
 and Bring back. In a topic, the Reader's More menu describes the Archive
 action for a starred dossier as “Close · it stays in the Dock”. Command-Z
-reverses the act. More works even with no older page. On desktop with Open
-dossiers open, swiping a starred dossier in the feed makes its rail row
-current at release. Focus moves to
-that row when the flight lands, using only the rail's scroll. A newer press,
-key or focus change keeps its own focus while the swiped row remains current.
-Keep and Bring back stay quiet. Archive, moving to or
-out of Trash, and removing the star that kept a dossier on show use one-line
+reverses the act. More works even with no older page. On desktop with the
+Dock open, swiping a starred dossier in the feed makes its rail row current
+at release. Focus moves to that row when the flight lands, using only the
+rail's scroll. A newer press, key or focus change keeps its own focus while
+the swiped row remains current. Archive, moving to or out of Trash, and removing the star that kept a dossier on show use one-line
 notices with Undo. A long name is shortened on screen and available in full
 to assistive technology.
 The Reader offers the same act as an archive button beside the message's star,
@@ -38,8 +36,9 @@ docs/reader.md). The page's New message composer at rest sits between the last
 dossier above More and the More line (item 465).
 
 The choice survives reloads and devices. Existing unread messages and the
-reader's own new replies do not bring it back. A newer visible message by
-someone else in the same dossier does. Read state, answers and other readers
+reader's own new replies do not bring it back. For a person reading, a
+newer visible message from someone else brings it back when it names the
+reader or answers one of their messages. Read state, answers and other readers
 never change. Links, search and Waiting can reveal a message without removing
 the choice. Explicit Bring back clears it. A star changes where the archived
 dossier is listed while preserving the archive boundary.
@@ -135,7 +134,7 @@ can also choose Bring back to return it.
 
 Core positions include the reader's visible starred message IDs for the
 dossier, including messages outside the loaded page. In a topic, an archive
-leaves a starred dossier in its place in Open dossiers. The feed and Archived
+leaves a starred dossier in its place in the Dock. The feed and Archived
 exclude it, and its tagged row carries the same kept state. Unstarring its last
 star moves it to Archived. The Conversation keeps its existing Archive star
 ordering.

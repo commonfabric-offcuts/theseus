@@ -37,7 +37,7 @@ change:
   follows acceptance or a verified shipment for a preview (items 624 and 704). The topic's.
 - `aside` (stack.aside): the reader moved the dossier this message is the first
   message of below More, as far as a message (`through`), or brought it back
-  (none). Theirs alone. A topic keeps starred archives in Open dossiers.
+  (none). Theirs alone. A topic keeps starred archives in the Dock.
 
 A personal row belongs to its reader (`owner` is their id); a shared row has the
 empty owner. An act's revision counts its rows for that message, kind and owner,
@@ -912,7 +912,7 @@ def stack_positions(db, actor, items, *, context=None):
     place_revision, at_ms}, the most recently set first: before item 550 a stack was placed on the message heading it,
     a reply or a stack later joined into the dossier, and while the first message carries no place the page sorts the
     dossier by them, and Let new replies move it takes each away. The reader's starred messages (item 635), loaded or not,
-    light the title star. A starred archive in a topic keeps its saved position in Open dossiers.
+    light the title star. A starred archive in a topic keeps its saved position in the Dock.
     """
     context = {} if context is None else context
     roots = context.setdefault('roots', StackRoots(db, actor))
@@ -1179,7 +1179,7 @@ class Stacks:
         args = envelope["args"]
         value = _value(kind, args)
         if kind == "aside" and value.get("keep") and topic["kind"] != "topic":
-            raise Refusal("INVALID_ARGUMENT", "A hidden dossier belongs to Open dossiers in a topic")
+            raise Refusal("INVALID_ARGUMENT", "A closed dossier belongs to the Dock in a topic")
         # Dossier acts name its canonical first message as this reader's Core finds it.
         if kind in ("aside", "name", "level", "trash") and StackRoots(db, actor).root(message["id"]) != message["id"]:
             raise Refusal("STACK_CHANGED", "This is not the first message of its dossier now; read it again")

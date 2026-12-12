@@ -438,7 +438,7 @@ opens the regular pencil sheet with those agents named. The sheet uses the
 topic’s saved new-message draft, including writing and recipient choices from
 the previous inline field. Closing the sheet keeps the draft on Agents.
 A confirmed send opens Feed with the new dossier in view and current in
-Open dossiers, including when the topic has already refreshed.
+the Dock, including when the topic has already refreshed.
 
 The outcome Team page keeps This team and All agents. Full cards in a topic
 use its existing Team read for the outcome’s members. A participant from
@@ -688,10 +688,9 @@ that agent in the outcome. Its count comes from the opt-in `workspace_waits`
 projection of `workspace_team`, which supplies the count and oldest root per
 agent. Topic Agents and the floating agent card use the local wait details
 from `workspace_team` with `topic_id`. The first wait carries
-`dossier_title`, using the dossier name or the same opening line as Open
-dossiers, and `sent_ms` for the source. The row opens that source in the
-dossier. Its answer, Accept, reply, and thumbs-up controls act independently
-of the row.
+`dossier_title`, using the dossier name or the same opening line as the
+Dock, and `sent_ms` for the source. The row opens that source in the dossier.
+Its answer, Accept, reply, and thumbs-up controls act independently of the row.
 
 The agent view reads `workspace_team_agent_dossiers` with `workspace_id`,
 `topic_id` (the topic it opens from) and `actor_id`. Core rechecks the Team
