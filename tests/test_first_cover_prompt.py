@@ -80,6 +80,16 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
         found = self.store.view("owner", "dossier_cover", {"message_id": self.root})
         self.assertEqual((found["cover"], found["cover_revision"]), (None, 1))
 
+    def test_birth_without_standing_words_warns_and_records_facts(self):
+        reply, _ = self.reply()
+        code, output, error = self.run_cli("birth", reply, "--root", self.root, "--expected-name", "0",
+                                           "--expected-cover", "0", "--nature", "Build",
+                                           "--done-when", "The route is ready.")
+        self.assertEqual(code, 0, output)
+        self.assertEqual(error, "TLDR_MISSING: add --stands: one sentence the reader needs first\n")
+        self.assertEqual(self.store.view("owner", "dossier_cover", {"message_id": self.root})["cover"]["birth"],
+                         {"nature": "Build", "done_when": "The route is ready."})
+
     def test_fresh_cover_keeps_steps_and_the_owner_wait_in_one_place(self):
         reply, prompt = self.reply()
         self.assertIn("The cover is the live interface", prompt)
@@ -187,7 +197,7 @@ class FirstCoverPromptCase(test_agent_verbs.AgentVerbCase):
             self.assertEqual(observed.call_count, 3)
             code, _, err = self.run_cli("birth", reply, "--root", self.root, "--expected-name", "0",
                                          "--expected-cover", "0", "--nature", "Decision", actor="outsider")
-            self.assertEqual((code, err), (0, ""))
+            self.assertEqual((code, err), (0, "TLDR_MISSING: add --stands: one sentence the reader needs first\n"))
             self.assertEqual(observed.call_count, 3)
         for shown in (output, reread):
             command_line = next(line for line in shown.splitlines() if line.startswith("  Newest example topic · "))

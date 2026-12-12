@@ -80,6 +80,7 @@ class CoverRefreshCase(ReaderCase):
         request = self.sql("SELECT requester_id,recipient_id,message_id,kind,body FROM refresh_requests WHERE id=?", (pending["request_id"],))[0]
         self.assertEqual(request[:4], ("owner", "agent-b", self.root, "cover_refresh"))
         self.assertIn("latest facts", request[4])
+        self.assertIn("one sentence the reader needs first in --stands", request[4])
         self.assertEqual(self.sql("SELECT d.recipient_id FROM deliveries d JOIN delivery_reasons r ON r.delivery_id=d.id WHERE d.request_id=? AND r.reason='request'", (pending["request_id"],)), [("agent-b",)])
         self.assertEqual(self.refresh(op="refresh-once", revision=1), receipt)
         second = self.committed(self.refresh(actor="agent-a", revision=0))

@@ -107,8 +107,21 @@ uses the viewer's local time today and includes the date on earlier days.
 Opening the fold hides the time. Optional Settled appears after Where and
 before Log. The plain CLI
 shows the first nonempty line of each section. Use `aim-next --json cover ROOT`
-to read the full Markdown. Standing words are the lead for a structured
-cover. Use one or two plain sentences there.
+to read the full Markdown. The cover and its preview lead with the first
+sentence of Where it stands. An opening paragraph without sentence punctuation
+is the lead on its own. When the lead comes from a standalone list, More
+opens the original list with its quote ranges.
+Covers with a Settled section can use its summary when Where it stands is
+empty. The cover labels the lead TL;DR, or Finding for research. A first
+sentence longer than 160 characters ends in an ellipsis with its full text on
+hover. Opening the fold after a capped lead reveals the full sentence and
+the rest of the standing words in order. An empty lead
+reads “not written yet” and the existing refresh control requests an update.
+
+CLI cover and birth writes warn on stderr when the saved cover has neither
+standing words nor Settled. A refresh request also reports a missing lead.
+A newly supplied first sentence longer than 160 characters produces a
+length warning. A warning leaves the write or request successful.
 
 After a plain CLI cover write, the echo adds summaries for a section made up
 of one task list and for tables with Step and State columns. A Track summary

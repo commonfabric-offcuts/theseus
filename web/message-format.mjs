@@ -697,10 +697,13 @@ function readLine(m, { doc = globalThis.document, partial = false, meter, spans 
     if (kind === 'code') { const node = element('code', 'md-code', start, end); node.append(textNode(codeWords(inner))); return node; }
     if (kind in TAGS) { const node = element(TAGS[kind], '', start, end); for (const child of words(inner)) node.append(child); return node; }
     // A bare address or id shows its own words.
-    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node, node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true }));
+    if (!inner) return renderLink(doc, text.slice(start, end), link, node => placed(node,
+      node.nodeType === 3 ? { words: m.slice(start, end) } : { start: m.at(start), end: m.at(end), link: true,
+        ...(link.href && link.route?.kind !== 'topic' && { splitLink: link }) }));
     // A [named](link) shows other words than the message's, so it is quoted
     // whole (atomic), and what is drawn inside it maps to it.
-    const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true });
+    const placeLink = node => placed(node, { start: m.at(start), end: m.at(end), link: true, atomic: true,
+      ...(link.fragment === undefined && { splitLink: link }) });
     const a = link.fragment === undefined ? renderLink(doc, text.slice(...inner), link, placeLink)
       : placeLink(coverFragmentControls.get(m.at(start)));
     a.textContent = '';
@@ -737,39 +740,51 @@ export function firstSentenceEnd(text) {
   return ending ? ending.index + ending[0].length : null;
 }
 
-// Keep the source maps on either side of a sentence boundary. An authored
-// link remains one control, even if its label contains several sentences.
-export function splitInlineSentence(doc, nodes) {
+// Keep the source maps on either side of a sentence boundary.
+export function splitInlineSentence(doc, nodes, options) {
   const boundary = firstSentenceEnd(nodes.map(displayedInline).join(''));
-  return boundary === null ? [nodes, []] : splitInlineAt(doc, nodes, boundary);
+  return boundary === null ? [nodes, []] : splitInlineAt(doc, nodes, boundary, options);
 }
 
 const displayedInline = node => node.textContent || node.text || '';
 
-export function splitInlineAt(doc, nodes, boundary, keepLinkInTail = false) {
+export function splitInlineAt(doc, nodes, boundary, options = {}) {
+  const { keepLinkInTail = false, splitLinks = false } = options;
   const before = [], after = [];
   for (const node of nodes) {
     const length = displayedInline(node).length;
+    const span = SOURCE.get(node);
+    const link = splitLinks && span?.splitLink;
     if (boundary <= 0) after.push(node);
     else if (boundary >= length) before.push(node);
-    else if (node.tagName === 'A' || keepLinkInTail && SOURCE.get(node)?.link)
+    else if (!link && (node.tagName === 'A' || keepLinkInTail && span?.link))
       (keepLinkInTail ? after : before).push(node);
     else if (node.nodeType === 3) {
-      before.push(sliceFormattedText(doc, node, 0, boundary));
-      after.push(sliceFormattedText(doc, node, boundary, length));
+      const slice = (start, end) => sliceFormattedText(doc, node, start, end) ??
+        doc.createTextNode(node.data.slice(start, end));
+      before.push(slice(0, boundary));
+      after.push(slice(boundary, length));
     } else {
-      const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, keepLinkInTail);
+      const [lead, rest] = splitInlineAt(doc, [...(node.childNodes ?? node.children)], boundary, options);
       if (!rest.length) before.push(node);
       else if (!lead.length) after.push(node);
       else {
-        const span = SOURCE.get(node);
-        const end = endOf(lead.at(-1));
-        const continuation = doc.createElement(node.tagName.toLowerCase());
+        const continuation = link ? linkNode(doc, '', link) : doc.createElement(node.tagName.toLowerCase());
         continuation.className = node.className;
         node.replaceChildren(...lead);
         continuation.append(...rest);
-        before.push(placed(node, { ...span, end }));
-        after.push(placed(continuation, { ...span, start: end }));
+        if (link && span.atomic) {
+          // Both drawn parts still quote the author's one Markdown link.
+          before.push(node);
+          after.push(placed(continuation, span));
+        } else if (span) {
+          const end = link ? span.start + boundary : endOf(lead.at(-1));
+          before.push(placed(node, { ...span, end }));
+          after.push(placed(continuation, { ...span, start: end }));
+        } else {
+          before.push(node);
+          after.push(continuation);
+        }
       }
     }
     boundary -= length;
