@@ -14,7 +14,7 @@ LIMITS = {
     "attachment_count": 8, "attachment_bytes": 67108864,
     "memory_references": 32,
     "dossier_batch_targets": 100,
-    "folder_depth": 8, "folder_topic_ids": 100, "folder_name_utf8_bytes": 4096,
+    "folder_depth": 8, "folder_topic_ids": 100, "folder_name_utf8_bytes": 4096, "folder_tree_rows": 500,
     "rail_dim_choices": 2048,
     "workspace_links": 500, "link_url_utf8_bytes": 4096, "link_title_utf8_bytes": 1024,
     "media_file_bytes": 67108864, "media_name_utf8_bytes": 1024,
@@ -25,6 +25,10 @@ LIMITS = {
     # REWAKE_MS periods for an abandoned Edit; a person working in the field renews it with every save.
     "edit_hold_ms": 120000,
 }
+
+# Hosted Core transports small JSON results in the framed header.
+HOSTED_JSON_FRAME_BYTES = LIMITS["http_envelope_bytes"] + 8192
+
 
 # A reader can see a topic as its outcome's owner or member, its creator, or an active participant.
 ACTOR_SEAT_ENDED = "EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id AND end_state='ended')"

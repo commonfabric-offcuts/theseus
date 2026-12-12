@@ -350,6 +350,10 @@ class BuildTopicsCase(PipelineCase):
         now = answer["building"][0]
         self.assertEqual((now["id"], now["unread"], now["addressed"], [ask["actor_id"] for ask in now["asks"]], now["build"]), ("t1", 1, 1, ["owner"], True),
                          "t1, with what its row carries")
+        full = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True})
+        listed = next(item for item in full["items"] if item["id"] == "t1")
+        self.assertEqual((listed["home"], listed["aliases"]), (None, []))
+        self.assertEqual((full["building"][0]["home"], full["building"][0]["aliases"]), (None, []))
         later = self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": True, "limit": 1, "cursor": answer["next_cursor"]})
         self.assertEqual([item["id"] for item in later["building"]], ["t1"], "on every page")
         self.assertNotIn("building", self.store.view("owner", "workspace_topics", {"workspace_id": "w1", "build": False}), "the outline's list has no Now")

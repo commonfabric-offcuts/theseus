@@ -44,6 +44,44 @@ class TopicFolders:
             raise Refusal("FOLDER_NOT_FOUND", "No such folder in this outcome")
         return row
 
+    def _folder_tree(self, db, workspace_id, available):
+        # Take one level at a time so the cap never leaves a child without its parent.
+        folders = []
+        room = min(available, LIMITS["summary_utf8_bytes"]) - 2  # JSON array brackets.
+        limit = LIMITS["folder_tree_rows"]
+        query = ("SELECT id,parent_id,name,position,revision FROM topic_folders WHERE workspace_id=? "
+                 "AND parent_id %s ORDER BY parent_id,position,id LIMIT ?")
+        rows = db.execute(query % "IS NULL", (workspace_id, limit + 1)).fetchall()
+        while rows:
+            parents = []
+            for row in rows:
+                folder = dict(row)
+                room -= len(_json(folder).encode("utf-8")) + bool(folders)
+                if len(folders) == limit or room < 0:
+                    return {"folders": folders, "folders_truncated": True}
+                parents.append(folder["id"])
+                folders.append(folder)
+            rows = db.execute(query % "IN (SELECT value FROM json_each(?))",
+                              (workspace_id, _json(parents), limit - len(folders) + 1)).fetchall()
+        return {"folders": folders, "folders_truncated": False}
+
+    def _add_topic_placements(self, db, workspace_id, items):
+        placements = {item["id"]: {"home": None, "aliases": []} for item in items}
+        if not placements:
+            return
+        for entry in db.execute(
+                "SELECT e.topic_id,e.folder_id,e.alias FROM folder_entries e "
+                "JOIN topic_folders f ON f.id=e.folder_id AND f.workspace_id=? "
+                "WHERE e.topic_id IN (SELECT value FROM json_each(?)) ORDER BY e.topic_id,e.folder_id",
+                (workspace_id, _json(list(placements)))):
+            placement = placements[entry["topic_id"]]
+            if entry["alias"]:
+                placement["aliases"].append(entry["folder_id"])
+            else:
+                placement["home"] = entry["folder_id"]
+        for item in items:
+            item.update(placements[item["id"]])
+
     def _folder_depth(self, db, workspace_id, folder_id):
         seen = set()
         while folder_id is not None:
