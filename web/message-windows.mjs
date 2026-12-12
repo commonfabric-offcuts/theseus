@@ -324,7 +324,6 @@ export class MessageWindows {
     this.readSizes?.disconnect();
     for (const index of this.windows.values()) {
       if (index.remote) this.cross?.closed(index);
-      this.win.clearTimeout(index.updateTimer);
       index.record?.finish?.();
       this.clearHeader(index);
       index.panel.remove();
@@ -421,8 +420,7 @@ export class MessageWindows {
       this.coverTearouts.set(id, dossier);
     }
     const { actions, footer } = index;
-    index.update = element(this.doc, 'button', 'message-window-update');
-    actions.prepend(index.update, this.moreButton(id, index));
+    actions.prepend(this.moreButton(id, index));
     const history = element(this.doc, 'button', 'message-window-history', 'Earlier replies');
     const { footerActions, thumbs } = this.replyActions(id);
     footer.append(history, footerActions);
@@ -821,9 +819,12 @@ export class MessageWindows {
     this.paintDossierNewest(index, latest);
     const refreshKey = JSON.stringify([cover.root_id, cover.revision, cover.refresh_revision]);
     if (index.refreshKey !== refreshKey) {
-      index.refresh?.remove();
-      index.refresh = this.coverUpdate(cover);
-      if (index.refresh) index.actions.prepend(index.refresh);
+      const previous = index.refresh;
+      index.refresh = this.coverUpdate(cover, previous);
+      if (index.refresh !== previous) {
+        previous?.remove();
+        if (index.refresh) index.actions.prepend(index.refresh);
+      }
       index.refreshKey = refreshKey;
     }
     if (index.refresh) index.refresh.hidden = index.folded;
@@ -1049,7 +1050,6 @@ export class MessageWindows {
     this.windows.delete(id);
     if (index.remote) this.cross?.closed(index);
     index.record?.finish?.();
-    this.win.clearTimeout(index.updateTimer);
     this.closeAgentCard?.(index.panel);
     this.clearStarredFold?.(index.panel);
     this.clearHeader(index);
@@ -1442,20 +1442,14 @@ export class MessageWindows {
   }
 
   paintUpdate(index, item) {
-    const update = this.update(item);
-    if (index.updateUntil !== update?.until) {
-      this.win.clearTimeout(index.updateTimer);
-      index.updateUntil = update?.until;
-      if (update?.until > Date.now()) index.updateTimer = this.win.setTimeout(() => this.paintUpdates(), update.until - Date.now() + 1);
+    const previous = index.update;
+    const update = this.update(item, previous);
+    if (previous !== update) {
+      previous?.remove();
+      if (update) index.actions.prepend(update);
+      index.update = update;
     }
-    index.update.hidden = !update || index.folded;
-    if (update) {
-      index.update.textContent = update.words || '↻';
-      index.update.title = update.label;
-      index.update.setAttribute('aria-label', update.label);
-      index.update.disabled = Boolean(update.disabled);
-      index.update.onclick = () => update.act?.();
-    }
+    if (update) update.hidden = index.folded;
   }
 
   minimumWidth() {

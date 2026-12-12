@@ -32686,8 +32686,8 @@
    "break": [
     [
      "web/cover-refresh.mjs",
-     "status.textContent = local.error;",
-     "status.textContent = local.error || (pending ? 'Awaiting new cover' : 'Requesting update');"
+     "status.textContent = inWindow && error ? `Couldn't ask for an update: ${error}` : error;",
+     "status.textContent = error || (pending ? 'Awaiting new cover' : 'Requesting update');"
     ]
    ],
    "check": {

@@ -118,13 +118,21 @@ try {
       await inside.locator('.ask-choice-chip[data-result=chosen]').filter({ hasText: 'Use Room B' }).waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
       const request = page.waitForResponse(response => response.request().postDataJSON()?.kind === 'stack.cover_refresh');
-      await popup.locator('.message-window-actions>.cover-refresh button').click();
+      const update = popup.locator('.message-window-actions .cover-refresh-glyph');
+      const widthOf = async locator => (await locator.boundingBox()).width;
+      const widthBefore = await widthOf(update);
+      await update.click();
       const refreshReceipt = await (await request).json();
       assert.equal(refreshReceipt.status, 'committed', JSON.stringify(refreshReceipt));
-      await popup.getByText('Asked just now', { exact: true }).waitFor();
+      const pending = update.getByRole('status', { name: `Asked ${authorName} to update this cover` });
+      await pending.waitFor();
+      assert.equal(await widthOf(update), widthBefore);
+      assert.equal(await pending.locator('span').first().evaluate(dot => getComputedStyle(dot).animationName), 'none');
       await write('-refreshed', { stands: quote + ' The room is booked.' });
       await inside.getByText('The room is booked.', { exact: false }).first().waitFor();
-      await popup.locator('.message-window-actions [title="Ask for update"]').first().waitFor();
+      await popup.locator('.message-window-actions .cover-refresh-glyph[title="Updated"]').waitFor();
+      assert.equal(await widthOf(update), widthBefore);
+      await popup.locator('.message-window-actions .cover-refresh-glyph[title="Ask for update"]').waitFor();
       assert.equal(await inside.evaluate(node => node === window.originalCover), true);
 
       await page.clock.setFixedTime(new Date(Date.now() + 3 * 86_400_000));

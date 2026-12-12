@@ -34,6 +34,8 @@ import { paintReactions, paintThumbPending, mayThumb, mayAnswer, currentThumbs, 
 import { entries, entryOf, navigationStops, shownSelected, stopAt, onEarlierRow } from './reply-stacks.mjs';
 import { revealSelection } from './reveal.mjs';
 import { showGlyph } from './glyphs.mjs';
+import { windowUpdateState } from './cover-refresh.mjs';
+import { waitingDots } from './outcome-conversation.mjs';
 import { FeedPassages } from './feed-passages.mjs';
 import { drawnRevision, hasTextDisplayRules } from './message-format.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
@@ -477,10 +479,25 @@ export class MessageMenu {
     update.hidden = !canUpdate || Boolean(this.barFit?.overflow.includes('update'));
     this.buttons.keep.hidden = !keep || Boolean(this.barFit?.overflow.includes('keep'));
     if (choice) {
-      showGlyph(update, choice.glyph, this.doc);
-      const { pending, busy } = choice.state();
-      update.setAttribute('aria-disabled', String(pending || busy));
-      update.title = busy ? 'Requesting update' : pending ? 'Update requested' : choice.label;
+      const state = choice.state();
+      const inside = card.closest('.message-window');
+      const windowState = inside && windowUpdateState(state, this.nameOf, item.author_id ?? item.author);
+      if (this.updateUntil !== windowState?.until) {
+        const view = this.doc.defaultView;
+        if (this.updateTimer !== undefined) view.clearTimeout(this.updateTimer);
+        this.updateUntil = windowState?.until;
+        if (this.updateUntil) this.updateTimer = view.setTimeout(() => this.paintBar(), this.updateUntil - Date.now() + 1);
+      }
+      if (windowState?.waiting) {
+        if (!update.firstElementChild?.classList.contains('item-waiting') || update.title !== windowState.label) {
+          const dots = waitingDots(this.doc, windowState.label);
+          dots.setAttribute('aria-hidden', 'true');
+          update.replaceChildren(dots);
+        }
+      } else showGlyph(update, choice.glyph, this.doc);
+      update.title = windowState?.label ?? (state.busy ? 'Requesting update' : state.pending ? 'Update requested' : choice.label);
+      update.setAttribute('aria-label', windowState?.label ?? choice.label);
+      update.setAttribute('aria-disabled', String(state.pending || state.busy || Boolean(windowState?.until)));
     }
     thumb.hidden = !mayThumb(item, this.viewer);
     const count = currentThumbs(item).length, ownThumb = thumbed(item, this.viewer);
@@ -710,8 +727,9 @@ export class MessageMenu {
     if (name === 'update') {
       const choice = this.updateChoice?.(item, card);
       if (!choice || this.barless(entry)) return;
-      const { pending, busy } = choice.state();
-      if (pending || busy) return;
+      const state = choice.state();
+      const windowState = card.closest('.message-window') && windowUpdateState(state, this.nameOf, item.author_id ?? item.author);
+      if (state.pending || state.busy || windowState?.until) return;
       this.acted(item.id);
       const sent = choice.act();
       this.paintBar();
