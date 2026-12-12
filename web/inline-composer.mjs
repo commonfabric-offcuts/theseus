@@ -644,6 +644,10 @@ export class InlineComposer {
   resetSheetHeight() {
     if (!this.sheet) return;
     this.sheetResize?.disconnect();
+    if (this.sheetHeightFrame != null) {
+      this.root.ownerDocument.defaultView.cancelAnimationFrame(this.sheetHeightFrame);
+      this.sheetHeightFrame = null;
+    }
     this.sheetGrowth?.cancel();
     this.root.style.removeProperty('--pencil-held-height');
     this.heldSheetHeight = this.drawnSheetHeight = 0;
@@ -669,7 +673,15 @@ export class InlineComposer {
         this.sheetGrowth = sheet.animate({ height: [`${before}px`, `${after}px`] }, { duration: 120, easing: 'ease' });
       }
     };
-    this.sheetResize ??= new ResizeObserver(keep);
+    // A growth animation changes the sheet observed by other controls.
+    // Apply it outside the current ResizeObserver delivery.
+    this.sheetResize ??= new ResizeObserver(() => {
+      if (this.sheetHeightFrame != null) return;
+      this.sheetHeightFrame = view.requestAnimationFrame(() => {
+        this.sheetHeightFrame = null;
+        keep();
+      });
+    });
     keep();
     this.sheetResize.observe(root, { box: 'border-box' });
   }

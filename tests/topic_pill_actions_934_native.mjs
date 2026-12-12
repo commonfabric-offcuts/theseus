@@ -179,6 +179,14 @@ for (const phone of [false, true]) {
     await press(human);
     await press(who);
     await press(choose('ask'));
+    if (phone) {
+      const writing = await field.boundingBox();
+      const preview = await sheet.locator('#inline-design-mobile').boundingBox();
+      const firstDesign = await sheet.locator('.design-picker-option').first().boundingBox();
+      assert.ok(writing && preview && firstDesign);
+      assert.ok(writing.y + writing.height <= preview.y + 1, 'writing ends before the mobile preview');
+      assert.ok(preview.y + preview.height <= firstDesign.y + 1, 'mobile preview ends before the design options');
+    }
     await shot('recipient-picker');
     await press(sheet.locator('#inline-who-done'));
     await sheet.locator('#inline-who-panel').waitFor({ state: 'hidden' });
