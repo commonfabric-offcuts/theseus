@@ -61,6 +61,13 @@ try {
         assert.ok((await target.getAttribute('aria-label')).endsWith(state));
         assert.equal(await target.locator('.open-dossier-mark svg').getAttribute('data-glyph'), glyph);
         assert.equal((await target.locator('.open-dossier-detail').textContent()).includes('in a window'), state === 'in a window');
+        const colors = await target.evaluate(row => ({
+          row: getComputedStyle(row).color,
+          title: getComputedStyle(row.querySelector('.open-dossier-title')).color,
+          detail: getComputedStyle(row.querySelector('.open-dossier-detail')).color,
+        }));
+        assert.equal(colors.title, state === 'closed' ? colors.detail : colors.row);
+        if (state === 'in a window') assert.notEqual(colors.title, colors.detail);
       };
       const panel = page.locator('[data-window-dossier], [data-window-cover]');
       const ghost = page.locator('.dock-drag-ghost');

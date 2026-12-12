@@ -46,6 +46,7 @@ export function paintDossierListRow(controls, row, current = false, { starInTitl
   const visibleCount = signal === 'waiting' ? count : '';
   if (unread.textContent !== visibleCount) unread.textContent = visibleCount;
   if (folder) {
+    button.toggleAttribute('data-in-window', inWindow);
     const icon = closed && !inWindow ? 'dossier-closed' : 'dossier-open';
     if (mark.firstElementChild?.dataset.glyph !== icon) mark.replaceChildren(glyph(icon, mark.ownerDocument, 14));
     const state = row.waits ? 'waiting' : row.unread ? 'new' : 'read';
