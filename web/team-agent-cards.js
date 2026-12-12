@@ -109,6 +109,12 @@ export function makeAgentSetup(page, row, doc) {
     const edit = page.button(row, 'prompt', 'Edit role and prompt…', () => page.openEditor(row, 'prompt'));
     panel.append(edit);
   }
+  if (row.kind !== 'person' && page.removeAgentTopic) {
+    const topics = page.button(row, 'setup-topics', 'Topics…', event =>
+      void page.cards.openTopics(row.actor_id, page.identityName(row), event.currentTarget, page));
+    topics.setAttribute('aria-haspopup', 'dialog');
+    panel.append(topics);
+  }
   if (row.can_retire && page.management) {
     const retire = page.button(row, 'retire', 'Retire…', () =>
       void page.management.openRetire(row, page.buttons.get(row.actor_id)?.get('retire') ?? page.back));
@@ -539,13 +545,13 @@ export class TeamCardViews {
     }
   }
 
-  async openTopics(actor, name, opener) {
+  async openTopics(actor, name, opener, membership = null) {
     if (this.dialog) return;
     const { doc } = this;
     const dialog = element(doc, 'dialog', 'team-sheet agent-card-all-sheet');
     this.dialog = dialog;
-    const title = element(doc, 'h2', '', `Topics · ${name}`);
-    title.id = 'agent-card-all-title';
+    const title = element(doc, 'h2', '', membership ? `Topics ${name} is in` : `Topics · ${name}`);
+    title.id = membership ? 'agent-setup-topics-title' : 'agent-card-all-title';
     dialog.setAttribute('aria-labelledby', title.id);
     const close = element(doc, 'button', 'quiet', 'Close');
     close.type = 'button';
@@ -560,36 +566,82 @@ export class TeamCardViews {
     more.hidden = true;
     content.append(list, status, more);
     dialog.append(header, content);
-    this.host.append(dialog);
+    // A membership change can remove the card that opened the sheet.
+    (membership ? doc.body : this.host).append(dialog);
     close.onclick = () => dialog.close();
     dialog.addEventListener('close', () => {
       dialog.remove();
       if (this.dialog === dialog) this.dialog = null;
-      const current = this.nodes.get(actor)?.all ?? opener;
+      const current = membership ? opener : this.nodes.get(actor)?.all ?? opener;
       if (current.isConnected) current.focus();
+      else if (membership?.current()) membership.backTarget().focus();
     });
     dialog.showModal();
     let cursor;
+    let removing = false;
+    const current = () => dialog.open && (!membership || membership.current());
+    const memberRow = item => {
+      const row = element(doc, 'li', 'agent-card-topic agent-setup-topic');
+      const link = topicLink(doc, item, 'agent-card-topic-link');
+      link.setAttribute('aria-label', item.title);
+      link.replaceChildren(element(doc, 'span', 'agent-card-topic-title', item.title));
+      if (Number.isFinite(item.activity_ms)) link.append(timeNode(item.activity_ms, doc));
+      row.append(link);
+      if (!item.may_remove) return row;
+      const remove = element(doc, 'button', 'quiet', 'Remove');
+      remove.type = 'button';
+      remove.setAttribute('aria-label', `Remove ${name} from ${item.title}`);
+      remove.onclick = async () => {
+        if (removing || !current()) return;
+        removing = true;
+        remove.disabled = true;
+        status.textContent = '';
+        try {
+          const receipt = await membership.removeAgentTopic(actor, item);
+          if (!current()) return;
+          if (receipt?.status !== 'committed')
+            throw Error(receipt?.error?.message ?? 'The topic could not be updated.');
+          const next = row.nextElementSibling ?? row.previousElementSibling;
+          row.remove();
+          (next?.querySelector('a') ?? close).focus({ preventScroll: true });
+          if (!list.childElementCount) {
+            if (cursor === null) status.textContent = 'Not in any topics';
+            else await load();
+          }
+        } catch (error) {
+          if (current()) status.textContent = error.message;
+        } finally {
+          removing = false;
+          remove.disabled = false;
+        }
+      };
+      row.append(remove);
+      return row;
+    };
     const load = async () => {
       if (cursor === null || more.getAttribute('aria-disabled') === 'true') return;
       const earlier = Boolean(cursor);
       more.setAttribute('aria-disabled', 'true');
       status.textContent = 'Reading topics…';
       try {
-        const result = await this.read('workspace_team_card_topics', {
+        const args = {
           workspace_id: this.workspace, actor_id: actor, ...(cursor && { cursor }),
-        });
-        if (!dialog.open) return;
-        list.append(...result.items.map(item => topicRow(doc, item, this.reader)));
+        };
+        const result = membership ? await membership.read('workspace_team_agent_topics', args)
+          : await this.read('workspace_team_card_topics', args);
+        if (!current()) return;
+        list.append(...result.items.map(item => membership ? memberRow(item) : topicRow(doc, item, this.reader)));
         cursor = result.next_cursor ?? null;
-        if (Number.isInteger(result.topic_count)) {
+        if (!membership && Number.isInteger(result.topic_count)) {
           title.textContent = `Topics (${result.topic_count}) · ${name}`;
           this.topicCounts.set(actor, result.topic_count);
           const cardButton = this.nodes.get(actor)?.all;
           if (cardButton) cardButton.textContent = `All ${result.topic_count} ›`;
         }
         status.textContent = '';
-        if (earlier && !result.items.length) {
+        if (membership && cursor === null && !list.childElementCount) {
+          status.textContent = 'Not in any topics';
+        } else if (earlier && !result.items.length) {
           status.textContent = cursor === null ? 'No earlier topics' : 'No earlier topics in this part of history';
         } else if (cursor === null && !list.childElementCount) {
           status.textContent = 'No topics recorded';
@@ -597,7 +649,7 @@ export class TeamCardViews {
         more.textContent = 'Earlier topics';
         more.hidden = more.hidden && cursor === null;
       } catch (error) {
-        if (!dialog.open) return;
+        if (!current()) return;
         const code = error?.details?.error?.code ?? error?.code;
         if (code === 'RESYNC_REQUIRED') {
           cursor = undefined;

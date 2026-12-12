@@ -40,6 +40,16 @@ minutes and is bound to that link, ceremony and origin. A successful
 registration saves the credential and consumes both the link and the
 challenge together. People use a separate sign-in ceremony after setup.
 
+After registration, the browser saves Paper, Editorial, Vivid and Compact
+where the device has no saved choice. The verified setup reply identifies the
+enrolled person. On the first signed-in app start, the marker applies Broken
+out if their paragraph preference is absent. The Dim owner selects view 1
+when Core has no saved Dim revision and there are no existing choices to
+recover. It clears the marker after Core confirms a stored revision. The
+empty view leaves all rows visible until the person dims something.
+Bookends, System and Quiet are stored as absent values,
+so a later setup on the same browser can apply a preset in those slots.
+
 ## Sign in and session lifetime
 
 The people listener uses discoverable credentials without a list of accounts

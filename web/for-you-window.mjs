@@ -6,6 +6,7 @@ import { closeOnOutsideClick } from './dismiss.mjs';
 import { FloatingWindow } from './floating-window.mjs';
 import { forYouRow, forYouWords, waitExcerptCharacters } from './for-you-row.mjs';
 import { readFailure } from './freshness.mjs';
+import { holdInteraction, interactionTarget, watchReadingIntent } from './interaction-anchor.mjs';
 import { refreshesContent, reloader } from './live.mjs';
 import { withoutInlineEmphasis } from './message-format.mjs';
 import { openMessageMenu } from './message-menu.mjs';
@@ -177,6 +178,7 @@ export class ForYouWindow {
       reply, keepReply, popOut, isPoppedOut, raisePoppedOut, isAnswered, changed, dismissed, dismissalChanged, notice, readSource });
     this.chip = phoneChip;
     this.doc = layer.ownerDocument;
+    watchReadingIntent(this.doc);
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(desktop);
     this.phone = this.win.matchMedia(phoneChip ? phone : 'not all');
@@ -869,18 +871,25 @@ export class ForYouWindow {
 
   holdReadingRow() {
     const body = this.list?.parentElement;
-    if (!body?.scrollTop) return null;
+    const interaction = interactionTarget(body);
+    const restore = holdInteraction(body, interaction);
+    if (!restore && !body?.scrollTop) return null;
     const bounds = body.getBoundingClientRect(), visible = [];
+    const idOf = element => element.dataset.releaseItem ? `release:${element.dataset.releaseItem}` : element.dataset.dossier;
+    // A changed wait can replace the selected row. Use its stable ID before
+    // falling back to another row that survived the refresh.
+    const selected = interaction?.node.closest('.for-you-list-row');
+    if (selected) visible.push([idOf(selected), selected.getBoundingClientRect().top - bounds.top]);
     for (const element of this.list.children) {
-      if (!element.matches('.for-you-list-row') || element.hidden || element.classList.contains('for-you-settled')) continue;
-      const id = element.dataset.releaseItem ? `release:${element.dataset.releaseItem}` : element.dataset.dossier;
+      if (element === selected || !element.matches('.for-you-list-row') || element.hidden || element.classList.contains('for-you-settled')) continue;
+      const id = idOf(element);
       if (this.rows.get(id)?.result) continue;
       const box = element.getBoundingClientRect();
       if (box.top >= bounds.bottom) break;
       if (box.bottom > bounds.top) visible.push([id, box.top - bounds.top]);
     }
     return () => {
-      if (this.list.parentElement !== body) return;
+      if (this.list.parentElement !== body || restore?.()) return;
       for (const [id, offset] of visible) {
         const entry = this.rows.get(id)?.element;
         if (!entry || entry.hidden) continue;
@@ -1285,15 +1294,17 @@ export class ForYouWindow {
       if (row.poppedOut) row.poppedOut.hidden = !popped;
     }
     const focused = this.doc.activeElement;
-    for (const [index, element] of ordered.entries()) {
-      if (element !== this.list.children[index]) this.list.insertBefore(element, this.list.children[index] ?? null);
-    }
     const retained = new Set(ordered);
     for (const element of [...this.list.children]) {
       if (!retained.has(element)) element.remove();
     }
-    if (focused !== this.doc.activeElement && this.list.contains(focused) && focused.getClientRects().length)
-      focused.focus({ preventScroll: true });
+    let next = this.list.firstElementChild;
+    for (const element of ordered) {
+      // Moving a live editor can end a composition even if focus is restored.
+      // Reorder the surrounding rows around it instead.
+      if (element !== next && !(focused && element.contains(focused))) this.list.insertBefore(element, next);
+      next = element.nextElementSibling;
+    }
     this.scheduleLinkReads();
   }
 
@@ -1357,7 +1368,9 @@ export class ForYouWindow {
       const words = node(this.doc, 'span', '');
       words.append(...forYouWords(this.doc, text));
       if (linkCount(words) <= linkPreview.visibleLinks) return;
+      const held = this.holdReadingRow();
       replaceLinkHeading(linkPreview, words.childNodes);
+      held?.();
       this.schedulePlace();
     } finally {
       if (!current() && linkPreview.attempt === attempt) linkPreview.attempt = null;
@@ -1367,14 +1380,16 @@ export class ForYouWindow {
   sourceChanged(id) {
     if (id == null) this.linkReads.clear();
     else this.linkReads.delete(id);
-    let refresh = false;
+    let held, refresh = false;
     for (const row of this.rows.values()) {
       if (!row.linkPreview || id != null && row.item.wait.message_id !== id) continue;
+      if (!refresh) held = this.holdReadingRow();
       const preview = row.linkPreview;
       preview.attempt = null;
       replaceLinkHeading(preview, forYouWords(this.doc, row.item.wait.text, { partial: true }));
       refresh = true;
     }
+    held?.();
     if (refresh && !this.fenced) this.refresh(0);
   }
 

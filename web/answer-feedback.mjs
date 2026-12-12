@@ -41,7 +41,7 @@ export function hasLocalWaitCountFeedback(doc) {
 }
 
 export function watchAnswerFeedback(node, paint) {
-  node.dataset.answerFeedback = '';
+  if (node.dataset.answerFeedback !== '') node.dataset.answerFeedback = '';
   painters.set(node, paint);
   paint();
 }

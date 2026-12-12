@@ -2,6 +2,7 @@ import { DossierWindowRecord } from './dossier-window-record.mjs';
 import { cardIn, opened } from './fold.mjs';
 import { raiseWindow } from './floating-window.mjs';
 import { glyph } from './glyphs.mjs';
+import { holdInteraction, watchReadingIntent } from './interaction-anchor.mjs';
 import { revisionOf } from './message-edit-writing.mjs';
 import { messagePreview } from './message-preview.mjs';
 import { messageWriter } from './message-attribution.mjs';
@@ -55,6 +56,7 @@ export class MessageWindows {
       more, update, reply, expand, paintThumb, thumb, placeReply, moving, returned, shown, load, earlier, read, notice, openDossier, coverUpdate, paintAuthor, paintFold, starMessage, messageStarred, foldMessage, peekMessage, starredFoldDrag, clearStarredFold, undo, paintAgentPill, closeAgentCard, windowsChanged });
     this.storageKey = 'theseus-message-windows:' + JSON.stringify([instanceId, viewer]);
     this.doc = layer.ownerDocument;
+    watchReadingIntent(this.doc);
     this.win = this.doc.defaultView;
     this.desktop = this.win.matchMedia(DESKTOP);
     this.windows = new Map();
@@ -1127,6 +1129,16 @@ export class MessageWindows {
     if (!target?.isConnected || !target.getClientRects().length) return null;
     revealSelection(target, { scroller: index.body, margin: 0 });
     return target;
+  }
+
+  holdReadingPlace() {
+    const held = [];
+    for (const index of this.windows.values()) {
+      if (index.folded) continue;
+      const restore = holdInteraction(index.body);
+      if (restore) held.push(restore);
+    }
+    return held.length ? () => held.forEach(restore => restore()) : null;
   }
 
   sync(arrivals = null) {
