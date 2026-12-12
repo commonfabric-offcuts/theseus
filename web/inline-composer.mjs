@@ -675,12 +675,7 @@ export class InlineComposer {
       }
     };
     this.sheetResize ??= new ResizeObserver(() => {
-      if (!this.designPicker || this.designPicker.panel.hidden) {
-        keep();
-        return;
-      }
-      // The design picker observes the layout changed by the sheet animation.
-      // Grow the sheet outside the current ResizeObserver delivery.
+      // Growing the sheet changes the dimensions that this callback observes.
       if (this.sheetHeightFrame != null) return;
       this.sheetHeightFrame = view.requestAnimationFrame(() => {
         this.sheetHeightFrame = null;
