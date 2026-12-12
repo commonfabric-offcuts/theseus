@@ -201,6 +201,12 @@ def main():
                 case.prepare_long_card_copy()
         profile = case.path.parent / "team-owner.json"
         reader = "owner"
+        if "--setup-topics-reader" in sys.argv:
+            reader = "visitor-person"
+            workspace = {"workspace_id": "w1"}
+            version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+            case.committed(case.command("workspace.member_set", {"actor_id": reader, "present": True},
+                                        workspace, {"workspace_revision": version}))
         if "--topic-add-reader" in sys.argv:
             reader = "visitor-person"
             case.committed(case.command("participation.set", {"actor_id": reader, "present": True}, {"topic_id": "t1"}))
@@ -213,6 +219,11 @@ def main():
                 request = json.loads(line)
                 if request["method"] == "ready":
                     answer = {"origin": server.origin, "hostedSeatLimit": ACTIVE_LIMIT}
+                elif request["method"] == "setup-topics-concurrent-update":
+                    current = case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]
+                    case.post("The checklist had another update.", ms=int(time.time() * 1000), topic="build-topic")
+                    answer = {"previous": current["version"],
+                              "current": case.store.view("owner", "topic", {"topic_id": "build-topic"})["topic"]["version"]}
                 elif request["method"] == "message-update-hover":
                     case.topic("t-update-hover", "Message update controls")
                     now = int(time.time() * 1000)
