@@ -182,7 +182,7 @@ try {
           try {
             await phone.goto(facts.origin + '/?topic=' + long);
             await phone.locator('body[data-ready=true]').waitFor();
-            await phone.getByRole('button', { name: /^83 open dossiers not in the feed/ }).tap();
+            await phone.getByRole('button', { name: '83 closed · in the Dock →', exact: true }).tap();
             const sheet = phone.locator('#open-dossiers-popup:modal');
             const below = sheet.getByRole('button', { name: /^\d+ more below ↓$/ });
             await below.waitFor();

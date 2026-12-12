@@ -157,7 +157,7 @@ try {
         source: 'topic', reply_to: blockers[0], reply_without_quote: 'Append the workshop details.',
         addressees: [actor], body: longBody,
       });
-      await notes.locator('.message-window-new').filter({ hasText: /↩ 1/ }).waitFor();
+      await notes.locator('.message-window-new').filter({ hasText: /1 new/ }).waitFor();
       await page.locator(`#outline a[data-topic-id="${topic}"][href*="at=unread"]`).waitFor();
       const sighted = page.waitForResponse(response => response.url().endsWith('/api/command') &&
         response.request().postDataJSON()?.args?.seen_revisions?.[unread] === 1);

@@ -1,6 +1,6 @@
 import { nameForId } from './actor-names.mjs';
 // The right rail of a topic or an outcome's Conversation (docs/rails.md).
-// Open dossiers comes above Notebook on ordinary topic pages. Pull requests, Files,
+// The Dock comes above Notebook on ordinary topic pages. Pull requests, Files,
 // Waiting for…, Previews and
 // Skills and tools show when present; Pipeline is last. A topic always lists
 // its own pages and references. There is no scope switch, name row or Starred
@@ -61,7 +61,7 @@ export const SECTIONS = [
   ['notebook', 'Notebook'], ['prs', 'Pull requests'], ['images', 'Files'],
   ['waiting', 'Waiting for…'], ['previews', 'Links'], ['tools', 'Skills and tools'], ['pipeline', 'Pipeline'],
 ];
-const OPEN_DOSSIERS = ['dossiers', 'Open dossiers'];
+const DOCK_SECTION = ['dossiers', 'Dock'];
 function railImageLabel(resource) {
   return resource?.tags.length ? `Open image in a new tab, tags: ${railTileTagNames(resource.tags)}` : 'Open image in a new tab';
 }
@@ -371,10 +371,14 @@ export class ThingsRail {
     controls.dataset.selectionOccluder = 'top';
     this.sections = new Map();
     const holder = this.holder = element(doc, 'div', { className: 'things-sections' });
-    for (const [key, label] of [OPEN_DOSSIERS, ...SECTIONS]) {
+    for (const [key, label] of [DOCK_SECTION, ...SECTIONS]) {
       const sum = element(doc, 'span', { className: 'sum' }), body = element(doc, 'div', { className: 'things-body' });
       const disclosure = element(doc, 'button', { type: 'button', className: 'things-disclosure ol-disclosure', tabIndex: 0 }, glyph('chevron', doc));
       const name = element(doc, 'span', { className: 'things-section-name', textContent: label });
+      if (key === 'dossiers') {
+        name.classList.add('dock-heading');
+        name.prepend(glyph('dossier', doc, 13));
+      }
       const summary = element(doc, 'summary', {}, disclosure, name);
       if (key === 'images') name.append(' ', sum);
       else summary.append(sum);
@@ -459,8 +463,12 @@ export class ThingsRail {
     event.stopPropagation();
     if (event.repeat) return true;
     if (move) this.moveDossier(targets.row, action);
-    else if (!(action === 'aside' && targets.section === 'archived'))
-      this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
+    else if (action === 'aside') {
+      if (targets.section === 'open') {
+        const roster = this.handles?.openDossiers;
+        if (roster) Promise.resolve(roster.dockShortcut(targets.row, targets.ids)).catch(roster.failed);
+      }
+    } else this.dossierSetMenu.shortcut(targets.row, targets.ids, action);
     return true;
   }
 
@@ -736,6 +744,7 @@ export class ThingsRail {
     this.openingNotebook = this.shows() ? handles.openingNotebook : null;
     if (handles.openDossiers) {
       handles.openDossiers.archiveRow = (root, callbacks) => this.dossierSetMenu.archiveRow(root, callbacks);
+      handles.openDossiers.archiveShortcut = (row, ids) => this.dossierSetMenu.shortcut(row, ids, 'aside');
       handles.openDossiers.hideDossiers = (args, feedback) => this.dossierSetMenu.hideDossiers(args, feedback);
     }
     this.folds ??= new SectionFolds(this.storage, `aim-next.things.${handles.bootstrap.instance_id}.${handles.bootstrap.actor}`);

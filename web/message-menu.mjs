@@ -45,7 +45,6 @@ import {renderMessagePalette} from './message-palette.mjs';
 import { listen, shell } from './in-place-navigation.mjs';
 import { panes } from './panes.mjs';
 import { phoneRailSelection } from './dossier-selection.mjs';
-import { KEEP_DOSSIER } from './stack-menu-items.mjs';
 
 const BAR_MARGIN = 8;
 const BAR_COMPACT_WIDTH = 360;
@@ -345,11 +344,11 @@ export class MessageMenu {
       no: make('no', '🚫', "Don't"),
       reply: make('reply', '', 'Reply'),
       update: make('update', '', 'Ask for update'),
-      keep: make('keep', '', KEEP_DOSSIER),
       more: make('more', '⋯', 'More for this message'),
+      keep: make('keep', '', 'Close dossier · it stays in the Dock'),
     };
     this.buttons.more.setAttribute('aria-haspopup', 'menu'); this.buttons.more.setAttribute('aria-expanded', 'false');
-    showGlyph(this.buttons.keep, 'dossier', doc);
+    showGlyph(this.buttons.keep, 'close', doc);
     showGlyph(this.buttons.reply, 'reply', doc); bar.append(...Object.values(this.buttons));
     doc.body.append(bar);
     return bar;

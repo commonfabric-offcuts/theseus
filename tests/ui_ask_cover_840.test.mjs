@@ -46,7 +46,7 @@ test('840 bare original has a cover-plus control before the existing title tools
   assert.equal(control.getAttribute('aria-label'), 'Ask for a cover');
   assert.equal(control.title, 'Ask for a cover');
   assert.equal(tools.children[0].dataset.tool, 'cover');
-  assert.deepEqual(tools.children.slice(1).map(node => node.dataset.tool), ['reply', 'keep', 'menu']);
+  assert.deepEqual(tools.children.slice(1).map(node => node.dataset.tool), ['reply', 'menu', 'keep']);
   assert.equal(f.section().dataset.askCover, 'true');
   assert.equal(f.section().querySelector('.dossier-cover'), null);
   assert.equal(control.querySelector('svg').getAttribute('viewBox'), '0 0 24 24');

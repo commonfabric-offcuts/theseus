@@ -35,24 +35,82 @@ test('the design picker restores an explicit choice for the same saved draft', (
   const design = { family: 'broadsheet', face: 'playfair-display', crop: 'photo', loudness: 2, seed: 45,
     palette: { ground: '#ffffff', ink: '#333333', accent: '#444444' } };
   const editor = { key: 'editor', draft: { id: 'draft', generation: 'first' } };
-  const state = { choices: [design], index: 0, loudness: 2, steer: 'angrier', lockFamily: true,
+  const state = { choices: [design], index: 0, loudness: 2, steer: 'angrier', lockFamily: true, enabled: true,
     lockPalette: true, subject: 'true:true', customized: true };
   CardDesignPicker.prototype.rememberDesign.call({ editor, local, state });
   const restored = CardDesignPicker.prototype.recoveredDesign.call({ local }, editor);
   assert.deepEqual(restored.choices[restored.index], design);
   assert.equal(restored.lockFamily, true);
   assert.equal(restored.lockPalette, true);
+  assert.equal(restored.enabled, true);
   assert.equal(CardDesignPicker.prototype.recoveredDesign.call({ local },
     { ...editor, draft: { id: 'draft', generation: 'successor' } }), null);
 });
 
+test('only explicit legacy draft choices keep Design on after recovery', () => {
+  const key = 'theseus-design-preference:["instance","writer","reader"]';
+  const editor = { key: 'editor', draft: { id: 'draft', generation: 'first' },
+    context: { instanceId: 'instance', actor: 'writer', topicId: 'topic' } };
+  const values = new Map();
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), {
+    local: { getItem: key => values.get(key) },
+  });
+  const recovered = (state, value) => {
+    values.set(key, value);
+    values.set('theseus-design-draft:editor', JSON.stringify({ id: 'draft', generation: 'first', state }));
+    return picker.recoveredDesign(editor, ['reader']).enabled;
+  };
+  assert.equal(recovered({}, 'true'), false);
+  assert.equal(recovered({ toggled: true }, 'true'), true);
+  assert.equal(recovered({ customized: true }, 'true'), true);
+  assert.equal(recovered({ customized: true }, 'false'), true);
+  assert.equal(recovered({ toggled: true }, 'false'), false);
+  assert.equal(recovered({ customized: true, toggled: true }, 'false'), false);
+  assert.equal(recovered({ enabled: false, toggled: true }, 'true'), false);
+  assert.equal(recovered({ enabled: true }, 'false'), true);
+});
+
+test('recipient preferences never change a fresh or toggled draft switch', () => {
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), {
+    toggle: {}, imageReads: new Map(),
+    local: { getItem: key => key.includes('reader') ? 'false' : 'true' },
+    show() {},
+  });
+  const editor = { clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 'topic' } };
+  const update = (recipients, inline, hasWriting) => picker.update({
+    editor, recipients, inline, hasWriting, item: { attachments: [] }, context: {},
+  });
+  update([], false, false);
+  assert.equal(picker.enabled(), false);
+  update(['reader'], false, true);
+  assert.equal(picker.enabled(), false);
+  picker.state.enabled = true;
+  update(['reader'], false, true);
+  assert.equal(picker.enabled(), true);
+  update([], true, true);
+  assert.equal(picker.enabled(), true);
+  update([], true, false);
+  assert.equal(picker.enabled(), false, 'clearing the writing resets Design in the same composer');
+  picker.state.enabled = true;
+  editor.clientCycleId = 'two';
+  update(['reader'], true, false);
+  assert.equal(picker.enabled(), false);
+});
+
 test('a topic with no recipients has its own preference and can submit a design', () => {
-  const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {}, panel: { hidden: false } });
-  const editor = { clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 't1' } };
+  const values = new Map([
+    ['theseus-design-draft:editor', JSON.stringify({ id: 'draft', generation: 'first', state: { toggled: true } })],
+    ['theseus-design-topic-preference:["instance","writer","t1"]', 'false'],
+  ]);
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), {
+    imageReads: new Map(), show() {}, panel: { hidden: false }, local: { getItem: key => values.get(key) },
+  });
+  const editor = { key: 'editor', clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 't1' },
+    draft: { id: 'draft', generation: 'first' } };
   const design = { family: 'broadsheet' };
   picker.update({ editor, recipients: [], item: { attachments: [] }, context: {} });
+  assert.equal(picker.recoveredDesign(editor).enabled, false);
   picker.state.choices = [design];
-  assert.deepEqual(picker.current.preferenceKeys, ['theseus-design-topic-preference:["instance","writer","t1"]']);
   assert.equal(picker.value(editor, []), design);
   assert.equal(picker.value(editor, null), undefined);
   assert.equal(picker.value(editor, ['reader']), undefined);

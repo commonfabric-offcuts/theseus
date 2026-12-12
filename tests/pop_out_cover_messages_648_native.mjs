@@ -82,7 +82,7 @@ try {
       await fold.press('Enter');
       const first = await post('-first', 'Bring the printed agenda.', root);
       const second = await post('-second', 'The projector is ready.', root);
-      await popup.getByText('↩ 2', { exact: true }).waitFor();
+      await popup.getByText('2 new', { exact: true }).waitFor();
       assert.equal(await stream.locator('[data-floating-entry]').count(), 2);
       assert.equal(await stream.isVisible(), false, 'cards inside a folded cover stay off screen');
       await page.screenshot({ path: join(output, variant + '-folded.png') });
