@@ -698,13 +698,14 @@ The config is a JSON object. Paths for profiles and routes are relative to `inst
 | key | meaning |
 | --- | --- |
 | `live` | absolute path of the live checkout the server and runner run from |
-| `instance` | absolute instance directory, holding `data.sqlite3`, `run-server-NN/`, `run-runner-NN/` and `backups/` |
+| `instance` | absolute instance directory, holding `data.sqlite3`, `run-server-NN/`, `run-runner-NN/` and any legacy `backups/` |
 | `server_profile` | the server's profile; the backup, migration and CLI check use it too |
 | `port` | the server's loopback port |
 | `tailnet_origin` | optional; passed to the server as `--tailnet-origin` |
 | `runner_profile`, `runner_id`, `routes` | the runner's profile, `--runner-id` and routes file |
 | `python` | optional; absolute interpreter, default `/usr/bin/python3` |
 | `outcome`, `reporter_profile` | optional, together: the outcome whose checks the deploy measures, and the profile of a member who is not its coordinator, who reads them, opens fix topics, writes the run and moves the release piece |
+| `backup_root` | optional absolute directory for the instance’s pre-merge and pre-deploy backup bundles. A path under `/Volumes` requires the named volume to be mounted. Defaults to `instance/backups`. |
 | `speed_seed_dir` | optional absolute path of an existing private directory for this instance on the SSD overflow volume. Enables retention and qualification of its routine release-speed seed. |
 | `release_branch`, `repository` | optional; `release_branch` is the branch a verified new release fast-forwards on the live checkout's `origin` (such as `release/live73`); both keys are needed for `--train` and `tools/releases.py attach-judgment`: the branch trains merge into and GitHub's `owner/name` of the repository that branch, its runs and its checks are read from |
 
