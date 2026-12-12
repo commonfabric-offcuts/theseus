@@ -508,7 +508,7 @@ export class MessageMenu {
     return card.classList.contains('stack-head-card') && section.dataset.headOpen === 'false';
   }
   // A floating window owns its toolbar while its lit card is visible. The
-  // toolbar sits above the window or just below its header.
+  // toolbar follows that card, or sits above the window for the first card.
   // In the feed the toolbar follows the card's top end corner. Where that
   // would cover the reply arrow beside its time or a folded row's 👍, the
   // bar sits above that line, or else below it.
@@ -535,12 +535,19 @@ export class MessageMenu {
     const panel = window?.getBoundingClientRect();
     const limit = panel ? panel.width - 2 * WINDOW_BAR_INSET : undefined;
     const width = this.fitBar(view, limit), height = this.bar.offsetHeight;
+    const card = cardIn(this.lit);
     if (panel) {
-      const above = panel.top - height >= 4;
-      const row = above ? null : window.querySelector('.message-window-header:not([hidden])');
-      const header = row?.closest('.cover-header') ?? row;
-      const top = above ? panel.top - height : (header?.getBoundingClientRect().bottom ?? clip.top) + 4;
-      this.bar.style.left = `${panel.right - width - (above ? 0 : WINDOW_BAR_INSET)}px`;
+      const above = panel.top - height >= 4 && body.querySelector('.message-card, .dossier-cover') === card;
+      let top = panel.top - height;
+      if (!above) {
+        const row = window.querySelector('.message-window-header:not([hidden])');
+        const header = row?.closest('.cover-header') ?? row;
+        const floor = Math.max(clip.top, header?.getBoundingClientRect().bottom ?? clip.top) + 4;
+        top = Math.max(floor, Math.min(box.top - height / 2, clip.bottom - height));
+      }
+      const right = panel.right - (above ? 0 : WINDOW_BAR_INSET);
+      const left = Math.max(BAR_MARGIN, Math.min(right, view - BAR_MARGIN) - width);
+      this.bar.style.left = `${left}px`;
       this.bar.style.top = `${top}px`;
       return;
     }
@@ -556,7 +563,6 @@ export class MessageMenu {
     if (feedTop) top = Math.max(dockTop, top);
     if (clip) top = Math.max(clip.top, top);
     const topEdge = Math.max(dockTop, floor, clip?.top ?? 4);
-    const card = cardIn(this.lit);
     const avoid = (kept, allowBelow = true) => {
       const mark = kept?.getBoundingClientRect();
       if (mark?.width && mark.right > left && mark.left < left + width && mark.bottom > top && mark.top < top + height) {

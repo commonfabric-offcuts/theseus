@@ -15,14 +15,15 @@ const topic = 'window-hover-light';
 const opening = 'The workshop starts at the north gate.';
 const wrapped = 'The brass compass stays beside the folded trail map so every group can take one on the walk.';
 const replyWords = 'I left a second compass at the gate.';
+const earlierReplies = ['The first group has the spare lantern.', 'The second group has the maps.'];
 const filler = Array.from({ length: 18 }, (_, i) =>
   `Workshop stop ${i + 1} has a printed note and a spare lantern.`);
 
-async function dragHeaderTo(page, panel, top) {
+async function dragHeaderTo(page, panel, top, left) {
   const box = await panel.boundingBox();
   await page.mouse.move(box.x + 12, box.y + 12);
   await page.mouse.down();
-  await page.mouse.move(box.x + 12, top + 12, { steps: 8 });
+  await page.mouse.move((left ?? box.x) + 12, top + 12, { steps: 8 });
   await page.mouse.up();
 }
 
@@ -43,7 +44,8 @@ async function measure(panel, paragraph) {
     const card = words.closest('.message-card');
     const style = getComputedStyle(card);
     return {
-      panel: rect(window), header: rect(head), toolbar: rect(document.querySelector('.message-bar')),
+      panel: rect(window), header: rect(head), card: rect(card), body: rect(body),
+      toolbar: rect(document.querySelector('.message-bar')),
       toolbarVisibility: getComputedStyle(document.querySelector('.message-bar')).visibility,
       headerImage: getComputedStyle(head).backgroundImage,
       headerColor: getComputedStyle(head).backgroundColor,
@@ -67,11 +69,14 @@ try {
     body: [opening, ...filler.slice(0, 4), wrapped, ...filler.slice(4)].join('\n\n') });
   assert.equal(result.status, 'committed', JSON.stringify(result));
   const id = result.result.message_id;
-  const reply = await control({ method: 'agent_message', topic_id: topic,
-    operation_id: topic + '-reply', sender: agent, body: replyWords, reply_to: id,
-    reply_without_quote: 'Add to the fixture discussion.' });
-  assert.equal(reply.status, 'committed', JSON.stringify(reply));
-  const replyId = reply.result.message_id;
+  let replyId;
+  for (const [i, words] of [...earlierReplies, replyWords].entries()) {
+    const reply = await control({ method: 'agent_message', topic_id: topic,
+      operation_id: topic + '-reply-' + i, sender: agent, body: words, reply_to: id,
+      reply_without_quote: 'Add to the fixture discussion.' });
+    assert.equal(reply.status, 'committed', JSON.stringify(reply));
+    replyId = reply.result.message_id;
+  }
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark',
     reducedMotion: 'reduce' });
   try {
@@ -117,10 +122,25 @@ try {
     const overHeader = await measure(panel, passage);
     const replyText = previews.getByText(replyWords, { exact: true });
     await replyText.hover({ position: { x: 16, y: 8 } });
+    const liveReply = await measure(panel, replyText);
+    await page.screenshot({ path: join(output, 'dark-window-third-reply.png') });
+    await page.mouse.move(liveReply.toolbar.left + liveReply.toolbar.width / 2, middle(liveReply.toolbar), { steps: 8 });
+    const litMessage = () => panel.locator('[data-floating-entry].lit').evaluateAll(entries => entries[0]?.dataset.id);
+    const straightToToolbar = await litMessage();
+    await replyText.hover({ position: { x: 16, y: 8 } });
     await header.hover({ position: { x: 12, y: 14 } });
     await page.locator('.message-bar').getByRole('button', { name: 'Reply', exact: true }).hover();
-    const toolbarMessage = await panel.locator('[data-floating-entry].lit').getAttribute('data-id');
-    await writeFile(join(output, 'geometry.json'), JSON.stringify({ above, before, inside, scrolled, overHeader }, null, 2));
+    const viaHeader = await litMessage();
+    await body.evaluate(node => { node.scrollTop = 0; });
+    await dragHeaderTo(page, panel, 160, 1220);
+    const offscreen = await measure(panel, firstWords);
+    await page.mouse.move(offscreen.panel.left + 25, middle(offscreen.passageLines[0]));
+    const edge = await measure(panel, firstWords);
+    const replyButton = await page.locator('.message-bar').getByRole('button', { name: 'Reply', exact: true }).boundingBox();
+    await page.screenshot({ path: join(output, 'dark-window-partly-offscreen.png') });
+    await writeFile(join(output, 'geometry.json'), JSON.stringify({
+      above, before, inside, scrolled, overHeader, liveReply, straightToToolbar, viaHeader, edge, replyButton,
+    }, null, 2));
 
     const failures = [];
     function check(label, test) {
@@ -164,12 +184,21 @@ try {
         assert.deepEqual(pixel(bands, x, middle(line)), fieldColor);
       }
     });
-    check('Moving across the header to the toolbar preserves the reply it acts on', () => {
-      assert.equal(toolbarMessage, replyId);
+    check('The toolbar follows the third reply and moving straight to it keeps the reply selected', () => {
+      assert.ok(middle(liveReply.toolbar) >= liveReply.card.top - 1 && middle(liveReply.toolbar) <= liveReply.card.bottom);
+      assert.ok(liveReply.toolbar.top >= liveReply.header.bottom + 3);
+      assert.ok(liveReply.toolbar.bottom <= liveReply.body.bottom + 1);
+      assert.equal(straightToToolbar, replyId);
+      assert.equal(viaHeader, replyId);
+    });
+    check('The Reply control stays onscreen when the window is dragged past the right edge', () => {
+      assert.ok(edge.panel.right > 1280 && edge.panel.left < 1280);
+      assert.ok(edge.toolbar.left >= 0 && edge.toolbar.right <= 1280);
+      assert.ok(replyButton?.x >= 0 && replyButton.x + replyButton.width <= 1280);
     });
     assert.deepEqual(faults, []);
     if (failures.length) throw new AggregateError(failures, 'Floating message window hover bar and Pointer Light');
-    console.log('PASS both window-aligned bar positions, unchanged header, and wrapped light bands after scrolling');
+    console.log('PASS window-aligned bar, third reply target, offscreen drag, clean header, and wrapped light after scrolling');
   } finally {
     await context.close();
   }
