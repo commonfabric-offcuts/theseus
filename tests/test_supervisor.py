@@ -3,18 +3,18 @@ from __future__ import annotations
 """Bringing the agent runner back without a manual restart (pipeline item 35).
 
 The supervisor starts one runner process, waits on its exit event, tells Core
-how it ended, and starts it again only when that is safe: the runner held the
-runner role when it ended (Core recorded the exit), it did not stop itself
-cleanly or refuse to run, nobody asked the supervisor to stop, and it has not
-ended within moments of starting three times running. Before a restart it
-waits for the runner guard to be free, since a broker child of the runner
-that ended can still hold it.
+how it ended, and restarts it after a confirmed exit or retryable database
+contention. Stops, refusals, and repeated rapid exits still end the supervisor.
+Before restarting it waits for the runner guard to be free, since a broker
+child of the ended runner can still hold it.
 
 The child processes here are small scripts, except where a case says it uses
 a real Store.
 """
 
+from contextlib import redirect_stdout
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -26,13 +26,15 @@ import threading
 import unittest
 from unittest import mock
 
-from aim_next import authority, supervisor, wake_adapter
+from aim_next import authority, effects_runner, supervisor, wake_adapter
 from aim_next.profile import load_profile, write_profile
+from aim_next.runner import RunnerError
 import test_store as core_fixture
 import test_delivery
 from test_wake_contract import own_cases
 
 ROOT = Path(__file__).resolve().parents[1]
+BUSY_EXIT_RECORD = {"status": "unrecorded", "code": "DATABASE_BUSY", "retryable": True}
 
 
 class Script:
@@ -155,8 +157,81 @@ class SupervisorCase(unittest.TestCase):
         self.assertEqual((code, len(runs), self.why()), (75, 1, ["not_holder"]))
 
     def test_an_exit_core_could_not_record_is_not_a_reason_to_restart(self):
-        code, runs = self.supervise(["kill", "0"], records=[{"status": "unrecorded", "code": "DATABASE_BUSY"}])
+        code, runs = self.supervise(["kill", "0"], records=[BUSY_EXIT_RECORD])
         self.assertEqual((code, len(runs), self.why()), (128 + 9, 1, ["unrecorded"]))
+
+    def test_unrecorded_idle_lease_loss_restarts_after_busy_backoff_and_the_guard(self):
+        def backoff(seconds):
+            self.order.append(("backoff", seconds))
+        with mock.patch.object(supervisor.time, "sleep", side_effect=backoff):
+            code, runs = self.supervise(["75", "0"], records=[BUSY_EXIT_RECORD], run_lengths=[40, 1])
+        self.assertEqual((code, len(runs), self.why()), (0, 2, ["stopped"]))
+        self.assertEqual(self.order, [("backoff", 1), ("guard", 1)])
+
+    def test_confirmed_startup_busy_restarts_even_when_core_can_read_no_holder(self):
+        records = [BUSY_EXIT_RECORD, {"status": "not_holder"}]
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(["3", "3", "0"], records=records)
+        self.assertEqual((code, len(runs), self.why()), (0, 3, ["stopped"]))
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertEqual(self.waits, [1, 2])
+
+    def test_three_fast_database_busy_exits_stop_restarts(self):
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(["75", "3", "3"], records=[BUSY_EXIT_RECORD] * 3)
+        self.assertEqual((code, len(runs), self.why()), (3, 3, ["ending_at_start"]))
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertEqual(self.waits, [1, 2])
+
+    def test_database_busy_backoff_caps_and_resets_after_a_different_failure(self):
+        plan = ["75"] * 8 + ["1", "75", "0"]
+        records = [BUSY_EXIT_RECORD] * 8 + [{"status": "recorded"}, BUSY_EXIT_RECORD]
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(plan, records=records, run_lengths=[40] * len(plan))
+        self.assertEqual((code, len(runs), self.why()), (0, len(plan), ["stopped"]))
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [1, 2, 4, 8, 16, 32, 60, 60, 1])
+
+    def test_an_unretryable_database_busy_account_cannot_restart_lease_loss(self):
+        record = dict(BUSY_EXIT_RECORD, retryable=False)
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(["75", "0"], records=[record])
+        self.assertEqual((code, len(runs), self.why()), (75, 1, ["unrecorded"]))
+        sleep.assert_not_called()
+        self.assertEqual(self.waits, [])
+
+    def test_startup_busy_does_not_override_an_authority_refusal(self):
+        record = {"status": "unrecorded", "code": "AUTHORITY_CHANGED"}
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(["3", "0"], records=[record])
+        self.assertEqual((code, len(runs), self.why()), (3, 1, ["unrecorded"]))
+        sleep.assert_not_called()
+        self.assertEqual(self.waits, [])
+
+    def test_a_stop_during_database_busy_backoff_starts_nothing_more(self):
+        with mock.patch.object(supervisor.time, "sleep",
+                               side_effect=lambda seconds: os.kill(os.getpid(), signal.SIGTERM)):
+            code, runs = self.supervise(["75", "0"], records=[BUSY_EXIT_RECORD])
+        self.assertEqual((code, len(runs)), (0, 1))
+        self.assertEqual(self.events[-1], {"event": "stopped", "while": "database_busy_backoff"})
+        self.assertEqual(self.waits, [])
+
+    def test_startup_busy_keeps_the_approved_cleanup_resume_version(self):
+        pause = {"version": 7, "child_pid": 22768, "child_started_at": "fixture"}
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(["2", "3", "0"], pauses=[pause],
+                                        records=[{"status": "not_holder"}, BUSY_EXIT_RECORD])
+        self.assertEqual((code, len(runs), self.why()), (0, 3, ["stopped"]))
+        self.assertEqual(runs[1]["argv"], ["--profile", "p", "--resume-version", "7",
+                                            "--resume-reason", "cleanup_confirmed"])
+        self.assertEqual(runs[2]["argv"], runs[1]["argv"])
+        sleep.assert_called_once_with(1)
+
+    def test_a_database_busy_record_does_not_turn_refusal_into_a_retry(self):
+        with mock.patch.object(supervisor.time, "sleep") as sleep:
+            code, runs = self.supervise(["2", "0"], records=[BUSY_EXIT_RECORD])
+        self.assertEqual((code, len(runs), self.why()), (2, 1, ["refused_or_paused"]))
+        sleep.assert_not_called()
+        self.assertEqual(self.waits, [])
 
     def test_three_runs_that_end_at_once_stop_the_restarts_and_a_long_run_resets_the_count(self):
         code, runs = self.supervise(["1"], run_lengths=[1, 1, 1, 1])
@@ -412,6 +487,11 @@ class RealStoreCase(core_fixture.StoreCase):
             self.fail("the failure to record escaped: %r" % error)
         self.assertEqual(result["status"], "unrecorded")
 
+    def test_guard_wait_does_not_need_a_database_connection(self):
+        _, wait_for_guard = supervisor.core_hooks(str(self.profile_path))
+        with mock.patch("aim_next.store._connect", side_effect=AssertionError("SQLite is unavailable")):
+            wait_for_guard()
+
     def test_waiting_for_the_guard_asks_the_kernel_to_block_until_the_guard_is_free(self):
         calls, real = [], fcntl.flock
 
@@ -426,6 +506,32 @@ class RealStoreCase(core_fixture.StoreCase):
 
 
 class CommandLineCase(unittest.TestCase):
+    def test_runner_reports_retryable_database_busy_at_start_as_its_own_exit(self):
+        argv = ["--profile", "profile", "--runner-id", "runner", "--routes", "routes"]
+        for retryable, expected in [(True, 3), (False, 2)]:
+            with self.subTest(retryable=retryable):
+                failure = RunnerError("DATABASE_BUSY", "fixture is busy", retryable=retryable)
+                output = io.StringIO()
+                with mock.patch.object(effects_runner, "load_profile", side_effect=failure), redirect_stdout(output):
+                    self.assertEqual(effects_runner.main(argv), expected)
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["status"], "startup_failed")
+                self.assertEqual(result["code"], "DATABASE_BUSY")
+                self.assertEqual(result["retryable"], retryable)
+
+    def test_uncertain_cleanup_does_not_report_a_retryable_startup_exit(self):
+        argv = ["--profile", "profile", "--runner-id", "runner", "--routes", "routes"]
+        result = {"status": "startup_failed", "code": "DATABASE_BUSY", "retryable": True,
+                  "cleanup_confirmed": False}
+        with mock.patch.object(effects_runner, "run_foreground", return_value=result), redirect_stdout(io.StringIO()):
+            self.assertEqual(effects_runner.main(argv), 2)
+
+    def test_core_hooks_keep_the_exit_records_retryability(self):
+        with mock.patch("aim_next.profile.load_profile",
+                        side_effect=RunnerError("DATABASE_BUSY", "fixture is busy", retryable=True)):
+            record_exit, _ = supervisor.core_hooks("profile")
+            self.assertEqual(record_exit(os.getpid(), 75), BUSY_EXIT_RECORD)
+
     def test_supervise_runs_this_checkouts_runner_with_the_same_arguments(self):
         argv = ["--profile", "/p.json", "--runner-id", "r", "--routes", "/z.json", "--host-dir", "/h"]
         self.assertEqual(supervisor.child_argv(argv),
