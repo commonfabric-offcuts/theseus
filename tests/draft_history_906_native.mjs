@@ -70,6 +70,10 @@ try {
       await menu.click();
       await menuEntry.click();
       await dialog.getByText(words, { exact: true }).waitFor();
+      const heading = dialog.getByRole('heading', { name: 'Discarded reply drafts' });
+      assert.deepEqual(await heading.evaluate(node => ({
+        focused: document.activeElement === node, outline: getComputedStyle(node).outlineStyle
+      })), { focused: true, outline: 'none' });
       await dialog.getByText('2 images', { exact: true }).waitFor();
       await dialog.getByText('document.html', { exact: true }).waitFor();
       assert.ok(!(await dialog.textContent()).includes(attachments[0].id));
