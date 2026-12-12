@@ -16,6 +16,7 @@ const other = 'fixture-notebook-agent';
 const ready = page => page.locator('body[data-ready="true"]').waitFor();
 const outcomeCard = (page, id) => page.locator(`a.outcome-topic-card[data-topic-id="${id}"]`);
 const unread = row => row.locator('.unread-count[data-lands="unread"]');
+const windowTip = 'Show the oldest unread message · ⌥-click: open in a window';
 const windowOf = (page, topic, root) => page.locator(`[data-cross-topic-window="${topic}"][data-window-dossier="${root}"]`);
 const atTopic = (page, id) => page.waitForURL(url => url.searchParams.get('topic') === id);
 
@@ -59,7 +60,8 @@ try {
     const fold = outline.locator('.ol-own .ol-topic-more[aria-expanded="false"]');
     if (!await rail.isVisible() && await fold.isVisible()) await fold.click();
     await rail.waitFor();
-    assert.equal(await unread(rail).getAttribute('title'), '⌥-click: open in a window');
+    assert.equal(await unread(rail).getAttribute('title'), windowTip);
+    assert.match(await rail.textContent(), /Option\+Return opens it in a window/);
     assert.equal(await unread(rail).textContent(), '2');
     const start = views.length;
     await unread(rail).click({ modifiers: ['Alt'] });
@@ -82,6 +84,7 @@ try {
     await page.goto(origin + '/?workspace=w1');
     await ready(page);
     const card = outcomeCard(page, '681-outcome');
+    assert.equal(await unread(card).getAttribute('title'), windowTip);
     await card.focus();
     await card.press('Alt+Enter');
     const fromOutcome = windowOf(page, '681-outcome', roots.get('681-outcome'));
@@ -128,7 +131,7 @@ try {
     await page.goto(origin + '/?workspace=w1');
     await ready(page);
     const bubble = unread(outcomeCard(page, '681-phone'));
-    assert.notEqual(await bubble.getAttribute('title'), '⌥-click: open in a window');
+    assert.equal(await bubble.getAttribute('title'), 'Show the oldest unread message');
     await page.screenshot({ path: join(output, 'phone-outcome.png') });
     await bubble.tap();
     await atTopic(page, '681-phone');

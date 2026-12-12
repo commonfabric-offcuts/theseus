@@ -116,9 +116,9 @@ export class OutcomeRail {
       const badge=paintUnread(link.children[0],item);
       if(badge&&this.readUnread){
         badge.dataset.lands='unread';badge.title=UNREAD_TIP;
-        if(this.openUnreadWindow)unreadWindowTip(link);
         const keys=document.createElement('span');keys.className='sr-only';
         keys.textContent='. Return opens the oldest unread message';link.children[0].append(keys);
+        if(this.openUnreadWindow)unreadWindowTip(link.children[0]);
       }
       if(item.id===this.current)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
       if(this.host.children[index]!==link)this.host.insertBefore(link,this.host.children[index]??null);

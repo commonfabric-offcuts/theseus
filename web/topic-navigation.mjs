@@ -864,7 +864,12 @@ export function unreadWindowGesture(event) {
 }
 export function unreadWindowTip(row) {
   const badge = row.querySelector(UNREAD_BUBBLE);
-  if (badge && finePointer(row)) badge.title = '⌥-click: open in a window';
+  if (!badge || !finePointer(row)) return;
+  badge.title = `${UNREAD_TIP} · ⌥-click: open in a window`;
+  const keys = row.ownerDocument.createElement('span');
+  keys.className = 'sr-only';
+  keys.textContent = '. Option+Return opens it in a window';
+  row.append(keys);
 }
 export const landsOnWaiting = target => Boolean(target?.closest?.('.topic-state[data-lands]'));
 export const hasReaderWait = (item, reader) => waitTotal(item?.wait_counts) > 0 || waitsOn(item).includes(reader);

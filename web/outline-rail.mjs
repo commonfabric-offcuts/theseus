@@ -1171,8 +1171,8 @@ export class OutlineRail {
         const badge = paintUnread(outcome.title, counted);
         if (badge) {
           badge.dataset.lands = 'unread';
-          if (this.handles?.openUnreadWindow) unreadWindowTip(outcome.title);
           outcome.title.append(element(this.doc, 'span', { className: 'sr-only', textContent: '. Return opens the first unread topic when available' }));
+          if (this.handles?.openUnreadWindow) unreadWindowTip(outcome.title);
         }
         if (item.provisional) outcome.standing.replaceChildren(); else paintRowLight(outcome.standing, item.light);
         // The light leads the name; its words stay on the line under it.
