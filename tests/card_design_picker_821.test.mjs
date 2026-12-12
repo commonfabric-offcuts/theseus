@@ -97,11 +97,19 @@ test('recipient preferences never change a fresh or toggled draft switch', () =>
   assert.equal(picker.enabled(), false);
 });
 
-test('a topic with no recipients can submit a design', () => {
-  const picker = Object.assign(Object.create(CardDesignPicker.prototype), { imageReads: new Map(), show() {}, panel: { hidden: false } });
-  const editor = { clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 't1' } };
+test('a topic with no recipients has its own preference and can submit a design', () => {
+  const values = new Map([
+    ['theseus-design-draft:editor', JSON.stringify({ id: 'draft', generation: 'first', state: { toggled: true } })],
+    ['theseus-design-topic-preference:["instance","writer","t1"]', 'false'],
+  ]);
+  const picker = Object.assign(Object.create(CardDesignPicker.prototype), {
+    imageReads: new Map(), show() {}, panel: { hidden: false }, local: { getItem: key => values.get(key) },
+  });
+  const editor = { key: 'editor', clientCycleId: 'one', context: { instanceId: 'instance', actor: 'writer', topicId: 't1' },
+    draft: { id: 'draft', generation: 'first' } };
   const design = { family: 'broadsheet' };
   picker.update({ editor, recipients: [], item: { attachments: [] }, context: {} });
+  assert.equal(picker.recoveredDesign(editor).enabled, false);
   picker.state.choices = [design];
   assert.equal(picker.value(editor, []), design);
   assert.equal(picker.value(editor, null), undefined);

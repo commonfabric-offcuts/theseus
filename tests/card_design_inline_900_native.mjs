@@ -76,6 +76,20 @@ try {
       assert.equal(await mobile.isVisible(), false, 'an empty sheet has no inline preview');
       assert.equal(await beside.isVisible(), false, 'an empty sheet has no side preview');
       await sheet.screenshot({ path: join(output, `sheet-off-${width}.png`) });
+      if (!phone) {
+        const fieldPosition = () => field.evaluate(node => {
+          const { left, width } = node.getBoundingClientRect();
+          return { left, width };
+        });
+        const before = await fieldPosition();
+        await field.press('A');
+        await beside.waitFor();
+        assert.deepEqual(await fieldPosition(), before, 'the first character leaves the writing area in place');
+        await field.fill('A one-line draft with Design off.');
+        await sheet.screenshot({ path: join(output, 'sheet-off-written-1280.png') });
+        await field.fill('');
+        assert.equal(await beside.isVisible(), false);
+      }
       await press(button);
       assert.equal(await designPressed(), 'true');
       await putBack();
@@ -92,7 +106,6 @@ try {
       assert.equal(await beside.isVisible(), !phone, 'a plain draft with writing draws the side preview on desktop');
       if (!phone) {
         assert.match(await beside.textContent(), /This was written inline as a plain draft\./);
-        await sheet.screenshot({ path: join(output, 'sheet-off-written-1280.png') });
       }
       await putBack();
       assert.equal(await field.inputValue(), plainBody);
@@ -210,6 +223,12 @@ try {
         };
         await openSheet();
         await changeRecipient();
+        await field.fill('Clear the writing without clearing its recipient.');
+        await press(button);
+        assert.equal(await designPressed(), 'true');
+        await field.fill('');
+        assert.equal(await designPressed(), 'false', 'a named draft resets when its writing is cleared');
+        assert.equal(await options.isVisible(), false);
         const savedBody = 'Keep these words when the page reloads.';
         await field.fill(savedBody);
         assert.equal(await designPressed(), 'false', 'Design starts off with a named recipient');
