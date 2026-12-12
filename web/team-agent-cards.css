@@ -466,6 +466,22 @@ dialog.agent-calendar-dialog {
 }
 .agent-setup-topic time { color: var(--muted); font-size: .8rem; }
 .agent-setup-topic button { min-height: 44px; }
+:is(.agent-setup-topic .agent-card-topic-title, .agent-setup-topic-feedback > [role=status]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.35;
+}
+.agent-setup-topic-feedback {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+.agent-setup-topic-feedback > [role=status] { min-width: 0; }
+.agent-setup-topic-feedback button { flex: none; min-height: 44px; }
 .agent-setup-topics-button { justify-self: start; }
 
 .agent-card-outputs {

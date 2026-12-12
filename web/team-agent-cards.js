@@ -18,6 +18,7 @@ export { outputHref, outputLabel } from './team-agent-outputs.js';
 const MINUTE = 60_000;
 const MAX_BATCH = 8;
 const WAIT_RECEIPT_MS = 3000;
+const TOPIC_UNDO_MS = 6000;
 const seatStates = {
   pending: 'Setting up seat', preparing: 'Setting up seat', refused: 'Setup needs attention',
   ending: 'Ending seat', ended: 'Seat ended',
@@ -109,7 +110,7 @@ export function makeAgentSetup(page, row, doc) {
     const edit = page.button(row, 'prompt', 'Edit role and prompt…', () => page.openEditor(row, 'prompt'));
     panel.append(edit);
   }
-  if (row.kind !== 'person' && page.removeAgentTopic) {
+  if (row.kind !== 'person' && page.changeAgentTopic) {
     const topics = page.button(row, 'setup-topics', 'Topics…', event =>
       void page.cards.openTopics(row.actor_id, page.identityName(row), event.currentTarget, page));
     topics.setAttribute('aria-haspopup', 'dialog');
@@ -561,10 +562,19 @@ export class TeamCardViews {
     const list = element(doc, 'ul', 'agent-card-topic-list');
     const status = element(doc, 'p', 'agent-card-empty');
     status.setAttribute('role', 'status');
+    const feedback = element(doc, 'div', 'agent-setup-topic-feedback');
+    const notice = element(doc, 'span', 'agent-card-empty');
+    notice.setAttribute('role', 'status');
+    const undo = element(doc, 'button', 'quiet', 'Undo');
+    undo.type = 'button';
+    undo.hidden = true;
+    feedback.append(notice, undo);
     const more = element(doc, 'button', 'quiet', 'Earlier topics');
     more.type = 'button';
     more.hidden = true;
-    content.append(list, status, more);
+    content.append(list);
+    if (membership) content.append(feedback);
+    content.append(status, more);
     dialog.append(header, content);
     // A membership change can remove the card that opened the sheet.
     (membership ? doc.body : this.host).append(dialog);
@@ -578,13 +588,69 @@ export class TeamCardViews {
     });
     dialog.showModal();
     let cursor;
-    let removing = false;
+    let changing = false;
+    let removal = null, timer;
     const current = () => dialog.open && (!membership || membership.current());
+    const clearUndo = (words = '', focus = list.querySelector('a') ?? close) => {
+      this.win.clearTimeout(timer);
+      removal = null;
+      const focused = doc.activeElement === undo;
+      undo.hidden = true;
+      notice.textContent = words;
+      if (focused && current()) focus.focus({ preventScroll: true });
+    };
+    dialog.addEventListener('close', () => this.win.clearTimeout(timer), { once: true });
+    const change = async (item, present, person) => {
+      const receipt = await membership.changeAgentTopic(actor, item, present, person);
+      if (receipt?.status !== 'committed') throw Error(receipt?.error?.message ?? 'The topic could not be updated.');
+      return receipt;
+    };
+    undo.onclick = async () => {
+      if (changing || !removal || !current()) return;
+      const { item, person, index, deadline } = removal;
+      if (Date.now() >= deadline) { clearUndo(); return; }
+      changing = true;
+      this.win.clearTimeout(timer);
+      undo.setAttribute('aria-disabled', 'true');
+      notice.textContent = 'Undoing…';
+      try {
+        const receipt = await change(item, true, person);
+        if (!current()) return;
+        const row = [...list.children].find(row => row.dataset.topicId === item.topic_id) ??
+          list.insertBefore(memberRow({ ...item, topic_revision: receipt.result?.version ?? item.topic_revision }), list.children[index] ?? null);
+        if (status.textContent === 'Not in any topics') status.textContent = '';
+        clearUndo(`Added back to ${item.title}`, row.querySelector('a'));
+      } catch (error) {
+        if (current()) clearUndo(error.message);
+      } finally {
+        changing = false;
+        undo.removeAttribute('aria-disabled');
+      }
+    };
     const memberRow = item => {
       const row = element(doc, 'li', 'agent-card-topic agent-setup-topic');
+      row.dataset.topicId = item.topic_id;
       const link = topicLink(doc, item, 'agent-card-topic-link');
+      link.title = item.title;
       link.setAttribute('aria-label', item.title);
       link.replaceChildren(element(doc, 'span', 'agent-card-topic-title', item.title));
+      if (item.title_truncated) {
+        let reading = false;
+        const readTitle = async () => {
+          if (reading || link.title !== item.title || !current()) return;
+          reading = true;
+          try {
+            const { topic } = await membership.read('reply_destination', { topic_id: item.topic_id });
+            if (current() && link.isConnected && topic?.id === item.topic_id) {
+              link.title = topic.title;
+              link.setAttribute('aria-label', topic.title);
+            }
+          } catch { /* Keep the bounded title until the next hover or focus. */ }
+          finally { reading = false; }
+        };
+        link.addEventListener('pointerenter', readTitle);
+        link.addEventListener('focus', readTitle);
+      }
       if (Number.isFinite(item.activity_ms)) link.append(timeNode(item.activity_ms, doc));
       row.append(link);
       if (!item.may_remove) return row;
@@ -592,26 +658,32 @@ export class TeamCardViews {
       remove.type = 'button';
       remove.setAttribute('aria-label', `Remove ${name} from ${item.title}`);
       remove.onclick = async () => {
-        if (removing || !current()) return;
-        removing = true;
+        if (changing || !current()) return;
+        changing = true;
         remove.disabled = true;
         status.textContent = '';
         try {
-          const receipt = await membership.removeAgentTopic(actor, item);
+          const receipt = await change(item, false);
           if (!current()) return;
-          if (receipt?.status !== 'committed')
-            throw Error(receipt?.error?.message ?? 'The topic could not be updated.');
           const next = row.nextElementSibling ?? row.previousElementSibling;
+          const index = [...list.children].indexOf(row);
           row.remove();
           (next?.querySelector('a') ?? close).focus({ preventScroll: true });
+          this.win.clearTimeout(timer);
+          removal = { item: { ...item, topic_revision: receipt.result?.version ?? item.topic_revision },
+            person: receipt.person ?? { actor_id: actor, name, kind: 'agent' },
+            index, deadline: Date.now() + TOPIC_UNDO_MS };
+          notice.textContent = `Removed from ${item.title}`;
+          undo.hidden = false;
+          timer = this.win.setTimeout(() => clearUndo(), TOPIC_UNDO_MS);
           if (!list.childElementCount) {
             if (cursor === null) status.textContent = 'Not in any topics';
-            else await load();
+            else void load();
           }
         } catch (error) {
-          if (current()) status.textContent = error.message;
+          if (current()) clearUndo(error.message);
         } finally {
-          removing = false;
+          changing = false;
           remove.disabled = false;
         }
       };
