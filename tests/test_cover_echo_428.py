@@ -155,6 +155,8 @@ class CoverEcho428Case(SourceCoverFixture, AgentVerbCase):
             ("The route is ready.", ""),
             (at_limit, ""),
             (at_limit[:-1] + "é.", LONG),
+            ("> " + at_limit, ""),
+            ("> " + at_limit[:-1] + "é.", LONG),
             ("**The route is ready.**\n" + "More details " * 20 + "follow.", ""),
             ("The report says “The route is ready.” The map still needs review.", ""),
             ("Read [the finished map](https://example.test/a.long.path).", ""),

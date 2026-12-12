@@ -318,6 +318,8 @@ def cover_heading_warning(cover, *, stands_written=False):
             stands = first_line
         else:
             stands = stands.split("\n\n", 1)[0]
+        if _QUOTE.match(first_line):
+            stands = re.sub(r"^ {0,3}(?:>[ \t]?)+", "", stands, flags=re.MULTILINE)
         text, _ = opening(stands, limit=len(stands))
         ending = _SENTENCE_BREAK.search(text)
         if (ending.end() if ending else len(text)) > _TLDR_CHARS:

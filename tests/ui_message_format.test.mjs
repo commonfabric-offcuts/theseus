@@ -60,6 +60,23 @@ const all = (node, test) => walk(node).filter(n => n.nodeType === 1 && test(n));
 const byClass = (node, name) => all(node, n => n.className.split(' ').includes(name));
 const byTag = (node, tag) => all(node, n => n.tagName === tag.toUpperCase());
 const texts = nodes => nodes.map(n => n.textContent);
+
+test('908 a split link preserves both destinations and exact source ranges', () => {
+  const address = 'https://example.test/abcdefghijklmnop';
+  for (const source of [`Review [the finished schedule](${address})`, `Review ${address}`]) {
+    const [lead, tail] = format.splitInlineAt(doc, format.inlineNodes(source, { doc }), 18, { splitLinks: true });
+    const left = lead.at(-1), right = tail[0];
+    assert.equal(left.href, address);
+    assert.equal(right.href, address);
+    assert.equal(left.handlers.click.length, 1);
+    assert.equal(right.handlers.click.length, 1);
+    const leftText = left.childNodes[0], rightText = right.childNodes[0];
+    const start = format.sourcePosition(leftText, 1);
+    const end = format.sourcePosition(rightText, 2, true);
+    const expected = source.includes('[') ? source.slice(7) : source.slice(8, 20);
+    assert.equal(source.slice(start, end), expected);
+  }
+});
 const render = (text, options = {}) => format.formatWords(new Element('span'), text, options);
 const kinds = text => format.parseBlocks(text).map(block => block.kind);
 const webLinksOf = node => byTag(node, 'a').map(a => a.textContent);

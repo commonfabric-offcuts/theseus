@@ -264,12 +264,14 @@ export function payloadPill(doc, payload, context) {
   return pill;
 }
 
-export function coverPreview(doc, cover, context) {
+export function coverPreview(doc, cover, context, { leadOnly = false } = {}) {
   const sections = writtenSections(cover);
+  const summary = coverLead(doc, cover, sections);
+  if (leadOnly) return summary ? leadSnippet(doc, 'stack-cover-lead', summary) : null;
   const { label, next, phase } = presentation(cover, sections, doc);
   const preview = element(doc, 'span', 'stack-cover-preview');
   if (label) preview.append(element(doc, 'span', 'cover-nature', label));
-  const lead = coverLead(doc, cover, sections) || sectionPeek(sections[0], doc) || firstLine(cover.payload?.text ?? '', doc);
+  const lead = summary || sectionPeek(sections[0], doc) || firstLine(cover.payload?.text ?? '', doc);
   if (lead) preview.append(leadSnippet(doc, 'stack-cover-lead', lead));
   if (payloadShipment(cover.payload) || (pendingPayload(cover.payload) && cover.owner_name)) {
     preview.append(payloadPill(doc, cover.payload, { ...context, ownerName: cover.owner_name }));
@@ -540,9 +542,9 @@ function plainStands(doc, words, text, first, readerWait, quote, literal) {
   } else coverFoldParts.set(words, [heading, body(boundary, text.length)]);
 }
 
-function formattedStands(doc, words, host, paragraphs, readerWait) {
+function formattedStands(doc, words, host, paragraphs, readerWait, foldFollowing) {
   const [opening, ...following] = host.children;
-  const [heading, remainder] = splitInlineSentence(doc, [...(opening.childNodes ?? opening.children)]);
+  const [heading, remainder] = splitInlineSentence(doc, [...(opening.childNodes ?? opening.children)], { splitLinks: true });
   opening.replaceChildren(...heading);
   opening.dataset.coverStandsTitle = '';
   const bodyRow = (nodes, next) => {
@@ -559,7 +561,10 @@ function formattedStands(doc, words, host, paragraphs, readerWait) {
   }
   const body = bodyRow(remainder, following[0] ?? null);
   coverWaitPositions.set(words, { parent: host, after: body ?? opening });
-  const tail = paragraphs && bodyRow(following, null);
+  const sectionAt = following.findIndex(node => node.classList.contains('cover-section'));
+  const tail = foldFollowing && bodyRow(sectionAt < 0 ? following : following.slice(0, sectionAt),
+    following[sectionAt] ?? null);
+  if (tail && !paragraphs) tail.dataset.coverStructuredTail = '';
   coverFoldParts.set(words, [opening, body ?? tail, body && tail].filter(Boolean));
 }
 
@@ -567,7 +572,7 @@ function capStandsTitle(doc, heading) {
   const full = heading.textContent;
   const cut = leadCut(full);
   if (cut === null) return false;
-  const [lead, tail] = splitInlineAt(doc, [...heading.childNodes], cut, true);
+  const [lead, tail] = splitInlineAt(doc, [...heading.childNodes], cut, { keepLinkInTail: true, splitLinks: true });
   const continuation = element(doc, 'span', 'cover-title-continuation');
   const onlyLink = !lead.some(node => node.textContent.trim());
   const ellipsis = markSourceDecoration(element(doc, 'span', 'cover-title-ellipsis',
@@ -579,17 +584,21 @@ function capStandsTitle(doc, heading) {
   return true;
 }
 
-function addStandsFold(doc, row, words) {
-  const parts = coverFoldParts.get(words);
-  if (!parts) return;
-  const clipped = capStandsTitle(doc, parts[0]);
+function addStandsFold(doc, row, words, fallback) {
+  const parts = coverFoldParts.get(words) ?? [];
+  const clippedFallback = fallback && leadCut(fallback) !== null && !words.querySelector('.dev-release-charts');
+  if (!parts.length && !clippedFallback) return;
+  const clipped = clippedFallback || capStandsTitle(doc, parts[0]);
   const view = doc.defaultView;
   if (!clipped && (!view?.ResizeObserver || !view.requestAnimationFrame)) return;
   row.toggleAttribute('data-cover-long-lead', clipped);
+  row.toggleAttribute('data-cover-fallback-lead', clippedFallback || false);
+  const structured = parts.some(part => part?.dataset?.coverStructuredTail !== undefined);
+  row.toggleAttribute('data-cover-structured-tail', structured);
   row.dataset.coverFold = '';
   const button = element(doc, 'button', 'cover-stands-more', 'more ›');
   words.id = `cover-stands-${++coverFoldSerial}`;
-  button.hidden = !clipped;
+  button.hidden = !clipped && !structured;
   button.type = 'button';
   button.setAttribute('aria-controls', words.id);
   button.setAttribute('aria-expanded', 'false');
@@ -602,7 +611,7 @@ function addStandsFold(doc, row, words) {
       tail.style.setProperty('--cover-lines', String(tailRoom || 1));
       tail.toggleAttribute('data-cover-tail-hidden', !tailRoom);
     }
-    button.hidden = !clipped && bodyLines <= 3 &&
+    button.hidden = !clipped && !structured && bodyLines <= 3 &&
       (!tail || (tailRoom > 0 && linesIn(tail) <= tailRoom));
   };
   button.onclick = event => {
@@ -650,7 +659,7 @@ function addWaitFold(doc, row, words) {
     }
   }
   if (!boundary) return;
-  const [lead, question] = splitInlineAt(doc, [...words.childNodes], boundary, true);
+  const [lead, question] = splitInlineAt(doc, [...words.childNodes], boundary, { keepLinkInTail: true });
   if (!question.length) return;
   const context = element(doc, 'span', 'cover-wait-lead');
   const prompt = element(doc, 'span', 'cover-wait-question');
@@ -726,7 +735,7 @@ function coverStands(doc, text, cover, context, quote, readerWait) {
     host.append(...coverSectionNodes(fragment.text, { doc, ...context }));
     const paragraphs = !hasChart && blocks.every(block => block.kind === 'paragraph');
     if (host.children[0]?.classList.contains('md-p') && nodes[0] === node) {
-      formattedStands(doc, words, host, paragraphs, readerWait);
+      formattedStands(doc, words, host, paragraphs, readerWait, !hasFence);
     }
     wrapCoverItemReferences(doc, host);
     if (hasChart) {
@@ -1097,7 +1106,7 @@ export function coverSheet(doc, cover, context, previous = null) {
   if (fallback) row.append(leadSnippet(doc, 'cover-lead-fallback', fallback));
   if (stands) {
     row.append(stands);
-    addStandsFold(doc, row, stands);
+    addStandsFold(doc, row, stands, fallback);
   } else if (!fallback) row.append(element(doc, 'span', 'cover-lead-empty', 'not written yet'));
   if (payload) drawPayload();
   drawLinks();

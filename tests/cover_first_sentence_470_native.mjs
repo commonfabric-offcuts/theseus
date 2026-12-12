@@ -148,6 +148,8 @@ try {
       await quote(feed, false, 'afternoon', 'bring', inside);
       const sourceWords = dossier.locator(`.message-card[data-id="${root}"] > .message-preview`);
       await sourceWords.click();
+      await page.locator('#reader[open] #reader-cover-line').waitFor();
+      assert.equal(await page.locator('#reader-cover-line .reader-cover-words.stack-cover-lead').textContent(), expectedHeading);
       await page.locator('#reader[open] #reader-cover-line').click();
       await checkFold(reader, 'reader');
       const across = rich ? 'cleared the [morning transfer](https://example.test/schedule)' : 'morning transfer';
@@ -176,10 +178,12 @@ try {
       console.log(`OK ${label}, feed and Reader folding and exact quotes`);
 
       if (colorScheme === 'light') {
-        const long = 'The morning crew checked ' + 'every platform and waiting area '.repeat(11).trimEnd() + '.';
+        const linkWords = 'The morning crew checked ' + 'every platform and waiting area '.repeat(11).trimEnd() + '.';
+        const link = `[${linkWords}](https://example.test/schedule)`;
+        const long = rich ? 'Review ' + linkWords : linkWords;
         await committed({
           method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-long-lead',
-          sender: agent, message_id: root, args: { stands: (rich ? `[${long}](https://example.test/schedule)` : long) + ' The map follows.' },
+          sender: agent, message_id: root, args: { stands: (rich ? 'Review ' + link : long) + ' The map follows.' },
         });
         await page.reload();
         const title = feed.locator('[data-cover-stands-title]');
@@ -200,13 +204,63 @@ try {
           await more.click();
           assert.equal(await title.innerText(), long);
           assert.equal((await remainder.innerText()).trim(), 'The map follows.');
-          if (rich) assert.equal(await title.locator('a').getAttribute('href'), 'https://example.test/schedule');
+          if (rich) assert.equal(await title.locator('a').first().getAttribute('href'), 'https://example.test/schedule');
           await feed.getByRole('button', { name: 'less ‹', exact: true }).click();
           assert.equal(await title.innerText(), clipped);
           assert.equal(await remainder.isVisible(), false);
         }
 
-        if (rich) continue;
+        if (rich) {
+          await title.locator('a').first().evaluate(anchor => {
+            document.activeElement?.blur();
+            const words = anchor.firstChild;
+            const range = document.createRange();
+            range.setStart(words, words.data.indexOf('morning'));
+            range.setEnd(words, words.data.indexOf('morning') + 'morning'.length);
+            getSelection().removeAllRanges();
+            getSelection().addRange(range);
+          });
+          await page.keyboard.press('Enter');
+          assert.ok((await composer.inputValue()).includes('> ' + link));
+          await committed({
+            method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-linked-sentences',
+            sender: agent, message_id: root,
+            args: { stands: '[First finding is ready. The second follows.](https://example.test/schedule)' },
+          });
+          await page.reload();
+          assert.equal(await title.innerText(), 'First finding is ready.');
+          assert.equal((await remainder.innerText()).trim(), 'The second follows.');
+          console.log(`OK ${width}px, capped link quotes the authored link and a two-sentence label splits correctly`);
+          continue;
+        }
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-fold-list',
+          sender: agent, message_id: root,
+          args: { stands: '**First finding is ready.**\n\n' + Array.from({ length: 10 }, (_, i) => '- Platform ' + (i + 1)).join('\n') },
+        });
+        await page.reload();
+        await title.waitFor();
+        const list = feed.locator('.cover-stands .md-list');
+        assert.equal(await list.count(), 1);
+        assert.equal(await list.isVisible(), false);
+        await more.click();
+        assert.equal(await list.locator('.md-item').count(), 10);
+        assert.equal(await list.isVisible(), true);
+        console.log(`OK ${width}px, ten list entries stay folded below the lead`);
+
+        await committed({
+          method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-quoted-lead',
+          sender: agent, message_id: root, args: { stands: '> ' + linkWords },
+        });
+        await page.reload();
+        const quoteLead = feed.locator('.cover-lead-fallback');
+        assert.ok((await quoteLead.innerText()).endsWith('…'));
+        assert.equal(await quoteLead.getAttribute('title'), linkWords);
+        assert.equal(await feed.locator('.cover-stands .md-quote').isVisible(), false);
+        await more.click();
+        assert.equal(await quoteLead.isVisible(), false);
+        assert.equal((await feed.locator('.cover-stands .md-quote').innerText()).trim(), linkWords);
+
         await committed({
           method: 'stack_act', kind: 'stack.cover', operation_id: topic + '-empty-lead',
           sender: agent, message_id: root, args: { stands: '' },
