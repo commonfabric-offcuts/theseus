@@ -156,12 +156,11 @@ text and headings hide resolved @names while the message keeps the submitted
 words and quote positions.
 Fresh drafts start with Design off in the feed and the pencil sheet. Press
 ✦ Design to turn it on or off. Changes to mentions leave that switch as chosen.
-When the writer turns Design on, the picker can preselect the last design
-chosen for a named recipient, or for another human participant when nobody
-is named. A topic with no such participants has its own preference.
 The draft keeps its Design switch and selected design between the feed and
-sheet and when saved writing is reopened. The feed shows the preview and
-card grid below the writing. A wide sheet displays the preview beside it.
+sheet and when saved writing is reopened. Clearing the writing and images
+resets Design to off. The feed shows the design preview and grid below the
+writing. A wide sheet displays a preview beside the writing when Design is
+on or the draft has text or an image.
 Use Send or ⌘↩ in the writing to publish from either place.
 Replies, private messages and delegated writers cannot set a design.
 

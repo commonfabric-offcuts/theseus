@@ -168,11 +168,10 @@ try {
 
       await openSheet();
       await field.fill('A new draft begun in the sheet.');
-      assert.equal(await designPressed(), 'false', `${width}: the remembered choice leaves a fresh sheet off`);
+      assert.equal(await designPressed(), 'false', `${width}: a previously designed draft leaves a fresh sheet off`);
       await press(button);
       await sheetPreview.waitFor();
       const sheetDefault = await sheetPreview.evaluate(card => card.parentElement.design);
-      assert.deepEqual(sheetDefault, selectedDesign, 'turning Design on preselects the remembered design');
       await putBack();
       assert.equal(await designPressed(), 'true');
       await preview.waitFor();
@@ -180,7 +179,10 @@ try {
       await emptyField();
 
       await field.fill('An abandoned inline opening.');
+      await press(button);
+      assert.equal(await designPressed(), 'true');
       await field.fill('');
+      assert.equal(await designPressed(), 'false', 'clearing the draft resets Design in place');
       await openSheet();
       await field.fill('These new words started in the sheet.');
       const designAfterClearing = Boolean((await sendDraft()).design);
