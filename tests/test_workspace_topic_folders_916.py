@@ -271,3 +271,56 @@ class HostedFolderPagesCase(test_agent_cli.AgentCLIBase):
         self.assertNotIn("aliases_truncated", following)
         self.assertIsNone(next_page["next_cursor"])
         self.assertEqual([item["id"] for item in self.page(folder_id=aliases[-1], limit=1)["items"]], ["t2"])
+
+    def seed_saved_order(self):
+        # Legal multibyte identifiers keep the legacy saved order large enough
+        # to exercise the exact frame edge with a valid title.
+        ids = [str(n) + "😀" * 170 for n in range(14)]
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO topics(id,workspace_id,title,creator_id,version,state) "
+                           "VALUES (?,'w1','Previously done','owner',0,'done')", [(identity,) for identity in ids])
+        return ids
+
+    def fill_frame_with_title(self, actor, topic, **args):
+        initial = 1040000
+        self.update(topic, title='"' * initial)
+        measured = self.store.view(actor, "workspace_topics", dict(args, workspace_id="w1"))
+        used = len(_json({"result": measured}).encode("utf-8"))
+        title = '"' * (initial + (HEADER_LIMIT - 10 - used) // 2)
+        self.update(topic, title=title)
+        return title
+
+    def test_legacy_row_stays_readable_when_the_truncation_flag_cannot_fit(self):
+        order = self.seed_saved_order()
+        self.committed(self.command("outline.order_set", {"ids": order}, {"workspace_id": "w1"},
+                                    {"order_revision": 0}, actor="agent-a"))
+        title = self.fill_frame_with_title("agent-a", "t2", limit=1)
+        baseline = self.page(limit=1)
+        self.assertLessEqual(HEADER_LIMIT - len(_json({"result": baseline}).encode("utf-8")), 11)
+        self.assertEqual(baseline["items"][0]["aliases"], [])
+
+        alias, = self.add_aliases(1, ("t2",))
+        first = self.page(limit=1)
+        topic, = first["items"]
+        self.assertEqual((topic["id"], topic["title"]), ("t2", title))
+        self.assertFalse({"home", "aliases", "aliases_truncated"} & topic.keys())
+        self.assertEqual((first["order"], first["next_cursor"]), (baseline["order"], baseline["next_cursor"]))
+        next_page = self.page(limit=1, cursor=first["next_cursor"])
+        self.assertEqual([item["id"] for item in next_page["items"]], ["t1"])
+        self.assertEqual([item["id"] for item in self.page(folder_id=alias, limit=1)["items"]], ["t2"])
+
+    def test_page_that_fits_keeps_its_short_cursor(self):
+        order = self.seed_saved_order()
+        newest = "😀" * 200
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version,list_position) "
+                       "VALUES (?,'w1','Newest','owner',0,9)", (newest,))
+            db.execute("INSERT INTO topic_summaries(topic_id,message_count) VALUES (?,0)", (newest,))
+        self.committed(self.command("outline.order_set", {"ids": order}, {"workspace_id": "w1"},
+                                    {"order_revision": 0}, actor="agent-a"))
+        self.fill_frame_with_title("agent-a", newest, limit=2)
+        page = self.page(limit=2)
+        self.assertLessEqual(HEADER_LIMIT - len(_json({"result": page}).encode("utf-8")), 11)
+        self.assertEqual([item["id"] for item in page["items"]], [newest, "t2"])
+        self.assertEqual(page["next_cursor"], "0:8:t2")
+        self.assertEqual([item["id"] for item in self.page(limit=2, cursor=page["next_cursor"])["items"]], ["t1"])

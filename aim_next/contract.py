@@ -26,6 +26,10 @@ LIMITS = {
     "edit_hold_ms": 120000,
 }
 
+# Hosted Core transports small JSON results in the framed header.
+HOSTED_JSON_FRAME_BYTES = LIMITS["http_envelope_bytes"] + 8192
+
+
 # A reader can see a topic as its outcome's owner or member, its creator, or an active participant.
 ACTOR_SEAT_ENDED = "EXISTS (SELECT 1 FROM hosted_seats WHERE agent_id=a.id AND end_state='ended')"
 

@@ -11,7 +11,7 @@ import uuid
 from typing import Any
 
 
-from .contract import ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
+from .contract import HOSTED_JSON_FRAME_BYTES, ACTOR_SEAT_ENDED, LIMITS, Refusal, StoreError, organises, _json, _identifier, _body, _bounded_page, _page_size, _prefix, _revision
 from .database_contention import WriteHold
 from .schedule_definitions import ScheduleDefinitions, SCHEDULE_UP
 from .drafts import Drafts, DRAFT_SCHEMA
@@ -1188,7 +1188,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         # respects the usual byte bound when previews are unusually large.
         return _bounded_page({"instance_id": self.instance_id}, topics, len(topics), first_pages, "topic_id")
 
-    def _view_workspace_topics(self, db, actor, args):
+    def _view_workspace_topics(self, db, actor, args, *, move_context=None):
         """One page of an outcome's topics, newest stable position first (docs/topic-list.md).
 
         Flat, root and folder scopes each have open, done and archived lists.
@@ -1290,27 +1290,50 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY t.list_position DESC,t.id DESC",
                 (json.dumps(building),)).fetchall(), builds) if building else []
         self._add_topic_placements(db, workspace_id, items + answer.get("building", []))
-        # Leave room for the hosted framing. Cut whole rows from the end so every
-        # kept topic has all of its placements and the normal keyset can continue.
-        available = LIMITS["http_envelope_bytes"] - len(_json(answer).encode("utf-8"))
+        if move_context is not None:
+            answer.update(move_context)
+        first_root = root and after is None
+        # Leave space for the root tree envelope even if no folder rows fit.
+        room = HOSTED_JSON_FRAME_BYTES - len('{"result":}') - (64 if first_root else 0)
+        available = self._fit_topic_page(answer, room)
+        if first_root:
+            answer.update(self._folder_tree(db, workspace_id, available))
+        return answer
+
+    def _fit_topic_page(self, answer, room):
+        """Keep the title and ordering readable when new placement metadata fills a broker frame."""
+        available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
+        if available >= 0:
+            return available
+        original_items, original_cursor = answer["items"], answer["next_cursor"]
+        items = answer["items"] = list(original_items)
         while available < 0 and len(items) > 1:
-            available += len(_json(items.pop()).encode("utf-8")) + 1  # The row and its comma.
+            available += len(_json(message_edit.plain(items.pop())).encode("utf-8")) + 1  # The row and its comma.
             last = items[-1]
             cursor = order_cursor(last["state"] == "done", last["list_position"], last["id"])
             available += len(_json(answer["next_cursor"]).encode("utf-8")) - len(_json(cursor).encode("utf-8"))
             answer["next_cursor"] = cursor
-        if available < 0 and items and items[0]["aliases"]:
-            item = items[0]
-            # Keep this row and its cursor even when its placements alone
-            # exceed the budget. Copy the list in case it also appears in Now.
-            aliases = item["aliases"] = list(item["aliases"])
-            item["aliases_truncated"] = True
-            available -= len(',"aliases_truncated":true')
-            while available < 0 and aliases:
-                available += len(_json(aliases.pop()).encode("utf-8")) + bool(aliases)
-        if root and after is None:
-            answer.update(self._folder_tree(db, workspace_id, available))
-        return answer
+        if available < 0 and items:
+            item = items[0] = dict(items[0])
+            if item["aliases"]:
+                aliases = item["aliases"] = list(item["aliases"])
+                item["aliases_truncated"] = True
+                available -= len(',"aliases_truncated":true')
+                while available < 0 and aliases:
+                    available += len(_json(aliases.pop()).encode("utf-8")) + bool(aliases)
+            if available < 0:
+                for field in ("home", "aliases", "aliases_truncated"):
+                    item.pop(field, None)
+                available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
+        if available < 0:
+            # A new cursor can be longer than the row it displaced. In that
+            # case preserve the original page and cursor without placements.
+            answer.update(items=original_items, next_cursor=original_cursor)
+            for item in original_items + answer.get("building", []):
+                item.pop("home")
+                item.pop("aliases")
+            available = room - len(_json(message_edit.plain(answer)).encode("utf-8"))
+        return available
 
     def _topic_items(self, db, actor, rows, builds):
         """A topic list's items as every list gives them: each with the reader's unread count, where it stands, its work
