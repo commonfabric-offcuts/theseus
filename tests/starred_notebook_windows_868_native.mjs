@@ -23,7 +23,7 @@ try {
   const pages = Array.from({ length: 8 }, (_, index) => 'n868-' + index);
   for (const id of pages) {
     const created = await control({ method: 'agent_page', operation_id: 'create-' + id, item_id: id,
-      topic_id: 't1', title: 'Starred page ' + id, body: '## First card\n\nFixture Notebook.' });
+      topic_id: 't1', title: 'Starred page ' + id, body: '## First card\n\nFixture Notebook.\n\n## Second card\n\nKeep reading here.' });
     assert.equal(created.status, 'committed', JSON.stringify(created.error));
   }
   const [local, persistent, ...others] = pages;
@@ -56,6 +56,7 @@ try {
   const panel = id => page.locator('.notebook-window[data-notebook-page="' + id + '"]');
   const sheet = page.locator('#notebook-sheet-dialog[open]');
   const card = id => panel(id).locator('.deck-card .deck-words').first();
+  const picked = id => panel(id).locator('.deck-card[aria-current=true]');
   const option = id => star(id).click({ modifiers: ['Alt'] });
 
   await page.goto(origin + '/?topic=t1');
@@ -80,6 +81,8 @@ try {
   await card(local).waitFor();
   await option(persistent);
   await card(persistent).waitFor();
+  await picked(persistent).press('ArrowDown');
+  await picked(persistent).getByText('Second card', { exact: true }).waitFor();
   await panel(persistent).locator('.notebook-window-topic').waitFor({ state: 'hidden' });
   assert.equal(new URL(page.url()).searchParams.get('topic'), 't1');
   await page.screenshot({ path: join(output, 'origin-topic.png') });
@@ -89,6 +92,7 @@ try {
     await page.waitForURL('**/?topic=' + id);
     await ready();
     await card(persistent).waitFor();
+    await picked(persistent).getByText('Second card', { exact: true }).waitFor();
     await panel(local).waitFor({ state: 'detached' });
     const topic = panel(persistent).locator('.notebook-window-topic');
     await topic.waitFor();
@@ -108,8 +112,27 @@ try {
   assert.equal(await panel(others[5]).count(), 0);
   assert.deepEqual(downloads, []);
   assert.deepEqual(pageErrors, []);
-  await panel(others[4]).getByRole('button', { name: 'Close, keeping your writing' }).click();
-  await panel(others[4]).waitFor({ state: 'detached' });
+  let releaseRead;
+  const release = new Promise(resolve => { releaseRead = resolve; });
+  const slowPageRead = request => {
+    if (!request.url().endsWith('/api/view')) return false;
+    const query = request.postDataJSON();
+    return query?.name === 'memory_current' && query.args?.item_id === others[0];
+  };
+  const delay = async route => {
+    if (slowPageRead(route.request())) await release;
+    await route.continue();
+  };
+  await page.route('**/api/view', delay);
+  try {
+    await Promise.all([page.waitForRequest(slowPageRead), page.reload()]);
+    await ready();
+    await panel(others[4]).locator('.deck-card').first().waitFor();
+    await panel(others[4]).getByRole('button', { name: 'Close, keeping your writing' }).click();
+    await panel(others[4]).waitFor({ state: 'detached' });
+  } finally { releaseRead(); }
+  await card(others[0]).waitFor();
+  await page.unroute('**/api/view', delay);
   await page.reload();
   await ready();
   await card(persistent).waitFor();
@@ -120,7 +143,7 @@ try {
   await writeFile(join(output, 'result.json'), JSON.stringify({
     ordinaryClick: 'sheet', optionClick: 'floating window', inPlaceSwitches: topics.length,
     restored: true, localDisposed: true, sourceTitle: source.topic.title,
-    limit: 6, closedWindowStaysClosed: true, downloads, pageErrors,
+    limit: 6, selectedCardKept: true, closeDuringRestoreStaysClosed: true, downloads, pageErrors,
   }, null, 2) + '\n');
 } finally {
   await browser?.close();

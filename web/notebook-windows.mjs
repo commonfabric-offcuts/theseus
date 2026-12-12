@@ -4,7 +4,7 @@ import { openNotebookMenu } from './notebook-menu.mjs';
 import { readNotebookChanges } from './notebook-sheet.mjs';
 import { NotebookStart, notebookWriting } from './quick-create.mjs';
 import { routeHref } from './topic-navigation.mjs';
-import { cardText, textCard } from './deck.mjs';
+import { cardText, findCard, textCard } from './deck.mjs';
 import { timeNode } from './times.mjs';
 import { WritingInput } from './writing-input.mjs';
 import { hasTitle } from './creation.mjs';
@@ -240,6 +240,13 @@ class NotebookWindow {
       if (!this.current()) return false;
       this.paint();
       if (loaded && options.card) page.pickCardId(options.card);
+      else if (loaded && options.saved && this.acrossTopics && typeof page.recalled?.text === 'string') {
+        const at = findCard(page.deck, page.recalled.text, page.recalled.at);
+        if (at >= 0) {
+          page.picked = at;
+          page.mark();
+        }
+      }
       const active = owner.doc.activeElement;
       const focusHere = active === focusFrom || frame.panel.contains(active) ||
         replacedFocus && !focusFrom.isConnected && active === owner.doc.body;
@@ -799,19 +806,20 @@ export class NotebookWindows {
   async restore() {
     if (!this.current()) return;
     if (this.desktop.matches && !this.restoring) {
+      const jobs = [];
       this.restoring = true;
       try {
         const shared = [...this.acrossTopics.values()].map(record => ({ ...record, acrossTopics: true }));
         const local = this.windows.size ? [] : savedWindows(this.win, this.storageKey);
         const seen = new Set();
-        const jobs = [];
         for (const { id, state, mode, acrossTopics } of [...shared, ...local]) {
           if (seen.has(id) || this.sheetOwns(id)) continue;
           seen.add(id);
           jobs.push(this.open(id, { saved: state, mode: mode === 'text' ? 'text' : 'cards', acrossTopics }));
         }
-        await Promise.all(jobs);
       } finally { this.restoring = false; }
+      // Visible windows can close while another page is still loading.
+      await Promise.all(jobs);
     }
     let draft;
     try { draft = JSON.parse(this.win.sessionStorage.getItem(this.draftKey)); } catch { return; }
