@@ -1055,7 +1055,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
         workspace = self._workspace(db, actor, args.get("workspace_id"))
         limit = _page_size(args)
         rows = db.execute("SELECT m.actor_id,a.kind,a.enabled,substr(CAST(a.name AS BLOB),1,1025) AS name_prefix, "
-                          + ACTOR_SEAT_ENDED + " AS seat_ended FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "s.end_state FROM workspace_members AS m JOIN actors AS a ON a.id=m.actor_id "
+                          "LEFT JOIN hosted_seats AS s ON s.agent_id=a.id "
                           "WHERE m.workspace_id=? AND m.actor_id>? ORDER BY m.actor_id LIMIT ?",
                           (workspace["id"], args.get("cursor", ""), limit + 1)).fetchall()
 
@@ -1065,7 +1066,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                       "enabled": bool(row["enabled"])}
             if row["kind"] == "agent":
                 result.update(self._team_roles(db, actor, row["actor_id"]))
-            if row["seat_ended"]:
+                result["can_edit_roles"] = result["can_edit_roles"] and result["enabled"] and row["end_state"] is None
+            if row["end_state"] == "ended":
                 result["seat_ended"] = True
             return result
         return _bounded_page({"instance_id": self.instance_id, "relevant_versions": {"workspace": workspace["version"]}},

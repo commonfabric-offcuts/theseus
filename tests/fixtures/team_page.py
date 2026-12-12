@@ -196,6 +196,14 @@ def main():
                     case.member(helper, f"Helper {index:02d}")
                     case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
                                                 {"topic_id": "t1"}))
+            if "--topic-pill-settings" in sys.argv:
+                case.sql("INSERT INTO agent_invitations VALUES ('agent-a','w1','owner')")
+                case.sql("INSERT INTO actors(id,kind,name) VALUES "
+                         "('directory-alba','human','Alba'),('directory-beth','human','Beth')")
+                workspace = {"workspace_id": "w1"}
+                version = case.store.view("owner", "workspace", workspace)["workspace"]["version"]
+                case.committed(case.command("workspace.member_set", {"actor_id": "visitor-person", "present": True},
+                                            workspace, {"workspace_revision": version}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
@@ -229,6 +237,8 @@ def main():
             reader = "visitor-person"
         write_profile(profile, case.path, case.store.instance_id, reader, binding=case.binding)
         server = server_for_profile(profile, 0, ROOT / "web")
+        if "--topic-pill-settings" in sys.argv:
+            server.operator_actor = "owner"
         listener = Thread(target=server.serve_forever)
         listener.start()
         try:

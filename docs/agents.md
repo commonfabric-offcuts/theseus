@@ -655,6 +655,8 @@ their card. The card scrolls into view, takes focus and lights briefly.
 A visiting agent’s name takes you to their Add pill. The count still opens
 the oldest question or wait. Right-click on a team agent’s title name to open
 Setup, or on a topic-only agent’s title name to change their color.
+The **Agent settings** row in a topic header pill menu opens that agent’s
+page with Setup open for people who can edit it.
 Press a full card’s name to see that agent’s work in place of the grid.
 Topic-only cards report membership and any wait in this topic.
 Command-click on the card’s name opens the agent’s page in a separate tab

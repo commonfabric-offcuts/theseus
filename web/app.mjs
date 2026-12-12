@@ -4758,6 +4758,14 @@ function openTopicPillMenu(name) {
         act: go(() => showTopicAgents({ gridMember: id, opener })) });
     }
   }
+  if (person.kind === 'human' && bootstrap.people_admin === true) {
+    items.push({ label: 'People settings', glyph: 'settings',
+      act: go(() => openDestination({ kind: 'people', person: id }, 'People settings', opener)) });
+  }
+  if (agent && !person.seat_ended && outcomeMembers?.some(member => member.actor_id === id && member.can_edit_roles === true)) {
+    items.push({ label: 'Agent settings', glyph: 'settings',
+      act: go(() => showTopicAgents({ member: id, opener, setup: true, returnToAgents: Boolean(topicAgents) })) });
+  }
   if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
     act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });
   if (panel.manage && id !== bootstrap.actor) {
@@ -10411,7 +10419,7 @@ async function initializeOutcomePage(route) {
   if(route.kind==='pipeline'||route.kind==='item')return initializePipelinePage(route);
   if(route.kind==='health')return initializeHealthPage();
   if(route.kind==='team')return initializeTeamPage(route);
-  if(route.kind==='people')return initializePeopleAdminPage();
+  if(route.kind==='people')return initializePeopleAdminPage(route);
   if(route.kind==='work-through')return initializeWorkThroughPage();
   if(route.kind==='measurements')return initializeMeasurementsPage(route);
   if(route.kind==='tool')return initializeToolPage(route);
@@ -10743,7 +10751,7 @@ async function initializeWorkThroughPage() {
   document.body.dataset.ready='true';
 }
 
-async function initializePeopleAdminPage() {
+async function initializePeopleAdminPage({ person }) {
   if (bootstrap.people_admin !== true) return initializeHealthPage();
   status('');
   drawFeed(false, 'topic-pending', 'inline-composer', 'topic-navigation');
@@ -10768,7 +10776,7 @@ async function initializePeopleAdminPage() {
   host.hidden = false;
   let visible = true;
   const page = peopleAdminPage = new PeopleAdminPage({
-    host, add, instanceId: bootstrap.instance_id, read: pipelineView,
+    host, add, person, instanceId: bootstrap.instance_id, read: pipelineView,
     readReceipt: operation_id => api.view('operation', { operation_id }, { readClass: 'foreground' }),
     send: (kind, target, args, operation) => pipelineSend(kind, target, args, {}, operation),
     current: () => visible && !retired && !api.signedOut,

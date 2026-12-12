@@ -3,6 +3,21 @@ import { actorChoice } from '../web/actor-names.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PeoplePanel, bindNameField, fillNames, nameEntered, markReach, readDirectory, readMembers, listWords, paintAddress } from '../web/people.mjs';
+import { parseRoute, routeHref, routeKey } from '../web/topic-navigation.mjs';
+
+test('People links can name one person and keep the untargeted directory link', () => {
+  const url = query => new URL(query, 'http://localhost');
+  const directory = { kind: 'people' };
+  const person = { kind: 'people', person: 'person/☀&id' };
+  assert.equal(routeHref(directory), '?people');
+  assert.deepEqual(parseRoute(url(routeHref(directory))), directory);
+  assert.equal(routeHref(person), '?people&person=person%2F%E2%98%80%26id');
+  assert.deepEqual(parseRoute(url(routeHref(person))), person);
+  assert.notEqual(routeKey(directory), routeKey(person));
+  for (const query of ['?people&person=', '?people&person=a&person=b', '?people&person=a&team=w1', '?people=x&person=a']) {
+    assert.throws(() => parseRoute(url(query)), /incomplete or ambiguous/);
+  }
+});
 
 class Element {
   constructor(tag) {
