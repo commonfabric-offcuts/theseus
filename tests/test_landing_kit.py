@@ -670,6 +670,7 @@ class Landing(Seat):
         (self.kit / 'turn_boundary.py').write_text(
             "import os\n"
             "from pathlib import Path\n"
+            "def check_boundary_log(instance): pass\n"
             "def wait_boundary(instance, seat):\n"
             "    folder = Path(os.environ['FIXTURE_FOLDER'])\n"
             "    assert (folder / 'DEPLOY-START.json').exists()\n"

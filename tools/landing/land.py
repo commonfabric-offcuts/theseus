@@ -14,7 +14,7 @@ import config, decisions, execution_compare, github_commands, land_detached, run
 import startup_archive_carry  # noqa: E402
 from github_commands import run  # noqa: E402
 from shipping_instance import configured_instance, select_instance  # noqa: E402
-from turn_boundary import wait_boundary  # noqa: E402
+from turn_boundary import check_boundary_log, wait_boundary  # noqa: E402
 SETTINGS = config.load()
 CO = Path(SETTINGS['coordinator']); SHIP = Path(SETTINGS['ship']); LIVE = Path(SETTINGS['live']); LANDDIR = Path(SETTINGS['work'])
 try:
@@ -346,6 +346,8 @@ try:
     print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
     if GROUP_ORDINARY:
         group_runner_hold.enter_context(runner_visible.hold(LANDDIR))
+        if deployment.runner_policy(deploy_config, pre)['kind'] == 'restart':
+            check_boundary_log(INSTANCE)
     phase='merge'
     if group_resume_merge:
         merge = github_commands.verified_merge(read_pr(), number=PR, branch=BRANCH, base=BASE, head=SOURCE,

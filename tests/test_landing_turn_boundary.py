@@ -66,14 +66,33 @@ class BoundaryCase(unittest.TestCase):
         self.assertEqual(self.waits, [])
         self.assertEqual(self.elapsed, 0.0)
 
-    def test_an_unavailable_log_waits_only_the_remaining_budget(self):
-        self.log.unlink()
-        clock = mock.Mock(side_effect=[0.0, 3.0])
-        with mock.patch.object(turn_boundary.time, "monotonic", clock), \
-                mock.patch.object(turn_boundary.time, "sleep") as sleep, redirect_stdout(self.output):
+    def test_missing_or_invalid_log_refuses_before_waiting(self):
+        with mock.patch.object(turn_boundary.time, "sleep") as sleep:
+            self.log.write_bytes(b"\xff")
+            with self.assertRaises(UnicodeError):
+                turn_boundary.check_boundary_log(self.instance)
+            self.log.unlink()
+            with self.assertRaises(FileNotFoundError):
+                turn_boundary.wait_boundary(self.instance, self.caller)
+        sleep.assert_not_called()
+
+    def test_unavailable_watch_polls_until_the_turn_closes(self):
+        self.write(opened("other", "other-turn"))
+        watcher = SimpleNamespace(kqueue=mock.Mock(side_effect=OSError("watch unavailable")))
+
+        def finished(delay):
+            self.assertEqual(delay, 5)
+            self.elapsed += delay
+            self.write(ended("other", "other-turn"))
+
+        with mock.patch.object(turn_boundary, "select", watcher), \
+                mock.patch.object(turn_boundary.time, "monotonic", lambda: self.elapsed), \
+                mock.patch.object(turn_boundary.time, "sleep", side_effect=finished) as sleep, \
+                redirect_stdout(self.output):
             turn_boundary.wait_boundary(self.instance, self.caller)
-        self.assertIn("BOUNDARY unavailable", self.output.getvalue())
-        sleep.assert_called_once_with(12.0)
+        sleep.assert_called_once()
+        self.assertIn("BOUNDARY watch unavailable, polling", self.output.getvalue())
+        self.assertIn("BOUNDARY 0", self.output.getvalue())
 
     def test_only_the_landing_seat_is_open(self):
         self.write(opened(self.caller, "caller-turn"))
