@@ -86,10 +86,16 @@ def verified_merge(pr, *, number, branch, base, head, tree, read_merge):
     return oid
 
 
-def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, before_merge):
+def merge_pull(argv, read_pr, *, number, branch, base, head, tree, read_merge, before_merge,
+               on_retry_refusal=None):
     """Recover a committed merge, or retry once after a transient failure and a fresh OPEN read."""
     for attempt in range(2):
-        authority = before_merge(attempt + 1)
+        try:
+            authority = before_merge(attempt + 1)
+        except Exception:
+            if attempt and on_retry_refusal is not None:
+                on_retry_refusal()
+            raise
         if attempt == 0:
             first_authority = authority
         elif authority != first_authority:
