@@ -165,6 +165,7 @@ export class InlineComposer {
     // A Notebook page restores its own focus and leaves `popped` false.
     this.sheet?.addEventListener('close', () => {
       if (this.disposed || this.sheet.open) return; // A newer opening owns a delayed close event.
+      this.resetSheetHeight();
       const sent = this.sentClosing; this.sentClosing = null;
       const sending = sent && sent.opening === this.opening;
       const popped = this.popped; this.popped = false; this.opening = Symbol(); this.mode = this.kind = this.defaultKind(); this.noteTarget = '';
@@ -273,6 +274,7 @@ export class InlineComposer {
   get editor() { return this.presentation?.editors.reply; }
   dispose() {
     this.clearAgentSendReceipt?.();
+    this.resetSheetHeight();
     this.disposed = true; this.sendOpening = null; window.removeEventListener('focus', this.windowFocus);
     if (this.pencilKey) this.root.ownerDocument.removeEventListener('keydown', this.pencilKey, true);
     this.pencilInput?.dispose(); this.searchInput?.dispose(); this.search?.setActive(false);
@@ -630,11 +632,44 @@ export class InlineComposer {
     event.preventDefault();
     rail.scrollBy({ top: event.deltaY * unit, behavior: 'instant' });
   }
+  resetSheetHeight() {
+    if (!this.sheet) return;
+    this.sheetResize?.disconnect();
+    this.sheetGrowth?.cancel();
+    this.root.style.removeProperty('--pencil-held-height');
+    this.heldSheetHeight = this.drawnSheetHeight = 0;
+  }
+  trackSheetHeight() {
+    const { sheet, root } = this;
+    const view = root.ownerDocument.defaultView;
+    const keep = () => {
+      if (!sheet.open || !this.popped || sheet.classList.contains('notebook-mode')) return;
+      const height = root.getBoundingClientRect().height;
+      if (height <= this.heldSheetHeight) {
+        if (this.sheetGrowth?.playState !== 'running') this.drawnSheetHeight = sheet.getBoundingClientRect().height;
+        return;
+      }
+      const before = this.sheetGrowth?.playState === 'running'
+        ? sheet.getBoundingClientRect().height : this.drawnSheetHeight;
+      this.sheetGrowth?.cancel();
+      this.heldSheetHeight = height;
+      root.style.setProperty('--pencil-held-height', `${height}px`);
+      const after = this.drawnSheetHeight = sheet.getBoundingClientRect().height;
+      if (before && after > before && !view.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        // The composer lays out at the new size while the bottom-anchored dialog grows around it.
+        this.sheetGrowth = sheet.animate({ height: [`${before}px`, `${after}px`] }, { duration: 120, easing: 'ease' });
+      }
+    };
+    this.sheetResize ??= new ResizeObserver(keep);
+    keep();
+    this.sheetResize.observe(root, { box: 'border-box' });
+  }
   pop(kind, { returnFocus = null, sent = null } = {}) {
     if (this.agentDay && !this.agentDay.leave()) return;
     if (!this.sheet || this.sheet.open || this.root.hidden) return;
     const headerNote = this.callbacks.headerNote;
     if (headerNote && returnFocus === headerNote && (headerNote.hidden || headerNote.disabled || this.waitingImageSend())) return;
+    this.resetSheetHeight();
     // At rest it is among the dossiers (item 465): a holder keeps its place there, so the feed does not move behind it.
     holdPlace(this.sheet);
     this.popOpener = this.root.ownerDocument.activeElement;
@@ -653,6 +688,7 @@ export class InlineComposer {
     field.focus();
     if (this.mode === 'conversation' && this.conversation.result) this.dossier?.reply.focusWhenReady();
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
+    this.trackSheetHeight();
     return true;
   }
   popFirstMessage(addressees, returnFocus, sent) {
