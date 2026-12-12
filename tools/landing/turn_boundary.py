@@ -57,7 +57,7 @@ def open_turns(watched, landing_seat):
     return legacy + sum(actor != landing_seat for _, actor in turns.values()), thread
 
 
-def wait_boundary(instance, landing_seat, limit=120.0):
+def wait_boundary(instance, landing_seat, limit=15.0):
     runs = (path for path in instance.glob("run-runner-*") if path.name.rsplit("-", 1)[1].isdigit())
     latest = max(runs, key=lambda path: int(path.name.rsplit("-", 1)[1]), default=None)
     if latest is None:
@@ -79,6 +79,6 @@ def wait_boundary(instance, landing_seat, limit=120.0):
                     print("NO BOUNDARY within", limit, "s:", turns,
                           "turns open; the deploy stops the runner mid-turn and those turns are redone", flush=True)
                     return
-                queue.control(None, 1, min(10, remaining))
+                queue.control(None, 1, min(5, remaining))
         finally:
             queue.close()

@@ -2,6 +2,8 @@ from __future__ import annotations
 import time
 import datetime, hashlib, importlib.util, json, os, signal, sqlite3, subprocess, sys
 from contextlib import ExitStack, nullcontext
+from functools import partial
+from inspect import signature
 from pathlib import Path
 
 # land.py FOLDER [--preflight]: the landing of one approved head, from the landing folder FOLDER (SPEC.json,
@@ -120,7 +122,6 @@ def stage(name, argv):
 
 phase='preflight'
 group_runner_hold = ExitStack()
-waited_before_merge = False
 try:
     merge_record = OUT / 'MERGED.json'
     assert GROUP_ORDINARY or not merge_record.exists(), 'Read the existing attempt before proceeding'
@@ -192,6 +193,8 @@ try:
         assert hashlib.sha256((Path(guard['checkout'])/relative).read_bytes()).hexdigest()==digest
     sys.path.insert(0,guard['checkout'])
     from tools import deploy as deployment, releases, train
+    if 'before_restart' not in signature(deployment.deploy).parameters:
+        raise RuntimeError('Install the release guard that supports the restart turn wait before merging')
     if GROUP_ORDINARY and not callable(getattr(releases, 'shipped_group', None)):
         raise RuntimeError('Install a release guard with approved group ordering before merging an ordinary group')
     admission_options = decisions.admission_options(KIND, deployment.admit, JUDGMENT, PR, SPEC.get('lookahead'))
@@ -343,9 +346,6 @@ try:
     print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
     if GROUP_ORDINARY:
         group_runner_hold.enter_context(runner_visible.hold(LANDDIR))
-        if deployment.runner_policy(deploy_config, pre)['kind'] == 'restart':
-            wait_boundary(INSTANCE, SETTINGS['seat'])
-            waited_before_merge = True
     phase='merge'
     if group_resume_merge:
         merge = github_commands.verified_merge(read_pr(), number=PR, branch=BRANCH, base=BASE, head=SOURCE,
@@ -436,7 +436,6 @@ try:
         print('RUNNER VISIBLE', runner_visible.ensure(LANDDIR), flush=True)
         host_policy=deployment.runner_policy(deploy_config,merge)
         save('RUNNER-POLICY-PREDEPLOY.json',host_policy)
-        if host_policy['kind']=='restart' and not waited_before_merge: wait_boundary(INSTANCE, SETTINGS['seat'])
         if PAIRED_ORDINARY or GROUP_ORDINARY:
             current = item('ITEM-STAGE-PREDEPLOY.json')
             refusal = (decisions.ordinary_group_transfer_refusal(current, SPEC, merge, group_offer) if GROUP_ORDINARY
@@ -450,7 +449,9 @@ try:
         save('DEPLOY-START.json', deploy_start)
         for sig in ship.STOPS: signal.signal(sig,signal.SIG_IGN)
         github = github_commands.RetryingClient(train.GhCli(), train.Unreadable)
-        deployment.deploy(deploy_config,merge,OUT/'deploy',None,False,number=RELEASE,train=OUT/'TRAIN.json',github=github)
+        deployment.deploy(deploy_config, merge, OUT/'deploy', None, False, number=RELEASE,
+                          train=OUT/'TRAIN.json', github=github,
+                          before_restart=partial(wait_boundary, INSTANCE, SETTINGS['seat']))
         save('DEPLOY-END.json',{'at':now(),'exit':0,'release':RELEASE,'merge':merge});print('DEPLOY EXIT0',merge,flush=True)
     group_runner_hold.close()
     try:
