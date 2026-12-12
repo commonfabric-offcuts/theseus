@@ -36,7 +36,7 @@ try {
 
   browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ executablePath: process.env.AIM_CHROME });
   for (const phone of [false, true]) {
-    const record = { phone, engine, reads: [], errors: [] };
+    const record = { phone, engine, reads: [], errors: [], consoleErrors: [], cancelledReads: [] };
     observations.push(record);
     const context = await browser.newContext({
       viewport: { width: phone ? 390 : 1280, height: 850 }, hasTouch: phone, isMobile: phone, colorScheme: 'dark',
@@ -45,7 +45,13 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       page.on('pageerror', error => record.errors.push(error.message));
-      page.on('console', message => { if (message.type() === 'error') record.errors.push(message.text()); });
+      page.on('console', message => {
+        if (message.type() === 'error') record.consoleErrors.push({ step: record.step, text: message.text() });
+      });
+      page.on('requestfailed', request => {
+        if (request.url().endsWith('/api/view'))
+          record.cancelledReads.push({ step: record.step, error: request.failure()?.errorText });
+      });
       page.on('request', request => {
         if (!request.url().endsWith('/api/view')) return;
         const { name, args } = request.postDataJSON();
@@ -76,6 +82,7 @@ try {
       const row = (area, id = 'folder-topic-918') => area.locator(`a[data-topic-id="${id}"]`);
       const group = (id, label) => box(id).locator(':scope > .ol-folder-body > .ol-folder-topics .ol-folder-foot summary').filter({ hasText: label });
       const go = async () => {
+        if (page.url() !== 'about:blank') await page.waitForLoadState('networkidle');
         await page.goto(facts.origin + '/?topic=folder-start-918');
         await page.locator('body[data-ready=true]').waitFor();
         await waitDrawer();
@@ -210,6 +217,13 @@ try {
       await act(row(scope));
       await page.waitForURL(url => url.searchParams.get('topic') === 'folder-topic-918');
       assert.deepEqual(record.errors, []);
+      assert.deepEqual(record.failures ?? [], []);
+      // WebKit can report a cancelled fetch as an access-control console
+      // message on document navigation. Keep both diagnostics in the receipt.
+      for (const error of record.consoleErrors)
+        assert.ok(engine === 'webkit' && error.text.endsWith('/api/view due to access control checks.') &&
+          record.cancelledReads.some(read => read.step === error.step && /cancel|abort|access control/i.test(read.error ?? '')),
+          JSON.stringify({ error, cancelledReads: record.cancelledReads }));
       await control({ method: 'read_fault_clear' });
       record.step = 'passed';
     } finally { await context.close(); }
