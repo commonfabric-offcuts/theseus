@@ -117,10 +117,9 @@ A topic's id standing on its own in a message's words (`t-` and 32 lowercase
 hex digits, as Theseus makes them) is a link that shows the topic's name and
 opens it, by pointer, keyboard or touch. A link to a topic, written as its
 address, shows the topic's name too, and a link to a message shows
-"Message in" and its topic's name. The words it stands for stay the link's
-title, and a selection in the Reader counts and quotes them, not the name: a
-quote holds the source's own words, with a link a selection only partly
-covers taken whole.
+"Message in" and its topic's name. A selection in the Reader counts and
+quotes the source's own words. A quote that partly covers a link includes
+the whole link.
 
 The name comes from what the page already holds (the open topic, the topic
 list) or else from one read of the topic, kept for the page; a read that

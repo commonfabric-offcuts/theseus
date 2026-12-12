@@ -49,10 +49,10 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     const p = await page('links-card', null, true, { url: facts.origin + '/?topic=links-a' });
     const card = `#messages [data-id="${id}"]`;
     await until(() => p.evaluate(`document.querySelectorAll(${JSON.stringify(card + ' a.words-link')}).length === 2`), 'the card shows its two links');
-    // A link to a topic here shows the topic's name, its address its title (docs/links.md).
+    // The card shows the topic's name and opens that address without a tooltip.
     await until(() => p.evaluate(`[...document.querySelectorAll(${JSON.stringify(card + ' a.words-link')})][0].textContent === 'Where the plan carried on'`), 'the topic link shows its name');
     const links = await p.evaluate(`[...document.querySelectorAll(${JSON.stringify(card + ' a.words-link')})].map(a=>[a.textContent,a.getAttribute('href'),a.target,a.rel,a.title])`);
-    assert.deepEqual(links, [['Where the plan carried on', '?topic=links-b', '', '', `${facts.origin}/?topic=links-b`], [ELSEWHERE, ELSEWHERE, '_blank', 'noopener noreferrer', '']]);
+    assert.deepEqual(links, [['Where the plan carried on', '?topic=links-b', '', '', ''], [ELSEWHERE, ELSEWHERE, '_blank', 'noopener noreferrer', '']]);
     assert.equal(await p.evaluate(`document.querySelector(${JSON.stringify(card)}).textContent.includes(${JSON.stringify(body.replace(`${facts.origin}/?topic=links-b`, 'Where the plan carried on'))})`), true, 'every word is drawn');
     await shot(p, 'links-card');
     await opensTab(p, `${card} a.words-link[target="_blank"]`, ELSEWHERE);
@@ -706,11 +706,11 @@ export async function linksChecks({ check, page, until, control, view, facts, sh
     for (const [device, metrics] of Object.entries(views)) {
       const p = await page('links-formatted-' + device, null, true, { url: facts.origin + '/?topic=links-fr', beforeNavigate: async q => q.send('Emulation.setDeviceMetricsOverride', metrics) });
       // A link to a place here is named once its topic's name is read (a read the page may make after the card draws):
-      // its words become its title. A link that leaves the page keeps its words and has no title.
-      await until(() => p.evaluate(`(c=>Boolean(c?.querySelector('.md-table-wrap'))&&c.querySelectorAll('a.words-link').length===4&&[...c.querySelectorAll('a.words-link')].every(a=>a.target==='_blank'||(a.title&&a.textContent!==a.title)))(document.querySelector(${JSON.stringify(card)}))`), device + ': the card draws its blocks and names its links\' topics');
+      // its source length stays available for quote selection.
+      await until(() => p.evaluate(`(c=>Boolean(c?.querySelector('.md-table-wrap'))&&c.querySelectorAll('a.words-link').length===4&&[...c.querySelectorAll('a.words-link')].every(a=>a.target==='_blank'||a.dataset.words))(document.querySelector(${JSON.stringify(card)}))`), device + ': the card draws its blocks and names its links\' topics');
       const onCard = await shape(card)(p);
-      assert.deepEqual(onCard.links, [['named link', ELSEWHERE, '_blank', ''], ['Where the list points', '?topic=links-fr-b', '', `${facts.origin}/?topic=links-fr-b`],
-        ['Message in Formatted in the Reader', `?topic=links-fr&message=${target}`, '', `${facts.origin}/?topic=links-fr&message=${target}`], [ELSEWHERE, ELSEWHERE, '_blank', '']], device + ': the card\'s links');
+      assert.deepEqual(onCard.links, [['named link', ELSEWHERE, '_blank', ''], ['Where the list points', '?topic=links-fr-b', '', ''],
+        ['Message in Formatted in the Reader', `?topic=links-fr&message=${target}`, '', ''], [ELSEWHERE, ELSEWHERE, '_blank', '']], device + ': the card\'s links');
       const openFormatted = async () => {
         await p.evaluate(`document.querySelector(${JSON.stringify(card)}).scrollIntoView({block:'center'})`);
         await p.point(card);

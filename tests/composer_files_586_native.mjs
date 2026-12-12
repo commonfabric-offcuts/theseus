@@ -255,6 +255,8 @@ try {
   checks.push('Selecting an unsupported image retains the attach-as-download or Remove choice');
   const readerFiles = reader.locator('#source-attachments');
   const fileTile = readerFiles.getByRole('button', { name: `Open ${zipName} in a new tab`, exact: true });
+  assert.equal(await fileTile.getAttribute('title'), null);
+  assert.equal(await fileTile.locator('.file-name').textContent(), zipName);
   const opened = context.waitForEvent('page');
   await press(fileTile);
   const tab = await opened;

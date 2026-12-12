@@ -1278,7 +1278,6 @@ export class ForYouWindow {
     const title = countLabel(titleCount);
     if (frame.panel.getAttribute('aria-label') !== title) {
       frame.panel.setAttribute('aria-label', title);
-      frame.name.title = title;
     }
     const scopeTopic = this.scope && !this.scope.everywhere ? this.topic.id : null;
     const total = Number.parseInt(titleCount, 10);
@@ -1694,7 +1693,6 @@ export class ForYouWindow {
     }
     const footer = node(doc, 'footer', 'for-you-footer');
     const link = node(doc, 'a', 'for-you-dossier');
-    link.title = title;
     const cue = node(doc, 'span', 'for-you-dossier-cue', '›');
     cue.setAttribute('aria-hidden', 'true');
     link.append('in', node(doc, 'span', 'for-you-dossier-name', title), cue);

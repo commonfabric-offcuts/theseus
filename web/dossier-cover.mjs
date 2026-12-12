@@ -123,8 +123,12 @@ function clippedLead(text) {
 }
 
 function leadSnippet(doc, className, text) {
-  const snippet = element(doc, 'span', className, clippedLead(text));
-  snippet.title = text;
+  const clipped = clippedLead(text);
+  if (clipped === text) return element(doc, 'span', className, text);
+  const snippet = element(doc, 'span', className);
+  const shown = element(doc, 'span', '', clipped);
+  shown.setAttribute('aria-hidden', 'true');
+  snippet.append(shown, element(doc, 'span', 'sr-only', text));
   return snippet;
 }
 
@@ -251,16 +255,18 @@ export function payloadPill(doc, payload, context) {
     const words = element(doc, 'span', 'pill-words', done ? `${name} accepted` : `Waiting on ${name}'s ok`);
     if (done) {
       pill.append(glyph('kept', doc, 15));
-      if (Number.isSafeInteger(done.at_ms)) pill.title = `${words.textContent} at ${timeNode(done.at_ms, doc).textContent}`;
-    } else pill.title = words.textContent;
+      if (Number.isSafeInteger(done.at_ms)) pill.title = `Accepted at ${timeNode(done.at_ms, doc).textContent}`;
+    }
     pill.append(words);
     return pill;
   }
   const words = element(doc, 'span', 'pill-words', doneWords(done, context));
   if (done && Number.isSafeInteger(done.at_ms)) words.append(' at ', timeNode(done.at_ms, doc));
   pill.append(glyph(done ? 'kept' : 'payload', doc, 15), words);
-  pill.title = done?.how === 'answer' ? words.textContent : done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
-    : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
+  if (done?.how !== 'answer') {
+    pill.title = done ? (done.how === 'thumb' ? 'Done: the owner gave its message a thumbs up' : 'Done: the owner replied to its message')
+      : proposedTitle(context.owner === context.viewer ? ['your', 'yours'] : Array(2).fill(`${context.nameOf(context.owner)}'s`));
+  }
   return pill;
 }
 
@@ -580,7 +586,6 @@ function capStandsTitle(doc, heading) {
   if (!onlyLink) ellipsis.setAttribute('aria-hidden', 'true');
   continuation.append(...tail);
   heading.replaceChildren(...lead, ellipsis, continuation);
-  heading.title = full;
   return true;
 }
 
@@ -890,7 +895,6 @@ function drawDecided(doc, row, decisions, ctx) {
     arrow.append(literalTextAt(doc, ' → ', text.length));
     chosen.append(literalTextAt(doc, answer.option, text.length + 3));
     words.append(question, arrow, chosen);
-    words.title = decisionWords(choice);
     const credit = element(doc, 'span', 'cover-decision-credit');
     credit.append(element(doc, 'span', 'cover-decision-clip', whom(answer.actor_id, ctx)),
       timeNode(answer.at_ms, doc));
@@ -1486,7 +1490,7 @@ export function coverSummary(cover, doc) {
 
 // What a cover on a message on its own shows instead: its payload's pill and
 // one pill for what waits on the owner, under who wrote it. Null with neither.
-export function coverPills(doc, cover, context) {
+export function coverPills(doc, cover, context, visibleText = '') {
   cover = currentQuestionCover(cover);
   const ctx = { ...context, owner: cover.owner, ownerName: cover.owner_name, acceptedByName: cover.accepted_by_name };
   const pills = element(doc, 'span', 'row-pills');
@@ -1495,6 +1499,8 @@ export function coverPills(doc, cover, context) {
     const row = element(doc, 'span', 'cover-item'); row.append(itemRow(doc, item)); pills.append(row);
   }
   const waiting = cover.waiting ?? [];
+  const drawn = ` ${visibleText.replace(/\s+/gu, ' ').trim()} `;
+  const hiddenWaitWords = wait => !drawn.includes(` ${plainWords(wait.text, doc)} `);
   const waitIndex = pills.children.length;
   let waitPills = [], lastMet;
   const paintWaitPills = () => {
@@ -1507,12 +1513,15 @@ export function coverPills(doc, cover, context) {
       const pill = waitLink(doc, '', pending[0], ctx); pill.className = 'row-pill pill-waits'; pill.dataset.state = 'waiting';
       const count = pending.length;
       pill.append(glyph('waits', doc, 15), element(doc, 'span', 'pill-words', `${count === 1 ? 'waits' : `${count} wait`} on ${[...new Set(pending.map(wait => whom(wait.actor_id ?? cover.owner, ctx)))].join(', ')}`));
-      pill.title = pending.map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+      const tip = pending.filter(hiddenWaitWords)
+        .map(wait => hasChoiceOptions(wait) ? wait.text : `${wait.text} ${waitWords(wait, ctx)}`).join('\n');
+      if (tip) pill.title = tip;
       draws.push(pill);
     }
     if (met.length) {
       const pill = metWaitPill(doc, ctx, met[0], met.length);
-      pill.title = met.map(wait => wait.text).join('\n');
+      const tip = met.filter(hiddenWaitWords).map(wait => wait.text).join('\n');
+      if (tip) pill.title = tip;
       draws.push(pill);
     }
     for (const pill of waitPills) pill.remove();
@@ -1535,7 +1544,6 @@ export function coverPills(doc, cover, context) {
   const request = coverRequestLine(doc, cover, ctx); if (request) pills.append(request);
   if (!pills.children.length) return null;
   const revised = revisionLine(doc, cover, ctx); if (revised) pills.append(revised);
-  if (cover.stands) pills.title = cover.stands;
   return pills;
 }
 
@@ -1565,10 +1573,11 @@ const pillRows = new WeakMap();
 export function paintCoverPills(card, cover, context) {
   const kept = pillRows.get(card);
   const key = coverKey(cover, context);
-  if (kept?.key === key && (key === '' || kept.node?.isConnected)) return;
+  const visibleText = cover?.waiting?.length ? card.querySelector(':scope > .message-preview')?.textContent ?? '' : '';
+  if (kept?.key === key && kept.visibleText === visibleText && (key === '' || kept.node?.isConnected)) return;
   kept?.node?.remove();
-  const node = cover ? coverPills(card.ownerDocument, cover, context) : null;
+  const node = cover ? coverPills(card.ownerDocument, cover, context, visibleText) : null;
   if (node) (card.querySelector(':scope > .message-author') ?? card.firstElementChild)?.after(node);
-  pillRows.set(card, { key, node });
+  pillRows.set(card, { key, node, visibleText });
   card.dataset.covered = String(Boolean(node));
 }

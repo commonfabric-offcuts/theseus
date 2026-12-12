@@ -33,7 +33,6 @@ export function paintAnswerLinks(host, item) {
     dossier.className = 'answer-link-dossier';
     const title = doc.createElement('span');
     title.textContent = answer.dossier;
-    title.title = answer.dossier;
     dossier.append('“', title, '”');
     anchor.append(author, ' ', dossier);
     if (Number.isFinite(answer.sent_ms)) {

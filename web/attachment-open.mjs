@@ -85,7 +85,7 @@ export function sentFileTile(control, options) {
   const { attachment } = options;
   const key = JSON.stringify([attachment.name, attachment.content_type]);
   if (control.dataset.fileTile !== key) {
-    paintFileTile(control.ownerDocument, control, { name: attachment.name, kind: fileKind(attachment) });
+    paintFileTile(control.ownerDocument, control, { name: attachment.name, kind: fileKind(attachment), showNameTitle: false });
     control.dataset.fileTile = key;
     control.classList.add('sent-file-tile');
     control.setAttribute('aria-label', `Open ${attachment.name} in a new tab`);

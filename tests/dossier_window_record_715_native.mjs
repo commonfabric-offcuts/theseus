@@ -67,6 +67,11 @@ try {
       const record = panel.locator('.cover-window-record');
       const row = (id, within = panel) => within.locator(`[data-floating-entry][data-id="${id}"]`);
       await panel.waitFor();
+      assert.equal(await panel.locator('.message-window-close').getAttribute('title'), 'Close (Esc)');
+      assert.equal(await panel.getByRole('button', { name: 'More for this cover' }).getAttribute('title'), 'More for this cover');
+      const refresh = panel.locator('.message-window-actions .cover-refresh-glyph');
+      await refresh.waitFor();
+      assert.ok(await refresh.getAttribute('title'), 'the cover refresh glyph has a tooltip');
 
       let release;
       const seed = new Promise(resolve => { release = resolve; });
@@ -96,6 +101,10 @@ try {
         await row(id).waitFor();
         later.push(id);
       }
+      const newest = panel.locator('.cover-window-excerpt').filter({ hasText: 'Unread notice 2' });
+      await newest.waitFor();
+      assert.equal(await newest.getAttribute('title'), null);
+      assert.equal(await panel.locator('.cover-window-author').getAttribute('title'), null);
       const receiptFor = id => page.waitForResponse(response => {
         const request = response.request();
         if (request.method() !== 'POST' || !request.url().endsWith('/api/command')) return false;

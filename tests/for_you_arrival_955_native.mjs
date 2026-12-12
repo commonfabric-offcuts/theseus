@@ -106,6 +106,8 @@ for (const scenario of ['desktop', 'staggered', 'catchup', 'reduced', 'hidden', 
       await flight.waitFor({ state: 'hidden' });
       assert.equal(await title.textContent(), 'For you · 2');
       assert.equal(await page.evaluate(() => document.activeElement?.className), focused);
+      assert.equal(await windowPanel.getAttribute('aria-label'), 'For you · 2');
+      assert.equal(await title.getAttribute('title'), null, 'visible header must not repeat in a native tooltip');
       await windowPanel.locator('.floating-window-title').click();
       await arrive('New while folded');
       await waitForFlights(1, 'folded');

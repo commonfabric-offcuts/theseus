@@ -36,6 +36,14 @@ try {
     const panel = page.locator('.for-you-window');
     await panel.waitFor();
     const title = panel.locator('.floating-window-title');
+    const quietRows = async () => {
+      const row = panel.locator('.for-you-list-row').first();
+      await row.waitFor();
+      for (const selector of ['.agent-card-wait-source', '.agent-card-wait-meta', '.for-you-dossier']) {
+        assert.equal(await row.locator(selector).getAttribute('title'), null);
+      }
+      assert.equal(await title.locator('.floating-window-name').getAttribute('title'), null);
+    };
     const measure = () => panel.evaluate(element => ({
       panel: element.getBoundingClientRect().toJSON(),
       composer: document.querySelector('#inline-composer').getBoundingClientRect().toJSON(),
@@ -58,6 +66,7 @@ try {
       };
       corner(folded.panel, 'folded');
       await title.click();
+      await quietRows();
       const opened = (await measure()).panel;
       corner(opened, 'opened');
       near(opened.height, 300, 'first click height');
@@ -84,6 +93,7 @@ try {
       await drag(page, handle.x + 36, handle.y + 18, -180, -145);
       const moved = (await measure()).panel;
       assert.ok(moved.left < opened.left - 100 && moved.top < opened.top - 100);
+      await quietRows();
       const grip = await panel.locator('.floating-window-grip').boundingBox();
       await drag(page, grip.x + 8, grip.y + 8, 0, 68);
       const resized = (await measure()).panel;

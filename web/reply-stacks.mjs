@@ -1492,7 +1492,6 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
   const who = piece('who', () => element(doc, 'span', 'stack-who'));
   if (original && stack.head.writer_id) paintByline(who, stack.head, state.actorName);
   else detailText(who, original ? nameOf(stack.head.author_id) : 'First message not shown');
-  who.title = who.textContent;
   const carried = headCarries(row, original ? carriesOf(stack.head) : null, doc);
   const star = piece('star', () => {
     const node = element(doc, 'span', 'stack-act stack-star'); node.setAttribute('role', 'button'); node.tabIndex = 0; node.dataset.stackAct = 'star';
@@ -1530,7 +1529,6 @@ function paintHead(card, stack, { open, state, unread, nameOf, doc, separate = f
       }
       const label = piece('tag-' + index, () => element(doc, 'span', 'stack-tag'));
       detailText(label, name);
-      label.title = name;
       labels.push(label);
     }
     if (tags.length > 2) {
@@ -1676,7 +1674,6 @@ export function paintRecordEmoji(row, item, nameOf) {
     }
     const label = reactions.map(([emoji, { names }]) => emoji + ' ' + names.join(', ')).join(' · ');
     if (note.textContent !== label) note.textContent = label;
-    note.title = label;
   } else note?.remove();
 }
 
@@ -1853,7 +1850,6 @@ function coverRevisionLine(section, stack, item, { doc, state }) {
       fields.join(', ') || 'Cover change'));
     if (item.note) {
       const note = element(doc, 'span', 'stack-cover-revision-note', item.note);
-      note.title = item.note;
       copy.append(note);
     }
     summary.append(diamond, timeNode(item.at_ms, doc), copy);
