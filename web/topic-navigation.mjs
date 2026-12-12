@@ -548,14 +548,18 @@ export class TopicRail {
     this.stopOrder?.(); this.stopOrder = null;
   }
   // Which folded lines this person keeps open, on this browser.
+  get flatStorageKey() { return `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`; }
   get storageKey() {
-    const key = `aim-next.topic-lists.${this.pages.instanceId}.${this.reader}`;
     const placement = this.pages.folderId ?? (this.outline ? 'root' : null);
-    return placement ? `${key}.${placement}` : key;
+    return placement ? `${this.flatStorageKey}.${placement}` : this.flatStorageKey;
   }
   kept() {
-    try { const value = JSON.parse(this.storage?.getItem(this.storageKey) ?? '{}'); return value && typeof value === 'object' ? value : {}; }
-    catch { return {}; }
+    try {
+      const saved = this.storage?.getItem(this.storageKey) ??
+        (this.outline && !this.pages.folderId ? this.storage?.getItem(this.flatStorageKey) : null);
+      const value = JSON.parse(saved ?? '{}');
+      return value && typeof value === 'object' ? value : {};
+    } catch { return {}; }
   }
   keep(name, open) {
     try { this.storage?.setItem(this.storageKey, JSON.stringify({ ...this.kept(), [name]: open })); } catch { /* kept for this page only */ }

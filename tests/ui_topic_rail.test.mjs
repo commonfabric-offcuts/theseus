@@ -703,3 +703,19 @@ test('918 an empty tree keeps the current topic reachable while unavailable rows
   pages.accept({ ...f.page(['a']), outline_scope: 'root', folders: [{ id: 'f' }] });
   assert.deepEqual(pages.items, []);
 });
+
+
+test('918 the root starts with the reader’s old list folds and keeps subsequent choices separately', t => {
+  const entries = new Map(), storage = {
+    getItem: name => entries.get(name) ?? null,
+    setItem: (name, value) => entries.set(name, value),
+  };
+  const { rail } = fixture(t, { folds: true, storage });
+  rail.keep('done', true);
+  rail.outline = true;
+  assert.equal(rail.kept().done, true);
+  rail.keep('done', false);
+  assert.equal(rail.kept().done, false);
+  rail.outline = false;
+  assert.equal(rail.kept().done, true);
+});
