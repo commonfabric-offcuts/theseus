@@ -28,6 +28,11 @@ Placement batches emit one such change for the outcome's `placements` record.
 Current topic, sidebar, and outcome projections skip that change until they
 display folders.
 
+Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
+they belong to. The verbs take outcome, folder and topic IDs, and support
+`--operation ID` and `--json` for the regular outbox and Core receipt. Rename
+and delete take the last known folder revision with `--expected`.
+
 | Command | Target | Arguments | Expected |
 | --- | --- | --- | --- |
 | `folder.create` | `{workspace_id}` | `{name, parent_id?, topic_ids?}` | No folder revision |
@@ -78,6 +83,13 @@ filed again or a required folder is gone. The placement revisions also cover
 folder creation with topics and folder deletion. Editing a folder name or
 filing a different topic leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.
+
+### Start a topic from a message
+
+When an agent publishes an opening from a message in the same outcome, the
+new topic takes the source topic's home at publish time. Only the home is
+copied. If the source has no home in that outcome, the new topic opens at
+the outermost level. The topic, home and placement change commit together.
 
 ## Activity
 
