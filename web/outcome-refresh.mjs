@@ -1,6 +1,6 @@
 // Read-only invalidation for the outcome page. Existing page/outline owners do
 // the repaint; these cursors confer no authority and persist nowhere.
-import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 export const outcomeReads = () => new Set(['workspace', 'team', 'standing', 'targets', 'tools', 'references', 'pipeline', 'outcomes', 'topics', 'stars', 'pages', 'counts', 'tags', 'actors']);
 export function outcomeInvalidation(workspace, actor) {
@@ -84,8 +84,9 @@ export class OutcomeChanges {
       if (readFailure(error).kind === 'resync') this.cursors = null;
       throw error;
     }
-    const memoryStars = memoryStarVersions(items[1]);
-    if (memoryStars.size) void this.onMemoryStars?.(memoryStars);
+    const workspaceItems = (items[0] ?? []).filter(i => i?.resource_kind === 'workspace');
+    const memoryStars = memoryStarVersions([...(items[1] ?? []), ...workspaceItems]);
+    if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
     const dirty = outcomeInvalidation(...items);
     if (outcomesKey !== this.readOutcomesKey) dirty.add('outcomes');
     return { dirty, accept: () => { if (this.current()) { this.cursors = cursors; this.readOutcomesKey = outcomesKey; } } };

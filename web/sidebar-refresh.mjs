@@ -1,5 +1,5 @@
 // Read-only sidebar invalidation. Every scope/page is still authorized by Core.
-import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 const names = ['outcomes', 'topics', 'counts', 'stars', 'pages'];
 
@@ -97,8 +97,11 @@ export class SidebarChanges {
       if (this.initialized) void this.onMemoryStars?.(null);
       this.initialized = true;
     } else {
-      const memoryStars = memoryStarVersions(windows.find(({ scope }) => scope.kind === 'actor')?.items);
-      if (memoryStars.size) void this.onMemoryStars?.(memoryStars);
+      const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items ?? [];
+      const workspaceItems = windows.filter(({ scope }) => scope.kind === 'workspace')
+        .flatMap(({ items }) => items.filter(i => i?.resource_kind === 'workspace'));
+      const memoryStars = memoryStarVersions([...actorItems, ...workspaceItems]);
+      if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
     }
     // A scope discovered after its first projection needs one read after its
     // checkpoint, in case it changed between the projection and the checkpoint.

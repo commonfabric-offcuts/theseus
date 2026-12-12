@@ -80,20 +80,22 @@ export class NotebookWriting {
     return { revision: source.source_ref.revision, content: content(source), source };
   }
   async readStatus({force=false}={}) {
-    if(this.closed||this.actionPending||this.actionRunning||(!force&&(this.pending||this.running)))return;
+    if(this.closed||this.actionPending||this.actionRunning||(!force&&(this.pending||this.running)))return false;
     const state=await this.api.view('memory_status',{item_id:this.item});
     if(state.instance_id!==this.bootstrap.instance_id||state.source_ref?.kind!=='memory'||state.source_ref.id!==this.item||
         !Number.isSafeInteger(state.source_ref.revision))throw Error('The page status could not be confirmed.');
-    if(this.closed||this.actionPending||this.actionRunning)return;
+    if(this.closed||this.actionPending||this.actionRunning)return false;
     if(this.pending||this.running){
-      if(!force)return;
-      if(this.pageState&&Number.isSafeInteger(state.star_revision)&&state.star_revision>(this.pageState.star_revision??0)){
-        this.pageState={...this.pageState,starred:Boolean(state.starred),star_revision:state.star_revision};
+      if(!force)return false;
+      if(this.pageState){
+        const nextStar=Number.isSafeInteger(state.star_revision)&&state.star_revision>=(this.pageState.star_revision??0)
+          ?{starred:Boolean(state.starred),star_revision:state.star_revision}:{};
+        this.pageState={...this.pageState,reader_may_delete:Boolean(state.reader_may_delete),...nextStar};
         this.notify();
       }
-      return;
+      return true;
     }
-    this.observe(state);this.notify();
+    this.observe(state);this.notify();return true;
   }
   async open(beforeRetry = async () => {}, preparedSource = null) {
     const held = await this.store.get();

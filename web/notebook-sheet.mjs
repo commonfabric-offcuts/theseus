@@ -180,11 +180,16 @@ export class NotebookSheet {
   pages() { return [...(this.current ? [this.current] : []), ...this.leaving.values()]; }
   applyActorStarBatch(starBatch) {
     if (!starBatch) return;
+    const stars = starBatch.stars;
     for (const page of this.pages()) {
-      if (starBatch.stars === null) page.starUnconfirmed = true;
-      else if (starBatch.stars?.has(page.item)) {
-        const version = starBatch.stars.get(page.item);
-        if (version > (page.writing?.pageState?.star_revision ?? 0)) {
+      if (stars === null || stars?.statusAll) {
+        if (page.notePendingStarVersion) page.notePendingStarVersion(null);
+        else page.starUnconfirmed = true;
+      }
+      if (stars?.has?.(page.item)) {
+        const version = stars.get(page.item);
+        if (page.notePendingStarVersion) page.notePendingStarVersion(version);
+        else if (version > (page.writing?.pageState?.star_revision ?? 0)) {
           page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
         }
       }
@@ -195,12 +200,15 @@ export class NotebookSheet {
     const jobs = [];
     for (const page of this.pages()) {
       const visible = this.showing && this.current === page;
-      if (stars === null) {
+      if (stars === null || stars?.statusAll) {
         if (visible) jobs.push(page.observeStarVersion?.(null));
+        else if (page.notePendingStarVersion) page.notePendingStarVersion(null);
         else page.starUnconfirmed = true;
-      } else if (stars.has(page.item)) {
+      }
+      if (stars?.has?.(page.item)) {
         const version = stars.get(page.item);
         if (visible) jobs.push(page.observeStarVersion?.(version));
+        else if (page.notePendingStarVersion) page.notePendingStarVersion(version);
         else if (Number.isSafeInteger(version) && version > (page.writing?.pageState?.star_revision ?? 0)) {
           page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
         }
@@ -311,6 +319,7 @@ export class NotebookSheet {
     if (this.read) page.read = this.read;
     if (this.closeDeleted) page.closeDeleted = this.closeDeleted;
     page.menuCurrent = () => this.showing && this.current === page;
+    page.starReadDeferred = () => !this.showing || this.current !== page;
     page.menuExtras = position => notebookSheetMenuItems(this, position, page);
     page.surfaceChanged = () => this.paintHeader(page);
     page.presentStatus = (...args) => this.presentStatus(page, ...args);
@@ -378,7 +387,7 @@ export class NotebookSheet {
       if (!this.externalStarChanges?.() && this.actorStars?.enabled && !this.actorStars.cursor) {
         void this.actorStars.baseline().catch(() => {});
       }
-      if (page.starUnconfirmed || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0)) {
+      if (page.hasPendingStarRefresh?.() ?? (page.starUnconfirmed || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0))) {
         await page.refreshStar?.().catch(() => {});
         if (serial !== this.serial || this.current !== page || !this.showing) return true;
         this.paintHeader(page);

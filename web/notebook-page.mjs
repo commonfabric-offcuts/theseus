@@ -221,39 +221,81 @@ export class NotebookPage extends DeckPage {
     if (this.headerOutdated()) await this.paintHeader();
     else if (this.needsRoom()) await this.readRoom();
   }
-  observeStarVersion(version) {
+  notePendingStarVersion(version) {
     if (version === null) {
       this.starUnconfirmed = true;
-    } else if (Number.isSafeInteger(version) && version > (this.writing?.pageState?.star_revision ?? 0)) {
-      this.pendingStarVersion = Math.max(this.pendingStarVersion ?? 0, version);
-    } else {
+      this.starSignalSeq = (this.starSignalSeq ?? 0) + 1;
+      return true;
+    }
+    const known = Math.max(this.writing?.pageState?.star_revision ?? 0, this.pendingStarVersion ?? 0);
+    if (Number.isSafeInteger(version) && version > known) {
+      this.pendingStarVersion = version;
+      this.starSignalSeq = (this.starSignalSeq ?? 0) + 1;
+      return true;
+    }
+    return Boolean(this.starUnconfirmed) || (this.pendingStarVersion ?? 0) > (this.writing?.pageState?.star_revision ?? 0);
+  }
+  hasPendingStarRefresh() {
+    return Boolean(this.starRefreshing || this.starUnconfirmed ||
+      (this.pendingStarVersion ?? 0) > (this.writing?.pageState?.star_revision ?? 0));
+  }
+  observeStarVersion(version) {
+    if (!this.notePendingStarVersion(version)) {
       return Promise.resolve(false);
     }
-    if (this.detached || this.listening.signal.aborted || this.host.hidden || this.menuCurrent?.() === false) {
+    if (this.detached || this.listening.signal.aborted || this.host?.hidden || this.menuCurrent?.() === false || this.starReadDeferred?.()) {
       return Promise.resolve(false);
     }
-    return this.refreshStar();
+    return this.refreshStar().catch(() => false);
   }
   async refreshStar() {
     if (this.openingLoad) await this.openingLoad.catch(() => {});
     const w = this.writing;
     if (!w || w.closed || this.detached || this.listening.signal.aborted) return false;
-    if (!this.starUnconfirmed && (this.pendingStarVersion ?? 0) <= (w.pageState?.star_revision ?? 0)) {
+    if (!this.starRefreshing && !this.starUnconfirmed && (this.pendingStarVersion ?? 0) <= (w.pageState?.star_revision ?? 0)) {
       this.pendingStarVersion = 0;
       return false;
     }
-    this.starRefreshing ??= (async () => {
-      await w.running?.catch(() => {});
-      if (w.closed || this.detached || this.listening.signal.aborted) return false;
-      const before = w.pageState?.star_revision ?? 0;
-      await w.readStatus({ force: true });
-      const after = w.pageState?.star_revision ?? 0;
-      if (after >= (this.pendingStarVersion ?? 0)) this.pendingStarVersion = 0;
-      if (this.starUnconfirmed && after >= before && w.pageState) this.starUnconfirmed = false;
-      if (!this.detached && !w.closed) this.writingChanged();
-      return true;
-    })().finally(() => { this.starRefreshing = null; });
-    return this.starRefreshing;
+    if (this.starRefreshing) return this.starRefreshing;
+    let run;
+    run = (async () => {
+      try {
+        let refreshed = false;
+        for (let step = 0; step < 8; step += 1) {
+          await w.running?.catch(() => {});
+          await w.actionRunning?.catch(() => {});
+          if (w.closed || this.detached || this.listening.signal.aborted) break;
+          const current = w.pageState?.star_revision ?? 0;
+          if (!this.starUnconfirmed && (this.pendingStarVersion ?? 0) <= current) {
+            this.pendingStarVersion = 0;
+            break;
+          }
+          if (this.host?.hidden || this.menuCurrent?.() === false || this.starReadDeferred?.() || w.actionPending) break;
+          const signalBefore = this.starSignalSeq ?? 0;
+          const unconfirmedBefore = Boolean(this.starUnconfirmed);
+          const applied = (await w.readStatus({ force: true })) !== false;
+          if (!applied) {
+            if (w.actionRunning) continue;
+            break;
+          }
+          refreshed = true;
+          const after = w.pageState?.star_revision ?? 0;
+          if (after >= (this.pendingStarVersion ?? 0)) this.pendingStarVersion = 0;
+          if (unconfirmedBefore && (this.starSignalSeq ?? 0) === signalBefore && w.pageState) {
+            this.starUnconfirmed = false;
+          }
+          if (!this.detached && !w.closed) this.writingChanged();
+          const stillBehind = Boolean(this.starUnconfirmed) || (this.pendingStarVersion ?? 0) > after;
+          const progressedOrNewSignal = after > current || (this.starSignalSeq ?? 0) > signalBefore;
+          if (!stillBehind || !progressedOrNewSignal) break;
+        }
+        return refreshed;
+      } finally {
+        if (this.starRefreshing === run) this.starRefreshing = null;
+      }
+    })();
+    this.starRefreshing = run;
+    return run;
   }
   async loadPage(opening, prepared = null) {
     const observedNotebook = () =>
@@ -285,6 +327,9 @@ export class NotebookPage extends DeckPage {
       }));
       if(this.detached)return false;
       this.notebook = observedNotebook();
+      if (typeof this.writing.pageState?.reader_may_write === 'boolean') {
+        this.scopeMayWrite = this.writing.pageState.reader_may_write;
+      }
       if (!this.inNotebookWindow && !this.inNotebookSheet && supportsAdmission(this.bootstrap)) {
         this.ownStarChanges = new ActorStarChanges({
           bootstrap: this.bootstrap,
@@ -330,30 +375,34 @@ export class NotebookPage extends DeckPage {
         if (!this.inNotebookWindow && !this.inNotebookSheet && this.ownStarChanges?.enabled) {
           try {
             ownStarBatch = await this.ownStarChanges.next();
-            if (ownStarBatch.stars === null) this.starUnconfirmed = true;
-            else if (ownStarBatch.stars?.has(this.item)) {
-              const v = ownStarBatch.stars.get(this.item);
-              if (v > (this.writing.pageState?.star_revision ?? 0)) this.pendingStarVersion = Math.max(this.pendingStarVersion ?? 0, v);
-            }
+            if (ownStarBatch.stars === null || ownStarBatch.stars?.statusAll) this.notePendingStarVersion(null);
+            if (ownStarBatch.stars?.has?.(this.item)) this.notePendingStarVersion(ownStarBatch.stars.get(this.item));
           } catch { ownStarBatch = null; }
         }
         const scope=this.ownerScope()??this.writing.base.source.owner_scope;
         const probe=await this.read('memory_items',{owner_scope:{kind:scope.kind,id:scope.id},limit:1});
         const notebook=probe.relevant_versions.notebook;
-        const starMoved=Boolean(this.starUnconfirmed)||(this.pendingStarVersion??0)>(this.writing.pageState?.star_revision??0);
+        const starMoved=this.hasPendingStarRefresh?.() ?? (Boolean(this.starUnconfirmed)||(this.pendingStarVersion??0)>(this.writing.pageState?.star_revision??0));
         if(notebook!==this.notebook){
+          const signalBefore=this.starSignalSeq??0;
           if(await this.writing.refresh()){
             this.notebook=this.writing.pageState?.relevant_versions?.notebook??notebook;
-            this.starUnconfirmed=false;
+            if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
+            if((this.starSignalSeq??0)===signalBefore)this.starUnconfirmed=false;
             if((this.writing.pageState?.star_revision??0)>=(this.pendingStarVersion??0))this.pendingStarVersion=0;
+            if(this.hasPendingStarRefresh?.()) await this.refreshStar();
             ownStarBatch?.accept();
           }
         } else if(starMoved){
+          if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
           await this.refreshStar();
           ownStarBatch?.accept();
         } else {
-          if(!this.writing.deleted && typeof probe.reader_may_write==='boolean' &&
-              Boolean(this.writing.pageState?.reader_may_write)!==probe.reader_may_write){
+          const scopeChanged=typeof probe.reader_may_write==='boolean' &&
+            (this.writing.deleted ? (this.scopeMayWrite!==undefined && this.scopeMayWrite!==probe.reader_may_write)
+              : Boolean(this.writing.pageState?.reader_may_write)!==probe.reader_may_write);
+          if(typeof probe.reader_may_write==='boolean')this.scopeMayWrite=probe.reader_may_write;
+          if(scopeChanged){
             await this.writing.readStatus();
           }
           ownStarBatch?.accept();

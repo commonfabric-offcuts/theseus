@@ -1,6 +1,6 @@
 // Secondary topic projections. Resource keys are authorized by changes; a
 // local command name never proves that another recorded consequence is absent.
-import { scopedChangesPage, supportsAdmission, readFailure, bindingOf, memoryStarVersions } from './freshness.mjs';
+import { scopedChangesPage, supportsAdmission, readFailure, bindingOf, memoryStarVersions, hasActorPageSignals } from './freshness.mjs';
 
 export const recordedReads = () => new Set(['pipeline', 'topics', 'conversation', 'marks', 'unread', 'tagRows', 'read', 'shown', 'wakes', 'participants']);
 
@@ -102,9 +102,10 @@ export class RecordedActionChanges {
       if (readFailure(error).kind === 'resync') this.cursors = null;
       throw error;
     }
-    const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items;
-    const memoryStars = memoryStarVersions(actorItems);
-    if (memoryStars.size) void this.onMemoryStars?.(memoryStars);
+    const actorItems = windows.find(({ scope }) => scope.kind === 'actor')?.items ?? [];
+    const workspaceItems = (windows.find(({ scope }) => scope.kind === 'workspace')?.items ?? []).filter(i => i?.resource_kind === 'workspace');
+    const memoryStars = memoryStarVersions([...actorItems, ...workspaceItems]);
+    if (hasActorPageSignals(memoryStars)) void this.onMemoryStars?.(memoryStars);
     const dirty = recordedInvalidation(windows);
     // A Reader source can live outside the open topic/outcome. Keep its
     // current-revision check rather than infer absence from these scopes.

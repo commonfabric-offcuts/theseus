@@ -184,7 +184,8 @@ class NotebookWindow {
     this.mountPage(page);
     if (options.adopted) {
       if (!frame.state.folded) {
-        const starDeferred = Boolean(page.starUnconfirmed) || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0);
+        const starDeferred = page.hasPendingStarRefresh?.() ??
+          (Boolean(page.starUnconfirmed) || (page.pendingStarVersion ?? 0) > (page.writing?.pageState?.star_revision ?? 0));
         if (wasHidden) {
           let starBatch = null;
           if (!owner.externalStarChanges() && owner.actorStars.enabled) {
@@ -256,6 +257,7 @@ class NotebookWindow {
       return owner.saw(this);
     };
     page.menuCurrent = () => this.current();
+    page.starReadDeferred = () => this.frame.state.folded || this.frame.panel.hidden || !owner.desktop.matches;
     page.menuExtras = place => place === 'afterImage' ? [this.fullPageItem()] : [];
     page.surfaceChanged = () => this.paint();
     page.presentStatus = (...args) => this.status(page, ...args);
@@ -617,27 +619,35 @@ export class NotebookWindows {
   }
 
   refreshEntry(entry) {
-    entry.refreshing ??= (async () => {
-      await entry.loading;
-      if (!entry.current() || entry.frame.state.folded) return true;
-      let starBatch = null;
-      if (!this.batch && !this.externalStarChanges() && this.actorStars.enabled) {
-        try {
-          starBatch = await this.actorStars.next();
-          this.applyActorStarBatch(starBatch);
-        } catch { starBatch = null; }
-      }
+    if (entry.refreshing) return entry.refreshing;
+    let run;
+    run = (async () => {
       try {
-        const ok = await entry.page.load();
-        if (ok !== false) starBatch?.accept();
-        return ok;
+        await entry.loading;
+        if (!entry.current() || entry.frame.state.folded) return true;
+        let starBatch = null;
+        if (!this.batch && !this.externalStarChanges() && this.actorStars.enabled) {
+          try {
+            starBatch = await this.actorStars.next();
+            this.applyActorStarBatch(starBatch);
+          } catch { starBatch = null; }
+        }
+        try {
+          const ok = await entry.page.load();
+          if (ok !== false) starBatch?.accept();
+          return ok;
+        }
+        catch (error) {
+          if (entry.current()) entry.page.say(error.message, 'attention', () => this.refreshEntry(entry));
+          return false;
+        }
+      } finally {
+        if (entry.refreshing === run) entry.refreshing = null;
+        this.saw(entry);
       }
-      catch (error) {
-        if (entry.current()) entry.page.say(error.message, 'attention', () => this.refreshEntry(entry));
-        return false;
-      }
-    })().finally(() => { entry.refreshing = null; this.saw(entry); });
-    return entry.refreshing;
+    })();
+    entry.refreshing = run;
+    return run;
   }
 
   readView(name, args) {
@@ -650,12 +660,20 @@ export class NotebookWindows {
 
   applyActorStarBatch(starBatch) {
     if (!starBatch) return;
-    if (starBatch.stars === null) {
-      for (const { page } of this.windows.values()) if (page) page.starUnconfirmed = true;
-    } else if (starBatch.stars?.size) {
-      for (const [id, version] of starBatch.stars) {
+    const stars = starBatch.stars;
+    if (stars === null || stars?.statusAll) {
+      for (const { page } of this.windows.values()) {
+        if (!page) continue;
+        if (page.notePendingStarVersion) page.notePendingStarVersion(null);
+        else page.starUnconfirmed = true;
+      }
+    }
+    if (stars?.size) {
+      for (const [id, version] of stars) {
         const page = this.windows.get(id)?.page;
-        if (page && version > (page.writing?.pageState?.star_revision ?? 0)) {
+        if (!page) continue;
+        if (page.notePendingStarVersion) page.notePendingStarVersion(version);
+        else if (version > (page.writing?.pageState?.star_revision ?? 0)) {
           page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
         }
       }
@@ -666,18 +684,22 @@ export class NotebookWindows {
     if (!this.current() || stars === undefined) return Promise.resolve(true);
     const jobs = [];
     const defer = entry => entry.frame.state.folded || entry.frame.panel.hidden || !this.desktop.matches;
-    if (stars === null) {
+    if (stars === null || stars?.statusAll) {
       for (const entry of this.windows.values()) {
         if (!entry.page) continue;
-        if (defer(entry)) entry.page.starUnconfirmed = true;
-        else jobs.push(entry.page.observeStarVersion(null));
+        if (defer(entry)) {
+          if (entry.page.notePendingStarVersion) entry.page.notePendingStarVersion(null);
+          else entry.page.starUnconfirmed = true;
+        } else jobs.push(entry.page.observeStarVersion(null));
       }
-    } else if (stars.size) {
+    }
+    if (stars?.size) {
       for (const [id, version] of stars) {
         const entry = this.windows.get(id), page = entry?.page;
         if (!page) continue;
         if (defer(entry)) {
-          if (Number.isSafeInteger(version) && version > (page.writing?.pageState?.star_revision ?? 0)) {
+          if (page.notePendingStarVersion) page.notePendingStarVersion(version);
+          else if (Number.isSafeInteger(version) && version > (page.writing?.pageState?.star_revision ?? 0)) {
             page.pendingStarVersion = Math.max(page.pendingStarVersion ?? 0, version);
           }
         } else jobs.push(page.observeStarVersion(version));
@@ -692,20 +714,27 @@ export class NotebookWindows {
     this.batchReads = new Map();
     const hasUnfolded = [...this.windows.values()].some(entry => !entry.frame.state.folded);
     const ownStars = hasUnfolded && !this.externalStarChanges() && this.actorStars.enabled;
-    this.batch = (async () => {
-      let starBatch = null;
-      if (ownStars) {
-        try {
-          starBatch = await this.actorStars.next();
-          this.applyActorStarBatch(starBatch);
-        } catch { starBatch = null; }
+    let run;
+    run = (async () => {
+      try {
+        let starBatch = null;
+        if (ownStars) {
+          try {
+            starBatch = await this.actorStars.next();
+            this.applyActorStarBatch(starBatch);
+          } catch { starBatch = null; }
+        }
+        const states = await Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)));
+        const ok = states.every(state => state !== false);
+        if (ok) starBatch?.accept();
+        return ok;
+      } finally {
+        this.batchReads = null;
+        if (this.batch === run) this.batch = null;
       }
-      const states = await Promise.all([...this.windows.values()].map(entry => this.refreshEntry(entry)));
-      const ok = states.every(state => state !== false);
-      if (ok) starBatch?.accept();
-      return ok;
-    })().finally(() => { this.batchReads = this.batch = null; });
-    return this.batch;
+    })();
+    this.batch = run;
+    return run;
   }
 
   refreshTalks() {

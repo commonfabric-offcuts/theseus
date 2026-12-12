@@ -208,6 +208,7 @@ function setupEnv(t, { admission = false, externalStarChanges = false } = {}) {
 
   let failNextRoomFor = null;
   let holdNextRevise = null;
+  const holdNextStatus = new Map();
   const view = async (name, args) => {
     reads.push({ name, args: structuredClone(args) });
     if (name === 'memory_items') {
@@ -228,7 +229,7 @@ function setupEnv(t, { admission = false, externalStarChanges = false } = {}) {
     if (name === 'memory_status') {
       const p = pages.get(args.item_id);
       const nb = notebooks.get(p.owner_scope.id);
-      return structuredClone({
+      const snapshot = structuredClone({
         instance_id: p.instance_id,
         source_ref: p.source_ref,
         deleted: p.deleted,
@@ -237,6 +238,13 @@ function setupEnv(t, { admission = false, externalStarChanges = false } = {}) {
         reader_may_delete: p.reader_may_delete,
         reader_may_write: !p.deleted && nb.reader_may_write,
       });
+      const intercept = holdNextStatus.get(args.item_id);
+      if (intercept) {
+        holdNextStatus.delete(args.item_id);
+        intercept.snapshotted();
+        await intercept.gate;
+      }
+      return snapshot;
     }
     if (name === 'topic') {
       if (failNextRoomFor === args.topic_id) {
@@ -376,6 +384,13 @@ function setupEnv(t, { admission = false, externalStarChanges = false } = {}) {
     onCleanup: fn => extraCleanups.push(fn),
     setFailNextRoom: tid => { failNextRoomFor = tid; },
     setHoldNextRevise: promise => { holdNextRevise = promise; },
+    holdNextStatusFor: itemId => {
+      let release, snapshotted;
+      const ready = new Promise(resolve => { snapshotted = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      holdNextStatus.set(itemId, { gate, snapshotted });
+      return { ready, release };
+    },
   };
 }
 
@@ -842,4 +857,218 @@ test('867 standalone NotebookWindows and NotebookSheet (without shell actor chan
   assert.equal(sheet.detach(sp), true);
   assert.equal(await env.windows.open('s1', { adopted: sp }), true);
   assert.equal(starMenuLabel(sp), 'Unstar', 'floating an adopted closed sheet page catches up external star');
+});
+
+test('867 overlapping external star then unstar drains follow-up status across open window, folded-then-unfolded window, and adopted closed sheet', async t => {
+  const env = setupEnv(t, { admission: true, externalStarChanges: true });
+  env.notebooks.set('w-open', { version: 1, reader_may_write: true });
+  env.notebooks.set('t-open', { version: 1, reader_may_write: true });
+  env.definePage('p1', 't-overlap-1', { starred: false, star_revision: 0, agents: [] });
+  env.definePage('p2', 't-overlap-2', { starred: false, star_revision: 0, agents: [] });
+  env.definePage('s1', 't-overlap-3', { starred: false, star_revision: 0, agents: [] });
+
+  const sheet = new NotebookSheet({
+    doc: env.doc,
+    read: env.view,
+    fullHref: id => '/?page=' + id,
+    openStack: async () => false,
+    goBack: () => {},
+    make: (id, host, header, suffix) => new NotebookPage({
+      doc: env.doc, host, header, item: id, mode: 'cards', api: env.api, bootstrap: env.bootstrap,
+      read: env.view, send: () => { throw Error('Unexpected send'); }, askIn: env.askIn,
+      place: async scope => ({ href: '/?topic=' + scope.id, title: 'Place ' + scope.id }),
+      viewPreference: { get: () => 'cards', set() {} }, idSuffix: suffix,
+    }),
+  });
+  env.onCleanup(() => sheet.retire());
+
+  const pendingNotifications = [];
+  const recorded = new RecordedActionChanges({
+    bootstrap: env.bootstrap,
+    workspaceId: 'w-open',
+    topicId: 't-open',
+    read: env.view,
+    current: () => true,
+    onMemoryStars: stars => {
+      pendingNotifications.push(Promise.all([
+        env.windows.observeMemoryStars(stars),
+        sheet.observeMemoryStars(stars),
+      ]));
+    },
+  });
+  await recorded.baseline();
+
+  assert.equal(await env.windows.open('p1'), true);
+  assert.equal(await env.windows.open('p2'), true);
+  await sheet.open('s1');
+  const w1 = env.windows.windows.get('p1').page;
+  const w2 = env.windows.windows.get('p2').page;
+  const sp = sheet.current;
+  const starMenuLabel = p => p.menuItems().find(x => x.key === 'star').label;
+
+  // Path 1: Open floating window receives star (rev 1), first memory_status snapshots rev 1 and stays in flight;
+  // unstar (rev 2) and followed refresh arrive before response 1 lands. Must drain rev 2 and settle at "Star"!
+  const holdOpen = env.holdNextStatusFor('p1');
+  env.externalStar('p1', true);
+  env.reads.length = 0;
+  pendingNotifications.length = 0;
+  (await recorded.next()).accept();
+  await holdOpen.ready;
+
+  env.externalStar('p1', false);
+  (await recorded.next()).accept();
+  const followedOpen = env.windows.refresh();
+  await Promise.resolve();
+  holdOpen.release();
+  await Promise.all([...pendingNotifications, followedOpen]);
+
+  assert.deepEqual(
+    env.reads.filter(r => r.name === 'memory_status'),
+    [{ name: 'memory_status', args: { item_id: 'p1' } }, { name: 'memory_status', args: { item_id: 'p1' } }],
+    'open window drains exactly one targeted follow-up status read and leaves unaffected window p2 untouched'
+  );
+  assert.equal(w1.writing.pageState.star_revision, 2);
+  assert.equal(w1.writing.pageState.starred, false);
+  assert.equal(starMenuLabel(w1), 'Star', 'open window settles at Star after overlapping star -> unstar');
+  assert.equal(starMenuLabel(w2), 'Star');
+
+  // Pressing Star on w1 after overlapping external star -> unstar commits cleanly at rev 3 without REVISION_CONFLICT
+  await w1.menuItems().find(x => x.key === 'star').act();
+  assert.equal(w1.writing.actionError, null);
+  assert.equal(w1.writing.pageState.star_revision, 3);
+  assert.equal(starMenuLabel(w1), 'Unstar');
+  (await recorded.next()).accept();
+  await Promise.all(pendingNotifications.splice(0));
+
+  // Path 2: Folded floating window starred while folded (0 status reads while folded), then unfolded;
+  // while unfold's catch-up memory_status (snapshotted at rev 1) is in flight, external unstar (rev 2) arrives!
+  const e2 = env.windows.windows.get('p2');
+  e2.frame.state.folded = true;
+  e2.folded = true;
+  env.externalStar('p2', true);
+  env.reads.length = 0;
+  (await recorded.next()).accept();
+  await Promise.all(pendingNotifications.splice(0));
+  assert.deepEqual(env.reads.filter(r => r.name === 'memory_status'), [], 'folded window issues 0 status reads while folded');
+
+  const holdUnfold = env.holdNextStatusFor('p2');
+  e2.frame.state.folded = false;
+  e2.frame.layout();
+  await holdUnfold.ready;
+
+  env.externalStar('p2', false);
+  (await recorded.next()).accept();
+  const followedUnfold = env.windows.refresh();
+  await Promise.resolve();
+  holdUnfold.release();
+  await Promise.all([...pendingNotifications.splice(0), e2.refreshing, followedUnfold]);
+
+  assert.deepEqual(
+    env.reads.filter(r => r.name === 'memory_status'),
+    [{ name: 'memory_status', args: { item_id: 'p2' } }, { name: 'memory_status', args: { item_id: 'p2' } }],
+    'unfolding window drains overlapping unstar arriving during unfold catch-up'
+  );
+  assert.equal(w2.writing.pageState.star_revision, 2);
+  assert.equal(w2.writing.pageState.starred, false);
+  assert.equal(starMenuLabel(w2), 'Star', 'unfolded window settles at Star after overlapping star -> unstar');
+
+  // Path 3: Closed NotebookSheet starred while closed (0 status reads while closed), then adopted into a floating window;
+  // while adoption's catch-up memory_status (snapshotted at rev 1) is in flight, external unstar (rev 2) arrives!
+  sheet.close();
+  env.externalStar('s1', true);
+  env.reads.length = 0;
+  (await recorded.next()).accept();
+  await Promise.all(pendingNotifications.splice(0));
+  assert.deepEqual(env.reads.filter(r => r.name === 'memory_status'), [], 'closed sheet issues 0 status reads while closed');
+
+  const holdAdopt = env.holdNextStatusFor('s1');
+  assert.equal(sheet.detach(sp), true);
+  const adopting = env.windows.open('s1', { adopted: sp });
+  await holdAdopt.ready;
+
+  env.externalStar('s1', false);
+  (await recorded.next()).accept();
+  const followedAdopt = env.windows.refresh();
+  await Promise.resolve();
+  holdAdopt.release();
+  assert.equal(await adopting, true);
+  await Promise.all([...pendingNotifications.splice(0), followedAdopt]);
+
+  assert.deepEqual(
+    env.reads.filter(r => r.name === 'memory_status'),
+    [{ name: 'memory_status', args: { item_id: 's1' } }, { name: 'memory_status', args: { item_id: 's1' } }],
+    'adopted closed sheet drains overlapping unstar arriving during adoption catch-up'
+  );
+  assert.equal(sp.writing.pageState.star_revision, 2);
+  assert.equal(sp.writing.pageState.starred, false);
+  assert.equal(starMenuLabel(sp), 'Star', 'adopted window settles at Star after overlapping star -> unstar');
+});
+
+test('867 actor workspace ownership change refreshes reader_may_delete without extra reads on unrelated commits', async t => {
+  const env = setupEnv(t, { admission: true, externalStarChanges: true });
+  env.notebooks.set('w-open', { version: 1, reader_may_write: true });
+  env.notebooks.set('t-open', { version: 1, reader_may_write: true });
+  env.definePage('p1', 't-state-1', { agents: [] });
+  env.definePage('p2', 't-state-2', { agents: [] });
+  env.pages.get('p1').reader_may_delete = false;
+
+  const recorded = new RecordedActionChanges({
+    bootstrap: env.bootstrap,
+    workspaceId: 'w-open',
+    topicId: 't-open',
+    read: env.view,
+    current: () => true,
+    onMemoryStars: stars => env.windows.observeMemoryStars(stars),
+  });
+  await recorded.baseline();
+
+  assert.equal(await env.windows.open('p1'), true);
+  assert.equal(await env.windows.open('p2'), true);
+  const w1 = env.windows.windows.get('p1').page;
+  assert.equal(w1.menuItems().some(x => x.key === 'delete'), false);
+
+  // Outcome ownership handoff emits actor workspace change without bumping notebook version or flipping reader_may_write
+  env.pages.get('p1').reader_may_delete = true;
+  env.recordChange('actor', env.bootstrap.actor, 'workspace', 'w-open', 2);
+  env.reads.length = 0;
+  (await recorded.next()).accept();
+  await env.windows.refresh();
+  assert.equal(w1.menuItems().some(x => x.key === 'delete'), true, 'Delete page appears after outcome ownership handoff');
+
+  // Subsequent unrelated commits still do 0 memory_status reads
+  env.reads.length = 0;
+  (await recorded.next()).accept();
+  env.reads.length = 0;
+  await env.windows.refresh();
+  assert.deepEqual(env.reads.map(r => r.name), ['memory_items', 'memory_items']);
+
+  // Also test exact same-microtask boundary overlap (P1 red-team check):
+  // queue observeStarVersion(rev+1) right on the microtask where readStatus #1 resolves
+  const holdMicro = env.holdNextStatusFor('p2');
+  env.externalStar('p2', true);
+  const firstRun = env.windows.observeMemoryStars(new Map([['p2', env.pages.get('p2').star_revision]]));
+  await holdMicro.ready;
+  let secondRun;
+  holdMicro.release();
+  env.externalStar('p2', false);
+  secondRun = env.windows.observeMemoryStars(new Map([['p2', env.pages.get('p2').star_revision]]));
+  await Promise.all([firstRun, secondRun]);
+  const w2 = env.windows.windows.get('p2').page;
+  assert.equal(w2.writing.pageState.starred, false);
+  assert.equal(w2.menuItems().find(x => x.key === 'star').label, 'Star', 'same-turn microtask overlap drains follow-up unstar');
+
+  // Also test outcome.reach (workspace-scoped workspace change) clearing Undo delete on an open deleted page
+  env.pages.get('p1').source_ref.revision += 1;
+  env.pages.get('p1').deleted = true;
+  env.pages.get('p1').reader_may_delete = true;
+  env.notebooks.get('t-state-1').version += 1;
+  await env.windows.refresh();
+  assert.equal(w1.menuItems().some(x => x.key === 'restore'), true);
+
+  env.pages.get('p1').reader_may_delete = false;
+  env.notebooks.get('t-state-1').reader_may_write = false;
+  env.recordChange('workspace', 'w-open', 'workspace', 'w-open', 3);
+  (await recorded.next()).accept();
+  await env.windows.refresh();
+  assert.equal(w1.menuItems().some(x => x.key === 'restore'), false, 'outcome.reach workspace change clears Undo delete on deleted page');
 });

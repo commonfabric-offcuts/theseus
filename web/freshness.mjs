@@ -384,13 +384,21 @@ export class Freshness {
 
 export function memoryStarVersions(items) {
   const stars = new Map();
+  let statusAll = false;
   for (const item of items ?? []) {
-    if (item?.resource_kind === 'memory_star' && typeof item.resource_id === 'string' && item.resource_id && integer(item.version) && item.version > 0) {
+    if (!item || typeof item.resource_id !== 'string' || !item.resource_id) continue;
+    if (item.resource_kind === 'memory_star' && integer(item.version) && item.version > 0) {
       stars.set(item.resource_id, Math.max(stars.get(item.resource_id) ?? 0, item.version));
+    } else if (item.resource_kind === 'workspace') {
+      statusAll = true;
     }
   }
+  if (statusAll) stars.statusAll = true;
   return stars;
 }
+
+export const hasActorPageSignals = stars =>
+  stars === null || Boolean(stars && (stars.size || stars.statusAll));
 
 export class ActorStarChanges {
   constructor({ bootstrap, read, current = () => true, binding = () => bootstrap }) {
@@ -438,7 +446,11 @@ export class ActorStarChanges {
         cursor = page.continuation;
       } while (page.has_more);
     } catch (error) {
-      if (readFailure(error).kind === 'resync') this.cursor = null;
+      if (readFailure(error).kind === 'resync') {
+        this.cursor = null;
+        await this.baseline().catch(() => false);
+        return { stars: null, accept() {} };
+      }
       throw error;
     }
     const checkpoint = copy(page.checkpoint);
