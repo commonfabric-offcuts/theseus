@@ -4698,7 +4698,7 @@ function openTopicPillMenu(name) {
     return act();
   });
   const address = intent => go(() => {
-    if (closeTopicAgents(false)) inline?.popAddressed(id, intent, opener);
+    if (closeTopicAgents(false)) inline?.popAddressed(id, intent, opener, { explicit: true });
   });
   const items = [];
   if (id !== bootstrap.actor && person.enabled !== false && !person.seat_ended) {

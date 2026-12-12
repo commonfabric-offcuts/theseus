@@ -129,6 +129,40 @@ async function check(device) {
     await open(carbon);
     await addressed('Tell', 'carbon');
     const lin = people.getByRole('button', { name: 'Lin', exact: true });
+    const who = sheet.locator('#inline-who-chip'), writing = sheet.locator('#inline-writing-body');
+    const body = 'Keep these words when changing who gets the draft.';
+    await open(carbon);
+    await row('Ask carbon…').click();
+    await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
+    await writing.fill(body);
+    await who.click();
+    await sheet.locator('#inline-intent-row [data-intent="ask"]').click();
+    await sheet.locator('#inline-who-done').click();
+    await escape(sheet);
+    await reveal(lin);
+    await lin.click();
+    await who.filter({ hasText: /^Ask carbon ·/ }).waitFor();
+    assert.equal(await writing.inputValue(), body, 'the primary pill keeps the saved choice and writing');
+    await escape(sheet);
+    await open(lin);
+    await row('Tell Lin…').click();
+    await who.filter({ hasText: /^Tell Lin ·/ }).waitFor();
+    assert.equal(await writing.inputValue(), body, 'the explicit menu choice keeps the draft body');
+    await page.screenshot({ path: join(output, 'desktop-tell-retargeted-draft.png') });
+    const command = kind => page.waitForResponse(response => response.url().endsWith('/api/command') &&
+      response.request().postDataJSON()?.kind === kind);
+    const [prepared, published] = await Promise.all([
+      command('submission.prepare'), command('message.send'), sheet.locator('#inline-send').click(),
+    ]);
+    const receipt = await prepared.json();
+    assert.equal(receipt.status, 'committed');
+    assert.deepEqual(await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id }),
+      { addressees: ['visitor-person'], intent: 'tell' });
+    const sent = await published.json();
+    assert.equal(sent.status, 'committed');
+    await page.locator(`#messages .message-card[data-id="${sent.result.message_id}"]`).getByText(body, { exact: true }).first().waitFor();
+    await sheet.waitFor({ state: 'detached' });
+
     await open(lin);
     assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),
       ['Ask Lin…', 'Tell Lin…', 'Copy @name', 'Remove from topic']);

@@ -201,7 +201,8 @@ selects1. The rail menu uses the same choice writer.
   is out or refused; a late answer never opens the controls again. A reader
   who cannot change the Team sees no Add or Done. (item 643)
   Right-click, a held touch, the Context Menu key or Shift+F10 opens the
-  pill's action menu. Ask and Tell address the pencil sheet. An agent's menu
+  pill's action menu. Ask and Tell address the pencil sheet and update its
+  saved recipient and intent while keeping the writing. An agent's menu
   can jump to its oldest waiting question, open its page or card, or show it
   in Agents. The dashed visitor pill offers Add to topic to managers. A
   manager can remove another participant and has six seconds to Undo. Escape
