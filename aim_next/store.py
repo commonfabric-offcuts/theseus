@@ -105,7 +105,8 @@ from .message_links import MESSAGE_LINK_SCHEMA
 from .emoji_reactions import EMOJI_UP
 from .message_design import DESIGN_UP
 from .topic_folders import FOLDER_SCHEMA, TopicFolders
-SCHEMA_VERSION = "100"
+from .knowledge import KNOWLEDGE_UP
+SCHEMA_VERSION = "101"
 from .hosted_seats import HostedSeats, SEAT_SCHEMA, END_SCHEMA, TEMPLATE_SCHEMA, SETTINGS_SCHEMA
 
 
@@ -205,7 +206,7 @@ def initialize(db_path, instance_id, initial_actors, *, authority_path):
                               PROMPT_SCHEMA + RETIREMENT_UP + ROLE_SCHEMA + DELEGATION_UP + PASSKEY_RECORDS_UP +
                               DELEGATION_OPERATOR_UP + TAG_COUNTS_UP + FILE_TAG_UP + PAGE_TAG_UP + LINK_TAG_UP + OPERATE_UP +
                               WATCHER_UP + list(POST_ANSWER_UP) + IMAGE_EDIT_UP + MESSAGE_LINK_SCHEMA + list(EMOJI_UP) + list(DESIGN_UP) +
-                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA):
+                              DIRECTED_DELIVERY_FRESH + FOLDER_SCHEMA + KNOWLEDGE_UP):
                 db.execute(statement)
             db.execute("INSERT INTO metadata VALUES ('instance_id',?)", (instance_id,))
             db.execute("INSERT INTO metadata VALUES ('schema_version',?)", (SCHEMA_VERSION,))
@@ -925,8 +926,8 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                 "color_palette": list(AGENT_COLORS),
                 "relevant_versions": {"workspace": workspace["version"]}}
 
-    def _workspace_wait_counts(self, db, actor, workspace_id):
-        by_topic = self._reader_wait_counts(db, actor, workspace_id=workspace_id)
+    @staticmethod
+    def _sum_wait_counts(by_topic):
         return {kind: sum(counts[kind] for counts in by_topic.values()) for kind in ("questions", "to_accept")}
 
     def _view_workspaces(self, db, actor, args):
@@ -976,7 +977,7 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
                     "reached_ms": facts["reached"]["ms"] if facts["reached"] else None,
                     "end": end_view(self._end(db, row["id"])),
                     "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                    "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
+                    "wait_counts": self._sum_wait_counts(self._reader_wait_counts(db, actor, workspace_id=row["id"])),
                     "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])}
         # The person's own order of their outcomes, on every page (outline_order.py).
@@ -986,6 +987,9 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
     def _view_workspace_counts(self, db, actor, args):
         """Count/light refresh for already loaded outline rows; no list traversal."""
         ids = args.get("workspace_ids")
+        include_folders = args.get("folder_counts", False)
+        if not isinstance(include_folders, bool):
+            raise Refusal("INVALID_ARGUMENT", "Folder counts is true or false")
         if not isinstance(ids, list) or not 1 <= len(ids) <= LIMITS["page_max"]:
             raise Refusal("INVALID_ARGUMENT", "Name one bounded page of outcome IDs")
         for ident in ids:
@@ -1006,18 +1010,45 @@ class Store(PasskeySetup, PasskeySessions, PasskeyEnd, PeopleAdmin, DelegatedAct
             total = totals.setdefault(workspace_id, [0, 0])
             total[0] += unread
             total[1] += addressed
+        topic_counts = {}
+        if include_folders:
+            for topic, (unread, addressed, workspace) in counts.items():
+                topic_counts.setdefault(workspace, {})[topic] = (unread, addressed)
+        topic_waits = {}
         items = []
         for row in rows:
-            unread, addressed = totals.get(row["id"], (0, 0))
-            items.append({"id": row["id"], "unread": unread, "addressed": addressed,
-                          "build": self._build_counts(counts, self._open_build_topics(db, row["id"])),
-                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=row["id"]).values()),
-                          "wait_counts": self._workspace_wait_counts(db, actor, row["id"]),
+            workspace = row["id"]
+            unread, addressed = totals.get(workspace, (0, 0))
+            waits = self._reader_wait_counts(db, actor, workspace_id=workspace)
+            if include_folders:
+                topic_waits[workspace] = waits
+            items.append({"id": workspace, "unread": unread, "addressed": addressed,
+                          "build": self._build_counts(counts, self._open_build_topics(db, workspace)),
+                          "cover_waiting": sum(self._cover_wait_counts(db, actor, workspace_id=workspace).values()),
+                          "wait_counts": self._sum_wait_counts(waits),
                           "light": self._outcome_stands(db, actor, row)["light"],
                     **self._outcome_color(db, actor, row["id"])})
         answer = {"instance_id": self.instance_id, "items": items}
-        if len(_json(answer).encode("utf-8")) > LIMITS["summary_utf8_bytes"]:
+        room = LIMITS["summary_utf8_bytes"] - len(_json(answer).encode("utf-8"))
+        if room < 0:
             raise Refusal("VIEW_TOO_LARGE", "The named counts cannot fit in one bounded response")
+        # The added field shares the response's braces and adds one comma.
+        room -= len(',"folder_counts":{}')
+        if include_folders and room >= 0:
+            folder_counts = {}
+            answer["folder_counts"] = folder_counts
+            for workspace in ids:
+                rollup = self._folder_counts(db, workspace, topic_counts.get(workspace, {}), topic_waits[workspace])
+                if rollup is None:
+                    continue
+                # Count this key's UTF-8 bytes and the comma after a previous key.
+                encoded_size = len(_json({workspace: rollup}).encode("utf-8")) - 2 + bool(folder_counts)
+                if encoded_size > room:
+                    # Preserve complete maps for the leading outcomes and all
+                    # ordinary counts. A smaller batch can read the rest.
+                    break
+                folder_counts[workspace] = rollup
+                room -= encoded_size
         return answer
 
     def _view_actors(self, db, actor, args):
