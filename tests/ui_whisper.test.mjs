@@ -42,7 +42,7 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   const body = "> Could you choose a route?\n\nI'm holding this decision, ask me again tomorrow.";
   const to = f.document.createElement('p');
   f.paint({ body }, names, { ...reply, to });
-  assert.equal(to.textContent, "Answering fable's question");
+  assert.equal(to.text, "Answering fable's question");
   assert.equal(f.radios().tell.checked, true);
   const ask = f.row.querySelectorAll('button[data-intent]').find(chip => chip.dataset.intent === 'ask');
   assert.equal(ask.textContent, 'Ask fable back (keeps the question open)');
@@ -51,11 +51,11 @@ test('an ambiguous default reply to an open Ask is shown as an answer', t => {
   }
   const question = 'can you wait until Friday?';
   f.paint({ body: question }, names, { ...reply, to });
-  assert.equal(to.textContent, 'Asking fable back · the question stays open');
+  assert.equal(to.text, 'Asking fable back · the question stays open');
   f.paint({ body: question, ...chosen('tell') }, names, { ...reply, to });
-  assert.equal(to.textContent, "Answering fable's question");
+  assert.equal(to.text, "Answering fable's question");
   f.paint({ body: question, ...chosen('whisper') }, names, { ...reply, to });
-  assert.equal(to.textContent, 'To fable');
+  assert.equal(to.text, 'To fable');
   assert.equal(choiceOf({ body, ...chosen('ask') }, names, kindOf, reply).choice, 'ask');
   assert.equal(choiceOf({ body }, ['warp'], kindOf, reply).choice, 'ask');
   assert.equal(choiceOf({ body }, names, kindOf, { replyDefault: true }).choice, 'ask');
@@ -85,7 +85,7 @@ test('audience labels use current names while whisper eligibility and sending ke
   const kindOf = id => { kinds.push(id); return id === 'codex-worker' ? 'agent' : 'human'; };
   f.paint(draft, draft.addressees, { chip, to, kindOf, everyone: ['codex-worker'], nameOf: id => id === 'codex-worker' ? 'codex' : id });
   assert.equal(chip.textContent, 'Whisper to codex · only you two');
-  assert.equal(to.textContent, 'To codex');
+  assert.equal(to.text, 'To codex');
   assert.equal(f.line().querySelector('strong').textContent, 'Only you and codex');
   assert.equal(f.radios().whisper.disabled, false);
   assert.ok(kinds.every(id => id === 'codex-worker'));
