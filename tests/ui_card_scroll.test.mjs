@@ -137,6 +137,29 @@ test('Show all on a pending dossier end joins its source read and keeps its cap'
   assert.equal(end.card.style.maxHeight, '150px');
 });
 
+test('Show all still uncaps a dossier end demoted during its source read', async () => {
+  for (const phase of ['background', 'foreground']) {
+    const { card, item, preview } = fixture(), reads = new Map();
+    const scroll = new CardScroll({ read: (id, lane) => new Promise((resolve, reject) => {
+      reads.set(lane, { resolve, reject });
+    }) });
+    scroll.dossierEnds(new Map([[card, item]]));
+    await new Promise(setImmediate);
+    const shown = scroll.showFull(card, item);
+    if (phase === 'foreground') {
+      reads.get('background').reject(busy());
+      await new Promise(setImmediate);
+    }
+    scroll.dossierEnds(new Map());
+    reads.get(phase).resolve(source);
+    assert.equal(await shown, true, phase);
+    assert.equal(card.dataset.full, 'shown', phase);
+    assert.equal(card.style.maxHeight, 'none', phase);
+    assert.equal(scroll.clipped(card, item), false, phase);
+    assert.ok(preview.text.includes(source.body), phase);
+  }
+});
+
 test('a visible dossier end offers a foreground retry after a failed source read and redraw', async () => {
   const { card, item, preview } = fixture(), reads = [];
   let unavailable;
