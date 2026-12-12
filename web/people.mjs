@@ -663,8 +663,8 @@ export class PeoplePanel {
     this.topicUndo = null;
   }
 
-  showTopicUndo(person, present, dialog, { duration = 5000, words } = {}) {
-    const undo = { person, present, dialog, words, deadline: Date.now() + duration };
+  showTopicUndo(person, present, dialog, { duration = 5000, words, host = this.host } = {}) {
+    const undo = { person, present, dialog, words, host, deadline: Date.now() + duration };
     if (this.requestedTopicUndo) this.requestedTopicUndo.next = undo;
     else this.paintTopicUndo(undo);
   }
@@ -689,10 +689,10 @@ export class PeoplePanel {
     undo.notice = element('div', { className: 'release-toast topic-participation-undo' }, words, button);
     this.topicUndo = undo;
     if (undo.dialog?.isConnected && undo.dialog.open) {
-      undo.onClose = () => { if (this.topicUndo === undo) this.host.append(undo.notice); };
+      undo.onClose = () => { if (this.topicUndo === undo) undo.host.append(undo.notice); };
       undo.dialog.addEventListener('close', undo.onClose, { once: true });
       undo.dialog.append(undo.notice);
-    } else this.host.append(undo.notice);
+    } else undo.host.append(undo.notice);
     this.topicUndoTimer = setTimeout(() => this.clearTopicUndo(), remaining);
   }
 

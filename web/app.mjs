@@ -203,7 +203,7 @@ let topicAgents = null, windowAgentCard = null, imageWindows = null, stopImageUp
 let phoneTopicWaits = 0;
 const agentsReloadKey = 'agents-reload';
 let agentsReloadArrival = readAgentsReload();
-const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
+const thisRun = shell.begin({ open: (target, title) => openDestination(target, title), retire: ids => { stopForYouActivation?.(); forYouWindow?.dispose(); desktopTopicBar?.dispose(); participantsPanel?.clearTopicUndo(); stopImageUpdates?.(); imageWindows?.dispose(); closeWindowAgentCard(); closeTopicAgents(false, true); teamRefresh?.dispose(); stopPeopleAdminSessionCheck?.(); peopleAdminPage?.leave(); dossierTags?.close(); actionTimings?.dispose(); anchorWatch?.stop(); roomy?.(); roomy = null; clearPendingSends(ids.get('messages')); retired = ids; if (messageEdit && !messageEdit.presentation) leaveEdit(messageEdit, { closing: true }); dropCardDocuments(); olderFeed?.dispose(); openDossiers?.dispose(); mentionNotices?.dispose(); notebookWindows?.dispose(); notebookSheet?.retire(); outcomeColorPicker?.dispose(); outcomeTitle?.dispose(); outcomeReferences?.dispose(); outcomePageLayout?.dispose(); outcomePencil?.dispose(); paragraphSwitch?.dispose(); },
   updated: reload => updatedNotice(reload), refused: why => { shell.stayed(); stayedWhy(why); } });
 shell.guardBackgroundReload(() => document.querySelector('.stack-rename-input[data-unprotected-writing]') !== null ||
   panes.things?.links?.hasUnprotectedWriting);
@@ -4721,9 +4721,8 @@ function openTopicPillMenu(name) {
         act: go(() => showTopicAgents({ gridMember: id, opener })) });
     }
   }
-  if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy', act: () => {
-    if (current()) return copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED));
-  } });
+  if (!visiting) items.push({ label: 'Copy @name', glyph: 'copy',
+    act: go(() => copyText(`@${actorName(person)}`).then(copied => status(copied ? 'Name copied.' : COPY_REFUSED))) });
   if (panel.manage && id !== bootstrap.actor) {
     const settled = () => {
       const fallback = name.getClientRects().length ? name : bar.more?.getClientRects().length ? bar.more : bar.feedTab;
@@ -4736,7 +4735,10 @@ function openTopicPillMenu(name) {
       label: 'Remove from topic', glyph: 'drop', separator: true,
       act: go(() => {
         settled();
-        return panel.changeTopic(person, false, { settled, undo: { duration: 6000, words: `Removed ${label} from this topic` } });
+        // Place the notice outside the header's layer so floating windows cannot cover Undo.
+        return panel.changeTopic(person, false, { settled, undo: {
+          duration: 6000, words: `Removed ${label} from this topic`, host: $('main'),
+        } });
       }),
     });
   }

@@ -136,6 +136,13 @@ async function check(device) {
     await page.locator('#app-status').filter({ hasText: 'Name copied.' }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), '@Lin');
 
+    const helper = pill('header-helper-11');
+    await open(helper);
+    assert.ok(await helper.evaluate(name => name.closest('.topic-header-folded-pills') !== null));
+    await row('Copy @name').click();
+    await page.waitForFunction(async () => await navigator.clipboard.readText() === '@Helper 11');
+    const copyRestoredFocus = await more.evaluate(node => node === document.activeElement);
+
     await open(carbon);
     await row('Open its page').click();
     const day = page.locator('[data-agent-view="agent-a"]');
@@ -154,15 +161,23 @@ async function check(device) {
     await page.locator('.topic-agents-list h2').filter({ hasText: /^carbon$/ }).waitFor();
     await header.getByRole('tab', { name: 'Feed', exact: true }).click();
 
-    await open(watcher);
+    await page.locator('.for-you-window[data-folded="true"]').waitFor();
+    await open(helper);
     await menu.getByRole('separator').waitFor();
-    await change(row('Remove from topic'), 'watcher', false);
-    await watcher.waitFor({ state: 'detached' });
-    const toast = page.locator('.topic-participation-undo').filter({ hasText: /^Removed CoordinationNotes/ });
-    await toast.getByRole('status').filter({ hasText: /from this topic$/ }).waitFor();
+    await change(row('Remove from topic'), 'header-helper-11', false);
+    await helper.waitFor({ state: 'detached' });
+    const toast = page.locator('.topic-participation-undo').filter({ hasText: 'Removed Helper 11 from this topic' });
+    const undo = toast.getByRole('button', { name: 'Undo', exact: true });
+    await undo.waitFor();
+    const undoButtonClickable = await undo.evaluate(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    assert.deepEqual({ copyRestoredFocus, undoButtonClickable }, { copyRestoredFocus: true, undoButtonClickable: true });
+    await page.screenshot({ path: join(output, 'desktop-undo-with-for-you.png') });
     await page.waitForTimeout(5150);
-    await change(toast.getByRole('button', { name: 'Undo', exact: true }), 'watcher', true);
-    await watcher.waitFor({ state: 'attached' });
+    await change(undo, 'header-helper-11', true);
+    await helper.waitFor({ state: 'attached' });
 
     await open(relay);
     assert.equal(await relay.getAttribute('data-visiting'), '');

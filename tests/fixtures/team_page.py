@@ -191,6 +191,11 @@ def main():
                 case.sql("UPDATE actors SET name=? WHERE id='watcher'", (name,))
                 case.committed(case.command("participation.set", {"actor_id": "watcher", "present": True},
                                             {"topic_id": "t1"}))
+                for index in (0, 11):
+                    helper = f"header-helper-{index:02d}"
+                    case.member(helper, f"Helper {index:02d}")
+                    case.committed(case.command("participation.set", {"actor_id": helper, "present": True},
+                                                {"topic_id": "t1"}))
             if "--agent-day-notebook" in sys.argv:
                 case.committed(case.command("memory.create",
                     {"title": "Rail layout notes", "body": "Notes stay beside the agent day.",
