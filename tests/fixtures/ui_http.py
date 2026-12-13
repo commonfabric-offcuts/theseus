@@ -123,7 +123,7 @@ class FreshnessControls:
                 finally:
                     controls.event("callback-exit", self.name)
 
-            def command(self, actor, envelope):
+            def command(self, actor, envelope, **options):
                 with controls.lock:
                     controls.http_commands += 1
                     controls.http_delivery_acks += int(envelope.get("kind") == "delivery.ack")
@@ -132,7 +132,7 @@ class FreshnessControls:
                         controls.item715_refused_saves += 1
                 if refuse:
                     raise RequestError(503, "DATABASE_BUSY", "Item 715 isolated draft-save refusal")
-                return self.base.command(actor, envelope)
+                return self.base.command(actor, envelope, **options)
 
             def publish_media(self, *args, **kwargs):
                 with controls.lock:
@@ -300,13 +300,13 @@ class CommandGate:
         self.running = 0
         self.held = False
 
-    def command(self, store, actor, envelope):
+    def command(self, store, actor, envelope, **options):
         with self.changed:
             while self.held:
                 self.changed.wait()
             self.running += 1
         try:
-            return store.command(actor, envelope)
+            return store.command(actor, envelope, **options)
         finally:
             with self.changed:
                 self.running -= 1
@@ -337,8 +337,8 @@ class GatedStore:
     def __getattr__(self, name):
         return getattr(self.base, name)
 
-    def command(self, actor, envelope):
-        return self.gate.command(self.base, actor, envelope)
+    def command(self, actor, envelope, **options):
+        return self.gate.command(self.base, actor, envelope, **options)
 
 
 # Isolated wiring fixture. Actual Store and HTTP; stdin is a private fixture

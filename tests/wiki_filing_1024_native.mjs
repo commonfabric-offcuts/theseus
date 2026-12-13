@@ -25,6 +25,8 @@ try {
   browser = await browserType.launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
   const phone = engine === 'webkit', width = phone ? 390 : 1280;
   const page = await browser.newPage({ viewport: { width, height: 850 }, hasTouch: phone, isMobile: phone, colorScheme: 'dark' });
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(look => localStorage.setItem('theseus-look', look), phone ? 'paper' : 'black');
   const reads = [], commands = [], modules = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
@@ -45,6 +47,12 @@ try {
   };
   const sheet = page.getByRole('dialog', { name: 'File to wiki', exact: true });
   const wikiRead = call => ['wiki_dossier_wikis', 'knowledge_proposed'].includes(call.name);
+  const receipt = kind => page.waitForResponse(response => new URL(response.url()).pathname === '/api/command' &&
+    response.request().postDataJSON().kind === kind).then(async response => {
+    const answer = await response.json();
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    return answer;
+  });
   const before = await count();
   assert.equal(before, 3);
   await open(topics[0]);
@@ -55,6 +63,12 @@ try {
   assert.equal(await sheet.getByRole('checkbox', { checked: true }).count(), 0);
   await sheet.getByText('Field guide › Observations', { exact: true }).waitFor();
   await sheet.getByText('NO PAGE YET', { exact: true }).waitFor();
+  const layout = await sheet.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return { left: rect.left, right: rect.right, height: rect.height, background: getComputedStyle(node).backgroundColor };
+  });
+  assert.ok(layout.left >= 0 && layout.right <= width && layout.height < 600, JSON.stringify(layout));
+  assert.equal(layout.background, phone ? 'rgb(247, 244, 238)' : 'rgb(23, 29, 32)');
   await press(sheet.getByRole('checkbox', { name: /The trail was wet/ }));
   await page.screenshot({ path: join(out, engine + '-filing.png') });
   assert.equal(await count(), before, 'selection only prepares the write');
@@ -66,8 +80,8 @@ try {
     const recorded = commands.filter(command => command.kind === 'knowledge.record_proposed');
     assert.equal(recorded.length, attempt);
     assert.equal(recorded.at(-1).args.facts.length, 1);
-    await press(success.getByRole('button', { name: 'Undo', exact: true }));
-    await page.getByText('Returned 1 fact to Proposed', { exact: true }).waitFor();
+    await Promise.all([receipt('knowledge.record_undo'), press(success.getByRole('button', { name: 'Undo', exact: true }))]);
+    await page.getByText('Returned 1 fact to Proposed', { exact: true }).last().waitFor();
     assert.equal(await count(), before);
     if (attempt === 1) {
       await menuChoice(topics[0], 'File to wiki…');
@@ -75,7 +89,8 @@ try {
     }
   }
 
-  await menuChoice(topics[0], 'Mark done');
+  const [marked] = await Promise.all([receipt('stack.aside'), menuChoice(topics[0], 'Mark done')]);
+  assert.ok(marked.result.wiki_offer, JSON.stringify(marked.result));
   const offer = page.getByRole('button', { name: 'File to wiki (2)', exact: true });
   await offer.waitFor();
   await page.screenshot({ path: join(out, engine + '-mark-done.png') });
@@ -89,7 +104,8 @@ try {
   assert.equal(await sheet.getByRole('checkbox').count(), 1);
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   const offReadStart = reads.length;
-  await menuChoice(topics[1], 'Mark done');
+  const [off] = await Promise.all([receipt('stack.aside'), menuChoice(topics[1], 'Mark done')]);
+  assert.equal(off.result.wiki_offer, undefined);
   const done = page.locator('.kept-dossier-toast').filter({ hasText: 'Marked done' });
   await done.waitFor();
   assert.equal(await done.getByRole('button', { name: /File to wiki/ }).count(), 0);
@@ -103,5 +119,6 @@ try {
   console.log(`${engine}: lazy filing, selective Record and Undo twice, Live offer, Off and empty states passed`);
 } finally {
   await browser?.close();
-  await exit();
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null });
 }

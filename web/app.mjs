@@ -6120,6 +6120,14 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   return [...items, ...stack.last].map(choice => ({ ...choice, key: choice.key ?? choice.label,
     ...(remote ? { act: () => remote.choose(choice.key ?? choice.label, choice.label) } : {}) }));
 }
+function wikiFilingChoice(item, anchor, title) {
+  const position = item?.stack_position;
+  if (bootstrap.actor_kind !== 'human' || !item || item.whisper || item.withheld || item.removal ||
+      item.withdrawal || position?.trashed || (position?.root_id ?? item.dossier?.root_id) !== item.id) return null;
+  return { label: 'File to wiki…', glyph: 'dossier', act: () => run(() => openWikiFilingFrom({
+    root: item.id, anchor, title: title || position?.name?.text || item.dossier?.name?.text || messagePreview(item) || 'Dossier',
+  })) };
+}
 // The card toolbar needs only Edit. Share its descriptor with the menus
 // without building choices that measure the card or inspect its stack.
 function messageEditChoice(item, anchor, { rights = editRights(), inReader = false, remote = false } = {}) {
@@ -6422,15 +6430,6 @@ function moveDossier(id, anchor) {
     binding: () => ({ instanceId: bootstrap.instance_id, authority: registry.runtime.current }),
     moved: () => { openDossiers?.invalidate(); freshness?.invalidate('dossier_move', 0, true); freshness?.request(); }
   });
-}
-
-function wikiFilingChoice(item, anchor, title) {
-  const position = item?.stack_position;
-  if (bootstrap.actor_kind !== 'human' || !item || item.whisper || item.withheld || item.removal ||
-      item.withdrawal || position?.trashed || (position?.root_id ?? item.dossier?.root_id) !== item.id) return null;
-  return { label: 'File to wiki…', glyph: 'dossier', act: () => run(() => openWikiFilingFrom({
-    root: item.id, anchor, title: title || position?.name?.text || item.dossier?.name?.text || messagePreview(item) || 'Dossier',
-  })) };
 }
 
 function wikiFilingScope() {

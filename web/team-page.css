@@ -1700,10 +1700,12 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
     --knowledge-amber: #8e5909;
   }
 }
-.wiki-filing {
+dialog.wiki-filing {
   box-sizing: border-box;
   width: min(34rem, calc(100% - 2rem));
+  height: fit-content;
   max-height: calc(100dvh - 2rem);
+  margin: auto;
   color: var(--knowledge-ink);
   background: var(--knowledge-paper);
   border: 1px solid var(--knowledge-line);
@@ -1711,6 +1713,16 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   padding: 1rem;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  dialog.wiki-filing {
+    inset: auto 0 0;
+    width: 100%;
+    max-height: 85dvh;
+    margin: 0 auto;
+    border-radius: .75rem .75rem 0 0;
+    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+  }
 }
 .wiki-filing h2 { margin: 0 0 .75rem; font: 600 1.35rem var(--knowledge-serif); }
 .wiki-filing p { margin-block: .7rem; }
