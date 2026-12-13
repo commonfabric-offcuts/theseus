@@ -194,6 +194,55 @@ outcomes. Every result checks the source outcome's current access.
 Search requests without a Wiki scope keep their existing default kinds
 and results. Keeps text does not determine membership.
 
+## Wiki proposals
+
+A proposal names one Wiki and an origin topic in the same outcome. An
+outcome's agents can propose. A person in the outcome can record, dismiss,
+keep, or undo a recording. The fact keeps its ID and its origin when its
+state changes. A proposed fact enters normal fact search only when recorded.
+
+| Command | Target | Arguments |
+| --- | --- | --- |
+| `knowledge.propose` | `{wiki_id, topic_id}` | `subject`, `words`, `why`, `source`, optional `placement` |
+| `knowledge.record_proposed` | `{wiki_id}` | `facts`, a list of `{fact_id, fact_revision}` for up to 25 selections |
+| `knowledge.record_undo` | `{wiki_id, operation_id}` | None. The operation must be the reader's committed Record batch. |
+| `knowledge.dismiss_proposed` | `{wiki_id, fact_id}` | A nonblank `reason` |
+| `knowledge.keep_set_aside` | `{wiki_id, fact_id}` | None |
+
+`why` contains at most 60 characters. A message source names a readable
+public message in the origin topic. A Notebook source names a readable saved
+page in the outcome, its exact published `revision`, and a one-based
+inclusive `line_start` and `line_end`. Earlier published revisions remain
+readable after a restore. A deletion revision cannot source a proposal. Optional placement names `page_id`, `field`,
+`section`, and an optional short `value`. The destination page must be in
+the Wiki and the fact's outcome. An unplaced proposal can be recorded
+without a page. A proposal's relation to the Wiki is stored separately
+from page membership.
+
+Each Record batch commits in one transaction. Record 50 as two batches of
+25. A one-value field can take one selection per batch. Recording replaces
+its prior current fact with History, and Undo restores the displaced value
+as well as returning the recorded facts to Proposed. Undo checks every
+affected revision before making a change. Dismiss and Keep use
+`expected.fact_revision`. Dismiss moves the fact to Set aside with its
+reason. Keep returns it to Proposed and clears the reason.
+
+The `knowledge_proposed` view accepts `wiki_id`, optional `tonight` and
+`set_aside` booleans, a page cursor, and a limit. It returns the count and
+a page of proposals grouped by source dossier. The page cursor contains
+creation time and fact ID. The queue seeks by outcome and requested state
+before reading the Wiki relation, so recorded history is outside the open
+queue scan. Tonight shows open proposals from the Wiki's recorded last
+run onward. Before the keeper records a first run, Tonight shows the open
+queue. Pass `set_aside: true` to read the set-aside queue. An optional
+search query on that queue matches only set-aside facts for this Wiki.
+The standard `search` view with `wiki_id` searches member pages and their
+current facts. `include_set_aside: true` adds the
+`knowledge_set_aside` group, which searches proposals set aside for that
+Wiki. The scope checks access to both fact and page origins. Search cursors
+keep the chosen mode. These reads are explicit and add no work to opening
+a topic.
+
 ## Writing facts
 
 Knowledge writes use the normal Core command envelope. The outcome owner

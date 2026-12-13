@@ -157,7 +157,8 @@ KNOWLEDGE_HISTORY_DOWN = [
 KNOWLEDGE_HISTORY_OCCUPIED = "SELECT EXISTS (SELECT 1 FROM knowledge_history)"
 
 FACT_HISTORY_ACTS = ("added", "superseded", "retired", "pinned", "unpinned", "linked", "unlinked",
-                     "confirmed", "marked_wrong", "placed")
+                     "confirmed", "marked_wrong", "placed", "proposed",
+                     "recorded", "record_undone", "restored", "set_aside", "kept")
 
 
 def record_knowledge_change(db, *, workspace_id, target_kind, target_id, actor_id, operation_id,
@@ -567,16 +568,17 @@ class Knowledge:
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
     def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
-                               *, placement=(None, None, None)):
+                               *, placement=(None, None, None, None), state="current", why=None):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
-                   "pinned,author_id,created_ms,about,field,section) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement))
+                   "pinned,author_id,created_ms,about,field,section,value,state,why) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement, state, why))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
                               for (kind, ref), label in sources.items()]}
-        change = self._record_fact_change(db, actor, operation, workspace, fact_id, 1, "added", now, detail)
+        act = "proposed" if state == "proposed" else "added"
+        change = self._record_fact_change(db, actor, operation, workspace, fact_id, 1, act, now, detail)
         return fact_id, change
 
     def _command_knowledge_add(self, db, actor, envelope):
@@ -600,7 +602,7 @@ class Knowledge:
         now, operation = _now_ms(), envelope["operation_id"]
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
                                                     fields, sources, fact["pinned"], now,
-                                                    placement=(fact["about"], fact["field"], fact["section"]))
+                                                    placement=(fact["about"], fact["field"], fact["section"], None))
         revision = fact["revision"] + 1
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
                    (new_id, revision, fact["id"]))
@@ -809,7 +811,7 @@ class Knowledge:
     def _knowledge_read_sources(self, db, actor, actor_kind, fact, limit):
         visible = []
         for source in db.execute(
-            "SELECT kind,ref,label FROM knowledge_sources WHERE fact_id=? ORDER BY kind,ref LIMIT ?",
+            "SELECT kind,ref,label,revision,line_start,line_end FROM knowledge_sources WHERE fact_id=? ORDER BY kind,ref LIMIT ?",
             (fact["id"], SOURCE_LIMIT),
         ):
             projection = self._knowledge_source(db, actor, actor_kind, source)
@@ -821,6 +823,7 @@ class Knowledge:
 
     def _knowledge_source(self, db, actor, actor_kind, source):
         kind, ref = source["kind"], source["ref"]
+        visible = {key: source[key] for key in source.keys() if source[key] is not None}
         try:
             if kind == "message":
                 if withheld(ref):
@@ -832,6 +835,11 @@ class Knowledge:
                                       (ref, page["current_revision"])).fetchone()
                 if revision is None or revision["deleted"] or (actor_kind == "agent" and revision["draft"]):
                     return None
+                if "revision" in visible:
+                    anchor = db.execute("SELECT deleted,draft FROM memory_revisions WHERE item_id=? AND revision=?",
+                                        (ref, visible["revision"])).fetchone()
+                    if anchor is None or anchor["deleted"] or (actor_kind == "agent" and anchor["draft"]):
+                        return None
             elif kind == "file":
                 owned = db.execute("SELECT 1 FROM media_intents i WHERE i.id=? AND i.actor_id=? AND "
                                    + FILE_AVAILABLE, (ref, actor)).fetchone()
@@ -839,10 +847,10 @@ class Knowledge:
                     carrier = visible_file_carrier(db, actor, None, ref)
                     if carrier is None:
                         return None
-                    return dict(source, source_ref={"kind": "message", "id": carrier["id"]})
+                    return dict(visible, source_ref={"kind": "message", "id": carrier["id"]})
         except Refusal:
             return None
-        return dict(source) if kind in SOURCE_KINDS else None
+        return visible if kind in SOURCE_KINDS else None
 
     def _knowledge_predecessor(self, db, fact):
         # Supersede writes the replacement's added event and the original's

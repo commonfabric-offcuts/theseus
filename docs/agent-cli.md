@@ -321,6 +321,11 @@ one-value field. `--value VALUE` supplies its short display value, and
 
 ## Search
 
+Use `search QUERY --wiki WIKI` to search one Wiki. Add
+`--include-set-aside` to include a separate set-aside results group.
+When following a search cursor, repeat the Wiki scope and inclusion choice.
+
+
 `search QUERY [--everywhere | --outcome O | --topic T] [--kinds K,K] [--limit N] [--more CURSOR] [--json]`
 uses the same Core search as the server. The default scope is the hosted
 seat's outcome or the actor's single readable outcome. When scope is
