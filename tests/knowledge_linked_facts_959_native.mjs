@@ -182,8 +182,7 @@ try {
         await page.setViewportSize({ width, height: 844 });
       }
       const factId = linkWrite.target.fact_id;
-      if (!phone) {
-        await card.getByRole('button', { name: 'Close', exact: true }).click();
+      const holdFactRead = async (open, change, observed) => {
         let announceHeld, releaseHeld, finishHeld, heldOnce = false, rereads = 0;
         const held = new Promise(resolve => { announceHeld = resolve; });
         const release = new Promise(resolve => { releaseHeld = resolve; });
@@ -209,9 +208,9 @@ try {
         };
         await page.route('**/api/view', holdFirstFact);
         try {
-          await hit.click();
+          await open();
           await Promise.race([held, delay(15000, null, { ref: false }).then(() => {
-            throw Error('The stale selection did not request its fact');
+            throw Error('The card did not request its fact');
           })]);
           const refresh = page.waitForResponse(response => {
             const request = response.request();
@@ -219,12 +218,9 @@ try {
             const { name, args } = request.postDataJSON();
             return name === 'search' && args.kinds.length === 1 && args.kinds[0] === 'knowledge';
           });
-          const { fact } = await api.view('knowledge_fact', { fact_id: factId });
-          const pinned = await api.command({ v: 1, instance_id, operation_id: 'pin-over-stale-search-959',
-            kind: 'knowledge.pin', target: { fact_id: factId }, args: { pinned: true },
-            expected: { fact_revision: fact.fact_revision, authority: { authority_id, authority_epoch } } });
-          assert.equal(pinned.status, 'committed', JSON.stringify(pinned));
+          await change();
           await refresh;
+          await observed?.();
           await delay(250);
           assert.equal(rereads, 0, 'The live refresh must not replace an unvalidated open request');
           assert.equal(await card.getByText(words, { exact: true }).count(), 0);
@@ -233,6 +229,17 @@ try {
           if (heldOnce) await handled;
           await page.unroute('**/api/view', holdFirstFact);
         }
+      };
+      const changeFact = async (kind, args, operation_id) => {
+        const { fact } = await api.view('knowledge_fact', { fact_id: factId });
+        const receipt = await api.command({ v: 1, instance_id, operation_id, kind, target: { fact_id: factId }, args,
+          expected: { fact_revision: fact.fact_revision, authority: { authority_id, authority_epoch } } });
+        assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
+      };
+      if (!phone) {
+        await card.getByRole('button', { name: 'Close', exact: true }).click();
+        await holdFactRead(() => hit.click(),
+          () => changeFact('knowledge.pin', { pinned: true }, 'pin-over-stale-search-959'));
         await card.getByText('This fact changed after the search. Choose a current result.').waitFor();
         await hit.click();
         await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
@@ -283,10 +290,9 @@ try {
         const retire = writes.find(write => write.kind === 'knowledge.retire');
         assert.equal(retire.target.fact_id, factId);
       } else {
-        const { fact } = await api.view('knowledge_fact', { fact_id: factId });
-        const result = await api.command({ v: 1, instance_id, operation_id: 'retire-linked-959', kind: 'knowledge.retire',
-          target: { fact_id: factId }, expected: { fact_revision: fact.fact_revision, authority: { authority_id, authority_epoch } }, args: {} });
-        assert.equal(result.status, 'committed', JSON.stringify(result));
+        await holdFactRead(() => card.getByRole('button', { name: 'Unpin', exact: true }).click(),
+          () => changeFact('knowledge.retire', {}, 'retire-linked-959'), () => hit.waitFor({ state: 'hidden' }));
+        report.retiredOnReopen = 'A remote retirement closed the fact during the held read after Unpin';
       }
       await hit.waitFor({ state: 'hidden' });
       await card.waitFor({ state: 'hidden' });

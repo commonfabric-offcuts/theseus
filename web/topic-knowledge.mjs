@@ -182,7 +182,7 @@ export class TopicKnowledge {
     if (!this.active() || !this.cardId) return;
     if (!this.cardSnapshot) {
       // The first read must finish its Search revision check before any content can paint.
-      this.searchRecheck = this.cardRequest;
+      this.searchRecheck = { request: this.cardRequest, requireCurrent: this.cardId === anchor };
       return;
     }
     await this.showCard(this.cardId, this.cardOpener, false, this.view.bind(this), { requireCurrent: this.cardId === anchor });
@@ -356,7 +356,8 @@ export class TopicKnowledge {
     const current = () => this.active() && this.cardRequest === request;
     try {
       let fact = await this.readFact(id, undefined, read);
-      while (this.searchRecheck && current() && this.searchRecheck === request) {
+      while (this.searchRecheck && current() && this.searchRecheck.request === request) {
+        requireCurrent ||= this.searchRecheck.requireCurrent;
         this.searchRecheck = null;
         fact = await this.readFact(id, undefined, read);
       }
