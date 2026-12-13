@@ -164,18 +164,24 @@ try {
           });
           await page.reload();
           dropAlias();
-          const retry = bar.getByRole('button', { name: 'Check change' });
+          const retry = bar.getByRole('button', { name: 'Check again' });
           await retry.waitFor();
           assert.equal(await page.locator('#rail.open').isVisible(), false, 'the outcome page owns recovery with the drawer closed');
           const receipt = await (await reopening).json();
           assert.equal(receipt.status, 'unknown');
           assert.equal(writes.filter(write => write.kind === 'folder.place').length, 1, 'reload sent no placement command');
           assert.deepEqual(await state(), original);
+          const words = bar.getByText("Alias in “Destination” didn't confirm. Check again sends the same change, so nothing happens twice.");
+          await words.waitFor();
+          const [noticeBox, retryBox, barBox] = await Promise.all([words.boundingBox(), retry.boundingBox(), bar.boundingBox()]);
+          assert(retryBox.y >= noticeBox.y + noticeBox.height && retryBox.height >= 44, JSON.stringify({ noticeBox, retryBox }));
+          assert(retryBox.x > noticeBox.x && retryBox.x + retryBox.width <= barBox.x + barBox.width);
+          assert.equal(await retry.evaluate(button => getComputedStyle(button).borderStyle), 'solid');
           await page.screenshot({ path: output + '/phone-recovery.png' });
           await retry.tap();
           await undo.waitFor();
           const attempts = writes.filter(write => write.kind === 'folder.place').map(write => write.operation_id);
-          assert.deepEqual(attempts, [firstAlias, firstAlias], 'Check change retries the original ID');
+          assert.deepEqual(attempts, [firstAlias, firstAlias], 'Check again retries the original ID');
         } finally {
           dropAlias();
           await page.unroute('**/api/command', loseAlias);

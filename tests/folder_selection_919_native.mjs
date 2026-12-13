@@ -162,7 +162,7 @@ try {
   await page.getByRole('heading', { name: 'First topic' }).waitFor();
   await page.locator('body[data-ready=true]').waitFor();
   releaseAlias();
-  const check = bar.getByRole('button', { name: 'Check change' });
+  const check = bar.getByRole('button', { name: 'Check again' });
   await check.or(undo).waitFor();
   if (await check.isVisible()) await check.click();
   await undo.waitFor();

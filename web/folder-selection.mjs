@@ -36,12 +36,13 @@ export class FolderSelection {
     this.actions = this.doc.createElement('div');
     this.actions.className = 'ol-selection-actions';
     this.actions.append(this.move, this.separator(), this.alias, this.separator(), this.create);
-    this.retry = this.button('Check change', () => this.submit(this.pending));
+    this.retry = this.button('Check again', () => this.submit(this.pending));
+    this.retry.className = 'ol-folder-check';
     this.retry.hidden = true;
     this.notice = this.doc.createElement('p');
     this.notice.hidden = true;
     this.notice.setAttribute('role', 'status');
-    this.bar.append(this.summary, this.actions, this.retry, this.notice);
+    this.bar.append(this.summary, this.actions, this.notice, this.retry);
     const ResizeObserver = this.doc.defaultView.ResizeObserver;
     if (ResizeObserver) new ResizeObserver(([entry]) => {
       const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
@@ -85,7 +86,7 @@ export class FolderSelection {
       this.completed = null;
       void this.finish(action, answer, !action.restored && handles === sentFrom);
     } else if (this.pending) {
-      this.say(this.busy ? 'Checking the folder change…' : 'The folder change is unconfirmed. Check the same change.');
+      this.say(this.busy ? 'Checking the folder change…' : this.unconfirmedWords());
       this.recover();
     }
   }
@@ -217,6 +218,14 @@ export class FolderSelection {
     if (selected.size > max) this.say(`Select up to ${max} topics.`);
     else this.say('');
     return true;
+  }
+
+  unconfirmedWords() {
+    const { mode, name, envelope } = this.pending;
+    const verb = { alias: 'Alias in', move: 'Move to' }[mode];
+    let action = 'Your folder change';
+    if (verb && name) action = envelope.args.dest ? `${verb} “${name}”` : `${verb} ${name}`;
+    return `${action} didn't confirm. Check again sends the same change, so nothing happens twice.`;
   }
 
   say(words) {
@@ -373,7 +382,7 @@ export class FolderSelection {
       const answer = await handles.view('operation', { operation_id: envelope.operation_id }, 'foreground');
       if (exact(answer)) return answer;
       // Opening a new document checks the original receipt. Only a deliberate
-      // Check change may retry an operation the service says it has never seen.
+      // Check again may retry an operation the service says it has never seen.
       if (checking && !automatic && answer?.instance_id === envelope.instance_id && answer.operation_id === envelope.operation_id &&
           answer.recorded === false && answer.status === 'unknown' && this.outline.handles === handles &&
           this.admits(handles)) return this.receipt(handles, envelope, false);
@@ -409,7 +418,7 @@ export class FolderSelection {
     if (!answer) {
       if (this.outline.handles !== handles && this.admits(this.outline.handles))
         return this.submit(action, { automatic: true });
-      this.say('The folder change is unconfirmed. Check the same change.');
+      this.say(this.unconfirmedWords());
       return;
     }
     await this.finish(action, answer, !action.restored && this.outline.handles === handles);

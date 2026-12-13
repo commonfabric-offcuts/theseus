@@ -35,7 +35,7 @@ tap to add or remove topics. The shared bar moves selected topics, aliases
 them in a folder or makes a folder for them. Undo uses the original placement
 operation. The browser keeps an in-flight placement command and any live Undo
 receipt for the current tab and sign-in. After navigation it checks the
-original operation. On the original outcome page, Check change stays on its
+original operation. On the original outcome page, Check again stays on its
 topic list even when the rail drawer is closed. If Core never received the
 command, that explicit action retries the same operation. The page reads the
 bounded folder tree when opening a destination
