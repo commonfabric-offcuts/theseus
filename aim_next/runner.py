@@ -901,7 +901,7 @@ class Runner:
                 raise RunnerError("DATABASE_BUSY", "Runner state is busy; the exit was not recorded", retryable=True) from error
             raise RunnerError("RUNNER_STORAGE_ERROR", "The runner's exit could not be confirmed") from error
 
-    def settle_health_due(self, due_ms):
+    def settle_health_due(self, due_ms, *, wiki_offer=None):
         """What the server saw: due_ms, the moment Core kept for what is red to change with no act
         at all (metadata health_due, health.py), has come, and no act came first.
 
@@ -916,13 +916,14 @@ class Runner:
         _bounded(due_ms, 0, 9223372036854775807, "due_ms")
         from .store import _connect
         from . import owner_wait_notices
+        hold = WriteHold()
         try:
             with self._authority.shared() as fence:
                 db, _ = request_trace.connect(_connect, 'runner/settle_health_due', self.path, write=True)
                 try:
                     now = delivery._now_ms()
-                    notice = self._read_owner_wait_notices(db, fence, now) if due_ms <= now else None
-                    db.execute("BEGIN IMMEDIATE")
+                    notice = self._read_owner_wait_notices(db, fence, now) if wiki_offer is None and due_ms <= now else None
+                    hold.begin(db)
                     fence.verify()
                     self._check_instance(db)
                     now = delivery._now_ms()
@@ -938,20 +939,30 @@ class Runner:
                             else:
                                 owner_wait_notices.schedule(db, now + 1000)
                             advanced_notice = True
-                    if due_ms > now:
+                    if wiki_offer is None and due_ms > now:
                         status = "early"
-                    elif self._health_commit(db, now, always=advanced_notice, owner_notice_posted=posted_notice):
-                        db.commit()
-                        status = "settled"
                     else:
-                        status = "unchanged"
+                        consumed, wiki_posted = self._settle_wiki_done_notice(db, now, wiki_offer)
+                        if ((wiki_offer is None or consumed)
+                                and self._health_commit(db, now, always=advanced_notice or consumed,
+                                                        content_unchanged=consumed and not wiki_posted,
+                                                        notice_posted=posted_notice or wiki_posted)):
+                            db.commit()
+                            hold.released()
+                            status = "settled"
+                        else:
+                            status = "unchanged"
                     return {"status": status, "instance_id": self.instance_id}
                 finally:
                     try:
                         if db.in_transaction:
                             db.rollback()
+                            hold.released()
                     finally:
-                        db.close()
+                        try:
+                            db.close()
+                        finally:
+                            hold.publish(self.path, "runner")
         except (sqlite3.Error, OSError) as error:
             if runner_faults.busy(error):
                 raise RunnerError("DATABASE_BUSY", "Runner state is busy; what is red was not settled", retryable=True) from error

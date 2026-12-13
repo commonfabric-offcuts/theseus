@@ -47,6 +47,7 @@ COMMANDS = {
     "wiki.create": "_command_wiki_create",
     "wiki.update": "_command_wiki_update",
     "wiki.ran": "_command_wiki_ran",
+    "wiki.file_dossier": "_command_wiki_file_dossier",
     "wiki.reading_mode_set": "_command_wiki_reading_mode_set",
     "knowledge.wiki_questions": "_command_knowledge_wiki_questions",
     "knowledge.propose": "_command_knowledge_propose",
@@ -282,7 +283,7 @@ for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
-EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = set()
+EXPECTED["wiki.create"] = EXPECTED["wiki.ran"] = EXPECTED["wiki.file_dossier"] = set()
 for kind in ("wiki.update", "wiki.reading_mode_set"):
     EXPECTED[kind] = {"topic_revision"}
     REQUIRED_EXPECTED[kind] = "topic_revision"
@@ -327,9 +328,11 @@ VIEWS = {
     "knowledge_task_history": {"fact_id", "cursor", "limit"},
     "knowledge_page_mentions_in": {"page_id", "cursor", "limit"},
     "knowledge_page_note_mentions": {"page_id", "cursor", "limit"},
+    "knowledge_page_dossiers": {"page_id", "cursor", "limit"},
     "knowledge_page_duplicates": {"workspace_id", "name", "limit"},
     "knowledge_page_kinds": {"workspace_id", "cursor", "limit"},
     "knowledge_proposed": {"wiki_id", "tonight", "set_aside", "query", "cursor", "limit"},
+    "wiki_dossier_offer": {"wiki_id", "message_id"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "knowledge_recall": {"operation_id"},
     "knowledge_wiki": {"wiki_id"},

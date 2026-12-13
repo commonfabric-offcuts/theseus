@@ -793,6 +793,10 @@ class Handler(BaseHTTPRequestHandler):
             # An invitation writes the agent's sign-in file once Core has recorded it (invite.py).
             act = ((lambda store: invite.invite(store, self.request_actor, value, self.server.sign_in_folder))
                    if value["kind"] == invite.KIND else (lambda store: store.command(self.request_actor, value)))
+            if value["kind"] in ("stack.aside", "message.choose"):
+                feed = getattr(self.server, "live_feed", None)
+                if feed is not None and feed.ended is None and feed.health_due is not None:
+                    act = lambda store: store.command(self.request_actor, value, defer_wiki_notice=True)
             if isinstance(value["kind"], str) and value["kind"] in PEOPLE_COMMANDS:
                 act = lambda store: self._people_admin_store(store).command(self.request_actor, value)
             result = self._store_call(act, command=True, lane=lane)

@@ -1305,8 +1305,10 @@ class Stacks:
         version = self._record_act(db, kind, message, owner, actor, recorded, revision, order=update_order)
         if kind in ("join", "trash"):
             self._refresh_dossier_tags(db, [message["id"]], actor=actor if kind == "trash" else None, version=version)
-        return dict(result, **value, **{expected_name: revision, "changed": True, "acts_version": version, "acts_before": before}), [
-            {"kind": "acts", "id": message["topic_id"], "version": version}]
+        affected = [{"kind": "acts", "id": message["topic_id"], "version": version}]
+        if kind == "aside" and (value.get("done") or {}).get("operation_id") == envelope["operation_id"]:
+            result.update(self._wiki_dossier_marked_done(db, actor, topic, message, value["done"]))
+        return dict(result, **value, **{expected_name: revision, "changed": True, "acts_version": version, "acts_before": before}), affected
 
     def _brought_back(self, db, actor, message):
         """Find the retained aside and its next revision for a visible unread edit.
