@@ -310,6 +310,10 @@ class CurrentRule:
         if topics:
             context["knowledge"] = [{"topic_id": topic, "facts": self._knowledge_context(db, topic)}
                                     for topic in topics]
+        if piece is not None and piece["kind"] == "piece":
+            approved_base = self._build_base_view(db, workspace, piece["id"], self._open_entry(db, piece["id"]), {})
+            if approved_base is not None:
+                context["source"].update(base=approved_base["head_commit"], approved_build_base=approved_base)
         if record is None:
             context["next_action"] = {"kind": "read_current_rule", "owner_role": "coordinator",
                                       "owner_actor_id": workspace["coordinator_id"] or workspace["owner_id"]}
@@ -339,7 +343,7 @@ class CurrentRule:
             own_head = latest["commit_sha"]
         carry = self._release_commit(db, piece) if piece["kind"] == "release" else None
         context["source"].update(own_head=own_head, carry_head=carry,
-                                 base=frozen["base_commit"] if frozen else None)
+                                 base=frozen["base_commit"] if frozen else context["source"]["base"])
         actual_type = ("database" if guarded(files) else
                        "core" if any(p.startswith(("aim_next/", "bin/", "tools/")) for p in files) else
                        "page" if files else None)

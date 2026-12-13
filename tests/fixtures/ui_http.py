@@ -840,6 +840,48 @@ def main():
                                   "freshness": freshness, "agent": "fixture-notebook-agent" if freshness else None}
                         if request.get("runtime_evidence"):
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_seed":
+                        on_team("knowledge-cli-fixture")
+                        pointers = [{"kind": "message", "ref": sources[0]["id"], "label": "Survey notes"},
+                                    {"kind": "file", "ref": media[1]["id"], "label": "Survey map"},
+                                    {"kind": "path", "ref": "/survey/estuary/reports/field-records/winter-notes.md:860"}]
+                        for n in range(20):
+                            subject = "Water" if n % 2 == 0 else "Wildlife"
+                            row_sources = pointers if n else [
+                                pointers[0], dict(pointers[1], label="Estuary survey and tide observations at the site.html"),
+                            ]
+                            command("knowledge.add", "knowledge-fixture-%d" % n, {
+                                "subject": subject, "words": "Survey observation %02d." % n, "sources": row_sources,
+                            }, {"topic_id": "t1"})
+                        facts = ["The first survey found no otters.", "The winter survey found two otters.",
+                                 "The spring survey found four otters."]
+                        latest = command("knowledge.add", "knowledge-fixture-original", {
+                            "subject": "Wildlife", "words": facts[0], "sources": pointers,
+                        }, {"topic_id": "t1"})["result"]
+                        for n, words in enumerate(facts[1:]):
+                            latest = command("knowledge.supersede", "knowledge-fixture-correction-%d" % n,
+                                             {"subject": "Wildlife", "words": words, "sources": pointers},
+                                             {"fact_id": latest["fact_id"]},
+                                             {"fact_revision": latest["fact_revision"]})["result"]
+                        answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_cli":
+                        from aim_next import cli
+                        from aim_next.profile import write_profile
+                        profile = root / "knowledge-cli-fixture.profile.json"
+                        if not profile.exists():
+                            write_profile(profile, path, instance, "fixture-notebook-agent", binding=binding)
+                        stdout, stderr = io.StringIO(), io.StringIO()
+                        target = ["supersede", request["replaces"], "--expected", "1"] if "replaces" in request else ["add", "t1"]
+                        code = cli.main(["--profile", str(profile), "--json", "know", *target,
+                                         "--subject", request["subject"], "--operation", request["operation_id"],
+                                         request["words"]], stdin=io.BytesIO(), stdout=stdout, stderr=stderr)
+                        assert code == 0, (stdout.getvalue(), stderr.getvalue())
+                        answer = next(row["result"] for row in map(json.loads, stdout.getvalue().splitlines())
+                                      if row.get("status") == "committed")
+                    elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_pin":
+                        fact = store().view(actor, "knowledge_fact", {"fact_id": request["fact_id"]})["fact"]
+                        answer = command("knowledge.pin", request["operation_id"], {"pinned": True},
+                                         {"fact_id": fact["fact_id"]}, {"fact_revision": fact["fact_revision"]})
                     elif request["method"] == "people_directory_register_398":
                         answer = store().register_actor("fixture-new-person", "human", "Fixture New Person")
                     elif request["method"] == "people_colours_403":
