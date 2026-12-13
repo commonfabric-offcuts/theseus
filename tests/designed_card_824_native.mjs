@@ -627,7 +627,7 @@ try {
             await visit(topics[6]);
             await page.locator('#inline-writing-body').press('Alt+s');
             const search = page.locator('#new-message-sheet[open]');
-            await search.getByRole('combobox', { name: 'Search this outcome' }).fill('Observatory');
+            await search.locator('#inline-search-query').fill('Observatory');
             const result = search.getByRole('option').filter({ hasText: 'Observatory approval requested' }).first();
             await result.waitFor();
             assert.equal(await result.locator('mark').first().textContent(), 'Observatory');
