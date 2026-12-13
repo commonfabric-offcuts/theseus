@@ -56,6 +56,22 @@ press on a topic's unread count opens it at its oldest unread message, here
 and on the right rail's Build rows alike (item 613; docs/attention.md, "In the
 browser").
 
+Folders appear first inside each open outcome. A folded folder shows the
+unread total and waits on the reader across its subtree, with each topic
+counted once. Opening it shows subfolders, then its own topics. Alias
+rows keep the topic's marks and destination and show where it lives. Done
+and Archived at the bottom of a folder count and list its home topics. The
+outcome's own Done and Archived lines are for unfiled topics. A person's
+folder disclosures are kept on their device.
+
+The left rail requests the root tree and unfiled topics in the same
+`workspace_topics` read. It uses the flat list if Core says the tree was
+truncated. Opening a folder reads its `folder_id` directly. Unavailable
+placement metadata cannot place a row at the root. Folder changes refresh
+the outcome's list, and the folder totals are read after the primary outline
+paint. The outcome home's card grid keeps its flat topic read, with one card
+per topic even when it has aliases. See [the list and count contracts](topic-list.md#workspace_topics).
+
 Seven topic rows stay visible by default, chosen in list order so nothing
 needing the reader folds: every topic that waits on the reader (the yellow `?`
 mark), has unread messages, or is the open page is always visible, with any
