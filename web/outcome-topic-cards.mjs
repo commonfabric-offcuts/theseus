@@ -111,7 +111,7 @@ export class OutcomeTopicCards {
         card.toggleAttribute('data-folder-selectable', Boolean(this.selectTopic) && hasPlacement(item));
         card.href = href;
         card.onclick = event => {
-          const touch = event.detail > 0 && this.touchCard === card;
+          const touch = event?.detail > 0 && this.touchCard === card;
           this.touchCard = null;
           if (!this.selectTopic?.(item, card, event, { touch })) return activate(event);
         };
