@@ -482,6 +482,23 @@ class SearchCase(ReaderCase):
         self.assertEqual(self.group('pergolafirst', kind='page')['total'], 0)
         self.assertEqual(self.group('pergolasecond', actor='agent-a', kind='page')['total'], 1)
 
+    def test_search_projects_notebook_metadata_in_the_match_query(self):
+        for index in range(4):
+            self.committed(self.memory(f'bench-{index}', actor='owner', title=f'Brass notes {index}',
+                                       body='Valve fittings'))
+        self.committed(self.memory('bench-3', actor='owner', title='Brass notes revised', revision=1,
+                                   body='Valve fittings'))
+        db, _ = store._connect(self.path)
+        self.addCleanup(db.close)
+        statements = []
+        db.set_trace_callback(statements.append)
+        result = self.store._view_search(db, 'owner', {'query': 'brass', 'kinds': ['page'], 'topic_id': 't1'})
+        group, = result['groups']
+        self.assertEqual([hit['title'] for hit in group['results']],
+                         ['Brass notes revised', 'Brass notes 2', 'Brass notes 1', 'Brass notes 0'])
+        self.assertEqual([hit['match']['revision'] for hit in group['results']], [2, 1, 1, 1])
+        self.assertEqual(sum('memory_revisions' in sql.lower() for sql in statements), 1)
+
     def test_notebook_card_body_search_opens_the_current_saved_card(self):
         card_id = 'c-' + 'f' * 32
         fenced_id = 'c-' + 'd' * 32

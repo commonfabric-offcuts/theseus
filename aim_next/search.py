@@ -44,6 +44,14 @@ SEARCH_FIELDS = f"""
 d.id,d.source,d.source_id,d.kind,d.scope_kind,d.scope_id,d.field,d.ref,{RESULT_COLUMNS},
 CASE WHEN d.field='waiting' THEN d.words END AS waiting_words,coalesce(edited.revision,1) AS revision
 """
+NOTEBOOK_FIELDS = """
+saved.title AS page_title,saved.author_id AS page_author,saved.revision AS page_revision,
+saved.deleted AS page_deleted
+"""
+NOTEBOOK_JOIN = """
+LEFT JOIN memory_items notebook ON d.source='page' AND notebook.id=d.source_id
+LEFT JOIN memory_revisions saved ON saved.item_id=notebook.id AND saved.revision=notebook.current_revision
+"""
 SEARCH_COLUMNS = f"""
 SELECT {SEARCH_FIELDS},
        CASE WHEN d.source='page' AND d.field='page' THEN
@@ -51,12 +59,14 @@ SELECT {SEARCH_FIELDS},
                  THEN highlight(search_fts,0,:open,:close) END
             ELSE snippet(search_fts,0,:open,:close,'…',24) END AS marked
 """
-MATCH = SEARCH_COLUMNS + f"""
+NOTEBOOK_COLUMNS = SEARCH_COLUMNS + ", " + NOTEBOOK_FIELDS
+MATCH = NOTEBOOK_COLUMNS + f"""
 FROM search_fts CROSS JOIN search_documents d ON d.id=search_fts.rowid
 LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 LEFT JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN d.scope_id END
 LEFT JOIN messages m ON d.source IN ('message','cover','release') AND m.id=d.source_id AND m.topic_id=t.id
 {LATEST_EDIT}
+{NOTEBOOK_JOIN}
 WHERE search_fts MATCH :expression
   AND (d.source NOT IN ('message','cover','release') OR (m.id IS NOT NULL AND {VISIBLE}))
   AND (d.scope_kind='instance' OR (d.scope_kind='topic' AND t.id IS NOT NULL AND {READABLE})
@@ -73,9 +83,7 @@ WHERE search_fts MATCH :expression
   AND (d.source<>'page' OR CASE
        WHEN d.field='draft_title' THEN :agent
        WHEN NOT :agent THEN 1
-       ELSE NOT EXISTS (
-           SELECT 1 FROM memory_items p JOIN memory_revisions r ON r.item_id=p.id AND r.revision=p.current_revision
-           WHERE p.id=d.source_id AND r.draft=1)
+       ELSE saved.draft IS NOT 1
        END)
 """
 
@@ -130,7 +138,7 @@ SELECT p.id,p.scope_id FROM json_each(:refs) r CROSS JOIN memory_items p ON p.id
 CROSS JOIN memory_revisions v ON v.item_id=p.id AND v.revision=p.current_revision
 LEFT JOIN topics t ON p.scope_kind='topic' AND t.id=p.scope_id
 JOIN workspaces w ON w.id=CASE p.scope_kind WHEN 'topic' THEN t.workspace_id WHEN 'workspace' THEN p.scope_id END
-WHERE NOT v.deleted AND NOT (:agent AND v.draft)
+WHERE v.deleted=0 AND (:agent=0 OR v.draft=0)
   AND ((p.scope_kind='topic' AND {READABLE}) OR (p.scope_kind='workspace' AND {RECALL_READABLE}))
 """
 
@@ -167,12 +175,13 @@ LEFT JOIN topics t ON d.scope_kind='topic' AND t.id=d.scope_id
 JOIN workspaces w ON w.id=CASE d.scope_kind WHEN 'topic' THEN t.workspace_id ELSE d.scope_id END
 LEFT JOIN messages m ON d.source='message' AND m.id=d.source_id AND m.topic_id=t.id
 {LATEST_EDIT}
+{NOTEBOOK_JOIN}
 """
-TAG_RESOURCE_MATCH = SEARCH_COLUMNS + TAG_RESOURCE_FROM + """
+TAG_RESOURCE_MATCH = NOTEBOOK_COLUMNS + TAG_RESOURCE_FROM + """
 CROSS JOIN search_fts ON search_fts.rowid=d.id WHERE search_fts MATCH :expression
 """
 TAG_RESOURCE_ONLY = f"""
-SELECT {SEARCH_FIELDS},
+SELECT {SEARCH_FIELDS},{NOTEBOOK_FIELDS},
        CASE WHEN d.source!='page' OR instr(d.words,'<!-- theseus-card: ')=0
             THEN substr(d.words,1,{MAX_EXCERPT_CHARACTERS}) END AS marked
 {TAG_RESOURCE_FROM}
@@ -297,7 +306,6 @@ class SearchResults:
         self.db, self.actor = db, actor
         self.roots = StackRoots(db, actor)
         self.acts = {}
-        self.pages = {}
 
     def _acts(self, identity):
         if identity not in self.acts:
@@ -345,23 +353,18 @@ class SearchResults:
 
     def _page(self, row):
         identity = row['source_id']
-        if identity not in self.pages:
-            self.pages[identity] = self.db.execute(
-                'SELECT r.title,r.author_id,r.revision,r.deleted FROM memory_items p JOIN memory_revisions r '
-                'ON r.item_id=p.id AND r.revision=p.current_revision WHERE p.id=?', (identity,)).fetchone()
-        page = self.pages[identity]
-        if page is None or page['deleted']:
+        if row['page_revision'] is None or row['page_deleted']:
             return None
         location = {row['scope_kind']: row['scope_id'], 'page': identity}
         field = 'title' if row['field'] == 'draft_title' else row['field']
-        match = {'field': field, 'page_id': identity, 'revision': page['revision']}
+        match = {'field': field, 'page_id': identity, 'revision': row['page_revision']}
         if row['kind'] == 'file':
             found = self.db.execute('SELECT name FROM media_intents WHERE id=?', (row['ref'],)).fetchone()
             if found is None:
                 return None
             match['media_id'] = row['ref']
-            return 'file', row['ref'], found['name'], page['author_id'], None, False, match, location
-        return 'page', identity, page['title'], page['author_id'], None, False, match, location
+            return 'file', row['ref'], found['name'], row['page_author'], None, False, match, location
+        return 'page', identity, row['page_title'], row['page_author'], None, False, match, location
 
     def read(self, row, *, tagged_file=False):
         source, key, scope = (row[name] for name in ('source', 'source_id', 'scope_id'))
