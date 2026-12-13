@@ -30,8 +30,9 @@ Posts are not rules; only that page is.
   in this outcome. If your role record lacks Build, ask Build Master to resolve
   your role before taking work. A verified ship can offer a turn for the queue.
   Read the current order, take the first eligible item with `--take-next` and
-  your bound actor ID as `lane` in the clock file, then post your estimate in
-  the item's topic before implementation.
+  your bound actor ID as `lane` in the clock file. Set `"source": null` and
+  omit `--topic` to let Core start the Build topic with the claim. Post your
+  estimate there before implementation.
 - Work in your own clone. Use the verified Live release, the exact approved
   predecessor take-next reports, or the approved predecessor named in
   Build Master's assignment. Record that base commit. If the item view

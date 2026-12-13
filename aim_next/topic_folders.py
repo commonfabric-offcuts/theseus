@@ -66,6 +66,22 @@ class TopicFolders:
                               (workspace_id, _json(parents), limit - len(folders) + 1)).fetchall()
         return {"folders": folders, "folders_truncated": False}
 
+    def _view_folder_topic_count(self, db, actor, args):
+        workspace = self._workspace(db, actor, args.get("workspace_id"))["id"]
+        folder = self._folder(db, workspace, args.get("folder_id"))
+        folder_limit, placement_limit = LIMITS["folder_tree_rows"], 10000
+        folders, entries, topics = db.execute(
+            "WITH RECURSIVE subtree(id) AS ("
+            " SELECT ? UNION ALL SELECT f.id FROM subtree s CROSS JOIN topic_folders f"
+            " ON f.workspace_id=? AND f.parent_id=s.id LIMIT ?"
+            "), placements AS ("
+            " SELECT e.topic_id FROM subtree s CROSS JOIN folder_entries e ON e.folder_id=s.id LIMIT ?"
+            ") SELECT (SELECT count(*) FROM subtree),count(*),count(DISTINCT topic_id) FROM placements",
+            (folder["id"], workspace, folder_limit + 1, placement_limit + 1)).fetchone()
+        return {"instance_id": self.instance_id, "workspace_id": workspace, "folder_id": folder["id"],
+                "revision": folder["revision"], "topic_count": topics
+                if folders <= folder_limit and entries <= placement_limit else None}
+
     def _add_topic_placements(self, db, workspace_id, items):
         placements = {item["id"]: {"home": None, "aliases": []} for item in items}
         if not placements:
