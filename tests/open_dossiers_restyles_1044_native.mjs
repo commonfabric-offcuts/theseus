@@ -42,10 +42,10 @@ try {
   await currentCard.waitFor();
   const currentId = await currentCard.getAttribute('data-id');
   const focused = feed.locator(`.message-card[data-id="${currentId}"]`);
-  const beforeReply = await focused.evaluate(card => {
-    card.focus({ preventScroll: true, focusVisible: true });
-    return card.getBoundingClientRect().top;
-  });
+  await focused.evaluate(card => card.focus({ preventScroll: true, focusVisible: true }));
+  // An unused key tells the feed to hold its keyboard-focused card.
+  await page.keyboard.press('q');
+  const beforeReply = await focused.evaluate(card => card.getBoundingClientRect().top);
   assert.equal(await focused.evaluate(card => document.activeElement === card), true);
   const reply = await post('A Live reply after the switch', {
     reply_to: currentId, reply_without_quote: 'A second observation for this field note.',
@@ -70,6 +70,17 @@ try {
   await oneStop();
 
   await port.evaluate(el => { el.style.overflowAnchor = 'none'; });
+  // The reader can be looking at the top row even before the first scroll.
+  const firstId = await rows.first().getAttribute('data-open-dossier');
+  const first = port.locator(`button[data-open-dossier="${firstId}"]`);
+  const firstTop = await first.evaluate(node => node.getBoundingClientRect().top);
+  assert.equal(await port.evaluate(node => node.scrollTop), 0);
+  const arrivedAtTop = await post('New field note while the Dock is at its top');
+  await port.locator(`button[data-open-dossier="${arrivedAtTop}"]`).waitFor({ state: 'attached' });
+  const heldTop = await first.evaluate(node => node.getBoundingClientRect().top);
+  evidence.atTop = { before: firstTop, after: heldTop };
+  assert.ok(Math.abs(heldTop - firstTop) <= 1, JSON.stringify(evidence.atTop));
+
   const bounds = await port.boundingBox();
   assert.ok(bounds && bounds.height > 200);
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 160);

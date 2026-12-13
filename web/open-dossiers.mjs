@@ -18,13 +18,6 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
-const scrolledRailPorts = new WeakMap();
-
-function watchRailScroll(port) {
-  if (!port || scrolledRailPorts.has(port)) return;
-  scrolledRailPorts.set(port, false);
-  port.addEventListener('scroll', () => scrolledRailPorts.set(port, port.scrollTop !== 0), { passive: true });
-}
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
@@ -293,10 +286,7 @@ export class OpenDossiers {
     this.rail?.hideQuiet?.remove();
     const view = this.list(true);
     view.below = this.watchRowsBelow(view, part.disclosure, true);
-    const port = part.details.closest('#things');
-    watchRailScroll(view.box);
-    watchRailScroll(port);
-    this.rail = { part, visible, list: view, port };
+    this.rail = { part, visible, list: view };
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
@@ -641,7 +631,13 @@ export class OpenDossiers {
     page.error = null;
     page.dirty = false;
     page.busy = true;
-    this.paint();
+    // Only the loading note or pager can change until the read comes back.
+    // A repaint with no visible change would take and immediately restore
+    // fresh scroll anchors just to draw the same rows again.
+    const { words, hideMore, moreWords } = this.listStatus(page);
+    const changes = [this.popList, this.rail?.list].some(view => view && this.pageFor(view.list) === page &&
+      (view.words !== words || view.more.hidden !== hideMore || (!hideMore && view.more.textContent !== moreWords)));
+    if (changes) this.paint();
     try {
       let answer;
       do {
@@ -1044,15 +1040,13 @@ export class OpenDossiers {
   }
 
   holdScroll({ includeRail = true } = {}) {
-    const list = this.rail?.list.box, rail = this.rail?.port;
-    const holdList = includeRail && scrolledRailPorts.get(list);
-    const holdRail = includeRail && scrolledRailPorts.get(rail);
-    const visible = (holdList || holdRail) && this.rail.visible();
+    const list = includeRail && this.rail?.visible() ? this.rail.list.box : null;
+    const rail = list?.closest('#things');
     const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
-    const rows = holdScroll(visible && holdList ? list : null, ROW, rail);
+    const rows = holdScroll(list, ROW, rail);
     // Keep the list's frame in the outer rail. An inner scroll clamp
     // changes the row's position inside that frame, not the rail's layout.
-    const right = holdScroll(visible && holdRail ? rail : null, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
+    const right = holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
       .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`);
     const ports = [popup, rows, right].filter(Boolean);
     return {
@@ -1160,18 +1154,24 @@ export class OpenDossiers {
       restoreFocus.focus({ preventScroll: true, ...(ring && { focusVisible: true }) });
     if (lostFocus && view.box.isConnected && this.doc.activeElement === this.doc.body)
       (list.querySelector(ROW) ?? this.rail?.part.disclosure)?.focus({ preventScroll: true });
+    const { words, hideMore, moreWords } = this.listStatus(page);
+    if (view.words !== words) { view.words = words; showLine(note, words); }
+    if (more.hidden !== hideMore) more.hidden = hideMore;
+    if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
+    view.below?.schedule();
+  }
+
+  listStatus(page) {
+    const count = page.tag ? page.listCount : this.count;
     const remaining = unloadedCount(page);
     const loadingMore = Boolean(page.moreRequest) && !page.error;
     const loadingFirst = !page.items.size && count !== 0 && (page.busy || count === undefined);
     const empty = page.tag ? noTagMatches(page.tag) : 'No dossiers in the Dock.';
     const words = page.error ? 'Could not load the Dock.' : loadingMore ? `Loading ${remaining} more…` :
       loadingFirst ? 'Loading the Dock…' : !page.items.size && count === 0 ? empty : '';
-    if (view.words !== words) { view.words = words; showLine(note, words); }
     const hideMore = loadingMore || !page.error && page.cursor === null;
-    if (more.hidden !== hideMore) more.hidden = hideMore;
     const moreWords = page.error ? 'Try again' : `Show ${remaining} more`;
-    if (!more.hidden && more.textContent !== moreWords) more.textContent = moreWords;
-    view.below?.schedule();
+    return { words, hideMore, moreWords };
   }
 
   makeRow(id, rail) {
