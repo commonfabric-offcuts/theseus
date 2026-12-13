@@ -74,7 +74,8 @@ affected folder or placement changed, the original slot has other occupants,
 or the tree can no longer fit the restored folder, Core refuses the entire Undo with `REVISION_CONFLICT`.
 Undo returns the resulting `folder`, `workspace_id` and `undo_of`.
 Retrying with the same request ID replays the receipt. The folder menu offers
-Undo for six seconds after renaming or deleting.
+Undo for six seconds after renaming or deleting. After deletion the toast
+counts any home topics and child folders that moved up.
 
 ### Move a folder
 

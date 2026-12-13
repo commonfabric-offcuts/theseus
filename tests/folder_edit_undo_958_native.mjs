@@ -21,7 +21,7 @@ let browser, page;
 
 try {
   const { actor, origin } = await control({ method: 'ready' });
-  (await control({ method: 'navigation_topics', topics: ids.map(id => ({ id, title: id })) })).forEach(committed);
+  (await control({ method: 'navigation_topics', topics: [...ids, 'one-only'].map(id => ({ id, title: id })) })).forEach(committed);
   const folderCommand = (kind, args, operation_id) => control({ method: 'folder', kind, args,
     target: { workspace_id: 'w1' }, operation_id }).then(committed);
   const make = async (name, operation, args = {}) => (await folderCommand('folder.create', { name, ...args }, operation)).folder.id;
@@ -32,6 +32,10 @@ try {
   ];
   const sibling = await make('Later sibling', 'undo958-sibling');
   await folderCommand('folder.place', { mode: 'alias', dest: root, topic_ids: [ids[3]] }, 'undo958-alias');
+  const onlyFolders = await make('Only folders', 'undo958-only-folders');
+  await make('Only child', 'undo958-only-child', { parent_id: onlyFolders });
+  const onlyTopics = await make('Only topics', 'undo958-only-topics', { topic_ids: ['one-only'] });
+  const empty = await make('Empty', 'undo958-empty');
   const order = await control({ method: 'order_as', workspace_id: 'w1',
     ids: [ids[2], ids[0], ids[3], ids[1]], operation_id: 'undo958-order' });
   const view = args => control({ method: 'agent_view', actor, name: 'workspace_topics',
@@ -136,7 +140,7 @@ try {
     const removed = await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Delete folder/ })));
     await folder(root).waitFor({ state: 'detached' });
     for (const id of ids.slice(0, 3)) await rootTopic(id).waitFor();
-    await checkToast(`Deleted folder “${shortName}”: 3 topics moved up`, 'delete');
+    await checkToast(`Deleted folder “${shortName}”: 3 topics and 2 folders moved up`, 'delete');
     await rootTopic(ids[1]).focus();
     const restored = await run('folder.edit_undo', () => click(undo));
     assert.equal(restored.undo_of, removed.undo.operation_id);
@@ -151,6 +155,19 @@ try {
     assert.deepEqual(after.order, order);
     await page.screenshot({ path: `${out}/${label}-restored.png` });
     if (!phone) {
+      for (const [id, words] of [
+        [onlyFolders, 'Deleted folder “Only folders”: 1 folder moved up'],
+        [onlyTopics, 'Deleted folder “Only topics”: 1 topic moved up'],
+        [empty, 'Deleted folder “Empty”']
+      ]) {
+        await openMenu(folder(id).locator(':scope > .ol-folder-name'));
+        await run('folder.delete', () => click(menu.getByRole('menuitem', { name: /^Delete folder/ })));
+        await folder(id).waitFor({ state: 'detached' });
+        assert.equal(await toast.getByRole('status').textContent(), words);
+        await run('folder.edit_undo', () => click(undo));
+        await folder(id).waitFor();
+      }
+
       const siblingHeading = folder(sibling).locator(':scope > .ol-folder-name');
       await rename('Recent sibling', siblingHeading);
       await toast.getByText('Renamed “Later sibling” to “Recent sibling”', { exact: true }).waitFor();

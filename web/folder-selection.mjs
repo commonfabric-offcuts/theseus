@@ -396,7 +396,13 @@ export class FolderSelection {
       return;
     }
     if (mode === 'delete') {
-      const words = `Deleted folder “${shortNoticeTitle(result.folder_name)}”: ${topicWords(result.topics_moved)} moved up`;
+      const { folder_name, topics_moved, children_moved } = result;
+      const lifted = [
+        topics_moved && topicWords(topics_moved),
+        children_moved && `${children_moved} ${children_moved === 1 ? 'folder' : 'folders'}`
+      ].filter(Boolean).join(' and ');
+      const deleted = `Deleted folder “${shortNoticeTitle(folder_name)}”`;
+      const words = lifted ? `${deleted}: ${lifted} moved up` : deleted;
       this.offerUndo(words, () => this.undo({ outcome, operationId: result.undo.operation_id, edit: true }));
       await this.outline.reloadTopicPlacements(outcome);
       if (sameRun && handles === this.outline.handles && this.doc.activeElement === this.doc.body) {
