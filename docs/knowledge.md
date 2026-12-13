@@ -220,8 +220,10 @@ without a page. A proposal's relation to the Wiki is stored separately
 from page membership.
 
 Each Record batch commits in one transaction. Record 50 as two batches of
-25. A one-value field can take one selection per batch. Recording replaces
-its prior current fact with History, and Undo restores the displaced value
+25. Record and Undo read their batches together and check the Wiki's outcome
+access once. Record also reuses each page membership and field cardinality
+check within the batch. A one-value field can take one selection per batch.
+Recording replaces its prior current fact with History, and Undo restores the displaced value
 as well as returning the recorded facts to Proposed. Undo checks every
 affected revision before making a change. Dismiss and Keep use
 `expected.fact_revision`. Dismiss moves the fact to Set aside with its

@@ -33,6 +33,14 @@ SET_ASIDE_FROM = """
     WHERE search_fts MATCH :expression AND d.source='knowledge_set_aside'
       AND f.workspace_id=:workspace AND f.state=:state AND
 """ + PROPOSAL_LINK + PROPOSAL_PAGE_ACCESS
+BATCH_FACTS = """
+    SELECT f.id,f.workspace_id,f.topic_id,f.revision,f.state,f.about,f.field,
+           link.fact_id IS NOT NULL AS in_wiki
+    FROM knowledge_facts f
+    LEFT JOIN knowledge_links link ON link.fact_id=f.id AND link.rel='proposed_for'
+        AND link.target_kind='wiki' AND link.target_id=:wiki
+    WHERE f.id IN (SELECT value FROM json_each(:ids))
+"""
 
 
 class WikiProposals:
@@ -49,7 +57,7 @@ class WikiProposals:
         return wiki
 
     def _proposal_page(self, db, actor, wiki, page_id):
-        page = self._wiki_page(db, actor, page_id)
+        page = self._wiki_page(db, actor, page_id, checked_workspace=wiki["workspace_id"])
         if (page["workspace_id"] != wiki["workspace_id"] or page["state"] != "current"
                 or not db.execute("SELECT 1 FROM knowledge_wiki_pages WHERE wiki_id=? AND page_id=?",
                                   (wiki["id"], page["id"])).fetchone()):
@@ -133,22 +141,49 @@ class WikiProposals:
             raise Refusal("FORBIDDEN", "No permission for this proposal")
         return fact
 
+    @staticmethod
+    def _proposal_batch_facts(db, wiki, targets):
+        # Look up IDs together but validate each target in the caller's order.
+        ids = [target["fact_id"] for target in targets
+               if isinstance(target, dict) and isinstance(target.get("fact_id"), str)]
+        return {row["id"]: row for row in db.execute(BATCH_FACTS, {"wiki": wiki["id"], "ids": _json(ids)})}
+
+    def _checked_batch_fact(self, db, actor, wiki, facts, fact_id, *, proposed=True):
+        fact = facts.get(_identifier(fact_id, "fact_id"))
+        if fact is None:
+            raise Refusal("FORBIDDEN", "No permission for this workspace")
+        if fact["workspace_id"] != wiki["workspace_id"]:
+            # Keep the membership refusal for a workspace the actor cannot read.
+            self._workspace(db, actor, fact["workspace_id"])
+            raise Refusal("FORBIDDEN", "No permission for this proposal")
+        if proposed and not fact["in_wiki"]:
+            raise Refusal("FORBIDDEN", "No permission for this proposal")
+        return fact
+
     def _proposed_selection(self, db, actor, wiki, selection):
         if not isinstance(selection, list) or not 1 <= len(selection) <= RECORD_LIMIT:
             raise Refusal("INVALID_ARGUMENT", "Record between 1 and 25 proposals in one batch")
+        facts = self._proposal_batch_facts(db, wiki, selection)
+        pages, fields = {}, {}
         plans, used, single_fields = [], set(), set()
         for target in selection:
             if not isinstance(target, dict) or set(target) != {"fact_id", "fact_revision"}:
                 raise Refusal("INVALID_ARGUMENT", "Give each proposal ID and revision")
-            fact = self._proposal_fact(db, actor, wiki, target["fact_id"])
+            fact = self._checked_batch_fact(db, actor, wiki, facts, target["fact_id"])
             _revision(target, "fact_revision", fact["revision"])
             if fact["id"] in used or fact["state"] != "proposed":
                 raise Refusal("FACT_STATE", "Select each current proposal once")
             used.add(fact["id"])
             field, single = fact["field"], False
             if fact["about"] is not None:
-                page = self._proposal_page(db, actor, wiki, fact["about"])
-                field, cardinality = self._wiki_field(db, page["topic_id"], field, None)
+                page_id = fact["about"]
+                if page_id not in pages:
+                    pages[page_id] = self._proposal_page(db, actor, wiki, page_id)
+                page = pages[page_id]
+                key = page["topic_id"], name_key(field)
+                if key not in fields:
+                    fields[key] = self._wiki_field(db, page["topic_id"], field, None)
+                field, cardinality = fields[key]
                 single = cardinality == "one"
                 slot = page["id"], field
                 if single and slot in single_fields:
@@ -195,10 +230,11 @@ class WikiProposals:
         forward = receipt.get("result") or {}
         if receipt.get("status") != "committed" or forward.get("wiki_id") != wiki["id"]:
             raise Refusal("FORBIDDEN", "No committed Record batch of yours in this Wiki")
+        facts = self._proposal_batch_facts(db, wiki, forward["facts"] + forward["displaced"])
         now = _now_ms()
         affected, topics = [], set()
         for recorded in forward["facts"]:
-            fact = self._proposal_fact(db, actor, wiki, recorded["fact_id"])
+            fact = self._checked_batch_fact(db, actor, wiki, facts, recorded["fact_id"])
             _revision(recorded, "fact_revision", fact["revision"])
             db.execute("UPDATE knowledge_facts SET state='proposed',field=?,revision=revision+1 WHERE id=?",
                        (recorded["field_before"], fact["id"]))
@@ -208,7 +244,7 @@ class WikiProposals:
             ))
             topics.add(fact["topic_id"])
         for displaced in forward["displaced"]:
-            fact = self._knowledge_fact(db, actor, displaced["fact_id"])
+            fact = self._checked_batch_fact(db, actor, wiki, facts, displaced["fact_id"], proposed=False)
             _revision(displaced, "fact_revision", fact["revision"])
             db.execute("UPDATE knowledge_facts SET state='current',superseded_by=NULL,revision=revision+1 WHERE id=?",
                        (fact["id"],))

@@ -54,12 +54,13 @@ def page_cursor(view, cursor):
 
 
 class WikiPages:
-    def _wiki_page(self, db, actor, page_id):
+    def _wiki_page(self, db, actor, page_id, *, checked_workspace=None):
         page = db.execute("SELECT " + PAGE_COLUMNS + " FROM knowledge_pages WHERE id=?",
                           (_identifier(page_id, "page_id"),)).fetchone()
         if page is None:
             raise Refusal("FORBIDDEN", "No permission for this workspace")
-        self._workspace(db, actor, page["workspace_id"])
+        if page["workspace_id"] != checked_workspace:
+            self._workspace(db, actor, page["workspace_id"])
         return page
 
     def _wiki_page_change(self, db, workspace_id, page_id):
