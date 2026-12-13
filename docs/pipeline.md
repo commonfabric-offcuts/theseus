@@ -480,7 +480,8 @@ A piece sent back to the lane for Build takes priority over the queue.
 ### Design approval on a new source
 
 A public source verdict from an independent Preview holder gives the piece's
-item numbers, full reviewed head and base. Use
+item numbers, full reviewed head and base. The piece's Build lane history
+determines which builders are excluded. Use
 `Design approved: 123 at HEAD from BASE.` or `Design hold: 123 at HEAD from BASE.`
 in the piece topic. A newer Hold takes precedence. An older `Approved:`
 verdict without a base can use an unambiguous base already frozen for that

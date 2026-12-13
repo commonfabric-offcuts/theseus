@@ -44,8 +44,9 @@ def design_source(store, db, piece, workspace_id, writer):
                        "WHERE piece_id=? ORDER BY seq LIMIT 1", (piece["id"],)).fetchone()
     if start is None or not members:
         return None
-    lane = store._clock_state(db, piece["id"])["lane"]
-    excluded = {start["entered_by"], start["writer_id"], lane, writer}
+    clock = store._clock_state(db, piece["id"])
+    excluded = {start["entered_by"], start["writer_id"], clock["lane"], writer}
+    excluded.update(binding["lane"] for binding in clock["lanes"])
     messages = []
     for reviewer in role_holders(db, workspace_id, "preview"):
         if reviewer in excluded:

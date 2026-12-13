@@ -145,6 +145,27 @@ class DesignApproval991(Binder987):
         self.check(self.base, head, reject='DESIGN_REVIEW_NEEDED')
         self.assertIsNone(self.shown(self.item_piece)['freeze'])
 
+    def test_previous_builder_cannot_approve_after_lane_handoff(self):
+        assignment = self.post('Record the Build lane for this fixture.', topic=self.topic)
+        source = {'kind': 'message', 'id': assignment, 'revision': 1}
+
+        def bind(lane, revision):
+            event = {'kind': 'lane', 'lane': lane, 'work_class': 'core', 'source': source}
+            self.committed(self.command('pipeline.clock_record', event, {'piece_id': self.item_piece},
+                                        {'clock_revision': revision}, actor='owner'))
+
+        bind('agent-b', 0)
+        self.verdict()
+        self.assertIsNone(self.current_source())
+
+        bind('agent-a', 1)
+        self.assertIsNone(self.current_source())
+        self.change('tests/test_local.py', 'assert True\n')
+        head = self.commit()
+        self.assertEqual(self.check(self.base, head, check_only=True)['design_approval']['status'], 'review_needed')
+        self.check(self.base, head)
+        self.assertIsNone(self.frozen_approval())
+
     def test_late_design_receipt_does_not_refreeze_or_reopen_audit(self):
         self.change('tests/test_local.py', 'assert True\n')
         head = self.commit()
