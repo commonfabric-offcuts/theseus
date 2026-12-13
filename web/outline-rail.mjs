@@ -1296,7 +1296,7 @@ export class OutlineRail {
     const cards = this.cardRail?.pages.workspaceId === outcome.id ? this.cardRail : null;
     const rails = [outcome.rail, cards, ...Array.from(outcome.folders.rows.values(), row => row.rail)];
     if (receipt?.workspace_id === outcome.id) for (const rail of rails) {
-      if (!rail || !rail.pages.folderId && rail.pages.outlineScope !== 'root') continue;
+      if (!rail || !rail.pages.folderId && (!rail.rootScope || rail.pages.outlineScope === 'flat')) continue;
       const scope = rail.pages.folderId;
       rail.removePlacements(receipt.changes.filter(change => leavesPlacement(change, receipt.dest, scope))
         .map(change => change.topic_id));
