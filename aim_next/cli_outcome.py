@@ -59,6 +59,9 @@ def register(verb):
     edit.add_argument("--size", choices=("small", "medium", "large", "none"))
     edit.add_argument("--group")
     edit.add_argument("--needs", type=_numbers)
+    slices = edit.add_mutually_exclusive_group()
+    slices.add_argument("--bundle-slices", type=_numbers)
+    slices.add_argument("--track-slices", type=_numbers)
     edit.add_argument("--work-kind", choices=("code", "hands-on"))
     edit.add_argument("--words", dest="file")
     on = verb("pipeline-on")
@@ -258,12 +261,16 @@ class PipelineVerbs:
             args["candidate_group"] = options.group
         if options.needs is not None:
             args["needs"] = options.needs
+        if options.bundle_slices is not None:
+            args["slices"] = {"mode": "bundle", "children": options.bundle_slices}
+        if options.track_slices is not None:
+            args["slices"] = {"mode": "tracking", "children": options.track_slices}
         if options.file is not None:
             args["description"] = self.page_words()
         if options.work_kind is not None:
             args["hands_on"] = options.work_kind == "hands-on"
         if not args:
-            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --work-kind or --words to edit this item")
+            self.refuse("INVALID_ARGUMENT", "Give --title, --size, --group, --needs, --bundle-slices, --track-slices, --work-kind or --words to edit this item")
         target = {"workspace_id": options.outcome, "number": options.number}
         item = self.view("pipeline_item", target)["item"]
         self.command("pipeline.item_edit", target, args, {"item_revision": item["version"]})

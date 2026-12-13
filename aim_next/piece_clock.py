@@ -459,7 +459,7 @@ class PieceClock:
         if occupied is not None:
             raise Refusal("LANE_BUSY", f"{lane} is already bound to Build piece {occupied['id']}")
         pipeline = self._pipeline_on(db, workspace["id"])
-        releases = self._shipped_numbers(db) if pipeline["ships_in_releases"] else {}
+        releases = self._item_completions(db, pipeline)
         item, skipped = self._next_startable(db, pipeline, releases)
         if item is None:
             raise Refusal("NO_STARTABLE_ITEM", "No item in Next can start yet")

@@ -467,6 +467,17 @@ unfinished prerequisites. The earlier items retain their places in Next,
 and landing uses its existing ordering rules. Work in Review or landing
 leaves the lane free to take the next item.
 
+For a release pipeline, the owner or coordinator records explicit slice links with
+`item-edit OUTCOME PARENT --bundle-slices N,M` or `--track-slices N,M`. Each
+child belongs to the same pipeline, and the links cannot form a cycle. An
+umbrella's release satisfies needs for its bundled slices. Those slices keep
+their own release history. A tracking item is a board entry for its slices
+and cannot start Build. It moves into Completed tracking items once all its
+slices are satisfied, including slices covered by a released bundle. A
+tracking item's completion satisfies needs for it, and the item shows the
+release that completed the last slice. The actual release's item list stays
+the same. Existing releases also count when the links are recorded.
+
 Recording the exact freeze also frees the bound lane while the frozen piece
 waits to enter Review. Once the builder's current turn ends, the runner can
 offer that hosted seat a turn if the lane is still free and Next has an
