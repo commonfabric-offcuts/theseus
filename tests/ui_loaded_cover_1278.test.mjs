@@ -124,7 +124,7 @@ test('1278 actual retirement and arrangement retain the protected dossier sectio
   const f = fixture(); f.offscreen(); f.button.focus(); f.pressure();
   assert.equal(f.views.messages.has('m2'), false, 'unprotected neighboring card is actually retired');
   const env = { ...f.env, windowEvictions: new Set([...f.entries.keys()].filter(id => !f.views.messages.has(id))),
-    newAbove: new Set(), coldArrivals: null, openedIds: new Set(), cardReplies: null, cardScroll: null,
+    newAbove: new Set(), arrivalsForFeed: null, coldReplyIds: new Set(), coldArrivals: null, openedIds: new Set(), cardReplies: null, cardScroll: null,
     messageChanges: null, questionStates: null, visitNew: null, stackFeed: null,
     dropCardDocuments() {}, dropCardImages() {}, cardIn: entry => entry, forgetReadEntry() {}, forgetStackMessages };
   new Function(...Object.keys(env), app.slice(app.indexOf('function releaseWindowReferences('), app.indexOf('async function readWindowGap(')) + '\nreleaseWindowReferences();')(...Object.values(env));
