@@ -102,7 +102,7 @@ try {
       await page.goto(facts.origin + '/?topic=' + destination);
       await page.locator('body[data-ready=true]').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-look'), look);
-      assert.equal(await page.locator('html').getAttribute('data-agent-colors'), vivid ? 'vivid' : 'quiet');
+      assert.equal(await page.locator('html').getAttribute('data-agent-colors'), vivid ? 'vivid' : null);
     };
     const notice = page.locator('.kept-dossier-toast').filter({ hasText: 'Marked done' });
     const undo = notice.getByRole('button', { name: /Undo/ });
@@ -153,6 +153,7 @@ try {
           const values = [luminance(color), luminance(backgroundColor)];
           return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
         });
+        const contrast = await contrastOf();
         assert.ok(contrast >= 4.5, `Filled Mark done option has contrast ${contrast.toFixed(2)} in ${look}`);
         if (vivid) {
           await mark.hover();
