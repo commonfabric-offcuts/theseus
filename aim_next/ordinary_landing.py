@@ -8,12 +8,14 @@ from heapq import merge
 from pathlib import PurePosixPath
 
 from .agent_roles import audit_holders, role_holders
-from .contract import Refusal, _json
+from .contract import Refusal, StoreError, _json
 from .delivery import _now_ms
 from .health import HEALTH_ACTOR
 from .judgment import SHA
-from .message_edit import current_words
+from .message_edit import current_words, is_held
+from .queue_wake import _record
 from .release_options import current_merge_gate, group_status, read_plan, source_snapshot
+from .removal import value as removal_value
 
 
 VERDICT = re.compile(
@@ -23,8 +25,26 @@ VERDICT = re.compile(
 OFFER_KEY = "ordinary_landing_offer.v1:"
 
 
-def independent_auditors(holders, freezer, recipient):
-    return [actor for actor in holders if actor not in (freezer, recipient)]
+REVIEW_DEPARTURE_KEY = "audit_review_departure.v1:"
+
+
+def piece_build_lanes(clock_state):
+    lanes = set()
+    if clock_state.get("lane"):
+        lanes.add(clock_state["lane"])
+    for entry in clock_state.get("lanes", ()):
+        if entry.get("lane"):
+            lanes.add(entry["lane"])
+    return lanes
+
+
+def independent_auditors(holders, freezer, recipient, lane=None):
+    excluded = {freezer, recipient}
+    if isinstance(lane, str):
+        excluded.add(lane)
+    elif lane is not None:
+        excluded.update(lane)
+    return [actor for actor in holders if actor not in excluded]
 
 
 def audit_decision(body):
@@ -143,7 +163,8 @@ def _ordinary_member_state(store, db, workspace, piece, freeze, reading, members
     recipient, holders = routes[workspace_id]
     if not recipient:
         return None
-    authors = independent_auditors(holders, freeze["by"], recipient)
+    authors = independent_auditors(holders, freeze["by"], recipient,
+                                   lane=piece_build_lanes(store._clock_state(db, piece["id"])))
     verdict, audit = _audit_verdict(db, piece, members, freeze, carry, authors,
                                     observation["approval"]) or (None, None)
     if verdict == "hold":
@@ -322,3 +343,129 @@ def tell_offer(store, db, actor, topic, offer, argv):
     message_id = result["message_id"]
     db.execute("INSERT INTO metadata(key,value) VALUES (?,?)", (offer["key"], message_id))
     return {"message_id": message_id, "changed": True}, affected
+
+
+def review_verdict_advance(store, db, actor, topic, message_id, now_ms):
+    """Advance an active Review piece when an independent auditor posts a matching verdict."""
+    db.execute("SAVEPOINT review_verdict_advance")
+    try:
+        return _review_verdict_advance(store, db, actor, topic, message_id, now_ms)
+    except (Refusal, StoreError):
+        db.execute("ROLLBACK TO review_verdict_advance")
+        return None
+    finally:
+        db.execute("RELEASE review_verdict_advance")
+
+
+def _review_verdict_advance(store, db, actor, topic, message_id, now_ms):
+    message = db.execute("SELECT id,seq,topic_id,author_id,sent_ms,private_to FROM messages WHERE id=?",
+                         (message_id,)).fetchone()
+    if (message is None or message["private_to"] is not None or message["author_id"] != actor
+            or is_held(db, message_id, now_ms) or removal_value(db, message_id) is not None):
+        return None
+    body, _, _ = current_words(db, message_id, plain=True)
+    decision = audit_decision(body)
+    if decision is None:
+        return None
+    _, head, round_number, numbers = decision
+    workspace_id = topic["workspace_id"]
+    pipeline = store._pipeline_row(db, workspace_id)
+    if pipeline is None or not pipeline["enabled"] or store._closed(db, workspace_id) is not None:
+        return None
+    piece = db.execute(
+        "SELECT p.*,e.seq AS entry_seq,e.stage_id,e.round,e.size,e.entered_ms "
+        "FROM pipeline_pieces p JOIN pipeline_stage_entries e INDEXED BY open_entries ON e.piece_id=p.id "
+        "WHERE p.topic_id=? AND p.workspace_id=? AND p.kind='piece' AND e.left_ms IS NULL LIMIT 1",
+        (topic["id"], workspace_id)).fetchone()
+    if piece is None or piece["stage_id"] != "review" or round_number != piece["round"]:
+        return None
+    freeze = store._piece_freeze(db, piece["id"])
+    if freeze is None or message["sent_ms"] is None or message["sent_ms"] < freeze["at_ms"]:
+        return None
+    after_seq = 0
+    historical_departure = None
+    previous_review = db.execute(
+        "SELECT seq,left_ms FROM pipeline_stage_entries WHERE piece_id=? AND stage_id='review' "
+        "AND left_ms IS NOT NULL ORDER BY seq DESC LIMIT 1",
+        (piece["id"],)).fetchone()
+    if previous_review is not None:
+        departure = _record(db, REVIEW_DEPARTURE_KEY + piece["id"])
+        if departure is not None and departure.get("entry") == previous_review["seq"]:
+            after_seq = departure["last_message_seq"]
+        else:
+            historical_departure = previous_review["left_ms"]
+    if message["seq"] <= after_seq or (historical_departure is not None and message["sent_ms"] <= historical_departure):
+        return None
+    from .piece_landing_path import _reading
+    allowed_heads = {freeze["head_commit"]}
+    if not freeze["judged"]:
+        reading = _reading(db, piece["id"])
+        if (reading is not None and reading.get("path") == "ordinary"
+                and (reading.get("observation") or {}).get("freeze_revision") == freeze["piece_revision"]
+                and reading.get("candidate_commit") == freeze["head_commit"]):
+            carry = reading.get("carry_commit")
+            if isinstance(carry, str) and SHA.fullmatch(carry) is not None:
+                allowed_heads.add(carry)
+    if head not in allowed_heads:
+        return None
+    members = store._members(db, piece["id"])
+    member_set = set(members)
+    if not members or not numbers <= member_set:
+        return None
+    workspace = db.execute("SELECT * FROM workspaces WHERE id=?", (workspace_id,)).fetchone()
+    holders = audit_holders(db, workspace_id)
+    build_recipient = _build_actor(db, workspace)
+    clock_state = store._clock_state(db, piece["id"])
+    lane = clock_state["lane"]
+    independent = independent_auditors(holders, freeze["by"], build_recipient, lane=piece_build_lanes(clock_state))
+    if actor not in independent:
+        return None
+    try:
+        leaving = store._stage(db, workspace_id, "review", current=False)
+    except Refusal:
+        return None
+    if leaving["gate"].get("owner") or not store._gate_open(db, piece, leaving):
+        return None
+    found = {}
+    for row in audit_messages(db, piece["topic_id"], independent, freeze["at_ms"]):
+        if row["seq"] <= after_seq or (historical_departure is not None and row["sent_ms"] <= historical_departure):
+            continue
+        if is_held(db, row["id"], now_ms) or removal_value(db, row["id"]) is not None:
+            continue
+        words, _, _ = current_words(db, row["id"], plain=True)
+        row_decision = audit_decision(words)
+        if row_decision is None:
+            continue
+        row_status, row_head, row_round, row_numbers = row_decision
+        if row_round != piece["round"] or row_head not in allowed_heads or not row_numbers <= member_set:
+            continue
+        for number in row_numbers:
+            found.setdefault(number, (row_status, row_head))
+        if len(found) == len(member_set):
+            break
+    if any(st == "hold" for st, _ in found.values()):
+        target_stage, outcome = "build", "sent back"
+    elif len(found) == len(member_set) and len({h for _, h in found.values()}) == 1:
+        target_stage, outcome = "wait", "approved"
+    else:
+        return None
+    try:
+        dest = store._stage(db, workspace_id, target_stage)
+    except Refusal:
+        return None
+    if dest["scope"] != "piece" or dest["gate"].get("owner"):
+        return None
+    ms = max(now_ms, freeze["at_ms"], piece["entered_ms"], message["sent_ms"])
+    note = ""
+    if target_stage == "build" and lane is not None and store._build_lane_piece(db, workspace_id, lane) is not None:
+        note = "Returned to Build. This piece takes priority on its lane."
+    entry = dict(piece, seq=piece["entry_seq"], piece_id=piece["id"])
+    store._leave(db, actor, entry, outcome, ms)
+    store._enter(db, actor, piece, dest, 1, piece["size"], ms, note=note)
+    if target_stage == "build":
+        store._clear_piece_handoff(db, workspace_id, piece["id"], lane=lane)
+        store._sync_build_lane_handoff(db, workspace_id, piece["id"], now=ms)
+        store._remember_chart_first_live(db, workspace_id, {"piece_id": piece["id"], "stage_id": "build"})
+    db.execute("UPDATE pipeline_pieces SET version=version+1 WHERE id=?", (piece["id"],))
+    store._bump(db, workspace_id, piece["id"])
+    return {"piece_id": piece["id"], "stage_id": target_stage, "outcome": outcome}

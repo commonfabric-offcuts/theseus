@@ -44,6 +44,7 @@ from .cli_tools import ToolVerbs, register as register_tools
 from .cli_covers import CoverVerbs, register as register_covers
 from .cli_links import LinkVerbs, register as register_links
 from .cli_folders import FolderVerbs, register as register_folders
+from .cli_knowledge import KnowledgeVerbs, register as register_knowledge
 from .cli_current_rule import CurrentRuleVerbs, register as register_current_rule
 
 
@@ -213,13 +214,14 @@ USAGE = ("usage: aim-next (--profile /absolute/profile.json | --broker /absolute
          "| note read ITEM [--revision N] | note link ITEM [--revision N] [--origin URL] [--url-only] | link TARGET [--url-only] "
          "| current-rule OUTCOME [--history JSON] | current-rule-update OUTCOME FILE|- --expected N --notebook-expected N [--operation ID] "
          "| work-context (--outcome OUTCOME | --piece PIECE | --topic TOPIC) "
+         "| know add|search|supersede|retire ... "
          "| pipeline OUTCOME [--section S] | item OUTCOME N | item-edit OUTCOME N [--title T] [--size S] [--group G] [--needs N,M] [--bundle-slices N,M | --track-slices N,M] [--words FILE|-] "
          "| clock PIECE | clock-record PIECE --expected N [--operation ID] FILE|- | predictions OUTCOME --pieces P,Q "
          "| clock-run PIECE --attempt ID --source MESSAGE --source-revision N --argv JSON [--phase test|command] [--timeout SECONDS] "
          "| pipeline-on OUTCOME [--title T] [--unit one,many] [--unsized] [--releases] [--off] "
          "| stages OUTCOME [--set FILE] | add OUTCOME --title T [--size S] [--section S] [--group G] [--from m-…] [--note TEXT] TEXT|- "
          "| add-source OUTCOME N (--from m-… | --page ID | --note TEXT) | move OUTCOME N (--above M | --below M | --to SECTION [--note TEXT] | --undo EVENT) "
-         "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA "
+         "| freeze PIECE --repo ABSOLUTE_REPO --base FULL_SHA --head FULL_SHA [--check-design] "
          "| piece OUTCOME N,M --topic TOPIC --stage S [--take-next --clock FILE] | enter-stage PIECE STAGE [--round N] [--left approved|sent-back|passed|held] "
          "| move-piece PIECE --topic TOPIC --expected N | stage-note PIECE TEXT | combine OUTCOME --release N --pieces P,Q --topic TOPIC [--ask MSG] | finish PIECE "
          "| checks OUTCOME [--readings] [--live COMMIT] | target OUTCOME [--origin NOTE] [--ask m-… | --ask-in TOPIC --ask-wait JSON --no-tldr REASON] TEXT|- | target-settle OUTCOME REVISION accepted|declined "
@@ -534,6 +536,7 @@ def _parser(verbs_out=None):
     register_covers(verb)
     register_links(verb)
     register_folders(verb, Parser)
+    register_knowledge(verb)
     return parser
 
 
@@ -856,7 +859,8 @@ class Failed(Exception):
         self.code, self.recorded = code, recorded
 
 
-class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs, CoverVerbs, LinkVerbs, FolderVerbs):
+class Agent(CurrentRuleVerbs, ClockVerbs, PipelineVerbs, TargetVerbs, ToolVerbs, CoverVerbs, LinkVerbs,
+            FolderVerbs, KnowledgeVerbs):
     """The everyday verbs: each builds its envelopes, saves each request before dispatch."""
 
     def __init__(self, profile, options, stdin, lines):

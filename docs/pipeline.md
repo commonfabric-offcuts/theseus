@@ -488,6 +488,28 @@ lane already received the earlier offer. The wake names the item and its
 title. The take-next command decides which lane takes it.
 A piece sent back to the lane for Build takes priority over the queue.
 
+### Design approval on a new source
+
+A public source verdict from an independent Preview holder gives the piece's
+item numbers, full reviewed head and base. The piece's Build lane history
+determines which builders are excluded. Use
+`Design approved: 123 at HEAD from BASE.` or `Design hold: 123 at HEAD from BASE.`
+in the piece topic. A newer Hold takes precedence. An older `Approved:`
+verdict without a base can use an unambiguous base already frozen for that
+exact head on the piece before that verdict.
+
+The CLI compares the exact Git changes in `web/`, `aim_next/` and
+product documentation under `docs/`. Tests, internal seat instructions and
+`web/startup-modules.json.gz` are outside the comparison. The bytes capture
+paths, modes and full old and new object IDs. A qualifying freeze keeps
+`design_approval` with the original verdict's message and revision, the
+approved base and head, and the candidate base and head. The original
+approval remains the source when it carries again. Freezing the same source
+can attach its first Design receipt without changing the freeze revision.
+When a piece already has a Design approval, a changed product diff needs a
+fresh Design verdict before the source can be frozen. Audit still checks the
+exact frozen head in its own Review round.
+
 ### Audit handoffs
 
 The release pipeline gives a frozen Build entry ten minutes to receive an
