@@ -1,8 +1,12 @@
 import { omitTitle, searchExcerpt } from './search-excerpt.mjs';
 import { tagMark } from './glyphs.mjs';
+import { AGENT_PALETTE } from './author-colors.mjs';
+
+const date = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
 
 // The pencil owns its query and can render only the bounded search answer.
 const GROUP_LABELS = {
+  knowledge: 'Knowledge',
   dossier: 'Dossiers',
   page: 'Notebook',
   file: 'Files',
@@ -19,15 +23,44 @@ const PAUSE = 150;
 const PARTIAL = 'Showing first matches; keep typing to narrow';
 
 export class PencilSearch {
-  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName }) {
-    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName });
+  constructor({ panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, actorName, outcomeColor }) {
+    Object.assign(this, { panel, input, list, status, scope, read, open, current, tab, scopeName, outcomes, factCard, actorName, outcomeColor });
     this.active = false;
-    this.everywhere = false;
+    this.everywhere = true;
     this.groups = [];
     this.rows = [];
     this.options = [];
     this.index = -1;
     this.version = 0;
+    const doc = list.ownerDocument;
+    this.scopeRow = doc.createElement('div');
+    this.scopeRow.className = 'pencil-search-scopes';
+    this.scopeRow.setAttribute('role', 'group');
+    this.scopeRow.setAttribute('aria-label', 'Search scope');
+    const label = doc.createElement('span');
+    label.textContent = 'In';
+    const scopeButton = (everywhere) => {
+      const button = doc.createElement('button');
+      button.type = 'button';
+      button.onclick = () => {
+        if (this.everywhere === everywhere) return;
+        this.setEverywhere(everywhere);
+        this.changed(0);
+      };
+      return button;
+    };
+    this.allButton = scopeButton(true);
+    this.hereButton = scopeButton(false);
+    this.scopeRow.append(label, this.allButton, this.hereButton);
+    scope.before(this.scopeRow);
+    const layout = doc.createElement('div');
+    layout.className = 'pencil-search-layout';
+    this.detail = doc.createElement('div');
+    this.detail.className = 'pencil-search-detail';
+    this.detail.hidden = true;
+    list.before(layout);
+    layout.append(list, this.detail);
+    this.paintScopes();
     input.addEventListener('input', event => { if (!event.isComposing) this.changed(); });
     input.addEventListener('compositionstart', () => {
       this.composing = true;
@@ -48,9 +81,22 @@ export class PencilSearch {
   setActive(active) {
     if (this.active === active) return;
     this.active = active;
+    const activation = this.activation = Symbol();
     this.panel.hidden = !active;
-    if (!active) this.composing = false;
+    if (!active) {
+      this.composing = false;
+      this.outcomeList = null;
+    }
     this.changed();
+    if (active) {
+      const current = () => this.activation === activation && this.active && this.panel.isConnected && this.current();
+      void this.outcomes(current).then(answer => {
+        if (!current() || !answer) return;
+        this.outcomeList = answer;
+        this.paintScopes();
+        if (this.groups.length && !this.card) this.paint(this.groups, this.lastPaint);
+      }).catch(() => {});
+    }
   }
 
   changed(delay = PAUSE) {
@@ -58,6 +104,9 @@ export class PencilSearch {
     this.timer = null;
     this.version++;
     this.ready = false;
+    this.card?.dispose();
+    this.card = null;
+    this.paintScopes();
     const query = this.input.value.trim();
     if (query.toLowerCase() === 'tag:' && this.everywhere) this.setEverywhere(false);
     this.paint([]);
@@ -149,7 +198,10 @@ export class PencilSearch {
     };
   }
 
-  paint(groups, { words = '', partial = false, tagged = false, selectedIndex, selected = null, offerScope = false, scopeLine = '', suggestions = [], wordTag = null } = {}) {
+  paint(groups, options = {}) {
+    const { words = '', partial = false, tagged = false, selectedIndex, selected = null,
+      offerScope = false, scopeLine = '', suggestions = [], wordTag = null } = options;
+    this.lastPaint = options;
     this.groups = groups;
     this.wordTag = wordTag;
     this.rows = []; this.options = []; this.index = -1;
@@ -177,8 +229,8 @@ export class PencilSearch {
     this.input.setAttribute('aria-expanded', String(this.rows.length > 0));
     this.list.hidden = !this.rows.length;
     this.list.replaceChildren(...nodes);
-    this.scope.textContent = scopeLine || 'Everywhere';
-    this.scope.hidden = !scopeLine && !this.everywhere;
+    this.scope.textContent = scopeLine;
+    this.scope.hidden = !scopeLine;
     this.status.textContent = partial ? PARTIAL : words;
     if (this.rows.length) {
       const retained = selected ? this.rows.findIndex(row => {
@@ -277,6 +329,29 @@ export class PencilSearch {
       option.className = row.scope ? 'pencil-search-scope' : 'pencil-search-more';
       title.textContent = row.title;
       option.append(title);
+      return option;
+    }
+    if (row.kind === 'knowledge') {
+      title.textContent = row.words ?? row.excerpt;
+      title.title = title.textContent;
+      const meta = doc.createElement('span');
+      meta.className = 'pencil-fact-meta';
+      const chip = doc.createElement('span');
+      chip.className = 'knowledge-outcome';
+      chip.textContent = row.outcome.title;
+      const color = this.outcomeColor(row.outcome.id) ?? this.outcomeList?.rows.find(outcome => outcome.id === row.outcome.id)?.color;
+      if (AGENT_PALETTE.includes(color)) chip.dataset.color = color;
+      meta.append(chip);
+      for (const source of (row.sources ?? []).slice(0, 2)) {
+        const preview = doc.createElement('span');
+        preview.className = 'knowledge-source';
+        preview.title = preview.textContent = source.label || source.ref;
+        meta.append(preview);
+      }
+      const added = doc.createElement('span');
+      added.textContent = `· ${this.actorName(row.author)}, ${date.format(row.updated_at)}`;
+      meta.append(added);
+      option.append(title, meta);
       return option;
     }
     const parts = searchExcerpt(doc, row);
@@ -379,6 +454,17 @@ export class PencilSearch {
       const { name, place } = row.suggestion;
       return this.chooseTag(name, place);
     }
+    if (row.kind === 'knowledge') {
+      this.select(index);
+      this.card?.dispose();
+      const current = () => this.active && this.current() && this.card === card;
+      const card = this.factCard({
+        host: this.detail, current, refresh: () => this.refreshFacts(), focus: () => this.input.focus(),
+        destinations: () => this.outcomeList?.rows ?? [],
+      });
+      this.card = card;
+      return card.showCard(row.id, this.input);
+    }
     if (!newTab) this.setActive(false);
     this.open(row, { newTab });
   }
@@ -390,10 +476,24 @@ export class PencilSearch {
     this.changed(0);
   }
 
-  setEverywhere(everywhere) {
-    this.everywhere = everywhere;
-    const name = everywhere ? 'Search everywhere' : 'Search this outcome';
+  refreshFacts() {
+    this.version++;
+    this.ready = true;
+    this.run(this.input.value.trim());
+  }
+
+  paintScopes() {
+    this.allButton.textContent = this.outcomeList ? `All my outcomes (${this.outcomeList.total})` : 'All my outcomes';
+    this.hereButton.textContent = this.scopeName() || 'This outcome';
+    this.allButton.setAttribute('aria-pressed', String(this.everywhere));
+    this.hereButton.setAttribute('aria-pressed', String(!this.everywhere));
+    const name = this.everywhere ? 'Search everywhere' : 'Search this outcome';
     this.input.setAttribute('aria-label', name);
     this.input.placeholder = name + '…';
+  }
+
+  setEverywhere(everywhere) {
+    this.everywhere = everywhere;
+    this.paintScopes();
   }
 }

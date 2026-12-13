@@ -1668,7 +1668,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font-variant-numeric: tabular-nums;
 }
 .topic-knowledge-count[hidden] { display: none; }
-.topic-knowledge {
+:is(.topic-knowledge, .pencil-search) {
   --knowledge-ink: #ebe6de;
   --knowledge-muted: #a29d94;
   --knowledge-paper: #171d20;
@@ -1676,11 +1676,13 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   --knowledge-accent: #6cc3b0;
   --knowledge-amber: #e2b45f;
   --knowledge-serif: var(--look-book, Charter, Georgia, serif);
+}
+.topic-knowledge {
   margin-block: 1.25rem 4rem;
   color: var(--knowledge-ink);
   overflow-wrap: anywhere;
 }
-:root[data-look=paper] .topic-knowledge {
+:root[data-look=paper] :is(.topic-knowledge, .pencil-search) {
   --knowledge-ink: #1d1f20;
   --knowledge-muted: #6b6f72;
   --knowledge-paper: #f7f4ee;
@@ -1689,7 +1691,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   --knowledge-amber: #8e5909;
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-look=paper]) .topic-knowledge {
+  :root:not([data-look=paper]) :is(.topic-knowledge, .pencil-search) {
     --knowledge-ink: #1d1f20;
     --knowledge-muted: #5b6265;
     --knowledge-paper: #f4f6f5;
@@ -1844,6 +1846,15 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
 .knowledge-card > .knowledge-outline { display: block; margin-inline-start: auto; }
 .knowledge-card-meta { font-size: .8rem; color: var(--knowledge-muted); }
 .knowledge-outcome { color: var(--knowledge-accent); }
+:is(.pencil-fact-meta, .knowledge-card-meta) .knowledge-outcome[data-color] {
+  color: color-mix(in srgb, var(--outcome-color) 45%, var(--knowledge-ink));
+  background: color-mix(in srgb, var(--outcome-color) 12%, var(--knowledge-paper));
+  border: 1px solid var(--outcome-color);
+  border-radius: .4rem;
+  padding-inline: .35rem;
+}
+.knowledge-state { padding-inline: .35rem; border: 1px solid var(--knowledge-line); border-radius: .4rem; }
+.knowledge-state[data-state=current] { color: var(--knowledge-accent); }
 .knowledge-card-words { font: 1.25rem/1.35 var(--knowledge-serif); margin: .55rem 0; }
 .knowledge-card-field { display: grid; gap: .25rem; margin: .4rem 0; font-size: .875rem; }
 .knowledge-card-actions { margin-block-start: .55rem; }

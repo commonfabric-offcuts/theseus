@@ -105,7 +105,7 @@ WHERE search_fts MATCH :expression AND d.source='knowledge' AND d.kind='knowledg
 ORDER BY search_fts.rowid DESC
 """
 KNOWLEDGE_HIT = """
-SELECT d.id AS document,f.id,f.topic_id,f.subject,f.revision,f.author_id,f.created_ms,
+SELECT d.id AS document,f.id,f.topic_id,f.subject,f.words,f.revision,f.author_id,f.created_ms,
        w.id AS workspace_id,w.title AS workspace_title,
        (SELECT title FROM topics WHERE id=f.topic_id) AS topic_title,
        snippet(search_fts,0,:open,:close,'…',24) AS marked
@@ -497,7 +497,7 @@ class Search:
         if excerpt is None:
             return None
         return {
-            'id': fact['id'], 'title': _label(fact['subject']),
+            'id': fact['id'], 'title': _label(fact['subject']), 'words': _label(fact['words']),
             'path': [_label(fact['workspace_title']), _label(fact['topic_title'])],
             'outcome': {'id': fact['workspace_id'], 'title': _label(fact['workspace_title'])},
             'excerpt': excerpt['text'], 'match': {

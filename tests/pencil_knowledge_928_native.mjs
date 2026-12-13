@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { Api } from '../web/api.mjs';
+import { fixtureControl } from './fixture_control.mjs';
+
+const engines = createRequire(import.meta.url)(process.env.AIM_PLAYWRIGHT_CORE);
+const output = process.argv[2];
+await mkdir(output, { recursive: true });
+const fixture = spawn('/usr/bin/python3', ['-B', 'tests/fixtures/ui_http.py', '--freshness', '--media']);
+const { control, exit, errors } = fixtureControl(fixture);
+const results = [];
+
+try {
+  const ready = await control({ method: 'ready' });
+  const { origin, token, instance_id } = ready;
+  const api = new Api(token, (path, init) => fetch(new URL(path, origin),
+    { ...init, headers: { ...init.headers, Origin: origin } }));
+  const { authority: { authority_id, authority_epoch } } = await api.bootstrap();
+  const authority = { authority_id, authority_epoch };
+  let sequence = 0;
+  const command = async (kind, target, args, expected = {}) => {
+    const answer = await api.command({ v: 1, instance_id, operation_id: 'pencil-knowledge-' + ++sequence,
+      kind, target, args, expected: { authority, ...expected } });
+    assert.equal(answer.status, 'committed', JSON.stringify(answer));
+    return answer.result;
+  };
+  const other = 'w-928-cross-outcome', otherTopic = 't-928-cross-outcome';
+  await command('workspace.create', {}, { id: other, title: 'Estuary project', team: [] });
+  await control({ method: 'navigation_topics', topics: [{ id: otherTopic, workspace_id: other, title: 'Habitat' }] });
+  const links = [
+    { kind: 'url', ref: 'https://example.test/field-notes', label: 'Field notes' },
+    { kind: 'url', ref: 'https://example.test/map', label: 'Map' },
+  ];
+  for (const [engine, width, word] of [['chromium', 1280, 'Otterwatch'], ['webkit', 390, 'Heronwatch']]) {
+    const local = word + ' started beside the mudflat.';
+    const remote = word + ' crossed the estuary at dusk.';
+    await command('knowledge.add', { topic_id: 't1' }, { subject: 'Wildlife', words: local, sources: links });
+    await command('knowledge.add', { topic_id: otherTopic }, { subject: 'Wildlife', words: remote, sources: links });
+    await control({ method: 'agent_message', sender: 'person', whole_topic: true,
+      operation_id: 'pencil-knowledge-dossier-' + word, topic_id: 't1', body: word + ' is also in this message.' });
+    const browser = await engines[engine].launch(engine === 'chromium' ? { executablePath: process.env.AIM_CHROME } : {});
+    try {
+      const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: 'dark',
+        isMobile: width < 761, hasTouch: width < 761 });
+      const page = await context.newPage();
+      page.setDefaultTimeout(10000);
+      const pageErrors = [], reads = [], changes = [];
+      page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('request', request => {
+        const path = new URL(request.url()).pathname;
+        if (path === '/api/view') reads.push(request.postDataJSON());
+        if (path === '/api/command') changes.push(request.postDataJSON());
+      });
+      await page.goto(origin + '/?topic=t1');
+      await page.locator('body[data-ready=true]').waitFor();
+      assert.equal(reads.filter(read => /^knowledge|^search$/.test(read.name)).length, 0);
+      await page.locator('#new-message').click();
+      const sheet = page.locator('#new-message-sheet');
+      await sheet.getByRole('tab', { name: 'Search' }).click();
+      const scope = sheet.getByRole('group', { name: 'Search scope' });
+      const all = scope.getByRole('button', { name: /^All my outcomes \(\d+\)$/ });
+      await all.waitFor();
+      assert.equal(await all.getAttribute('aria-pressed'), 'true');
+      const query = sheet.getByRole('combobox');
+      await query.fill(word);
+      const knowledge = sheet.getByRole('group', { name: /^Knowledge/ });
+      const localHit = knowledge.getByRole('option').filter({ hasText: local });
+      const remoteHit = knowledge.getByRole('option').filter({ hasText: remote });
+      await remoteHit.waitFor();
+      assert.equal(await sheet.locator('[role=listbox] > [role=group]').first().locator('h3').innerText(), 'Knowledge 2');
+      assert.equal(await remoteHit.locator('.knowledge-source').count(), 2);
+      await scope.getByRole('button', { name: 'Isolated wiring', exact: true }).click();
+      await localHit.waitFor();
+      assert.equal(await remoteHit.count(), 0);
+      await all.click();
+      await remoteHit.click();
+      const card = sheet.getByRole('complementary', { name: 'Fact card' });
+      await card.getByText(remote, { exact: true }).waitFor();
+      await card.getByText('Everyone on Estuary project, including its agents', { exact: true }).waitFor();
+      await card.getByRole('link', { name: 'Field notes' }).waitFor();
+      const [listBox, cardBox] = await Promise.all([knowledge.boundingBox(), card.boundingBox()]);
+      assert.ok(width > 760 ? cardBox.x >= listBox.x + listBox.width : cardBox.y >= listBox.y + listBox.height,
+        JSON.stringify({ listBox, cardBox }));
+      await page.screenshot({ path: join(output, 'fact-card-' + width + '.png') });
+      await card.getByRole('button', { name: 'Pin', exact: true }).click();
+      await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
+      await card.getByRole('button', { name: 'Link into…' }).click();
+      const link = page.getByRole('dialog', { name: 'Link fact into an outcome' });
+      await link.getByRole('combobox').selectOption('w1');
+      await link.getByRole('button', { name: 'Link fact' }).click();
+      await link.waitFor({ state: 'hidden' });
+      await card.getByRole('button', { name: 'Correct…' }).click();
+      const edit = page.getByRole('dialog', { name: 'Correct fact' });
+      const corrected = word + ' returned to the estuary at dawn.';
+      await edit.getByRole('textbox', { name: 'Fact', exact: true }).fill(corrected);
+      await edit.getByLabel('Source type').selectOption('url');
+      await edit.getByLabel('Source URL').fill(links[0].ref);
+      await edit.getByRole('button', { name: 'Save correction' }).click();
+      await edit.waitFor({ state: 'hidden' });
+      const replacement = knowledge.getByRole('option').filter({ hasText: corrected });
+      await replacement.click();
+      assert.equal(await remoteHit.count(), 0);
+      await card.getByText(corrected, { exact: true }).waitFor();
+      page.once('dialog', dialog => dialog.accept());
+      await card.getByRole('button', { name: 'Retire', exact: true }).click();
+      await replacement.waitFor({ state: 'hidden' });
+      assert.deepEqual(changes.filter(change => change.kind.startsWith('knowledge.')).map(change => change.kind),
+        ['knowledge.pin', 'knowledge.link', 'knowledge.supersede', 'knowledge.retire']);
+      assert.deepEqual(pageErrors, []);
+      results.push({ engine, width, checks: ['global and local scopes', 'group order', 'two source previews', 'fact layout', 'four actions'] });
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  fixture.stdin.end();
+  assert.deepEqual(await exit, { code: 0, signal: null }, errors());
+  await writeFile(join(output, 'observations.json'), JSON.stringify(results, null, 2) + '\n');
+}
