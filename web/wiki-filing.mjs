@@ -87,9 +87,10 @@ export function openWikiFiling({ root, title, anchor, doneOnly, binding, current
       const destinations = page.page_count
         ? ` for ${amount(page.page_count, 'page')}${page.unplaced_count ? ` · ${page.unplaced_count} without a page` : ''}`
         : ', none on a page yet';
-      status.textContent = `Archivist read ${title}: ${amount(page.count, 'fact')}${destinations}.`;
+      const morePages = page.has_named_pages ? ' · others need new pages' : '';
+      status.textContent = `Archivist read ${title}: ${amount(page.count, 'fact')}${destinations}${morePages}.`;
     } else if (page.has_named_pages) {
-      status.textContent = 'Proposals for named pages are waiting in Proposed.';
+      status.textContent = "The facts archivist found here need new pages, which File to wiki can't make yet.";
     } else {
       status.textContent = `Nothing from ${title} is waiting in ${wiki.name}.${wiki.can_ask ? '' : ' This wiki has no available archivist.'}`;
     }

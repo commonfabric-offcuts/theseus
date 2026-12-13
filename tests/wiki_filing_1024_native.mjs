@@ -66,7 +66,7 @@ try {
   assert.equal(reads.some(wikiRead), false, 'opening the topic reads no filing data');
   assert.equal(modules.some(path => path.endsWith('/wiki-filing.mjs')), false, 'the filing sheet is lazy');
   await menuChoice(topics[0], 'File to wiki…');
-  await sheet.getByText(/2 facts for 1 page · 1 without a page/).waitFor();
+  await sheet.getByText(/2 facts for 1 page · 1 without a page · others need new pages/).waitFor();
   assert.equal(await sheet.getByRole('checkbox', { checked: true }).count(), 0);
   await sheet.getByText('Field guide › Observations', { exact: true }).waitFor();
   await sheet.getByText('NO PAGE YET', { exact: true }).waitFor();
@@ -177,7 +177,7 @@ try {
   }
   await page.screenshot({ path: join(out, engine + '-mark-done.png'), animations: 'disabled' });
   await press(offer);
-  await sheet.getByText(/2 facts for 1 page · 1 without a page/).waitFor();
+  await sheet.getByText(/2 facts for 1 page · 1 without a page · others need new pages/).waitFor();
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
 
   await open(topics[1]);
@@ -226,7 +226,7 @@ try {
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
   await open(topics[4]);
   await menuChoice(topics[4], 'File to wiki…');
-  await sheet.getByText('Proposals for named pages are waiting in Proposed.', { exact: true }).waitFor();
+  await sheet.getByText("The facts archivist found here need new pages, which File to wiki can't make yet.", { exact: true }).waitFor();
   assert.equal(await sheet.getByRole('checkbox').count(), 0);
   assert.equal(await sheet.getByRole('button', { name: 'Ask archivist to read it', exact: true }).count(), 0);
   await press(sheet.getByRole('button', { name: 'Close', exact: true }));
