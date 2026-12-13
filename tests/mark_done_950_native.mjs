@@ -138,32 +138,34 @@ try {
         getComputedStyle(button.querySelector('.ask-choice-suffix')).color,
       ]);
       assert.equal(new Set(inks).size, 1, inks.join(' / '));
-      if (isDefault) {
-        const contrastOf = () => mark.evaluate(button => {
-          const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-          const luminance = value => {
-            pixel.clearRect(0, 0, 1, 1);
-            pixel.fillStyle = value;
-            pixel.fillRect(0, 0, 1, 1);
-            const [r, g, b, alpha] = Array.from(pixel.getImageData(0, 0, 1, 1).data, channel => channel / 255)
-              .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
-            return alpha === 1 ? r * 0.2126 + g * 0.7152 + b * 0.0722 : NaN;
-          };
-          const { color, backgroundColor } = getComputedStyle(button);
-          const values = [luminance(color), luminance(backgroundColor)];
-          return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
-        });
-        const contrast = await contrastOf();
-        assert.ok(contrast >= 4.5, `Filled Mark done option has contrast ${contrast.toFixed(2)} in ${look}`);
-        if (vivid) {
-          await mark.hover();
-          const hovered = await contrastOf();
-          assert.ok(hovered >= 4.5, `Hovered Mark done option has contrast ${hovered.toFixed(2)} in Black Vivid`);
-          await page.mouse.move(0, 0);
-        }
-      }
       const group = mark.locator('xpath=..');
-      await group.getByRole('button', { name: /^Something's off/ }).waitFor();
+      const off = group.getByRole('button', { name: /^Something's off/ });
+      await off.waitFor();
+      const filled = isDefault ? mark : off;
+      const contrastOf = () => filled.evaluate(button => {
+        const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const luminance = value => {
+          pixel.clearRect(0, 0, 1, 1);
+          pixel.fillStyle = value;
+          pixel.fillRect(0, 0, 1, 1);
+          const [r, g, b, alpha] = Array.from(pixel.getImageData(0, 0, 1, 1).data, channel => channel / 255)
+            .map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+          return alpha === 1 ? r * 0.2126 + g * 0.7152 + b * 0.0722 : NaN;
+        };
+        const { color, backgroundColor } = getComputedStyle(button);
+        const values = [luminance(color), luminance(backgroundColor)];
+        return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05);
+      });
+      const contrast = await contrastOf();
+      assert.ok(contrast >= 4.5, `Filled option has contrast ${contrast.toFixed(2)} in ${look}`);
+      assert.equal(await filled.evaluate(button => getComputedStyle(button).color),
+        await filled.locator('.ask-choice-suffix').evaluate(suffix => getComputedStyle(suffix).color));
+      if (vivid) {
+        await filled.hover();
+        const hovered = await contrastOf();
+        assert.ok(hovered >= 4.5, `Hovered option has contrast ${hovered.toFixed(2)} in Black Vivid`);
+        await page.mouse.move(0, 0);
+      }
       assert.match(await group.ariaSnapshot(), /button "Looks right, and mark this dossier done"/);
       await group.screenshot({ path: output + '/' + width + '-' + (isDefault ? 'default' : 'nondefault') + '-choices.png' });
       return mark;

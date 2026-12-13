@@ -1687,8 +1687,11 @@ a.cover-wait-source:hover{text-decoration:underline}
 .cover-reader-wait :is(button.ask-choice-chip:has(.ask-choice-suffix:not(:empty)),.cover-accept,[data-answer=yes]){
   border-color:var(--line);background:var(--cover-wait-tag);color:var(--cover-wait-tag-ink)
 }
-.cover-reader-wait button.ask-choice-chip:not([data-marks-done]) .ask-choice-suffix{color:var(--cover-wait-tag-note)}
-:root[data-look=black] .cover-wait-tagged button.ask-choice-chip[data-marks-done]{
+.cover-reader-wait button.ask-choice-chip .ask-choice-suffix{color:var(--cover-wait-tag-note)}
+.cover-reader-wait .ask-choice-group:has(button[data-marks-done]) button.ask-choice-chip .ask-choice-suffix{
+  color:inherit
+}
+:root[data-look=black] .cover-wait-tagged .ask-choice-group:has(button[data-marks-done]) button.ask-choice-chip{
   --cover-wait-tag-ink:var(--ink);--cover-wait-tag-hover-mix:black
 }
 .cover-reader-wait :is(button.ask-choice-chip:has(.ask-choice-suffix:not(:empty)),.cover-accept,[data-answer=yes]):not(:disabled):hover{
