@@ -468,8 +468,8 @@ export function revealTopicGroup(group) {
 export class TopicRail {
   // key: the line under the topics that says what the work ring means, shown
   // while a row in view wears one.
-  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null, orderHost = host }) {
-    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, aliasOf });
+  constructor({ pages, host, more, retry, message, read, open, denied, updated, painted = null, reader = null, nameOf, pageMax = PAGE, titleLimit = pages.titleLimit, done = null, archived = null, storage = null, area = host, key = null, outline = false, aliasOf = null, selectTopic = null, orderHost = host }) {
+    Object.assign(this, { pages, host, more, retry, message, read, open, isDenied: denied, updated, painted, reader, nameOf, pageMax, storage, area, key, outline, aliasOf, selectTopic });
     pages.titleLimit = titleLimit;
     this.rowItems = new WeakMap();
     this.epoch = 0; this.selected = pages.current;
@@ -645,9 +645,11 @@ export class TopicRail {
   }
 
   activate(id, event) {
+    const link = this.links.get(id);
+    const item = this.rowItems.get(link);
+    if (this.selectTopic?.(item, link, event)) return;
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const item = this.rowItems.get(this.links.get(id));
     const badge = landsOnWaiting(event.target);
     if (!badge && (hasUnread(item) || landsOnUnread(event.target, event)))
       return this.open(id, this.title(id), null, 'unread');

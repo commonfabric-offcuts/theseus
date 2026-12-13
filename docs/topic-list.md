@@ -52,8 +52,9 @@ its item ships.
 Creation and rename return `folder` with the stored ID, outcome, parent,
 name, position, revision, creator and creation time. Creation also returns
 `previous_homes`, a list of `{topic_id, folder_id}` in request order, with a
-null folder for an outermost home. This records the starting places for
-the selection bar's Undo. Delete returns
+null folder for an outermost home. Creation with topics also returns
+`workspace_id`, `dest`, `changes` and `undo` in the placement receipt shape.
+Delete returns
 `{folder_id, parent_id, revision, topics_moved, children_moved}`. The folder's
 child folders are appended one level up in their existing sibling order.
 Its home topics move up to the parent, replacing an alias there for the same
@@ -75,13 +76,23 @@ The result contains `workspace_id`, `dest`, `changes`, `unchanged`, and
 (whether the destination held an alias). The lists retain request order.
 An unchanged batch has no change signal and a null `undo`.
 
+In the rail, Command-click (Control-click on other platforms) toggles a
+topic. Shift-click selects the range of drawn topics from the last anchor.
+Each topic has one selection even when several aliases are visible.
+A plain click with a selection clears it. The selection bar offers Move to,
+Alias in, New folder and Clear. Its Undo appears for six seconds after a
+saved change. New folder files the selection together and opens the folder’s
+name for editing.
+
 Pass the returned `undo.operation_id` as the target of `folder.place_undo`
 using a new request operation ID. Core reads the original placement receipt
-for the same actor and outcome. Undo reinstates the exact home and any
-destination alias, or refuses the whole batch if a changed topic has been
-filed again or a required folder is gone. The placement revisions also cover
-folder creation with topics and folder deletion. Editing a folder name or
-filing a different topic leaves this reversal available. Retrying either
+for the same actor and outcome, including a creation with topics. Undo
+reinstates the exact home and any destination alias. When reversing
+creation, it deletes the created folder even if its name changed. It
+refuses the whole batch if a changed topic has been filed again, a required
+folder is gone, or the created folder now holds unrelated topics or children.
+The placement revisions also cover folder creation with topics and folder
+deletion. Editing a folder name leaves this reversal available. Retrying either
 command with its original request ID replays its existing receipt.
 
 ### Start a topic from a message

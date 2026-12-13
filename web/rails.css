@@ -472,8 +472,8 @@ html:has(.open-dossiers-list:hover){overscroll-behavior-x:none}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) .ol-title{font-weight:500}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.outcome-light,.ol-new-topic){opacity:.15}
 #outline .ol-outcome[data-dimmed=true]>.ol-row:not(:hover):not(:has(>.ol-name[aria-current=page])) :is(.unread-count,.ol-waiting,.topic-state){visibility:hidden}
-#rail #outline a.nav-item[data-dimmed=true]:not(:hover):not([aria-current=page]){color:var(--dim-ink)}
-#rail #outline a.nav-item[data-dimmed=true]:not(:hover):not([aria-current=page]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
+#rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]){color:var(--dim-ink)}
+#rail #outline a.nav-item[data-dimmed=true]:not(:hover,[aria-current=page],[aria-selected=true]) :is(.unread-count,.topic-state,.topic-work){visibility:hidden}
 .rail-dim{display:inline-flex;align-items:center;gap:1px;padding:1px;border:1px solid var(--line);border-radius:.4rem;background:var(--panel)}
 .rail-dim>span{padding:0 .35rem;color:var(--muted);font-size:.68rem}
 .rail-foot .rail-dim button{min-height:2.75rem;min-width:2.75rem;padding:0 .45rem;border:0;border-radius:.3rem;background:transparent;color:var(--muted);font-size:.68rem}
@@ -603,3 +603,72 @@ body[data-people-session="other-person"] .workspace-layout #main {
 body[data-people-session="other-person"] .workspace-layout > :not(#main),
 body[data-people-session="other-person"] #main > :not(#people-signed-out),
 body[data-people-session="other-person"] > :not(.workspace-layout) { display: none !important; }
+
+/* A shared topic can be selected from any drawn home or alias. */
+#rail #outline .ol-topics .nav-item[aria-selected=true] {
+  background:#164b48;
+  box-shadow:inset 0 0 0 1px #488c83;
+  color:#f5fffc;
+  --muted:#b7dcd5;
+}
+.ol-selection-bar {
+  position:sticky;
+  inset-block-end:0;
+  z-index:3;
+  display:grid;
+  gap:.14rem;
+  padding:.4rem .25rem;
+  border-block-start:1px solid var(--line);
+  background:var(--paper);
+  color:var(--ink);
+  font-size:.8rem;
+}
+#rail:has(>.ol-selection-bar:not([hidden])) {
+  scroll-padding-block-end:var(--folder-selection-height,0px);
+}
+#rail:has(>.ol-selection-bar:not([hidden])) > .rail-foot {
+  padding-block-end:var(--folder-selection-height,0px);
+}
+@media(min-width:761px) {
+  [data-rails] #rail:has(>.ol-selection-bar:not([hidden])) {
+    display:flex;
+    flex-direction:column;
+    min-block-size:100dvh;
+  }
+  #rail:has(>.ol-selection-bar:not([hidden])) > * { flex-shrink:0 }
+  #rail > .ol-selection-bar { order:1;margin-block-start:auto }
+}
+.ol-selection-bar[hidden],.ol-selection-bar [hidden],.ol-folder-name[hidden] { display:none }
+.ol-selection-summary,.ol-selection-actions { display:flex;align-items:center;justify-content:space-between }
+.ol-selection-actions { gap:.2rem }
+.ol-selection-actions span { color:var(--muted) }
+.ol-selection-bar button {
+  min-height:1.65rem;
+  padding:0 .18rem;
+  border:0;
+  background:transparent;
+  color:inherit;
+  font:inherit;
+  white-space:nowrap;
+}
+.ol-selection-bar button:enabled:hover { background:var(--rail-hover,var(--row-hover)) }
+.ol-selection-bar button:disabled { color:var(--muted) }
+.ol-selection-bar p { margin:0 }
+.ol-selection-bar .ol-folder-rename { min-inline-size:0 }
+.ol-folder-picker {
+  max-inline-size:min(26rem,calc(100vw - 2rem));
+  padding:1rem;
+  border:1px solid var(--line);
+  border-radius:.6rem;
+  background:var(--paper);
+  color:var(--ink);
+}
+.ol-folder-picker form {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.45rem;
+  justify-content:flex-end;
+}
+.ol-folder-picker label { flex-basis:100% }
+.ol-folder-picker select { display:block;inline-size:100%;margin-block:.4rem }
+.ol-folder-rename input { inline-size:100%;min-inline-size:0;padding:.2rem .4rem;font:inherit }
