@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from aim_next import audit_handoff, cli
+from aim_next import audit_handoff, cli, speed_checks
 from aim_next.profile import write_profile
 import test_piece_clock_1199 as clock_fixture
 from test_pipeline_steering import PipelineCase
@@ -16,6 +16,11 @@ from test_pipeline_steering import PipelineCase
 DAY = "2026-03-08"
 MIDNIGHT = int(datetime(2026, 3, 8, 8, tzinfo=timezone.utc).timestamp() * 1000)
 MINUTE = 60_000
+STARTUP_TIMINGS = {
+    "speed-window-card": 200, "speed-cold-card": 100, "speed-switch-card": 80,
+    "speed-cold-ready": 28, "speed-outcome-card": 196, "speed-reader-body": 96,
+    "speed-topic-link": 156,
+}
 
 
 class PipelineReportCase(PipelineCase):
@@ -76,6 +81,95 @@ class PipelineReportCase(PipelineCase):
         code = cli.main(args, stdin=BytesIO(), stdout=output, stderr=error)
         self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
         return output.getvalue()
+
+    def startup_run(self, number, minute, *, load=1, drift=0, missing=None, zero=None):
+        values = {check: value * load for check, value in STARTUP_TIMINGS.items()}
+        values["speed-window-card"] += drift
+        if zero is not None:
+            values[zero] = 0
+        readings = [{"check_id": check, "result": "measured", "value": value, "words": "Recorded timing"}
+                    for check, value in values.items() if check != missing]
+        return {"commit": f"{number:040x}", "started_at": MIDNIGHT + minute * MINUTE,
+                "finished_at": MIDNIGHT + minute * MINUTE + 1000,
+                "tools": {}, "steps": [], "readings": readings}
+
+    def startup_history(self, shifts, *, missing=None, zero_at=()):
+        target = {"workspace_id": "w1"}
+        for check in speed_checks.definitions():
+            if check["check_id"] in STARTUP_TIMINGS:
+                revision = self.store.view("owner", "outcome_checks", target)["relevant_versions"]["checks"]
+                self.committed(self.command("check.define", {"check": check}, target,
+                                            {"checks_revision": revision}, actor="agent-a"))
+        for number in range(1, 13):
+            minute = number - 8
+            recent = number >= 9
+            run = self.startup_run(number, minute, load=1.25 if recent else 1,
+                                   drift=shifts[number - 9] if recent else 0,
+                                   missing=missing if number == 12 else None,
+                                   zero="speed-cold-ready" if number in zero_at else None)
+            self.store.record_checks(dict(run, outcome="w1"), "agent-b")
+            deployed = datetime.fromtimestamp((run["finished_at"] + 1000) / 1000, timezone.utc)
+            self.store.record_release({"release": number, "commit": run["commit"],
+                                       "deployed_at": deployed.isoformat(), "items": [], "source": "backfill"})
+
+    def test_startup_report_warns_with_the_residual_difference_ranges_and_standard_error(self):
+        self.startup_history([12, 14, 16, 18])
+        # Even a newer base rerun or unshipped candidate belongs to no landing in the report.
+        base = self.startup_run(12, 4, drift=100)
+        base["started_at"] += 500
+        base["finished_at"] += 500
+        self.store.record_checks(dict(self.startup_run(13, 6, drift=100), outcome="w1",
+                                      base=base), "agent-b")
+        # A same-commit restart inside the report window must not replace the deployment readings.
+        self.store.record_checks(dict(self.startup_run(12, 7, drift=100), outcome="w1"), "agent-b")
+        window = "00:00-00:10"
+        report = self.report(window=window)
+        drift = report["speed_window_card_drift"]
+        self.assertEqual(drift["status"], "warning")
+        self.assertEqual(drift["threshold_ms"], 10)
+        self.assertEqual(drift["drift_ms"], 15)
+        self.assertAlmostEqual(drift["standard_error_ms"], (5 / 3) ** 0.5)
+        self.assertEqual(drift["recent"], {"first_release": 9, "last_release": 12, "count": 4,
+                                           "mean_residual_ms": 15})
+        self.assertEqual(drift["baseline"], {"first_release": 1, "last_release": 8, "count": 8,
+                                             "mean_residual_ms": 0})
+        self.assertEqual(json.loads(self.invoke("--json", window=window)), report)
+        text = self.invoke(window=window)
+        self.assertIn("WARNING · Load-adjusted speed-window-card drift +15.00 ms", text)
+        self.assertIn("SE 1.29 ms · R9–R12 (4 measured) vs R1–R8 (8 measured)", text)
+        earlier = self.report(window="00:00-00:04")["speed_window_card_drift"]
+        self.assertEqual((earlier["recent"]["last_release"], earlier["baseline"]["count"]), (11, 7))
+
+    def test_shared_slowdown_does_not_warn(self):
+        self.startup_history([0, 0, 0, 0])
+        drift = self.report()["speed_window_card_drift"]
+        self.assertEqual((drift["status"], drift["drift_ms"]), ("ok", 0))
+        self.assertNotIn("WARNING", self.invoke())
+
+    def test_a_ten_ms_residual_warns(self):
+        self.startup_history([10, 10, 10, 10])
+        drift = self.report()["speed_window_card_drift"]
+        self.assertEqual((drift["status"], drift["drift_ms"]), ("warning", 10))
+
+    def test_zero_ms_counts_as_a_measurement(self):
+        self.startup_history([15, 15, 15, 15], zero_at=(12,))
+        drift = self.report()["speed_window_card_drift"]
+        self.assertEqual((drift["status"], drift["recent"]["count"]), ("warning", 4))
+
+    def test_zero_companion_median_cannot_supply_a_reference_scale(self):
+        self.startup_history([15, 15, 15, 15], zero_at=range(1, 9))
+        drift = self.report()["speed_window_card_drift"]
+        self.assertEqual((drift["status"], drift["baseline"]["count"]), ("insufficient_data", 8))
+
+    def test_missing_recent_companion_does_not_pull_a_baseline_release_into_recent(self):
+        self.startup_history([15, 15, 15, 15], missing="speed-topic-link")
+        drift = self.report()["speed_window_card_drift"]
+        self.assertEqual((drift["status"], drift["drift_ms"], drift["standard_error_ms"]),
+                         ("insufficient_data", None, None))
+        self.assertEqual((drift["recent"]["count"], drift["baseline"]["count"]), (3, 8))
+        self.assertIn("Load-adjusted speed-window-card drift · insufficient data", self.invoke())
+        self.committed(self.on(ships_in_releases=False))
+        self.assertNotIn("speed_window_card_drift", self.report())
 
     def test_populated_report_matches_transition_times_and_forecast_receipts(self):
         self.at(-30)

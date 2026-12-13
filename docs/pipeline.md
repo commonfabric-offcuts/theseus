@@ -866,6 +866,19 @@ milliseconds and durations are elapsed milliseconds.
   backfilled records. Wait arrivals count entries into Wait in the window.
   First Wait arrivals list each item whose earliest Wait entry anywhere in
   its history falls in the window.
+- The release pipeline reports load-adjusted `speed-window-card` drift as of
+  the window's end, using the newest candidate release-check run finished
+  by deployment for each deployed commit. It needs all seven timings on
+  each of the latest four landings and on at least eight of the preceding
+  twenty and a positive median for each baseline companion. Each companion
+  timing is divided by its baseline median. The
+  average of those six ratios scales the baseline median for
+  `speed-window-card` to predict that release's time. The report compares
+  the average observed-minus-predicted time across the recent and baseline
+  releases, with both ranges, sample counts, and the standard error of the
+  difference for those residuals. A rise of 10 ms or more prints a warning
+  and sets `speed_window_card_drift.status` to `warning` in JSON. The
+  diagnostic is informational and leaves the landing checks unchanged.
 - Pieces started in Build use the immutable start facts. Each start lists the release
   live at that time and the release containing each recorded prerequisite,
   when known. The first prerequisite edit after the start supplies its prior

@@ -33,7 +33,7 @@ function nearBottom(withWindow = false) {
   };
   const main = { append() {}, hasAttribute: () => false, style: style() };
   const context = vm.createContext({
-    window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledge: null, views: { messages: new Map([[id, item]]) },
+    window, document, desktopTopicBar: null, innerHeight: 900, topic: { id: 'topic' }, topicAgents: null, topicKnowledgeHost: null, views: { messages: new Map([[id, item]]) },
     messageEntries: new Map([[id, card]]), bootstrap: { actor: 'reader' },
     retired: false, topicUnavailable: false, authorityReviewPending: () => false, typingField: () => false,
     activeWritingPlace: () => null,
@@ -78,7 +78,7 @@ function nearBottom(withWindow = false) {
 
 test('a feed arrival never scrolls the open Knowledge tab', () => {
   const page = nearBottom();
-  page.context.topicKnowledge = {};
+  page.context.topicKnowledgeHost = {};
   page.frame();
   assert.equal(page.scrolls.length, 0);
 });

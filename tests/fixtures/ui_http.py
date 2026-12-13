@@ -864,6 +864,11 @@ def main():
                                              {"fact_id": latest["fact_id"]},
                                              {"fact_revision": latest["fact_revision"]})["result"]
                         answer = {"latest": latest["fact_id"], "facts": facts}
+                    elif "--research-fixture" in sys.argv and request["method"] == "research_setup":
+                        store().register_actor("researcher", "agent", "Fixture researcher")
+                        answer = command("workspace.create", "fixture-research-outcome", {
+                            "id": "research-outcome", "title": "Estuary project", "team": ["researcher"],
+                        })
                     elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_cli":
                         from aim_next import cli
                         from aim_next.profile import write_profile
