@@ -59,6 +59,7 @@ export class FolderSelection {
     this.doc.defaultView.addEventListener?.('pageshow', event => {
       if (!event.persisted || !this.identity || this.busy) return;
       this.restore();
+      this.mountCurrent();
       this.paint();
       this.presentUndo();
       this.recover();
@@ -76,7 +77,7 @@ export class FolderSelection {
       if (identity) this.restore();
     }
     if (!identity) return;
-    this.mount();
+    this.mountCurrent();
     this.paint();
     this.presentUndo();
     if (this.completed) {
@@ -151,6 +152,13 @@ export class FolderSelection {
     dot.textContent = '·';
     dot.setAttribute('aria-hidden', 'true');
     return dot;
+  }
+
+  mountCurrent() {
+    const handles = this.outline.handles;
+    if (this.pending && handles?.route?.kind === 'workspace' && this.pending.outcome.id === handles.workspaceId)
+      this.mount(handles.centerPane);
+    else this.mount();
   }
 
   mount(surface = this.surface) {

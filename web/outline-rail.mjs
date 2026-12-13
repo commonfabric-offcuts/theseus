@@ -1258,10 +1258,13 @@ export class OutlineRail {
     if (this.handles?.route?.kind !== 'workspace') return;
     const readable = this.handles.readable?.() !== false;
     this.handles.outcomeTopics?.(readable ? this.cardRail?.presentation() ?? null : null);
-    if (this.folderSelection?.surface) {
-      if (readable && !this.cardRail?.denied) this.folderSelection.refreshCards();
-      else this.folderSelection.clear();
-    }
+    const selection = this.folderSelection;
+    if (!selection?.surface) return;
+    if (readable && !this.cardRail?.denied) {
+      selection.refreshCards();
+      selection.recover();
+    } else selection.clear();
+
   }
   selectCardTopic(surface, item, card, event, gesture) {
     const handles = this.handles;

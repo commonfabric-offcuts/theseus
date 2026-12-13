@@ -53,8 +53,8 @@ try {
           if (name === 'operation') operationReads.push(args.operation_id);
           if (name === 'workspace_topics' && args.scope === 'root' && args.limit === 1) folderReads.push(args);
         } else if (request.url().endsWith('/api/command')) {
-          const { kind, args } = request.postDataJSON();
-          if (kind.startsWith('folder.')) writes.push({ kind, args });
+          const { kind, args, operation_id } = request.postDataJSON();
+          if (kind.startsWith('folder.')) writes.push({ kind, args, operation_id });
         }
       });
       await page.route('**/api/view', async route => {
@@ -142,8 +142,44 @@ try {
         assert.deepEqual(styles, Array(2).fill(['rgb(22, 75, 72)', 'rgba(0, 0, 0, 0)']));
         await lastCardAboveBar();
         await page.screenshot({ path: output + '/phone-selection.png' });
-        await pick('Alias');
-        await undo.waitFor();
+        let firstAlias, heardAlias, dropAlias;
+        const requested = new Promise(resolve => { heardAlias = resolve; });
+        const held = new Promise(resolve => { dropAlias = resolve; });
+        const loseAlias = async route => {
+          const command = route.request().postDataJSON();
+          if (command.kind !== 'folder.place' || command.args.mode !== 'alias' || firstAlias) return route.fallback();
+          firstAlias = command.operation_id;
+          heardAlias();
+          await held;
+          await route.abort('failed').catch(() => {});
+        };
+        await page.route('**/api/command', loseAlias);
+        try {
+          await pick('Alias');
+          await requested;
+          const reopening = page.waitForResponse(response => {
+            if (!response.url().endsWith('/api/view')) return false;
+            const { name, args } = response.request().postDataJSON();
+            return name === 'operation' && args.operation_id === firstAlias;
+          });
+          await page.reload();
+          dropAlias();
+          const retry = bar.getByRole('button', { name: 'Check change' });
+          await retry.waitFor();
+          assert.equal(await page.locator('#rail.open').isVisible(), false, 'the outcome page owns recovery with the drawer closed');
+          const receipt = await (await reopening).json();
+          assert.equal(receipt.status, 'unknown');
+          assert.equal(writes.filter(write => write.kind === 'folder.place').length, 1, 'reload sent no placement command');
+          assert.deepEqual(await state(), original);
+          await page.screenshot({ path: output + '/phone-recovery.png' });
+          await retry.tap();
+          await undo.waitFor();
+          const attempts = writes.filter(write => write.kind === 'folder.place').map(write => write.operation_id);
+          assert.deepEqual(attempts, [firstAlias, firstAlias], 'Check change retries the original ID');
+        } finally {
+          dropAlias();
+          await page.unroute('**/api/command', loseAlias);
+        }
         const selected = new Set(ids.slice(0, 2));
         assert.deepEqual(await state(), original.map(item => ({ ...item, aliases: selected.has(item.id) ? [dest.id] : [] })));
         await restore();
@@ -155,7 +191,7 @@ try {
         await name.press('Enter');
         await name.waitFor({ state: 'hidden' });
         await restore();
-        steps.push('touch scroll cancelled hold', 'hold and tap selected two', 'alias and create with Undo');
+        steps.push('touch scroll cancelled hold', 'hold and tap selected two', 'unrecorded Alias retried from the outcome home with the same ID', 'alias and create with Undo');
       } else {
         const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
         await card(ids[0]).click({ modifiers: [modifier] });
@@ -219,7 +255,7 @@ try {
           'move and Undo', 'lost Alias receipt and Undo survived navigation and reload');
       }
       assert.equal(folderReads.length, phone ? 1 : 2, 'each picker reads one bounded folder tree');
-      assert.equal(writes.filter(write => write.kind === 'folder.place').length, phone ? 1 : 2);
+      assert.equal(writes.filter(write => write.kind === 'folder.place').length, 2);
       assert.equal(writes.filter(write => write.kind === 'folder.place_undo').length, 2);
     } finally {
       await page?.unrouteAll({ behavior: 'wait' });
