@@ -216,6 +216,12 @@ try {
           const pending = card.getByRole('button', { name: 'Retry pin', exact: true });
           await pending.waitFor();
           assert.equal(await pending.isDisabled(), true);
+          await card.getByRole('button', { name: 'Close' }).click();
+          await page.getByRole('tab', { name: 'Feed' }).click();
+          await tab.click();
+          await page.locator('.knowledge-row [data-fact-id="' + cliReplacement.fact_id + '"]').click();
+          await pending.waitFor();
+          assert.equal(await pending.isDisabled(), true);
         } finally {
           releaseReceipt();
         }

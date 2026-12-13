@@ -399,12 +399,13 @@ export class TopicKnowledge {
       attempt.sending = true;
       this.pendingActions.set(key, attempt);
       control.disabled = true;
-      const result = await this.write(attempt.command);
-      attempt.sending = false;
-      if (!result.retry) {
-        this.pendingActions.delete(key);
-        pending = null;
-      }
+      attempt.completion = this.write(attempt.command).then(result => {
+        attempt.sending = false;
+        if (!result.retry) this.pendingActions.delete(key);
+        return result;
+      });
+      const result = await attempt.completion;
+      if (!result.retry) pending = null;
       control.disabled = false;
       if (!this.active()) return;
       if (result.ok) {
@@ -424,6 +425,15 @@ export class TopicKnowledge {
       }
     }, 'knowledge-outline');
     control.disabled = Boolean(pending?.sending);
+    if (pending?.sending) void pending.completion.then(result => {
+      if (!this.active() || !control.isConnected || request !== this.cardRequest) return;
+      if (result.retry) {
+        control.disabled = false;
+        status.textContent = result.message;
+      } else {
+        void this.showCard(fact.fact_id, this.cardOpener);
+      }
+    });
     return control;
   }
 

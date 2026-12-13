@@ -8176,7 +8176,7 @@ function enableFreshness(checkpoint, actorCheckpoint = null, beforeOpening = nul
   live?.listen(event => {
     if (event.state === 'live') topicState?.reconnected();
     if (refreshesContent(event)) {
-      if (topicKnowledge?.cardTopicId && topicKnowledge.cardTopicId !== topic.id)
+      if (topicKnowledge?.cardId && topicKnowledge.cardTopicId !== topic.id)
         freshness.invalidate('knowledge_card', 0, true);
       freshness.request({ contentChanged: true });
     }
