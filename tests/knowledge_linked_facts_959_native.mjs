@@ -184,9 +184,10 @@ try {
       const factId = linkWrite.target.fact_id;
       if (!phone) {
         await card.getByRole('button', { name: 'Close', exact: true }).click();
-        let announceHeld, releaseHeld, heldOnce = false, rereads = 0;
+        let announceHeld, releaseHeld, finishHeld, heldOnce = false, rereads = 0;
         const held = new Promise(resolve => { announceHeld = resolve; });
         const release = new Promise(resolve => { releaseHeld = resolve; });
+        const handled = new Promise(resolve => { finishHeld = resolve; });
         const holdFirstFact = async route => {
           const { name, args } = route.request().postDataJSON();
           if (name === 'knowledge_fact' && args.fact_id === factId) {
@@ -196,6 +197,12 @@ try {
               heldOnce = true;
               announceHeld();
               await release;
+              try {
+                await route.continue();
+              } finally {
+                finishHeld();
+              }
+              return;
             }
           }
           await route.continue();
@@ -223,6 +230,7 @@ try {
           assert.equal(await card.getByText(words, { exact: true }).count(), 0);
         } finally {
           releaseHeld();
+          if (heldOnce) await handled;
           await page.unroute('**/api/view', holdFirstFact);
         }
         await card.getByText('This fact changed after the search. Choose a current result.').waitFor();
