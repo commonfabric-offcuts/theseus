@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+import sqlite3
+from unittest.mock import patch
+
+from aim_next.contract import LIMITS
+from aim_next.research_wikis import (
+    FRONTIER, HOME_PAGE, OPEN_QUESTIONS, READING_FIELDS, RECORDED_BY_KEEPER, RESEARCH_PAGES,
+)
+from reader_fixture import ReaderCase
+import test_media
+
+
+class ResearchWikiCase(ReaderCase):
+    begin = test_media.MediaCase.begin
+    publish = test_media.MediaCase.publish
+    ready = test_media.MediaCase.ready
+
+    def setUp(self):
+        super().setUp()
+        self.wiki = self.make_wiki()
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w1"}))
+
+    def make_wiki(self, purpose="learns"):
+        return self.committed(self.command("wiki.create", {
+            "name": "Research", "purpose": purpose, "keeper_id": "agent-b", "cadence": "weekly",
+        }, {"topic_id": "t1"}))["wiki_id"]
+
+    def questions(self, *words, wiki=None, actor="owner", op=None):
+        return self.command("knowledge.wiki_questions", {"questions": list(words)}, {"wiki_id": wiki or self.wiki},
+                            actor=actor, op=op)
+
+    def home(self, actor="owner"):
+        result = self.store.view(actor, "knowledge_research", {"wiki_id": self.wiki})
+        self.assertNotIn("error", result, result)
+        return result
+
+    def add_answer(self, topic="t1", sources=(), actor="owner"):
+        return self.committed(self.command("knowledge.add", {
+            "subject": "A field observation", "words": "A sourced result.", "sources": list(sources),
+        }, {"topic_id": topic}, actor=actor))["fact_id"]
+
+    def link(self, fact, target, rel="answers", *, actor="owner", revision=1, linked=True):
+        return self.command("knowledge.link", {
+            "rel": rel, "target_kind": "fact" if rel == "answers" else "dossier", "target_id": target, "linked": linked,
+        }, {"fact_id": fact}, {"fact_revision": revision}, actor=actor)
+
+    def research(self, workspace="w1"):
+        return self.committed(self.command("knowledge.research", {"query": "What happened?"},
+                                           {"workspace_id": workspace}))
+
+    def propose(self, actor="agent-b", wiki=None):
+        return self.command("knowledge.propose", {
+            "kind": "question", "subject": "Does it recur?", "words": "Does it recur each spring?",
+            "why": "Follow up the trend", "source": {"kind": "message", "ref": self.opening["id"]},
+        }, {"wiki_id": wiki or self.wiki, "topic_id": "t1"}, actor=actor)
+
+    def test_starting_questions_commit_together_and_reuse_home(self):
+        self.rejected(self.questions("Does it recur?", wiki=self.make_wiki("keeps")), "WIKI_MODE")
+        self.rejected(self.questions("Does it recur?", "  "), "INVALID_ARGUMENT")
+        self.rejected(self.questions("Does it recur?", actor="outsider"), "FORBIDDEN")
+        self.assertEqual(self.sql("SELECT id FROM knowledge_pages"), [])
+        first = self.questions("What changed?", "When did it start?", op="start-questions")
+        home = self.committed(first)["home_page_id"]
+        self.assertEqual(first, self.questions("What changed?", "When did it start?", op="start-questions"))
+        self.assertEqual(self.committed(self.questions("Why did it change?"))["home_page_id"], home)
+        self.assertEqual(self.sql("SELECT p.name,p.kind,m.position FROM knowledge_pages p "
+                                  "JOIN knowledge_wiki_pages m ON m.page_id=p.id"), [("Home", "home", 0)])
+        self.assertEqual(self.sql("SELECT kind,state,about,section FROM knowledge_facts"),
+                         [("question", "current", home, "Open questions")] * 3)
+        self.assertEqual(self.sql("SELECT count(*) FROM knowledge_history WHERE act='added'"), [(3,)])
+
+    def test_frontier_is_for_the_outcome_researcher_and_uses_record_dismiss(self):
+        self.rejected(self.propose(actor="agent-a"), "FORBIDDEN")
+        self.rejected(self.propose(wiki=self.make_wiki("keeps")), "WIKI_MODE")
+        fact = self.committed(self.propose())["fact_id"]
+        before = self.home()
+        self.assertEqual(before["open_questions"], [])
+        self.assertEqual([(f["id"], f["why"]) for f in before["frontier"]], [(fact, "Follow up the trend")])
+        other = self.committed(self.propose())["fact_id"]
+        self.committed(self.command("knowledge.record_proposed", {
+            "facts": [{"fact_id": fact, "fact_revision": 1}],
+        }, {"wiki_id": self.wiki}))
+        self.committed(self.command("knowledge.dismiss_proposed", {"reason": "Already researched"},
+                                    {"wiki_id": self.wiki, "fact_id": other}, {"fact_revision": 1}))
+        after = self.home()
+        self.assertEqual(after["frontier"], [])
+        self.assertEqual([(q["id"], q["status"], q["revision"]) for q in after["open_questions"]],
+                         [(fact, "open", 2)])
+
+    def test_status_and_numbered_readable_sources(self):
+        open_q, working, answered, contested = [q["fact_id"] for q in self.committed(
+            self.questions("Open?", "Looking?", "Known?", "Disputed?"))["facts"]]
+        dossier = self.research()
+        self.committed(self.link(working, dossier["message_id"], "find_out"))
+        self.committed(self.memory())
+        answer = self.add_answer(sources=[
+            {"kind": "url", "ref": "https://example.org/z"},
+            {"kind": "url", "ref": "https://example.org/a"},
+            {"kind": "page", "ref": "memory-one"},
+            {"kind": "message", "ref": self.opening["id"]},
+        ])
+        self.committed(self.link(answer, answered))
+        self.committed(self.link(answer, contested, revision=2))
+        corrected = self.add_answer()
+        self.committed(self.link(corrected, answered))
+        view = self.store.view("owner", "knowledge_fact", {"fact_id": answer})["fact"]
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": answer},
+                                    {"fact_revision": view["fact_revision"]}))
+        rows = {q["id"]: q for q in self.home()["open_questions"]}
+        self.assertEqual([rows[q]["status"] for q in (open_q, working, answered, contested)],
+                         ["open", "in_progress", "answered", "contested"])
+        self.assertEqual(rows[working]["find_out"], {"id": dossier["message_id"], "topic_id": dossier["topic"]["id"]})
+        self.assertEqual(rows[answered]["answer"]["id"], corrected)
+        self.assertEqual([(s["kind"], s["ref"], s["number"]) for s in rows[contested]["answer"]["sources"]],
+                         [("message", self.opening["id"], 1), ("page", "memory-one", 2),
+                          ("url", "https://example.org/a", 3)])
+        self.committed(self.link(working, dossier["message_id"], "find_out", revision=2, linked=False))
+        self.assertEqual({q["id"]: q["status"] for q in self.home()["open_questions"]}[working], "open")
+
+    def test_shared_file_sources_keep_their_readable_carriers(self):
+        self.ready()
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Adjacent outcome",
+                                                        "team": ["agent-a", "agent-b"]}))
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w2"}))
+        topic = self.research("w2")["topic"]["id"]
+        carrier = self.committed(self.command("message.post", {
+            "body": "Source file", "attachments": [{"id": "media-one"}],
+        }, {"topic_id": topic}))["message_id"]
+        question = self.committed(self.questions("Why?"))["facts"][0]["fact_id"]
+        answer = self.add_answer(sources=[{"kind": "file", "ref": "media-one"}])
+        self.committed(self.link(answer, question))
+        source = self.home("agent-a")["open_questions"][0]["answer"]["sources"][0]
+        self.assertEqual(source["source_ref"], {"kind": "message", "id": carrier})
+        file = self.store.view("agent-a", "media", {"media_id": source["ref"], "source_ref": source["source_ref"]})
+        self.assertEqual(file["state"], "ready")
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='agent-a'")
+        self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"], [])
+        self.assertNotIn("source_ref", self.home()["open_questions"][0]["answer"]["sources"][0])
+
+    def test_a_message_citation_returns_after_its_edit_hold_expires(self):
+        message = self.send("Original source")["id"]
+        question = self.committed(self.questions("Why?"))["facts"][0]["fact_id"]
+        answer = self.add_answer(sources=[{"kind": "message", "ref": message}])
+        self.committed(self.link(answer, question))
+        self.committed(self.command("message.edit_open", {"holder": "laptop"}, {"message_id": message}))
+        self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"], [])
+        self.assertEqual(self.home()["open_questions"][0]["answer"]["sources"][0]["ref"], message)
+        renewed = self.sql("SELECT renewed_ms FROM message_edit_sessions WHERE message_id=?", (message,))[0][0]
+        with patch("aim_next.delivery._now_ms", return_value=renewed + LIMITS["edit_hold_ms"] + 1):
+            self.assertEqual(self.home("agent-a")["open_questions"][0]["answer"]["sources"][0]["ref"], message)
+
+    def test_superseding_a_question_or_disputed_answer_keeps_its_links(self):
+        question = self.committed(self.questions("Why?"))["facts"][0]["fact_id"]
+        dossier = self.research()
+        self.committed(self.link(question, dossier["message_id"], "find_out"))
+        answer = self.add_answer()
+        self.committed(self.link(answer, question))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": answer}, {"fact_revision": 2}))
+        revised_q = self.committed(self.command("knowledge.supersede", {
+            "subject": "Why now?", "words": "Why has it started now?", "sources": [],
+        }, {"fact_id": question}, {"fact_revision": 2}))["fact_id"]
+        previous = self.home()["open_questions"][0]
+        self.assertEqual((previous["id"], previous["status"]), (revised_q, "contested"))
+        self.assertEqual(previous["find_out"]["id"], dossier["message_id"])
+        replacement = self.committed(self.command("knowledge.supersede", {
+            "subject": "Correction", "words": "A corrected explanation.", "sources": [],
+        }, {"fact_id": answer}, {"fact_revision": 3}))["fact_id"]
+        current = self.home()["open_questions"][0]
+        self.assertEqual((current["answer"]["id"], current["status"]), (replacement, "answered"))
+
+    def test_links_check_each_outcome_and_recheck_dossier_visibility(self):
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Adjacent outcome",
+                                                        "team": ["agent-b"]}))
+        self.committed(self.command("knowledge.research_agent", {"agent_id": "agent-b"}, {"workspace_id": "w2"}))
+        hidden = self.research("w2")
+        answer = self.add_answer(hidden["topic"]["id"])
+        question = self.committed(self.questions("Where?"))["facts"][0]["fact_id"]
+        self.rejected(self.link(answer, question), "FORBIDDEN")
+        self.rejected(self.link(question, hidden["message_id"], "find_out", actor="agent-a"), "FORBIDDEN")
+        self.committed(self.link(question, hidden["message_id"], "find_out"))
+        self.assertEqual(self.home()["open_questions"][0]["status"], "in_progress")
+        self.assertEqual(self.home("agent-a")["open_questions"][0]["status"], "open")
+        self.assertIsNone(self.home("agent-a")["open_questions"][0]["find_out"])
+        self.rejected(self.store.view("outsider", "knowledge_research", {"wiki_id": self.wiki}), "FORBIDDEN")
+
+    def test_sections_stay_bounded_and_read_through_existing_indexes(self):
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            no_home = []
+            db.set_trace_callback(no_home.append)
+            self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
+        home = self.committed(self.questions("What changed?"))["home_page_id"]
+        self.committed(self.questions(*(f"Question {index}?" for index in range(100))))
+        with sqlite3.connect(self.path) as db:
+            db.row_factory = sqlite3.Row
+            many = []
+            db.set_trace_callback(many.append)
+            research = self.store._view_knowledge_research(db, "owner", {"wiki_id": self.wiki})
+            self.assertEqual(len(many), len(no_home))
+            self.assertLessEqual(len(research["open_questions"]), 100)
+            self.assertTrue(research["partial"]["open_questions"])
+            args = {"actor": "owner", "agent": False, "home": home, "section": "Open questions", "workspace": "w1",
+                    "limit": 101, "wiki": self.wiki, "kind": "concept", "keeper": "agent-b", "since": 0, "hold_since": 0}
+            for query, parameters, indexes in (
+                (HOME_PAGE, (self.wiki, "w1"), ["knowledge_wiki_contents"]),
+                (OPEN_QUESTIONS, args, ["knowledge_page_facts", "knowledge_link_target"]),
+                (FRONTIER, args, ["knowledge_page_facts"]),
+                ("SELECT p.id" + RESEARCH_PAGES, args, ["knowledge_wiki_contents"]),
+                ("SELECT p.id," + READING_FIELDS + RESEARCH_PAGES, {**args, "kind": "source"},
+                 ["knowledge_wiki_contents", "knowledge_page_facts"]),
+                (RECORDED_BY_KEEPER, args, ["knowledge_history_actor"]),
+            ):
+                with self.subTest(query=query[:80]):
+                    details = "\n".join(row["detail"] for row in db.execute("EXPLAIN QUERY PLAN " + query, parameters))
+                    for index in indexes:
+                        self.assertRegex(details, r"SEARCH .*" + index, details)
+
+    def test_header_and_fields_describe_current_wiki(self):
+        home = self.committed(self.questions("Why?"))["home_page_id"]
+        with sqlite3.connect(self.path) as db:
+            db.executemany("INSERT INTO knowledge_pages(id,workspace_id,topic_id,name,name_key,kind,created_ms) "
+                           "VALUES (?,'w1','t1',?,?,?,1)",
+                           [("concept", "Migration", "migration", "concept"),
+                            ("reading", "Field notes", "field notes", "source")])
+            db.executemany("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES (?,?,?)",
+                           [(self.wiki, "concept", 1), (self.wiki, "reading", 2)])
+        answer = self.add_answer(actor="agent-b")
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE knowledge_facts SET about=? WHERE id=?", (home, answer))
+            db.executemany("INSERT INTO knowledge_facts(id,workspace_id,topic_id,subject,words,author_id,created_ms,"
+                           "about,field,value) VALUES (?,'w1','t1',?,'Observation','owner',1,'reading',?,?)",
+                           [("summary", "Summary", "summary", "First survey"), ("year", "Year", "year", "2025")])
+        self.committed(self.command("wiki.ran", target={"wiki_id": self.wiki}, actor="agent-b"))
+        view = self.home()
+        self.assertEqual(view["header"]["keeper_id"], "agent-b")
+        self.assertEqual(view["header"]["research_agent_id"], "agent-b")
+        self.assertEqual(view["header"]["cadence"], "weekly")
+        self.assertGreater(view["header"]["last_run_ms"], 0)
+        self.assertEqual(view["header"]["recorded_last_week"], 1)
+        self.assertEqual([page["id"] for page in view["concepts"]], ["concept"])
+        self.assertEqual([(page["year"], page["summary"]) for page in view["reading_list"]], [("2025", "First survey")])
+        with patch("aim_next.research_wikis._now_ms", return_value=view["header"]["last_run_ms"] + 8 * 86400000):
+            self.assertEqual(self.home()["header"]["recorded_last_week"], 0)

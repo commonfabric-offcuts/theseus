@@ -575,7 +575,7 @@ class Knowledge:
         if FACT_FIELDS - set(args) or set(args) - FACT_FIELDS - FACT_OPTIONS:
             raise Refusal("INVALID_ARGUMENT", "Give the fact's subject, words and sources")
         kind = args.get("kind", default_kind)
-        if kind not in FACT_KINDS:
+        if kind not in FACT_KINDS and (kind, default_kind) != ("question", "question"):
             raise Refusal("INVALID_ARGUMENT", "Choose a known Knowledge fact kind")
         subject = _knowledge_text(args["subject"], "Subject", required=True)
         words = _knowledge_text(args["words"], "Fact words", required=True)
@@ -645,6 +645,17 @@ class Knowledge:
             db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
                        "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
                        "AND rel='task_owner' AND target_kind='actor'", (new_id, fact["id"]))
+        if fact["kind"] == fields[1] == "question":
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                       "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
+                       "AND rel='find_out' AND target_kind='dossier'", (new_id, fact["id"]))
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                       "SELECT fact_id,rel,target_kind,? FROM knowledge_links WHERE target_kind='fact' "
+                       "AND target_id=? AND rel='answers'", (new_id, fact["id"]))
+        elif fact["kind"] != "question" and fields[1] != "question":
+            db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) "
+                       "SELECT ?,rel,target_kind,target_id FROM knowledge_links WHERE fact_id=? "
+                       "AND rel='answers' AND target_kind='fact'", (new_id, fact["id"]))
         revision = fact["revision"] + 1
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
                    (new_id, revision, fact["id"]))
@@ -754,14 +765,29 @@ class Knowledge:
         required = {"rel", "target_kind", "target_id"}
         if required - set(args) or set(args) - required - {"linked"} or type(args.get("linked", True)) is not bool:
             raise Refusal("INVALID_ARGUMENT", "Give a Knowledge link and whether it should exist")
-        fact = self._knowledge_write_target(db, actor, envelope, ("current",))
         rel, target_kind = args["rel"], args["target_kind"]
         target_id = _identifier(args["target_id"], "target_id")
         linked = args.get("linked", True)
+        states = ("current", "wrong") if (rel, target_kind) == ("answers", "fact") and not linked else ("current",)
+        fact = self._knowledge_write_target(db, actor, envelope, states)
         if (rel, target_kind) == ("related", "fact") and target_id != fact["id"]:
             target = self._knowledge_fact(db, actor, target_id)
             if linked and target["state"] != "current":
                 raise Refusal("FACT_STATE", "Only current facts can be related")
+        elif (rel, target_kind) == ("answers", "fact"):
+            target = self._knowledge_fact(db, actor, target_id)
+            if target["workspace_id"] != fact["workspace_id"]:
+                raise Refusal("FORBIDDEN", "An answer and its question must be in the same outcome")
+            if fact["kind"] == "question" or target["kind"] != "question":
+                raise Refusal("INVALID_ARGUMENT", "Link an answer to a question")
+            if linked and target["state"] != "current":
+                raise Refusal("FACT_STATE", "An answer needs a current question")
+        elif (rel, target_kind) == ("find_out", "dossier"):
+            if fact["kind"] != "question":
+                raise Refusal("INVALID_ARGUMENT", "Link a Find out dossier from a question")
+            target = self._message_access(db, actor, target_id)
+            if target["private_to"] is not None or StackRoots(db, actor).root(target_id) != target_id:
+                raise Refusal("INVALID_ARGUMENT", "Choose a public dossier root")
         elif (rel, target_kind) == ("linked_into", "workspace") and target_id != fact["workspace_id"]:
             self._workspace(db, actor, target_id)
             if linked:
