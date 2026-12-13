@@ -2235,6 +2235,7 @@ html[data-things-open] body>.message-menu-list{z-index:26}
 .pending-send-reason{overflow-wrap:anywhere;margin:.35rem 0}
 .pending-send-time{font-size:.8rem;font-weight:400}
 .pending-send[data-send-state=refused] .pending-send-state{display:block;margin-inline-start:0;overflow-wrap:anywhere}
+.pending-send[data-send-state=refused] .pending-send-check{background:transparent;border-color:transparent;color:inherit;text-decoration:underline}
 
 /* The existing overflow receipt needs the width of its words. */
 .notebook-menu.said,.deck-menu.said,.stack-tool.said,.notebook-sheet-head .sheet-glyph.said{width:max-content;padding-inline:.45rem;white-space:nowrap;font-size:.78rem;font-weight:650;color:var(--accent)}
