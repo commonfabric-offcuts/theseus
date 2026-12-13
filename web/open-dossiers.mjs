@@ -1,4 +1,5 @@
 import { watchAnswerFeedback } from './answer-feedback.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { makeDossierListRow, paintDossierListRow } from './dossier-list-row.mjs';
 import { menuDoor } from './outline-menus.mjs';
 import { writing } from './pane-keys.mjs';
@@ -17,6 +18,13 @@ import { moveTearGhost, outsideTearBounds, tearPoint } from './window-tear.mjs';
 const PAGE = 40;
 const ROW = 'button[data-open-dossier]';
 const ROW_CONTROL = `${ROW}, button[data-open-dossier-unread]`;
+const scrolledRailPorts = new WeakMap();
+
+function watchRailScroll(port) {
+  if (!port || scrolledRailPorts.has(port)) return;
+  scrolledRailPorts.set(port, false);
+  port.addEventListener('scroll', () => scrolledRailPorts.set(port, port.scrollTop !== 0), { passive: true });
+}
 const EDITOR = 'input, textarea, select, [contenteditable]';
 const unloadedCount = page => Math.max(0, (page.listCount ?? 0) - page.items.size);
 
@@ -285,7 +293,10 @@ export class OpenDossiers {
     this.rail?.hideQuiet?.remove();
     const view = this.list(true);
     view.below = this.watchRowsBelow(view, part.disclosure, true);
-    this.rail = { part, visible, list: view };
+    const port = part.details.closest('#things');
+    watchRailScroll(view.box);
+    watchRailScroll(port);
+    this.rail = { part, visible, list: view, port };
     if (this.hideDossiers) {
       if (!this.popupHide) {
         this.popupHide = this.hideQuietButton();
@@ -307,7 +318,7 @@ export class OpenDossiers {
     button.type = 'button';
     if (rail) button.tabIndex = -1;
     button.hidden = true;
-    let frame = null, rows = null;
+    let cancelUpdate = null, rows = null;
     const measure = () => {
       if (!box.clientHeight) return null;
       const top = box.getBoundingClientRect().top + box.clientTop;
@@ -330,7 +341,7 @@ export class OpenDossiers {
       return null;
     };
     const update = () => {
-      frame = null;
+      cancelUpdate = null;
       if (!button.isConnected) return;
       const next = measure();
       if (next) {
@@ -346,7 +357,7 @@ export class OpenDossiers {
       box.toggleAttribute('data-rows-below', Boolean(next));
     };
     const schedule = () => {
-      if (frame === null) frame = this.win.requestAnimationFrame(update);
+      cancelUpdate ??= afterPaint(this.win, update);
     };
     button.onclick = () => {
       const next = measure();
@@ -369,7 +380,7 @@ export class OpenDossiers {
       size.disconnect();
       changes.disconnect();
       box.removeEventListener('scroll', schedule);
-      if (frame !== null) this.win.cancelAnimationFrame(frame);
+      cancelUpdate?.();
       box.removeAttribute('data-rows-below');
       button.remove();
     };
@@ -1033,13 +1044,15 @@ export class OpenDossiers {
   }
 
   holdScroll({ includeRail = true } = {}) {
-    const list = includeRail && this.rail?.visible() ? this.rail.list.box : null;
-    const rail = list?.closest('#things');
+    const list = this.rail?.list.box, rail = this.rail?.port;
+    const holdList = includeRail && scrolledRailPorts.get(list);
+    const holdRail = includeRail && scrolledRailPorts.get(rail);
+    const visible = (holdList || holdRail) && this.rail.visible();
     const popup = holdScroll(this.popup?.open ? this.popList.box : null, ROW);
-    const rows = holdScroll(list, ROW, rail);
+    const rows = holdScroll(visible && holdList ? list : null, ROW, rail);
     // Keep the list's frame in the outer rail. An inner scroll clamp
     // changes the row's position inside that frame, not the rail's layout.
-    const right = holdScroll(rail, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
+    const right = holdScroll(visible && holdRail ? rail : null, `.things-head, .things-sec > summary, .open-dossiers-list, .things-list > li,
       .things-thumbs > a, .archive-shelf-head, .shelf-dossier, .archive-shelf details > summary`);
     const ports = [popup, rows, right].filter(Boolean);
     return {

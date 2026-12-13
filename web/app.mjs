@@ -2548,7 +2548,10 @@ function keepListAnchor(paint, act = null, { revised = [], incoming = false, clo
       }
       anchorDepth--; restoreListAnchor(saved, { painted: true });
       restoreWindows?.();
-      anchorWatch?.interaction.rebase();
+      // A passive repaint only needs a baseline for later frames. Keep
+      // the current baseline synchronous when a person owns the place.
+      const afterFrame = !interaction && !act && !closingWriting && !typingField(document.activeElement);
+      anchorWatch?.interaction.rebase({ afterFrame });
       rememberListAnchor();
     }
   };

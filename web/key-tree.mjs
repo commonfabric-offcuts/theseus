@@ -19,6 +19,7 @@
 // pane's place and holds the focus with the keys' ring, so ↑ ↓ and → go on
 // from it; the row's own act then runs as it always did.
 import { keyAction } from './pane-keys.mjs';
+import { afterPaint } from './after-paint.mjs';
 import { revealSelection } from './reveal.mjs';
 import { reach } from './arrow-reach.mjs';
 
@@ -100,13 +101,10 @@ export class KeyTree {
   soon() {
     if (this.queued) return;
     this.queued = true;
-    const win = this.doc.defaultView;
-    const refresh = () => {
+    afterPaint(this.doc.defaultView, () => {
       this.queued = false;
       this.refresh();
-    };
-    if (win.requestAnimationFrame) win.requestAnimationFrame(() => win.requestAnimationFrame(refresh));
-    else queueMicrotask(refresh);
+    });
   }
   list() { return this.rows().filter(row => shown(row.el)); }
   // The row a focused element is.

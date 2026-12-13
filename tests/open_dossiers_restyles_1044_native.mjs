@@ -16,9 +16,9 @@ try {
   const { origin, agent } = await fixture.control({ method: 'ready' });
   await fixture.control({ method: 'navigation_topics', topics: [{ id: topic, title: 'Field notes' }] });
   let serial = 0;
-  const post = async body => {
+  const post = async (body, extra = {}) => {
     const receipt = await fixture.control({ method: 'agent_message', source: 'topic', topic_id: topic,
-      sender: agent, body, read: true, join: serial === 0, divergence_reason: 'Independent field note.', operation_id: `restyle-${++serial}` });
+      sender: agent, body, read: true, join: serial === 0, divergence_reason: 'Independent field note.', operation_id: `restyle-${++serial}`, ...extra });
     assert.equal(receipt.status, 'committed', JSON.stringify(receipt));
     return receipt.result.message_id;
   };
@@ -35,6 +35,26 @@ try {
   if (!await destination.isVisible()) await page.locator('#outline .ol-disclosure[aria-controls="ol-topics-w1"]').click();
   await destination.click();
   await page.getByRole('heading', { name: 'Field notes', exact: true }).waitFor();
+
+  // A Live reply may reach the new feed before a passive baseline has run.
+  const feed = page.locator('#messages');
+  const currentCard = feed.locator('.message-card[data-id]:visible').first();
+  await currentCard.waitFor();
+  const currentId = await currentCard.getAttribute('data-id');
+  const focused = feed.locator(`.message-card[data-id="${currentId}"]`);
+  const beforeReply = await focused.evaluate(card => {
+    card.focus({ preventScroll: true, focusVisible: true });
+    return card.getBoundingClientRect().top;
+  });
+  assert.equal(await focused.evaluate(card => document.activeElement === card), true);
+  const reply = await post('A Live reply after the switch', {
+    reply_to: currentId, reply_without_quote: 'A second observation for this field note.',
+  });
+  await feed.locator(`[data-id="${reply}"]`).first().waitFor({ state: 'attached' });
+  assert.equal(await focused.evaluate(card => document.activeElement === card), true);
+  const afterReply = await focused.evaluate(card => card.getBoundingClientRect().top);
+  evidence.focusedReply = { before: beforeReply, after: afterReply };
+  assert.ok(Math.abs(afterReply - beforeReply) <= 1, JSON.stringify(evidence.focusedReply));
 
   const section = page.locator('#things .things-sec[data-key=dossiers]');
   await section.waitFor();
