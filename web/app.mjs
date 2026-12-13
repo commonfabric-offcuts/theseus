@@ -10594,7 +10594,8 @@ async function initializeOutcomePage(route) {
     // Keep the shared New topic heading, but let the outline own all lists.
     for(const child of [...$('topic-navigation').children])if(!child.classList.contains('rail-heading'))child.hidden=true;
     $('topic-navigation').append(cardsHost);
-    const topicCards=new OutcomeTopicCards({host:cardsHost,color:colorShown,named:displayActor,painted:values=>outcomePageLayout?.topics(values)});
+    const topicCards=new OutcomeTopicCards({host:cardsHost,color:colorShown,named:displayActor,painted:values=>outcomePageLayout?.topics(values),
+      selectTopic:(item,card,event,gesture)=>shell.outline?.selectCardTopic(topicCards,item,card,event,gesture)});
     outcomePageLayout=new OutcomePageLayout({host:$('outcome-page'),side,team:$('outcome-team'),cards:topicCards,reader:bootstrap.actor,color:colorShown,scope:route.id});
     colors??=new AgentColors({api,instanceId:bootstrap.instance_id,authority:()=>bootstrap.authority});
     outcomePageLayout.unlisten=colors.listen(()=>{if(!retired){topicCards.repaint();outcomePageLayout.paint();teamPanel?.paint();}});

@@ -26,7 +26,25 @@ receipt and commit any change signals in the same transaction. Tree changes
 emit a workspace-scoped `folder` change naming a folder and its revision.
 A folder move emits one change for each folder it moves or shifts.
 Placement batches emit one such change for the outcome's `placements` record.
-The sidebar and outcome use the change to refresh the topic tree and counts.
+The outline and the outcome home use these changes to update the views they
+already hold. Topic opening adds no folder selection reads.
+
+The outcome home shows topics at the root when the folder tree is complete.
+If the tree is truncated, it falls back to the flat list. Command-click
+(Control-click on other platforms) toggles a topic, Shift-click selects a
+range and Escape clears it. On a phone, hold a topic to start selecting and
+tap to add or remove topics. The shared bar moves selected topics, aliases
+them in a folder or makes a folder for them. Undo uses the original placement
+operation. The browser keeps an in-flight placement command and any live Undo
+receipt for the current tab and sign-in. After navigation it checks the
+original operation. On the original outcome page, Check again stays on its
+topic list even when the rail drawer is closed. If Core never received the
+command, that explicit action retries the same operation. The page reads the
+bounded folder tree when opening a destination
+picker, and Core resolves the change against the selected topics' current
+placements. If aliases were truncated, the card says “Also in more folders
+than shown” in its hover title and accessible name. Rows without placement
+fields stay readable in the flat fallback and are excluded from selection.
 
 Agents can use the [folder CLI verbs](agent-cli.md#everyday-verbs) for outcomes
 they belong to. The verbs take outcome, folder and topic IDs, and support

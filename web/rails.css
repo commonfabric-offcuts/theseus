@@ -654,7 +654,13 @@ body[data-people-session="other-person"] > :not(.workspace-layout) { display: no
 }
 .ol-selection-bar button:enabled:hover { background:var(--rail-hover,var(--row-hover)) }
 .ol-selection-bar button:disabled { color:var(--muted) }
-.ol-selection-bar p { margin:0 }
+.ol-selection-bar p { margin:0;text-align:start }
+.ol-selection-bar .ol-folder-check {
+  justify-self:end;
+  padding-inline:.65rem;
+  border:1px solid var(--line);
+  border-radius:.4rem;
+}
 .ol-selection-bar .ol-folder-rename { min-inline-size:0 }
 .ol-folder-picker {
   max-inline-size:min(26rem,calc(100vw - 2rem));
