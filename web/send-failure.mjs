@@ -1,0 +1,56 @@
+import { shownTime } from './times.mjs';
+import { webLinks } from './links.mjs';
+
+export function notSentLabel(item, count = 1) {
+  const times = count > 1 ? ` ×${count}` : '';
+  const kept = item.restoredWriting ? 'back in the box' : 'kept here';
+  return `Not sent${times} — your words are ${kept}`;
+}
+
+export function sendFailureDetail(error) {
+  const message = error?.message?.trim();
+  if (!message) return '';
+  return error.code === 'LINK_UNOPENABLE' ? message.split(' Use ?topic=TOPIC', 1)[0] : message;
+}
+
+export function sendFailureReason(error, { body = '', restored = false, topicName = () => null,
+  actorName = () => null, sourceTopic = null } = {}) {
+  const kept = restored ? 'Your words are back in the box.' : 'Your attempted words are kept here.';
+  switch (error?.code) {
+    case 'REVISION_CONFLICT':
+      return `Not sent: this draft changed on another device. ${kept}`;
+    case 'FORBIDDEN':
+    case 'TOPIC_NOT_FOUND':
+      return "Not sent: you can't post here any more.";
+    case 'OFFLINE':
+    case 'TIMEOUT':
+    case 'REQUEST_TIMEOUT':
+      return `Not sent: no connection. ${kept}`;
+    case 'LINK_UNOPENABLE': {
+      const detail = sendFailureDetail(error);
+      const recipient = /^Recipient (\S+) cannot open the destination\.$/.exec(detail)?.[1];
+      if (!recipient) return 'Not sent: this link cannot be opened. Remove the link, or use one everyone here can open.';
+      // Release 812 identifies the recipient but omits which link they could
+      // not open. Use its name only when the attempted words point to one topic.
+      const targets = webLinks(body).filter(link => link.route);
+      const topics = new Set(targets.map(link => link.route.kind === 'topic' ? link.route.id : null));
+      const target = topics.size === 1 ? topics.values().next().value : null;
+      const name = target ? topicName(target) : null;
+      const link = name ? `the link to ${name}` : 'a link in this message';
+      const follower = actorName(recipient) || recipient;
+      const topic = sourceTopic ?? 'this topic';
+      return `Not sent: ${follower} follows ${topic} and can't open ${link}. Remove the link, or use one everyone here can open.`;
+    }
+    default:
+      return error?.code ? `Not sent: Theseus refused it (${error.code}). ${kept}` : 'Not sent: Theseus refused this attempt.';
+  }
+}
+
+export const sendAttemptTime = item => Number.isFinite(item.attemptedMs) ? shownTime(item.attemptedMs) : '';
+
+export function sendFailureKey(item, error) {
+  if (!error?.code) return null;
+  const words = item.snapshot;
+  return JSON.stringify([error.code, error.message, error.details, words.body, words.attachments, words.quotes,
+    words.addressees, words.whisper, words.intent, words.reply_to, words.exchange_id, item.authority, item.design]);
+}
