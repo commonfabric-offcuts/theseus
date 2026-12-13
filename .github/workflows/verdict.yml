@@ -7,9 +7,9 @@
 # itself and rebuilds it from authenticated parents, runs this controller's own
 # validator against the candidate's tree, with the base branch's own last runs
 # as the evidence of what already fails there, and publishes the result as a
-# check run on the pull request's head commit. That check run, named Verdict, is
-# the one a branch rule requires. Every change to a test's definition is listed
-# in it for the item's reviewer, since a change can rewrite its own tests.
+# check run on the pull request's head commit. A branch rule can require
+# Verdict for <base>, where <base> is the approved target. The check lists changes
+# to test definitions for the item's reviewer, since a change can rewrite its own tests.
 #
 # A push to an approved branch is judged the same way, with no pull request: the
 # pushed head is the candidate and its first parent the base it is compared
@@ -70,7 +70,7 @@ env:
   # The branches whose pull requests are judged, named exactly: the base's own runs say what already fails there, and
   # the base's tree is what the candidate is held against, so a base is approved by being listed here, never by
   # matching a shape. A new release branch is added by a reviewed change to this file.
-  APPROVED_BASES: release/live72,codex/aim-next,release/live73
+  APPROVED_BASES: release/live72,codex/aim-next,release/live73,release/first-02
 
 jobs:
   judge:
