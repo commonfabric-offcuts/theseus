@@ -10,6 +10,22 @@ import { miniDocument } from './fixtures/mini_dom.mjs';
 const context = { instanceId: 'fixture', actor: 'tony', sourceRef: { kind: 'message', id: 'm-1' }, topicId: 't1', kind: 'reply' };
 const editor = (draft = {}) => new Editor(context, { id: 'reply', revision: 0, generation: 'g', ...draft });
 
+test('a pill’s Whisper choice is saved with the first words or applied to existing writing', () => {
+  const first = editor({ intent: null, whisper: null });
+  first.offerAddressing(['fable'], 'whisper');
+  assert.deepEqual([first.draft.addressees, first.draft.intent, first.draft.whisper], [[], null, null]);
+  first.edit({ body: 'Private words' });
+  assert.deepEqual([first.draft.addressees, first.draft.intent, first.draft.whisper], [['fable'], null, true]);
+  first.edit({ body: '' });
+  assert.deepEqual([first.draft.addressees, first.draft.intent, first.draft.whisper], [[], null, null]);
+  assert.deepEqual(first.offeredAddressees, ['fable']);
+
+  const kept = editor({ body: 'Keep these words', addressees: ['fable'], intent: 'ask' });
+  kept.offerAddressing(['lin'], 'whisper');
+  assert.equal(kept.draft.body, 'Keep these words');
+  assert.deepEqual([kept.draft.addressees, kept.draft.intent, kept.draft.whisper], [['lin'], null, true]);
+});
+
 test('a reply takes the author it was offered with the first thing written, and only then', () => {
   const reply = editor();
   reply.offerAddressees(['fable']);

@@ -219,7 +219,7 @@
     body:is(.notebook-docked,:has(>.notebook-draft-sheet.notebook-docked[open])) .workspace-layout:where(:has(>.rail:not([hidden]))){grid-template-columns:var(--rail-col) minmax(0,1fr) minmax(0,1fr)}
     dialog.notebook-sheet-dialog.notebook-docked[open]{width:calc((100vw - var(--rail-col))/2 - 1.5rem)}
     body.notebook-docked #new-message-sheet[open][data-width-edges]{left:calc(var(--rail-col) + 1rem);
-      width:min(var(--composer-width,var(--widest)),calc((100vw - var(--rail-col))/2 - 2rem));max-width:calc((100vw - var(--rail-col))/2 - 2rem);
+      width:min(var(--composer-preferred-width),calc((100vw - var(--rail-col))/2 - 2rem));max-width:calc((100vw - var(--rail-col))/2 - 2rem);
       min-width:min(280px,calc((100vw - var(--rail-col))/2 - 2rem))}
   }
 }

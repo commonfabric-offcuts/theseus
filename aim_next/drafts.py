@@ -294,6 +294,10 @@ class Drafts:
             snapshot["addressees"] = addressing.addressed(db, row["topic_id"], actor, snapshot)
         if kept is not None:
             snapshot["addressees"] = [kept, *(name for name in snapshot["addressees"] if name != kept)]
+        if "whisper_addressee" in args:
+            shown = _identifier(args["whisper_addressee"], "whisper_addressee")
+            if snapshot.get("whisper") is not True or snapshot["addressees"] != [shown]:
+                raise Refusal("WHISPER_RECIPIENT_CHANGED", "The whisper recipient changed. Review who will receive it before sending.")
         if args.get("design") is not None:
             design = message_design.validated(args["design"])
             resolved = dict(snapshot)

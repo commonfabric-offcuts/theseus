@@ -199,7 +199,10 @@ class HostedSeats:
                          "WHERE s.end_state IS NULL AND s.state IN ('pending','preparing') "
                          "AND NOT EXISTS (SELECT 1 FROM metadata WHERE key=?||s.agent_id))", (HOLDING_PREFIX,)).fetchone()[0]),
                 'ending': bool(db.execute("SELECT EXISTS (SELECT 1 FROM hosted_seats WHERE end_state='ending')").fetchone()[0]),
-                'ready_seq': db.execute("SELECT coalesce(max(s.ready_seq),0) FROM hosted_seats s INDEXED BY hosted_seats_adopt JOIN actors a ON a.id=s.agent_id AND a.enabled=1 JOIN workspace_members m ON m.workspace_id=s.workspace_id AND m.actor_id=s.agent_id WHERE s.state='ready' AND s.end_state IS NULL").fetchone()[0]}
+                'ready_seq': db.execute("SELECT coalesce(max(s.ready_seq),0) FROM hosted_seats s INDEXED BY hosted_seats_adopt "
+                                        "JOIN actors a ON a.id=s.agent_id AND a.enabled=1 "
+                                        "WHERE s.state='ready' AND s.end_state IS NULL "
+                                        "AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.actor_id=s.agent_id)").fetchone()[0]}
         due = self._next_retirement_due(db)
         if due is not None:
             schedule['retirement_due_ms'] = due
@@ -653,9 +656,12 @@ class HostedSeats:
             ownership = self._seat_owned(db, guard, token, now)
             if ownership != 'running':
                 return {'status': ownership}, False
+            # The provisioning outcome stays on the seat record. A ready seat
+            # can serve the other outcomes where its agent is still a member.
             row = db.execute("SELECT s.* FROM hosted_seats s INDEXED BY hosted_seats_adopt JOIN actors a ON a.id=s.agent_id AND a.enabled=1 "
-                             "JOIN workspace_members m ON m.actor_id=s.agent_id AND m.workspace_id=s.workspace_id "
-                             "WHERE s.state='ready' AND s.end_state IS NULL AND s.ready_seq>? ORDER BY s.ready_seq LIMIT 1", (after,)).fetchone()
+                             "WHERE s.state='ready' AND s.end_state IS NULL AND s.ready_seq>? "
+                             "AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.actor_id=s.agent_id) "
+                             "ORDER BY s.ready_seq LIMIT 1", (after,)).fetchone()
             return {'status': 'ok', 'seat': _record(row, private=True) if row else None,
                     'resume_generation': self._seat_resume_generation(db)}, False
         return self._effect(guard, action)

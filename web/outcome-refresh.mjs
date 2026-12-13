@@ -10,6 +10,7 @@ export function outcomeInvalidation(workspace, actor) {
     if (kind === 'workspace_link') continue; // Links repaint through their rail's Live listener.
     if (kind === 'workspace') return outcomeReads();
     if (kind === 'topic') add('topics', 'standing', 'targets', 'pipeline', 'counts');
+    else if (kind === 'folder') add('topics', 'counts');
     else if (kind === 'memory') add('references');
     else if (kind === 'checks') add('targets', 'standing', 'counts');
     else if (kind === 'pipeline') add('pipeline', 'targets', 'topics', 'counts');

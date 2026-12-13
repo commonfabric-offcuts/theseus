@@ -299,10 +299,10 @@ class DossierMove:
         _, source, root, fields = self._move_root(db, actor, _identifier(args.get("message_id")))
         # One owner of the rail's list, paging and personal order. Leave the raw
         # page intact; the picker omits its source after arranging the topics.
-        page = self._view_workspace_topics(db, actor, {
+        return self._view_workspace_topics(db, actor, {
             "workspace_id": source["workspace_id"],
-            **{key: args[key] for key in ("limit", "cursor", "build") if key in args}})
-        return {**page, "workspace_id": source["workspace_id"], "root_id": root, "topic_id": source["id"], **fields}
+            **{key: args[key] for key in ("limit", "cursor", "build") if key in args}},
+            move_context={"workspace_id": source["workspace_id"], "root_id": root, "topic_id": source["id"], **fields})
 
     def _view_topic_membership(self, db, actor, args):
         topic = self._topic(db, actor, args.get("topic_id"))

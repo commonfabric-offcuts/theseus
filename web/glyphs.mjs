@@ -58,6 +58,7 @@ const DRAWN = {
   starred: { d: 'M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z', fill: true },
   // Open its record: a box with an arrow out of it, as the Notebook sheet's Open as a full page.
   openpage: { d: 'M11.5 3.5h5v5M16.5 3.5l-6 6M8.5 4.5h-4v11h11v-4', vb: '0 0 20 20', sw: '1.7' },
+  settings: { d: 'M9.5 5.8l.6-2.3h3.8l.6 2.3 1.6.9 2.3-.6 1.9 3.3-1.7 1.7v1.8l1.7 1.7-1.9 3.3-2.3-.6-1.6.9-.6 2.3h-3.8l-.6-2.3-1.6-.9-2.3.6-1.9-3.3 1.7-1.7v-1.8L3.7 9.4l1.9-3.3 2.3.6z M14.5 12a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0z' },
   // Fold its stack and Open its stack: the dossier's chevron, closed and open.
   chevron: { d: 'M9 6l6 6-6 6' },
   chevdown: { d: 'M6 9l6 6 6-6' },

@@ -11,6 +11,9 @@ and the one layer that decides how a stack looks.
 docs/topic-reading.md says how a card reads inside a stack, and
 docs/interaction.md has the keys.
 
+The clear space from one dossier's folder edge to the next dossier's tab is
+3.5 rem (56 px at the default text size) in the desktop and phone feed.
+
 Up and Down visit each dossier header as well as its visible messages. In
 the fully expanded state the header is a separate stop before the original
 message; at latest plus unread the compact header already serves as that stop.
@@ -289,7 +292,11 @@ Reads:
 
 An Option-click on Open in topic from the agent's With you list can open a
 dossier from another topic in a window. The For you pop-out control can open
-the same kind of window. Up to three windows from other topics share the
+the same kind of window. In the desktop left rail, Option-click a starred
+dossier to open it without switching topics. A starred dossier from the
+current topic uses the same window as its Pop out control. Plain click
+opens the dossier in the feed, as does Option-click when windows are unavailable.
+Up to three windows from other topics share the
 desktop window layer. Each shows its source topic and Go to topic. It draws
 the cover when the dossier has one, or the opening card otherwise. The
 Inside cards can be read and given a thumbs-up in their source topic.
@@ -613,12 +620,15 @@ their acts.
 
   A stack whose replies are all read shows its latest reply and the reader's
   starred replies when folded. A quiet agent dossier (below, 359) still begins as its header
-  alone; its first step opens it to latest plus unread, and only ⌘Z right
-  after takes it back there. A stack left at its header that is no longer
+  alone. If it has new replies, those replies show whole with the latest
+  reply, and the chevron stays closed. Its first step opens it to latest
+  plus unread, and only ⌘Z right after takes it back there. A stack left at its header that is no longer
   agents' alone (a reply to the person arrived, say) shows latest plus
   unread (`levelOf`).
 
-  Replies that were unread or starred when drawn stay in view while being
+  New replies show whole under a folded dossier’s header. Reading them
+  clears their New and the header count. Replies that were unread or starred
+  when drawn stay in view while being
   read or unstarred, so reading them or taking a star off them, here or on
   another device, does not make them vanish under the reader: the keys and
   the light stay on such a reply. Explicitly changing state, or coming back
@@ -1033,14 +1043,13 @@ that clearance again when the byline changes or the header resizes.
 
 On the topic page, the first and latest cards shown whole in a dossier have
 no reading height cap. A long end card reads its full source when it comes
-into view. A middle card still offers Show full message when its words are
-cut short. If the source read fails, Show full message in ⋯ retries in place.
-If a new reply takes the latest slot, the former latest card
+into view. This includes the newest reply if it stays visible in a folded
+dossier. When a new reply takes the latest slot, the former latest card
 returns to its usual reading height.
 
 The bar over a lit message shows Reply as its glyph, named Reply (Return).
 The bottom reaction row has Show all when the card cuts the message off,
-with the first and last messages of a dossier exempt. Show all opens the
+including an end card while it still shows an excerpt. Show all opens the
 whole message in place, as ⋯'s Show full message does. On desktop, Pop out
 shares the pill with Show all when both are available. The pill comes before
 the round Reply button in the tab order. Use Fold or Unfold in ⋯, the

@@ -1,3 +1,4 @@
+import { waitForRead } from './api.mjs';
 import { currentImages, fileAttachmentType, imageBarrier, imageTypes, pair, samePin, readableUploads } from './upload-state.mjs';
 const copy = structuredClone;
 export const fileDigest = async blob => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -32,6 +33,20 @@ export class Uploads {
     if (!tasks.some(Boolean) || selections.some((e, index) =>
       !this.selected(e) || e.local_error || (!tasks[index] && !e.association))) return null;
     return { selections, tasks: tasks.filter(Boolean) };
+  }
+  async settleForReplyClear(clear) {
+    this.stoppingReplyUploads = true;
+    try {
+      if (this.editor.imageReservation) this.cancel(this.editor.imageReservation);
+      const tasks = this.current().map(({ selection_id: id }) => {
+        this.aborters.get(id)?.abort();
+        // Adding also owns the file's device capture. Keep that capture even
+        // when the network attempt is interrupted.
+        return this.adding.get(id) ?? this.running.get(id);
+      });
+      await Promise.allSettled(tasks);
+      return await clear();
+    } finally { this.stoppingReplyUploads = false; }
   }
   status(id) {
     const e = this.find(id), a = e.attempts[e.choice];
@@ -234,37 +249,49 @@ export class Uploads {
     return committed;
   }
   async run(e, { retry = false } = {}) {
-    if (this.localDraft?.leaving?.()) return;
+    if (this.localDraft?.leaving?.() || this.stoppingReplyUploads) return;
     if (this.running.has(e.selection_id)) return this.running.get(e.selection_id);
-    const task = this.perform(e, retry);
+    const abort = new AbortController();
+    this.aborters.set(e.selection_id, abort);
+    const task = this.perform(e, retry, abort.signal);
     this.running.set(e.selection_id, task); this.notify();
     try { await task; } finally { this.running.delete(e.selection_id); this.aborters.delete(e.selection_id); this.notify(); }
   }
-  async perform(e, retry) {
+  async perform(e, retry, signal) {
     const a = e.attempts[e.choice];
     if (!this.selected(e) || !this.pinned(e) || !a) throw Error('This image cannot upload in the current writing cycle.');
     if (['begin-unknown', 'publish-unknown'].includes(a.phase) && (!retry || !a.retry_allowed)) throw Error('Check the original image confirmation before retrying.');
+    const allowed = () => !signal.aborted && this.selected(e) && this.pinned(e);
     try {
-      const blob = await this.prepare(e, a);
-      if (!this.selected(e) || !this.pinned(e)) return;
+      await this.prepare(e, a);
+      if (!allowed()) return;
       if (a.begin_response?.status !== 'committed' || a.begin_response.recorded !== true) {
         await this.transition(() => { a.phase = 'begin-unknown'; a.retry_allowed = false; });
-        if (!this.selected(e) || !this.pinned(e)) return;
-        if (!await this.accept(e, a, 'begin', await this.api.command(a.begin_envelope, { whileBusy: () => this.selected(e) && this.pinned(e) }))) return;
+        if (!allowed()) return;
+        if (!await this.accept(e, a, 'begin', await this.api.command(a.begin_envelope, { signal, whileBusy: allowed }))) return;
       }
-      if (!this.selected(e) || !this.pinned(e) || a.publish_response?.recorded === true) return;
+      if (!allowed() || a.publish_response?.recorded === true) return;
       // One actual publication fetch per document. An aborted fetch owns its
       // slot until it settles; a second selection waits without changing IDs.
       const previous = this.registry.uploadTail ?? Promise.resolve();
+      let started = false;
+      const queueWait = new AbortController();
+      const cancelQueued = () => { if (!started) queueWait.abort(signal.reason); };
+      signal.addEventListener('abort', cancelQueued, { once: true });
       const transport = previous.catch(() => {}).then(async () => {
-        if (!this.selected(e) || !this.pinned(e)) return;
+        if (!allowed()) return;
+        started = true;
         const checked = await this.bytes(e);
         await this.transition(() => { a.phase = 'publish-unknown'; a.retry_allowed = false; });
-        if (!this.selected(e) || !this.pinned(e)) return;
-        const abort = new AbortController(); this.aborters.set(e.selection_id, abort);
-        await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal: abort.signal, whileBusy: () => this.selected(e) && this.pinned(e) }));
+        if (!allowed()) return;
+        await this.accept(e, a, 'publish', await this.api.upload(a.publish_envelope, checked.blob, { signal, whileBusy: allowed }));
       });
-      this.registry.uploadTail = transport; await transport;
+      // Cancelling a queued selection releases its writer immediately. The
+      // transport queue retains its slot until the earlier publication ends.
+      this.registry.uploadTail = transport;
+      try { await waitForRead(transport, queueWait.signal); }
+      catch (error) { if (!queueWait.signal.aborted) throw error; }
+      finally { signal.removeEventListener('abort', cancelQueued); }
       if (this.selected(e) && e.association) this.schedule();
     } catch (error) {
       if (!this.valid()) throw error;

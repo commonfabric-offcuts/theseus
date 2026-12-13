@@ -49,10 +49,10 @@ export function sidebarInvalidation(windows, context) {
       // Known private writing/session facts do not change outline projections.
     } else if (kind === 'workspace') return all();
     else if (kind === 'topic') topic(id, scope.kind === 'workspace' ? scope.id : context.topics.get(id));
-    else if (kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
+    else if (kind === 'folder' || kind === 'pipeline') { dirty.add('topics'); dirty.add('counts'); dirty.topicWorkspaces?.add(scope.id); }
     else if (kind === 'memory') page(id);
     else if (kind === 'checks') dirty.add('counts');
-    else if (!kind.startsWith('tool_') && kind !== 'workspace_link' && kind !== 'hosted_seat') return all();
+    else if (!kind.startsWith('tool_') && !['workspace_link', 'hosted_seat'].includes(kind)) return all();
   }
   return dirty;
 }

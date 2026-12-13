@@ -234,7 +234,7 @@ test('781: all three age controls call for_you.check, show "✓ Asked <agent> if
   await env.fy.load();
   env.fy.frame.state.folded = false;
   env.fy.paint();
-  assert.equal(env.fy.frame.name.textContent, 'For you · 3');
+  assert.equal(env.fy.frame.name.text, 'For you · 3');
 
   const verifyPress = async (root, selector, askId, expectedAgent, nextTitle) => {
     const row = env.fy.rows.get(root).element;
@@ -247,7 +247,7 @@ test('781: all three age controls call for_you.check, show "✓ Asked <agent> if
     assert.ok(env.checkCalls.at(-1)?.operation);
     assert.equal(row.querySelector('.for-you-result')?.textContent, `✓ Asked ${expectedAgent} if it's still needed`);
     assert.equal(row.classList.contains('for-you-settled'), false, 'still holding receipt during 650 ms window');
-    assert.equal(env.fy.frame.name.textContent, nextTitle);
+    assert.equal(env.fy.frame.name.text, nextTitle);
 
     // Fire the 650 ms receipt timer -> starts 220 ms collapse
     const holdTimers = [...env.timers.entries()].filter(([, entry]) => entry.ms === 650);

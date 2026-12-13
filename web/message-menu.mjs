@@ -1,3 +1,4 @@
+import { menuColorSwatches } from './color-picker.mjs';
 import { keepWindowOverlayScroll } from './window-scroll.mjs';
 import { feedFence } from './feed-fence-copy.mjs';
 import { inlineStops, focusStop } from './message-controls.mjs';
@@ -91,6 +92,31 @@ function pressOf(doc) {
 
 const EDITABLE = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
 const POP_OUT_TOOL = '[data-card-tool="pop"], .stack-tools > .message-pop-out, .cover-window-tools > .cover-pop-out';
+
+const READING_ACTION_ROW = ':scope > .message-reactions:has(>.message-card-tools)';
+const READING_GAP = 8, READING_FADE = 16;
+
+function scrollsUnderControls(card) {
+  return card.classList.contains('scroll-in-place') && !Object.hasOwn(card.dataset, 'dossierEnd');
+}
+
+// Put the fade on the scrolling contents, so the row and its gaps stay clear.
+function readingFade(host, card) {
+  const cutoffs = new Map();
+  if (!host.contains(card) || !scrollsUnderControls(card) ||
+      card.scrollTop + card.clientHeight >= card.scrollHeight - 1) return cutoffs;
+  const row = card.querySelector(READING_ACTION_ROW);
+  const controls = row?.getBoundingClientRect();
+  if (!controls?.height) return cutoffs;
+
+  const cutoff = controls.top - READING_GAP;
+  for (const child of card.children) {
+    if (child === row) break;
+    const box = child.getBoundingClientRect();
+    if (box.height && box.bottom > cutoff - READING_FADE) cutoffs.set(child, Math.max(0, cutoff - box.top));
+  }
+  return cutoffs;
+}
 
 export class MessageMenu {
   // host: #messages. item(id): its loaded topic_messages item. viewer, kind:
@@ -270,6 +296,50 @@ export class MessageMenu {
     doc.addEventListener('copy', event => this.copySelection(event));
     doc.defaultView.addEventListener('scroll', () => this.place(), { passive: true });
     cardLayer?.addEventListener('scroll', () => this.place(), { passive: true, capture: true });
+    const fading = new WeakMap(), fadeCards = new Set();
+    let fadeFrame = null;
+    this.refreshReadingFade = card => {
+      if (!fading.has(card) && !scrollsUnderControls(card)) return;
+      fadeCards.add(card);
+      fadeFrame ??= doc.defaultView.requestAnimationFrame(() => {
+        fadeFrame = null;
+        const fades = [...fadeCards].map(card => [card, readingFade(host, card)]);
+        fadeCards.clear();
+        for (const [card, cutoffs] of fades) {
+          const previous = fading.get(card);
+          for (const child of previous?.keys() ?? []) if (!cutoffs.has(child)) {
+            delete child.dataset.readingFade;
+            child.style.removeProperty('--reading-edge');
+          }
+          for (const [child, edge] of cutoffs) if (previous?.get(child) !== edge) {
+            child.dataset.readingFade = '';
+            child.style.setProperty('--reading-edge', edge + 'px');
+          }
+          if (cutoffs.size) fading.set(card, cutoffs);
+          else fading.delete(card);
+        }
+      });
+    };
+    host.addEventListener('scroll', event => {
+      if (event.target.matches?.('.message-card')) this.refreshReadingFade(event.target);
+    }, { passive: true, capture: true });
+    host.addEventListener('focusin', event => {
+      const focused = event.target, press = pressOf(doc);
+      // A pointer press needs the target to stay under it until release.
+      if (!press.keyboard || !focused.closest?.('[data-reading-fade]')) return;
+      const card = focused.closest('.message-card');
+      if (!card || !scrollsUnderControls(card)) return;
+      doc.defaultView.requestAnimationFrame(() => {
+        if (!press.keyboard || doc.activeElement !== focused || !host.contains(card) || !scrollsUnderControls(card)) return;
+        const row = card.querySelector(READING_ACTION_ROW)?.getBoundingClientRect();
+        if (!row?.height) return;
+        // Native focus scrolling knows the card's edge, not the mask. Leave
+        // space for the focus outline as well as the fully painted words.
+        const visibleBottom = row.top - READING_GAP - READING_FADE - 4;
+        const hidden = focused.getBoundingClientRect().bottom - visibleBottom;
+        if (hidden > 0) card.scrollTop += Math.ceil(hidden);
+      });
+    }, true);
     const toolEntries = new Set();
     let toolFrame = null, resizeTools = false;
     const refreshTools = entry => {
@@ -654,13 +724,11 @@ export class MessageMenu {
     if (reply !== line.lastElementChild) line.append(reply);
   }
   cardToolState(card, item) {
-    const dossier = card.closest('.reply-stack');
-    const end = card.dataset.dossierEnd === 'true' ||
-      (dossier && (dossier.dataset.dossier === item.id || dossier.dataset.seq === card.dataset.seq));
-    const full = !end && !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
+    const full = !card.hidden && !item.withheld && !item.removal && !item.withdrawal && this.clipped(card, item);
     return { full, pop: this.canPopOut?.(item) === true };
   }
   paintCardTools(card, { full, pop }) {
+    this.refreshReadingFade?.(card);
     let line = card.querySelector(':scope > .message-reactions');
     let tools = line?.querySelector(':scope > .message-card-tools');
     const active = this.doc.activeElement;
@@ -950,6 +1018,10 @@ export class MessageMenu {
 // One is open at a time.
 let open = null;
 
+export function messageMenuContains(host, target) {
+  return Boolean(open?.root.contains(target) && host.contains(open.anchor));
+}
+
 export function dismissMenuIn(host) {
   if (!open?.root.isConnected || open.rail !== host && !host.contains(open.anchor)) return false;
   open.close(true);
@@ -991,7 +1063,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   const select = selectRow && railSelection && railSelection.phoneItem(anchor);
   if (select) items = [...items, select];
   // Every item's glyph is drawn before anything changes on the page: an item that names none, or one nobody draws, opens nothing.
-  const glyphs = items.map(item => glyph(item.glyph, doc));
+  const glyphs = items.map(item => item.swatches ? null : glyph(item.glyph, doc));
   open?.close(false);
   if (!items.length) return null;
   const root = element(doc, 'div', { className: 'message-menu-list' });
@@ -1001,11 +1073,12 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
   let pressedInMenu = !railSelection && !requirePress;
   if (!pressedInMenu) root.addEventListener('pointerdown', () => { pressedInMenu = true; }, true);
   const blockedKeys = new Set();
+  const canPress = (button, event) => !button.disabled && button.getAttribute('aria-disabled') !== 'true' &&
+    !(event.detail > 0 && (!pressedInMenu || blockedPress === button));
   const bindAction = (button, item) => {
     button.onclick = event => {
       event.stopPropagation();
-      if (button.disabled || button.getAttribute('aria-disabled') === 'true' ||
-          event.detail > 0 && (!pressedInMenu || blockedPress === button)) return;
+      if (!canPress(button, event)) return;
       menu.close(true);
       return item.act();
     };
@@ -1029,7 +1102,14 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     return button;
   };
   const palette=label==='This message'?renderMessagePalette({doc,root,items,makeButton,glyphFor:item=>glyphs[items.indexOf(item)]}):null;
-  const buttons=palette?.buttons??items.map(makeButton);
+  const swatches = new Map();
+  const buttons = palette?.buttons ?? items.map((item, index) => {
+    if (!item.swatches) return makeButton(item, index);
+    const row = menuColorSwatches(item.swatches, doc, canPress);
+    swatches.set(row.root, row);
+    return row.root;
+  });
+  const focusTarget = button => swatches.has(button) ? swatches.get(button).focusTarget() : button;
   if (!palette) items.forEach((item, index) => {
     if (item.separator && index > 0) {
       const line = element(doc, 'div', { className: 'menu-divider' });
@@ -1053,7 +1133,9 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     });
   }
   const requested = focusKey === null ? null : palette?buttons.find(button=>button.dataset.menuKey===focusKey):buttons[items.findIndex(item => item.key === focusKey)];
-  const first = requested && !requested.disabled ? requested : palette?.first??buttons.find(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true');
+  const first = requested && !requested.disabled ? focusTarget(requested) : palette?.first ?? buttons
+    .filter(button => !button.disabled && button.getAttribute('aria-disabled') !== 'true')
+    .map(focusTarget).find(Boolean);
   const keys = event => {
     event.stopPropagation();
     if (foot && (event.key === ' ' || event.key === 'Enter')) {
@@ -1069,7 +1151,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     const step = { ArrowDown: 1, ArrowUp: -1, Home: -Infinity, End: Infinity, ...(palette?{ArrowRight:1,ArrowLeft:-1}:{}) }[event.key];
     if (step === undefined) return;
     event.preventDefault();
-    const enabled = buttons.filter(button => !button.disabled);
+    const enabled = buttons.filter(button => !button.disabled).map(focusTarget).filter(Boolean);
     if (!enabled.length) return;
     const now = enabled.indexOf(doc.activeElement);
     const next = step === -Infinity ? 0 : step === Infinity ? enabled.length - 1 : ((now < 0 ? 0 : now) + step + enabled.length) % enabled.length;
@@ -1099,6 +1181,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
       if (select) byKey.set(select.key, select);
       let changed = false;
       items.forEach((item, index) => {
+        if (item.swatches) return;
         const next = byKey.get(item.key), button = buttons[index];
         // Keep both the button and its meaning beneath the pointer. A change
         // from Archive to Bring back needs a fresh menu, even in the same row.
@@ -1115,6 +1198,7 @@ export function openMessageMenu({ anchor, at = null, items, label = 'Message', h
     foot.textContent = words;
   }, close(restore) {
     dismissal();
+    for (const row of swatches.values()) row.close();
     doc.removeEventListener('scroll', scrolled, true);
     root.remove(); anchor.setAttribute?.('aria-expanded', 'false');
     if (open === menu) open = null;

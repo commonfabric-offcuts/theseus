@@ -25,6 +25,31 @@ promises no default. No field is inferred from prose. Text is at most 300
 characters, each option/default 200, reason 300, at most four options and
 four new questions per act. Literal supplied words are kept, not folded.
 
+A question with explicit choices may include `closes`, a zero-based integer
+index into `options`. The designated label must contain “Mark done”
+case-insensitively. Omit the field on ordinary Asks and go-ahead questions.
+Core keeps the index with the linked question and exposes it with the choice
+row. Choosing that option records the answer and archives its dossier for
+the chooser in the same transaction. The archive clears that person's New
+through the answer and carries the Ask and answer IDs. Closure requires a
+current marked choice in the original linked dossier and outside the chooser’s
+Trash. A choice on a moved Ask still records its answer. Mark done sends
+starred dossiers to the Archived shelf and retains their stars.
+
+A public Tell by the original asker in direct reply to the Mark done
+choice leaves that person's dossier closed while the same Done archive
+still applies. Its delivery is settled for that person and the archive
+boundary advances in the same transaction. A later Ask, a different
+author, or a reply to other writing follows the ordinary return rules.
+
+The choice receipt includes `archived: {root_id, through, aside_revision}`
+when it archives the dossier. Done is recorded on the chooser’s archive
+entry. The shelf shows ✓ Done. Undo uses `stack.aside` with
+`through: null` at that revision and restores the pre-choice order key
+([dossier-order.md](dossier-order.md)). If an acknowledgement advances the
+revision, Undo can retry while the archived entry still names the same Ask
+and choice reply. The answer stays recorded.
+
 Required `ask_wait` metadata applies only to public agent Asks to people. Internal health
 notices still use the existing internal `_publish(topic=...)` boundary, with
 Theseus disabled. External commands and views still require an enabled actor;
@@ -59,6 +84,13 @@ After posting an agent Ask to a person with no options, the plain CLI suggests
 the word “or”. This covers post, reply and an Ask sent by `target --ask-in`.
 The suggestion skips quoted lines and fenced code and has no effect on the
 resulting Ask or structured CLI output. It is a best-effort note on stderr.
+
+For explicit choices on `post` or `reply`, `--closes TEXT` designates one
+`--option` by its exact label. For example, `--option "Looks right · Mark done"
+--option "Keep open" --closes "Looks right · Mark done"` records index 0.
+A repeated operation must designate the same choice. When asking Tony
+for a verdict on finished work, including Ready for review asks on a
+cover, offer “Looks right · Mark done” first and use it as the default.
 
 After dotted a.m. or p.m., the splitter keeps a lowercase continuation in the
 question. A capitalized word there starts a new sentence unless it is UTC, GMT,

@@ -17,11 +17,11 @@ import tempfile
 import threading
 import time
 
-from .contract import LIMITS, Refusal, StoreError
+from .contract import HOSTED_JSON_FRAME_BYTES, LIMITS, Refusal, StoreError
 from .media import VerifiedMedia
 
 
-HEADER_LIMIT = LIMITS['http_envelope_bytes'] + 8192
+HEADER_LIMIT = HOSTED_JSON_FRAME_BYTES
 BODY_LIMIT = LIMITS['media_file_bytes']
 # An optional activity write and the command can each wait five seconds.
 # Leave framing/response margin after both bounded waits (1194).

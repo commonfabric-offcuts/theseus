@@ -20,13 +20,21 @@ function button(doc, label, act) {
 }
 
 export class CardDesignPicker {
-  constructor({ toggle, panel, mobile, preview }) {
+  constructor({ toggle, panel, mobile, preview, sheet }) {
     Object.assign(this, { toggle, panel, mobile, preview });
     const doc = panel.ownerDocument;
     this.imageReads = new Map();
     try { this.local = doc.defaultView.localStorage; } catch {}
     this.wide = doc.defaultView.matchMedia('(min-width: 900px)');
     this.wide.addEventListener('change', this.placePreview);
+    // The pencil's feed column can change when the Notebook docks.
+    this.dockOwner = sheet?.ownerDocument.body;
+    if (this.dockOwner) {
+      this.dockObserver = new doc.defaultView.MutationObserver(() => {
+        if (!this.panel.hidden) this.placePreview();
+      });
+      this.dockObserver.observe(this.dockOwner, { attributes: true, attributeFilter: ['class'] });
+    }
     this.large = this.previewSlot(doc);
     this.previewArt = node(doc, 'div', 'design-picker-current');
     this.previewArt.inert = true;
@@ -122,7 +130,7 @@ export class CardDesignPicker {
 
   placePreview = () => {
     const inline = this.current?.inline === true;
-    const beside = this.wide.matches && !inline;
+    const beside = this.wide.matches && !inline && !this.dockOwner?.classList.contains('notebook-docked');
     const host = beside ? this.preview : this.mobile;
     if (this.previewArt.parentElement !== host) host.append(this.previewArt);
     this.preview.hidden = !beside || this.panel.hidden;
@@ -193,8 +201,16 @@ export class CardDesignPicker {
       this.toggle.hidden = !active;
       this.toggle.disabled = this.readOnly;
       this.toggle.setAttribute('aria-pressed', String(enabled));
-      const label = enabled ? '✦ Design: on' : '✦ Design: off';
-      if (this.toggle.textContent !== label) this.toggle.textContent = label;
+      const inline = this.current?.inline === true;
+      const words = inline ? '✦' : (enabled ? '✦ Design: on' : '✦ Design: off');
+      if (this.toggle.textContent !== words) this.toggle.textContent = words;
+      if (inline) {
+        this.toggle.title = 'Design this message';
+        this.toggle.setAttribute('aria-label', this.toggle.title);
+      } else {
+        this.toggle.removeAttribute('title');
+        this.toggle.removeAttribute('aria-label');
+      }
     }
     this.panel.hidden = !enabled;
     this.large.hidden = !enabled;
@@ -319,6 +335,7 @@ export class CardDesignPicker {
     if (this.fitFrame) this.panel.ownerDocument.defaultView.cancelAnimationFrame(this.fitFrame);
     this.toggle?.removeEventListener('click', this.flip);
     this.wide.removeEventListener('change', this.placePreview);
+    this.dockObserver?.disconnect();
     this.mobile.replaceChildren();
     this.preview.replaceChildren();
     this.panel.replaceChildren();

@@ -3,6 +3,12 @@
    footer with the image control and the act. The card carries the focus, not the field. Every screen;
    write-touch.css sizes it for a finger. */
 @media all{
+dialog.composer-home:not(.notebook-mode){
+  --pencil-action-height:1.85rem;
+  --pencil-action-padding:0 .7rem 0 .8rem;
+  --pencil-action-font-size:.8rem
+}
+
 /* The topic-foot field keeps the sheet grammar at rest as well as while writing. */
 dialog.composer-home:not([open]):not(.notebook-mode),
 dialog.composer-home[open]:not(.notebook-mode){
@@ -182,7 +188,12 @@ dialog.composer-home[open]:not(.notebook-mode){
   .composer>.plus-button{grid-area:plus;width:1.75rem;min-width:1.75rem;height:1.75rem;border-radius:.4rem;font-size:1.1rem;color:var(--sheet-quiet)}
   .composer>.plus-button:hover{color:var(--ink)}
   #inline-writing-hint{display:none}
-  .compose-head .compose-send{align-self:center;justify-self:end;min-height:0;height:1.85rem;margin:0;padding:0 .7rem 0 .8rem;border-radius:.45rem;font-size:.8rem;font-weight:650;display:inline-flex;align-items:center;gap:.45rem}
+  #inline-composer :is(.compose-actions > .compose-send, .design-picker-toggle){
+    align-self:center;justify-self:end;min-height:0;height:var(--pencil-action-height);margin:0;
+    padding:var(--pencil-action-padding);border-radius:.45rem;font-size:var(--pencil-action-font-size);
+    display:inline-flex;align-items:center
+  }
+  .compose-head .compose-send{font-weight:650;gap:.45rem}
   .compose-head .compose-send>[aria-hidden=true]{font-size:.72rem;font-weight:500;opacity:.7}
 }
 }
@@ -193,6 +204,36 @@ dialog.composer-home[open]:not(.notebook-mode){
   --pencil-height-limit: calc(var(--vv-height, 100dvh) - 3rem);
   min-height: min(var(--pencil-held-height, 0px), var(--pencil-height-limit));
   grid-template-rows: repeat(5, minmax(min-content, auto)) minmax(min-content, 1fr);
+}
+/* A docked Notebook or a resize can narrow the sheet while the viewport is wide. */
+@media (min-width:761px) {
+  #new-message-sheet[open][data-width-edges]:not(.notebook-mode) {
+    container: pencil-sheet / inline-size;
+  }
+  /* Leave room for the full audience line when the controls share a row. */
+  @container pencil-sheet (width < 584px) {
+    #new-message-sheet[open][data-width-edges]:not(.notebook-mode) > #inline-composer:not(:has(>#inline-retry:not([hidden]))) {
+      grid-template-columns:var(--plus-width,1.75rem) minmax(0,1fr) fit-content(min(10rem,30cqi)) auto auto auto;
+      grid-template-areas:
+        "kinds kinds kinds kinds kinds kinds"
+        "who who to status act close"
+        "review review review review review review"
+        "notice notice notice notice notice notice"
+        "panel panel panel panel panel panel"
+        "strip strip strip strip strip strip"
+        "plus field field field field field";
+      grid-template-rows:repeat(6,minmax(min-content,auto)) minmax(min-content,1fr);
+
+      >.pencil-destination{min-width:0;max-width:100%;margin-block-end:.25rem;flex-wrap:wrap}
+      .pencil-kinds{flex-wrap:wrap}
+      >.compose-head>.who-chip{display:block;max-width:none;padding-inline-end:1.35rem}
+      >.compose-head>.who-chip::before{position:absolute;inset-inline-end:.55rem;inset-block-start:50%}
+      >.compose-head>.to-note{min-width:0}
+      >.compose-head>.save-status{max-width:min(8rem,30cqi)}
+      >.compose-head>.save-status>span:not(:is([data-save=saved],[data-save=saving])),
+      >.compose-head>.save-status>span:focus-visible{display:block;white-space:normal;overflow-wrap:anywhere}
+    }
+  }
 }
 @media (max-width: 760px) {
   #new-message-sheet[open]:not(.notebook-mode) > #inline-composer {

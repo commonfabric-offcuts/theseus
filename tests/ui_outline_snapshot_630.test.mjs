@@ -123,3 +123,35 @@ test('an invalid topic owner or cursor drops the whole saved outline', () => {
     assert.equal(entries.size, 0);
   }
 });
+
+
+test('918 a second outcome’s refresh leaves an earlier outcome’s remaining folders eligible', async () => {
+  let continueFirst, startedFirst, startedSecond;
+  const firstStarted = new Promise(resolve => { startedFirst = resolve; });
+  const secondStarted = new Promise(resolve => { startedSecond = resolve; });
+  const releaseFirst = new Promise(resolve => { continueFirst = resolve; });
+  const outcome = (id, load) => ({ id, li: {}, folders: { rows: new Map([['folder', {}]]), paint() {}, load } });
+  let firstCurrent;
+  const first = outcome('first', async (_, current) => {
+    startedFirst(); await releaseFirst; firstCurrent = current();
+    return true;
+  });
+  const second = outcome('second', async () => { startedSecond(); return true; });
+  const outline = Object.assign(Object.create(OutlineRail.prototype), {
+    run: 1,
+    doc: { defaultView: { requestAnimationFrame: callback => callback() } },
+    handles: { bootstrap: { instance_id: 'test' }, view: async () => ({ instance_id: 'test',
+      folder_counts: { first: {}, second: {} } }) },
+    pages: { loaded: new Map([['first', first], ['second', second]]) },
+    isOpen: () => true,
+  });
+  outline.refreshFolders(first);
+  await firstStarted;
+  outline.refreshFolders(second);
+  await secondStarted;
+  continueFirst();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(firstCurrent, true);
+  assert.equal(first.folders.projected, true);
+  assert.equal(second.folders.projected, true);
+});

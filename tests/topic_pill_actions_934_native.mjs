@@ -73,7 +73,7 @@ for (const [device, width, height] of [
       const receipt = await prepared.json();
       assert.equal(receipt.status, 'committed');
       const snapshot = await fixture.control({ method: 'topic-pill-prepared', submission_id: receipt.result.submission_id });
-      assert.deepEqual(snapshot, { addressees: [addressee], intent: 'ask' }, label);
+      assert.deepEqual(snapshot, { addressees: [addressee], intent: 'ask', whisper: false }, label);
       const sent = await published.json();
       assert.equal(sent.status, 'committed');
       await page.locator(`#messages .message-card[data-id="${sent.result.message_id}"]`).waitFor();

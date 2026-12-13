@@ -2082,3 +2082,46 @@ test('1234 explicit send context follows durable prepare/publication and stays o
   const saved = await f.storage.own(f.editor.key);
   assert.doesNotMatch(JSON.stringify(saved), /elapsed_ms|overhead_ms|loaded-build|performance.record/);
 });
+
+test('973 clearing a card reply keeps its slot, clears both copies and restores the writing on Undo', async t => {
+  const f = await fixture(t);
+  const registry = new EditorRegistry({ api: f.transport, journal: f.storage,
+    bootstrap: { instance_id: f.context.instanceId, actor: f.context.actor, authority: f.authority } });
+  t.after(() => registry.dispose());
+  const card = await registry.initializeCard(f.context.sourceRef, { id: 't1' });
+  const editor = card.editors.reply;
+  const text = 'Keep the quote and this reply.';
+  const quote = { source: f.context.sourceRef, revision: 1, start: 0, end: 6, text: 'Source' };
+  editor.edit({ body: text, quotes: [quote], addressees: ['agent-a'], intent: 'ask' });
+  editor.draft.reply_to = f.context.sourceRef.id;
+  editor.draft.exchange_id = 'fixture-exchange';
+  await registry.flush(editor);
+  const original = (await f.state()).draft;
+  assert.equal(original.body, text);
+
+  const undo = await registry.clearCardReply(card);
+  assert.ok(undo);
+  const cleared = (await f.state()).draft;
+  assert.equal(cleared.id, original.id);
+  assert.equal(cleared.revision, original.revision + 1);
+  for (const saved of [cleared, (await f.storage.own(editor.key))?.snapshot.draft ?? editor.draft]) {
+    assert.equal(saved.body, '');
+    for (const list of ['quotes', 'attachments', 'addressees']) assert.deepEqual(saved[list], []);
+    for (const field of ['reply_to', 'exchange_id', 'intent', 'whisper']) assert.equal(saved[field] ?? null, null);
+  }
+
+  assert.equal(await undo.restore(), true);
+  const restored = (await f.state()).draft;
+  assert.equal(restored.revision, cleared.revision + 1);
+  for (const field of ['body', 'quotes', 'addressees', 'intent', 'reply_to', 'exchange_id'])
+    assert.deepEqual(restored[field], original[field]);
+  assert.deepEqual(editor.draft.caret, { start: text.length, end: text.length });
+  assert.equal(await undo.restore(), false, 'one Undo cannot overwrite a later draft');
+
+  const stale = await registry.clearCardReply(card);
+  editor.edit({ body: 'New words in this reply' });
+  assert.equal(await stale.restore(), false);
+  assert.equal(editor.draft.body, 'New words in this reply');
+  editor.submissions.push({ id: 'held', status: 'refused' });
+  assert.equal(await registry.clearCardReply(card), null, 'a send in doubt cannot be discarded');
+});
