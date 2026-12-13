@@ -280,6 +280,8 @@ REQUIRED_EXPECTED["agent_prompt.save"] = "prompt_revision"
 REQUIRED_EXPECTED["agent_roles.set"] = "role_revision"
 VIEWS = {
     **PEOPLE_VIEWS,
+    "knowledge": {"topic_id", "cursor", "limit"},
+    "knowledge_fact": {"fact_id", "source_offset"},
     "knowledge_citation": {"fact_id", "dossier_id"},
     "workspace_team_card_calendar": {"workspace_id", "actor_ids", "start_date", "time_zone", "allow_missing"},
     "workspace_team_card_day": {"workspace_id", "actor_id", "date", "time_zone"},
@@ -590,6 +592,9 @@ def _view_arguments(name, args):
                 _identifier(cursor, "cursor")
             elif not isinstance(cursor, str):
                 raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
+        elif name == "knowledge":
+            if not isinstance(cursor, str) or len(cursor) > 230:
+                raise Refusal("INVALID_ARGUMENT", "Invalid Knowledge cursor")
         elif type(cursor) is not int or not 0 <= cursor <= 9223372036854775807:
             raise Refusal("INVALID_ARGUMENT", "Invalid cursor")
     return args

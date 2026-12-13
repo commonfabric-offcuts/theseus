@@ -60,9 +60,10 @@ export class ArchiveShelf {
   // drawn (the rail moved beside the page or away), outside any redraw of the feed.
   constructor({ doc, restore, undo = () => {}, changed = () => {}, unread = () => false, read = null, readTrash = null, readTrashCounts = null,
     readTags = null, tagArchived = null, tagSwitches = null, tagFailed = () => {}, nameOf = id => id,
-    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, markDone = null }) {
+    allows = () => true, afterRead = () => {}, moveToTrash = null, trashAction = null, markDone = null, replyItem = null }) {
     this.moveToTrash = moveToTrash;
     this.markDone = markDone;
+    this.replyItem = replyItem;
     this.tagArchived = tagArchived;
     this.nameOf = nameOf;
     this.pickedTag = tagSwitches?.picked() ?? null;
@@ -500,7 +501,11 @@ export class ArchiveShelf {
     const id = replica.dataset.id, stack = this.stacks.get(id); if (!stack) return;
     const win = this.doc.defaultView;
     const title = replica.querySelector('.shelf-title').textContent;
-    const items = [{ label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) }];
+    const reply = this.replyItem?.(stack, anchor);
+    const items = [
+      ...(reply ? [reply] : []),
+      { label: 'Bring back', glyph: 'back', act: () => this.restore(stack, title) },
+    ];
     if (this.markDone && !positionOf(stack)?.aside_done) {
       // A refresh can replace a loaded archive page with the first page.
       const focusRow = () => this.replicas.get(id) ?? this.row.querySelector('.shelf-dossier');
