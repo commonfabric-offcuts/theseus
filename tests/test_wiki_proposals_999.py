@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from unittest.mock import patch
 
+from aim_next import store
 from aim_next.contract import LIMITS, _json
 
 from aim_next.wiki_proposals import PROPOSAL_AFTER, PROPOSAL_FROM, PROPOSAL_ORDER, SET_ASIDE_FROM
@@ -237,3 +238,87 @@ class WikiProposalsCase(ReaderCase):
         current = self.store.view("owner", "knowledge_page", {"page_id": page})
         self.assertEqual([row["fact_id"] for row in current["items"]], [fact])
         self.assertEqual(self.queue()["count"], 1)
+
+    def test_record_batch_preserves_selection_refusals_and_their_order(self):
+        good = self.committed(self.propose())["fact_id"]
+        other_wiki = self.committed(self.propose(wiki="wiki-other"))["fact_id"]
+        self.committed(self.command("workspace.create", {"id": "w2", "title": "Other outcome", "team": []}))
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO topics(id,workspace_id,title,creator_id,version) VALUES ('t2','w2','Other topic','owner',1)")
+        foreign = self.committed(self.command("knowledge.add", {"subject": "Other", "words": "Separate.", "sources": []},
+                                              {"topic_id": "t2"}))["fact_id"]
+        # Even a legacy cross-Wiki link cannot grant access to a foreign fact.
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE knowledge_facts SET state='proposed' WHERE id=?", (foreign,))
+            db.execute("INSERT INTO knowledge_links VALUES (?,'proposed_for','wiki','wiki-main')", (foreign,))
+        cases = [
+            ([(good, 1), (other_wiki, 1)], "FORBIDDEN", "No permission for this proposal"),
+            ([(good, 1), (foreign, 1)], "FORBIDDEN", "No permission for this proposal"),
+            ([(good, 1), ("missing", 1)], "FORBIDDEN", "No permission for this workspace"),
+            ([(good, 1), (good, 1)], "FACT_STATE", "Select each current proposal once"),
+            ([(good, 2), ("", 1)], "REVISION_CONFLICT", "Writing changed; preserve this attempt and reconcile"),
+        ]
+        for targets, code, words in cases:
+            with self.subTest(targets=targets):
+                receipt = self.record(targets)
+                self.rejected(receipt, code)
+                self.assertEqual(receipt["error"]["message"], words)
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE workspaces SET owner_id='other-reader' WHERE id='w2'")
+            db.execute("DELETE FROM workspace_members WHERE workspace_id='w2' AND actor_id='owner'")
+        inaccessible = self.record([(good, 1), (foreign, 1)])
+        self.rejected(inaccessible, "FORBIDDEN")
+        self.assertEqual(inaccessible["error"]["message"], "No permission for this workspace")
+        self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (good,)), [("proposed", 1)])
+
+    def test_record_rechecks_page_membership_and_normalizes_the_one_value_slot(self):
+        page = self.committed(self.command("knowledge.page_create", {"name": "Person", "kind": "Person"},
+                                           {"topic_id": "t1"}))["page_id"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('wiki-main',?,0)", (page,))
+            db.execute("INSERT INTO knowledge_fields(topic_id,name,name_key,cardinality) VALUES ('t1','Address','address','one')")
+        placement = {"page_id": page, "field": "Address", "section": "About"}
+        first = self.committed(self.propose(placement=placement))["fact_id"]
+        second = self.committed(self.propose(placement={**placement, "field": "address"}))["fact_id"]
+        targets = [(first, 1), (second, 1)]
+        conflict = self.record(targets)
+        self.rejected(conflict, "FIELD_OCCUPIED")
+        self.assertEqual(conflict["error"]["message"], "Choose only one proposal per one-value field")
+        with sqlite3.connect(self.path) as db:
+            db.execute("DELETE FROM knowledge_wiki_pages WHERE wiki_id='wiki-main' AND page_id=?", (page,))
+        unlinked = self.record(targets)
+        self.rejected(unlinked, "PAGE_STATE")
+        self.assertEqual(unlinked["error"]["message"], "Choose a current page in this Wiki")
+        self.assertEqual(self.queue()["count"], 2)
+
+    def test_record_and_undo_read_the_batch_and_shared_placement_once(self):
+        page = self.committed(self.command("knowledge.page_create", {"name": "Person", "kind": "Person"},
+                                           {"topic_id": "t1"}))["page_id"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT INTO knowledge_wiki_pages(wiki_id,page_id,position) VALUES ('wiki-main',?,0)", (page,))
+        placement = {"page_id": page, "field": "Address", "section": "About"}
+        targets = [(self.committed(self.propose(placement={**placement, "field": field}))["fact_id"], 1)
+                   for field in ["Address", "address"] + ["Address"] * 23]
+        statements = []
+        connect = store._connect
+
+        def trace(*args, **kwargs):
+            db, runtime = connect(*args, **kwargs)
+            db.set_trace_callback(statements.append)
+            return db, runtime
+
+        def reads(prefix):
+            return sum(" ".join(sql.lower().split()).startswith(prefix) for sql in statements)
+
+        with patch.object(store, "_connect", side_effect=trace):
+            self.committed(self.record(targets, op="record-25-placed"))
+            self.assertEqual(reads("select f.id,f.workspace_id"), 1)
+            self.assertEqual(reads("select * from workspaces where id="), 1)
+            self.assertEqual(reads("select id,workspace_id,topic_id,name"), 1)
+            self.assertEqual(reads("select 1 from knowledge_wiki_pages"), 1)
+            self.assertEqual(reads("select cardinality from knowledge_fields"), 1)
+            statements.clear()
+            self.committed(self.undo("record-25-placed"))
+            self.assertEqual(reads("select f.id,f.workspace_id"), 1)
+            self.assertEqual(reads("select * from workspaces where id="), 1)
+        self.assertEqual(self.queue()["count"], 25)
