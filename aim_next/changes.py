@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .contract import LIMITS, Refusal, _identifier, _json, _page_size
-from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS
+from .knowledge import DISPUTE_KEY, DISPUTE_KEY_ACCESS, LINKED_CHANGE_READABLE
 
 
 _CHANGE_PAGE = (
@@ -10,7 +10,11 @@ _CHANGE_PAGE = (
     "ORDER BY c.seq LIMIT :limit"
 )
 _SCOPE_CHANGE_PAGE = _CHANGE_PAGE.format(key="c.resource_id")
-_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) THEN {DISPUTE_KEY} END")
+_ACTOR_CHANGE_PAGE = _CHANGE_PAGE.format(
+    key=f"CASE WHEN ({DISPUTE_KEY_ACCESS}) AND ({LINKED_CHANGE_READABLE}) THEN "
+        f"CASE WHEN c.resource_kind='linked_knowledge' THEN json_extract(c.resource_id,'$[1]') "
+        f"ELSE {DISPUTE_KEY} END END")
+
 
 
 _CURSOR_FIELDS = {"v", "kind", "instance_id", "authority_id", "authority_epoch",
@@ -56,7 +60,7 @@ def _cursor(value):
 
 
 class Changes:
-    def _change_access(self, db, actor, scope):
+    def _change_access(self, db, actor, scope, *, topic_knowledge=False):
         """The scope's versions, and the scopes its keys are read from: a topic's own,
         and its outcome's record keys (Store._outcome_change)."""
         if scope["kind"] == "actor":
@@ -65,23 +69,31 @@ class Changes:
             return {}, [scope, {"kind": "directory", "id": self.instance_id}]
         if scope["kind"] == "topic":
             record = self._topic(db, actor, scope["id"])
-            return {"topic": record["version"]}, [scope, {"kind": "outcome", "id": record["workspace_id"]}]
+            sources = [scope, {"kind": "outcome", "id": record["workspace_id"]}]
+            if topic_knowledge and (record["owner_id"] == actor or db.execute(
+                    "SELECT 1 FROM workspace_members WHERE workspace_id=? AND actor_id=?",
+                    (record["workspace_id"], actor)).fetchone()):
+                sources.append({"kind": "topic_knowledge", "id": scope["id"]})
+            return {"topic": record["version"]}, sources
         record = self._workspace(db, actor, scope["id"])
         return {"workspace": record["version"]}, [scope]
 
     def _view_changes(self, db, actor, args):
         if "windows" in args:
             return self._page_change_windows(db, actor, args)
-        if set(args) - {"scope", "cursor", "limit"}:
+        if set(args) - {"scope", "cursor", "limit", "topic_knowledge"}:
             raise Refusal("INVALID_ARGUMENT", "Use one exact scope or a bounded set of windows")
         scope, limit = _scope(args.get("scope")), _page_size(args)
+        topic_knowledge = args.get("topic_knowledge", False)
+        if type(topic_knowledge) is not bool or (topic_knowledge and scope["kind"] != "topic"):
+            raise Refusal("INVALID_ARGUMENT", "Knowledge signals need one exact topic scope")
         cursor = _cursor(args["cursor"]) if "cursor" in args else None
         identity = dict(v=1, instance_id=self.instance_id, actor_id=actor, scope=scope,
                         authority_id=self.binding["authority_id"], authority_epoch=self.binding["authority_epoch"])
         if cursor is not None and any(cursor[key] != value for key, value in identity.items()):
             raise Refusal("RESYNC_REQUIRED", "Changes cursor belongs to another actor, scope or authority; explicitly reload this scope")
         # Every continuation rechecks current access. A cursor never grants it.
-        versions, sources = self._change_access(db, actor, scope)
+        versions, sources = self._change_access(db, actor, scope, topic_knowledge=topic_knowledge and cursor is not None)
         # The global right edge is constant work even for an empty scope.
         # AUTOINCREMENT and transaction-local _change writes prevent seq reuse
         # or publication after an already observed committed upper boundary.
@@ -110,7 +122,7 @@ class Changes:
         # No retention/pruning exists. Global gaps and a zero/old position are
         # valid; a future pruning feature must persist an explicit history floor.
         # Each source is read in its own index range, so a page still reads at most
-        # limit + 1 keys from each; the first limit + 1 of them all are a page's.
+        # limit + 1 keys from each. Knowledge's range requires outcome membership.
         # Project denied actor keys as NULL inside the bounded raw page.
         # Advance through them without returning their identities.
         rows = sorted((row for source in sources for row in db.execute(

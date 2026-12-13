@@ -6,6 +6,7 @@ import io
 import json
 import sqlite3
 from pathlib import Path
+from threading import Barrier
 from unittest import mock
 
 from aim_next import builder_wake, hosted_notice, queue_wake, wake_adapter
@@ -91,6 +92,84 @@ class ShipWakeCase(QueueWakeFixture):
         })
         return claim
 
+    def test_three_lanes_claim_one_item_and_publish_only_one_build_topic(self):
+        self.freeze(self.original)
+        self.assign("designer", ["build"])
+        item = self.add_next("Atomic claim fixture")
+        actors = (BUILDER, OTHER_LANE, "designer")
+        root = Path(self.temp.name)
+        workspace = self.workspace["workspace_id"]
+        before = set(self.sql("SELECT id FROM topics"))
+        barrier = Barrier(len(actors), timeout=5)
+        commands = {}
+        for actor in actors:
+            profile = root / f"{actor}.json"
+            write_profile(profile, str(self.path.resolve()), "test-instance", actor, binding=self.binding)
+            clock = root / f"{actor}-claim.json"
+            clock.write_text(json.dumps({"lane": actor, "work_class": "core", "source": None, "forecasts": []}))
+            commands[actor] = ["--profile", str(profile), "piece", workspace, str(item), "--stage", "build",
+                               "--size", "small", "--take-next", "--clock", str(clock),
+                               "--operation", f"atomic-claim-{actor}"]
+
+        def call(actor, concurrent=False):
+            out, err = io.StringIO(), io.StringIO()
+            if concurrent:
+                barrier.wait()
+            status = main(commands[actor], stdin=io.BytesIO(), stdout=out, stderr=err)
+            return status, out.getvalue(), err.getvalue()
+
+        with ThreadPoolExecutor(max_workers=len(actors)) as pool:
+            outcomes = dict(zip(actors, pool.map(lambda actor: call(actor, concurrent=True), actors)))
+        self.assertEqual(sorted(outcome[0] for outcome in outcomes.values()), [0, 2, 2], outcomes)
+        winner, = [actor for actor, outcome in outcomes.items() if outcome[0] == 0]
+        for actor in set(actors) - {winner}:
+            self.assertIn(f"ITEM_TAKEN: Item {item} was taken by {winner}", outcomes[actor][2])
+        row = self.store.view("owner", "pipeline_item", dict(self.workspace, number=item))["item"]
+        piece = row["piece"]
+        topic_id = piece["topic"]["id"]
+        self.assertEqual(set(self.sql("SELECT id FROM topics")) - before, {(topic_id,)})
+        self.assertEqual(self.sql("SELECT creator_id, title FROM topics WHERE id=?", (topic_id,)),
+                         [(winner, f"{item} · Atomic claim fixture")])
+        opening, = self.sql("SELECT id, author_id FROM messages WHERE topic_id=?", (topic_id,))
+        self.assertEqual(opening[1], winner)
+        clock = self.store.view("owner", "pipeline_clock", {"piece_id": piece["id"]})["record"]
+        self.assertEqual(clock["lanes"][0]["source"], {"kind": "message", "id": opening[0], "revision": 1})
+        self.assertIn(topic_id, outcomes[winner][1])
+        self.assertIn(opening[0], outcomes[winner][1])
+        self.assertEqual(call(winner), outcomes[winner])
+        self.assertEqual(set(self.sql("SELECT id FROM topics")) - before, {(topic_id,)})
+
+    def test_automatic_topic_and_lane_move_roll_back_when_the_clock_source_is_stale(self):
+        item = self.add_next("Bad source fixture")
+        source = self.topic("other-clock-source", OTHER_LANE)
+        before = self.sql("SELECT id FROM topics ORDER BY id")
+        messages = self.sql("SELECT id FROM messages ORDER BY id")
+        with mock.patch.object(self.store, "_publish", wraps=self.store._publish) as publish:
+            result = self.command("pipeline.piece_start", {
+                "numbers": [item], "stage_id": "build", "size": "small", "take_next": True,
+                "clock": {"lane": OTHER_LANE, "work_class": "core",
+                          "source": dict(source, revision=100), "forecasts": []},
+            }, self.workspace, actor=OTHER_LANE)
+        publish.assert_called_once()
+        self.assertEqual(result["error"]["code"], "INVALID_CLOCK_SOURCE", result)
+        self.assertEqual(self.sql("SELECT id FROM topics ORDER BY id"), before)
+        self.assertEqual(self.sql("SELECT id FROM messages ORDER BY id"), messages)
+        row = self.store.view("owner", "pipeline_item", dict(self.workspace, number=item))["item"]
+        self.assertEqual((row["section"], row["piece"]), ("next", None))
+
+    def test_person_can_bind_to_existing_agent_topic_and_gets_help_for_automatic_opening(self):
+        item = self.add_next("Owner binding fixture")
+        before = self.sql("SELECT id FROM topics ORDER BY id")
+        result = self.command("pipeline.piece_start", {
+            "numbers": [item], "stage_id": "build", "size": "small", "take_next": True,
+            "clock": {"lane": OTHER_LANE, "work_class": "core", "source": None, "forecasts": []},
+        }, self.workspace)
+        self.assertEqual(result["error"]["code"], "PERSON_TOPIC", result)
+        self.assertIn("--topic", result["error"]["message"])
+        self.assertEqual(self.sql("SELECT id FROM topics ORDER BY id"), before)
+        started = self.committed(self.start(item, OTHER_LANE, "owner-agent-topic", take=True))
+        self.assertEqual(started["clock"]["lane"], OTHER_LANE)
+
     def test_freeze_frees_the_lane_and_wakes_for_the_next_item(self):
         workspace_version = self.store.view("owner", "workspace", self.workspace)["workspace"]["version"]
         self.committed(self.command("workspace.coordinator_set", {"actor_id": "designer"},
@@ -114,7 +193,7 @@ class ShipWakeCase(QueueWakeFixture):
         self.assertEqual(claim["builder_wake"]["kind"], "handoff")
         notice = hosted_notice.builder_notice(claim["builder_wake"], claim["captured_seq"], lane=BUILDER)
         workspace = self.workspace["workspace_id"]
-        start_command = f"aim-next piece {workspace} ITEM --topic TOPIC --stage build --take-next --clock FILE"
+        start_command = f"aim-next piece {workspace} ITEM --stage build --take-next --clock FILE"
         self.assertIn(f"recorded the freeze handoff. Lane {BUILDER} is free.", notice["input"][0]["text"])
         self.assertIn(start_command, notice["input"][0]["text"])
         observed = self.store.begin_hosted_observation(self.guard, self.token, BUILDER, self.destination,
@@ -195,7 +274,7 @@ class ShipWakeCase(QueueWakeFixture):
         notice = hosted_notice.builder_notice(claim["builder_wake"], claim["captured_seq"], lane=BUILDER)
         prompt = notice["input"][0]["text"]
         self.assertIn(f"verified Release 1. Lane {BUILDER} is free.", prompt)
-        self.assertIn("aim-next piece first-steps ITEM --topic TOPIC --stage build --take-next --clock FILE", prompt)
+        self.assertIn("aim-next piece first-steps ITEM --stage build --take-next --clock FILE", prompt)
         self.assertEqual(self.store.begin_hosted_observation(self.guard, self.token, BUILDER, self.destination,
                                                            claim["claim_token"], False)["status"], "observed")
         self.hand(claim, "ship-turn")

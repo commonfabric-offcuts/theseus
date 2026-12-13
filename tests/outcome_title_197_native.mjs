@@ -126,7 +126,7 @@ try {
       const sheet = searchPage.locator('#new-message-sheet');
       await sheet.getByRole('tab', { name: 'Search' }).click();
       await sheet.locator('#inline-search-query').fill(token);
-      await sheet.getByRole('option', { name: 'Search everywhere', exact: true }).click();
+      assert.equal(await sheet.getByRole('button', { name: /^All my outcomes/ }).getAttribute('aria-pressed'), 'true');
       const result = sheet.getByRole('option').filter({ hasText: 'Notes on ' + token });
       await result.waitFor();
       assert.equal(await result.locator(':scope > span').first().textContent(), latest);

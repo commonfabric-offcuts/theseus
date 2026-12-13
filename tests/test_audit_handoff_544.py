@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from aim_next.audit_handoff import HANDOFF_MS
 from aim_next.cover_values import STANDS_CHARS
+from aim_next.piece_freeze import HANDOFF, RETURN_OFFER
 from test_pipeline_steering import PipelineCase
 
 
@@ -38,11 +39,11 @@ class AuditHandoffCase(PipelineCase):
             "numbers": [self.number], "topic_id": self.topic, "stage_id": "build",
         }, WORKSPACE))["piece_id"]
 
-    def freeze(self, head=HEAD):
+    def freeze(self, head=HEAD, files=("aim_next/sample.py",)):
         target = {"piece_id": self.piece}
         before = self.store.view("agent-a", "pipeline_freeze", target)
         self.committed(self.command("pipeline.freeze", {
-            "base_commit": BASE, "head_commit": head, "files": ["aim_next/sample.py"],
+            "base_commit": BASE, "head_commit": head, "files": list(files),
         }, target, {"piece_revision": before["piece_revision"]}, actor="agent-a"))
 
     def handoff(self, head=HEAD):
@@ -97,7 +98,15 @@ class AuditHandoffCase(PipelineCase):
         self.committed(self.command("agent_roles.set", {"roles": ["audit", "build"]}, {"actor_id": actor},
                                     {"role_revision": 0}, actor="tony"))
 
+    def gate_review(self):
+        # Keep Review check-gated so exact verdicts do not auto-advance (item 887)
+        # and the stale-verdict cover-wait fallback is exercised directly.
+        self.stages(dict(stage_id="build", name="Build"),
+                    dict(stage_id="review", name="Review", rounds="together", gate={"checks": ["review-gate"]}),
+                    dict(stage_id="wait", name="Wait to combine"))
+
     def test_shared_audit_routes_to_primary_and_reads_the_newest_other_verdict(self):
+        self.gate_review()
         self.add_auditor()
         self.freeze()
         self.handoff()
@@ -141,15 +150,178 @@ class AuditHandoffCase(PipelineCase):
         self.tick(60_000)
         self.assertEqual(len(self.asks()), 1)
 
-    def test_open_window_holds_even_an_overdue_freeze(self):
+    def test_open_window_allows_ordinary_audit_and_holds_wait(self):
         self.committed(self.window(True))
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS + 1)
-        self.assertEqual(self.asks(), [])
+        self.assertEqual(len(self.asks()), 1)
+        self.assertEqual(self.item(self.number)["stage"]["stage_id"], "review")
+        self.post(f"(codex) ship item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+        wait = {"stage_id": "wait", "left_outcome": "approved"}
+        self.rejected(self.command("pipeline.stage_enter", wait, {"piece_id": self.piece}, actor="agent-a"),
+                      "JUDGED_WINDOW_OPEN")
+        self.assertEqual(self.item(self.number)["stage"]["stage_id"], "review")
         self.committed(self.window(False))
+        self.committed(self.command("pipeline.stage_enter", wait, {"piece_id": self.piece}, actor="agent-a"))
         self.tick(60_000)
         self.assertEqual(len(self.asks()), 1)
+
+    def test_take_next_reuses_exact_ordinary_approval_and_marks_a_send_back(self):
+        self.freeze()
+        self.handoff()
+        self.tick(HANDOFF_MS)
+        self.build_topic("t-dependent")
+        source = self.post("Build subject to the upstream change.", topic="t-dependent")
+        item = self.add("Follow the approved work", needs=[self.number])
+        args = {"numbers": [item], "topic_id": "t-dependent", "stage_id": "build", "take_next": True,
+                "clock": {"lane": "agent-a", "work_class": "core", "forecasts": [],
+                          "source": {"kind": "message", "id": source, "revision": 1}}}
+        self.rejected(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "wait", "left_outcome": "approved"},
+                                    {"piece_id": self.piece}, actor="agent-a"))
+        self.post(f"(codex) ship item {self.number}, round 1 at {'3' * 40}", topic=self.topic, actor="agent-b")
+        self.post(f"(codex) ship item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-a")
+        self.rejected(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
+        vote = self.post(f"(codex) ship item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+        with patch("aim_next.ordinary_landing.is_held", side_effect=lambda db, message, ms: message == vote):
+            self.rejected(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
+        self.committed(self.edit(self.number, title="First change [SCHEMA]"))
+        self.rejected(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
+        self.committed(self.edit(self.number, title="First change"))
+        result = self.committed(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"))
+        base = result["build_base"]
+        self.assertEqual(base["head_commit"], HEAD)
+        self.assertEqual(base["needs"][0]["number"], self.number)
+        self.assertEqual(base["needs"][0]["piece_id"], self.piece)
+        self.assertEqual(base["needs"][0]["audit"], {"message_id": vote, "revision": 1})
+        self.assertEqual(self.item(item)["piece"]["build_base"],
+                         dict(base, needs_recheck=[], waiting_for_live=[self.number]))
+        context = self.store.view("agent-a", "work_context", {"piece_id": result["piece_id"]})["contexts"][0]
+        self.assertEqual(context["source"]["base"], HEAD)
+        self.stages(dict(stage_id="build", name="Build"),
+                    dict(stage_id="review", name="Review", rounds="together"),
+                    dict(stage_id="wait", name="Wait to combine"),
+                    dict(stage_id="combine", name="Combine", scope="release"))
+        descendant = result["piece_id"]
+        child_head = "4" * 40
+        revision = self.store.view("agent-a", "pipeline_freeze", {"piece_id": descendant})["piece_revision"]
+        self.committed(self.command("pipeline.freeze", {
+            "base_commit": HEAD, "head_commit": child_head, "files": ["aim_next/child.py"],
+        }, {"piece_id": descendant}, {"piece_revision": revision}, actor="agent-a"))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": descendant}, actor="agent-a"))
+        self.post(f"(codex) ship item {item}, round 1 at {child_head}", topic="t-dependent", actor="agent-b")
+        self.assertEqual(self.item(item)["stage"]["stage_id"], "wait")
+        self.build_topic("t-release")
+        self.rejected(self.command("pipeline.combine", {"topic_id": "t-release", "piece_ids": [descendant]},
+                                   WORKSPACE, actor="agent-a"), "BUILD_BASE_WAITING")
+        self.build_topic("t-descendant")
+        grandchild = self.add("Follow the stacked work", needs=[item])
+        next_source = self.post("Use the stacked build.", topic="t-descendant")
+        next_args = dict(args, numbers=[grandchild], topic_id="t-descendant",
+                         clock=dict(args["clock"], source={"kind": "message", "id": next_source, "revision": 1}))
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "build", "left_outcome": "sent back"},
+                                    {"piece_id": self.piece}, actor="agent-a"))
+        self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], [self.number])
+        self.rejected(self.command("pipeline.piece_start", next_args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
+
+    def test_ordinary_stack_can_land_after_its_exact_source_goes_live(self):
+        self._stacked_ordinary_release()
+
+    def test_ordinary_stack_can_land_after_reapproval_of_the_same_freeze(self):
+        self._stacked_ordinary_release(round_two="ship")
+
+    def test_ordinary_stack_keeps_recheck_after_an_unapproved_return_to_wait(self):
+        self._stacked_ordinary_release(round_two="hold")
+
+    def test_ordinary_stack_keeps_recheck_when_a_return_reuses_the_old_round(self):
+        self._stacked_ordinary_release(review_again=1)
+
+    def test_ordinary_stack_keeps_recheck_if_original_approval_is_held_before_combine(self):
+        self._stacked_ordinary_release(hold_original=True)
+
+    def _stacked_ordinary_release(self, round_two=None, review_again=2, hold_original=False):
+        self.stages(dict(stage_id="build", name="Build"),
+                    dict(stage_id="review", name="Review", rounds="together"),
+                    dict(stage_id="wait", name="Wait to combine"),
+                    dict(stage_id="combine", name="Combine", scope="release"))
+        self.freeze()
+        self.handoff()
+        self.tick(HANDOFF_MS)
+        self.post(f"(codex) ship item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+        wait = {"stage_id": "wait", "left_outcome": "approved"}
+        self.assertEqual(self.item(self.number)["stage"]["stage_id"], "wait")
+        self.build_topic("t-after-live")
+        source = self.post("Build on the reviewed changes.", topic="t-after-live")
+        item = self.add("Work stacked on the prerequisite", needs=[self.number])
+        result = self.committed(self.command("pipeline.piece_start", {
+            "numbers": [item], "topic_id": "t-after-live", "stage_id": "build", "take_next": True,
+            "clock": {"lane": "agent-a", "work_class": "core", "forecasts": [],
+                      "source": {"kind": "message", "id": source, "revision": 1}},
+        }, WORKSPACE, actor="agent-a"))
+        child = result["piece_id"]
+        self.assertFalse(self.sql("SELECT value FROM metadata WHERE key=?", (HANDOFF + child,)))
+        recheck = [self.number] if round_two == "hold" or review_again == 1 or hold_original else []
+        if hold_original:
+            self.post(f"(codex) hold item {self.number}, round 1 at {HEAD}", topic=self.topic, actor="agent-b")
+            self.assertEqual(self.item(self.number)["stage"]["stage_id"], "wait")
+            self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], recheck)
+        if round_two is not None or review_again == 1:
+            target = {"piece_id": self.piece}
+            self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "round": review_again,
+                                                                 "left_outcome": "sent back"}, target, actor="agent-a"))
+            self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], [self.number])
+            blocked, = self.sql("SELECT json_extract(value,'$.reason') FROM metadata WHERE key=?", (HANDOFF + child,))
+            self.assertEqual(blocked[0], "blocked")
+            if round_two is not None:
+                self.post(f"(codex) {round_two} item {self.number}, round 2 at {HEAD}", topic=self.topic, actor="agent-b")
+            if round_two == "ship":
+                self.assertEqual(self.item(self.number)["stage"]["stage_id"], "wait")
+                self.assertFalse(self.sql("SELECT value FROM metadata WHERE key=?", (HANDOFF + child,)))
+                returned, = self.sql("SELECT json_extract(value, ?) FROM metadata WHERE key=?",
+                                     ('$."' + child + '".piece', RETURN_OFFER + "agent-a"))
+                self.assertEqual(returned[0], child)
+            else:
+                self.committed(self.command("pipeline.stage_enter", wait, target, actor="agent-a"))
+            self.assertEqual(self.item(item)["piece"]["build_base"]["needs_recheck"], recheck)
+        self.committed(self.command("pipeline.stage_enter", {"stage_id": "review", "left_outcome": "passed"},
+                                    {"piece_id": child}, actor="agent-a"))
+        self.committed(self.command("pipeline.stage_enter", wait, {"piece_id": child}, actor="agent-a"))
+        self.build_topic("t-source-release")
+        commit = "5" * 40
+        self.committed(self.command("pipeline.combine", {"topic_id": "t-source-release", "piece_ids": [self.piece],
+                                                        "commit_sha": commit}, WORKSPACE, actor="agent-a"))
+        pending = self.item(item)["piece"]["build_base"]
+        self.assertEqual((pending["waiting_for_live"], pending["needs_recheck"]), ([self.number], recheck))
+        self.assertTrue(self.store.record_release({"release": 1, "commit": commit, "items": [self.number],
+                                                  "source": "deploy", "deployed_at": "2026-11-06T05:28:35-08:00"})["recorded"])
+        base = self.item(item)["piece"]["build_base"]
+        self.assertEqual(base["waiting_for_live"], [])
+        self.build_topic("t-child-release")
+        combine = self.command("pipeline.combine", {"topic_id": "t-child-release", "piece_ids": [child]},
+                               WORKSPACE, actor="agent-a")
+        self.assertEqual(base["needs_recheck"], recheck)
+        if recheck:
+            self.rejected(combine, "BUILD_BASE_WAITING")
+        else:
+            self.committed(combine)
+
+    def test_unlabelled_schema_freeze_still_needs_live_after_manual_finish(self):
+        self.freeze(files=("aim_next/migrations.py",))
+        self.committed(self.command("pipeline.piece_finish", {"note": "Build work done"},
+                                    {"piece_id": self.piece}, actor="agent-a"))
+        self.build_topic("t-schema-dependent")
+        source = self.post("Wait for the schema release.", topic="t-schema-dependent")
+        item = self.add("Use the migrated schema", needs=[self.number])
+        args = {"numbers": [item], "topic_id": "t-schema-dependent", "stage_id": "build", "take_next": True,
+                "clock": {"lane": "agent-a", "work_class": "core", "forecasts": [],
+                          "source": {"kind": "message", "id": source, "revision": 1}}}
+        self.rejected(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"), "NO_STARTABLE_ITEM")
+        self.assertTrue(self.store.record_release({"release": 1, "commit": HEAD, "items": [self.number],
+                                                  "source": "deploy", "deployed_at": "2026-11-06T05:28:35-08:00"})["recorded"])
+        result = self.committed(self.command("pipeline.piece_start", args, WORKSPACE, actor="agent-a"))
+        self.assertNotIn("build_base", result)
 
     def test_manual_ask_for_frozen_source_is_not_duplicated(self):
         self.freeze()
@@ -346,7 +518,7 @@ class AuditHandoffCase(PipelineCase):
 
     def test_a_new_judged_approval_fences_an_old_close(self):
         self.committed(self.window(False))
-        self.freeze()
+        self.freeze(files=("tools/deploy.py",))
         self.handoff()
         self.build_topic("t-judged")
         number = self.add("A different guarded change", section="now")
@@ -409,6 +581,7 @@ class AuditHandoffCase(PipelineCase):
         self.assertEqual(self.cover_words(), "Keep this day note.")
 
     def test_only_current_round_and_head_can_raise_a_stale_verdict_wait(self):
+        self.gate_review()
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS)
@@ -422,6 +595,9 @@ class AuditHandoffCase(PipelineCase):
         self.tick(1)
         self.assertIn("act on the Audit approval", self.cover_words())
         self.assertEqual(self.item(self.number)["stage"]["stage_id"], "review")
+        self.stages(dict(stage_id="build", name="Build"),
+                    dict(stage_id="review", name="Review", rounds="together"),
+                    dict(stage_id="wait", name="Wait to combine"))
         self.committed(self.command("pipeline.stage_enter", {
             "stage_id": "wait", "left_outcome": "approved",
         }, {"piece_id": self.piece}, actor="agent-a"))
@@ -429,6 +605,7 @@ class AuditHandoffCase(PipelineCase):
         self.assertNotIn("Audit handoffs:", self.cover_words())
 
     def test_hold_left_in_review_raises_a_wait(self):
+        self.gate_review()
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS)
@@ -437,6 +614,7 @@ class AuditHandoffCase(PipelineCase):
         self.assertIn("act on the Audit hold", self.cover_words())
 
     def test_irrelevant_edits_do_not_hide_or_restart_an_exact_verdict(self):
+        self.gate_review()
         self.freeze()
         self.handoff()
         self.tick(HANDOFF_MS)

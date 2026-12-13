@@ -9,9 +9,13 @@ List views. On a phone the same shelf appears in Pipeline & pages.
 
 Read Archive candidates through the existing reader-act index. In topics,
 dossiers with one of the reader's stars are kept in the Dock, leaving
-the Archived page and its remaining count. Mark done puts the dossier
-on the Archived shelf with a ✓ Done tag before its name and retains
-the reader’s stars. Archive reads for Conversation
+the Archived page and its remaining count. The dossier menu’s Mark done
+uses the same Archive placement and shows ✓ Done before the name, on the
+shelf or in the Dock for a starred dossier. Marking a hand-archived dossier
+done keeps its place. Undo restores the previous placement and removes the
+Done tag. Bring back also removes the tag. An Ask choice that includes Mark
+done keeps its existing shelf placement and retains the reader’s stars.
+Archive reads for Conversation
 keep their star tiers. The cursor carries the tier, key, tie and root
 sequence. Within a visit a just-archived dossier can still go first in its
 tier for the existing shelf animation. A continuation can be present on a page
