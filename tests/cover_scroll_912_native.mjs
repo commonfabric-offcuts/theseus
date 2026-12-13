@@ -40,10 +40,10 @@ try {
   const { cover_revision: coverRevision } = await committed({ method: 'stack_act', kind: 'stack.cover', operation_id: '912-cover',
     sender: agent, message_id: root, args: { stands } });
   browser = await chromium.launch({ executablePath: process.env.AIM_CHROME });
-  const view = async (width = 1280) => {
-    const phone = width <= 760;
-    const context = await browser.newContext({ viewport: { width, height: phone ? 780 : 860 },
-      hasTouch: phone, isMobile: phone, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+  const view = async (width = 1280, touch = false) => {
+    const height = width === 1024 ? 768 : touch ? 780 : 860;
+    const context = await browser.newContext({ viewport: { width, height },
+      hasTouch: touch, isMobile: touch, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', error => report.errors.push(error.message));
@@ -51,7 +51,7 @@ try {
     await page.locator('body[data-ready=true]').waitFor();
     const cover = page.locator(`#messages .reply-stack[data-stack="${root}"] > .dossier-cover`);
     await cover.getByText('Register entries', { exact: true }).waitFor();
-    report[phone ? 'phoneCover' : 'desktopCover'] = await cover.evaluate(box => ({
+    report[touch ? 'touchCover' : 'desktopCover'] = await cover.evaluate(box => ({
       height: box.scrollHeight, clip: box.clientHeight,
     }));
     // Leave physical space before and after the measured card even if the
@@ -173,9 +173,9 @@ try {
         questions: [{ actor_id: actor, text: question, options, default: options[0], reason: null }],
       },
     } });
-  report.phones = [];
-  for (const width of [390, 375, 320]) {
-    const phone = await view(width);
+  report.touchViews = [];
+  for (const width of [390, 375, 320, 1024]) {
+    const phone = await view(width, true);
     await phone.position(130);
     const field = phone.cover.locator('.cover-ask-field:enabled');
     const touch = await phone.context.newCDPSession(phone.page);
@@ -192,6 +192,7 @@ try {
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     };
     const start = await phone.sample();
+    assert.equal(await phone.page.evaluate(() => matchMedia('(pointer:coarse)').matches), true);
     assert.equal(start.overflow, 'visible');
     assert.ok(start.height > 780);
     const askInView = async () => field.evaluate(node => {
@@ -216,10 +217,13 @@ try {
     await phone.page.keyboard.type('Please check the signed copy.');
     assert.equal(await field.inputValue(), 'Please check the signed copy.');
     await field.blur();
+    const coverBox = await phone.cover.boundingBox();
+    const beside = Math.min(width - 5, Math.ceil(coverBox.x + coverBox.width + 5));
+    assert.equal(await phone.cover.evaluate((box, x) => box.contains(document.elementFromPoint(x, 605)), beside), false);
     const previous = (await phone.sample()).page;
-    await swipe(7);
+    await swipe(beside);
     await phone.page.waitForFunction(y => window.scrollY > y, previous);
-    report.phones.push({ width, feedDelta: reached.page - start.page, inner: reached.inner });
+    report.touchViews.push({ width, feedDelta: reached.page - start.page, inner: reached.inner });
     await phone.context.close();
   }
   assert.deepEqual(report.errors, []);
