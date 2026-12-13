@@ -313,19 +313,21 @@ export class TopicKnowledge {
       const sourceList = this.node('div', 'knowledge-source-list');
       this.addSources(sourceList, fact.sources);
       this.moreSources(sourceList, fact, current, status);
-      this.card.append(meta, this.node('p', 'knowledge-card-words', fact.words));
-      this.cardField('Sources', sourceList);
-      this.cardField('Added', (fact.added_by?.name ?? fact.author_id) + ' · ' + date.format(fact.created_ms));
-      if (fact.used_by.length) this.cardField('Used by', fact.used_by.map(use => use.actor?.name ?? use.user_id).join(', '));
-      if (fact.replaced_by) this.cardField('Replaced by', this.factButton(fact.replaced_by));
-      if (fact.supersedes) this.cardField('Earlier version', this.factButton(fact.supersedes, 'knowledge-history-words'));
+      const content = this.detail ? this.node('div', 'knowledge-card-content') : this.card;
+      if (this.detail) this.card.append(content);
+      content.append(meta, this.node('p', 'knowledge-card-words', fact.words));
+      this.cardField(content, 'Sources', sourceList);
+      this.cardField(content, 'Added', (fact.added_by?.name ?? fact.author_id) + ' · ' + date.format(fact.created_ms));
+      if (fact.used_by.length) this.cardField(content, 'Used by', fact.used_by.map(use => use.actor?.name ?? use.user_id).join(', '));
+      if (fact.replaced_by) this.cardField(content, 'Replaced by', this.factButton(fact.replaced_by));
+      if (fact.supersedes) this.cardField(content, 'Earlier version', this.factButton(fact.supersedes, 'knowledge-history-words'));
       if (fact.related.length) {
         const related = this.node('div', 'knowledge-related');
         for (const other of fact.related) related.append(this.factButton(other));
-        this.cardField('Related', related);
+        this.cardField(content, 'Related', related);
       }
-      this.cardField('Who reads', fact.who_reads);
-      if (fact.unchecked) this.cardField('Unchecked', fact.unchecked);
+      this.cardField(content, 'Who reads', fact.who_reads);
+      if (fact.unchecked) this.cardField(content, 'Unchecked', fact.unchecked);
       if ((this.detail || fact.topic_id === this.topic.id) && ['current', 'wrong'].includes(fact.state)) {
         const bar = this.node('div', 'knowledge-card-actions');
         if (fact.state === 'current') bar.append(this.actionButton(fact, 'pin', fact.pinned ? 'Unpin' : 'Pin', status));
@@ -336,6 +338,7 @@ export class TopicKnowledge {
         this.card.append(bar);
         if (actions) bar.firstElementChild.focus({ preventScroll: true });
       }
+      if (this.detail && !read) this.card.scrollIntoView({ block: 'nearest' });
     } catch (error) {
       if (!current()) return;
       if (read && error.details?.error?.code !== 'FORBIDDEN') throw error;
@@ -363,11 +366,11 @@ export class TopicKnowledge {
     host.append(more);
   }
 
-  cardField(label, content) {
+  cardField(host, label, content) {
     const field = this.node('div', 'knowledge-card-field');
     field.append(this.node('span', 'knowledge-small-caps', label),
       typeof content === 'string' ? this.node('span', '', content) : content);
-    this.card.append(field);
+    host.append(field);
   }
 
   placeCard() {

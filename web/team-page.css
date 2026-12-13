@@ -1668,7 +1668,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   font-variant-numeric: tabular-nums;
 }
 .topic-knowledge-count[hidden] { display: none; }
-:is(.topic-knowledge, .pencil-search) {
+.topic-knowledge {
   --knowledge-ink: #ebe6de;
   --knowledge-muted: #a29d94;
   --knowledge-paper: #171d20;
@@ -1682,7 +1682,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   color: var(--knowledge-ink);
   overflow-wrap: anywhere;
 }
-:root[data-look=paper] :is(.topic-knowledge, .pencil-search) {
+:root[data-look=paper] .topic-knowledge {
   --knowledge-ink: #1d1f20;
   --knowledge-muted: #6b6f72;
   --knowledge-paper: #f7f4ee;
@@ -1691,7 +1691,7 @@ dialog.agent-day-composer-home.composer-home:not([open]) { margin: 0; }
   --knowledge-amber: #8e5909;
 }
 @media (prefers-color-scheme: light) {
-  :root:not([data-look=paper]) :is(.topic-knowledge, .pencil-search) {
+  :root:not([data-look=paper]) .topic-knowledge {
     --knowledge-ink: #1d1f20;
     --knowledge-muted: #5b6265;
     --knowledge-paper: #f4f6f5;

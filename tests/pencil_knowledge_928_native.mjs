@@ -79,6 +79,8 @@ try {
       await remoteHit.waitFor();
       assert.equal(await sheet.locator('[role=listbox] > [role=group]').first().locator('h3').innerText(), 'Knowledge 2');
       assert.equal(await remoteHit.locator('.knowledge-source').count(), 2);
+      assert.equal(await localHit.getByText('Isolated wiring', { exact: true }).evaluate(node =>
+        getComputedStyle(node).borderTopWidth), '1px');
       assert.equal(await remoteHit.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
       await scope.getByRole('button', { name: 'Isolated wiring', exact: true }).click();
       await localHit.waitFor();
@@ -88,17 +90,44 @@ try {
       const card = sheet.getByRole('complementary', { name: 'Fact card' });
       const factWords = card.getByText(remote, { exact: true });
       await factWords.waitFor();
-      const ink = await factWords.evaluate(node => getComputedStyle(node).color);
-      assert.equal(ink, colorScheme === 'light' ? 'rgb(29, 31, 32)' : 'rgb(235, 230, 222)');
+      const [ink, sheetInk] = await Promise.all([
+        factWords.evaluate(node => getComputedStyle(node).color),
+        sheet.evaluate(node => getComputedStyle(node).color),
+      ]);
+      assert.equal(ink, sheetInk);
       await card.getByText('Everyone on Estuary project, including its agents', { exact: true }).waitFor();
       await card.getByRole('link', { name: 'Field notes' }).waitFor();
       assert.equal(await card.getByText('Estuary project', { exact: true }).getAttribute('data-color'), 'violet');
       const [listBox, cardBox] = await Promise.all([knowledge.boundingBox(), card.boundingBox()]);
       assert.ok(width > 760 ? cardBox.x >= listBox.x + listBox.width : cardBox.y >= listBox.y + listBox.height,
         JSON.stringify({ listBox, cardBox }));
+      const actionsFit = () => page.waitForFunction(() => {
+        const composer = document.getElementById('inline-composer').getBoundingClientRect();
+        const actions = document.querySelector('#pencil-fact-card .knowledge-card-actions');
+        if (!actions) return false;
+        const box = actions.getBoundingClientRect();
+        return box.height > 0 && box.top >= composer.top && box.bottom <= Math.min(composer.bottom, innerHeight) + 1;
+      });
+      await actionsFit();
+      if (width < 761) {
+        const alignment = await card.getByRole('link', { name: 'Field notes' }).evaluate(node => {
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const label = range.getBoundingClientRect();
+          const chip = node.getBoundingClientRect();
+          return { height: chip.height, inset: Math.abs(label.top + label.height / 2 - chip.top - chip.height / 2) };
+        });
+        assert.ok(alignment.height >= 44 && alignment.inset <= 3, JSON.stringify(alignment));
+      }
       const variant = width + '-' + colorScheme + '.png';
       await page.screenshot({ path: join(output, 'fact-search-' + variant) });
       await card.screenshot({ path: join(output, 'fact-card-' + variant) });
+      if (width > 760) {
+        await page.setViewportSize({ width, height: 440 });
+        await actionsFit();
+        assert.ok(await card.locator('.knowledge-card-content').evaluate(node => node.scrollHeight > node.clientHeight));
+        await page.setViewportSize({ width, height: 844 });
+      }
       await card.getByRole('button', { name: 'Pin', exact: true }).click();
       await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
       await card.getByRole('button', { name: 'Link into…' }).click();
