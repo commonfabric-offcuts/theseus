@@ -183,6 +183,52 @@ try {
       }
       const factId = linkWrite.target.fact_id;
       if (!phone) {
+        await card.getByRole('button', { name: 'Close', exact: true }).click();
+        let announceHeld, releaseHeld, heldOnce = false, rereads = 0;
+        const held = new Promise(resolve => { announceHeld = resolve; });
+        const release = new Promise(resolve => { releaseHeld = resolve; });
+        const holdFirstFact = async route => {
+          const { name, args } = route.request().postDataJSON();
+          if (name === 'knowledge_fact' && args.fact_id === factId) {
+            if (heldOnce) {
+              rereads++;
+            } else {
+              heldOnce = true;
+              announceHeld();
+              await release;
+            }
+          }
+          await route.continue();
+        };
+        await page.route('**/api/view', holdFirstFact);
+        try {
+          await hit.click();
+          await Promise.race([held, delay(15000, null, { ref: false }).then(() => {
+            throw Error('The stale selection did not request its fact');
+          })]);
+          const refresh = page.waitForResponse(response => {
+            const request = response.request();
+            if (!request.url().endsWith('/api/view')) return false;
+            const { name, args } = request.postDataJSON();
+            return name === 'search' && args.kinds.length === 1 && args.kinds[0] === 'knowledge';
+          });
+          const { fact } = await api.view('knowledge_fact', { fact_id: factId });
+          const pinned = await api.command({ v: 1, instance_id, operation_id: 'pin-over-stale-search-959',
+            kind: 'knowledge.pin', target: { fact_id: factId }, args: { pinned: true },
+            expected: { fact_revision: fact.fact_revision, authority: { authority_id, authority_epoch } } });
+          assert.equal(pinned.status, 'committed', JSON.stringify(pinned));
+          await refresh;
+          await delay(250);
+          assert.equal(rereads, 0, 'The live refresh must not replace an unvalidated open request');
+          assert.equal(await card.getByText(words, { exact: true }).count(), 0);
+        } finally {
+          releaseHeld();
+          await page.unroute('**/api/view', holdFirstFact);
+        }
+        await card.getByText('This fact changed after the search. Choose a current result.').waitFor();
+        await hit.click();
+        await card.getByRole('button', { name: 'Unpin', exact: true }).waitFor();
+        report.staleSelection = 'Held an initial fact read across a remote pin and live Search refresh; newer revision stayed closed';
         const openDestination = async () => {
           const readerPage = await context.newPage();
           await readerPage.goto(readerOrigin + '/?topic=t1');

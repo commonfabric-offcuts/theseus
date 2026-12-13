@@ -179,8 +179,13 @@ export class TopicKnowledge {
   }
 
   async refreshSearchCard(anchor) {
-    if (this.active() && this.cardId)
-      await this.showCard(this.cardId, this.cardOpener, false, this.view.bind(this), { requireCurrent: this.cardId === anchor });
+    if (!this.active() || !this.cardId) return;
+    if (!this.cardSnapshot) {
+      // The first read must finish its Search revision check before any content can paint.
+      this.searchRecheck = this.cardRequest;
+      return;
+    }
+    await this.showCard(this.cardId, this.cardOpener, false, this.view.bind(this), { requireCurrent: this.cardId === anchor });
   }
 
   appendGroup({ subject, current_count: currentCount, facts }) {
@@ -350,7 +355,11 @@ export class TopicKnowledge {
     }
     const current = () => this.active() && this.cardRequest === request;
     try {
-      const fact = await this.readFact(id, undefined, read);
+      let fact = await this.readFact(id, undefined, read);
+      while (this.searchRecheck && current() && this.searchRecheck === request) {
+        this.searchRecheck = null;
+        fact = await this.readFact(id, undefined, read);
+      }
       if (!current()) return;
       if (searchHit && (fact.state !== 'current' || fact.fact_revision !== searchHit.revision)) {
         this.cardId = null;
