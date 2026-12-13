@@ -1,6 +1,7 @@
 import { attemptOf, notTaken, NOT_TAKEN, unconfirmed } from './api.mjs';
 import { timeNode } from './times.mjs';
 import { samePin } from './upload-state.mjs';
+import { glyph } from './glyphs.mjs';
 import { prepareDetachedDone } from './mark-done.mjs';
 import { ANSWER_UNCONFIRMED, answerFeedback, startAnswerFeedback, finishAnswerFeedback,
   answerRefusal, paintAnswerMark, paintAnswerStatus, recordAnswerForWaitCount } from './answer-feedback.mjs';
@@ -489,17 +490,26 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
   const buttons = row.options.map((option, ordinal) => {
     const chip = doc.createElement(actionable ? 'button' : 'span');
     chip.className = 'ask-choice-chip';
-    const words = answer?.ordinal === ordinal ? '✓ ' + option : option;
-    const label = text(doc, words, 'ask-choice-label');
-    const done = ordinal === row.closes && /·[\s\u00a0]*Mark done$/iu.exec(option);
+    const done = ordinal === row.closes;
+    const selected = answer?.ordinal === ordinal;
+    const choiceWords = done ? option.replace(/\s*·[\s\u00a0]*Mark done$/iu, '') || option : option;
+    const words = selected ? '✓ ' + option : option;
+    const label = text(doc, done ? choiceWords : words, 'ask-choice-label');
+    chip.title = option;
     if (done) {
-      // Keep the literal option intact for the accessible name and the receipt.
-      label.textContent = words.slice(0, -done[0].length);
-      label.append(text(doc, done[0], 'ask-choice-done'));
+      const check = glyph('seat-done', doc, 15);
+      label.prepend(check);
+      chip.dataset.marksDone = '';
+      const action = choiceWords === option ? '' : ', and mark this dossier done';
+      chip.title = choiceWords + action;
+      if (actionable) chip.setAttribute('aria-label', chip.title);
+      else {
+        if (selected) label.prepend(text(doc, 'Chosen option. ', 'sr-only'));
+        if (action) label.append(text(doc, action, 'sr-only'));
+      }
     }
     const suffix = text(doc, !answer && ordinal === defaultOrdinal ? defaultWords : '', 'ask-choice-suffix');
-    chip.title = option;
-    if (answer) chip.dataset.result = answer.ordinal === ordinal ? 'chosen' : 'other';
+    if (answer) chip.dataset.result = selected ? 'chosen' : 'other';
     chip.append(label, suffix);
     if (actionable) {
       chip.type = 'button'; controls.push(chip);
@@ -620,6 +630,10 @@ export function choiceControls(doc, row, { viewer, nameOf = id => id, readOnly =
         paintAnswerMark(chip, chosen && index === selected ? mark : null);
         const tail = !chosen && index === defaultOrdinal ? defaultWords : '';
         if (suffix.textContent !== tail) suffix.textContent = tail;
+        if (chip.dataset.marksDone !== undefined) {
+          if (tail) chip.setAttribute('aria-description', 'Default option');
+          else chip.removeAttribute('aria-description');
+        }
       }
       const check = edited && Boolean(state?.request);
       if (other) {
