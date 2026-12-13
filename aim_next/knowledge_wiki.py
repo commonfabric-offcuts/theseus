@@ -30,20 +30,26 @@ WIKI_UP = [
            state TEXT NOT NULL DEFAULT 'current',
            notes_page_id TEXT REFERENCES memory_items(id),
            photo_ref TEXT,
+           done_ms INTEGER,
            created_ms INTEGER NOT NULL
        )""",
-    "CREATE INDEX knowledge_page_name ON knowledge_pages(topic_id,name_key,id)",
+    "CREATE INDEX knowledge_page_name ON knowledge_pages(workspace_id,name_key,id)",
+    "CREATE INDEX knowledge_page_kinds ON knowledge_pages(workspace_id,kind)",
     """CREATE TABLE knowledge_wikis (
            id TEXT PRIMARY KEY NOT NULL,
            workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+           topic_id TEXT NOT NULL REFERENCES topics(id),
            name TEXT NOT NULL,
            mode TEXT NOT NULL,
            purpose TEXT NOT NULL DEFAULT '',
            keeper_id TEXT REFERENCES actors(id),
            cadence TEXT,
+           last_run_ms INTEGER,
+           state TEXT NOT NULL DEFAULT 'current',
            approve_first INTEGER NOT NULL DEFAULT 0 CHECK(approve_first IN (0,1)),
            section_order TEXT NOT NULL DEFAULT '[]'
        )""",
+    "CREATE INDEX knowledge_wiki_topic ON knowledge_wikis(topic_id,id)",
     """CREATE TABLE knowledge_wiki_pages (
            wiki_id TEXT NOT NULL REFERENCES knowledge_wikis(id),
            page_id TEXT NOT NULL REFERENCES knowledge_pages(id),
@@ -59,6 +65,12 @@ WIKI_UP = [
            cardinality TEXT NOT NULL,
            PRIMARY KEY(topic_id,name_key)
        )""",
+    """CREATE TABLE knowledge_reading_modes (
+           topic_id TEXT NOT NULL REFERENCES topics(id),
+           keeper_id TEXT NOT NULL REFERENCES actors(id),
+           mode TEXT NOT NULL,
+           PRIMARY KEY(topic_id,keeper_id)
+       )""",
     "ALTER TABLE knowledge_facts ADD COLUMN about TEXT REFERENCES knowledge_pages(id)",
     "ALTER TABLE knowledge_facts ADD COLUMN field TEXT",
     "ALTER TABLE knowledge_facts ADD COLUMN section TEXT",
@@ -66,6 +78,11 @@ WIKI_UP = [
     "ALTER TABLE knowledge_facts ADD COLUMN date_ms INTEGER",
     "ALTER TABLE knowledge_facts ADD COLUMN done_by TEXT REFERENCES actors(id)",
     "ALTER TABLE knowledge_facts ADD COLUMN done_ms INTEGER",
+    "ALTER TABLE knowledge_facts ADD COLUMN why TEXT",
+    "ALTER TABLE knowledge_facts ADD COLUMN aside_reason TEXT",
+    "ALTER TABLE knowledge_sources ADD COLUMN revision INTEGER",
+    "ALTER TABLE knowledge_sources ADD COLUMN line_start INTEGER",
+    "ALTER TABLE knowledge_sources ADD COLUMN line_end INTEGER",
     "CREATE INDEX knowledge_page_facts ON knowledge_facts(about,state,section,created_ms DESC,id)",
     "CREATE INDEX knowledge_topic_dates ON knowledge_facts(topic_id,date_ms) WHERE date_ms IS NOT NULL",
     "CREATE INDEX knowledge_source_ref ON knowledge_sources(kind,ref,fact_id)",
@@ -109,6 +126,11 @@ WIKI_DOWN = [
     "DROP INDEX knowledge_source_ref",
     "DROP INDEX knowledge_topic_dates",
     "DROP INDEX knowledge_page_facts",
+    "ALTER TABLE knowledge_sources DROP COLUMN line_end",
+    "ALTER TABLE knowledge_sources DROP COLUMN line_start",
+    "ALTER TABLE knowledge_sources DROP COLUMN revision",
+    "ALTER TABLE knowledge_facts DROP COLUMN aside_reason",
+    "ALTER TABLE knowledge_facts DROP COLUMN why",
     "ALTER TABLE knowledge_facts DROP COLUMN done_ms",
     "ALTER TABLE knowledge_facts DROP COLUMN done_by",
     "ALTER TABLE knowledge_facts DROP COLUMN date_ms",
@@ -116,6 +138,7 @@ WIKI_DOWN = [
     "ALTER TABLE knowledge_facts DROP COLUMN section",
     "ALTER TABLE knowledge_facts DROP COLUMN field",
     "ALTER TABLE knowledge_facts DROP COLUMN about",
+    "DROP TABLE knowledge_reading_modes",
     "DROP TABLE knowledge_fields",
     "DROP TABLE knowledge_wiki_pages",
     "DROP TABLE knowledge_wikis",
@@ -127,7 +150,10 @@ WIKI_OCCUPIED = """SELECT EXISTS (SELECT 1 FROM knowledge_pages)
     OR EXISTS (SELECT 1 FROM knowledge_wikis)
     OR EXISTS (SELECT 1 FROM knowledge_wiki_pages)
     OR EXISTS (SELECT 1 FROM knowledge_fields)
+    OR EXISTS (SELECT 1 FROM knowledge_reading_modes)
     OR EXISTS (SELECT 1 FROM knowledge_facts WHERE state='set_aside')
     OR EXISTS (SELECT 1 FROM knowledge_facts WHERE about IS NOT NULL OR field IS NOT NULL
                OR section IS NOT NULL OR value IS NOT NULL OR date_ms IS NOT NULL
-               OR done_by IS NOT NULL OR done_ms IS NOT NULL)"""
+               OR done_by IS NOT NULL OR done_ms IS NOT NULL OR why IS NOT NULL OR aside_reason IS NOT NULL)
+    OR EXISTS (SELECT 1 FROM knowledge_sources WHERE revision IS NOT NULL
+               OR line_start IS NOT NULL OR line_end IS NOT NULL)"""

@@ -63,15 +63,18 @@ Schema 103 adds the Wiki storage and search projections.
 
 | Table | Records |
 | --- | --- |
-| `knowledge_pages` | Page ID, outcome and topic, display name and case-folded name key, free-text kind, state, optional Notebook page and photo reference, and creation time. |
-| `knowledge_wikis` | Wiki ID and outcome, name, mode, purpose, keeper, cadence, approval flag, and section order. |
+| `knowledge_pages` | Page ID, outcome and topic, display name and case-folded name key, free-text kind, state, optional Notebook page and photo reference, creation time, and optional done time. |
+| `knowledge_wikis` | Wiki ID, outcome and topic, name, mode, purpose, keeper, cadence, optional last run time, state, approval flag, and section order. Each wiki belongs to one topic. |
 | `knowledge_wiki_pages` | Contents entries keyed by wiki and page, with a position. A page can appear in multiple wikis. |
 | `knowledge_fields` | Field display name, case-folded key, and cardinality, keyed by topic and name key. |
+| `knowledge_reading_modes` | Reading mode per topic and keeper. |
 
 Facts gain nullable `about` (page ID), `field`, `section`, `value`,
-`date_ms`, `done_by`, and `done_ms`. The original sentence remains in
-`words`. Later writers supply the case-folded names and validate
-vocabularies. Page names have a non-unique lookup index.
+`date_ms`, `done_by`, `done_ms`, `why`, and `aside_reason`. The original
+sentence remains in `words`. Sources gain nullable `revision`,
+`line_start`, and `line_end` for an exact page passage. Later writers
+supply the case-folded names and validate vocabularies. The non-unique page
+name index supports a lookup across the whole outcome.
 
 Current facts keep their `knowledge` search document and include the
 short value when present. Set-aside facts project separately under
@@ -82,17 +85,19 @@ transaction. The old document text stays the same for facts without a value.
 The search reference names the fact's page when placed, or the page itself
 for Wiki page results. A wiki-scoped search can test Contents membership by
 that reference. Fact placement refreshes the projection. Done, pin,
-confirmation and date changes leave it alone.
+confirmation, date, and reason changes leave it alone.
 
 Page facts and dated facts have separate indexes. The existing
 `knowledge_topic_recent` covers proposed counts by topic and state.
 Contents can page by position and page ID. Sources can be found by kind and
-reference. Topic open adds no reads.
+reference. Wikis can be listed by topic and page kinds by outcome. Topic
+open adds no reads.
 
 The up migration builds indexes and replaces triggers without backfilling
 records. The down migration restores the previous fact triggers and
 removes the added columns and tables. It refuses while a new table
-contains a row or any fact has a value in an added column.
+contains a row, any fact is set aside, or any fact or source has a value in
+an added column.
 
 ## Writing facts
 

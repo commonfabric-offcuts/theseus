@@ -9,8 +9,10 @@ from reader_fixture import ReaderCase
 from tests.migration_fixtures import everything, schema
 
 
-WIKI_TABLES = ("knowledge_pages", "knowledge_wikis", "knowledge_wiki_pages", "knowledge_fields")
-FACT_COLUMNS = ("about", "field", "section", "value", "date_ms", "done_by", "done_ms")
+WIKI_TABLES = ("knowledge_pages", "knowledge_wikis", "knowledge_wiki_pages", "knowledge_fields",
+               "knowledge_reading_modes")
+FACT_COLUMNS = ("about", "field", "section", "value", "date_ms", "done_by", "done_ms", "why", "aside_reason")
+SOURCE_COLUMNS = ("revision", "line_start", "line_end")
 
 
 class WikiSchemaCase(ReaderCase):
@@ -38,8 +40,8 @@ class WikiSchemaCase(ReaderCase):
 
     def wiki(self, identifier="w-a"):
         self.db.execute(
-            """INSERT INTO knowledge_wikis(id,workspace_id,name,mode,keeper_id)
-               VALUES (?,'w1','Observations','keeps','agent-a')""", (identifier,),
+            """INSERT INTO knowledge_wikis(id,workspace_id,topic_id,name,mode,keeper_id)
+               VALUES (?,'w1','t1','Observations','keeps','agent-a')""", (identifier,),
         )
 
     def matches(self, term, connection=None):
@@ -52,17 +54,23 @@ class WikiSchemaCase(ReaderCase):
     def test_repeated_roundtrip_preserves_existing_fact_cards_and_search_rows(self):
         with self.db:
             self.fact()
+            self.db.execute("INSERT INTO knowledge_sources(fact_id,kind,ref) VALUES ('f1','page','page-reference')")
         listing = self.store.view("owner", "knowledge", {"topic_id": "t1"})
         self.assertEqual(listing["current_count"], 1)
         card = self.store.view("owner", "knowledge_fact", {"fact_id": "f1"})["fact"]
         head_layout, head_rows = schema(self.path), everything(self.path)
         documents = self.sql("SELECT * FROM search_documents ORDER BY id")
         fresh_columns = self.sql("SELECT name FROM pragma_table_info('knowledge_facts')")
+        source_columns = self.sql("SELECT name FROM pragma_table_info('knowledge_sources')")
         for _ in range(2):
             self.assertEqual(self.migrate("102")["schema_version"], "102")
-            self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name IN (?,?,?,?)", WIKI_TABLES), [])
+            self.assertEqual(self.sql("SELECT name FROM sqlite_schema WHERE name IN (?,?,?,?,?)", WIKI_TABLES), [])
             self.assertEqual(self.sql("SELECT name FROM pragma_table_info('knowledge_facts')"),
                              [row for row in fresh_columns if row[0] not in FACT_COLUMNS])
+            self.assertEqual(self.sql("SELECT name FROM pragma_table_info('knowledge_sources')"),
+                             [row for row in source_columns if row[0] not in SOURCE_COLUMNS])
+            self.assertEqual(self.sql("SELECT fact_id,kind,ref FROM knowledge_sources"),
+                             [("f1", "page", "page-reference")])
             self.assertEqual(self.sql("SELECT * FROM search_documents ORDER BY id"), documents)
             self.assertEqual(self.migrate(store.SCHEMA_VERSION)["schema_version"], store.SCHEMA_VERSION)
             self.assertEqual(schema(self.path), head_layout)
@@ -92,6 +100,43 @@ class WikiSchemaCase(ReaderCase):
             self.assertEqual(self.records(), before)
             with self.db:
                 self.db.execute(clean)
+        self.assertEqual(self.migrate("102")["schema_version"], "102")
+
+    def test_each_wave_one_record_refuses_rollback_without_modifying_rows(self):
+        with self.db:
+            self.fact()
+            self.db.execute("INSERT INTO knowledge_sources(fact_id,kind,ref) VALUES ('f1','page','page-reference')")
+        for table, column, value in (
+            ("knowledge_facts", "why", ""),
+            ("knowledge_facts", "aside_reason", "Older quote"),
+            ("knowledge_sources", "revision", 2),
+            ("knowledge_sources", "line_start", 0),
+            ("knowledge_sources", "line_end", 11),
+            ("knowledge_pages", "done_ms", 0),
+            ("knowledge_wikis", "last_run_ms", 0),
+            ("knowledge_wikis", "state", "proposed"),
+            ("knowledge_reading_modes", "mode", "live"),
+        ):
+            with self.subTest(table=table, column=column):
+                with self.db:
+                    if table == "knowledge_pages":
+                        self.page()
+                    elif table == "knowledge_wikis":
+                        self.wiki()
+                    elif table == "knowledge_reading_modes":
+                        self.db.execute("INSERT INTO knowledge_reading_modes(topic_id,keeper_id,mode) "
+                                        "VALUES ('t1','agent-a','off')")
+                    self.db.execute(f"UPDATE {table} SET {column}=?", (value,))
+                before = self.records()
+                with self.assertRaises(MigrationError) as failed:
+                    self.migrate("102")
+                self.assertEqual(failed.exception.code, "RECORDS_WOULD_BE_LOST")
+                self.assertEqual(self.records(), before)
+                with self.db:
+                    if table in WIKI_TABLES:
+                        self.db.execute(f"DELETE FROM {table}")
+                    else:
+                        self.db.execute(f"UPDATE {table} SET {column}=NULL")
         self.assertEqual(self.migrate("102")["schema_version"], "102")
 
     def test_set_aside_fact_refuses_rollback_without_modifying_rows(self):
@@ -147,7 +192,7 @@ class WikiSchemaCase(ReaderCase):
                                 [("w-a", "p1", 0), ("w-b", "p1", 2), ("w-b", "p2", 1)])
         self.assertEqual(self.sql("SELECT wiki_id,position FROM knowledge_wiki_pages WHERE page_id='p1' ORDER BY wiki_id"),
                          [("w-a", 0), ("w-b", 2)])
-        self.assertEqual(self.sql("SELECT id FROM knowledge_pages WHERE topic_id='t1' AND name_key=? ORDER BY id",
+        self.assertEqual(self.sql("SELECT id FROM knowledge_pages WHERE workspace_id='w1' AND name_key=? ORDER BY id",
                                   ("Glacier journal".casefold(),)), [("p1",), ("p2",)])
         self.assertEqual(self.sql("PRAGMA foreign_key_check"), [])
 
@@ -175,27 +220,35 @@ class WikiSchemaCase(ReaderCase):
         with self.db:
             changes = self.db.total_changes
             self.db.execute("UPDATE knowledge_facts SET done_by='owner',done_ms=3,pinned=1,date_ms=5,"
-                            "confirmed_by='owner',confirmed_ms=4 WHERE id='f1'")
+                            "confirmed_by='owner',confirmed_ms=4,why='Context note',aside_reason='Private comment' "
+                            "WHERE id='f1'")
             self.assertEqual(self.db.total_changes - changes, 1)
         self.assertEqual(self.sql(lookup), before)
+        self.assertEqual(self.matches("Context OR comment"), [])
         with self.db:
             self.db.execute("UPDATE knowledge_facts SET about='p2' WHERE id='f1'")
         self.assertEqual(self.sql(query), [page])
         self.assertEqual(self.sql("SELECT ref FROM search_documents WHERE source_id='f1'"), [("p2",)])
 
     def test_page_facts_timeline_sources_and_contents_use_their_indexes(self):
-        for index, query in (
+        for index, query, params in (
             ("knowledge_page_facts", "SELECT id FROM knowledge_facts WHERE about='p1' AND state='current' "
-                                     "AND section='Weather' ORDER BY created_ms DESC,id LIMIT 20"),
+                                     "AND section='Weather' ORDER BY created_ms DESC,id LIMIT 20", ()),
             ("knowledge_topic_dates", "SELECT id FROM knowledge_facts WHERE topic_id='t1' AND date_ms>=0 "
-                                      "ORDER BY date_ms LIMIT 20"),
-            ("knowledge_source_ref", "SELECT fact_id FROM knowledge_sources WHERE kind='message' AND ref='m1' LIMIT 20"),
+                                      "ORDER BY date_ms LIMIT 20", ()),
+            ("knowledge_source_ref", "SELECT fact_id FROM knowledge_sources WHERE kind='message' AND ref='m1' LIMIT 20", ()),
             ("knowledge_wiki_contents", "SELECT page_id FROM knowledge_wiki_pages WHERE wiki_id='w-a' "
-                                        "ORDER BY position,page_id LIMIT 20"),
-            ("knowledge_topic_recent", "SELECT count(*) FROM knowledge_facts WHERE topic_id='t1' AND state='proposed'"),
+                                        "ORDER BY position,page_id LIMIT 20", ()),
+            ("knowledge_wiki_topic", "SELECT id FROM knowledge_wikis WHERE topic_id=? AND state='current' ORDER BY id",
+                                     ("t1",)),
+            ("knowledge_page_kinds", "SELECT DISTINCT kind FROM knowledge_pages WHERE workspace_id=? ORDER BY kind",
+                                     ("w1",)),
+            ("knowledge_page_name", "SELECT id FROM knowledge_pages WHERE workspace_id=? AND name_key=? ORDER BY id",
+                                    ("w1", "glacier journal")),
+            ("knowledge_topic_recent", "SELECT count(*) FROM knowledge_facts WHERE topic_id='t1' AND state='proposed'", ()),
         ):
             with self.subTest(index=index):
-                plan = self.sql("EXPLAIN QUERY PLAN " + query)
+                plan = self.sql("EXPLAIN QUERY PLAN " + query, params)
                 self.assertTrue(any(index in row[-1] for row in plan), plan)
                 self.assertFalse(any("TEMP B-TREE" in row[-1] for row in plan), plan)
 
