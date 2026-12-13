@@ -280,9 +280,59 @@ try {
         for (const readerPage of [tabPage, searchPage]) {
           await readerPage.getByRole('dialog', { name: 'Correct fact' }).waitFor({ state: 'detached' });
           assert.equal(await readerPage.getByText(words, { exact: true }).count(), 0);
-          await readerPage.close();
         }
+        await searchPage.close();
         report.sourceAccess = 'Verified destination-only reader, grant, and revoke with both editors open';
+
+        await setSourceAccess(true);
+        await tabHit.waitFor();
+        let captureResponse, releaseResponse, finishResponse, captured = false;
+        const snapshot = new Promise(resolve => { captureResponse = resolve; });
+        const releaseSnapshot = new Promise(resolve => { releaseResponse = resolve; });
+        const responseHandled = new Promise(resolve => { finishResponse = resolve; });
+        const isFactRead = request => {
+          if (!request.url().endsWith('/api/view')) return false;
+          const { name, args } = request.postDataJSON();
+          return name === 'knowledge_fact' && args.fact_id === factId;
+        };
+        const holdSnapshot = async route => {
+          if (!isFactRead(route.request()) || captured) return route.continue();
+          captured = true;
+          try {
+            const response = await route.fetch();
+            captureResponse(await response.json());
+            await releaseSnapshot;
+            await route.fulfill({ response });
+          } finally {
+            finishResponse();
+          }
+        };
+        const tabCard = tabPage.getByRole('complementary', { name: 'Fact card' });
+        const refusal = tabCard.getByText('No permission for this workspace', { exact: true });
+        await tabPage.route('**/api/view', holdSnapshot);
+        try {
+          await tabHit.click();
+          const oldAnswer = await Promise.race([snapshot, delay(15000, null, { ref: false }).then(() => {
+            throw Error('The authorized fact response was not captured');
+          })]);
+          assert.equal(oldAnswer.fact?.words, words);
+          await setSourceAccess(false);
+          await tabHit.waitFor({ state: 'hidden' });
+          await refusal.waitFor();
+          const delivery = tabPage.waitForResponse(response => isFactRead(response.request()) && response.ok());
+          releaseResponse();
+          await (await delivery).finished();
+          await delay(250);
+          assert.equal(await tabCard.getByText(words, { exact: true }).count(), 0,
+            'An authorized response arriving after a denied refresh must not repaint the fact');
+          assert.ok(await refusal.isVisible());
+          report.delayedRevocation = 'Released the old authorized response after the refused refresh, and the refusal stayed visible';
+        } finally {
+          releaseResponse();
+          if (captured) await responseHandled;
+          await tabPage.unroute('**/api/view', holdSnapshot);
+          await tabPage.close();
+        }
       }
       if (phone) {
         page.once('dialog', dialog => dialog.accept());

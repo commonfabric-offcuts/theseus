@@ -428,6 +428,8 @@ export class TopicKnowledge {
       if (!current()) return;
       if (read && error.details?.error?.code !== 'FORBIDDEN') throw error;
       if (error.details?.error?.code === 'FORBIDDEN') {
+        // An older response must not reopen a card after access is denied.
+        this.cardRequest = this.searchRecheck = null;
         this.dialog?.close();
         if (this.detail && read) {
           this.closeCard();
