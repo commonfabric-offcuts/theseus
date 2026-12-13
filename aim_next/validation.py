@@ -25,6 +25,11 @@ COMMANDS = {
     "folder.delete": "_command_folder_delete",
     "folder.place": "_command_folder_place",
     "folder.place_undo": "_command_folder_place_undo",
+    "knowledge.add": "_command_knowledge_add",
+    "knowledge.supersede": "_command_knowledge_supersede",
+    "knowledge.retire": "_command_knowledge_retire",
+    "knowledge.pin": "_command_knowledge_pin",
+    "knowledge.link": "_command_knowledge_link",
     "schedule.save": "_command_schedule_save",
     "release_card.create": "_command_release_card_create", "release_card.update": "_command_release_card_update",
     "performance.record": "_command_performance_record",
@@ -249,6 +254,10 @@ for kind in ("folder.create", "folder.place", "folder.place_undo"):
 for kind in ("folder.rename", "folder.delete"):
     EXPECTED[kind] = {"folder_revision"}
     REQUIRED_EXPECTED[kind] = "folder_revision"
+EXPECTED["knowledge.add"] = set()
+for kind in ("knowledge.supersede", "knowledge.retire", "knowledge.pin", "knowledge.link"):
+    EXPECTED[kind] = {"fact_revision"}
+    REQUIRED_EXPECTED[kind] = "fact_revision"
 REQUIRED_EXPECTED["pipeline.clock_record"] = "clock_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_set"] = "day_cover_revision"
 REQUIRED_EXPECTED["pipeline.day_cover_refresh"] = "day_cover_revision"
