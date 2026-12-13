@@ -72,3 +72,12 @@ class ResearchCase(ReaderCase):
         self.rejected(self.research(query=" " * 10), "INVALID_ARGUMENT")
         self.rejected(self.research(query="x" * 257), "INVALID_ARGUMENT")
         self.assertEqual(self.public_state(), before)
+
+    def test_research_query_can_start_with_pasted_markdown_without_hiding_the_heading(self):
+        for query in ("> Estuary birds", "``` Estuary birds", "~~~ Estuary birds"):
+            with self.subTest(query=query):
+                result = self.committed(self.research(query=query))
+                source = self.source({"kind": "message", "id": result["message_id"]}, actor="researcher")
+                heading, instructions = source["body"].split("\n\n", 1)
+                self.assertEqual(heading, f"“{query}”")
+                self.assertTrue(instructions.startswith("Record sourced facts"))

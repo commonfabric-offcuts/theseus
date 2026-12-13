@@ -444,10 +444,13 @@ class Knowledge:
         topic_id = "t-" + uuid.uuid4().hex
         question = " ".join(query.split())
         title = "Find out: " + question
+        # The first paragraph supplies the dossier preview. Keep a pasted
+        # quote or fence marker from turning the query into a Markdown block.
+        heading = f"“{question}”" if question.startswith((">", "```", "~~~")) else question
         self._open_topic(db, actor, topic_id, workspace, title, [researcher],
                          Refusal("INVALID_ARGUMENT", "Give the Research query a title"))
         result, affected = self._publish(db, actor, envelope["operation_id"], topic_id, {
-            "body": question + "\n\nRecord sourced facts in this dossier and a findings page in this outcome's Notebook. "
+            "body": heading + "\n\nRecord sourced facts in this dossier and a findings page in this outcome's Notebook. "
                     "Reply here with the page and any open questions.",
             "intent": "ask", "addressees": [researcher], "quotes": [], "attachments": [],
         })

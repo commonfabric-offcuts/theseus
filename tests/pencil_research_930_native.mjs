@@ -98,10 +98,16 @@ try {
         args: { topic_id: url.searchParams.get('topic') } });
       assert.equal(topic.title, 'Find out: ' + word);
       assert.equal(topic.workspace_id, 'research-outcome');
-      await page.getByText(word, { exact: true }).first().waitFor();
+      await page.getByText(word, { exact: true }).filter({ visible: true }).first().waitFor();
+      if (width > 761) {
+        const dock = page.locator(`[data-open-dossier="${deliveries[0].message.id}"] .open-dossier-title`);
+        await dock.filter({ hasText: word }).first().waitFor({ state: 'attached' });
+      }
       await page.screenshot({ path: join(output, `find-out-${width}.png`) });
       await page.goto(origin + '/?workspace=research-outcome');
       await ready();
+      const preview = page.locator(`.outcome-topic-card[data-topic-id="${topic.id}"] .outcome-topic-latest`);
+      await preview.filter({ hasText: `You ${word}` }).waitFor();
       await pencil();
       assert.equal(await sheet.getByRole('option').filter({ hasText: /^(Check|Open) Research/ }).count(), 0);
       assert.deepEqual(faults, []);
