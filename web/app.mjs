@@ -30,7 +30,7 @@ import { MentionNotices } from './mention-notices.mjs';
 import { notebookDeleteUI } from './notebook-delete-ui.mjs';
 import { finishPageNotice } from './page-notices.mjs';
 import { panes } from './panes.mjs';
-import { stackMenuItems } from './stack-menu-items.mjs';
+import { dossierReplyMenuItem, markDoneMenuItem, stackMenuItems } from './stack-menu-items.mjs';
 import { outcomeMenuItems } from './outcome-menu-items.mjs';
 import { consumeMenuRoute } from './menu-route.mjs';
 import { writeTopicOnArrival } from './topic-writing.mjs';
@@ -4098,8 +4098,9 @@ function feedOf() {
     hold: (paint, act, options) => keepListAnchor(paint, act, options), navigate: () => releaseTopArrivals(), press: pressHold, status, line: () => $('app-status'), reread: () => { freshness?.invalidate('acts', 0, true); freshness?.request(); }, reply: (id, card) => run(() => replyInCard(id, card)),
     thumb: (item, on) => menu?.thumb(item, on), thumbPending: id => reactions?.pending.get(id) ?? null,
     redrawn: () => { paintReaderStar(); paintReaderAside(); paintReaderTitle(); paintMessageUpdates(); }, home: $('new-message-sheet'),
-    // A title bar's ⋯ opens the menu a right-click on its first message opens (item 473).
-    // On a phone the title bar's Reply folds into this menu (first).
+    replyToDossier: (item, anchor) => run(() => openDossierReply(item, anchor)),
+    canReplyToDossier: () => !topic?.archived && !topicUnavailable && !outcomeReached,
+    // The dossier tools and right-click use the same menu as the first message.
     menu: openFeedDossierMenu,
     // A dossier's folder wears its first poster's colour, as their cards do: an agent's, in the reader's colours (item 477).
     colorOf: item => messageColor(item, bootstrap.actor, colorShown) });
@@ -5917,18 +5918,35 @@ function messageMenuItems(item, say, anchor = say, first = []) {
   const items = sharedMessageMenuItems(item, { say, anchor }), shared = new Set(items.map(item => item.label));
   return cardMenuActs(item, [...first.filter(item => !shared.has(item.label)), ...items], anchor);
 }
+async function openDossierReply(item, anchor, presentation = null) {
+  if (presentation) {
+    if (!registry.isSourceCurrent(presentation)) return;
+    return reader.reply({ kind: 'message', id: item.id });
+  }
+  if (!coverWritingAvailable(item.topic_id)) return;
+  const id = item.id;
+  // A dossier on a shelf can be read and answered there without changing
+  // its saved placement just to open its composer.
+  if (item.stack_position?.below) return replyMessage(id, anchor, null, item.topic_id);
+  if (!messageEntries.get(id)?.isConnected && !await landOnMessage(id, { dossier: true, exact: true })) return;
+  if (coverWritingAvailable(item.topic_id)) return replyInCard(id, cardIn(messageEntries.get(id)));
+}
 // Every message menu consumes this list. Only arrangement and clipped-card
 // expansion belong to the feed; the Reader adds its selection and layout.
 function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, remote = null } = {}) {
   const inReader = Boolean(presentation), phone = Boolean(window.matchMedia?.('(max-width: 760px)').matches);
   const available = remote ? Boolean(item.stack_position) : !topicUnavailable, ended = remote ? false : outcomeReached;
   const rights = remote ? { ...editRights(), unavailable: !available, reached: false } : editRights();
-  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null,
+  const stack = remote ? stackMenuItems(remote.stack, () => {}) : stackFeed && !topicUnavailable && item.topic_id === topic?.id ? stackFeed.menuItems(item, { phone, reader: inReader, readerView: inReader ? reader : null, at: inReader ? anchor : null, sourceAnchor: anchor,
     rename: act => inReader ? run(() => leaveReaderForRename(presentation, act)) : act(),
     more: moves => anchor && openMessageMenu({ anchor, items: cardMenuActs(item, moves, anchor), label: 'Move or join', sheet: true }) }) : { first: [], last: [] };
   const move = item.stack_position?.can_move || item.dossier?.can_move
     ? [{ label: 'Move to topic…', glyph: 'movetopic', act: () => moveDossier(item.id, anchor) }] : [];
-  const items = [...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) }];
+  const items = [];
+  if (available && !ended && !item.removal && !item.withdrawal && !item.withheld && (remote || !topic?.archived)) {
+    items.push(dossierReplyMenuItem(() => run(() => openDossierReply(item, anchor, presentation))));
+  }
+  items.push(...stack.first, ...move, { label: 'Copy Link', glyph: 'link', act: () => run(() => copyLink(item.topic_id, item.id, say)) });
   const replyTopic = presentation?.editors?.reply?.context?.topicId ?? item.topic_id;
   if (!remote && available && bootstrap.actor_kind === 'human' && !item.removal && !item.withheld &&
       (item.yours?.discarded_reply_topics?.includes(replyTopic) || presentation?.replyDraftHistory)) {
@@ -5949,10 +5967,7 @@ function sharedMessageMenuItems(item, { say, anchor = say, presentation = null, 
   if (!inReader && !remote && anchor && canManageCardDesign(item, rights)) items.push(...cardDesignChoices(item, anchor));
   if (!inReader && !remote && item.author_id === bootstrap.actor && mayEdit(item, rights)) {
     const card = () => cardIn(messageEntries.get(item.id)) ?? anchor;
-    items.push(
-      { label: 'Reply', glyph: 'reply', act: () => run(() => replyInCard(item.id, card())) },
-      { label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) },
-    );
+    items.push({ label: 'Open in Reader', glyph: 'full', act: () => run(() => openMessageReader(item.id, card())) });
   }
   const update = available && !ended && updateMenuItem(document, item, updateContext(item.topic_id));
   if (update) items.push(update);
@@ -6293,7 +6308,7 @@ function railDossierMenu(item, anchor, choose, notice) {
   return [...copy, ...sharedMessageMenuItems(item, { anchor, remote: { choose, stack: {
     cover: firstCoverMenuItem(document, { id: item.id, dossier: item.id, head: item, replies: [] }),
     starred: Boolean(acts.starred) || position.starred?.length > 0, folded: Boolean(acts.folded), head: true, hasReplies: true,
-    position: true, below: position.below, found: true, reader: false,
+    position: true, below: position.below, asideDone: position.aside_done, trashed: position.trashed, found: true, reader: false,
     keepOnArchive: item.topic_id === topic?.id && topic.kind === 'topic' && Boolean(position.starred?.length),
     phone: Boolean(window.matchMedia?.('(max-width: 760px)').matches), open: false,
     joined: Boolean(acts.joined), placed: position.placed != null, undo: true,
@@ -6417,6 +6432,25 @@ function readerMessageMenuItems(p) {
   const ref = p?.source?.source_ref, button = $('reader-menu');
   if (!p || p.sourceUnavailable || ref?.kind !== 'message' || !topic) return [];
   const items = sharedMessageMenuItems({ ...p.source, ...readerFeedItem(), id: ref.id, author_id: p.source.author }, { say: button, anchor: button, presentation: p });
+  const before = p.source.topic_id === topic.id && !topicUnavailable && p.dossierPosition;
+  if (before && !before.trashed && !(before.below && before.aside_done) && !items.some(item => item.key === 'mark-done')) {
+    items.unshift(markDoneMenuItem(() => run(async () => {
+      if (!registry.isSourceCurrent(p) || topicUnavailable) return;
+      const result = checkedView(await api.view('stack_positions', { topic_id: p.source.topic_id, message_ids: [ref.id] },
+        { readClass: 'foreground' }), bootstrap.instance_id);
+      if (!registry.isSourceCurrent(p) || topicUnavailable || topic?.id !== p.source.topic_id) return;
+      const position = result.topic_id === topic.id && result.items.find(item => item.message_id === ref.id)?.stack_position;
+      if (position?.root_id !== before.root_id || position.aside_revision !== before.aside_revision) {
+        reader.notice('The dossier changed. Open its menu again.');
+        return;
+      }
+      const head = { id: position.root_id, topic_id: topic.id, body: p.source.body, stack_position: position };
+      stackFeed?.markDone({ id: head.id, head, replies: [], archivedProjection: position.below }, {
+        dossierTitle: readerDossierName(p.source), focus: false, observedSeq: p.source.seq,
+        focusNode: () => reader.dialog.open && registry.isSourceCurrent(p) ? button : null,
+      });
+    })));
+  }
   const current = topicState?.topic;
   // Explicit topic labels keep these separate from the message's Archive.
   // The normal departure guard retains Reader writing before it closes.
@@ -7405,10 +7439,11 @@ function trashOpenDossier(root, row) {
   });
 }
 
-function showOpenDossierUndo(words, undo, dossierTitle) {
+function showOpenDossierUndo(words, undo, dossierTitle, dockNotice = false) {
   if (!undo || !openDossiers || !canReadOpenDossiers()) return;
   const roster = openDossiers;
   const notice = roster.showUndo(words, undo, { host: reader.dialog.open ? reader.dialog : undefined, dossierTitle });
+  if (dockNotice) notice.classList.add('dossier-done-notice');
   return () => { if (roster.toast === notice) roster.dismissUndo(); };
 }
 
@@ -7501,6 +7536,8 @@ function openKeptDossierMenu(item, projection, row, at) {
     if (openDossiers === roster) showOpenDossierUndo(words, undo, title);
   };
   const items = [
+    ...(!item.removal && !item.withdrawal && coverWritingAvailable(topic_id)
+      ? [dossierReplyMenuItem(() => run(() => openDossierReply(item, row)))] : []),
     { label: 'Back to the feed', glyph: 'back', act: () => run(() => landKeptDossier(projection, row)) },
     ...(projection.starred ? [{ label: 'Unstar', glyph: 'star', act: async () => {
       const undo = await unstarOpenDossier(id, row);
@@ -7509,6 +7546,10 @@ function openKeptDossierMenu(item, projection, row, at) {
     } }] : []),
     { label: 'Tags…', glyph: 'dossier', act: () => tagDossierFrom(item, { anchor: row }) },
     { label: 'Copy link', glyph: 'link', act: () => run(() => copyLink(topic_id, id, null)) },
+    ...(!item.stack_position.aside_done ? [markDoneMenuItem(() => {
+      if (openDossiers !== roster || topicUnavailable || topic?.id !== topic_id) return;
+      stackFeed?.markDone({ id, head: item, replies: [], archivedProjection: true }, { dossierTitle: title, focus: false });
+    })] : []),
     { label: 'Move to Trash', glyph: 'trash', keys: '⌘⌫', act: () => trashOpenDossier(id, row) },
   ];
   return openMessageMenu({ anchor: row, at, items, label: 'Kept dossier', sheet: true, selectRow: false });
@@ -9211,6 +9252,8 @@ async function initialize() {
       windowsChanged: () => forYouWindow?.syncPoppedOut(),
       dossierWindowChanged: root => { if (current()) openDossiers?.syncDossierWindow(root); },
       openDossier: id => { if (current()) run(() => jumpOpenDossier(id, current)); },
+      markDossierDone: (id, target) => current() && stackFeed?.markDone(stackFeed.stackFor(id),
+        { focus: false, focusId: id, focusNode: target }),
       coverUpdate: (cover, existing, windowStatus) =>
         refreshControl(document, cover, { nameOf: displayActor, topicId: windowTopic, windowStatus }, existing),
       paintAuthor: (card, item) => {
