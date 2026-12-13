@@ -842,7 +842,8 @@ def main():
                             answer["runtime_evidence"] = {"python": sys.version, "pycache_prefix": sys.pycache_prefix}
                     elif "--knowledge-fixture" in sys.argv and request["method"] == "knowledge_seed":
                         pointers = [{"kind": "message", "ref": sources[0]["id"], "label": "Survey notes"},
-                                    {"kind": "file", "ref": media[1]["id"], "label": "Survey map"}]
+                                    {"kind": "file", "ref": media[1]["id"], "label": "Survey map"},
+                                    {"kind": "path", "ref": "/survey/estuary/reports/field-records/winter-notes.md:860"}]
                         for n in range(20):
                             subject = "Water" if n % 2 == 0 else "Wildlife"
                             row_sources = pointers if n else [

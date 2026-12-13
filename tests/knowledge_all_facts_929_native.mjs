@@ -102,6 +102,11 @@ try {
       await replacement.getByRole('button', { name: seeded.facts[2], exact: true }).click();
       const card = page.getByRole('complementary', { name: 'Fact card' });
       await card.getByText(seeded.facts[2], { exact: true }).waitFor();
+      const staticPath = card.getByText('/survey/estuary/reports/field-records/winter-notes.md:860', { exact: true });
+      assert.deepEqual(await staticPath.evaluate(node => {
+        const style = getComputedStyle(node);
+        return { overflow: style.overflow, whiteSpace: style.whiteSpace };
+      }), { overflow: 'visible', whiteSpace: 'normal' });
       const popup = page.waitForEvent('popup');
       await card.getByRole('button', { name: 'Survey map' }).click();
       const file = await popup;
