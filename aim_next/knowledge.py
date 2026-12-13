@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 
-from .contract import Refusal, _identifier, _json
-
+from .contract import Refusal, _identifier, _json, _revision
+from .delivery import _now_ms
 from .search_index import INSERT as SEARCH_INSERT
+from .stacks import StackRoots
+from .workspace_links import canonical_url, unsafe_text
 
 PROJECT_FACT = SEARCH_INSERT + """
     SELECT 'knowledge',NEW.id,'knowledge','topic',NEW.topic_id,'knowledge','',NEW.subject || char(10) || NEW.words
@@ -169,3 +171,195 @@ def record_knowledge_change(db, *, workspace_id, target_kind, target_id, actor_i
          _identifier(actor_id, "actor_id"), _identifier(operation_id, "operation_id"), act,
          target_revision, at_ms, detail_json))
     return history_id
+
+
+FACT_KINDS = ("fact", "decision", "unknown", "artifact")
+FACT_FIELDS = {"subject", "words", "sources"}
+FACT_OPTIONS = {"kind", "dossier_id", "unchecked"}
+SOURCE_KINDS = ("message", "page", "file", "path", "url")
+TEXT_LIMIT = 500
+SOURCE_LIMIT = 32
+SOURCE_REF_BYTES = 4096
+
+
+def _knowledge_text(value, field, *, required=False):
+    if not isinstance(value, str) or len(value) > TEXT_LIMIT or (required and not value.strip()):
+        raise Refusal("INVALID_ARGUMENT", f"{field} must be text within {TEXT_LIMIT} characters"
+                      + (" and cannot be blank" if required else ""))
+    return value
+
+
+def _knowledge_sources(value):
+    if not isinstance(value, list) or len(value) > SOURCE_LIMIT:
+        raise Refusal("INVALID_ARGUMENT", f"Give a list of up to {SOURCE_LIMIT} Knowledge sources")
+    sources = {}
+    for source in value:
+        if (not isinstance(source, dict) or not {"kind", "ref"} <= set(source)
+                or set(source) - {"kind", "ref", "label"} or source["kind"] not in SOURCE_KINDS):
+            raise Refusal("INVALID_ARGUMENT", "Each Knowledge source needs a known kind and a reference")
+        kind, ref = source["kind"], source["ref"]
+        if kind == "url":
+            ref = canonical_url(ref)
+        elif kind == "path":
+            if not isinstance(ref, str) or len(ref.encode("utf-8")) > SOURCE_REF_BYTES or unsafe_text(ref):
+                raise Refusal("INVALID_ARGUMENT", "Give a bounded source path with a line number")
+            path, _, line = ref.rpartition(":")
+            if not path.strip() or not line.isascii() or not line.isdigit() or not line.lstrip("0"):
+                raise Refusal("INVALID_ARGUMENT", "A path source has a positive line number")
+        else:
+            _identifier(ref, "source reference")
+        if (kind, ref) in sources:
+            raise Refusal("INVALID_ARGUMENT", "A Knowledge source is given once")
+        sources[kind, ref] = _knowledge_text(source.get("label", ""), "Source label")
+    return sources
+
+
+def _knowledge_result(fact_id, revision, changed=True):
+    return {"fact_id": fact_id, "fact_revision": revision, "changed": changed}
+
+
+class Knowledge:
+    def _knowledge_fact(self, db, actor, fact_id):
+        row = db.execute(
+            "SELECT id,workspace_id,topic_id,kind,state,pinned,revision FROM knowledge_facts WHERE id=?",
+            (_identifier(fact_id, "fact_id"),)).fetchone()
+        if row is None:
+            # Match the membership refusal, including its words, for an unknown ID.
+            raise Refusal("FORBIDDEN", "No permission for this workspace")
+        self._workspace(db, actor, row["workspace_id"])
+        return row
+
+    def _knowledge_write_target(self, db, actor, envelope, states):
+        target = envelope["target"]
+        if set(target) != {"fact_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name one Knowledge fact")
+        fact = self._knowledge_fact(db, actor, target["fact_id"])
+        _revision(envelope["expected"], "fact_revision", fact["revision"])
+        if fact["state"] not in states:
+            raise Refusal("FACT_STATE", "This Knowledge action is unavailable in the fact's current state")
+        return fact
+
+    def _knowledge_fields(self, db, actor, topic_id, args, *, default_kind="fact"):
+        if FACT_FIELDS - set(args) or set(args) - FACT_FIELDS - FACT_OPTIONS:
+            raise Refusal("INVALID_ARGUMENT", "Give the fact's subject, words and sources")
+        kind = args.get("kind", default_kind)
+        if kind not in FACT_KINDS:
+            raise Refusal("INVALID_ARGUMENT", "Choose a known Knowledge fact kind")
+        subject = _knowledge_text(args["subject"], "Subject", required=True)
+        words = _knowledge_text(args["words"], "Fact words", required=True)
+        unchecked = _knowledge_text(args.get("unchecked", ""), "Unchecked note")
+        sources = _knowledge_sources(args["sources"])
+        dossier_id = args.get("dossier_id")
+        if dossier_id is not None:
+            message, _ = self._acted_message(db, actor, {"message_id": dossier_id}, topic={"id": topic_id})
+            if message["private_to"] is not None or StackRoots(db, actor).root(dossier_id) != dossier_id:
+                raise Refusal("INVALID_ARGUMENT", "Choose a public dossier root in the fact's topic")
+        return (dossier_id, kind, subject, words, unchecked), sources
+
+    def _record_fact_change(self, db, actor, operation, workspace, fact_id, revision, act, now, detail):
+        record_knowledge_change(db, workspace_id=workspace, target_kind="fact", target_id=fact_id,
+                                actor_id=actor, operation_id=operation, act=act, target_revision=revision,
+                                at_ms=now, detail=detail)
+        # Topic-only participants may read topic change keys without belonging to the outcome.
+        self._change(db, "workspace", workspace, "knowledge", fact_id, revision)
+        return {"kind": "knowledge", "id": fact_id, "version": revision}
+
+    def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now):
+        fact_id = "k-" + uuid.uuid4().hex
+        db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
+                   "pinned,author_id,created_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now))
+        db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
+                       [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
+        detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
+                              for (kind, ref), label in sources.items()]}
+        change = self._record_fact_change(db, actor, operation, workspace, fact_id, 1, "added", now, detail)
+        return fact_id, change
+
+    def _command_knowledge_add(self, db, actor, envelope):
+        target, args = envelope["target"], envelope["args"]
+        if set(target) != {"topic_id"}:
+            raise Refusal("INVALID_ARGUMENT", "Name the new fact's topic")
+        topic = self._topic(db, actor, target["topic_id"])
+        workspace = self._workspace(db, actor, topic["workspace_id"])["id"]
+        fields, sources = self._knowledge_fields(db, actor, topic["id"], args)
+        fact_id, change = self._insert_knowledge_fact(db, actor, envelope["operation_id"], workspace,
+                                                      topic["id"], fields, sources, 0, _now_ms())
+        return _knowledge_result(fact_id, 1), [change]
+
+    def _command_knowledge_supersede(self, db, actor, envelope):
+        fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
+        workspace, topic_id = fact["workspace_id"], fact["topic_id"]
+        fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
+        now, operation = _now_ms(), envelope["operation_id"]
+        new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
+                                                    fields, sources, fact["pinned"], now)
+        revision = fact["revision"] + 1
+        db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
+                   (new_id, revision, fact["id"]))
+        before = {"state": fact["state"], "superseded_by": None}
+        after = {"state": "superseded", "superseded_by": new_id}
+        replaced = self._record_fact_change(db, actor, operation, workspace, fact["id"], revision,
+                                            "superseded", now, {"before": before, "after": after})
+        return dict(_knowledge_result(new_id, 1), superseded_fact_id=fact["id"],
+                    superseded_fact_revision=revision), [replaced, added]
+
+    def _change_knowledge_fact(self, db, actor, envelope, fact, act, detail):
+        revision = fact["revision"] + 1
+        change = self._record_fact_change(db, actor, envelope["operation_id"], fact["workspace_id"],
+                                          fact["id"], revision, act, _now_ms(), detail)
+        return _knowledge_result(fact["id"], revision), [change]
+
+    def _command_knowledge_retire(self, db, actor, envelope):
+        if envelope["args"]:
+            raise Refusal("INVALID_ARGUMENT", "Retiring a fact takes no arguments")
+        fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong", "retired"))
+        if fact["state"] == "retired":
+            return _knowledge_result(fact["id"], fact["revision"], False), []
+        db.execute("UPDATE knowledge_facts SET state='retired',revision=revision+1 WHERE id=?", (fact["id"],))
+        return self._change_knowledge_fact(db, actor, envelope, fact, "retired",
+                                           {"before": {"state": fact["state"]}, "after": {"state": "retired"}})
+
+    def _command_knowledge_pin(self, db, actor, envelope):
+        args = envelope["args"]
+        if set(args) != {"pinned"} or type(args["pinned"]) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Pinned is true or false")
+        fact = self._knowledge_write_target(db, actor, envelope, ("current",))
+        before, after = bool(fact["pinned"]), args["pinned"]
+        if before == after:
+            return _knowledge_result(fact["id"], fact["revision"], False), []
+        db.execute("UPDATE knowledge_facts SET pinned=?,revision=revision+1 WHERE id=?", (after, fact["id"]))
+        return self._change_knowledge_fact(db, actor, envelope, fact, "pinned" if after else "unpinned",
+                                           {"before": {"pinned": before}, "after": {"pinned": after}})
+
+    def _command_knowledge_link(self, db, actor, envelope):
+        args = envelope["args"]
+        required = {"rel", "target_kind", "target_id"}
+        if required - set(args) or set(args) - required - {"linked"} or type(args.get("linked", True)) is not bool:
+            raise Refusal("INVALID_ARGUMENT", "Give a Knowledge link and whether it should exist")
+        fact = self._knowledge_write_target(db, actor, envelope, ("current",))
+        rel, target_kind = args["rel"], args["target_kind"]
+        target_id = _identifier(args["target_id"], "target_id")
+        linked = args.get("linked", True)
+        if (rel, target_kind) == ("related", "fact") and target_id != fact["id"]:
+            target = self._knowledge_fact(db, actor, target_id)
+            if linked and target["state"] != "current":
+                raise Refusal("FACT_STATE", "Only current facts can be related")
+        elif (rel, target_kind) == ("linked_into", "workspace") and target_id != fact["workspace_id"]:
+            self._workspace(db, actor, target_id)
+            if linked:
+                self._refuse_if_closed(db, actor, target_id)
+        else:
+            raise Refusal("INVALID_ARGUMENT", "Choose a different fact or an outcome to link into")
+        params = (fact["id"], rel, target_kind, target_id)
+        if linked:
+            cursor = db.execute("INSERT INTO knowledge_links(fact_id,rel,target_kind,target_id) VALUES (?,?,?,?) "
+                                "ON CONFLICT(fact_id,rel,target_kind,target_id) DO NOTHING", params)
+        else:
+            cursor = db.execute("DELETE FROM knowledge_links WHERE fact_id=? AND rel=? AND target_kind=? AND target_id=?",
+                                params)
+        if not cursor.rowcount:
+            return _knowledge_result(fact["id"], fact["revision"], False), []
+        db.execute("UPDATE knowledge_facts SET revision=revision+1 WHERE id=?", (fact["id"],))
+        detail = {"rel": rel, "target_kind": target_kind, "target_id": target_id}
+        return self._change_knowledge_fact(db, actor, envelope, fact, "linked" if linked else "unlinked", detail)
