@@ -197,3 +197,30 @@ use a shared selector over the first 100 current candidates, pinned first
 and then newest. It skips entries that cannot fit within 3 KiB of JSON.
 The explicit Knowledge reads compute counts
 from the topic's facts. Opening a topic makes no Knowledge reads.
+
+## All facts in the topic
+
+The Knowledge tab reads the first `knowledge` page when selected. Until that
+read succeeds the tab has no count. **More facts** advances the existing cursor
+and merges groups by subject. The rows show the immediate predecessor. Opening
+a fact card or asking for an earlier version uses `knowledge_fact` by ID.
+No fact list or card is requested by opening or switching topics in Feed.
+
+**Add a fact** supplies a subject, one sentence and a source. The picker uses
+outcome-scoped Search for messages and files and accepts an HTTP(S) URL.
+The page uses the existing `knowledge.add` command and refreshes the explicit
+Knowledge view after a confirmed write. Correction, pinning and retirement use
+the revision from the fact card. The list and card apply Core's source access
+checks through their normal views.
+
+Fact writes and recall publish an opaque Knowledge key for the affected topic
+inside the write transaction. Incremental topic change pages with
+`topic_knowledge: true` merge that indexed range for outcome members and owners.
+Keep the option consistent across continuations. The default changes stream
+retains its existing shape.
+
+An open All facts view rereads its first page and selected fact after a fact
+change. A recall only rereads an open card because it changes the Used by
+information. Related cards from another topic reread their authorized fact on
+Live content events. Feed can discard a previously displayed count without
+reading the fact list or card.
