@@ -198,8 +198,11 @@ root in the fact's topic.
 Correcting a current or incorrect fact creates a new revision-1 fact and
 sets the original to `superseded`, pointing to the replacement. The
 replacement uses its supplied sources and dossier, defaults to the
-original kind, and carries forward the original's pin. The old fact keeps
-its record, sources, and links. Retiring a current or incorrect fact sets
+original kind, and carries forward the original's pin and Wiki page, field
+and section. The corrected sentence is shown as the new value. The earlier
+short value stays in History. Correcting a disputed fact whose one-value
+field already holds another current fact returns `FIELD_OCCUPIED`. The old
+fact keeps its record, sources, and links. Retiring a current or incorrect fact sets
 it to `retired`. Both actions remove the original from the search
 projection in the same transaction.
 

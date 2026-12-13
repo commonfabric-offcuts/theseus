@@ -78,6 +78,38 @@ class WikiPageCase(ReaderCase):
         self.assertEqual(self.sql("SELECT source_id FROM search_documents WHERE source='knowledge_page'"), [])
         self.rejected(self.place(new, page, 2, field="Other"), "PAGE_STATE")
 
+    def test_correcting_a_placed_fact_keeps_its_field_and_history(self):
+        page = self.committed(self.page())["page_id"]
+        old = self.fact("Old address in Auburn.")
+        self.committed(self.place(old, page, field="Address", cardinality="one", value="Auburn"))
+        args = {"subject": "Address", "words": "The current address is in Bend.", "sources": []}
+        target, expected = {"fact_id": old}, {"fact_revision": 2}
+        corrected = self.command("knowledge.supersede", args, target, expected, op="correct-address")
+        new = self.committed(corrected)["fact_id"]
+        self.assertEqual(self.command("knowledge.supersede", args, target, expected, op="correct-address"), corrected)
+        self.assertEqual([(row["fact_id"], row["field"], row["section"], row["words"], row["value"])
+                          for row in self.show(page)["items"]],
+                         [(new, "Address", "Health", "The current address is in Bend.", None)])
+        history = {row["fact_id"]: row for row in self.show(page, history=True)["items"]}
+        self.assertEqual((history[old]["state"], history[old]["value"], history[old]["superseded_by"]),
+                         ("superseded", "Auburn", new))
+        self.assertEqual(self.sql("SELECT source_id,ref FROM search_documents WHERE source='knowledge'"), [(new, page)])
+        self.assertEqual(self.store.view("owner", "knowledge_fact", {"fact_id": new})["fact"]["supersedes"]["fact_id"],
+                         old)
+
+    def test_correcting_a_disputed_fact_cannot_displace_a_newer_one_value_fact(self):
+        page = self.committed(self.page())["page_id"]
+        disputed = self.fact("An earlier address in Auburn.")
+        self.committed(self.place(disputed, page, field="Address", cardinality="one"))
+        self.committed(self.command("knowledge.mark_wrong", {}, {"fact_id": disputed}, {"fact_revision": 2}))
+        current = self.fact("The house is in Bend.")
+        self.committed(self.place(current, page, field="Address"))
+        correction = {"subject": "Address", "words": "The corrected address is Eugene.", "sources": []}
+        self.rejected(self.command("knowledge.supersede", correction, {"fact_id": disputed}, {"fact_revision": 3}),
+                      "FIELD_OCCUPIED")
+        self.assertEqual([(row["fact_id"], row["fact_revision"]) for row in self.show(page)["items"]], [(current, 2)])
+        self.assertEqual(self.sql("SELECT state,revision FROM knowledge_facts WHERE id=?", (disputed,)), [("wrong", 3)])
+
     def test_one_value_field_is_shared_across_source_topics(self):
         self.topic("w1", "t3")
         page = self.committed(self.page(topic="t3"))["page_id"]

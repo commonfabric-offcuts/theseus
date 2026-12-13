@@ -516,7 +516,8 @@ class Knowledge:
 
     def _knowledge_fact(self, db, actor, fact_id):
         row = db.execute(
-            "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms "
+            "SELECT id,workspace_id,topic_id,kind,state,pinned,revision,confirmed_by,confirmed_ms,wrong_by,wrong_ms,"
+            "about,field,section,value "
             "FROM knowledge_facts WHERE id=?",
             (_identifier(fact_id, "fact_id"),)).fetchone()
         if row is None:
@@ -565,11 +566,12 @@ class Knowledge:
         self._change(db, "workspace", workspace, "knowledge", fact_id, revision)
         return {"kind": "knowledge", "id": fact_id, "version": revision}
 
-    def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now):
+    def _insert_knowledge_fact(self, db, actor, operation, workspace, topic_id, fields, sources, pinned, now,
+                               *, placement=(None, None, None)):
         fact_id = "k-" + uuid.uuid4().hex
         db.execute("INSERT INTO knowledge_facts(id,workspace_id,topic_id,dossier_id,kind,subject,words,unchecked,"
-                   "pinned,author_id,created_ms) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                   (fact_id, workspace, topic_id, *fields, pinned, actor, now))
+                   "pinned,author_id,created_ms,about,field,section) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (fact_id, workspace, topic_id, *fields, pinned, actor, now, *placement))
         db.executemany("INSERT INTO knowledge_sources(fact_id,kind,ref,label) VALUES (?,?,?,?)",
                        [(fact_id, kind, ref, label) for (kind, ref), label in sources.items()])
         detail = {"sources": [{"kind": kind, "ref": ref, "label": label}
@@ -593,9 +595,12 @@ class Knowledge:
         fact = self._knowledge_write_target(db, actor, envelope, ("current", "wrong"))
         workspace, topic_id = fact["workspace_id"], fact["topic_id"]
         fields, sources = self._knowledge_fields(db, actor, topic_id, envelope["args"], default_kind=fact["kind"])
+        if fact["state"] == "wrong" and fact["about"] is not None:
+            self._check_wiki_correction(db, fact)
         now, operation = _now_ms(), envelope["operation_id"]
         new_id, added = self._insert_knowledge_fact(db, actor, operation, workspace, topic_id,
-                                                    fields, sources, fact["pinned"], now)
+                                                    fields, sources, fact["pinned"], now,
+                                                    placement=(fact["about"], fact["field"], fact["section"]))
         revision = fact["revision"] + 1
         db.execute("UPDATE knowledge_facts SET state='superseded',superseded_by=?,revision=? WHERE id=?",
                    (new_id, revision, fact["id"]))

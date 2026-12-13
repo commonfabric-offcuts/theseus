@@ -141,8 +141,7 @@ class WikiPages:
         cardinality = args.get("cardinality")
         if "cardinality" in args and cardinality not in ("one", "many"):
             raise Refusal("INVALID_ARGUMENT", "Wiki field cardinality must be one or many")
-        old = db.execute("SELECT about,field,section,value FROM knowledge_facts WHERE id=?", (fact["id"],)).fetchone()
-        before = _placement(old)
+        before = _placement(fact)
         value = args.get("value", before["value"])
         if value is not None:
             value = _knowledge_text(value, "Field value")
@@ -157,6 +156,17 @@ class WikiPages:
         result, affected = self._change_knowledge_fact(db, actor, envelope, fact, "placed",
                                                        {"before": before, "after": after}, now=now)
         return result, replaced + affected
+
+    def _check_wiki_correction(self, db, fact):
+        # A disputed value can already have been followed by a newer current value.
+        if db.execute(
+            "SELECT 1 FROM knowledge_pages p "
+            "JOIN knowledge_fields k ON k.topic_id=p.topic_id AND k.name_key=? AND k.cardinality='one' "
+            "WHERE p.id=? AND EXISTS (SELECT 1 FROM knowledge_facts f "
+            "WHERE f.about=p.id AND f.state='current' AND f.field=k.name_key)",
+            (fact["field"], fact["about"]),
+        ).fetchone():
+            raise Refusal("FIELD_OCCUPIED", "This one-value field already has a current fact. Correct that fact instead")
 
     def _replace_wiki_value(self, db, actor, envelope, page, field, fact_id, now):
         rows = db.execute("SELECT id,workspace_id,topic_id,revision FROM knowledge_facts "
