@@ -116,6 +116,21 @@ def bundle(repo, tree, base, env, *, build):
     return data, archive_identity(data, pin)
 
 
+def write_tree_with_archive(repo, tree, data, env):
+    """Return a new tree OID identical to `tree` except `ARCHIVE` holds `data` (no worktree writes)."""
+    require(isinstance(tree, str) and SHA.fullmatch(tree) is not None,
+            "Writing a startup archive needs a full 40-character tree hash")
+    blob = git(repo, "hash-object", "-w", "--stdin", env=env, input=data).decode().strip()
+    require(SHA.fullmatch(blob) is not None, "Git did not return a blob id for the startup archive")
+    with TemporaryDirectory(prefix="archive-tree-index-") as scratch:
+        idx_env = dict(env, GIT_INDEX_FILE=str(Path(scratch) / "index"))
+        git(repo, "read-tree", tree, env=idx_env)
+        git(repo, "update-index", "--cacheinfo", f"100644,{blob},{ARCHIVE}", env=idx_env)
+        new_tree = git(repo, "write-tree", env=idx_env).decode().strip()
+    require(SHA.fullmatch(new_tree) is not None, "Git did not write a tree for the startup archive")
+    return new_tree
+
+
 def archive_identity(data, pin):
     modules = json.loads(gzip.decompress(data))["source"]
     require(isinstance(modules, str) and re.fullmatch(r"[0-9a-f]{64}", modules), "The archive has no module digest")

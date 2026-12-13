@@ -68,7 +68,7 @@ def protected_paths(settings):
 def read_specs(work, *, include_undeclared=False, unreadable=None):
     specs = []
     for source in sorted(work.glob('*-land/SPEC.json')):
-        if not re.fullmatch(r'[1-9][0-9]*(?:-[1-9][0-9]*)?-land', source.parent.name):
+        if not re.fullmatch(r'[1-9][0-9]*(?:-[1-9][0-9]*){0,7}-land', source.parent.name):
             continue
         if source.parent.is_symlink() or source.is_symlink():
             continue
@@ -82,8 +82,11 @@ def read_specs(work, *, include_undeclared=False, unreadable=None):
             unreadable.append(source.parent)
             continue
         if 'source_piece_ids' in spec:
-            items = spec.get('items') or []
-            if len(items) != 2 or source.parent.name != '-'.join(map(str, items)) + '-land':
+            items = spec.get('items')
+            if (not isinstance(items, list) or not (2 <= len(items) <= 8)
+                    or any(type(number) is not int or number < 1 for number in items)
+                    or len(set(items)) != len(items)
+                    or source.parent.name != '-'.join(map(str, items)) + '-land'):
                 continue
         elif source.parent.name.count('-') != 1:
             continue
