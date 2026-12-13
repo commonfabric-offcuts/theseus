@@ -23,6 +23,7 @@ COMMANDS = {
     "folder.create": "_command_folder_create",
     "folder.rename": "_command_folder_rename",
     "folder.delete": "_command_folder_delete",
+    "folder.edit_undo": "_command_folder_edit_undo",
     "folder.move": "_command_folder_move",
     "folder.move_undo": "_command_folder_move_undo",
     "folder.place": "_command_folder_place",
@@ -254,7 +255,7 @@ EXPECTED["schedule.save"] = {"schedule_revision"}
 EXPECTED["agent_prompt.save"] = {"prompt_revision"}
 EXPECTED["agent_roles.set"] = {"role_revision"}
 EXPECTED.update({kind: set() for kind in PEOPLE_COMMANDS})
-for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo"):
+for kind in ("folder.create", "folder.place", "folder.place_undo", "folder.move_undo", "folder.edit_undo"):
     EXPECTED[kind] = set()
 for kind in ("folder.rename", "folder.delete", "folder.move"):
     EXPECTED[kind] = {"folder_revision"}
